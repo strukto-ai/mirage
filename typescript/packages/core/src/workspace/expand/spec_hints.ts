@@ -14,14 +14,46 @@
 
 import { findLayout } from '../../rs/find.ts'
 import { walk } from '../../commands/cli/walk.ts'
-import { BUILTIN_SPECS } from '../../commands/spec/builtins.ts'
+import { BUILTIN_HELP_SPECS, BUILTIN_SPECS, isSearchCommand } from '../../commands/spec/builtins.ts'
 import * as constants from '../../commands/spec/constants.ts'
 import { parseCommand } from '../../commands/spec/parser.ts'
-import type { ValueType } from '../../commands/spec/types.ts'
-import { type CommandSpec } from '../../commands/spec/types.ts'
+import { WordKind, type CommandSpec, type ValueType } from '../../commands/spec/types.ts'
+import { PathSpec } from '../../types.ts'
+import { isStdin } from '../../commands/builtin/utils/stream.ts'
 import { unmarkGlobs } from '../../utils/glob_walk.ts'
+import { CycleError, posixNormpath } from '../../utils/path.ts'
+import type { NamespaceReader } from '../dispatcher/reader.ts'
+import type { MountEntry } from '../mount/mount.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionAccess } from '../../view/types.ts'
+import { classifyBarePath, classifyWord } from './classify/index.ts'
+
+export const logger: { debug?: (message: string) => void } = {}
+
+export type CommandGrammar =
+  | { kind: 'ordinary'; spec: CommandSpec | null }
+  | { kind: 'local-search'; spec: CommandSpec | null; mount: MountEntry | null }
+  | { kind: 'mixed-search'; spec: CommandSpec }
+
+/** Classify only positional search targets, keyed by their argv slot. */
+export function searchTargets(
+  name: string,
+  spec: CommandSpec,
+  argv: readonly string[],
+  registry: MountRegistry,
+  cwd: string,
+  access?: SessionAccess,
+): Map<number, PathSpec> {
+  const parsed = parseCommand(spec, argv.map(unmarkGlobs), cwd, name)
+  const targets = new Map<number, PathSpec>()
+  argv.forEach((word, slot) => {
+    if (parsed.wordKinds[slot] !== 'path' || parsed.wordRoles[slot] !== WordKind.OPERAND) return
+    const path = classifyBarePath(word, registry, cwd, access)
+    if (path instanceof PathSpec && path.walkError === null && !isStdin(path))
+      targets.set(slot, path)
+  })
+  return targets
+}
 
 // Installed CLIs own their grammar. A mount command uses the selected
 // invocation's spec, whether flat or a tree, so the same registration
@@ -34,13 +66,72 @@ export function specForCommand(
   cwd: string,
   argv?: readonly string[],
   access?: SessionAccess,
-): CommandSpec | null {
+  reader?: NamespaceReader,
+  expanded?: ReadonlyMap<number, readonly PathSpec[]>,
+): CommandGrammar {
   const install = registry.clis.get(name)
-  if (install !== null) return install.cli.spec
+  if (install !== null) return { kind: 'ordinary', spec: install.cli.spec }
+  const literal = argv?.map(unmarkGlobs)
   const mount =
-    argv === undefined
+    literal === undefined
       ? registry.commandMount(name, [], cwd, access)
-      : registry.invocationMount(name, [], cwd, argv, access)
+      : registry.invocationMount(name, [], cwd, literal, access)
+  const shared = BUILTIN_HELP_SPECS[name]
+  const local = localSpec(name, registry, cwd, mount)
+  if (
+    isSearchCommand(name) &&
+    shared !== undefined &&
+    argv !== undefined &&
+    reader !== undefined &&
+    mount?.cliFor(name) == null
+  ) {
+    const visibleTarget = (path: PathSpec): string | null => {
+      const virtual = unmarkGlobs(path.virtual)
+      if (!reader.visible(virtual)) return null
+      try {
+        const target = posixNormpath(reader.follow(virtual))
+        return reader.mountOf(target) === null ? null : target
+      } catch (err) {
+        if (!(err instanceof CycleError)) throw err
+        logger.debug?.(`cannot determine search owner for ${virtual}: ${err.message}`)
+        return null
+      }
+    }
+    const builtin = searchTargets(name, shared, argv, registry, cwd, access)
+    const owners = new Set<string>()
+    for (const [slot, path] of builtin) {
+      for (const target of expanded?.get(slot) ?? [path]) {
+        const visible = visibleTarget(target)
+        const owner = visible === null ? null : reader.mountOf(visible)
+        if (owner === null) continue
+        owners.add(owner)
+        if (owners.size > 1) return { kind: 'mixed-search', spec: shared }
+      }
+    }
+    const localKinds = local === null ? [] : specWordKinds(local, argv, name)
+    const operands = [...builtin].flatMap(([slot, path]) => {
+      const kind = localKinds[slot]
+      const hintsPath =
+        kind === 'path' ||
+        (kind == null && classifyWord(path.rawPath, registry, cwd, access) instanceof PathSpec)
+      if (!hintsPath) return []
+      return (expanded?.get(slot) ?? [path]).flatMap((operand) => {
+        const target = visibleTarget(operand)
+        return target === null ? [] : [PathSpec.fromStrPath(target)]
+      })
+    })
+    const selected = registry.invocationMount(name, operands, cwd, literal, access)
+    return { kind: 'local-search', spec: selected?.specFor(name) ?? local, mount: selected }
+  }
+  return { kind: 'ordinary', spec: local }
+}
+
+function localSpec(
+  name: string,
+  registry: MountRegistry,
+  cwd: string,
+  mount: MountEntry | null,
+): CommandSpec | null {
   if (mount !== null) {
     const selected = mount.specFor(name)
     if (

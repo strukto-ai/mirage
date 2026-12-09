@@ -69,13 +69,15 @@ export const logger: { debug?: (message: string) => void } = {}
 export async function resolvePathStat(
   dispatch: DispatchFn,
   path: PathSpec,
+  loopsMissing = true,
 ): Promise<FileStat | null> {
   let stat: FileStat | null = null
   try {
     const [s] = await dispatch('stat', path)
     stat = s as FileStat | null
   } catch (exc) {
-    if (!isMissError(exc) && (exc as { code?: string }).code !== 'ELOOP') throw exc
+    if (!isMissError(exc) && !(loopsMissing && (exc as { code?: string }).code === 'ELOOP'))
+      throw exc
   }
   if (stat !== null) return stat
   let entries: unknown
@@ -83,7 +85,8 @@ export async function resolvePathStat(
     const [raw] = await dispatch('readdir', path)
     entries = raw
   } catch (exc) {
-    if (!isMissError(exc) && (exc as { code?: string }).code !== 'ELOOP') throw exc
+    if (!isMissError(exc) && !(loopsMissing && (exc as { code?: string }).code === 'ELOOP'))
+      throw exc
     return null
   }
   if (!Array.isArray(entries) || entries.length === 0) return null
@@ -105,8 +108,12 @@ export function dispatchStat(dispatch: DispatchFn): StatFn {
   }
 }
 
-function statThrough(files: Files, path: string | PathSpec): Promise<FileStat | null> {
-  return resolvePathStat(files.dispatch, PathSpec.fromStrPath(path, undefined, '/'))
+function statThrough(
+  files: Files,
+  path: string | PathSpec,
+  loopsMissing: boolean,
+): Promise<FileStat | null> {
+  return resolvePathStat(files.dispatch, PathSpec.fromStrPath(path, undefined, '/'), loopsMissing)
 }
 
 async function readdirThrough(files: Files, path: string): Promise<string[]> {
@@ -117,8 +124,8 @@ async function readdirThrough(files: Files, path: string): Promise<string[]> {
 // Stat one path through the session's files, null when absent, wherever it
 // lives (`find -L` crosses mounts); undefined outside a workspace. Mirrors
 // Python's vfs_stat_path.
-export function vfsStatPath(files: Files | undefined): StatPath | undefined {
-  return files === undefined ? undefined : (path) => statThrough(files, path)
+export function vfsStatPath(files: Files | undefined, loopsMissing = true): StatPath | undefined {
+  return files === undefined ? undefined : (path) => statThrough(files, path, loopsMissing)
 }
 
 // List one directory through the session's files, for a walk that crosses a

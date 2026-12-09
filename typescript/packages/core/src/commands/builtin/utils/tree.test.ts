@@ -350,6 +350,19 @@ describe('WalkBudget', () => {
     expect(budget.stopped).toEqual([`/m: ${stop(2)}`])
   })
 
+  it('preserves a stricter native scope limit', () => {
+    const budget = new WalkBudget(at('/m/d'), limits({ '/m/': 2 }))
+    const scope = at('/m/d/native')
+    budget.chargeRead(scope.virtual, scope, 1, 0)
+    expect(() => {
+      budget.chargeRead(scope.virtual, scope, 1, 1)
+    }).toThrow(`/m/d/native: ${stop(1)}`)
+    expect(budget.spend('/m/d/split')).toBe(true)
+    expect(() => {
+      budget.chargeRead(scope.virtual, scope, 2, 0, true)
+    }).toThrow(`/m/d: ${stop(2)}`)
+  })
+
   it.each([
     ['d', 'd'],
     ['', '.'],

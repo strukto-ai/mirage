@@ -156,6 +156,7 @@ class LineFacts:
         follows (Follow): how its operands' last component resolves.
         walks (bool): its traversal enters the mounts below its operands
             (`find`, `du`, `grep -r`; not `du -x`).
+        walks_links (bool): its walk follows symlinks found below operands.
         reads_subtree (bool): it reads below the paths it names, whether
             or not it crosses a mount (`du -x`, `tar -c`, `cp -r`).
         writes (bool): it may change files; False only when its options
@@ -174,6 +175,7 @@ class LineFacts:
     writes: bool = True
     subtree: bool = False
     move_target: str | None = None
+    walks_links: bool = False
 
 
 @dataclass(frozen=True, slots=True)

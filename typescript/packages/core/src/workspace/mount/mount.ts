@@ -28,6 +28,10 @@ import type { ReplaceRequest } from '../../cache/types.ts'
 import { type Measured, type WriteContext } from '../../cache/types.ts'
 import { linkView } from '../../commands/builtin/utils/links.ts'
 import {
+  parseFlags as grepFlags,
+  searchTargetAdmitted,
+} from '../../commands/builtin/generic/grep.ts'
+import {
   dispatchStat,
   linkFollow,
   vfsStatPath,
@@ -37,8 +41,10 @@ import {
 import { CLI, type CLIHandler, noopAccessor } from '../../commands/cli/types.ts'
 import { Command, type CommandFnResult, type Context } from '../../commands/config.ts'
 import { ROOT_CWD } from '../../commands/constants.ts'
+import { IncompatibleSearchGrammar } from '../../commands/errors.ts'
+import { isBuiltinGrammar, specOf } from '../../commands/spec/builtins.ts'
 import { STDIN_DASH_COMMANDS, STDIN_DASH_LEADING } from '../../commands/spec/constants.ts'
-import { flagOccurrences } from '../../commands/spec/flag_view.ts'
+import { FlagView, flagOccurrences } from '../../commands/spec/flag_view.ts'
 import { hasInjectedHelp, hasInjectedVersion } from '../../commands/spec/standard.ts'
 import { CommandSpec, type CommandSpecInit, type FlagValue } from '../../commands/spec/types.ts'
 import {
@@ -62,7 +68,7 @@ import {
   refuseTaken,
   truncateByRewrite,
 } from '../../core/generic/rewrite.ts'
-import { ebusy, enotdir, enotsup, isEnoent } from '../../errors/fs.ts'
+import { ebusy, enoent, enotdir, enotsup, isEnoent, isWalkError } from '../../errors/fs.ts'
 import { type Egress, withEgress } from '../../io/gateway.ts'
 import { checkMemory, memoryRoom } from '../../io/memory.ts'
 import type { ByteSpool } from '../../io/spool.ts'
@@ -787,6 +793,20 @@ export class MountEntry {
 
   specFor(cmdName: string): CommandSpec | null {
     return this.cmdSpecs.get(cmdName) ?? null
+  }
+
+  /** Whether a builtin directory search can select handlers by suffix. */
+  requiresFileScopes(cmdName: string): boolean {
+    for (const cmd of this.cmds.values()) {
+      if (cmd.name === cmdName && cmd.filetype !== null && cmd.filetype !== '') {
+        const directory = this.resolveCascade(cmdName, null, this.cmds, this.generalCmds)
+        return (
+          directory.length > 0 &&
+          directory.every((handler) => isBuiltinGrammar(cmdName, handler.spec))
+        )
+      }
+    }
+    return false
   }
 
   commands(): Record<string, (string | null)[]> {
@@ -2011,9 +2031,15 @@ export class MountEntry {
     texts: string[],
     flags: Record<string, FlagValue>,
     ctx: Partial<Context> = {},
+    builtinSearch = false,
+    resolveHint: PathSpec | null = null,
+    chargeWalkFile?: (declared: Limit | null) => boolean,
   ): Promise<[ByteSource | null, IOResult]> {
     return this.use(async (): Promise<[ByteSource | null, IOResult]> => {
-      const handlers = await this.pickHandlers(cmdName, paths, ctx)
+      const handlers = builtinSearch
+        ? await this.searchHandlers(cmdName, paths, flags, ctx, resolveHint)
+        : await this.pickHandlers(cmdName, paths, ctx)
+      if (handlers === null) return [null, new IOResult({ exitCode: 1 })]
       if (handlers.length === 0) {
         return [
           null,
@@ -2027,12 +2053,15 @@ export class MountEntry {
       return this.inCommandScope(ctx, async (): Promise<[ByteSource | null, IOResult]> => {
         for (const cmd of handlers) {
           const user = this.isUserCommand(cmd)
-          const operands = user ? this.keyedPaths(cmdName, paths) : paths.map(virtualKey)
+          const operands = user
+            ? this.keyedPaths(cmdName, paths, resolveHint)
+            : paths.map(virtualKey)
           const runCtx = user
             ? this.commandCtx(this.keyedFlags(flags), ctx, this.prefix)
             : this.commandCtx(virtualFlags(flags), ctx, '')
           const refusal = this.commandRefusal(cmdName, cmd, flags, access)
           if (refusal !== null) return [null, refusal]
+          if (chargeWalkFile?.(cmd.limit) === false) return [null, new IOResult({ exitCode: 2 })]
           const result = await this.runOne(
             cmdName,
             cmd,
@@ -2047,6 +2076,45 @@ export class MountEntry {
         return [null, new IOResult()]
       })
     })
+  }
+
+  /** Preflight a visible search operand, deferring ordinary metadata errors. */
+  async validateSearchGrammar(
+    cmdName: string,
+    path: PathSpec,
+    flags: Record<string, FlagValue>,
+    ctx: Pick<Context, 'vfs' | 'session'>,
+  ): Promise<void> {
+    try {
+      await this.searchHandlers(cmdName, [path], flags, ctx)
+    } catch (err) {
+      if (!isWalkError(err)) throw err
+      console.debug(`Search metadata probe for ${path.rawPath}: ${String(err)}`)
+    }
+  }
+
+  private async searchHandlers(
+    cmdName: string,
+    paths: PathSpec[],
+    flags: Record<string, FlagValue>,
+    ctx: Partial<Context>,
+    resolveHint: PathSpec | null = null,
+  ): Promise<Command[] | null> {
+    const path = paths[0]
+    if (path === undefined) return this.pickHandlers(cmdName, paths, ctx)
+    if (ctx.vfs?.mountOf(resolveHint ?? path) === null) throw enoent(path)
+    const grep = cmdName === 'grep' ? grepFlags(new FlagView(flags, specOf(cmdName))) : null
+    const admit = (entry: FileStat | null): boolean =>
+      grep === null || entry === null || searchTargetAdmitted(grep, path, entry)
+    const handlers = await this.pickHandlers(cmdName, paths, ctx, admit, resolveHint)
+    if (handlers === null) return null
+    for (const cmd of handlers) {
+      if (this.commandRefusal(cmdName, cmd, flags, ctx.session?.access()) !== null) break
+      if (!isBuiltinGrammar(cmdName, cmd.spec)) {
+        throw new IncompatibleSearchGrammar(cmdName, path.rawPath || path.virtual)
+      }
+    }
+    return handlers
   }
 
   /**
@@ -2067,32 +2135,36 @@ export class MountEntry {
     cmdName: string,
     paths: PathSpec[],
     ctx: Partial<Context>,
-  ): Promise<Command[]> {
-    let extension =
-      paths.length > 0 && paths[0] !== undefined ? getExtension(paths[0].virtual) : null
+    admit?: (entry: FileStat | null) => boolean,
+    resolveHint: PathSpec | null = null,
+  ): Promise<Command[] | null> {
     const first = paths[0]
-    const statPath = vfsStatPath(ctx.vfs)
-    if (
+    const target = resolveHint ?? first
+    let extension = target === undefined ? null : getExtension(target.virtual)
+    const statPath = vfsStatPath(ctx.vfs, admit === undefined)
+    const needsType =
       extension !== null &&
       extension !== '' &&
       first !== undefined &&
       statPath !== undefined &&
       this.cmds.has(cmdKey(cmdName, extension))
-    ) {
-      const entry = await statPath(first)
-      if (entry !== null && entry.type === FileType.DIRECTORY) extension = null
-    }
+    const entry =
+      first !== undefined && statPath !== undefined && (admit !== undefined || needsType)
+        ? await statPath(first)
+        : null
+    if (admit !== undefined && !admit(entry)) return null
+    if (entry?.type === FileType.DIRECTORY) extension = null
     return this.resolveCascade(cmdName, extension, this.cmds, this.generalCmds)
   }
 
   /** `p` with this mount's backend key stamped on. */
-  private keyed(p: PathSpec): PathSpec {
+  private keyed(p: PathSpec, target = p.virtual): PathSpec {
     return new PathSpec({
       virtual: p.virtual,
       directory: p.directory,
       pattern: p.pattern,
       resolved: p.resolved,
-      vfsPath: mountKey(p.virtual, rstripSlash(this.prefix)),
+      vfsPath: mountKey(target, rstripSlash(this.prefix)),
       rawPath: p.rawPath,
       dotted: p.dotted,
       walkError: p.walkError,
@@ -2108,7 +2180,11 @@ export class MountEntry {
    * beside the operands that chose it. Mirrors Python's
    * MountEntry._keyed_paths.
    */
-  private keyedPaths(cmdName: string, paths: PathSpec[]): PathSpec[] {
+  private keyedPaths(
+    cmdName: string,
+    paths: PathSpec[],
+    resolveHint: PathSpec | null = null,
+  ): PathSpec[] {
     const mountPrefix = rstripSlash(this.prefix)
     const stdinSlots = STDIN_DASH_COMMANDS.has(cmdName)
       ? (STDIN_DASH_LEADING.get(cmdName) ?? paths.length)
@@ -2122,7 +2198,7 @@ export class MountEntry {
             vfsPath: '-',
             rawPath: p.rawPath,
           })
-        : this.keyed(p),
+        : this.keyed(p, index === 0 ? resolveHint?.virtual : undefined),
     )
   }
 

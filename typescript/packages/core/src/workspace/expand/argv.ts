@@ -14,9 +14,10 @@
 
 import type { EvaluationContext } from '../evaluation.ts'
 import { sessionAccess } from '../../context/session_context.ts'
-import type { NamespaceLinks } from '../../view/types.ts'
+import type { NamespaceReader } from '../dispatcher/reader.ts'
 import { scopesPaths } from '../../policy/match/reads.ts'
 import type { CallStack } from '../../shell/call_stack.ts'
+import { DiscardSignal } from '../../shell/errors.ts'
 import { PathSpec, wordText } from '../../types.ts'
 import { hasGlob, literalWord, markGlobs, unmarkGlobs } from '../../utils/glob_walk.ts'
 import type { MountRegistry } from '../mount/registry.ts'
@@ -40,11 +41,18 @@ import {
 import { routedConsumer, runsWrapper } from '../lookup/lookup.ts'
 
 import { classifyParts } from './classify/index.ts'
-import { globOptions, resolveGlobs } from './globs.ts'
+import { expandBoundaryGlobs, globOptions, resolveGlobs } from './globs.ts'
 import type { ExecuteFn } from './types.ts'
 import { expandWords } from './parts.ts'
 import { type CommandSpec, type ValueType } from '../../commands/spec/types.ts'
-import { specForCommand, specWordBases, specWordKinds } from './spec_hints.ts'
+import { BUILTIN_HELP_SPECS, isSearchCommand } from '../../commands/spec/builtins.ts'
+import {
+  searchTargets,
+  specForCommand,
+  specWordBases,
+  specWordKinds,
+  type CommandGrammar,
+} from './spec_hints.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
 
 /**
@@ -82,6 +90,7 @@ export class Argv {
     operands: readonly (string | PathSpec)[],
     prefix: readonly string[] = [name],
     found: FoundFile | OffPath | null = null,
+    readonly searchGrammar: Exclude<CommandGrammar, { kind: 'ordinary' }> | null = null,
   ) {
     this.name = name
     this.args = args
@@ -105,7 +114,14 @@ export class Argv {
 
   /** Copy with the classified view replaced (e.g. after symlink rewriting). */
   withOperands(operands: readonly (string | PathSpec)[]): Argv {
-    return new Argv(this.name, this.args, [...operands], this.prefix, this.found)
+    return new Argv(
+      this.name,
+      this.args,
+      [...operands],
+      this.prefix,
+      this.found,
+      this.searchGrammar,
+    )
   }
 }
 
@@ -134,7 +150,7 @@ export async function expandArgv(
   executeFn: ExecuteFn,
   callStack: CallStack | null,
   registry: MountRegistry,
-  links: NamespaceLinks | null = null,
+  links: NamespaceReader | null = null,
   search: PathSearch | null = null,
 ): Promise<Argv> {
   const session = context.session
@@ -191,6 +207,21 @@ export async function expandArgv(
     commandTree(registry, name, session.cwd, lineWords.slice(consumed), sessionAccess(session)) !==
       null
   const program = native || inProcess || tree || runsFile
+  const denied = refused || (!runsFile && deniesByCommand(name, session, registry))
+  const access = sessionAccess(session)
+  const globOpts = globOptions(session)
+  const shellGlobs =
+    policy === WordPolicy.SHELL ||
+    tree ||
+    Boolean(globOpts.ignore?.length) ||
+    globOpts.nullglob ||
+    globOpts.failglob ||
+    globOpts.globstar ||
+    globOpts.extglob ||
+    scopesPaths(session.commands, name)
+  const searchGlobs = new Map<number, PathSpec[]>()
+  const refusedGlobs = new Map<number, DiscardSignal>()
+  let searchGrammar: Argv['searchGrammar'] = null
   let spec: CommandSpec | null = null
   let wordKinds: (ValueType | null)[] | null = null
   let wordBases: (string | null)[] | null = null
@@ -199,13 +230,53 @@ export async function expandArgv(
   if (policy === WordPolicy.MOUNT || consumer === Consumer.EXTERNAL || inProcess) {
     // A wrapper's words are the program's it runs.
     const runs = runsAs(name, registry)
-    spec = specForCommand(
+    const flatSearch = !shadowed && consumer === Consumer.MOUNT && !tree && isSearchCommand(runs)
+    const args = lineWords.slice(consumed)
+    const builtin = BUILTIN_HELP_SPECS[runs]
+    if (
+      flatSearch &&
+      !denied &&
+      builtin !== undefined &&
+      args.some((word) => hasGlob(word, access))
+    ) {
+      for (const [slot, path] of searchTargets(
+        runs,
+        builtin,
+        args,
+        registry,
+        session.cwd,
+        access,
+      )) {
+        if (path.pattern === null) continue
+        try {
+          const expandedHere = shellGlobs || path.dotted !== null
+          const expansion = expandedHere
+            ? await resolveGlobs([path], registry, false, links, globOpts)
+            : await expandBoundaryGlobs([path], registry, links, access)
+          if (!expandedHere && expansion.length === 1 && expansion[0] === path) continue
+          searchGlobs.set(
+            slot,
+            expansion.filter((part): part is PathSpec => part instanceof PathSpec),
+          )
+        } catch (err) {
+          if (!(err instanceof DiscardSignal)) throw err
+          // A candidate could still be text under the local grammar.
+          refusedGlobs.set(slot, err)
+          searchGlobs.set(slot, [])
+        }
+      }
+    }
+    const grammar = specForCommand(
       runs,
       registry,
       session.cwd,
-      lineWords.slice(consumed),
-      sessionAccess(session),
+      args,
+      access,
+      flatSearch ? (links ?? undefined) : undefined,
+      searchGlobs,
     )
+    spec = grammar.spec
+    if (grammar.kind !== 'ordinary') searchGrammar = grammar
     if (spec !== null) {
       const extra: (ValueType | null)[] = new Array<ValueType | null>(consumed - 1).fill('str')
       wordKinds = [
@@ -229,7 +300,6 @@ export async function expandArgv(
     const leading: (ValueType | null)[] = new Array<ValueType | null>(consumed - 1).fill('str')
     wordKinds = [...leading, ...fileOperands(name, lineWords.slice(consumed))]
   }
-  const globOpts = globOptions(session)
   if (program) {
     // bash globs every unquoted word before the program reads any of
     // them, whatever slot it fills and whatever it looks like:
@@ -276,25 +346,36 @@ export async function expandArgv(
   // only later matches under the rule's path would pass a gate its
   // matches fail. And so does a pattern that walks a `.` or `..`, which no
   // backend key holds.
-  const denied = refused || (!runsFile && deniesByCommand(name, session, registry))
-  let words =
+  const resolve =
     !denied &&
-    (policy === WordPolicy.SHELL ||
-      tree ||
-      Boolean(globOpts.ignore?.length) ||
-      globOpts.nullglob ||
-      globOpts.failglob ||
-      globOpts.globstar ||
-      globOpts.extglob ||
-      scopesPaths(session.commands, name) ||
+    (shellGlobs ||
       classified.some((w) => w instanceof PathSpec && w.pattern !== null && w.dotted !== null))
-      ? await resolveGlobs(classified, registry, false, links, globOpts)
-      : // A pattern still owes its backend a resolution, so it travels
-        // marked and the marks come off there; every other word is done
-        // with its quoting and reads literally from here on.
-        classified.map((item) =>
-          item instanceof PathSpec && item.pattern !== null ? item : literalWord(item),
+  const finish = (
+    words: (string | PathSpec)[],
+  ): Promise<(string | PathSpec)[]> | (string | PathSpec)[] =>
+    resolve
+      ? resolveGlobs(words, registry, false, links, globOpts)
+      : words.map((word) =>
+          word instanceof PathSpec && word.pattern !== null ? word : literalWord(word),
         )
+  let words: (string | PathSpec)[] = []
+  if (searchGlobs.size === 0) {
+    words = await finish(classified)
+  } else {
+    for (const [index, word] of classified.entries()) {
+      const slot = index - consumed
+      const base = wordBases?.[index - 1] ?? session.cwd
+      const prior =
+        word instanceof PathSpec && base === session.cwd ? searchGlobs.get(slot) : undefined
+      if (prior === undefined) {
+        words.push(...(await finish([word])))
+        continue
+      }
+      const error = refusedGlobs.get(slot)
+      if (error !== undefined) throw error
+      words.push(...prior)
+    }
+  }
   if (program && spec !== null) {
     words = await programWords(
       words,
@@ -317,6 +398,7 @@ export async function expandArgv(
     words.slice(consumed),
     expanded.slice(0, consumed).map(unmarkGlobs),
     found,
+    searchGrammar,
   )
 }
 

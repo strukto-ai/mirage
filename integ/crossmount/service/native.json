@@ -692,6 +692,247 @@
         "stdout": "/meta/child/x.deny\n",
         "stderr": "find: '/meta/child/x.deny': Permission denied\n"
       }
+    },
+    {
+      "id": "xm_native_grep_private_first",
+      "seq": 961180,
+      "command": "calls /a >/dev/null; calls /b >/dev/null; calls /private >/dev/null; (cd /private && grep -iq hit ./input.txt /b/b.txt)",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "grep: incompatible command grammar for ./input.txt\n"
+      }
+    },
+    {
+      "id": "xm_native_grep_private_last",
+      "seq": 961181,
+      "command": "(cd /private && grep -iq hit /b/b.txt ./input.txt)",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "grep: incompatible command grammar for ./input.txt\n"
+      }
+    },
+    {
+      "id": "xm_native_grep_first_private_operand",
+      "seq": 961182,
+      "command": "grep -in hit /a/absent /b/b.txt /private/second.txt /private/input.txt",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "grep: incompatible command grammar for /private/second.txt\n"
+      }
+    },
+    {
+      "id": "xm_native_grep_missing_private",
+      "seq": 961183,
+      "command": "grep -in hit /b/b.txt /private/absent.txt",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "grep: incompatible command grammar for /private/absent.txt\n"
+      }
+    },
+    {
+      "id": "xm_native_rg_private_first",
+      "seq": 961184,
+      "command": "(cd /private && rg -in hit ./input.txt /b/b.txt)",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "rg: incompatible command grammar for ./input.txt\n"
+      }
+    },
+    {
+      "id": "xm_native_rg_private_last",
+      "seq": 961185,
+      "command": "(cd /private && rg -in hit /b/b.txt ./input.txt)",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "rg: incompatible command grammar for ./input.txt\n"
+      }
+    },
+    {
+      "id": "xm_native_rg_first_private_operand",
+      "seq": 961186,
+      "command": "rg -iq hit /a/absent /b/b.txt /private/second.txt /private/input.txt",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "rg: incompatible command grammar for /private/second.txt\n"
+      }
+    },
+    {
+      "id": "xm_native_rg_missing_private",
+      "seq": 961187,
+      "command": "rg -in --no-messages hit /b/b.txt /private/absent.txt",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "rg: incompatible command grammar for /private/absent.txt\n"
+      }
+    },
+    {
+      "id": "xm_native_explicit_refusal_no_calls",
+      "seq": 961188,
+      "command": "calls /a; calls /b; calls /private",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "xm_native_private_local",
+      "seq": 961189,
+      "command": "(cd /private && grep -i label ./input.txt && rg -i label ./input.txt)",
+      "expect": {
+        "exit": 0,
+        "stdout": "private label: ./input.txt\nprivate label: ./input.txt\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "xm_native_grep_walked_private",
+      "seq": 961190,
+      "command": "grep -r hit /b/absent /walk /b/b.txt",
+      "expect": {
+        "exit": 2,
+        "stdout": "/walk/00-first.txt:hit first\n",
+        "stderr": "grep: /b/absent: No such file or directory\ngrep: incompatible command grammar for /walk/10-private\n"
+      },
+      "note": "A shadow entry places the private mount between two canonical files in the parent backend's listing. The late refusal preserves the first match and the earlier diagnostic."
+    },
+    {
+      "id": "xm_native_rg_walked_private_sorted",
+      "seq": 961191,
+      "command": "rg --no-messages --sort path hit /walk",
+      "expect": {
+        "exit": 2,
+        "stdout": "/walk/00-first.txt:hit first\n",
+        "stderr": "rg: incompatible command grammar for /walk/10-private/input.txt\n"
+      }
+    },
+    {
+      "id": "xm_native_rg_walked_private_stats",
+      "seq": 961192,
+      "command": "rg -q --stats --sort path hit /walk",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "rg: incompatible command grammar for /walk/10-private/input.txt\n"
+      }
+    },
+    {
+      "id": "xm_native_walked_refusal_stops_calls",
+      "seq": 961193,
+      "command": "calls /walk; calls /walk/10-private",
+      "expect": {
+        "exit": 0,
+        "stdout": "grep /walk/00-first.txt\nrg /walk/00-first.txt\nrg /walk/00-first.txt\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "xm_native_rg_messages_last",
+      "seq": 961194,
+      "command": "rg --no-messages --messages hit /a/top.txt/sub /b/b.txt",
+      "expect": {
+        "exit": 2,
+        "stdout": "/b/b.txt:hit b\n",
+        "stderr": "rg: /a/top.txt/sub: Not a directory (os error 20)\n"
+      }
+    },
+    {
+      "id": "xm_native_rg_no_messages_last",
+      "seq": 961195,
+      "command": "rg --messages --no-messages hit /a/top.txt/sub /b/b.txt",
+      "expect": {
+        "exit": 2,
+        "stdout": "/b/b.txt:hit b\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "xm_native_rg_empty_implicit_followed_directory",
+      "seq": 961220,
+      "command": "mkdir /plain/empty-rg /b/empty-rg && ln -s /b/empty-rg /plain/empty-rg/link && cd /plain/empty-rg && rg -L hit",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "rg: No files were searched, which means ripgrep probably applied a filter you didn't expect.\nRunning with --debug will show why files are being skipped.\n"
+      }
+    },
+    {
+      "id": "xm_native_rg_empty_implicit_followed_directory_no_messages",
+      "seq": 961221,
+      "command": "cd /plain/empty-rg && rg -L --no-messages hit",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "xm_native_rg_empty_explicit_followed_directory",
+      "seq": 961222,
+      "command": "cd /plain/empty-rg && rg -L hit .",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "xm_native_rg_empty_followed_directory_list_files",
+      "seq": 961223,
+      "command": "cd /plain/empty-rg && rg -L --files",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "xm_native_rg_empty_implicit_followed_directory_stats",
+      "seq": 961224,
+      "command": "set -o pipefail; cd /plain/empty-rg && rg -L --no-messages --stats hit | grep -E '^0 (matches|files searched)$'",
+      "expect": {
+        "exit": 2,
+        "stdout": "0 matches\n0 files searched\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "xm_native_rg_empty_explicit_followed_directory_summary",
+      "seq": 961225,
+      "command": "set -o pipefail; cd /plain/empty-rg && rg -L --json hit . | jq -c '.data.stats.searches'",
+      "expect": {
+        "exit": 1,
+        "stdout": "0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "xm_native_rg_empty_directory_private_grammar",
+      "seq": 961226,
+      "command": "mkdir /private/empty-rg && ln -s /b/empty-rg /private/empty-rg/link && cd /private/empty-rg && rg -i label",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "xm_native_rg_relative_link_keeps_the_handler_walk_cap",
+      "seq": 961230,
+      "command": "mkdir /plain/capped-root && ln -s /limited/tree /plain/capped-root/linked && (cd /plain && rg -L --sort path hit ./capped-root)",
+      "expect": {
+        "exit": 2,
+        "stdout": "./capped-root/linked/00-first.txt:hit first\n",
+        "stderr": "rg: ./capped-root: stopped after 1 files (walk_limit); narrow the path\n"
+      }
     }
   ]
 }

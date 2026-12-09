@@ -16,6 +16,7 @@ import { Limit, OnExceed, type Producer } from '../../types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 
 const DEFAULT_MAX_LINES = 2000
+const UNLIMITED_WALK_DEFAULT = new Limit({ walkLimit: -1 })
 
 // Null prototype: command names are script-controlled, so a name like
 // `toString` must fall through to the fallback instead of resolving an
@@ -125,6 +126,16 @@ export function walkBound(
     profileLimits,
   )
   return found?.walkLimit ?? -1
+}
+
+/** The owner-wide walk bound, above every handler and backend default. */
+export function configuredWalkBound(
+  mount: LimitMount,
+  command: string,
+  workspaceLimits: Readonly<Record<string, Limit>>,
+  profileLimits: Readonly<Record<string, Limit>>,
+): number {
+  return walkBound(mount, command, UNLIMITED_WALK_DEFAULT, workspaceLimits, profileLimits)
 }
 
 export type MountLookup = (prefix: string) => LimitMount | null

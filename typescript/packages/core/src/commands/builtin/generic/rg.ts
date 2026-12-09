@@ -179,6 +179,11 @@ function last(fl: FlagView, ...names: string[]): string | null {
   return found
 }
 
+/** Whether the last of --no-messages and --messages silences errors. */
+export function messagesSilenced(fl: FlagView): boolean {
+  return last(fl, 'no_messages', 'messages') === 'no_messages'
+}
+
 // Which of -H and -I the line set last, the one ripgrep obeys.
 export function filenameFlag(fl: FlagView): string | null {
   return last(fl, 'with_filename', 'no_filename')
@@ -337,7 +342,7 @@ export function parseFlags(fl: FlagView): RgFlags {
     binary: binaryMode !== 'auto',
     sort: values.sort,
     sortReverse: values.sort_reverse,
-    noMessages: last(fl, 'no_messages', 'messages') === 'no_messages',
+    noMessages: messagesSilenced(fl),
     noIgnoreMessages: last(fl, 'no_ignore_messages', 'ignore_messages') === 'no_ignore_messages',
     threads: values.threads,
     text: binaryMode === 'text',
@@ -482,6 +487,17 @@ function usage(message: string, exitCode = 2): CommandFnResult {
   return [null, new IOResult({ exitCode, stderr: ENC.encode(`${message}\n`) })]
 }
 
+/** Distinguish the synthetic cwd operand from a typed empty path. */
+export function isImplicitCwd(path: PathSpec): boolean {
+  return path.rawPath === IMPLICIT_CWD && path.walkError === null
+}
+
+export function rgTypeListing(f: RgFlags): CommandFnResult | null {
+  if (!f.typeList) return null
+  const types = new FileTypes(f.typeChanges, f.typeSelections)
+  return [formatRecords(typeListing(types.definitions)), new IOResult()]
+}
+
 /**
  * Run ripgrep-style search over backend paths or stdin. Interprets the flags
  * itself (Python `rg` parity), so backend wrappers only wire paths, texts,
@@ -508,8 +524,9 @@ export async function rgGeneric(
   const fl = new FlagView(ctx.flags, specOf('rg'))
   const f = parseFlags(fl)
   if (unbounded !== undefined && f.maxDepth === null) [readdir, stat] = unbounded
+  const listing = rgTypeListing(f)
+  if (listing !== null) return listing
   const types = new FileTypes(f.typeChanges, f.typeSelections)
-  if (f.typeList) return [formatRecords(typeListing(types.definitions)), new IOResult()]
   const notes: string[] = []
   const walk = walkFilter(f, types, await ignoreRules(fl, dispatchOf(ctx), notes))
   let pat: RgProgram | null = null
@@ -540,7 +557,10 @@ export async function rgGeneric(
     }
     const [first = STDIN_OPERAND] = paths
     const mounts = mountsOf(ctx)
-    const rd = mountParentReaddir((p: string) => readdir(toPathspec(p)), mounts, mountRoot(ctx))
+    // Named operands use the dispatcher's listing errors. Only the walk
+    // wrapper can answer empty for a separately searched mount.
+    const operandReaddir = (p: string): Promise<string[]> => readdir(toPathspec(p))
+    const rd = mountParentReaddir(operandReaddir, mounts, mountRoot(ctx))
     const st = mountParentStat((p: string) => stat(toPathspec(p)), mounts)
     if (
       pat !== null &&
@@ -550,7 +570,7 @@ export async function rgGeneric(
       f.searchZip !== true &&
       (f.pre ?? null) === null
     ) {
-      const single = await searchSingle(first, pat, f, st, rd, stream, ctx.signal)
+      const single = await searchSingle(first, pat, f, st, operandReaddir, stream, ctx.signal)
       if (single !== null) return await noted(owned(pat, single), notes, f)
     }
     const warnings: string[] = []
@@ -560,8 +580,7 @@ export async function rgGeneric(
     // them apart.
     const implicit = paths.some(
       (p) =>
-        p.rawPath === IMPLICIT_CWD &&
-        p.walkError === null &&
+        isImplicitCwd(p) &&
         (f.oneFileSystem || mounts === undefined || mounts.descendants(p.virtual).length === 0),
     )
     // A mount below the operand shadows whatever the backend holds there; the
@@ -581,6 +600,7 @@ export async function rgGeneric(
       stopped,
       ignoreReader(ctx.vfs, ctx.scopeRoot),
       notes,
+      { operandReaddir },
     )
     if (f.sort !== null && f.sort !== 'none' && !(f.sort === 'path' && !f.sortReverse)) {
       const listed: Haystack[] = []
@@ -894,7 +914,13 @@ export async function* haystacks(
   stopped: ReadonlySet<string>,
   reader: IgnoreReader | null = null,
   notes: string[] | null = null,
+  options: {
+    operandReaddir?: (path: string) => Promise<string[]>
+    visit?: (operandIndex: number, path: string) => boolean
+    operandOrigin?: (path: PathSpec) => PathSpec | undefined
+  } = {},
 ): AsyncGenerator<Haystack> {
+  const { operandReaddir = rd, visit, operandOrigin } = options
   // ripgrep holds one path that is not a directory to one thread, as it
   // does -j1 and a sort; every other line runs its parallel walker.
   const parallel = runsParallel(f)
@@ -905,11 +931,13 @@ export async function* haystacks(
   // before the rest (14.1.1).
   const ahead: ([FileStat | null, boolean] | null)[] | null = parallel ? [] : null
   if (ahead !== null) {
-    for (const p of paths) ahead.push(await lookedUp(p, st, rd, warnings, several))
+    for (const p of paths) ahead.push(await lookedUp(p, st, operandReaddir, warnings, several))
   }
   for (const [index, p] of paths.entries()) {
     const entry =
-      ahead === null ? await lookedUp(p, st, rd, warnings, several) : (ahead[index] ?? null)
+      ahead === null
+        ? await lookedUp(p, st, operandReaddir, warnings, several)
+        : (ahead[index] ?? null)
     if (entry === null) continue
     const [s, isDir] = entry
     if (isStdin(p)) {
@@ -931,6 +959,7 @@ export async function* haystacks(
       const home = boundary.rootOf(p.virtual)
       crosses = (path) => onOtherMount((q) => boundary.rootOf(q), home, path)
     }
+    const original = operandOrigin?.(p)
     for await (const hit of walkHaystacks(
       rd,
       st,
@@ -946,6 +975,9 @@ export async function* haystacks(
       parallel,
       reader === null ? null : { sources: f.ignoreSources, reader },
       notes,
+      index,
+      visit === undefined ? undefined : (path) => visit(index, path),
+      original?.dotted ?? original?.virtual,
     )) {
       yield hit
       if (stopped.has(p.virtual)) break
@@ -1108,7 +1140,7 @@ async function* searchAll(
       try {
         const opened =
           h.spec === null && h.resolver !== null
-            ? h.resolver.read(h.virtual)
+            ? h.resolver.read(h.logical ?? h.virtual)
             : stream(h.spec ?? toPathspec(h.virtual))
         const pipe = h.spec !== null && isStdin(h.spec)
         let source = opened
@@ -1267,7 +1299,7 @@ async function* searchAll(
 }
 
 // The flags with -H added, unless -I is the line's last word on it.
-export function labelFlags(bag: Record<string, FlagValue>): Record<string, FlagValue> {
+export function labelFlags(bag: Readonly<Record<string, FlagValue>>): Record<string, FlagValue> {
   const flags = { ...bag }
   flagOccurrences(flags).push(...flagOccurrences(bag))
   if (filenameFlag(new FlagView(bag, specOf('rg'))) !== 'no_filename') flags.with_filename = true
@@ -1284,5 +1316,9 @@ export function facts(fl: FlagView, _operands: readonly (string | PathSpec)[]): 
     fl.asBool('type_list') ||
     last(fl, 'one_file_system', 'no_one_file_system') === 'one_file_system'
   )
-  return new LineFacts({ walks, readsSubtree: true })
+  return new LineFacts({
+    walks,
+    walksLinks: walks && last(fl, 'follow', 'no_follow') === 'follow',
+    readsSubtree: true,
+  })
 }

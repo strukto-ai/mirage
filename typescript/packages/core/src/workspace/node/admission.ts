@@ -14,7 +14,8 @@
 
 import { leafOptions, walk } from '../../commands/cli/walk.ts'
 import type { CLI } from '../../commands/cli/types.ts'
-import type { ValueType } from '../../commands/spec/types.ts'
+import type { CommandSpec, ValueType } from '../../commands/spec/types.ts'
+import { isBuiltinGrammar, isSearchCommand } from '../../commands/spec/builtins.ts'
 import {
   callerSignal,
   currentCaller,
@@ -57,7 +58,7 @@ import type { Redirect, TSNodeLike } from '../../shell/types.ts'
 import { NodeType, RedirectKind } from '../../shell/types.ts'
 import { SIGPIPE } from '../../shell/constants.ts'
 import { shellVoice } from '../../shell/voice.ts'
-import { Follow, PathSpec, type LineFacts, type PolicyDecision } from '../../types.ts'
+import { Follow, LineFacts, PathSpec, type PolicyDecision } from '../../types.ts'
 import { makeAbortError } from '../../utils/abort.ts'
 import { getExtension } from '../../utils/filetype.ts'
 import * as globWalk from '../../utils/glob_walk.ts'
@@ -82,6 +83,7 @@ import {
 import { classifyParts } from '../expand/classify/parts.ts'
 import { classifyBarePath } from '../expand/classify/path.ts'
 import { specForCommand, specWordBases, specWordKinds } from '../expand/spec_hints.ts'
+import { NamespaceReader } from '../dispatcher/reader.ts'
 import { INTERPRETER_NAMES, WRITING_PROGRAMS } from '../lookup/constants.ts'
 import { pathProgram } from '../lookup/lookup.ts'
 import {
@@ -292,13 +294,13 @@ export async function classifiedWords(
   session: SessionState,
   registry: MountRegistry,
   literal: readonly boolean[] = [],
+  namespace: Namespace | null = null,
 ): Promise<(string | PathSpec)[]> {
-  const line = [name, ...args]
-  const [wordKinds, wordBases] = wordHints(line, session, registry)
   const spelled = [
     name,
     ...args.map((arg, at) => (literal[at] === true ? globWalk.markGlobs(arg) : arg)),
   ]
+  const [wordKinds, wordBases] = wordHints(spelled, session, registry, namespace)
   const classified = await classifyParts(spelled, registry, session.cwd, wordKinds, wordBases)
   return classified.map((item) => globWalk.literalWord(item))
 }
@@ -549,12 +551,42 @@ export async function gate(
   // No policy can see the command (`unwatched`): the context holds what its
   // run reads, the paths and words its line names, and no policy is asked.
   unwatched = false,
+  flatSpec?: CommandSpec | null,
 ): Promise<[CommandContext, Deny | Ask | null, (Deny | Ask | Route)[]]> {
   const tool = intrinsic || isTool(name, session, registry)
   const env = envSnapshot(session)
-  const reading = readLine(registry, name, args, operands, session.cwd, env, sessionAccess(session))
+  const access = sessionAccess(session)
+  const selected =
+    flatSpec === undefined &&
+    isSearchCommand(name) &&
+    lookup(name, session, registry) === Consumer.MOUNT
+      ? specForCommand(
+          name,
+          registry,
+          session.cwd,
+          args.map((arg, i) =>
+            operands[i] instanceof PathSpec && operands[i].pattern !== null
+              ? arg
+              : globWalk.markGlobs(arg),
+          ),
+          access,
+          namespace?.sessionLinks(session) ??
+            new NamespaceReader(
+              null,
+              () => registry.mountRows(),
+              session.sessionId,
+              () => session.visibility,
+            ),
+        )
+      : null
+  const spec =
+    selected?.kind === 'local-search' || selected?.kind === 'mixed-search'
+      ? selected.spec
+      : flatSpec
+  const privateSearch = isSearchCommand(name) && spec != null && !isBuiltinGrammar(name, spec)
+  const reading = readLine(registry, name, args, operands, session.cwd, env, access, spec)
   const implied =
-    name in CWD_DEFAULT_RAW
+    !privateSearch && name in CWD_DEFAULT_RAW
       ? defaultCwdOperand([name, ...operands], name, registry, session.cwd, stdin)
       : null
   // Each read of the words is a pass over all of them, so a command of a
@@ -562,7 +594,7 @@ export async function gate(
   // lands before the policies are asked.
   const budget = new YieldBudget(callerSignal())
   await budget.run()
-  const facts = lineFacts(name, [name, ...operands], session.cwd)
+  const facts = privateSearch ? new LineFacts() : lineFacts(name, [name, ...operands], session.cwd)
   const follows = facts.follows !== Follow.NONE
   const links =
     namespace !== null && namespace.nodes.size > 0 ? namespace.sessionLinks(session) : null
@@ -610,7 +642,9 @@ export async function gate(
     const literal = operands.map(
       (word) => !(word instanceof PathSpec && word.pattern !== null && word.pattern !== ''),
     )
-    const classified = (await classifiedWords(named, args, session, registry, literal)).slice(1)
+    const classified = (
+      await classifiedWords(named, args, session, registry, literal, namespace)
+    ).slice(1)
     const own = readLine(
       registry,
       named,
@@ -750,6 +784,7 @@ export async function admit(
   // evaluated the command itself and handed it over, which is read in place
   // of asking again; null asks it.
   gated: readonly [CommandContext, Deny | Ask | null, (Deny | Ask | Route)[]] | null = null,
+  flatSpec?: CommandSpec | null,
 ): Promise<Refused | Admitted> {
   const [ctx, asked, answers] =
     gated ??
@@ -768,6 +803,7 @@ export async function admit(
       rulesOnly,
       claimant?.occurrence.source ?? '',
       await unwatched(name, session, registry),
+      flatSpec,
     ))
   const action = await resolved(ctx, asked, registry, signal, claimant)
   if (action === null) {
@@ -814,6 +850,7 @@ export async function admitTest(
     session,
     registry,
     words.map(() => true),
+    namespace,
   )
   const verdict = await admit(
     name,
@@ -944,6 +981,7 @@ export async function loopCommandGate(
     session,
     registry,
     words.map(() => true),
+    namespace,
   )
   return gate(
     name,
@@ -974,6 +1012,7 @@ function wordHints(
   line: readonly string[],
   session: SessionState,
   registry: MountRegistry,
+  namespace: Namespace | null,
 ): [(ValueType | null)[] | null, (string | null)[] | null] {
   const consumed = registry.matchCommandPrefix([...line])
   const joined = line.slice(0, consumed).join(' ')
@@ -1000,12 +1039,21 @@ function wordHints(
   }
   // A wrapper's words are the program's it runs.
   const runs = runsAs(joined, registry)
-  const spec = specForCommand(
+  const { spec } = specForCommand(
     runs,
     registry,
     session.cwd,
     line.slice(consumed),
     sessionAccess(session),
+    consumer === Consumer.MOUNT && isSearchCommand(runs)
+      ? (namespace?.sessionLinks(session) ??
+          new NamespaceReader(
+            null,
+            () => registry.mountRows(),
+            session.sessionId,
+            () => session.visibility,
+          ))
+      : undefined,
   )
   if (spec === null) return [null, null]
   const extra: (ValueType | null)[] = new Array<ValueType | null>(consumed - 1).fill('str')

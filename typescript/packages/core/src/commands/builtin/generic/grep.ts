@@ -237,6 +237,14 @@ export function parseFlags(fl: FlagView): GrepFlags {
   }
 }
 
+export function searchTargetAdmitted(f: GrepFlags, path: PathSpec, info: FileStat): boolean {
+  if (info.type === FileType.DIRECTORY) return f.skipDirectories !== true
+  return (
+    (f.skipDevices !== true || !DEVICE_TYPES.has(info.type) || isStdin(path)) &&
+    fileAdmitted(path.rawPath || path.virtual, f.filters)
+  )
+}
+
 export async function grepGeneric(
   name: string,
   paths: PathSpec[],
@@ -390,7 +398,7 @@ export async function grepGeneric(
       // The probes below go by `virtual`, which cannot carry the walk's
       // verdict on an operand it refused.
       if (p.walkError !== null) throw walkRefusal(p)
-      info = isStdin(p) ? await stat(p) : await (walked ? walkedSt : st)(p.virtual)
+      info = isStdin(p) ? await stat(p) : await walkedSt(p.virtual)
       if (follow !== null && info.type === FileType.DIRECTORY) {
         const here = follow.resolve(p.virtual)
         if (chain.includes(here)) {
@@ -406,7 +414,7 @@ export async function grepGeneric(
       warn(`${name}: ${p.rawPath}: ${reason(error)}`)
       return
     }
-    if (walked && follow !== null && info.type === FileType.SYMLINK) {
+    if (follow !== null && info.type === FileType.SYMLINK) {
       warn(`${name}: ${p.rawPath}: ${posixPhrase('ENOENT')}`)
       return
     }
@@ -444,9 +452,8 @@ export async function grepGeneric(
       return
     }
     if (walked && info.type !== FileType.FILE) return
-    if (f.skipDevices === true && DEVICE_TYPES.has(info.type) && !isStdin(p)) return
+    if (!searchTargetAdmitted(f, p, info)) return
     if (walked && !f.filters.text && BINARY_EXTENSIONS.has(getExtension(p.virtual) ?? '')) return
-    if (!fileAdmitted(p.virtual, f.filters)) return
     if (guarded && writes(p)) {
       warn(`grep: ${p.rawPath}: input file is also the output`)
       return
@@ -509,5 +516,9 @@ export async function grepGeneric(
  */
 export function facts(fl: FlagView, _operands: readonly (string | PathSpec)[]): LineFacts {
   const walks = recurses(fl)
-  return new LineFacts({ walks, readsSubtree: walks })
+  return new LineFacts({
+    walks,
+    walksLinks: walks && fl.asBool('dereference_recursive'),
+    readsSubtree: walks,
+  })
 }

@@ -29,9 +29,10 @@ from mirage.commands.config import (
     registered_commands,
 )
 from mirage.commands.spec import SPECS
+from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.io.types import IOResult, materialize
-from mirage.types import FileStat, PathSpec
+from mirage.types import FileStat, Limit, PathSpec
 from mirage.vfs.ram import RAMVFS
 
 # Set while one of the service's own handlers runs: the reads it makes
@@ -50,21 +51,21 @@ GATE = Gate()
 
 
 class CommandService(RAMVFS):
-    def __init__(self, metadata_only: bool = False) -> None:
-        self.metadata_only = metadata_only
+    def __init__(self, backend: str) -> None:
+        self.metadata_only = backend == "metadata-service"
         super().__init__()
         calls: list[str] = []
         handlers: list[Command] = []
-        dropped = {"grep", "rg"} if metadata_only else set()
+        dropped = {"grep", "rg"} if self.metadata_only else set()
         # The service's own handlers read its store, collecting what they
         # answer while they own it; every other read reaches the refusal
         # below. One with no search of its own lets any read through.
         for name in sorted({"grep", "rg", "rev"} - dropped):
-            handlers.extend(self._search(generic(name), calls))
+            handlers.extend(self._search(generic(name), calls, backend))
         # Without its own search it has no walk of its own either
         # (``supports``): find and du list through readdir, which refuses
         # what it hides.
-        if metadata_only:
+        if self.metadata_only:
             handlers.extend(
                 generic(name, vfs="ram") for name in ("du", "find")
             )
@@ -97,10 +98,35 @@ class CommandService(RAMVFS):
             [show_calls, meter, gate_status]
         )
 
-    def _search(self, original: Command, calls: list[str]) -> list[Command]:
-        @command(original.name, vfs="ram", spec=SPECS[original.name])
+    def _search(
+        self, original: Command, calls: list[str], backend: str
+    ) -> list[Command]:
+        is_search = original.name in {"grep", "rg"}
+        private = backend == "private-search-service" and is_search
+        limit = (
+            Limit(walk_limit=1)
+            if backend == "limited-search-service" and is_search
+            else None
+        )
+        spec = SPECS[original.name]
+        if private:
+            spec = CommandSpec(
+                name=original.name,
+                arguments=(
+                    Argument("-i"),
+                    Argument("paths", type="path", nargs="*"),
+                ),
+            )
+
+        @command(original.name, vfs="ram", spec=spec, limit=limit)
         async def search(accessor, paths, texts, ctx):
             calls.extend(original.name + " " + p.virtual for p in paths)
+            if private:
+                label = FlagView(ctx.flags, spec=spec).as_str("i", "")
+                out = "".join(
+                    f"private {label}: {p.raw_path}\n" for p in paths
+                )
+                return out.encode(), IOResult()
             if original.name == "rev" and paths[0].virtual.endswith(".gated"):
                 if GATE.ready is None:
                     GATE.ready = asyncio.Event()

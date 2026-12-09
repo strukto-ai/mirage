@@ -70,6 +70,12 @@ export async function beforeFullWalk(
   }
 }
 
+/** The allowance of one walked file across candidate handlers. */
+export interface WalkFileCharge {
+  checkOwner: (limit: number) => boolean
+  chargeHandler: (limit: number) => boolean
+}
+
 /**
  * The entries one walk of an operand may still list.
  *
@@ -84,6 +90,8 @@ export async function beforeFullWalk(
 export class WalkBudget {
   readonly spent = new Map<string, number>()
   readonly stopped: string[] = []
+  private readonly stoppedOwners = new Set<string>()
+  private readonly reportedLimits = new Map<string, Set<number>>()
   private last: [string, number, string] | null = null
 
   constructor(
@@ -92,31 +100,37 @@ export class WalkBudget {
   ) {}
 
   /**
-   * The `walkLimit` of `directory` and the folder its entries count under.
+   * The `walkLimit` of `directory` and the mount its entries count under.
    * The last directory asked is kept: a listing charges each of its entries
    * to the same one.
    */
-  private counted(directory: string): [number, string] {
+  private counted(directory: string, countUnlimited = false): [number, string] {
     const last = this.last
-    if (last !== null && last[0] === directory) return [last[1], last[2]]
+    if (last !== null && last[0] === directory && (last[2] !== '' || !countUnlimited))
+      return [last[1], last[2]]
     const limit = this.mounts?.walkLimit?.(directory) ?? -1
-    const folder = limit >= 0 ? this.folderOf(directory) : ''
-    this.last = [directory, limit, folder]
-    return [limit, folder]
+    const owner =
+      limit >= 0 || countUnlimited ? rstripSlash(this.mounts?.rootOf(directory) ?? '/') || '/' : ''
+    this.last = [directory, limit, owner]
+    return [limit, owner]
   }
 
-  private folderOf(directory: string): string {
-    const top = rstripSlash(this.operand.virtual)
-    const root = rstripSlash(this.mounts?.rootOf(directory) ?? '/')
-    if (root.startsWith(`${top}/`)) return root
-    return top === '' ? '/' : top
+  private limitScope(owner: string): PathSpec {
+    const below = `${rstripSlash(this.operand.virtual)}/`
+    return owner !== '/' && owner.startsWith(below) ? PathSpec.fromStrPath(owner) : this.operand
   }
 
-  private stop(folder: string, limit: number): void {
-    const top = rstripSlash(this.operand.virtual) || '/'
-    const at = folder === top ? this.operand : PathSpec.fromStrPath(folder)
-    const line = new WalkLimitError(at, limit).message
-    if (!this.stopped.includes(line)) this.stopped.push(line)
+  private stop(owner: string, limit: number, stopsOwner = true): WalkLimitError | null {
+    if (stopsOwner) this.stoppedOwners.add(owner)
+    const scope = this.limitScope(owner)
+    const key = scope.rawPath || '.'
+    const reported = this.reportedLimits.get(key) ?? new Set<number>()
+    if (reported.has(limit)) return null
+    reported.add(limit)
+    this.reportedLimits.set(key, reported)
+    const error = new WalkLimitError(scope, limit)
+    this.stopped.push(error.message)
+    return error
   }
 
   /**
@@ -125,15 +139,62 @@ export class WalkBudget {
    * folder's count is out, which records the stop.
    */
   spend(directory: string): boolean {
-    const [limit, folder] = this.counted(directory)
+    const [limit, owner] = this.counted(directory)
     if (limit < 0) return true
-    const used = this.spent.get(folder) ?? 0
+    const used = this.spent.get(owner) ?? 0
     if (used < limit) {
-      this.spent.set(folder, used + 1)
+      this.spent.set(owner, used + 1)
       return true
     }
-    this.stop(folder, limit)
+    this.stop(owner, limit)
     return false
+  }
+
+  /** Whether this walk has already reported a stop on the effective path's owner. */
+  stoppedAt(directory: string): boolean {
+    return this.stoppedOwners.size > 0 && this.stoppedOwners.has(this.counted(directory)[1])
+  }
+
+  /** Charge a native directory read against this walk and its own cap. */
+  chargeRead(
+    directory: string,
+    scope: PathSpec,
+    localLimit: number,
+    read: number,
+    stopsOwner = false,
+  ): void {
+    const [, owner] = this.counted(directory, true)
+    const used = this.spent.get(owner) ?? 0
+    if (localLimit >= 0 && localLimit <= used) {
+      if (!stopsOwner && used === read) throw new WalkLimitError(scope, localLimit)
+      throw (
+        this.stop(owner, localLimit, stopsOwner) ??
+        new WalkLimitError(this.limitScope(owner), localLimit)
+      )
+    }
+    this.spent.set(owner, used + 1)
+  }
+
+  /** Charge a walked file before its handler runs. Fallbacks reuse its position. */
+  fileCharge(virtual: string): WalkFileCharge {
+    const [, owner] = this.counted(virtual, true)
+    const position = this.spent.get(owner) ?? 0
+    const withinLimit = (limit: number, stopsOwner: boolean): boolean => {
+      if (limit >= 0 && limit <= position) {
+        const failure = this.stop(owner, limit, stopsOwner)
+        if (failure !== null) throw failure
+        return false
+      }
+      return true
+    }
+    return {
+      checkOwner: (limit) => withinLimit(limit, true),
+      chargeHandler: (limit) => {
+        if (!withinLimit(limit, false)) return false
+        this.spent.set(owner, position + 1)
+        return true
+      },
+    }
   }
 
   /**
@@ -141,10 +202,10 @@ export class WalkBudget {
    * records the stop and is not listed at all.
    */
   opens(directory: string): boolean {
-    const [limit, folder] = this.counted(directory)
+    const [limit, owner] = this.counted(directory)
     if (limit < 0) return true
-    if ((this.spent.get(folder) ?? 0) < limit) return true
-    this.stop(folder, limit)
+    if ((this.spent.get(owner) ?? 0) < limit) return true
+    this.stop(owner, limit)
     return false
   }
 
@@ -155,9 +216,9 @@ export class WalkBudget {
    * the walk.
    */
   listingLimit(directory: string): number | null {
-    const [limit, folder] = this.counted(directory)
+    const [limit, owner] = this.counted(directory)
     if (limit < 0) return null
-    const used = this.spent.get(folder) ?? 0
+    const used = this.spent.get(owner) ?? 0
     return Math.max(limit - used, 0) + 1
   }
 

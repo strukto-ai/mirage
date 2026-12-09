@@ -17,10 +17,13 @@ from dataclasses import dataclass
 from enum import Enum, StrEnum
 from typing import Callable, NamedTuple
 
-from mirage.commands.config import AggregateFn
+from mirage.commands.builtin.utils.tree import WalkFileCharge
+from mirage.commands.config import AggregateFn, WalkScopeCharge
 from mirage.io import IOResult
 from mirage.io.types import ByteSource
 from mirage.types import FileStat, PathSpec
+
+OperandOrigin = Callable[[PathSpec], PathSpec | None]
 
 
 class Strategy(Enum):
@@ -121,6 +124,10 @@ class OwnedScope:
     error: OSError | None = None
     diagnostic: str | None = None
     scope_root: str | None = None
+    warning: str | None = None
+    resolve_hint: PathSpec | None = None
+    charge_walk_read: WalkScopeCharge | None = None
+    charge_walk_file: WalkFileCharge | None = None
 
 
 @dataclass(frozen=True, slots=True)

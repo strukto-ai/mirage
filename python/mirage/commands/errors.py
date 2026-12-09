@@ -27,3 +27,14 @@ class UsageError(ValueError):
     def __init__(self, message: str, exit_code: int = 2) -> None:
         super().__init__(message)
         self.exit_code = exit_code
+
+
+class IncompatibleSearchGrammar(Exception):
+    """A composed search reached a handler with a different grammar."""
+
+    def __init__(self, command: str, operand: str) -> None:
+        self.command = command
+        self.operand = operand
+        super().__init__(
+            f"{command}: incompatible command grammar for {operand}"
+        )

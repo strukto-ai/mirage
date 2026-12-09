@@ -51,7 +51,7 @@ const grep: CommandFn = async (_accessor, paths, texts, ctx) => {
     readdir,
     matches === null
       ? await searchReads(files, 'grep', resolved, texts, ctx)
-      : cappedReads(files.read, resolved, mountsOf(ctx))[0],
+      : cappedReads(files.read, resolved, mountsOf(ctx), undefined, ctx.chargeWalkRead)[0],
   )
 }
 

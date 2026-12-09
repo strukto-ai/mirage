@@ -21,6 +21,7 @@ import pytest
 from mirage.cache.index import NULL_INDEX
 from mirage.commands.builtin.utils.tree import WalkBudget, tree_walk
 from mirage.errors.fs import enotdir, enotsup, walk_declined
+from mirage.errors.types import WalkLimitError
 from mirage.types import FileStat, FileType, MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.view.types import MountView
@@ -374,6 +375,19 @@ def test_a_walk_budget_charges_each_mount_under_its_own_root():
     assert [budget.spend("/m/d") for _ in range(3)] == [True, True, False]
     assert all(budget.spend("/n") for _ in range(3))
     assert budget.stopped == [f"/m: {STOP.format(2)}"]
+
+
+def test_a_native_walk_keeps_a_stricter_scope_limit():
+    budget = WalkBudget(PathSpec.from_str_path("/m/d"), _limits({"/m/": 2}))
+    scope = PathSpec.from_str_path("/m/d/native")
+    budget.charge_read(scope.virtual, scope, 1, 0)
+    with pytest.raises(WalkLimitError) as local:
+        budget.charge_read(scope.virtual, scope, 1, 1)
+    assert str(local.value) == f"/m/d/native: {STOP.format(1)}"
+    assert budget.spend("/m/d/split")
+    with pytest.raises(WalkLimitError) as shared:
+        budget.charge_read(scope.virtual, scope, 2, 0, True)
+    assert str(shared.value) == f"/m/d: {STOP.format(2)}"
 
 
 @pytest.mark.parametrize("raw, shown", [("d", "d"), ("", ".")])

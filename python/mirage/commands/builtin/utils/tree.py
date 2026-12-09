@@ -88,6 +88,19 @@ async def before_full_walk(
         logger.debug("walk guard at %s: %s", path.virtual, exc)
 
 
+@dataclass(frozen=True, slots=True)
+class WalkFileCharge:
+    """The allowance of one walked file across candidate handlers.
+
+    Args:
+        check_owner (Callable): check a configured owner bound without charging.
+        charge_handler (Callable): count the file at the admitted handler's bound.
+    """
+
+    check_owner: Callable[[int], bool]
+    charge_handler: Callable[[int], bool]
+
+
 @dataclass(slots=True)
 class WalkBudget:
     """The entries one walk of an operand may still list.
@@ -102,7 +115,7 @@ class WalkBudget:
     Args:
         operand (PathSpec): the walked operand.
         mounts (MountView | None): the mount table; None counts nothing.
-        spent (dict[str, int]): entries charged per counted folder.
+        spent (dict[str, int]): entries charged per mount root.
         stopped (list[str]): the stop lines, without the command's name,
             in the order the walk met them.
     """
@@ -111,45 +124,66 @@ class WalkBudget:
     mounts: MountView | None
     spent: dict[str, int] = field(default_factory=dict)
     stopped: list[str] = field(default_factory=list)
+    _stopped_owners: set[str] = field(
+        default_factory=set, init=False, repr=False
+    )
+    _reported_limits: set[tuple[str, int]] = field(
+        default_factory=set, init=False, repr=False
+    )
     _last: tuple[str, int, str] | None = field(default=None, repr=False)
 
-    def _counted(self, directory: str) -> tuple[int, str]:
-        """The ``walk_limit`` of ``directory`` and the folder its entries
+    def _counted(
+        self, directory: str, count_unlimited: bool = False
+    ) -> tuple[int, str]:
+        """The ``walk_limit`` of ``directory`` and the mount its entries
         count under. The last directory asked is kept: a listing charges
         each of its entries to the same one.
 
         Args:
             directory (str): virtual path of the directory.
+            count_unlimited (bool): also count reads where a later handler
+                may declare a finite limit.
         """
         last = self._last
-        if last is not None and last[0] == directory:
+        if (
+            last is not None
+            and last[0] == directory
+            and (last[2] or not count_unlimited)
+        ):
             return last[1], last[2]
         if self.mounts is None or self.mounts.walk_limit is None:
             limit = -1
         else:
             limit = self.mounts.walk_limit(directory)
-        folder = self._folder(directory) if limit >= 0 else ""
-        self._last = (directory, limit, folder)
-        return limit, folder
-
-    def _folder(self, directory: str) -> str:
-        assert self.mounts is not None
-        top = self.operand.virtual.rstrip("/")
-        root = self.mounts.root_of(directory).rstrip("/")
-        return root if root.startswith(top + "/") else top or "/"
-
-    def _stop(self, folder: str, limit: int) -> None:
-        top = self.operand.virtual.rstrip("/") or "/"
-        line = str(
-            WalkLimitError(
-                self.operand
-                if folder == top
-                else PathSpec.from_str_path(folder),
-                limit,
-            )
+        owner = (
+            self.mounts.root_of(directory).rstrip("/") or "/"
+            if (limit >= 0 or count_unlimited) and self.mounts is not None
+            else ""
         )
-        if line not in self.stopped:
-            self.stopped.append(line)
+        self._last = (directory, limit, owner)
+        return limit, owner
+
+    def _limit_scope(self, owner: str) -> PathSpec:
+        below = self.operand.virtual.rstrip("/") + "/"
+        return (
+            PathSpec.from_str_path(owner)
+            if owner != "/" and owner.startswith(below)
+            else self.operand
+        )
+
+    def _stop(
+        self, owner: str, limit: int, stops_owner: bool = True
+    ) -> WalkLimitError | None:
+        if stops_owner:
+            self._stopped_owners.add(owner)
+        scope = self._limit_scope(owner)
+        key = (scope.raw_path or ".", limit)
+        if key in self._reported_limits:
+            return None
+        self._reported_limits.add(key)
+        error = WalkLimitError(scope, limit)
+        self.stopped.append(str(error))
+        return error
 
     def spend(self, directory: str) -> bool:
         """Charge one entry ``directory`` lists, or the one file a search
@@ -163,15 +197,85 @@ class WalkBudget:
             bool: True if the walk may keep the entry, False once its
             folder's count is out, which records the stop.
         """
-        limit, folder = self._counted(directory)
+        limit, owner = self._counted(directory)
         if limit < 0:
             return True
-        used = self.spent.get(folder, 0)
+        used = self.spent.get(owner, 0)
         if used < limit:
-            self.spent[folder] = used + 1
+            self.spent[owner] = used + 1
             return True
-        self._stop(folder, limit)
+        self._stop(owner, limit)
         return False
+
+    def stopped_at(self, directory: str) -> bool:
+        """Whether this walk has already reported a stop on the owner.
+
+        Args:
+            directory (str): effective virtual path reached by the walk.
+        """
+        return (
+            bool(self._stopped_owners)
+            and self._counted(directory)[1] in self._stopped_owners
+        )
+
+    def charge_read(
+        self,
+        directory: str,
+        scope: PathSpec,
+        local_limit: int,
+        read: int,
+        stops_owner: bool = False,
+    ) -> None:
+        """Charge a native directory read against this walk and its own cap.
+
+        Args:
+            directory (str): effective path of the directory.
+            scope (PathSpec): the native scope's logical operand.
+            local_limit (int): the native handler's resolved limit.
+            read (int): files charged within this native run so far.
+            stops_owner (bool): the configured bound applies to every handler.
+        """
+        _, owner = self._counted(directory, count_unlimited=True)
+        used = self.spent.get(owner, 0)
+        if 0 <= local_limit <= used:
+            if not stops_owner and used == read:
+                raise WalkLimitError(scope, local_limit)
+            error = self._stop(owner, local_limit, stops_owner)
+            raise (
+                error
+                if error is not None
+                else WalkLimitError(self._limit_scope(owner), local_limit)
+            )
+        self.spent[owner] = used + 1
+
+    def file_charge(self, virtual: str) -> WalkFileCharge:
+        """Charge a walked file before its handler runs. A fallback uses the
+        same position but still obeys its own resolved limit.
+
+        Args:
+            virtual (str): the walked file's effective virtual path.
+        """
+        _, owner = self._counted(virtual, count_unlimited=True)
+        position = self.spent.get(owner, 0)
+
+        def within_limit(limit: int, *, stops_owner: bool) -> bool:
+            if 0 <= limit <= position:
+                failure = self._stop(owner, limit, stops_owner)
+                if failure is not None:
+                    raise failure
+                return False
+            return True
+
+        def check_owner(limit: int) -> bool:
+            return within_limit(limit, stops_owner=True)
+
+        def charge_handler(limit: int) -> bool:
+            if not within_limit(limit, stops_owner=False):
+                return False
+            self.spent[owner] = position + 1
+            return True
+
+        return WalkFileCharge(check_owner, charge_handler)
 
     def opens(self, directory: str) -> bool:
         """Whether the walk may still list ``directory``; a folder whose
@@ -180,12 +284,12 @@ class WalkBudget:
         Args:
             directory (str): virtual path of the directory.
         """
-        limit, folder = self._counted(directory)
+        limit, owner = self._counted(directory)
         if limit < 0:
             return True
-        if self.spent.get(folder, 0) < limit:
+        if self.spent.get(owner, 0) < limit:
             return True
-        self._stop(folder, limit)
+        self._stop(owner, limit)
         return False
 
     def listing_limit(self, directory: str) -> int | None:
@@ -197,10 +301,10 @@ class WalkBudget:
         Args:
             directory (str): virtual path of the directory.
         """
-        limit, folder = self._counted(directory)
+        limit, owner = self._counted(directory)
         if limit < 0:
             return None
-        used = self.spent.get(folder, 0)
+        used = self.spent.get(owner, 0)
         return max(limit - used, 0) + 1
 
     async def listing(

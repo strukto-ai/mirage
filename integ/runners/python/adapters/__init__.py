@@ -3036,11 +3036,16 @@ Service = (
 async def build_ram(
     mount: dict, run_id: str, service: Service | None
 ) -> tuple[object, Callable[[], Awaitable[None]]]:
+    backend = mount.get("backend")
     vfs = (
-        CommandService(
-            metadata_only=mount.get("backend") == "metadata-service"
+        CommandService(backend)
+        if backend
+        in (
+            "command-service",
+            "metadata-service",
+            "private-search-service",
+            "limited-search-service",
         )
-        if mount.get("backend") in ("command-service", "metadata-service")
         else _ram(mount)
     )
     # Before mounting, so a file can sit under a child mount's root.

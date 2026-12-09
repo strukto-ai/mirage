@@ -10,6 +10,7 @@ from mirage.commands.builtin.utils.paths import dispatch_stat
 from mirage.commands.builtin.utils.stream import is_stdin, resolve_source
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
+from mirage.commands.spec.builtins import is_search_command
 from mirage.commands.spec.flag_view import FlagBag, FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.core.jq import load_failure
@@ -292,7 +293,7 @@ async def prepare_program(
             stdin,
             IOResult(exit_code=2, stderr=RG_STDIN_SEARCHED.encode()),
         )
-    out = dict(flags)
+    out = FlagBag(flags) if is_search_command(name) else dict(flags)
     out.pop(key)
     if name in ("grep", "rg", "zgrep"):
         inline = fl.as_list("regexp")

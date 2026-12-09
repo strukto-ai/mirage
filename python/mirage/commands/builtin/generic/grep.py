@@ -293,6 +293,23 @@ def parse_flags(fl: FlagView, never_match: bool) -> GrepFlags:
     )
 
 
+def search_target_admitted(
+    f: GrepFlags, path: PathSpec, info: FileStat
+) -> bool:
+    """Whether grep searches an operand with known metadata.
+
+    Args:
+        f (GrepFlags): effective search flags.
+        path (PathSpec): operand with its original spelling.
+        info (FileStat): metadata visible to the search.
+    """
+    if info.type == FileType.DIRECTORY:
+        return not f.skip_directories
+    return (
+        not f.skip_devices or info.type not in DEVICE_TYPES or is_stdin(path)
+    ) and file_admitted(path.raw_path or path.virtual, f.filters)
+
+
 def line_warnings(fl: FlagView, matcher: LineRegex | None) -> bytes:
     """What grep warns once for the line, before it reads a file: an
     obsolete -u, then the pattern's compile-time warnings.
@@ -437,7 +454,7 @@ async def grep_generic(
             info = (
                 FileStat(name="-", type=FileType.FIFO)
                 if is_stdin(p)
-                else await (walked_st if walked else st)(p.virtual)
+                else await walked_st(p.virtual)
             )
             if follow is not None and info.type == FileType.DIRECTORY:
                 here = follow.resolve(p.virtual)
@@ -455,7 +472,7 @@ async def grep_generic(
         except WALK_ERRORS as exc:
             warn(f"grep: {p.raw_path}: {_reason(exc)}")
             return
-        if walked and follow is not None and info.type == FileType.SYMLINK:
+        if follow is not None and info.type == FileType.SYMLINK:
             warn(f"grep: {p.raw_path}: {posix_phrase(FsCondition.ENOENT)}")
             return
         if info.type == FileType.DIRECTORY:
@@ -491,15 +508,13 @@ async def grep_generic(
             return
         if walked and info.type != FileType.FILE:
             return
-        if f.skip_devices and info.type in DEVICE_TYPES and not is_stdin(p):
-            return
         if (
             walked
             and not f.filters.text
             and get_extension(p.virtual) in BINARY_EXTENSIONS
         ):
             return
-        if not file_admitted(p.virtual, f.filters):
+        if not search_target_admitted(f, p, info):
             return
         if guarded and writes(p):
             warn(f"grep: {p.raw_path}: input file is also the output")
@@ -563,4 +578,8 @@ def facts(fl: FlagView, operands: Sequence[str | PathSpec]) -> LineFacts:
         operands (Sequence[str | PathSpec]): the line's operands.
     """
     walks = recurses(fl)
-    return LineFacts(walks=walks, reads_subtree=walks)
+    return LineFacts(
+        walks=walks,
+        walks_links=walks and fl.as_bool("dereference_recursive"),
+        reads_subtree=walks,
+    )

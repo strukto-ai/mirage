@@ -5,7 +5,7 @@ import { UsageError } from '../../errors.ts'
 import { osErrorText } from '../rg_scan.ts'
 import { dispatchStat } from '../utils/paths.ts'
 import { isStdin, resolveSource } from '../utils/stream.ts'
-import { specOf } from '../../spec/index.ts'
+import { isSearchCommand, specOf } from '../../spec/builtins.ts'
 import { FlagView, flagOccurrences } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import { loadFailure } from '../../../core/jq/index.ts'
@@ -241,7 +241,8 @@ export async function prepareProgram(
     ]
   }
   const out = Object.fromEntries(Object.entries(bag).filter(([name]) => name !== key))
-  if (name === 'grep' || name === 'rg' || name === 'zgrep') {
+  if (isSearchCommand(name)) flagOccurrences(out).push(...flagOccurrences(bag))
+  if (isSearchCommand(name) || name === 'zgrep') {
     const expressions = fl.asList('regexp')
     let pattern = expressions.length > 0 ? expressions.join('\n') : null
     for (const data of pieces) pattern = mergePatternList(pattern, data)

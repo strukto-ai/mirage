@@ -99,7 +99,7 @@ async def dispatch_stat(dispatch: DispatchFn, path: PathSpec) -> FileStat:
 
 
 async def resolve_path_stat(
-    dispatch: DispatchFn, path: PathSpec
+    dispatch: DispatchFn, path: PathSpec, *, preserve_loop: bool = False
 ) -> FileStat | None:
     """What a path is, asked on both channels a backend can answer on.
 
@@ -124,17 +124,19 @@ async def resolve_path_stat(
     Args:
         dispatch (DispatchFn): op dispatcher.
         path (PathSpec): path to resolve.
+        preserve_loop (bool): propagate ELOOP rather than treating it as absent.
     """
     stat: FileStat | None
+    absent = MISS_ERRORS if preserve_loop else _ABSENT
     try:
         stat, _ = await dispatch("stat", path)
-    except _ABSENT:
+    except absent:
         stat = None
     if stat is not None:
         return stat
     try:
         entries, _ = await dispatch("readdir", path)
-    except _ABSENT:
+    except absent:
         return None
     if not entries:
         return None
@@ -144,15 +146,20 @@ async def resolve_path_stat(
     )
 
 
-async def _stat_through(files: Files, path: str | PathSpec) -> FileStat | None:
+async def _stat_through(
+    files: Files, path: str | PathSpec, *, preserve_loop: bool
+) -> FileStat | None:
     """``resolve_path_stat`` through the command's files.
 
     Args:
         files (Files): the command's files.
         path (str | PathSpec): absolute virtual path.
+        preserve_loop (bool): propagate ELOOP rather than treating it as absent.
     """
     return await resolve_path_stat(
-        files.dispatch, PathSpec.from_str_path(path, cwd="/")
+        files.dispatch,
+        PathSpec.from_str_path(path, cwd="/"),
+        preserve_loop=preserve_loop,
     )
 
 
@@ -169,15 +176,22 @@ async def _readdir_through(files: Files, path: str) -> list[str]:
     return list(entries)
 
 
-def vfs_stat_path(files: Files | None) -> StatPath | None:
+def vfs_stat_path(
+    files: Files | None, *, preserve_loop: bool = False
+) -> StatPath | None:
     """Stat one path through the command's files, which answer wherever
     it lives (a ``find -L`` start point may sit on another mount); None
     outside a workspace.
 
     Args:
         files (Files | None): the command's files.
+        preserve_loop (bool): propagate ELOOP rather than treating it as absent.
     """
-    return None if files is None else partial(_stat_through, files)
+    return (
+        None
+        if files is None
+        else partial(_stat_through, files, preserve_loop=preserve_loop)
+    )
 
 
 def vfs_readdir_path(files: Files | None) -> ReaddirPath | None:

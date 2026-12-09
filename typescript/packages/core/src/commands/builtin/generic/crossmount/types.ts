@@ -15,8 +15,11 @@
 import type { ByteSource, IOResult } from '../../../../io/types.ts'
 import type { FindExpr } from '../../../../rs/find.ts'
 import type { FileStat, PathSpec } from '../../../../types.ts'
-import type { AggregateFn } from '../../../config.ts'
+import type { AggregateFn, WalkScopeCharge } from '../../../config.ts'
+import type { WalkFileCharge } from '../../utils/tree.ts'
 import type { FlagValue } from '../../../spec/types.ts'
+
+export type OperandOrigin = (path: PathSpec) => PathSpec | undefined
 
 // How a cross-mount command combines per-mount work.
 //
@@ -104,6 +107,8 @@ export type RunSingle = (
     find?: FindExpr
     // The root of the mount a cross-mount search's operand is on.
     scopeRoot?: string
+    chargeWalkRead?: WalkScopeCharge
+    chargeWalkFile?: WalkFileCharge
   },
 ) => Promise<CrossResult>
 
@@ -118,8 +123,12 @@ export interface OwnedScope {
   walked: boolean
   stat?: FileStat
   diagnostic?: string
+  warning?: string
   error?: Error
   scopeRoot?: string
+  resolveHint?: PathSpec
+  chargeWalkRead?: WalkScopeCharge
+  chargeWalkFile?: WalkFileCharge
 }
 
 /**

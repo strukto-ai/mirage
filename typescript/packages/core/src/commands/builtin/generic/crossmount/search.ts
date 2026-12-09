@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { combinedExit } from './fanout/exit.ts'
-import { ownedScopes } from './scopes.ts'
-import type { CrossResult, RunSingle, OwnedScope } from './types.ts'
+import { crossesOwners, indexedLinkNames, ownedScopes } from './scopes.ts'
+import type { CrossResult, RunSingle, OwnedScope, OperandOrigin } from './types.ts'
 import { operandOutput, runSeparator } from './utils.ts'
 import { filenameMode, lineWarnings, parseFlags } from '../grep.ts'
 import {
@@ -29,32 +29,55 @@ import {
   jsonSummary,
   runsParallel,
   sortHaystacks,
+  rgTypeListing,
+  isImplicitCwd,
+  NOTHING_SEARCHED,
 } from '../rg.ts'
 import type { GrepFlags } from '../../grep_binary.ts'
 import { patternArg, compilePattern } from '../../grep_pattern.ts'
 import type { LineRegex } from '../../../../rs/regex.ts'
 import { dirAdmitted, fileAdmitted } from '../../grep_select.ts'
-import { isStdin, resolveSource } from '../../utils/stream.ts'
+import { isStdin } from '../../utils/stream.ts'
+import { IncompatibleSearchGrammar } from '../../../errors.ts'
 import { BINARY_EXTENSIONS, getExtension } from '../../../../utils/filetype.ts'
-import { specOf } from '../../../spec/builtins.ts'
+import { specOf, type SearchName } from '../../../spec/builtins.ts'
 import { FlagView, flagOccurrences } from '../../../spec/flag_view.ts'
 import type { FlagValue } from '../../../spec/types.ts'
-import { IOResult, materialize, type ByteSource } from '../../../../io/types.ts'
+import { IOResult, materialize } from '../../../../io/types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { FileType, PathSpec, type FileStat } from '../../../../types.ts'
 import { WalkBudget } from '../../utils/tree.ts'
-import { rstripSlash } from '../../../../utils/slash.ts'
 import { walkErrorLine, type Haystack } from '../../rg_scan.ts'
 import { Totals, splitFooter, type RgFlags } from '../../rg_search.ts'
 import { formatTotals, openRg } from '../../rg_stream.ts'
 import { formatRecords } from '../../utils/output.ts'
 import { concat } from '../../../../utils/bytes.ts'
+import { makeAbortError } from '../../../../utils/abort.ts'
 import { chunks } from '../../../../io/cooperative.ts'
 import { currentCaller, withCaller } from '../../../../context/session_context.ts'
 import { LinkResolver, linkView, mountView } from '../../utils/links.ts'
+import { isFsError } from '../../../../errors/fs.ts'
 import { fsErrorLine } from '../../../../errors/render.ts'
 import { byteView, encodeText } from '../../../../shell/bytes.ts'
 import type { Files } from '../../../../workspace/files.ts'
+
+export interface SearchRequest {
+  readonly name: SearchName
+  readonly paths: readonly PathSpec[]
+  readonly texts: readonly string[]
+  readonly flags: Readonly<Record<string, FlagValue>>
+}
+
+export interface SearchContext {
+  readonly dispatch: DispatchFn
+  readonly runNative: RunSingle
+  readonly files: Files | undefined
+  readonly cwd: string
+  readonly utf8: boolean
+  readonly signal: AbortSignal | undefined
+  readonly requiresFileScopes?: ((virtual: string) => boolean) | undefined
+  readonly operandOrigin?: OperandOrigin | undefined
+}
 
 function admitGrep(flags: GrepFlags, path: PathSpec, stat: FileStat): boolean {
   if (stat.type === FileType.DIRECTORY) return dirAdmitted(path.virtual, flags.filters)
@@ -69,32 +92,40 @@ function admitGrep(flags: GrepFlags, path: PathSpec, stat: FileStat): boolean {
  * use its metadata walker, then delegate each selected file. Content
  * always stays with the registered handler. */
 export async function runSearch(
-  name: string,
-  paths: readonly PathSpec[],
-  texts: readonly string[],
-  bag: Record<string, FlagValue>,
-  dispatch: DispatchFn,
-  runSingle: RunSingle,
-  cwd: string,
-  vfs?: Files,
-  stdin: ByteSource | null = null,
-  utf8 = false,
-  signal?: AbortSignal,
+  request: SearchRequest,
+  context: SearchContext,
 ): Promise<CrossResult> {
+  const { name, paths, texts, flags } = request
+  const { dispatch, runNative, files, cwd, utf8, signal, operandOrigin } = context
   const started = performance.now()
-  const view = new FlagView(bag, specOf(name))
+  const view = new FlagView(flags, specOf(name))
   const grep = name === 'grep' ? parseFlags(view) : null
   const rg = name === 'rg' ? parseRgFlags(view) : null
+  const listing = rg === null ? null : rgTypeListing(rg)
+  if (listing !== null) return listing
   // --ignore-file's rules judge every walked file, the ones a nested mount
   // turns into operands of their own runs too; each run reads them again, so
   // a file that could not be read is noted once, here.
   const notes: string[] = []
   const ignores = rg === null ? null : await ignoreRules(view, dispatch, notes)
-  const nested = paths.some((p) => (mountView(vfs)?.descendants(p.virtual).length ?? 0) > 0)
-  const linked = paths.some((p) => (linkView(vfs)?.subtree(p.virtual).length ?? 0) > 0)
+  const nested = paths.some((p) => (mountView(files)?.descendants(p.virtual).length ?? 0) > 0)
+  const links = linkView(files)
+  const linkNames =
+    links !== undefined && (grep?.dereference === true || rg?.follow === true)
+      ? indexedLinkNames(links)
+      : undefined
+  const linked =
+    rg !== null &&
+    links !== undefined &&
+    paths.some((p) =>
+      linkNames === undefined
+        ? links.subtree(p.virtual).length > 0
+        : linkNames(p.virtual)[Symbol.iterator]().next().done !== true,
+    )
   const planned =
     rg !== null &&
     (linked ||
+      (operandOrigin !== undefined && paths.some((path) => operandOrigin(path) !== undefined)) ||
       rg.sort !== null ||
       (nested &&
         (rg.maxDepth !== null ||
@@ -102,7 +133,6 @@ export async function runSearch(
           rg.oneFileSystem ||
           filtersFiles(rg) ||
           ignores?.empty === false)))
-  if (rg?.typeList) return runSingle(name, paths.slice(0, 1), [...texts], bag)
   let matcher: LineRegex | null = null
   if (grep !== null) {
     const pattern = patternArg(texts, view)
@@ -127,19 +157,7 @@ export async function runSearch(
   const quiet = grep?.quiet ?? rg?.quiet ?? false
   // -q stops at the first match, but --stats and --json count every file.
   const stops = quiet && !(rg !== null && (rg.stats === true || rg.json === true))
-  const input = resolveSource(stdin)
-  const execute = (
-    cmd: string,
-    operands: PathSpec[],
-    words: string[],
-    bag: Record<string, FlagValue>,
-    scopeRoot: string | undefined,
-  ): Promise<CrossResult> =>
-    runSingle(cmd, operands, words, bag, {
-      stdin: operands.some((p) => isStdin(p)) ? input : null,
-      ...(scopeRoot !== undefined ? { scopeRoot } : {}),
-    })
-  const owners = paths.map((p) => mountView(vfs)?.rootOf(p.virtual))
+  const owners = paths.map((p) => mountView(files)?.rootOf(p.virtual))
   const walk = rg === null ? null : walkFilter(rg, undefined, ignores ?? undefined)
   const admit = (path: PathSpec, stat: FileStat): boolean => {
     if (grep !== null) return admitGrep(grep, path, stat)
@@ -156,108 +174,155 @@ export async function runSearch(
     const [data] = await dispatch('stat', PathSpec.fromStrPath(virtual), [], { nofollow: true })
     return data as FileStat
   }
-  const root = paths[0] ?? PathSpec.fromStrPath(cwd)
-  async function* scopes(): AsyncIterable<OwnedScope> {
-    if (planned && walk !== null) {
-      const warnings: string[] = []
-      const stopped = new Set<string>()
-      const mounts = mountView(vfs) ?? null
-      const budgets = new Map(paths.map((p) => [p.virtual, new WalkBudget(p, mounts)]))
-      const reported = new Set<string>()
-      const listing = rg.listFiles
-      // The plan hands each file over alone, which no search narrows, so
-      // each file counts here against the mount serving it; a listing reads
-      // none.
-      const charged = (h: Haystack): boolean => {
-        if (h.spec !== null || listing) return true
-        const top = paths.find((p) => h.virtual.startsWith(`${rstripSlash(p.virtual)}/`))
-        const budget = top === undefined ? undefined : budgets.get(top.virtual)
-        if (top === undefined || budget === undefined || budget.spend(h.virtual)) return true
-        if (!budget.opens(top.virtual)) stopped.add(top.virtual)
-        for (const line of budget.stopped) {
-          if (reported.has(line)) continue
-          reported.add(line)
-          warnings.push(`rg: ${line}`)
-        }
-        return false
-      }
-      const links = linkView(vfs)
-      const resolver = links === undefined ? null : new LinkResolver(links, dispatch, cwd)
-      const found = haystacks(
-        paths,
-        readdir,
-        stat,
-        cwd,
-        walk,
-        rg,
-        warnings,
-        rg.oneFileSystem ? (mounts ?? null) : null,
-        resolver,
-        stopped,
-        ignoreReader(vfs),
+  async function plannedScope(haystack: Haystack): Promise<OwnedScope> {
+    const original = haystack.spec === null ? undefined : operandOrigin?.(haystack.spec)
+    const base = PathSpec.fromStrPath(haystack.logical ?? haystack.virtual, undefined, '/')
+    const path =
+      original ??
+      haystack.spec ??
+      new PathSpec({
+        virtual: base.virtual,
+        directory: base.directory,
+        vfsPath: base.vfsPath,
+        dotted: base.dotted,
+        rawPath: haystack.shown,
+      })
+    const scope: OwnedScope = {
+      path,
+      walked: haystack.spec === null,
+      ...(haystack.stat === null ? {} : { stat: haystack.stat }),
+    }
+    if (original === undefined && haystack.logical === undefined) return scope
+    try {
+      await dispatch('stat', path, [], { admit_only: true })
+    } catch (err) {
+      if (!(err instanceof Error) || !isFsError(err)) throw err
+      return { ...scope, error: err }
+    }
+    return { ...scope, resolveHint: PathSpec.fromStrPath(haystack.virtual) }
+  }
+  async function* plannedScopes(
+    roots: readonly PathSpec[],
+    sharedBudget?: WalkBudget,
+    scopeRoot?: string,
+  ): AsyncIterable<OwnedScope> {
+    if (rg === null || walk === null) throw new Error('Missing rg walk filters')
+    const root = roots[0] ?? PathSpec.fromStrPath(cwd)
+    const warnings: string[] = []
+    const mounts = mountView(files) ?? null
+    const budgets = roots.map((p) => sharedBudget ?? new WalkBudget(p, mounts))
+    const listingFiles = rg.listFiles
+    const follow = rg.follow
+    const visit = (index: number, virtual: string): boolean => {
+      const budget = budgets[index]
+      return (
+        budget?.stoppedAt(virtual) !== true ||
+        crossesOwners(virtual, files, follow, budget, linkNames)
       )
-      if (rg.sort !== null && rg.sort !== 'none' && !(rg.sort === 'path' && !rg.sortReverse)) {
-        const listed = []
-        for await (const h of found) listed.push(h)
-        const kept = sortHaystacks(listed, rg).filter(charged)
-        for (const message of warnings)
-          yield { path: root, walked: false, diagnostic: message + '\n' }
-        warnings.length = 0
-        for (const h of kept)
-          yield {
-            path:
-              h.spec ??
-              new PathSpec({
-                virtual: h.virtual,
-                directory: PathSpec.fromStrPath(h.virtual).directory,
-                vfsPath: PathSpec.fromStrPath(h.virtual).vfsPath,
-                rawPath: h.shown,
-              }),
-            walked: h.spec === null,
-            ...(h.stat === null ? {} : { stat: h.stat }),
-          }
-        return
-      }
-      for await (const h of found) {
-        const admitted = charged(h)
-        for (const message of warnings)
-          yield { path: root, walked: false, diagnostic: message + '\n' }
-        warnings.length = 0
-        if (!admitted) continue
-        yield {
-          path:
-            h.spec ??
-            new PathSpec({
-              virtual: h.virtual,
-              directory: PathSpec.fromStrPath(h.virtual).directory,
-              vfsPath: PathSpec.fromStrPath(h.virtual).vfsPath,
-              rawPath: h.shown,
-            }),
-          walked: h.spec === null,
-          ...(h.stat === null ? {} : { stat: h.stat }),
-        }
-      }
+    }
+    const withCharge = async (h: Haystack): Promise<OwnedScope> => {
+      const scope = await plannedScope(h)
+      const budget = h.operandIndex === undefined ? undefined : budgets[h.operandIndex]
+      return listingFiles || budget === undefined
+        ? scope
+        : { ...scope, chargeWalkFile: budget.fileCharge(h.virtual) }
+    }
+    const resolver = links === undefined ? null : new LinkResolver(links, dispatch, cwd)
+    const found = haystacks(
+      roots,
+      readdir,
+      stat,
+      cwd,
+      walk,
+      rg,
+      warnings,
+      rg.oneFileSystem ? (mounts ?? null) : null,
+      resolver,
+      new Set(),
+      ignoreReader(files, scopeRoot),
+      notes,
+      { visit, ...(operandOrigin === undefined ? {} : { operandOrigin }) },
+    )
+    if (rg.sort !== null && rg.sort !== 'none' && !(rg.sort === 'path' && !rg.sortReverse)) {
+      const listed = []
+      for await (const h of found) listed.push(h)
+      const kept = sortHaystacks(listed, rg)
       for (const message of warnings)
         yield { path: root, walked: false, diagnostic: message + '\n' }
+      warnings.length = 0
+      for (const h of kept) yield await withCharge(h)
       return
     }
+    for await (const h of found) {
+      for (const message of warnings)
+        yield { path: root, walked: false, diagnostic: message + '\n' }
+      warnings.length = 0
+      yield await withCharge(h)
+    }
+    for (const message of warnings) yield { path: root, walked: false, diagnostic: message + '\n' }
+  }
+
+  async function* scopes(): AsyncIterable<OwnedScope> {
+    if (planned) {
+      yield* plannedScopes(paths)
+      return
+    }
+    const requiresFiles = context.requiresFileScopes
     for (const path of paths) {
-      if (rg !== null || grep?.recursive) {
-        const top = vfs?.mountOf(path) ?? undefined
-        for await (const scope of ownedScopes(path, dispatch, vfs, admit)) {
-          yield top === undefined ? scope : { ...scope, scopeRoot: top }
+      if ((rg === null && grep?.recursive !== true) || isStdin(path)) {
+        yield { path, walked: false }
+        continue
+      }
+      const top = files?.mountOf(path) ?? undefined
+      const budget = new WalkBudget(path, mountView(files) ?? null)
+      const original = grep === null ? undefined : operandOrigin?.(path)
+      for await (const scope of ownedScopes(
+        original ?? path,
+        dispatch,
+        files,
+        admit,
+        false,
+        grep?.dereference === true,
+        [],
+        grep === null ? undefined : requiresFiles,
+        rg?.listFiles === true ? undefined : budget,
+        linkNames,
+        original === undefined ? undefined : path.virtual,
+      )) {
+        const target = scope.resolveHint ?? scope.path
+        if (
+          rg !== null &&
+          scope.stat?.type === FileType.DIRECTORY &&
+          requiresFiles?.(target.virtual) === true
+        ) {
+          for await (const file of plannedScopes([scope.path], budget, top)) {
+            yield top === undefined ? file : { ...file, scopeRoot: top }
+          }
+          continue
         }
-      } else yield { path, walked: false }
+        const chargeWalkRead =
+          grep !== null && scope.walked && scope.stat?.type === FileType.DIRECTORY
+            ? (path: PathSpec, limit: number, read: number, stopsOwner: boolean) => {
+                budget.chargeRead(target.virtual, path, limit, read, stopsOwner)
+              }
+            : undefined
+        yield {
+          ...scope,
+          ...(top === undefined ? {} : { scopeRoot: top }),
+          ...(chargeWalkRead === undefined ? {} : { chargeWalkRead }),
+        }
+      }
     }
   }
   const footed = rg !== null && (rg.stats === true || rg.json === true)
-  const separator = runSeparator(name, bag)
-  // Each run says what the line says once, grep's warnings or rg's notes of
-  // the ignore files it could not read; the line keeps one.
+  const separator = runSeparator(name, flags)
+  // Keep one copy of the startup diagnostics each native run repeats.
+  // Planned discovery adds its directory ignore notes to the same list.
+  const showIgnoreNotes = rg !== null && !rg.noMessages && rg.noIgnoreMessages !== true
   const noted =
     grep !== null
       ? encodeText(lineWarnings(view, matcher))
-      : rg !== null && notes.length > 0 && !rg.noMessages
+      : showIgnoreNotes && notes.length > 0
         ? formatRecords(notes)
         : new Uint8Array()
   const io = new IOResult()
@@ -266,13 +331,18 @@ export async function runSearch(
   async function* body(): AsyncGenerator<Uint8Array> {
     const codes: number[] = []
     const errored: boolean[] = []
-    const said: Uint8Array[] = [noted]
+    const said: Uint8Array[] = []
     const totals = new Totals()
     let footers = false
     let printed = false
+    let refusal = false
     try {
       for await (const scope of scopes()) {
-        signal?.throwIfAborted()
+        if (signal?.aborted === true) throw makeAbortError(signal)
+        if (scope.warning !== undefined) {
+          if (grep?.noMessages !== true) said.push(encodeText(scope.warning))
+          continue
+        }
         if (scope.error !== undefined || scope.diagnostic !== undefined) {
           const message =
             scope.diagnostic ??
@@ -286,35 +356,42 @@ export async function runSearch(
                     rg.threads !== 1 && (paths.length > 1 || scope.walked),
                   ) + '\n')
           codes.push(2)
-          const quietly = rg?.noMessages === true
+          const quietly = grep?.noMessages === true || rg?.noMessages === true
           errored.push(!quietly)
           if (!quietly) said.push(encodeText(message))
           continue
         }
-        const local = grep === null ? labelFlags(bag) : { ...bag }
-        if (grep !== null) flagOccurrences(local).push(...flagOccurrences(bag))
+        const local = grep === null ? labelFlags(flags) : { ...flags }
+        if (grep !== null) flagOccurrences(local).push(...flagOccurrences(flags))
         if (grep !== null && filenameMode(view) === null) {
-          const owner = mountView(vfs)?.rootOf(scope.path.virtual)
+          const target = scope.resolveHint ?? scope.path
+          const owner = mountView(files)?.rootOf(target.virtual)
           const repeated = owners.filter((o) => o === owner).length > 1
           if (
             scope.stat?.type !== FileType.DIRECTORY ||
             repeated ||
-            (scope.walked && !mountView(vfs)?.isRoot(scope.path.virtual))
+            (scope.walked && !mountView(files)?.isRoot(target.virtual))
           )
             local.with_filename = true
         }
-        const [out, run] = await execute(name, [scope.path], [...texts], local, scope.scopeRoot)
-        let pieces: AsyncIterable<Uint8Array> = operandOutput(name, scope.path, out, run, signal)
-        if (footed) {
-          const parts: Uint8Array[] = []
-          for await (const piece of pieces) parts.push(piece)
-          const walked = scope.stat?.type === FileType.DIRECTORY
-          const [head, cut] = cutFooter(concat(parts), rg, walked, totals)
-          footers ||= cut
-          pieces = chunks(head, signal)
-        }
-        let first = true
+        const [out, run] = await runNative(name, [scope.path], [...texts], local, {
+          ...(scope.resolveHint === undefined ? {} : { resolveHint: scope.resolveHint }),
+          ...(signal === undefined ? {} : { signal }),
+          ...(scope.scopeRoot === undefined ? {} : { scopeRoot: scope.scopeRoot }),
+          ...(scope.chargeWalkRead === undefined ? {} : { chargeWalkRead: scope.chargeWalkRead }),
+          ...(scope.chargeWalkFile === undefined ? {} : { chargeWalkFile: scope.chargeWalkFile }),
+        })
         try {
+          let pieces: AsyncIterable<Uint8Array> = operandOutput(name, scope.path, out, run, signal)
+          if (footed) {
+            const parts: Uint8Array[] = []
+            for await (const piece of pieces) parts.push(piece)
+            const walked = scope.stat?.type === FileType.DIRECTORY
+            const [head, cut] = cutFooter(concat(parts), rg, walked, totals)
+            footers ||= cut
+            pieces = chunks(head, signal)
+          }
+          let first = true
           for await (const data of pieces) {
             if (data.byteLength === 0) continue
             if (first && printed && separator !== '') yield encodeText(separator)
@@ -341,11 +418,23 @@ export async function runSearch(
         }
         if (stops && run.exitCode === 0) break
       }
+      if (rg !== null && !rg.listFiles && codes.length === 0) {
+        if (paths.some(isImplicitCwd)) {
+          codes.push(2)
+          if (!rg.noMessages) said.push(formatRecords([NOTHING_SEARCHED]))
+        }
+        footers = rg.stats === true || jsonSummary(rg)
+      }
       if (footers && rg !== null) yield await totalFooter(rg, totals, printed, started)
+    } catch (err) {
+      if (!(err instanceof IncompatibleSearchGrammar)) throw err
+      refusal = true
+      said.push(encodeText(`${err.message}\n`))
     } finally {
-      const stderr = concat(said)
+      const prefix = showIgnoreNotes && notes.length > 0 ? formatRecords(notes) : noted
+      const stderr = concat([prefix, ...said])
       io.stderr = stderr.length > 0 ? stderr : null
-      io.exitCode = combinedExit(name, codes, errored, quiet)
+      io.exitCode = refusal ? 2 : combinedExit(name, codes, errored, quiet)
     }
   }
   return [withCaller(body(), currentCaller()), io]

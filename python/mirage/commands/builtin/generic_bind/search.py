@@ -42,7 +42,7 @@ from mirage.commands.builtin.utils.links import (
     mount_view,
     mounts_of,
 )
-from mirage.commands.config import Context
+from mirage.commands.config import Context, WalkCharge
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
@@ -263,6 +263,8 @@ def capped_reads(
     stream: ReadStreamFn,
     operands: list[PathSpec],
     mounts: MountView | None,
+    links: LinkView | None = None,
+    charge_walk_read: WalkCharge | None = None,
 ) -> tuple[ReadStreamFn, Callable[[PathSpec], None]]:
     """A read that stops each walk at its mount's ``walk_limit``.
 
@@ -278,14 +280,25 @@ def capped_reads(
         operands (list[PathSpec]): the operands walked.
         mounts (MountView | None): the mount boundaries, which name each
             operand's limit.
+        links (LinkView | None): resolve a followed walk's limit at its owner.
+        charge_walk_read (WalkCharge | None): share the allowance for this
+            scope and its originating operand.
     """
-    limits = {
-        d.virtual: mounts.walk_limit(d.virtual)
-        for d in operands
-        if mounts is not None and mounts.walk_limit is not None
-    }
+    limits: dict[str, int] = {}
+    if mounts is not None and mounts.walk_limit is not None:
+        for d in operands:
+            try:
+                virtual = links.resolve(d.virtual) if links else d.virtual
+            except CycleError as exc:
+                logger.debug("search limit for %s: %s", d.virtual, exc)
+                continue
+            limits[d.virtual] = mounts.walk_limit(virtual)
     capped = sorted(
-        (d for d in operands if limits.get(d.virtual, -1) >= 0),
+        (
+            d
+            for d in operands
+            if charge_walk_read is not None or limits.get(d.virtual, -1) >= 0
+        ),
         key=lambda d: len(d.virtual.rstrip("/")),
         reverse=True,
     )
@@ -299,8 +312,11 @@ def capped_reads(
         for d in capped:
             if path.virtual.startswith(d.virtual.rstrip("/") + "/"):
                 count = taken.get(d.virtual, 0)
-                if count >= limits[d.virtual]:
-                    raise WalkLimitError(d, limits[d.virtual])
+                limit = limits.get(d.virtual, -1)
+                if charge_walk_read is not None:
+                    charge_walk_read(d, limit, count)
+                elif count >= limit:
+                    raise WalkLimitError(d, limit)
                 taken[d.virtual] = count + 1
                 charged.add(path.virtual)
                 return
@@ -639,14 +655,20 @@ async def search_reads(
             return files.read
     walked = grep is None or grep.recursive
     mounts = mounts_of(ctx)
-    read, charge = capped_reads(files.read, paths if walked else [], mounts)
+    links = links_of(ctx)
+    read, charge = capped_reads(
+        files.read,
+        paths if walked else [],
+        mounts,
+        links if grep is not None and grep.dereference else None,
+        ctx.charge_walk_read,
+    )
     narrows = files.answers("files_containing") or crosses_mounts(ctx)
     lines = (
         files.lines_containing if files.answers("lines_containing") else None
     )
     if not narrows and lines is None:
         return read
-    links = links_of(ctx)
     try:
         f = grep if grep is not None else parse_rg_flags(fl)
         terms = (

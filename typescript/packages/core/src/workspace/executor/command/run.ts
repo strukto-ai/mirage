@@ -14,24 +14,35 @@
 
 import { shellVoice } from '../../../shell/voice.ts'
 import type { JobConsole } from '../../../shell/console/index.ts'
-import { UsageError } from '../../../commands/errors.ts'
+import { DISPATCH_BUILDERS } from '../../../commands/builtin/generic/crossmount/constants.ts'
+import { messagesSilenced } from '../../../commands/builtin/generic/rg.ts'
+import type { WalkScopeCharge } from '../../../commands/config.ts'
+import type { WalkFileCharge } from '../../../commands/builtin/utils/tree.ts'
+import type { OperandOrigin } from '../../../commands/builtin/generic/crossmount/types.ts'
+import { runDispatch } from '../../../commands/builtin/generic_bind/dispatch.ts'
+import { IncompatibleSearchGrammar, UsageError } from '../../../commands/errors.ts'
+import { isStdin } from '../../../commands/builtin/utils/stream.ts'
+import { specOf } from '../../../commands/spec/builtins.ts'
+import { FlagView } from '../../../commands/spec/flag_view.ts'
 import type { CommandSpec, FlagValue } from '../../../commands/spec/types.ts'
-import { readFailExitCode } from '../../../commands/spec/usage.ts'
+import { inputFailExitCode, readFailExitCode } from '../../../commands/spec/usage.ts'
 import { sessionAccess } from '../../../context/session_context.ts'
+import { enoent, isWalkError, walkRefusal } from '../../../errors/fs.ts'
 import { formatFsError } from '../../../errors/render.ts'
-import { CommandTimeoutError } from '../../../errors/types.ts'
+import { CommandTimeoutError, WalkLimitError } from '../../../errors/types.ts'
 import { PipeClosed } from '../../../io/errors.ts'
 import type { ProcessTable } from '../../../execution/process/table.ts'
 import { type ByteSource, IOResult } from '../../../io/types.ts'
 import { SyncModeNotImplementedError } from '../../../machine/sync/errors.ts'
 import type { EntryGate } from '../../../policy/types.ts'
+import { configuredWalkBound, walkBound } from '../../../policy/builtin/output_cap.ts'
 import type { FindExpr } from '../../../rs/find.ts'
 import type { Runtime } from '../../../runtime/base.ts'
 import type { DispatchFn, RouteDecision, ShellFn } from '../../../runtime/types.ts'
 import { WorkspaceRuntime } from '../../../runtime/workspace.ts'
 import { encodeText } from '../../../shell/bytes.ts'
 import { CANNOT_EXECUTE_STATUS, NOT_FOUND_STATUS } from '../../../shell/constants.ts'
-import { PathSpec } from '../../../types.ts'
+import { type Limit, PathSpec } from '../../../types.ts'
 import { makeAbortError, mergeSignals } from '../../../utils/abort.ts'
 import type { FollowOperands } from '../../../view/types.ts'
 import type { EvaluationContext } from '../../evaluation.ts'
@@ -56,6 +67,7 @@ export interface RunOnMountCtx {
   executeFn?: ExecuteFn
   // The line's operand resolution, for the command's globs.
   follow?: FollowOperands
+  operandOrigin?: OperandOrigin
   // Where the command's statement writes; an `-exec` run's stderr goes there in order.
   sink?: JobConsole
   // The workspace's processes, which each `-exec` run of a find joins.
@@ -217,13 +229,40 @@ export async function runOnMount(
     // The root of the mount a cross-mount search's operand is on, which a run
     // over a mount nested in it looks for parent ignore files up to.
     scopeRoot?: string
+    chargeWalkRead?: WalkScopeCharge
+    chargeWalkFile?: WalkFileCharge
+    builtinSearch?: boolean
   } = {},
 ): Promise<[ByteSource | null, IOResult]> {
   const { registry, context, dispatch, namespace } = ctx
   const session = context.session
   const hint = opts.resolveHint ?? null
   let mount = opts.mount ?? null
-  if (mount === null) {
+  const first = paths[0]
+  let noMessages = false
+  if (opts.builtinSearch === true) {
+    const view = new FlagView(flagKwargs, specOf(cmdName))
+    noMessages = cmdName === 'rg' ? messagesSilenced(view) : view.asBool('no_messages')
+  }
+  if (opts.builtinSearch === true && first !== undefined && !isStdin(first)) {
+    const error =
+      first.walkError !== null
+        ? walkRefusal(first)
+        : namespace?.sessionLinks(session).visible(first) === false
+          ? enoent(first)
+          : null
+    if (error !== null) {
+      return [
+        null,
+        new IOResult({
+          exitCode: inputFailExitCode(cmdName, error),
+          stderr: noMessages ? null : formatFsError(cmdName, error, paths),
+        }),
+      ]
+    }
+  }
+  const stdinSearch = opts.builtinSearch === true && first !== undefined && isStdin(first)
+  if (mount === null && !stdinSearch) {
     const resolvePaths = hint !== null ? [hint] : paths
     try {
       mount = await registry.resolveMount(
@@ -260,40 +299,104 @@ export async function runOnMount(
   // cancelled `rm` must not run.
   if (signal?.aborted === true) throw makeAbortError(signal)
   const access = sessionAccess(session)
+  const vfs = new Files(
+    dispatch,
+    namespace === undefined ? null : namespace.readers(() => session.visibility),
+    null,
+    { follow: ctx.follow ?? null, logOps: false },
+  )
   try {
-    return await mount.runCommand(cmdName, paths, texts, flags, {
-      admission: ctx.admission,
-      ...(registry.diff === undefined ? {} : { diff: registry.diff }),
-      ids: registry.ids,
-      stdin: opts.stdin ?? null,
-      cwd: PathSpec.fromStrPath(session.cwd),
-      vfs: new Files(
+    // A composed stdin operand has no mount and no backend handler. Keep
+    // its builtin flags with the builtin handler even from a private cwd.
+    if (stdinSearch) {
+      const builder = DISPATCH_BUILDERS.get(cmdName)
+      if (builder === undefined) throw new Error(`No dispatch builder for ${cmdName}`)
+      return await runDispatch(
+        { ...builder, streams: true },
+        paths,
+        texts,
+        flags,
         dispatch,
-        namespace === undefined ? null : namespace.readers(() => session.visibility),
-        null,
-        { follow: ctx.follow ?? null, logOps: false },
-      ),
-      env: envSnapshot(session),
-      session: sessionView(session, context.frame.diagnostics),
-      ...(registry.sessionProcesses === undefined
-        ? {}
-        : { processes: registry.sessionProcesses(session) }),
-      runtime: {
-        execAllowed: registry.isExecAllowed(access),
-        execPathAllowed: (virtual: string) => registry.execAllowedAt(virtual, access),
-        ...(lineRuntime !== undefined
-          ? { bound: lineRuntime, settle: () => registry.settle(lineRuntime) }
+        session.cwd,
+        vfs,
+        opts.stdin ?? null,
+        signal,
+        [],
+        ctx.follow,
+        registry.diff,
+        registry.ids,
+        undefined,
+        envSnapshot(session),
+        ctx.executeFn === undefined ? undefined : nestedShell(ctx.executeFn, session, signal),
+      )
+    }
+    if (mount === null) throw new Error(`Missing mount for ${cmdName}`)
+    const target = mount
+    const charge = opts.chargeWalkFile
+    const chargeRead = opts.chargeWalkRead
+    const limit = (declared: Limit | null): number =>
+      walkBound(target, cmdName, declared, registry.commandLimits, session.commandLimits)
+    const ownerLimit =
+      charge === undefined && chargeRead === undefined
+        ? -1
+        : configuredWalkBound(target, cmdName, registry.commandLimits, session.commandLimits)
+    if (ownerLimit >= 0 && charge?.checkOwner(ownerLimit) === false)
+      return [null, new IOResult({ exitCode: 2 })]
+    return await mount.runCommand(
+      cmdName,
+      paths,
+      texts,
+      flags,
+      {
+        admission: ctx.admission,
+        ...(registry.diff === undefined ? {} : { diff: registry.diff }),
+        ids: registry.ids,
+        stdin: opts.stdin ?? null,
+        cwd: PathSpec.fromStrPath(session.cwd),
+        vfs,
+        env: envSnapshot(session),
+        session: sessionView(session, context.frame.diagnostics),
+        ...(registry.sessionProcesses === undefined
+          ? {}
+          : { processes: registry.sessionProcesses(session) }),
+        runtime: {
+          execAllowed: registry.isExecAllowed(access),
+          execPathAllowed: (virtual: string) => registry.execAllowedAt(virtual, access),
+          ...(lineRuntime !== undefined
+            ? { bound: lineRuntime, settle: () => registry.settle(lineRuntime) }
+            : {}),
+        },
+        ...(signal !== undefined ? { signal } : {}),
+        ...(ctx.executeFn !== undefined
+          ? { shell: nestedShell(ctx.executeFn, session, signal) }
           : {}),
+        ...(opts.argv !== undefined ? { argv: opts.argv } : {}),
+        ...(opts.find !== undefined ? { find: opts.find } : {}),
+        ...(opts.scopeRoot !== undefined ? { scopeRoot: opts.scopeRoot } : {}),
+        ...(chargeRead === undefined
+          ? {}
+          : {
+              chargeWalkRead: (scope, limit, read) => {
+                chargeRead(scope, limit, read, ownerLimit >= 0)
+              },
+            }),
       },
-      ...(signal !== undefined ? { signal } : {}),
-      ...(ctx.executeFn !== undefined
-        ? { shell: nestedShell(ctx.executeFn, session, signal) }
-        : {}),
-      ...(opts.argv !== undefined ? { argv: opts.argv } : {}),
-      ...(opts.find !== undefined ? { find: opts.find } : {}),
-      ...(opts.scopeRoot !== undefined ? { scopeRoot: opts.scopeRoot } : {}),
-    })
+      opts.builtinSearch,
+      opts.builtinSearch === true ? hint : null,
+      charge === undefined
+        ? undefined
+        : (declared) => charge.chargeHandler(ownerLimit >= 0 ? ownerLimit : limit(declared)),
+    )
   } catch (err) {
+    if (opts.builtinSearch === true && err instanceof WalkLimitError) {
+      return [
+        null,
+        new IOResult({
+          exitCode: 2,
+          stderr: noMessages ? null : encodeText(`${cmdName}: ${err.message}\n`),
+        }),
+      ]
+    }
     // Command-owned usage errors (extra operands, missing patterns) become
     // this command's IOResult so the rest of the line keeps running, like a
     // real shell (#452).
@@ -312,6 +415,7 @@ export async function runOnMount(
     // the writer.
     if (
       err instanceof CommandTimeoutError ||
+      err instanceof IncompatibleSearchGrammar ||
       err instanceof PipeClosed ||
       err instanceof SyncModeNotImplementedError ||
       (err instanceof Error && err.name === 'AbortError')
@@ -320,8 +424,11 @@ export async function runOnMount(
     return [
       null,
       new IOResult({
-        exitCode: readFailExitCode(cmdName, err),
-        stderr: formatFsError(cmdName, err, paths),
+        exitCode:
+          opts.builtinSearch === true
+            ? inputFailExitCode(cmdName, err)
+            : readFailExitCode(cmdName, err),
+        stderr: noMessages && isWalkError(err) ? null : formatFsError(cmdName, err, paths),
       }),
     ]
   }
