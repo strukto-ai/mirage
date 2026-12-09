@@ -808,6 +808,19 @@
       }
     },
     {
+      "id": "ast_grep_outline_markdown_blocks",
+      "seq": 568816,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && mkdir md_blocks && cd md_blocks && printf -- '---\\ntitle: x\\n---\\n\\n# After front matter\\n\\n> # Quoted heading\\n> text\\n\\n- a\\n- [ ] task\\n\\n  # In list\\n\\n1. b\\n2) c\\n\\n| a | b |\\n|---|:-:|\\n| 1 | 2 |\\n\\n# After table\\n\\n***\\n\\n<div>\\n# not a heading\\n</div>\\n\\n    indented # not a heading\\n\\n[ref]: http://x \"t\"\\n\\nSetext\\n------\\n\\n## Last\\n' > b.md && ast-grep outline b.md && ast-grep scan --report-style short --inline-rules '{id: blocks, language: markdown, severity: info, message: block, rule: {any: [{kind: minus_metadata}, {kind: block_quote}, {kind: list_item}, {kind: task_list_marker_unchecked}, {kind: pipe_table}, {kind: thematic_break}, {kind: html_block}, {kind: indented_code_block}, {kind: link_reference_definition}, {kind: setext_heading}]}}' b.md; status=$?; cd .. && rm -r md_blocks && exit $status",
+      "expect": {
+        "exit": 0,
+        "stdout": "b.md\n 5: # After front matter\n 7: # Quoted heading\n13: # In list\n22: # After table\n34: Setext\n37: ## Last\nb.md:1:1: note[blocks]: block\nb.md:7:1: note[blocks]: block\nb.md:10:1: note[blocks]: block\nb.md:11:1: note[blocks]: block\nb.md:11:3: note[blocks]: block\nb.md:15:1: note[blocks]: block\nb.md:16:1: note[blocks]: block\nb.md:18:1: note[blocks]: block\nb.md:24:1: note[blocks]: block\nb.md:26:1: note[blocks]: block\nb.md:30:1: note[blocks]: block\nb.md:32:1: note[blocks]: block\nb.md:34:1: note[blocks]: block\n",
+        "stderr": ""
+      }
+    },
+    {
       "id": "ast_grep_outline_no_rules",
       "seq": 568812,
       "targets": [
