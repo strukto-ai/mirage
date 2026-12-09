@@ -44,10 +44,10 @@ class MCPSource:
     Args:
         title (str): the server's title, the root's description.
         tools (tuple[MCPTool, ...]): every tool, in the server's order.
-        flags (bool): each subcommand takes one option per argument
-            instead of one JSON object.
+        flags (bool): each subcommand takes one option per argument;
+            false takes one JSON object instead.
     """
 
     title: str
     tools: tuple[MCPTool, ...]
-    flags: bool = False
+    flags: bool = True

@@ -604,6 +604,29 @@ describe('a wrapper', () => {
     }
   })
 
+  it('composes fgrep recursive targets on visible mounts', async () => {
+    const ws = new Workspace(
+      { '/scratch': new RAMVFS(), '/vault': new RAMVFS() },
+      { mode: MountMode.WRITE },
+    )
+    try {
+      await ws.shell(
+        "printf 'x.y\\n' > /scratch/secret.txt; " +
+          "printf 'xay\\n' > /scratch/wild.txt; " +
+          "printf 'x.y\\n' > /vault/match.txt",
+      )
+      ws.createSession('filtered', { profile: { paths: { hide: ['/scratch/secret.txt'] } } })
+      const result = await ws.shell('fgrep -rl x.y /scratch /vault', { sessionId: 'filtered' })
+      expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
+        0,
+        '/vault/match.txt\n',
+        '',
+      ])
+    } finally {
+      await ws.close()
+    }
+  })
+
   // Twin of test_a_recursive_wrapper_meets_a_child_mounts_rule: egrep -r
   // walks as grep -r does, so a child mount's rule on egrep speaks on the
   // ancestor operand.

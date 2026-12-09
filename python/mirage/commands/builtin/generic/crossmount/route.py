@@ -19,11 +19,16 @@ from mirage.commands.builtin.generic.crossmount.detect import strategy_for
 from mirage.commands.builtin.generic.crossmount.du import run_du
 from mirage.commands.builtin.generic.crossmount.fanout import run_fanout
 from mirage.commands.builtin.generic.crossmount.relay import run_relay
-from mirage.commands.builtin.generic.crossmount.search import run_search
+from mirage.commands.builtin.generic.crossmount.search import (
+    SearchContext,
+    SearchRequest,
+    run_search,
+)
 from mirage.commands.builtin.generic.crossmount.stream import run_stream
 from mirage.commands.builtin.generic.crossmount.types import (
     Cmd,
     CrossResult,
+    OperandOrigin,
     RunSingle,
     Strategy,
 )
@@ -34,6 +39,7 @@ from mirage.commands.builtin.generic.crossmount.utils import (
 from mirage.commands.builtin.utils.stream import is_stdin, resolve_source
 from mirage.commands.config import AggregateFn
 from mirage.commands.errors import UsageError
+from mirage.commands.spec.builtins import is_search_command
 from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import read_fail_exit_code
 from mirage.context import current_caller
@@ -42,7 +48,7 @@ from mirage.errors.constants import FS_ERRORS
 from mirage.errors.render import format_fs_error
 from mirage.io import IOResult
 from mirage.io.stream import OutputStream, close_quietly
-from mirage.io.types import ByteSource
+from mirage.io.types import ByteSource, DeviceInput
 from mirage.rs.diff_types import DiffComputer
 from mirage.runtime.types import DispatchFn, ShellFn
 from mirage.shell.bytes import encode_text, utf8_locale
@@ -98,6 +104,8 @@ async def handle_cross_mount(
     diff: DiffComputer | None = None,
     ids: IdSource | None = None,
     shell: ShellFn | None = None,
+    requires_file_scopes: Callable[[str], bool] | None = None,
+    operand_origin: OperandOrigin | None = None,
 ) -> CrossResult:
     """Run a command whose path operands span mounts.
 
@@ -140,9 +148,21 @@ async def handle_cross_mount(
             which a walk through the dispatcher's globs take.
         shell (ShellFn | None): runs a nested line in the session, for
             the RELAY generic that runs commands of its own (rg --pre).
+        requires_file_scopes (Callable | None): whether a directory's owner
+            can select a different search handler by filetype.
+        operand_origin (OperandOrigin | None): search's classified operands
+            before link resolution.
     """
     native = run_single
-    input_source = resolve_source(stdin)
+    search_name = (
+        cmd_name if aggregate is None and is_search_command(cmd_name) else None
+    )
+    input_source = (
+        resolve_source(stdin)
+        if search_name is None
+        or (isinstance(stdin, bytes) and not isinstance(stdin, DeviceInput))
+        else stdin
+    )
 
     async def run_input(
         name: str,
@@ -167,19 +187,26 @@ async def handle_cross_mount(
             return body, await merge_operand_ios(
                 results, max((r.io.exit_code for r in results), default=0)
             )
-        if cmd_name in ("grep", "rg"):
+        if search_name is not None:
             return await run_search(
-                cmd_name,
-                scopes,
-                text_args,
-                flag_kwargs,
-                dispatch,
-                run_single,
-                cwd,
-                vfs,
-                input_source,
-                utf8_locale(
-                    None if session_view is None else session_view.snapshot()
+                SearchRequest(
+                    name=search_name,
+                    paths=scopes,
+                    texts=text_args,
+                    flags=flag_kwargs,
+                ),
+                SearchContext(
+                    dispatch=dispatch,
+                    run_native=run_single,
+                    files=vfs,
+                    cwd=cwd,
+                    requires_file_scopes=requires_file_scopes,
+                    operand_origin=operand_origin,
+                    utf8=utf8_locale(
+                        None
+                        if session_view is None
+                        else session_view.snapshot()
+                    ),
                 ),
             )
         if cmd_name == Cmd.DU:

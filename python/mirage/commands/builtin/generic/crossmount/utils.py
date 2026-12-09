@@ -17,7 +17,7 @@ import dataclasses
 import functools
 import logging
 from collections import deque
-from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
 from contextlib import aclosing
 from typing import Any
 
@@ -228,7 +228,7 @@ async def merge_operand_ios(
     return io
 
 
-def run_separator(cmd_name: str, flags: dict[str, FlagValue]) -> bytes:
+def run_separator(cmd_name: str, flags: Mapping[str, FlagValue]) -> bytes:
     """What sets one run's grep or rg output off from the next's.
 
     Both print a separator between one file's context and the next file's
@@ -238,7 +238,7 @@ def run_separator(cmd_name: str, flags: dict[str, FlagValue]) -> bytes:
 
     Args:
         cmd_name (str): the command the runs ran.
-        flags (dict[str, FlagValue]): its flags.
+        flags (Mapping[str, FlagValue]): its flags.
     """
     if cmd_name == Cmd.RG:
         fl = FlagView(flags, spec=SPECS[Cmd.RG])

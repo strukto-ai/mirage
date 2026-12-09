@@ -2738,6 +2738,7 @@
       ],
       "service": "mcp",
       "facet": "cli",
+      "cli_flags": false,
       "clis": [
         "items"
       ],
@@ -2772,6 +2773,7 @@
       ],
       "service": "mcp",
       "facet": "cli",
+      "cli_flags": false,
       "cli_door": "yaml",
       "clis": [
         "items"
@@ -2792,7 +2794,6 @@
       ],
       "service": "mcp",
       "facet": "cli",
-      "cli_flags": true,
       "clis": [
         "items"
       ],
@@ -2812,6 +2813,7 @@
       ],
       "service": "openapi",
       "facet": "cli",
+      "cli_flags": false,
       "clis": [
         "items"
       ],
@@ -2846,6 +2848,7 @@
       ],
       "service": "openapi",
       "facet": "cli",
+      "cli_flags": false,
       "cli_door": "yaml",
       "clis": [
         "items"
@@ -2866,7 +2869,6 @@
       ],
       "service": "openapi",
       "facet": "cli",
-      "cli_flags": true,
       "cli_door": "yaml",
       "clis": [
         "items"
@@ -5060,6 +5062,42 @@
           "path": "/meta/child",
           "vfs": "ram",
           "backend": "metadata-service"
+        },
+        {
+          "path": "/private",
+          "vfs": "ram",
+          "backend": "private-search-service",
+          "files": {
+            "input.txt": "HIT private\n",
+            "second.txt": "HIT second\n"
+          }
+        },
+        {
+          "path": "/walk",
+          "vfs": "ram",
+          "backend": "command-service",
+          "files": {
+            "00-first.txt": "hit first\n",
+            "10-private/shadow.txt": "hit shadow\n",
+            "20-later.txt": "hit later\n"
+          }
+        },
+        {
+          "path": "/walk/10-private",
+          "vfs": "ram",
+          "backend": "private-search-service",
+          "files": {
+            "input.txt": "hit child\n"
+          }
+        },
+        {
+          "path": "/limited",
+          "vfs": "ram",
+          "backend": "limited-search-service",
+          "files": {
+            "tree/00-first.txt": "hit first\n",
+            "tree/10-second.txt": "hit second\n"
+          }
         }
       ],
       "sessions": {

@@ -228,6 +228,11 @@
    "typescript_only": {
     "engines": "Registers Pyodide and QuickJS, which the node and browser hosts import and a Cloudflare Worker cannot run, so core's runtime table leaves them out of a Worker's bundle. Python's table builds QuickJS in, and Pyodide is TypeScript-only."
    }
+  },
+  "cli": {
+   "typescript_only": {
+    "ssh_http": "SSH that `mirage ssh-proxy` serves itself, each line over the workspace's HTTP API, where a server's /ssh route answers 404 or 501, as one on Cloudflare Workers does, with the proxy's entry that relays to /ssh first and falls back to it. Python's ssh-proxy only relays to /ssh, so this module has no twin until it serves SSH too."
+   }
   }
  }
 }

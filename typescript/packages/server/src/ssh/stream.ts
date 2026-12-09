@@ -26,6 +26,25 @@ export const MAX_BUFFERED = 1024 * 1024
 export const MAX_LINE = 1024 * 1024
 export const MAX_TERMINAL_LINE = 1024
 
+/** The interactive shell's prompt in `cwd`. */
+export function prompt(cwd: string): string {
+  return `mirage:${cwd}$ `
+}
+
+/**
+ * Whether a typed line asks the interactive shell to leave. mirage
+ * contains `exit` within the line it runs, so the shell reads the words
+ * instead: `exit` or `exit N` leaves, while `exit 1 2` is bash's "too many
+ * arguments" and stays.
+ */
+export function endsShell(line: string): boolean {
+  const words = line
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w !== '')
+  return words[0] === 'exit' && words.length <= 2
+}
+
 /** A control or input limit delivered in band with channel input. */
 export const Mark = {
   EOF: 'eof',

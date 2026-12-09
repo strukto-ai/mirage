@@ -116,8 +116,11 @@ export function commandName(
  * what they select.
  *
  * Under `unsupported: 'skip'` an operation that cannot become a command (no
- * description, servers of its own, a body or parameter the CLI cannot send)
- * is left out and why is logged; under `'refuse'` the spec is refused over it.
+ * description, servers of its own, a body or parameter the CLI cannot send,
+ * or one `check` turns down) is left out and why is logged; under `'refuse'`
+ * the spec is refused over it. `check` says why an operation still cannot
+ * become a command, such as an input with no option name of its own; null
+ * takes every one.
  *
  * `baseUrl` is where every call goes; an operation whose own servers include
  * it is not left out for naming them.
@@ -134,6 +137,7 @@ export function buildSource(
   operations: readonly string[] | null = null,
   baseUrl: string | null = null,
   unsupported: 'skip' | 'refuse' = 'skip',
+  check: ((operation: OpenAPIOperation) => string | null) | null = null,
 ): OpenAPISource {
   const version = document.openapi
   if (typeof version !== 'string' || !version.startsWith('3.')) {
@@ -156,8 +160,9 @@ export function buildSource(
   for (const [path, method, item, op] of selected) {
     const name = commandName(operationIdOf(op), method, path)
     const budget = { left: MAX_SCHEMA_NODES }
-    const made = commandOf(document, baseUrl, name, path, method, item, op, budget)
+    let made = commandOf(document, baseUrl, name, path, method, item, op, budget)
     spent += MAX_SCHEMA_NODES - budget.left
+    if (typeof made !== 'string' && check !== null) made = check(made) ?? made
     if (spent > MAX_SPEC_NODES) {
       throw new OpenAPISpecError(
         `the selected operations' schemas expand past ${String(MAX_SPEC_NODES)} nodes; narrow them with tags or operations`,

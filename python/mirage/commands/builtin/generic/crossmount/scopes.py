@@ -13,19 +13,129 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import logging
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, Callable, Iterable
+from contextlib import aclosing
 from typing import cast
 
 from mirage.commands.builtin.generic.crossmount.types import OwnedScope
-from mirage.commands.builtin.utils.links import mount_view
+from mirage.commands.builtin.utils.links import (
+    LinkResolver,
+    link_view,
+    mount_view,
+)
 from mirage.commands.builtin.utils.stream import is_stdin
+from mirage.commands.builtin.utils.tree import WalkBudget
 from mirage.errors.constants import FS_ERRORS
 from mirage.runtime.types import DispatchFn
 from mirage.types import FileStat, FileType, PathSpec
-from mirage.utils.path import respell_one
+from mirage.utils.key_prefix import sorted_prefix
+from mirage.utils.path import CycleError, respell_one
+from mirage.view.types import LinkView
 from mirage.workspace.files import Files
 
 logger = logging.getLogger(__name__)
+
+LinkNames = Callable[[str], Iterable[str]]
+
+
+def indexed_link_names(links: LinkView) -> LinkNames:
+    """Reuse visible link names across prefix lookups in a search walk.
+
+    Args:
+        links (LinkView): Filtered namespace links. Only names are indexed;
+            the walker still resolves each candidate against the live view.
+    """
+    probed = False
+    names: list[str] | None = None
+
+    def below(virtual: str) -> Iterable[str]:
+        nonlocal names, probed
+        if not probed:
+            probed = True
+            return (path for path, _ in links.subtree(virtual))
+        if names is None:
+            names = sorted(path for path, _ in links.subtree("/"))
+        return sorted_prefix(names, virtual.rstrip("/") + "/")
+
+    return below
+
+
+def links_cross_mount(
+    virtual: str,
+    vfs: Files | None,
+    budget: WalkBudget | None = None,
+    link_names: LinkNames | None = None,
+) -> bool:
+    """Whether following namespace links below the operand can enter another mount.
+
+    Args:
+        virtual (str): Absolute path of the search operand.
+        vfs (Files | None): Filtered namespace for the current invocation.
+        budget (WalkBudget | None): Ignore destinations the walk already stopped on.
+        link_names (LinkNames | None): The invocation's link prefix lookup.
+    """
+    links = link_view(vfs)
+    mounts = mount_view(vfs)
+    if links is None or mounts is None:
+        return False
+    if link_names is None:
+        link_names = indexed_link_names(links)
+    owner = mounts.root_of(virtual)
+    below = virtual.rstrip("/") + "/"
+    pending = [virtual]
+    seen = {virtual}
+    processed_links: set[str] = set()
+    while pending:
+        directory = pending.pop()
+        for link in link_names(directory):
+            if link in processed_links:
+                continue
+            processed_links.add(link)
+            try:
+                target = links.resolve(link)
+            except CycleError as exc:
+                logger.debug(
+                    "cannot determine search owner for %s: %s", link, exc
+                )
+                continue
+            if (
+                mounts.root_of(target) != owner
+                and (budget is None or not budget.stopped_at(target))
+            ) or any(
+                budget is None or not budget.stopped_at(root)
+                for root in mounts.descendants(target)
+            ):
+                return True
+            if target not in seen and not target.startswith(below):
+                pending.append(target)
+                seen.add(target)
+    return False
+
+
+def crosses_owners(
+    virtual: str,
+    vfs: Files | None,
+    follow_links: bool,
+    budget: WalkBudget | None = None,
+    link_names: LinkNames | None = None,
+) -> bool:
+    """Whether walking this path can reach another owner.
+
+    Args:
+        virtual (str): Effective path being walked.
+        vfs (Files | None): Filtered namespace of the invocation.
+        follow_links (bool): Whether to follow encountered links.
+        budget (WalkBudget | None): Ignore destinations the walk already stopped on.
+        link_names (LinkNames | None): The invocation's link prefix lookup.
+    """
+    mounts = mount_view(vfs)
+    return bool(
+        mounts
+        and any(
+            budget is None or not budget.stopped_at(root)
+            for root in mounts.descendants(virtual)
+        )
+    ) or (follow_links and links_cross_mount(virtual, vfs, budget, link_names))
 
 
 async def owned_scopes(
@@ -34,13 +144,19 @@ async def owned_scopes(
     vfs: Files | None,
     admit: Callable[[PathSpec, FileStat], bool],
     walked: bool = False,
-) -> AsyncIterator[OwnedScope]:
+    follow_links: bool = False,
+    ancestors: tuple[str, ...] = (),
+    *,
+    split_directory: Callable[[str], bool] | None = None,
+    budget: WalkBudget | None = None,
+    link_names: LinkNames | None = None,
+    followed_root: str | None = None,
+) -> AsyncGenerator[OwnedScope, None]:
     """Yield maximal scopes with one owner, without reading file contents.
 
-    Only directories containing a mount boundary are expanded. Dispatcher
-    listings supply visible children and shadowed backend entries never
-    become delegated operands. Iteration is lazy so a reducer can stop
-    before another subtree is even listed.
+    Expand directories that reach a mount boundary or need per-file
+    routing. Dispatcher listings supply visible children. Iteration is
+    lazy so a reducer can stop before another subtree is listed.
 
     Args:
         path (PathSpec): One operand, retaining its typed spelling.
@@ -48,40 +164,113 @@ async def owned_scopes(
         vfs (Files | None): Mount ownership facts.
         admit (Callable): The command's traversal filter for walked entries.
         walked (bool): Whether this entry was discovered below an operand.
+        follow_links (bool): Follow links encountered below an operand.
+        ancestors (tuple[str, ...]): Resolved directories on the active walk.
+        split_directory (Callable | None): Whether this directory needs
+            its files dispatched separately.
+        budget (WalkBudget | None): Budget for grep files dispatched separately.
+        link_names (LinkNames | None): The invocation's link prefix lookup.
+        followed_root (str | None): Effective path under an explicit operand alias.
     """
-    mounts = mount_view(vfs)
     if path.walk_error is not None or is_stdin(path):
         yield OwnedScope(path, walked)
         return
     try:
-        info, _ = await dispatch("stat", path, nofollow=True)
+        links = link_view(vfs) if follow_links else None
+        if links is not None and link_names is None:
+            link_names = indexed_link_names(links)
+        resolver = (
+            LinkResolver(links, dispatch, "/") if links is not None else None
+        )
+        target = followed_root or path.virtual
+        if resolver is not None:
+            target = resolver.target(target)
+        stopped = budget is not None and budget.stopped_at(target)
+        if stopped and not crosses_owners(
+            target, vfs, follow_links, budget, link_names
+        ):
+            return
+        info, _ = await dispatch(
+            "stat", path, nofollow=walked or followed_root is None
+        )
         info = cast(FileStat, info)
+        if resolver is not None and info.type == FileType.SYMLINK:
+            info = await resolver.stat(target)
         if walked and not admit(path, info):
             return
-        boundaries = (
-            mounts.descendants(path.virtual) if mounts is not None else []
-        )
-        if info.type != FileType.DIRECTORY or not boundaries:
-            yield OwnedScope(path, walked, info)
+        hint = None
+        if target != path.virtual:
+            # Registered handlers can read directly by backend key.
+            await dispatch("stat", path, admit_only=True)
+            hint = PathSpec.from_str_path(target)
+        if (
+            follow_links
+            and info.type == FileType.DIRECTORY
+            and target in ancestors
+        ):
+            yield OwnedScope(
+                path,
+                walked,
+                warning=f"grep: {path.raw_path}: warning: recursive directory loop\n",
+            )
+            return
+        if info.type != FileType.DIRECTORY or not (
+            stopped
+            or followed_root is not None
+            or crosses_owners(target, vfs, follow_links, link_names=link_names)
+            or split_directory is not None
+            and split_directory(target)
+        ):
+            charge_file = (
+                budget.file_charge(target)
+                if budget is not None and walked and info.type == FileType.FILE
+                else None
+            )
+            yield OwnedScope(
+                path,
+                walked,
+                info,
+                resolve_hint=hint,
+                charge_walk_file=charge_file,
+            )
             return
         entries, _ = await dispatch("readdir", path)
     except FS_ERRORS as exc:
         yield OwnedScope(path, walked, error=exc)
         return
+    if follow_links:
+        ancestors = (*ancestors, target)
     for entry in cast(list[str], entries):
-        virtual = (
-            path.virtual.rstrip("/")
-            + "/"
-            + entry.rstrip("/").rsplit("/", 1)[-1]
-        )
+        name = entry.rstrip("/").rsplit("/", 1)[-1]
+        virtual = path.child(name)
         child = PathSpec(
             virtual=virtual,
             directory=virtual,
             vfs_path=virtual.strip("/"),
             raw_path=respell_one(virtual, path.virtual, path.raw_path),
+            dotted=path.dotted.rstrip("/") + "/" + name
+            if followed_root is not None and path.dotted is not None
+            else None,
         )
-        async for scope in owned_scopes(child, dispatch, vfs, admit, True):
-            yield scope
+        async with aclosing(
+            owned_scopes(
+                child,
+                dispatch,
+                vfs,
+                admit,
+                True,
+                follow_links,
+                ancestors,
+                split_directory=split_directory,
+                budget=budget,
+                link_names=link_names,
+                followed_root=target.rstrip("/") + "/" + name
+                if followed_root is not None
+                else None,
+            )
+        ) as subtree:
+            async for scope in subtree:
+                yield scope
 
 
 def mount_starts(path: PathSpec, vfs: Files | None) -> list[PathSpec]:

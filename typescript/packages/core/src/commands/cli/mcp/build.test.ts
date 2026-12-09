@@ -52,6 +52,7 @@ function tool(name: string, readOnly = false): MCPTool {
 }
 
 const SOURCE: MCPSource = { title: 'Items', tools: [tool('list_items', true), tool('add_item')] }
+const JSON_SOURCE: MCPSource = { ...SOURCE, flags: false }
 
 describe('buildCli', () => {
   it('makes one subcommand per tool with dashes for underscores', () => {
@@ -62,13 +63,17 @@ describe('buildCli', () => {
     expect(cli.spec.description).toBe('Items')
   })
 
-  it('gives a subcommand one optional JSON operand', () => {
-    const [argument] = buildCli(SOURCE).spec.subcommands[1]?.arguments ?? []
+  it('gives a subcommand one optional JSON operand without flags', () => {
+    const cli = buildCli(JSON_SOURCE)
+    const [argument] = cli.spec.subcommands[1]?.arguments ?? []
     expect([argument?.names, argument?.nargs]).toEqual([['JSON'], '?'])
+    expect(cli.spec.epilog).toBe(
+      'Each subcommand takes its arguments as a single JSON string; its --help shows the schema.',
+    )
   })
 
-  it('carries the compact schema and the long description in the help', () => {
-    const leaf = buildCli(SOURCE).spec.subcommands[1]
+  it('carries the compact schema and the long description in the help without flags', () => {
+    const leaf = buildCli(JSON_SOURCE).spec.subcommands[1]
     expect(leaf?.description).toBe('Add an item.')
     expect(leaf?.epilog).toBe(
       'It lands last.\n\nJSON arguments (schema):\n' +
@@ -249,11 +254,34 @@ describe('mcpCli', () => {
 })
 
 describe('buildCli with flags', () => {
-  it('gives each subcommand one option per argument', () => {
-    const cli = buildCli({ title: 'Items', tools: [tool('add_item')], flags: true })
+  it('gives each subcommand one option per argument by default', () => {
+    const cli = buildCli({ title: 'Items', tools: [tool('add_item')] })
     const leaf = cli.spec.subcommands[0]
     expect(leaf?.arguments.map((a) => [a.names, a.required])).toEqual([[['--name'], true]])
+    expect(cli.spec.epilog).toBe(
+      'Each subcommand takes its arguments as flags; its --help lists them.',
+    )
   })
+
+  it.each([
+    { setting: {}, line: "items add-item --name 'login bug'" },
+    { setting: { flags: false }, line: `items add-item '{"name": "login bug"}'` },
+  ])(
+    'takes flags from mcpCli unless its config says false ($setting)',
+    async ({ setting, line }) => {
+      const fake = await servedMcp()
+      const ws = new Workspace({})
+      try {
+        const config = { ...bearerConfig(fake), ...setting }
+        ws.registerCli('items', await mcpCli(config), config)
+        const result = await ws.shell(line)
+        expect([result.exitCode, result.stdoutText]).toEqual([0, 'added login bug\n'])
+      } finally {
+        await ws.close()
+        await fake.close()
+      }
+    },
+  )
 
   it('keeps the JSON string for a composed schema', () => {
     const search: MCPTool = {
@@ -262,7 +290,7 @@ describe('buildCli with flags', () => {
       inputSchema: { type: 'object', allOf: [{ properties: { query: { type: 'string' } } }] },
       annotations: {},
     }
-    const cli = buildCli({ title: 'Items', tools: [search, tool('add_item')], flags: true })
+    const cli = buildCli({ title: 'Items', tools: [search, tool('add_item')] })
     const leaf = cli.spec.subcommands[0]
     expect(leaf?.arguments.map((a) => [a.names, a.nargs])).toEqual([[['JSON'], '?']])
     expect(cli.spec.epilog).toBe(
@@ -278,7 +306,7 @@ describe('buildCli with flags', () => {
       inputSchema: { properties: { '': { type: 'string' } } },
       annotations: {},
     }
-    expect(() => buildCli({ title: 'Items', tools: [odd], flags: true })).toThrow(
+    expect(() => buildCli({ title: 'Items', tools: [odd] })).toThrow(
       "tool 'odd': property '' has no option name of its own",
     )
   })

@@ -58,7 +58,12 @@ async def grep(
             return matches.get(path.virtual, [])
 
         readdir, stat = listing, files.stat
-        read, _ = capped_reads(files.read, resolved, mounts_of(ctx))
+        read, _ = capped_reads(
+            files.read,
+            resolved,
+            mounts_of(ctx),
+            charge_walk_read=ctx.charge_walk_read,
+        )
     return await grep_generic(
         resolved,
         texts,

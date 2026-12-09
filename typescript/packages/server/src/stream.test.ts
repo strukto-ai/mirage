@@ -217,6 +217,52 @@ it('disconnect cancels the job and joins its cleanup before closing the transpor
   await table.close()
 })
 
+// The request can close while the route waits for the workspace's lease,
+// before the response starts: its job is cancelled all the same.
+it('a caller gone before the response starts still cancels the job', async () => {
+  const started = gate()
+  const table = new RequestTable()
+  let opened!: (shell: ShellExecution) => void
+  const execution = new Promise<ShellExecution | null>((resolve) => {
+    opened = resolve
+  })
+  const job = table.submit(
+    'workspace',
+    'orphaned',
+    async (signal, scope) => {
+      await scope.start()
+      const shell = new ShellExecution(
+        async (_sink, stop) => {
+          started.release()
+          await new Promise<void>((resolve) => {
+            stop.addEventListener(
+              'abort',
+              () => {
+                resolve()
+              },
+              { once: true },
+            )
+          })
+          return finished()
+        },
+        scope,
+        signal,
+      )
+      opened(shell)
+      await shell.wait()
+      return null
+    },
+    'session',
+  )
+  await started.wait
+  const { reply, body, closed } = replyFor()
+  closed.abort()
+  shellResponse(execution, table, job, reply, closed.signal, Promise.resolve(undefined), undefined)
+  expect((await lines(body())).at(-1)).toMatchObject({ status: 'canceled' })
+  expect(job.line.record.signal).toBe(2)
+  await table.close()
+})
+
 it('a cancelled body stops a line that has printed nothing yet', async () => {
   const started = gate()
   const table = new RequestTable()

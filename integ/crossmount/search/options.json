@@ -1,0 +1,128 @@
+{
+  "targets": [
+    "ram"
+  ],
+  "cases": [
+    {
+      "id": "xm_search_failglob_precedes_explicit_search",
+      "seq": 961200,
+      "command": "(shopt -s failglob; grep -H hello /data/a.txt /data2/search-missing-*.txt)",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "bash: line 1: no match: /data2/search-missing-*.txt\n"
+      }
+    },
+    {
+      "id": "xm_search_nullglob_drops_the_unmatched_operand",
+      "seq": 961201,
+      "command": "(shopt -s nullglob; grep -H hello /data/a.txt /data2/search-missing-*.txt)",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/a.txt:hello\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "xm_search_type_list_does_not_open_explicit_operands",
+      "seq": 961202,
+      "command": "listing=$(rg --type-list --type-add 'searchprobe:*.searchprobe' ignored /data/search-missing.txt /data2/search-missing.txt) && printf '%s\\n' \"$listing\" | grep '^searchprobe:'",
+      "expect": {
+        "exit": 0,
+        "stdout": "searchprobe: *.searchprobe\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "xm_search_type_list_rejects_an_invalid_type_definition",
+      "seq": 961203,
+      "command": "rg --type-list --type-add invalid ignored /data/search-missing.txt /data2/search-missing.txt",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "rg: invalid definition (format is type:glob, e.g., html:*.html)\n"
+      }
+    },
+    {
+      "id": "xm_search_stdin_repeated_across_mounts",
+      "seq": 961204,
+      "command": "printf 'hello second\\n' > /data2/search-input.txt && printf 'hello stdin\\n' | grep -H hello - /data/a.txt - /data2/search-input.txt && rm /data2/search-input.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "(standard input):hello stdin\n/data/a.txt:hello\n/data2/search-input.txt:hello second\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "xm_search_reports_a_hidden_operand_as_missing",
+      "seq": 961205,
+      "session": "reader",
+      "command": "grep -H -e hello -e cross /data2/xm.txt /data/a.txt /res/search-missing.txt",
+      "expect": {
+        "exit": 2,
+        "stdout": "/data/a.txt:hello\n",
+        "stderr": "grep: /data2/xm.txt: No such file or directory\ngrep: /res/search-missing.txt: No such file or directory\n"
+      }
+    },
+    {
+      "id": "xm_search_continues_after_a_link_to_an_unmounted_path",
+      "seq": 961206,
+      "command": "ln -s /search-unmounted/path /data/search-orphan-link && printf 'hello second\\n' > /data2/search-input.txt && grep -H hello /data/search-orphan-link /data/a.txt /data2/search-input.txt; status=$?; rm /data/search-orphan-link /data2/search-input.txt; (exit \"$status\")",
+      "expect": {
+        "exit": 2,
+        "stdout": "/data/a.txt:hello\n/data2/search-input.txt:hello second\n",
+        "stderr": "grep: /data/search-orphan-link: No such file or directory\n"
+      }
+    },
+    {
+      "id": "xm_search_keeps_a_mount_glob_beside_an_explicit_operand",
+      "seq": 961207,
+      "command": "mkdir /data/search-glob && printf 'hello first\\n' > /data/search-glob/keep-first.txt && printf 'hello excluded\\n' > /data/search-glob/other.txt && printf 'hello second\\n' > /data2/search-input.txt && grep -H hello /data/search-glob/keep-*.txt /data2/search-input.txt && rm -r /data/search-glob /data2/search-input.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/search-glob/keep-first.txt:hello first\n/data2/search-input.txt:hello second\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "xm_search_empty_implicit_rg_agrees_across_mounts",
+      "seq": 961208,
+      "command": "mkdir /data/search-empty-control /data/search-empty-linked /data2/search-empty-target && ln -s /data2/search-empty-target /data/search-empty-linked/target && { (cd /data/search-empty-control && rg -L hit); printf 'ordinary=%s\\n' \"$?\"; (cd /data/search-empty-linked && rg -L hit); printf 'composed=%s\\n' \"$?\"; } && rm -r /data/search-empty-control /data/search-empty-linked /data2/search-empty-target",
+      "expect": {
+        "exit": 0,
+        "stdout": "ordinary=2\ncomposed=2\n",
+        "stderr": "rg: No files were searched, which means ripgrep probably applied a filter you didn't expect.\nRunning with --debug will show why files are being skipped.\nrg: No files were searched, which means ripgrep probably applied a filter you didn't expect.\nRunning with --debug will show why files are being skipped.\n"
+      }
+    },
+    {
+      "id": "xm_search_rg_reports_directory_ignore_notes_in_sorted_search",
+      "seq": 961209,
+      "command": "mkdir /data2/search-ignore-dir && printf 'hit\\n' > /data/search-ignore-early.txt && printf 'hit\\n' > /data2/search-ignore-dir/keep.txt && printf 'hit\\n' > /data2/search-ignore-dir/drop.txt && printf '[\\ndrop.txt\\n' > /data2/search-ignore-dir/.ignore && rg --sortr path --ignore-file /data/search-ignore-missing hit /data/search-ignore-early.txt /data2/search-ignore-dir /data2/search-missing-operand; status=$?; rm -r /data/search-ignore-early.txt /data2/search-ignore-dir; (exit \"$status\")",
+      "expect": {
+        "exit": 2,
+        "stdout": "/data2/search-ignore-dir/keep.txt:hit\n/data/search-ignore-early.txt:hit\n",
+        "stderr": "rg: /data/search-ignore-missing: No such file or directory (os error 2)\nrg: /data2/search-ignore-dir/.ignore: line 1: error parsing glob '[': unclosed character class; missing ']'\nrg: /data2/search-missing-operand: IO error for operation on /data2/search-missing-operand: No such file or directory (os error 2)\n"
+      }
+    },
+    {
+      "id": "xm_search_continues_past_cyclic_operands_and_descendants",
+      "seq": 961210,
+      "command": "mkdir /data/search-cycle && ln -s self /data/search-cycle/self && echo hit > /data2/search-ok && grep -R hit /data/search-cycle/self /data/search-cycle /data2/search-ok; status=$?; rm -r /data/search-cycle /data2/search-ok; (exit \"$status\")",
+      "expect": {
+        "exit": 2,
+        "stdout": "/data2/search-ok:hit\n",
+        "stderr": "grep: /data/search-cycle/self: Too many levels of symbolic links\ngrep: /data/search-cycle/self: Too many levels of symbolic links\n"
+      }
+    },
+    {
+      "id": "xm_search_follows_an_explicit_relative_root_across_mounts",
+      "seq": 961211,
+      "command": "mkdir /data/search-explicit /data2/search-explicit-target && printf 'needle local\\n' > /data/search-explicit/local.log && printf 'needle remote\\n' > /data2/search-explicit-target/leaf.txt && ln -s /data2/search-explicit-target /data/search-explicit/entry && (cd /data/search-explicit && rg --sort path needle ./local.log ./entry) && rm -r /data/search-explicit /data2/search-explicit-target",
+      "expect": {
+        "exit": 0,
+        "stdout": "./local.log:needle local\n./entry/leaf.txt:needle remote\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

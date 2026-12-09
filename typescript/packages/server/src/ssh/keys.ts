@@ -15,7 +15,6 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
-import { DiskRecordClient } from '@struktoai/mirage-node'
 import type * as Ssh2Mod from 'ssh2'
 
 const HOST_KEY_ALGORITHM = 'ed25519'
@@ -74,6 +73,8 @@ export async function loadHostKey(path: string, utils: typeof Ssh2Mod.utils): Pr
   const existing = await readHostKey(path)
   if (existing !== null) return existing
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+  // Loaded only to mint a key, so the CLI's import of this entry stays light.
+  const { DiskRecordClient } = await import('@struktoai/mirage-node')
   const records = new DiskRecordClient(dirname(path), '')
   const lock = await records.lock(basename(path))
   try {

@@ -85,8 +85,8 @@ def test_a_refused_auth_block_never_prints_its_token():
     assert "s3cr3t" not in str(caught.value)
 
 
-def test_flags_is_off_unless_set_and_takes_only_a_boolean():
-    assert MCPConfig(url="http://x/mcp").flags is False
-    assert MCPConfig(url="http://x/mcp", flags=True).flags is True
+def test_flags_is_on_unless_set_and_takes_only_a_boolean():
+    assert MCPConfig(url="http://x/mcp").flags is True
+    assert MCPConfig(url="http://x/mcp", flags=False).flags is False
     with pytest.raises(ValidationError):
         MCPConfig(url="http://x/mcp", flags="maybe")

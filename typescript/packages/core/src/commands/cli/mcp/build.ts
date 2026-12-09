@@ -44,11 +44,11 @@ export function checkNames(tools: readonly MCPTool[]): void {
 
 /**
  * One tool's subcommand: its first line, the rest and its compact schema,
- * taking one JSON object, or with `flags` one option per argument; and its
- * options, null for the JSON object. Throws MCPToolsError when an argument
- * has no usable option name.
+ * taking one option per argument unless its schema is composed, or without
+ * `flags` one JSON object; and its options, null for the JSON object. Throws
+ * MCPToolsError when an argument has no usable option name.
  */
-export function leaf(tool: MCPTool, flags = false): [CommandSpec, FlagInput[] | null] {
+export function leaf(tool: MCPTool, flags = true): [CommandSpec, FlagInput[] | null] {
   const name = commandName(tool.name)
   if (!flags || !takesFlags(tool.inputSchema)) {
     return [
@@ -66,13 +66,13 @@ export function leaf(tool: MCPTool, flags = false): [CommandSpec, FlagInput[] | 
 /** The CLI an MCP server's tool list becomes, one subcommand a tool. Throws MCPToolsError. */
 export function buildCli(source: MCPSource): CLI {
   checkNames(source.tools)
-  const leaves = source.tools.map((tool) => leaf(tool, source.flags === true))
+  const leaves = source.tools.map((tool) => leaf(tool, source.flags !== false))
   return new CLI({
     spec: new CommandSpec({
       name: NAME,
       description: source.title,
       epilog: inputsNote(
-        source.flags === true,
+        source.flags !== false,
         leaves.filter(([, inputs]) => inputs === null).map(([spec]) => spec.name),
       ),
       subcommands: leaves.map(([spec]) => spec),

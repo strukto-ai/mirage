@@ -6,7 +6,7 @@ An [agent-env](https://github.com/scaleapi/agentenv-framework) env, `vfs`, that 
 
 | agent-env                                           | Mirage                                                                                                                                                |
 | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| the gateway's MCP tools                             | an MCP CLI (`cli: mcp`, `flags: true`) in the workspace's `clis`, each tool a subcommand taking one option per argument                               |
+| the gateway's MCP tools                             | an MCP CLI (`cli: mcp`) in the workspace's `clis`, each tool a subcommand taking one option per argument                                              |
 | the caller's role (`AgentEnv-Role`)                 | the CLI's auth header, one workspace per user the CLI calls as                                                                                        |
 | `urn:agentenv:set-acting-user/v1`                   | the user the CLI calls as, and whose workspace the data plane works on                                                                                |
 | `urn:agentenv:clock/v1` (`sync_time`)               | `system_time` and `env.TZ`, read from the gateway on each call; a workspace the gateway's clock moved away from is cloned with `override.system_time` |
@@ -45,6 +45,8 @@ Those tools answer as the benchmark's servers do, so a colleague or a judge read
 | `mocks/gdrive.py`, `mocks/gdocs.py`, `mocks/gsheets.py`    | the same for Google's, on one mock that `gdrive` runs                                                   |
 | `mocks/google.py`                                          | `Google`, what those three share                                                                        |
 | `mocks/roster.py`                                          | the Google account roster, in the database the env gives each service                                   |
+| `mocks/proxy.py`                                           | the `gdrive` env's address for the Google mock, which hands each share to `mocks/notice.py`             |
+| `mocks/notice.py`                                          | Drive's share email, landed in the benchmark's Gmail                                                    |
 | `mocks/service.py`                                         | `Service`, what they all share: the caller each call is made as, the gateway's clock and the data hooks |
 | `mocks/mock.py`                                            | `Mock`, the running mock                                                                                |
 | `mocks/main.py`, `mocks/Dockerfile`                        | serves the service agent-env names the container after                                                  |
@@ -59,7 +61,9 @@ image = { dockerfile = "mocks/Dockerfile" }
 
 Then name them in the multi env below in place of the benchmark's own, and add `ENV VFS_SERVICES='["linear", "airtable", "hubspot", "gdrive"]'` to the `vfs` env's `Dockerfile`. `gdrive`, `gdocs` and `gsheets` go together, and `gdrive` is the one `VFS_SERVICES` names. The tasks need no change: a server gets its data by its `environment_name`. `coopbench/bundle.py` does all of this (below).
 
-The benchmark's other servers stay. Slack and Gmail have to for now, as the tasks' triggers fire on the messages an agent sends through the gateway. Since Gmail stays, sharing a file on the mock emails no one, and the agent's `gws` refuses `gmail`, `calendar` and `people`. Scores on this setup don't compare with the public leaderboard's.
+The benchmark's other servers stay. Slack and Gmail have to for now, as the tasks' triggers fire on the messages an agent sends through the gateway, and the agent's `gws` refuses `gmail`, `calendar` and `people`. Scores on this setup don't compare with the public leaderboard's.
+
+Sharing a file with a person or group emails them, as Drive does unless the share sets `sendNotificationEmail` to false. Every caller reaches the Google mock through a proxy in the `gdrive` env, which lands each share's email in the benchmark's Gmail with the benchmark's own delivery, copied from its Drive server by `coopbench/bundle.py`. The email is Google's: from `drive-shares-dm-noreply@google.com`, with the sharer in its name (`Ana Ruiz (via Google Sheets)`) and in Reply-To, titled `Spreadsheet shared with you: "Tracker"`, and with the preview Gmail takes from its HTML part (`Ana Ruiz shared a spreadsheet Ana Ruiz (ana@…) has invited you to edit …`). The benchmark's Drive sends it from the sharer's own address instead, so there `from:` with the sharer's address finds it, and here, as on Gmail, it doesn't. An ownership transfer sends none.
 
 ## Settings
 
@@ -108,14 +112,19 @@ A task deploys that env with `gateway_mode = "performance"`. `shell` is a tool c
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `coopbench/codex/`       | the `codex-mirage` agent: the benchmark's Codex image, with `mirage-ssh` as its exec environment and only the `peer_agents` MCP server                                       |
 | `coopbench/variants.py`  | each task's variant: `shell` hidden from every role, and the solver's prompt naming the commands that do what the gateway tools it names did, plus `/SKILL.md` and `/VFS.md` |
-| `coopbench/bundle.py`    | lays the vfs env (with SSH), the mocks' envs, the multi env, the agent and the variants into a copy of the benchmark's bundle                                                |
+| `coopbench/bundle.py`    | lays the vfs env (with SSH), the mocks' envs, the multi env, the agent and the task and eval variants into a copy of the benchmark's bundle                                  |
+| `coopbench/netjoin.py`   | puts each `codex-mirage` agent on the network of its own task's vfs env                                                                                                      |
 | `tests/test_variants.py` | a variant against a stand-in task                                                                                                                                            |
 
 ```bash
 python coopbench/bundle.py path/to/cooperation-bench --ref <branch or commit>
+python coopbench/netjoin.py &
 cd path/to/cooperation-bench
 agent-env run . --task rz-h02-vfs --agent codex-mirage --model gpt-6.2-sol
+agent-env run . --eval public-vfs --agent codex-mirage --model gpt-6.2-sol
 ```
+
+agent-env gives an agent no route to an env's containers, so `netjoin.py` runs beside the runs, on agent-env's local Docker provider, and joins each `codex-mirage` container to the network of the vfs env whose gateway agent-env gave it. Tasks running at once each reach their own. `--eval public-vfs` runs every task's variant, four at a time, as `--eval public` runs the published tasks.
 
 `--ref` is the Mirage the images build, on GitHub; it defaults to this checkout's commit, which has to be pushed. The agent gets a key pair of its own on the first run, kept in `agents/codex-mirage`. Each run of `bundle.py` gives the vfs env an SSH host key and the agent a `known_hosts` that trusts it and no other. A variant refuses a published prompt that no longer names a tool it renames.
 

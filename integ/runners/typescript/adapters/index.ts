@@ -332,7 +332,7 @@ async function installOpenapiClis(ws: Workspace, target: Target): Promise<void> 
   const url = process.env.OPENAPI_URL
   if (!url) throw new Error('openapi target requires OPENAPI_URL')
   const spec = `${url}/openapi.json`
-  const flags = target.cli_flags === true ? { flags: true } : {}
+  const flags = target.cli_flags === undefined ? {} : { flags: target.cli_flags }
   if (target.cli_door === 'yaml') {
     const auth = { type: 'header', name: 'X-Api-Key', token: 'integ-token' }
     const clis = Object.fromEntries(
@@ -359,7 +359,7 @@ async function installOpenapiClis(ws: Workspace, target: Target): Promise<void> 
 async function installMcpClis(ws: Workspace, target: Target): Promise<void> {
   const url = process.env.MCP_URL
   if (!url) throw new Error('mcp target requires MCP_URL')
-  const flags = target.cli_flags === true ? { flags: true } : {}
+  const flags = target.cli_flags === undefined ? {} : { flags: target.cli_flags }
   if (target.cli_door === 'yaml') {
     const auth = { type: 'header', name: 'X-Api-Key', token: 'integ-token' }
     const clis = Object.fromEntries(
@@ -480,9 +480,14 @@ function permissionOptions(target: Target): {
 async function openRam(target: Target, options?: OpenOptions): Promise<Open> {
   const mounts: Record<string, RAMVFS | [RAMVFS, MountMode]> = {}
   for (const m of target.mounts) {
-    const vfs = ['command-service', 'metadata-service'].includes(m.backend ?? '')
-      ? new CommandService(m.backend === 'metadata-service')
-      : new RAMVFS({ capacity: options?.capacity?.[m.path] ?? null })
+    const backend = m.backend
+    const vfs =
+      backend === 'command-service' ||
+      backend === 'metadata-service' ||
+      backend === 'private-search-service' ||
+      backend === 'limited-search-service'
+        ? new CommandService(backend)
+        : new RAMVFS({ capacity: options?.capacity?.[m.path] ?? null })
     if (m.caches_reads === true) (vfs as unknown as { cachesReads: boolean }).cachesReads = true
     for (const [relative, text] of Object.entries(m.files ?? {})) {
       const path = PathSpec.fromStrPath('/' + relative)

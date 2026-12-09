@@ -15,7 +15,8 @@ import type { IdSource } from '../../../../utils/ids.ts'
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { isStdin, resolveSource } from '../../utils/stream.ts'
-import { IOResult, type ByteSource } from '../../../../io/types.ts'
+import { SharedInput, share } from '../../../../io/async_line_iterator.ts'
+import { IOResult, SizedInput, type ByteSource } from '../../../../io/types.ts'
 import { closeQuietly, OutputStream } from '../../../../io/stream.ts'
 import { awaitsAs, currentCaller, withCaller } from '../../../../context/session_context.ts'
 import type { PathSpec } from '../../../../types.ts'
@@ -26,12 +27,20 @@ import { strategyFor } from './detect.ts'
 import { runFanout } from './fanout/index.ts'
 import type { AggregateFn } from '../../../config.ts'
 import { runOperands, mergeOperandIos } from './utils.ts'
-import { Strategy, type Cmd, type CrossResult, type DispatchFn, type RunSingle } from './types.ts'
+import {
+  Strategy,
+  type Cmd,
+  type CrossResult,
+  type DispatchFn,
+  type RunSingle,
+  type OperandOrigin,
+} from './types.ts'
 import type { ShellFn } from '../../../../runtime/types.ts'
 import { runRelay } from './relay/index.ts'
 import { runStream } from './stream/index.ts'
 import { runSearch } from './search.ts'
 import { runDu } from './du.ts'
+import { isSearchCommand } from '../../../spec/builtins.ts'
 import type { FlagValue } from '../../../spec/types.ts'
 import { readFailExitCode } from '../../../spec/usage.ts'
 import { UsageError } from '../../../errors.ts'
@@ -103,36 +112,44 @@ export async function handleCrossMount(
   // Runs a nested line in the session, for the RELAY generic that runs
   // commands of its own (rg --pre).
   shell?: ShellFn,
+  requiresFileScopes?: (virtual: string) => boolean,
+  operandOrigin?: OperandOrigin,
 ): Promise<CrossResult> {
-  const native = runSingle
-  const input = resolveSource(stdin)
-  runSingle = (name, paths, texts, flags, options) =>
-    native(name, paths, texts, flags, {
-      ...options,
-      stdin: paths.some((p) => isStdin(p)) ? input : (options?.stdin ?? null),
-    })
   try {
+    const searchName = aggregate === null && isSearchCommand(cmdName) ? cmdName : null
+    const input =
+      searchName === null
+        ? resolveSource(stdin)
+        : stdin instanceof SizedInput
+          ? new SharedInput(stdin, null, true, stdin.fstat, null, stdin.path)
+          : share(stdin)
+    const runNative: RunSingle = (name, paths, texts, flags, options) =>
+      runSingle(name, paths, texts, flags, {
+        ...options,
+        stdin: paths.some((p) => isStdin(p)) ? input : (options?.stdin ?? null),
+      })
+    if (searchName !== null) {
+      return await runSearch(
+        { name: searchName, paths: scopes, texts: textArgs, flags: flagKwargs },
+        {
+          dispatch,
+          runNative,
+          files: vfs,
+          cwd,
+          utf8: utf8Locale(sessionView?.snapshot()),
+          signal,
+          requiresFileScopes,
+          operandOrigin,
+        },
+      )
+    }
     if (aggregate !== null) {
-      const results = await runOperands(runSingle, cmdName, scopes, textArgs, flagKwargs)
+      const results = await runOperands(runNative, cmdName, scopes, textArgs, flagKwargs)
       const body = aggregate(results.map((r) => [r.scope.virtual, r.data]))
       return [
         body,
         await mergeOperandIos(results, Math.max(0, ...results.map((r) => r.io.exitCode))),
       ]
-    }
-    if (cmdName === 'grep' || cmdName === 'rg') {
-      return await runSearch(
-        cmdName,
-        scopes,
-        textArgs,
-        flagKwargs,
-        dispatch,
-        runSingle,
-        cwd,
-        vfs,
-        input,
-        utf8Locale(sessionView?.snapshot()),
-      )
     }
     if (cmdName === 'du') {
       return await runDu(
@@ -140,7 +157,7 @@ export async function handleCrossMount(
         textArgs,
         flagKwargs,
         dispatch,
-        runSingle,
+        runNative,
         cwd,
         vfs,
         input,
@@ -160,7 +177,7 @@ export async function handleCrossMount(
           textArgs,
           flagKwargs,
           dispatch,
-          runSingle,
+          runNative,
           storageKey,
           vfs,
           sessionView,
@@ -176,9 +193,9 @@ export async function handleCrossMount(
       )
     }
     if (strategy === Strategy.STREAM) {
-      return await runStream(cmd, scopes, textArgs, flagKwargs, runSingle)
+      return await runStream(cmd, scopes, textArgs, flagKwargs, runNative)
     }
-    return await runFanout(cmd, scopes, textArgs, flagKwargs, runSingle)
+    return await runFanout(cmd, scopes, textArgs, flagKwargs, runNative)
   } catch (err) {
     // The command's own usage refusal (cmp's bad skip, an extra operand) is
     // its result, and the rest of the line runs, as the single-mount path

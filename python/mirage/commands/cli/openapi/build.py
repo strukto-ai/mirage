@@ -37,16 +37,34 @@ from mirage.core.openapi.types import OpenAPIOperation, OpenAPISource
 from mirage.types import JsonValue
 
 
-def leaf(
-    operation: OpenAPIOperation, flags: bool = False
-) -> tuple[CommandSpec, tuple[FlagInput, ...] | None]:
-    """One operation's subcommand, taking one JSON object, or with
-    ``flags`` one option per argument; and its options, None for the
-    JSON object.
+def _no_option_name(operation: OpenAPIOperation) -> str | None:
+    """Why an operation's inputs cannot each become an option, or None.
 
     Args:
         operation (OpenAPIOperation): the operation.
-        flags (bool): take options instead of one JSON object.
+    """
+    try:
+        flag_leaf(
+            operation.name,
+            operation.description,
+            operation.input_schema,
+            HELP_LIMIT,
+        )
+    except ValueError as error:
+        return str(error)
+    return None
+
+
+def leaf(
+    operation: OpenAPIOperation, flags: bool = True
+) -> tuple[CommandSpec, tuple[FlagInput, ...] | None]:
+    """One operation's subcommand, taking one option per argument, or
+    without ``flags`` one JSON object; and its options, None for the JSON
+    object.
+
+    Args:
+        operation (OpenAPIOperation): the operation.
+        flags (bool): take options; false takes one JSON object.
 
     Raises:
         OpenAPISpecError: an argument has no usable option name.
@@ -153,5 +171,6 @@ async def openapi_cli(
         validated.operations,
         validated.base_url,
         validated.unsupported,
+        _no_option_name if validated.flags else None,
     )
     return build_cli(replace(source, flags=validated.flags))

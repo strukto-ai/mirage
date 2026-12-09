@@ -80,9 +80,14 @@ import {
 } from '../../errors/fs.ts'
 import { type FsError } from '../../errors/types.ts'
 import {
+  Checked,
+  type HeldRow,
   type Spelling,
+  StatAnswer,
+  type StatFields,
   type Subject,
   SubjectKind,
+  type TreeEntry,
   WHICH_DST,
   WHICH_PATH,
   WalkEvent,
@@ -141,7 +146,7 @@ import {
 import { abortable } from '../../utils/abort.ts'
 import { asyncContextIsolatesTasks } from '../../utils/async_context.ts'
 import { runWithSystemClock, systemNow } from '../../utils/clock.ts'
-import { Made, nowIso } from '../../utils/dates.ts'
+import { epochToIso, Made, nowIso } from '../../utils/dates.ts'
 import { getExtension } from '../../utils/filetype.ts'
 import { hiddenUnder, moveReveals, pathVisible, visibleLinks } from '../../utils/hidden.ts'
 import { mountKey, underPath } from '../../utils/key_prefix.ts'
@@ -151,21 +156,14 @@ import { concat } from '../../utils/bytes.ts'
 import { type RemnantChannel, removeRemnants, visibleBelow } from '../../utils/remnants.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
-import { ident } from '../../utils/stat_view.ts'
 import type { BaseVFS } from '../../vfs/base.ts'
 import { declared } from '../../vfs/call.ts'
 import { WRITE_EFFECTS } from '../../vfs/constants.ts'
 import { Effect, Target, type VfsCall } from '../../vfs/types.ts'
-import {
-  mergeReaddir,
-  namespaceFolders,
-  namespaceListing,
-  namespaceStat,
-} from '../../view/namespace_view.ts'
+import { mergeReaddir, namespaceListing } from '../../view/namespace_view.ts'
 import type { OpKwargs, SessionAccess } from '../../view/types.ts'
 import type { MountEntry } from '../mount/mount.ts'
 import type { Namespace } from '../mount/namespace/namespace.ts'
-import { mergeOverlayStat } from '../mount/namespace/overlay.ts'
 import { keepsVersions } from '../mount/write_policy.ts'
 import { Reconciler } from '../reconcile.ts'
 import type { DriftQueue } from '../snapshot/drift.ts'
@@ -352,6 +350,34 @@ function unfollowed(call: Call, result: unknown): unknown {
   )
     throw enoent(call.path)
   return result
+}
+
+/**
+ * What `mount`'s store holds at the folder `name` the namespace adds below
+ * `path`: nothing there says the folder is the namespace's, and a folder the
+ * store cannot be asked about is left to the store's count. Mirrors Python's
+ * `_folder_held`.
+ */
+async function folderHeld(mount: MountEntry, path: string, name: string): Promise<number> {
+  const base = rstripSlash(path)
+  try {
+    const held = (await mount.call('stat', `${base}/${name}`)) as FileStat
+    return held.type === FileType.DIRECTORY ? Checked.DIRECTORY : Checked.OTHER
+  } catch (err) {
+    if (isMissError(err)) return Checked.MISSING
+    if (!isFsError(err)) throw err
+    console.debug(`${base}/${name} not checked: ${String(err)}`)
+    return Checked.UNCHECKED
+  }
+}
+
+/**
+ * `row` with the fields the namespace sets on it, its modified time written as
+ * the stamp a row carries. Mirrors Python's `_patched`.
+ */
+function patched(row: FileStat, fields: StatFields): FileStat {
+  const { modified, ...rest } = fields
+  return row.with(modified === undefined ? rest : { ...rest, modified: epochToIso(modified) })
 }
 
 /**
@@ -1103,13 +1129,15 @@ export class Dispatcher {
       return namespaceListing(vis, this.namespace.mountPrefixes(), this.namespace, virtual)
     }
     if (name === 'stat') {
-      return namespaceStat(
-        vis,
-        this.namespace.mountPrefixes(),
-        this.namespace,
-        virtual,
-        this.state.made.iso(),
-      )
+      const made = this.namespace.namespaceStat(virtual, vis)
+      if (made === null) return null
+      const [named, nlink] = made
+      return new FileStat({
+        name: named,
+        type: FileType.DIRECTORY,
+        modified: this.state.made.iso(),
+        nlink,
+      })
     }
     return null
   }
@@ -3285,8 +3313,7 @@ export class Dispatcher {
             result instanceof FileStat ? result : null,
           )
         }
-        if (name === 'stat')
-          result = await this.withFolders(call, mount, await sized(mount, p, result))
+        if (name === 'stat') result = await this.statRow(call, mount, await sized(mount, p, result))
         else if (name === 'read_tree' && result instanceof Map) {
           result = await sizedTree(mount, p, result as Map<string, FileStat>)
         }
@@ -3297,8 +3324,12 @@ export class Dispatcher {
         await this.rmdirRemnants(vfs, scope, mountPrefix, mode, err, call.ruleGate, call.issuer)
         result = null
       } else {
-        const fallback =
-          isMissingPath(err) || isEnotdir(err) ? this.namespaceResult(name, p.virtual) : null
+        const missing = isMissingPath(err) || isEnotdir(err)
+        const fallback = !missing
+          ? null
+          : name === 'stat'
+            ? await this.statRow(call, mount, null)
+            : this.namespaceResult(name, p.virtual)
         if (fallback === null) {
           if (call.fresh && (isMissingPath(err) || isEnotdir(err))) {
             await this.reconciler.onFreshStat(mount, p.virtual, null)
@@ -3432,29 +3463,10 @@ export class Dispatcher {
         ),
       )
     }
-    if (call.name === 'stat' && result instanceof FileStat) {
-      const name = rstripSlash(call.path.virtual).split('/').pop() ?? ''
-      // A mount's root answers as the backend's own root; in the namespace
-      // it is the name it is mounted at.
-      const row = result.name === '/' && name !== '' ? result.with({ name }) : result
-      return this.onDevice(
-        call.name,
-        call.path.virtual,
-        mergeOverlayStat(this.namespace.metaFor(call.path.virtual), row),
-      )
-    }
     if (call.name === 'read_tree' && result instanceof Map) {
-      result = this.onDevice(
-        call.name,
-        call.path.virtual,
-        this.overlaid(
-          call.path,
-          this.treeFolders(
-            call.path,
-            this.withLinks(call.path, result as Map<string, FileStat>, call.vis),
-            call.vis,
-          ),
-        ),
+      result = this.treeRows(
+        call,
+        this.withLinks(call.path, result as Map<string, FileStat>, call.vis),
       )
     }
     // A tree read keys its entries below the path; a search names each hit
@@ -3471,14 +3483,6 @@ export class Dispatcher {
     return result
   }
 
-  /**
-   * A stat, or a subtree's stats, on the device of the mount serving
-   * `virtual`. The device is the id a runtime reports as a guest's st_dev,
-   * so `stat %d` and `fs.stat` name one device, and a walk tells a mount
-   * boundary by it. A path no mount serves is on the namespace's own, the
-   * one a root mount would have. Anything but a stat or a subtree's stats
-   * passes unchanged.
-   */
   /**
    * A custom function's answer as the session may see it. A list of paths,
    * or of records with a `path`, loses what the session hides, as a
@@ -3497,17 +3501,15 @@ export class Dispatcher {
     return result
   }
 
+  /**
+   * A stat the namespace answers itself (a link's own row, a directory no
+   * mount serves) on the device `virtual` is on (`Namespace.device`), as the
+   * stats of a backend are (`statRow`). Anything but a stat passes
+   * unchanged. Mirrors Python's Dispatcher._on_device.
+   */
   private onDevice(name: string, virtual: string, result: unknown): unknown {
-    if (name !== 'stat' && name !== 'read_tree') return result
-    if (!(result instanceof FileStat) && !(result instanceof Map)) return result
-    const mount = this.namespace.tryMountFor(virtual)
-    const dev = ident(mount === null ? '/' : mount.prefix)
-    if (result instanceof FileStat) return result.with({ dev })
-    const stamped = new Map<unknown, unknown>()
-    for (const [key, row] of result as Map<unknown, unknown>) {
-      stamped.set(key, row instanceof FileStat ? row.with({ dev }) : row)
-    }
-    return stamped
+    if (name !== 'stat' || !(result instanceof FileStat)) return result
+    return result.with({ dev: this.namespace.device(virtual) })
   }
 
   /**
@@ -3520,87 +3522,56 @@ export class Dispatcher {
    * Mirrors Python's Dispatcher._with_links.
    */
   /**
-   * A directory's stat with a link for each folder the namespace adds to it
-   * that its own store holds none of: a mount point is a folder of the
-   * directory it sits in, as on Linux, and so is a folder above a deeper link.
-   * A store that counts no links keeps its count unknown, and a folder its
-   * store cannot be asked about is left to the store's count. Mirrors
-   * Python's Dispatcher._with_folders.
+   * A stat its store answered (`row`, null for a miss) as the dispatcher
+   * answers it: the fields the namespace sets laid over the row
+   * (`Namespace.statAnswer`), or the directory it makes where the store
+   * holds nothing; null where the miss stands. A folder the namespace adds
+   * to a directory is asked of the store, as the answer asks for it.
+   * Mirrors Python's Dispatcher._stat_row.
    */
-  private async withFolders(call: Call, mount: MountEntry, row: unknown): Promise<unknown> {
-    if (!(row instanceof FileStat) || row.type !== FileType.DIRECTORY || row.nlink === null) {
-      return row
-    }
-    const folders = namespaceFolders(
-      call.vis,
-      this.namespace.mountPrefixes(),
-      this.namespace,
-      call.path.virtual,
-    )
-    const base = rstripSlash(call.path.virtual)
-    let added = 0
-    for (const name of [...folders].sort(compareCodePoints)) {
-      try {
-        const held = (await mount.call('stat', `${base}/${name}`)) as FileStat
-        if (held.type !== FileType.DIRECTORY) added += 1
-      } catch (err) {
-        // Nothing there is the answer: the folder is the namespace's.
-        if (isMissError(err)) {
-          added += 1
-          continue
-        }
-        if (!isFsError(err)) throw err
-        console.debug(`${base}/${name} not checked: ${String(err)}`)
+  private async statRow(call: Call, mount: MountEntry, row: unknown): Promise<unknown> {
+    if (row !== null && !(row instanceof FileStat)) return row
+    const held: HeldRow | null =
+      row === null
+        ? null
+        : [row.type === FileType.DIRECTORY, row.name === '/', row.modified !== null, row.nlink]
+    let checked: number[] = []
+    for (;;) {
+      const answer = this.namespace.statAnswer(
+        call.path.virtual,
+        call.visConfig ?? null,
+        held,
+        checked,
+      )
+      if (answer[0] === StatAnswer.MISSING) return null
+      if (answer[0] !== StatAnswer.CHECK) {
+        const base =
+          row ??
+          new FileStat({ name: '', type: FileType.DIRECTORY, modified: this.state.made.iso() })
+        return patched(base, answer[1])
       }
+      checked = []
+      for (const name of answer[1]) checked.push(await folderHeld(mount, call.path.virtual, name))
     }
-    return added > 0 ? row.with({ nlink: row.nlink + added }) : row
   }
 
   /**
-   * A subtree read with a link for each mount point a directory in it holds
-   * that the read does not, as `withFolders` counts one for a stat. Mirrors
-   * Python's Dispatcher._tree_folders.
+   * A subtree read with the fields the namespace sets on each row
+   * (`Namespace.treeAnswer`): a link for each mount point a directory in it
+   * holds that the read does not, as a stat counts one, the overlay, and the
+   * device. Mirrors Python's Dispatcher._tree_rows.
    */
-  private treeFolders(
-    path: PathSpec,
-    tree: Map<string, FileStat>,
-    vis: Visibility | null,
-  ): Map<string, FileStat> {
-    const base = rstripSlash(path.virtual)
-    const folders = new Set<string>()
-    for (const prefix of this.namespace.mountPrefixes()) {
-      const point = rstripSlash(prefix)
-      if (!point.startsWith(`${base}/`) || !pathVisible(vis, prefix)) continue
-      const parts = point.slice(base.length + 1).split('/')
-      for (let depth = 1; depth < parts.length; depth++) {
-        folders.add(parts.slice(0, depth + 1).join('/'))
-      }
-    }
-    const added = new Map<string, number>()
-    for (const folder of folders) {
-      if (tree.has(folder)) continue
-      const parent = folder.slice(0, folder.lastIndexOf('/'))
-      added.set(parent, (added.get(parent) ?? 0) + 1)
-    }
-    if (added.size === 0) return tree
-    const merged = new Map(tree)
-    for (const [rel, count] of added) {
-      const row = merged.get(rel)
-      if (row !== undefined && row.nlink !== null)
-        merged.set(rel, row.with({ nlink: row.nlink + count }))
-    }
-    return merged
-  }
-
-  /** A subtree read with the attributes the overlay holds for each entry, the
-   * ones a stat of that entry carries. */
-  private overlaid(path: PathSpec, tree: Map<string, FileStat>): Map<string, FileStat> {
-    const base = rstripSlash(path.virtual)
-    const metas = this.namespace.metaForEach([...tree.keys()].map((rel) => `${base}/${rel}`))
-    const merged = new Map<string, FileStat>()
+  private treeRows(call: Call, tree: Map<string, FileStat>): Map<string, FileStat> {
+    const entries: TreeEntry[] = []
+    for (const [rel, row] of tree) entries.push([rel, row.modified !== null, row.nlink])
+    const fields = this.namespace.treeAnswer(call.path.virtual, call.visConfig ?? null, entries)
+    const out = new Map<string, FileStat>()
     let index = 0
-    for (const [rel, row] of tree) merged.set(rel, mergeOverlayStat(metas[index++] ?? null, row))
-    return merged
+    for (const [rel, row] of tree) {
+      const held = fields[index++]
+      out.set(rel, held === undefined ? row : patched(row, held))
+    }
+    return out
   }
 
   private withLinks(
@@ -3940,7 +3911,7 @@ export class Dispatcher {
         mark,
         call.path,
         call.write,
-        this.filter(call, heldStat(call.path, size, stored, nowIso())),
+        await this.statRow(call, mount, heldStat(call.path, size, stored, nowIso())),
         call.issuer,
       )
     }
@@ -5154,10 +5125,7 @@ export class Dispatcher {
     issuer?: symbol,
   ): Promise<[boolean, readonly string[] | null, FileStat | null]> {
     if (this.namespace.isLink(path.virtual)) return [true, null, null]
-    const prefixes = this.namespace.mountPrefixes()
-    if (
-      namespaceStat(sessionVisibility(this.access), prefixes, this.namespace, path.virtual) !== null
-    ) {
+    if (this.namespace.namespaceStat(path.virtual, sessionVisibility(this.access)) !== null) {
       return [true, null, null]
     }
     const mount = this.namespace.tryMountFor(path.virtual)
@@ -5246,8 +5214,7 @@ export class Dispatcher {
    */
   private async entryType(virtual: string, issuer?: symbol): Promise<FileType | null> {
     if (virtual === '/') return FileType.DIRECTORY
-    const prefixes = this.namespace.mountPrefixes()
-    if (namespaceStat(sessionVisibility(this.access), prefixes, this.namespace, virtual) !== null) {
+    if (this.namespace.namespaceStat(virtual, sessionVisibility(this.access)) !== null) {
       return FileType.DIRECTORY
     }
     const mount = this.namespace.tryMountFor(virtual)

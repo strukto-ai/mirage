@@ -13,7 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { Namespace } from './namespace.ts'
+import { ident } from '../utils/stat_view.ts'
+import { Checked, Namespace, StatAnswer } from './namespace.ts'
 
 const EMPTY = {
   target: null,
@@ -135,5 +136,132 @@ describe('the node table', () => {
     expect(() => table.setAttrs('/g', null, 2 ** 63, null, null, null)).toThrow(RangeError)
     expect(() => table.setAttrs('/g', null, null, 1.5, null, null)).toThrow(RangeError)
     expect(table.metaFor('/g')).toBeNull()
+  })
+})
+
+// A session that hides /other and /top/secret: hiding is how a role puts a
+// mount out of reach, so only a hide keeps a name out of the namespace.
+const SCOPED =
+  '{"visibility": {"hidden": {"paths": ' +
+  '[[47,111,116,104,101,114],[47,116,111,112,47,115,101,99,114,101,116]]}}}'
+const PREFIXES = ['/base/', '/base/inner/', '/base/inner/deep/', '/other/', '/']
+
+function mounted(prefixes: readonly string[]): Namespace {
+  const table = new Namespace()
+  table.setMounts(prefixes)
+  return table
+}
+
+describe('the stat answer', () => {
+  // The device is a mount's, so a walk tells a boundary by it; a path no
+  // mount serves is on the namespace's own, a root mount's.
+  it('puts a path on the device of its longest visible mount', () => {
+    const table = mounted(['/base/inner/', '/base/'])
+    expect(table.device('/base/inner/f', [])).toBe(ident('/base/inner/'))
+    expect(table.device('/base/f', [])).toBe(ident('/base/'))
+    expect(table.device('/base/inner/f', [0])).toBe(ident('/base/'))
+    expect(table.device('/etc', [])).toBe(ident('/'))
+  })
+
+  // ln permits a link below a chain no backend serves; every ancestor of
+  // the link stats as a directory, or the link is reachable by its path yet
+  // invisible to a walk from above. The link itself is no structure.
+  it('stats structure as a directory that agrees with the listing', () => {
+    const linked = new Namespace()
+    linked.symlink('/ghost/deep/lnk', '/base', 1)
+    expect(linked.namespaceStat('/ghost', null, [])).toEqual(['ghost', 3])
+    expect(linked.namespaceStat('/ghost/deep/lnk', null, [])).toBeNull()
+    const table = mounted(PREFIXES)
+    expect(table.namespaceStat('/base', null, [])).toEqual(['base', 3])
+    expect(table.namespaceStat('/', null, [])).toEqual(['/', 4])
+    expect(table.namespaceStat('/base/ghost', null, [])).toBeNull()
+  })
+
+  // /top exists only because a hidden mount sits below it: the namespace
+  // must deny knowing anything there, or /top hands back the name below.
+  it('hides structure a hidden mount makes', () => {
+    const table = mounted(['/top/secret/', ...PREFIXES])
+    expect(table.namespaceStat('/top', SCOPED, [])).toBeNull()
+    expect(table.namespaceStat('/top', null, [])).toEqual(['top', 3])
+    expect(table.namespaceStat('/', SCOPED, [])).toEqual(['/', 3])
+  })
+
+  // A mount point is a folder of the directory it sits in, and so is a
+  // folder above a deeper link; a link of its own is no folder. Each one
+  // the store holds nothing (or no directory) at adds a link.
+  it('counts the folders a store holds no directory at', () => {
+    const table = mounted(PREFIXES)
+    table.symlink('/base/lnk', '/other', 1)
+    table.symlink('/base/up/deep/l', '/other', 1)
+    const held = [true, false, true, 2] as const
+    expect(table.statAnswer('/base', null, [], held, [])).toEqual([
+      StatAnswer.CHECK,
+      ['inner', 'up'],
+    ])
+    const checked = [Checked.DIRECTORY, Checked.MISSING]
+    expect(table.statAnswer('/base', null, [], held, checked)).toEqual([
+      StatAnswer.ROW,
+      { dev: ident('/base/'), nlink: 3 },
+    ])
+    expect(table.statAnswer('/base/ghost', null, [], null, [])).toEqual([StatAnswer.MISSING])
+  })
+
+  it('names a mount root as it is mounted', () => {
+    const table = mounted(PREFIXES)
+    const root = [true, true, true, null] as const
+    expect(table.statAnswer('/base/inner/', null, [], root, [])).toEqual([
+      StatAnswer.ROW,
+      { dev: ident('/base/inner/'), name: 'inner' },
+    ])
+    expect(table.statAnswer('/', null, [], root, [])).toEqual([StatAnswer.ROW, { dev: ident('/') }])
+  })
+
+  // The time mirage last wrote a file shows only where its backend keeps
+  // none, and a time set on purpose beats it; a link keeps its own.
+  it('lays the overlay over a row per field and fills a missing time', () => {
+    const table = mounted(['/'])
+    table.setAttrs('/f', 0o640, 7, 'staff', '2026-12-08', null)
+    const file = [false, false, true, 1] as const
+    expect(table.statAnswer('/f', null, [], file, [])).toEqual([
+      StatAnswer.ROW,
+      { dev: ident('/'), mode: 0o640, uid: 7, gid: 'staff', atime: '2026-12-08' },
+    ])
+    table.clearTimes('/o', 1767312000, false)
+    expect(table.statAnswer('/o', null, [], file, [])).toEqual([
+      StatAnswer.ROW,
+      { dev: ident('/') },
+    ])
+    const bare = [false, false, false, 1] as const
+    expect(table.statAnswer('/o', null, [], bare, [])[1]).toEqual({
+      dev: ident('/'),
+      modified: 1767312000,
+    })
+    table.setAttrs('/o', null, null, null, null, 1767398400)
+    expect(table.statAnswer('/o', null, [], bare, [])[1]).toEqual({
+      dev: ident('/'),
+      modified: 1767398400,
+    })
+    table.symlink('/l', '/f', 1767312000)
+    expect(table.statAnswer('/l', null, [], bare, [])[1]).toEqual({ dev: ident('/') })
+  })
+
+  // A subtree read meets a mount point a directory in it holds where the
+  // read holds nothing, as a stat of that directory counts one.
+  it('gives a tree read a link per deeper mount point and each overlay', () => {
+    const table = mounted(['/base/', '/base/a/m/'])
+    table.setAttrs('/base/a/f', 0o600, null, null, null, null)
+    const dev = ident('/base/')
+    expect(
+      table.treeAnswer(
+        '/base',
+        null,
+        [],
+        [
+          ['a', true, 2],
+          ['a/f', true, 1],
+          ['b', true, null],
+        ],
+      ),
+    ).toEqual([{ dev, nlink: 3 }, { dev, mode: 0o600 }, { dev }])
   })
 })

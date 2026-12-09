@@ -17,7 +17,7 @@ import { UsageError } from '../../../commands/errors.ts'
 import { parseFind } from '../../../rs/find.ts'
 import { SPECS } from '../../../commands/spec/index.ts'
 import { type ParsedArgs, parseCommand, wordPaths } from '../../../commands/spec/parser.ts'
-import { WordKind } from '../../../commands/spec/types.ts'
+import { WordKind, type CommandSpec } from '../../../commands/spec/types.ts'
 import { flagFacts, leafRead } from '../../../policy/match/grammar.ts'
 import { type CommandRead, CommandWord, type Grammar } from '../../../policy/types.ts'
 import { PathSpec } from '../../../types.ts'
@@ -96,6 +96,7 @@ export function readLine(
   cwd: string,
   env?: Record<string, string>,
   access?: SessionAccess,
+  flatSpec?: CommandSpec | null,
 ): LineReading {
   const tree = commandTree(registry, name, cwd, argv, access)
   const result = tree !== null ? walk(name, tree.spec, [...argv], cwd, env ?? null) : null
@@ -127,8 +128,8 @@ export function readLine(
       : leafRead(program, leaf)
     read = { path: program, flags: [...group, ...inner.flags], operands: inner.operands }
   } else {
-    const spec = SPECS[name]
-    if (spec === undefined) {
+    const spec = flatSpec === undefined ? SPECS[name] : flatSpec
+    if (spec == null) {
       grammar = argv.map((w): WordGrammar => [
         w.startsWith('-') && w !== '-' ? WordKind.OPTION : WordKind.OPERAND,
         null,

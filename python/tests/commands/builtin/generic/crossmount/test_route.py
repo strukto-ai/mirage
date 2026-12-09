@@ -6,11 +6,17 @@ import pytest
 
 from mirage.commands.builtin.generic.crossmount.route import handle_cross_mount
 from mirage.commands.builtin.generic.crossmount.types import Strategy
+from mirage.commands.builtin.utils.stream import (
+    is_stdin,
+    stdin_fstat,
+    stdin_target,
+)
 from mirage.commands.errors import UsageError
 from mirage.core.ram.mkdir import mkdir
 from mirage.core.ram.write import write as mem_write
 from mirage.io import IOResult
-from mirage.types import MountMode, PathSpec
+from mirage.io.types import ByteSource, DeviceInput, SizedInput, materialize
+from mirage.types import FileStat, FileType, MountMode, PathSpec
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.s3 import S3VFS, S3Config
@@ -58,6 +64,75 @@ def _runner(label: str):
 @pytest.fixture(autouse=True)
 def _reset_calls():
     CALLS.clear()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("input_kind", ["file", "device", "absent", "bytes"])
+async def test_search_binds_one_stdin_cursor_with_descriptor_metadata(
+    input_kind,
+):
+    contents = b"hit\n"
+    reads = []
+    captured = []
+
+    async def input_chunks():
+        reads.append("read")
+        yield contents
+
+    stat = FileStat(
+        name="source",
+        type=FileType.FILE if input_kind == "file" else FileType.CHAR_DEVICE,
+    )
+
+    async def fstat():
+        return stat
+
+    source: ByteSource | None
+    if input_kind == "file":
+        source = SizedInput(input_chunks(), fstat, "/source")
+    elif input_kind == "device":
+        source = DeviceInput(fstat, "/source")
+    elif input_kind == "absent":
+        source = None
+    else:
+        source = contents
+
+    delegated = []
+
+    async def run_native(_name, paths, _texts, _flags, *, stdin=None, **_):
+        delegated.extend(path.raw_path for path in paths)
+        if is_stdin(paths[0]):
+            if input_kind == "bytes":
+                assert (await stdin_fstat(stdin)).type == FileType.FIFO
+            else:
+                assert stdin is source
+                if stdin is not None:
+                    assert await stdin_fstat(stdin) is stat
+                    assert stdin_target(stdin) == "/source"
+                else:
+                    assert (
+                        await stdin_fstat(stdin)
+                    ).type == FileType.CHAR_DEVICE
+            captured.append(await materialize(stdin))
+        else:
+            assert stdin is None
+        return None, IOResult()
+
+    out, result = await handle_cross_mount(
+        "grep",
+        [_path("-"), _path("/ram/log"), _path("-")],
+        ["hit"],
+        {},
+        _dispatch,
+        run_native,
+        stdin=source,
+    )
+    assert await materialize(out) == b""
+    assert result.exit_code == 0
+    assert delegated == ["-", "/ram/log", "-"]
+    expected = contents if input_kind in ("file", "bytes") else b""
+    assert captured == [expected, b""]
+    assert reads == (["read"] if input_kind == "file" else [])
 
 
 @pytest.mark.asyncio

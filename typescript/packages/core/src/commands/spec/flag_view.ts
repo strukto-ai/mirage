@@ -24,13 +24,18 @@ import type { CommandSpec, FlagValue, ParsedFlagValue } from './types.ts'
 // word], for a program that runs its own option loop each refused option as
 // [REFUSED, word], and each SPELLED_WORDS word as [SPELLED, word], so it also
 // says which options were typed before an operand or a refusal.
-const occurrenceTapes = new WeakMap<Record<string, FlagValue>, [string, ParsedFlagValue][]>()
+const occurrenceTapes = new WeakMap<
+  Readonly<Record<string, FlagValue>>,
+  [string, ParsedFlagValue][]
+>()
 
 // The tape names no option declares: they mark operands, refusals and spelled
 // words.
 const TAPE_ONLY: ReadonlySet<string> = new Set([OPERAND, REFUSED, SPELLED])
 
-export function flagOccurrences(flags: Record<string, FlagValue>): [string, ParsedFlagValue][] {
+export function flagOccurrences(
+  flags: Readonly<Record<string, FlagValue>>,
+): [string, ParsedFlagValue][] {
   let tape = occurrenceTapes.get(flags)
   if (tape === undefined) {
     tape = []

@@ -20,7 +20,6 @@ import { classifyBarePath } from '../expand/classify/index.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { Namespace } from '../mount/namespace/namespace.ts'
 import type { NamespaceReader } from '../dispatcher/reader.ts'
-import { mergeOverlayStat } from '../mount/namespace/overlay.ts'
 import { encodeText } from '../../shell/bytes.ts'
 import { quoteArg } from '../../utils/quote.ts'
 
@@ -46,7 +45,8 @@ export function loopReferenceLine(ref: string, utf8 = false): Uint8Array {
  * under `-P` an ordinary reference. Under a following policy the target
  * is resolved through the namespace, which throws CycleError on a loop,
  * and a dangling one falls back to the link's own row, as GNU's
- * stat-then-lstat does.
+ * stat-then-lstat does. `statPath` is the dispatcher's stat, whose rows
+ * carry the attribute overlay.
  */
 export async function referenceStat(
   virtual: string,
@@ -57,14 +57,10 @@ export async function referenceStat(
   if (namespace === null) return statPath(virtual)
   const links = namespace.sessionLinks()
   const own = links.linkStatAt(virtual)
-  if (own === null) {
-    const stat = await statPath(virtual)
-    return stat === null ? null : mergeOverlayStat(namespace.metaFor(virtual), stat)
-  }
+  if (own === null) return statPath(virtual)
   if (!follow) return own
-  const target = links.follow(virtual)
-  const stat = await statPath(target)
-  return stat === null ? own : mergeOverlayStat(namespace.metaFor(target), stat)
+  const stat = await statPath(links.follow(virtual))
+  return stat ?? own
 }
 
 /**

@@ -25,3 +25,12 @@ export class UsageError extends Error {
     this.exitCode = exitCode
   }
 }
+
+export class IncompatibleSearchGrammar extends Error {
+  constructor(
+    readonly command: string,
+    readonly operand: string,
+  ) {
+    super(`${command}: incompatible command grammar for ${operand}`)
+  }
+}

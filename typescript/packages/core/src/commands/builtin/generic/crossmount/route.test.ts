@@ -13,11 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it, vi } from 'vitest'
-import { IOResult, materialize } from '../../../../io/types.ts'
+import { IOResult, materialize, SizedInput } from '../../../../io/types.ts'
 import { ContentType, FileStat, FileType, MountMode, PathSpec } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { enoent, exdev } from '../../../../errors/fs.ts'
+import { isStdin, stdinFstat, stdinTarget } from '../../utils/stream.ts'
 import { handleCrossMount, type RunSingle } from './index.ts'
 
 function decode(b: Uint8Array | null): string {
@@ -26,6 +27,51 @@ function decode(b: Uint8Array | null): string {
 }
 
 const runSingleNoop: RunSingle = () => Promise.resolve([null, new IOResult()])
+
+it('binds repeated search stdin operands to one cursor and keeps descriptor metadata', async () => {
+  const contents = new TextEncoder().encode('hit\n')
+  const stat = new FileStat({ name: 'source', size: contents.length, type: FileType.FILE })
+  let readers = 0
+  const input = new SizedInput(
+    {
+      async *[Symbol.asyncIterator]() {
+        readers++
+        yield await Promise.resolve(contents)
+      },
+    },
+    () => Promise.resolve(stat),
+    '/source',
+  )
+  const given: Uint8Array[] = []
+  const delegated: string[] = []
+  const native: RunSingle = async (_name, paths, _texts, _flags, opts) => {
+    delegated.push(...paths.map((path) => path.rawPath))
+    const stdin = opts?.stdin ?? null
+    const path = paths[0]
+    if (path !== undefined && isStdin(path)) {
+      expect(await stdinFstat(stdin)).toBe(stat)
+      expect(stdinTarget(stdin)).toBe('/source')
+      given.push(await materialize(stdin))
+    } else expect(stdin).toBeNull()
+    return [null, new IOResult()]
+  }
+  const paths = ['-', '/ram/log', '-'].map((word) => PathSpec.fromStrPath(word))
+  const [out] = await handleCrossMount(
+    'grep',
+    paths,
+    ['hit'],
+    {},
+    () => {
+      throw new Error('grep with explicit nonrecursive operands calls only the native runner')
+    },
+    native,
+    input,
+  )
+  await materialize(out)
+  expect(delegated).toEqual(['-', '/ram/log', '-'])
+  expect(readers).toBe(1)
+  expect(given.map(decode)).toEqual(['hit\n', ''])
+})
 
 function fileStat(name: string): FileStat {
   return new FileStat({ name, size: 0, type: FileType.FILE, content: ContentType.TEXT })

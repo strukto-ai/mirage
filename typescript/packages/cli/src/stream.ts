@@ -87,7 +87,7 @@ export async function consumeStream(
 }
 
 /** The decision record off a completion's result, in core's shape. */
-function decisionOf(result: Record<string, unknown> | null): PolicyDecision | null {
+export function decisionOf(result: Record<string, unknown> | null): PolicyDecision | null {
   const raw = result?.decision as
     | {
         kind: PolicyDecision['kind']

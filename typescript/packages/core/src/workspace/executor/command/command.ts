@@ -22,6 +22,8 @@ import {
 } from '../../../commands/builtin/generic/crossmount/index.ts'
 import type { OperandMount } from '../../../commands/builtin/generic/crossmount/types.ts'
 import { execdirRefusal } from '../../../commands/builtin/generic/find.ts'
+import { parseFlags as rgFlags, rgTypeListing } from '../../../commands/builtin/generic/rg.ts'
+import { isStdin } from '../../../commands/builtin/utils/stream.ts'
 import {
   prepareProgram,
   PROGRAM_FILE_COMMANDS,
@@ -31,10 +33,14 @@ import {
 import { findIds, identityFrom } from '../../../commands/builtin/utils/identity.ts'
 import type { CLI } from '../../../commands/cli/types.ts'
 import { invokedEnvNames, suppliedEnvNames } from '../../../commands/cli/walk.ts'
-import { UsageError } from '../../../commands/errors.ts'
-import { isBuiltinGrammar, registeredSpec } from '../../../commands/spec/builtins.ts'
+import { IncompatibleSearchGrammar, UsageError } from '../../../commands/errors.ts'
+import {
+  isBuiltinGrammar,
+  isSearchCommand,
+  registeredSpec,
+} from '../../../commands/spec/builtins.ts'
 import { BZIP2_FAMILY, STANDARD_AFTER_SCAN } from '../../../commands/spec/constants.ts'
-import { spreadOperands } from '../../../commands/spec/flag_view.ts'
+import { FlagView, spreadOperands } from '../../../commands/spec/flag_view.ts'
 import { SPECS } from '../../../commands/spec/index.ts'
 import { standardRequest } from '../../../commands/spec/standard.ts'
 import type { CommandSpec } from '../../../commands/spec/types.ts'
@@ -60,15 +66,17 @@ import { NOT_FOUND_STATUS } from '../../../shell/constants.ts'
 import { Follow, PathSpec } from '../../../types.ts'
 import { abortable, mergeSignals } from '../../../utils/abort.ts'
 import { concat } from '../../../utils/bytes.ts'
+import { normDir } from '../../../utils/path.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import type { FollowOperands, SessionView, StatPath } from '../../../view/types.ts'
 import type { EvaluationContext } from '../../evaluation.ts'
+import type { NamespaceReader } from '../../dispatcher/reader.ts'
 import { globOptions, resolveGlobs } from '../../expand/globs.ts'
 import type { ProcessTable } from '../../../execution/process/table.ts'
 import type { ExecuteFn } from '../../expand/types.ts'
 import type { ExecuteNodeDeps } from '../deps.ts'
 import type { CommandWorker, HandlerTarget, ResolvedCommand } from './resolved.ts'
-import { Files } from '../../files.ts'
+import { Files, readerOf } from '../../files.ts'
 import type { Argv } from '../../expand/argv.ts'
 import type { Runtime } from '../../../runtime/base.ts'
 import { picksMachine, runsPrograms } from '../../lookup/lookup.ts'
@@ -85,7 +93,7 @@ import type { Context } from '../../../commands/config.ts'
 import { envSnapshot, sessionView, visibleEnv } from '../../session/state.ts'
 import { ExecutionNode } from '../../types.ts'
 import { operandFollow } from '../builtins/links/links.ts'
-import { fanOutTraversal, runWithFanout, shouldFanOut } from '../fanout.ts'
+import { fanOutTraversal, requiresFileScopes, runWithFanout, shouldFanOut } from '../fanout.ts'
 import { applyFindActions, openFindFiles, runListedFind } from '../find_action_dispatch.ts'
 import { entryPaths, resolveNewerRefs, resolveSameFiles } from '../find_refs.ts'
 import { handleDisown } from '../builtins/disown/disown.ts'
@@ -116,6 +124,7 @@ import { runShellFunction } from './functions.ts'
 import {
   CWD_DEFAULT_RAW,
   defaultCwdOperand,
+  followedSearchSpansMounts,
   followedStdin,
   STDIN_FOLLOWERS,
   mergeScopes,
@@ -453,6 +462,31 @@ async function expandOperand(
   return expanded.filter((p): p is PathSpec => typeof p !== 'string')
 }
 
+async function validateSearchGrammar(
+  cmdName: string,
+  candidate: ParsedCommand,
+  registry: MountRegistry,
+  files: Files,
+  view: SessionView,
+): Promise<void> {
+  const reader = readerOf(files)
+  for (const path of candidate.paths) {
+    if (
+      path.walkError !== null ||
+      (path.pattern !== null && !path.resolved) ||
+      isStdin(path) ||
+      !reader.visible(path)
+    )
+      continue
+    const prefix = reader.mountOf(path)
+    const owner = prefix === null ? null : registry.tryMountForPrefix(prefix, true)
+    await owner?.validateSearchGrammar(cmdName, path, candidate.flagKwargs, {
+      vfs: files,
+      session: view,
+    })
+  }
+}
+
 /** Run a line whose operands span mounts. Mirrors Python's `_run_cross_mount`. */
 async function runCrossMount(
   runCtx: RunOnMountCtx,
@@ -467,6 +501,7 @@ async function runCrossMount(
   prepared: ParsedCommand | null,
   findExpr: FindExpr | null,
   stdin: ByteSource | null,
+  builtinSearch: boolean,
 ): Promise<RedirectResult> {
   const { registry, context, dispatch, namespace, executeFn, signal, follow } = runCtx
   const session = context.session
@@ -531,23 +566,26 @@ async function runCrossMount(
     runOnMount(runCtx, name, ps, ts, fk, {
       ...(findExpr !== null ? { find: findExpr } : {}),
       ...opts,
+      builtinSearch,
     })
   // A per-operand native run is single-mount by construction, so a
   // traversal operand holding nested mounts has to fan out inside it,
   // exactly as the same operand would on a line of its own.
   const csStat: StatPath = (path) => pathStat(dispatch, path)
-  const runOperand = runWithFanout(
-    runSingle,
-    registry,
-    session.cwd,
-    files,
-    view,
-    mergeSignals(signal, context.frame.abortSignal),
-    dispatch,
-    follow,
-    findExpr ?? undefined,
-    parts,
-  )
+  const runOperand = builtinSearch
+    ? runSingle
+    : runWithFanout(
+        runSingle,
+        registry,
+        session.cwd,
+        files,
+        view,
+        mergeSignals(signal, context.frame.abortSignal),
+        dispatch,
+        follow,
+        findExpr ?? undefined,
+        parts,
+      )
   // What fails outside every mount's own run (a relay generic outgrowing the
   // workspace's memory) is this command's, in the voice one mount's run gives
   // it, before the output or while it streams.
@@ -577,6 +615,10 @@ async function runCrossMount(
       executeFn === undefined
         ? undefined
         : nestedShell(executeFn, session, mergeSignals(signal, context.frame.abortSignal)),
+      builtinSearch
+        ? (virtual) => requiresFileScopes(registry, files, cmdName, virtual)
+        : undefined,
+      runCtx.operandOrigin,
     )
   } catch (err) {
     if (voice.passes(err)) throw err
@@ -648,7 +690,7 @@ async function runSingleMount(
   files: Files,
   view: SessionView,
   routingScopes: readonly PathSpec[],
-  borrowed: boolean,
+  overridesBuiltinGrammar: boolean,
   prepared: ParsedCommand | null,
   findExpr: FindExpr | null,
   stdin: ByteSource | null,
@@ -699,7 +741,11 @@ async function runSingleMount(
       : null
 
   const singleStat: StatPath = (path) => pathStat(dispatch, path)
-  if (!borrowed && shouldFanOut(cmdName, paths, parts, session.cwd, registry)) {
+  if (
+    !overridesBuiltinGrammar &&
+    shouldFanOut(cmdName, paths, parts, session.cwd, registry, files)
+  ) {
+    const builtinSearch = isSearchCommand(cmdName) && parsedLine.builtin
     const [fanOut0, fanIo, fanNode] = await fanOutTraversal(
       cmdName,
       paths,
@@ -719,9 +765,11 @@ async function runSingleMount(
           ...(findExpr !== null ? { find: findExpr } : {}),
           ...opts,
           argv: spelledWords(parts.slice(1)),
+          builtinSearch,
         }),
       follow,
       findExpr ?? undefined,
+      runCtx.operandOrigin,
     )
     let fanOut = fanOut0
     if (findExpr !== null) {
@@ -867,25 +915,24 @@ function routedScopes(
 }
 
 /**
- * Refuse a line whose paths span mounts its command cannot. Path-flag targets
- * count: a command bound to one mount cannot write its output through another.
- * A borrowed line runs on its predicted mount, so every path its own spec
- * reads, operand or option value, must lie there too, or its handler reads
- * another mount's path through its own. Mirrors Python's _spanning.
+ * Refuse a line whose paths span mounts its command cannot. A command with
+ * a grammar override runs on its predicted mount. Every path its spec
+ * declares, including an option's target, must belong to that mount.
  */
 function spanning(
   cmdName: string,
   cmdStr: string,
   registry: MountRegistry,
   routingScopes: PathSpec[],
-  borrowedMount: MountEntry | null,
+  privateGrammarMount: MountEntry | null,
   ownSpec: CommandSpec | null,
   parts: readonly (string | PathSpec)[],
   session: SessionState,
+  reader: NamespaceReader | null,
 ): RedirectResult | null {
   let spanScopes = routingScopes
   const mountPrefixes = new Set<string>()
-  if (borrowedMount !== null) {
+  if (privateGrammarMount !== null) {
     const own = parseFlags(parts.slice(1), ownSpec, cmdName, session.cwd)
     spanScopes = [
       ...own.paths,
@@ -893,12 +940,18 @@ function spanning(
         .flatMap((value) => (Array.isArray(value) ? value : [value]))
         .filter((item): item is PathSpec => item instanceof PathSpec),
     ]
-    mountPrefixes.add(borrowedMount.prefix)
+    if (reader === null || reader.isMount(privateGrammarMount.prefix)) {
+      mountPrefixes.add(privateGrammarMount.prefix)
+    }
   }
   for (const s of spanScopes) {
-    // a scope outside any mount contributes nothing here
-    const m = registry.tryMountFor(s.virtual)
-    if (m !== null) mountPrefixes.add(m.prefix)
+    if (reader !== null) {
+      const owner = reader.visible(s) ? reader.mountOf(s) : null
+      if (owner !== null) mountPrefixes.add(normDir(owner))
+    } else {
+      const m = registry.tryMountFor(s.virtual)
+      if (m !== null) mountPrefixes.add(m.prefix)
+    }
   }
   if (mountPrefixes.size <= 1) return null
   const prefixesStr = [...mountPrefixes].sort(compareCodePoints).join(', ')
@@ -1048,6 +1101,7 @@ export async function handleCommand(
     admission,
     ...(signal !== undefined ? { signal } : {}),
     follow,
+    ...(command.operandOrigin === undefined ? {} : { operandOrigin: command.operandOrigin }),
     registry,
     context,
     dispatch,
@@ -1118,30 +1172,40 @@ export async function handleCommand(
   // the line routes by those operands alone. Only a word classified as a path
   // in a path operand slot picks one: not a file an option reads (`grep -f`),
   // a pattern, or a word the cwd's spec left as text.
+  const searchGrammar = argv.searchGrammar
+  const searchReader = searchGrammar === null ? null : readerOf(files)
   const operands = operandPaths(cmdName, parts.slice(1), session.cwd).filter(
-    (s) => s.walkError !== 'ENOENT',
+    (path) => path.walkError !== 'ENOENT' && (searchReader === null || searchReader.visible(path)),
   )
-  const ownMount = registry.invocationMount(
-    cmdName,
-    operands,
-    session.cwd,
-    spelledWords(parts).slice(1),
-    sessionAccess(session),
-  )
-  const ownSpec = ownMount?.specFor(cmdName) ?? null
-  const borrowed =
+  // Admission fixes the grammar, but the followed operands choose where
+  // a builtin search runs.
+  const mixedSearch =
+    searchGrammar?.kind === 'mixed-search' ||
+    (searchGrammar?.kind === 'local-search' &&
+      searchReader !== null &&
+      isBuiltinGrammar(cmdName, searchGrammar.spec) &&
+      followedSearchSpansMounts(cmdName, operands, searchReader))
+  const ownMount =
+    searchGrammar?.kind === 'local-search'
+      ? searchGrammar.mount
+      : registry.invocationMount(
+          cmdName,
+          operands,
+          session.cwd,
+          spelledWords(parts).slice(1),
+          sessionAccess(session),
+        )
+  const ownSpec = searchGrammar === null ? (ownMount?.specFor(cmdName) ?? null) : searchGrammar.spec
+  const overridesBuiltinGrammar =
     SPECS[cmdName] !== undefined && ownSpec !== null && !isBuiltinGrammar(cmdName, ownSpec)
-  if (!borrowed && cmdName in CWD_DEFAULT_RAW) {
+  if (!overridesBuiltinGrammar && cmdName in CWD_DEFAULT_RAW) {
     const operand = defaultCwdOperand(parts, cmdName, registry, session.cwd, stdin)
     if (operand !== null) {
       // Where GNU's implied `.` sits: after the pattern for grep/rg
       // (the first positional is the pattern), right after the command
       // name for find/tree/du/ls (find's expression tokens must stay
       // behind the path).
-      parts =
-        cmdName === 'grep' || cmdName === 'rg'
-          ? [...parts, operand]
-          : [head, operand, ...parts.slice(1)]
+      parts = isSearchCommand(cmdName) ? [...parts, operand] : [head, operand, ...parts.slice(1)]
     }
   }
 
@@ -1161,22 +1225,69 @@ export async function handleCommand(
   // the registered wrapper that answers help and MOVED THE FILE instead of
   // printing the page.
   const cmdMount = ownMount ?? registry.mountForCommand(cmdName)
-  const cmdSpec = cmdMount?.specFor(cmdName) ?? null
+  const cmdSpec = searchGrammar === null ? (cmdMount?.specFor(cmdName) ?? null) : searchGrammar.spec
   const standardOut = standardRequest(cmdName, cmdSpec, rawArgv)
   if (standardOut !== null) {
     return standardAnswer(cmdName, cmdStr, cmdSpec, standardOut, parts, session)
   }
 
+  // Operand following runs after admission. A retargeted link can
+  // move a canonical search to a different mount with a private spec.
+  if (
+    searchGrammar?.kind === 'local-search' &&
+    searchGrammar.mount !== null &&
+    !mixedSearch &&
+    !overridesBuiltinGrammar
+  ) {
+    for (const target of operands) {
+      if (target.walkError !== null || isStdin(target)) continue
+      const prefix = searchReader?.mountOf(target) ?? null
+      const owner = prefix === null ? null : registry.tryMountForPrefix(prefix, true)
+      if (owner === null || owner === searchGrammar.mount) continue
+      const spec = owner.specFor(cmdName)
+      if (spec !== null && !isBuiltinGrammar(cmdName, spec)) {
+        const error = new IncompatibleSearchGrammar(cmdName, target.rawPath)
+        return failed(cmdStr, 2, encodeText(`${error.message}\n`))
+      }
+    }
+  }
+
   let prepared: ParsedCommand | null = null
-  if (!borrowed && PROGRAM_FILE_COMMANDS.has(cmdName)) {
+  if (!overridesBuiltinGrammar && isSearchCommand(cmdName) && cmdSpec !== null) {
+    const candidate = parseFlags(parts.slice(1), cmdSpec, cmdName, session.cwd)
+    if (
+      mixedSearch ||
+      shouldFanOut(cmdName, candidate.paths, parts, session.cwd, registry, files)
+    ) {
+      prepared = candidate
+      const refusal = optionError(cmdName, prepared)
+      if (refusal !== null) return failed(cmdStr, refusal[1], refusal[0])
+      pathScopes.splice(0, pathScopes.length, ...prepared.paths)
+      const invalid = valueRefusal(cmdName, prepared.flagKwargs)
+      if (invalid !== null) return [null, invalid, await execNode(cmdStr, invalid)]
+      try {
+        if (cmdName === 'rg') {
+          const listing = rgTypeListing(rgFlags(new FlagView(prepared.flagKwargs, cmdSpec)))
+          if (listing !== null) return [listing[0], listing[1], await execNode(cmdStr, listing[1])]
+        }
+        await validateSearchGrammar(cmdName, prepared, registry, files, view)
+      } catch (err) {
+        if (err instanceof IncompatibleSearchGrammar)
+          return failed(cmdStr, 2, encodeText(`${err.message}\n`))
+        if (err instanceof UsageError)
+          return failed(cmdStr, err.exitCode, encodeText(`${err.message}\n`))
+        throw err
+      }
+    }
+  } else if (overridesBuiltinGrammar && searchGrammar?.kind === 'local-search') {
+    prepared = parseFlags(parts.slice(1), searchGrammar.spec, cmdName, session.cwd)
+  }
+  if (!overridesBuiltinGrammar && PROGRAM_FILE_COMMANDS.has(cmdName)) {
     const programSpec = SPECS[cmdName]
     if (programSpec !== undefined) {
-      const candidate = parseFlags(
-        parts.slice(1),
-        registeredSpec(cmdName, programSpec),
-        cmdName,
-        session.cwd,
-      )
+      const candidate =
+        prepared ??
+        parseFlags(parts.slice(1), registeredSpec(cmdName, programSpec), cmdName, session.cwd)
       if (programFiles(cmdName, candidate.flagKwargs).length > 0) {
         prepared = candidate
         const refusal = optionError(cmdName, prepared)
@@ -1210,12 +1321,12 @@ export async function handleCommand(
     }
   }
 
-  const [routingScopes, flagScopes] = borrowed
+  const [routingScopes, flagScopes] = overridesBuiltinGrammar
     ? [operands, []]
     : routedScopes(cmdName, cmdMount, rawArgv, parts, pathScopes, prepared, session)
 
   let findExpr: FindExpr | null = null
-  if (!borrowed && cmdName === 'find') {
+  if (!overridesBuiltinGrammar && cmdName === 'find') {
     const found = await boundFind(
       cmdStr,
       parts,
@@ -1235,8 +1346,10 @@ export async function handleCommand(
   // Path-valued flags count: `cp -t /other/mount/dir src` spans mounts
   // exactly like a positional destination would.
   if (
-    !borrowed &&
-    isCrossMount(cmdName, operandMounts(registry, cmdName, routingScopes), flagScopes)
+    !overridesBuiltinGrammar &&
+    (mixedSearch ||
+      (!isSearchCommand(cmdName) &&
+        isCrossMount(cmdName, operandMounts(registry, cmdName, routingScopes), flagScopes)))
   ) {
     return runCrossMount(
       runCtx,
@@ -1251,30 +1364,47 @@ export async function handleCommand(
       prepared,
       findExpr,
       stdin,
+      mixedSearch,
     )
   }
 
+  const spanReader = searchReader
+  const visibleRouting =
+    spanReader === null
+      ? routingScopes
+      : routingScopes.filter(
+          (path) => spanReader.visible(path) && spanReader.mountOf(path) !== null,
+        )
   const spans = spanning(
     cmdName,
     cmdStr,
     registry,
-    routingScopes,
-    borrowed ? ownMount : null,
+    visibleRouting,
+    overridesBuiltinGrammar ? ownMount : null,
     ownSpec,
     parts,
     session,
+    spanReader,
   )
   if (spans !== null) return spans
 
   let mount: MountEntry | null
   try {
-    mount = await registry.resolveMount(
-      cmdName,
-      routingScopes,
-      session.cwd,
-      rawArgv,
-      sessionAccess(session),
-    )
+    if (
+      overridesBuiltinGrammar &&
+      searchGrammar?.kind === 'local-search' &&
+      searchGrammar.mount !== null
+    ) {
+      mount = searchGrammar.mount
+      await mount.ensureReady()
+    } else
+      mount = await registry.resolveMount(
+        cmdName,
+        visibleRouting,
+        session.cwd,
+        rawArgv,
+        sessionAccess(session),
+      )
   } catch (err) {
     if (err instanceof MountCommandUnsupported || err instanceof MountCommandAmbiguous) {
       const errBytes = encodeText(`${err.message}\n`)
@@ -1301,8 +1431,8 @@ export async function handleCommand(
     mount,
     files,
     view,
-    routingScopes,
-    borrowed,
+    visibleRouting,
+    overridesBuiltinGrammar,
     prepared,
     findExpr,
     stdin,

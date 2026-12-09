@@ -2351,7 +2351,7 @@ describe('clis cli: openapi', () => {
       const args = await configToWorkspaceArgs(cfg)
       const ws = new Workspace(args.mounts, args.options)
       try {
-        const result = await ws.shell(`items list-items '{"limit": 1}'`)
+        const result = await ws.shell('items list-items --limit 1')
         expect(result.exitCode).toBe(0)
         expect((JSON.parse(result.stdoutText) as { query: unknown }).query).toBe('limit=1')
       } finally {

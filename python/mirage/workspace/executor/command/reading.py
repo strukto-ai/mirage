@@ -20,7 +20,7 @@ from mirage.commands.cli.walk import owns_argv, parse_leaf, walk
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS, parse_command
 from mirage.commands.spec.parser import ParsedArgs, word_paths
-from mirage.commands.spec.types import WordKind
+from mirage.commands.spec.types import CommandSpec, WordKind
 from mirage.policy.match.grammar import flag_facts, leaf_read
 from mirage.policy.types import CommandRead, CommandWord, Grammar
 from mirage.rs.find import parse_find
@@ -71,6 +71,7 @@ def read_line(
     classified: Sequence[str | PathSpec],
     cwd: str,
     env: Mapping[str, str] | None = None,
+    search_spec: CommandSpec | None = None,
 ) -> LineReading:
     """Read a command once, its words and the paths they name.
 
@@ -95,6 +96,7 @@ def read_line(
         env (Mapping[str, str] | None): session environment, which fills
             a group option declaring ``Argument.env`` as the run's walk
             does.
+        search_spec (CommandSpec | None): the workspace's flat search grammar.
     """
     tree = command_tree(registry, name, cwd, argv)
     result = (
@@ -132,7 +134,7 @@ def read_line(
         )
         read = CommandRead(program, (*group, *inner.flags), inner.operands)
     else:
-        spec = SPECS.get(name)
+        spec = search_spec or SPECS.get(name)
         if spec is None:
             grammar = [
                 (

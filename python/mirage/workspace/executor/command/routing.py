@@ -23,7 +23,7 @@ from mirage.commands.builtin.utils.paths import dot_refusal
 from mirage.commands.builtin.utils.stream import attached_stat, stdin_target
 from mirage.commands.cli.types import CLI
 from mirage.commands.spec import SPECS, parse_command, parse_to_kwargs
-from mirage.commands.spec.builtins import is_builtin_grammar
+from mirage.commands.spec.builtins import is_builtin_grammar, is_search_command
 from mirage.commands.spec.constants import (
     OWN_OPTION_LOOP,
     REFUSED,
@@ -44,6 +44,7 @@ from mirage.io.types import (
 from mirage.rs.find import find_layout
 from mirage.shell.constants import STDIN_ENTRY, STDIN_PATHS
 from mirage.types import Follow, PathSpec, StatFn
+from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.expand.classify.path import classify_bare_path
 from mirage.workspace.mount import MountRegistry
 
@@ -392,12 +393,19 @@ def routable_scopes(cmd_name: str, scopes: list[PathSpec]) -> list[PathSpec]:
     /data/b`` runs on /data like the same line without it. A lone ``-``
     is standard input to the commands in ``STDIN_DASH_COMMANDS``, so it
     routes nowhere either, past ``STDIN_DASH_LEADING``'s leading
-    operands only where it names an output (split's PREFIX).
+    operands only where it names an output (split's PREFIX). Builtin
+    searches also read named stdin aliases from the descriptor.
 
     Args:
         cmd_name (str): command name.
         scopes (list[PathSpec]): the line's routing path words.
     """
+    if is_search_command(cmd_name):
+        return [
+            path
+            for path in scopes
+            if path.raw_path != "-" and path.virtual not in STDIN_PATHS
+        ]
     if cmd_name in STDIN_DASH_COMMANDS:
         leading = STDIN_DASH_LEADING.get(cmd_name, len(scopes))
         scopes = [
@@ -408,6 +416,22 @@ def routable_scopes(cmd_name: str, scopes: list[PathSpec]) -> list[PathSpec]:
     if cmd_name != "awk":
         return scopes
     return [s for s in scopes if not is_assignment(s.raw_path)]
+
+
+def followed_search_spans_mounts(
+    cmd_name: str, operands: list[PathSpec], reader: NamespaceReader
+) -> bool:
+    """Whether the already followed, visible search operands span owners."""
+    first_owner = None
+    for path in routable_scopes(cmd_name, operands):
+        owner = reader.mount_of(path)
+        if owner is None:
+            continue
+        if first_owner is None:
+            first_owner = owner
+        elif first_owner != owner:
+            return True
+    return False
 
 
 def merge_scopes(

@@ -61,53 +61,7 @@ args = ["-T", "-p", "2222", "demo@127.0.0.1", "-s", "codex-exec"]
 codex -C /
 ```
 
-## Service CLIs
-
-Over SSH, Codex's commands run in the workspace, so services under `clis:`
-work from its shell tool: built-in CLIs such as `gh`, and MCP servers turned
-into commands with [`cli: mcp`](/home/setup/cli/mcp).
-Add them to `workspace.yaml` before you create the workspace. To add one
-later, stop the workspace (`mirage workspace stop demo`) and run the create
-command again. The workspace keeps its sessions and history, but its `ram`
-mounts start empty, so copy out what you need first:
-
-```yaml workspace.yaml
-clis:
-  gh:
-    cli: gh
-    machine: in_process
-    config:
-      token: ${GITHUB_TOKEN}
-  issues:
-    cli: mcp
-    machine: in_process
-    config:
-      url: https://mcp.example.com/mcp
-      auth:
-        type: bearer
-        token: ${ISSUES_TOKEN}
-```
-
-Put the workspace's [VFS.md](/home/setup/vfs-md) and [SKILL.md](/home/setup/cli/skill-md)
-in it, so Codex can read what is mounted and how to call each command:
-
-```bash
-mirage workspace vfs-md demo --path /VFS.md
-mirage workspace skill-md demo --path /SKILL.md
-```
-
-Both files stay current while the workspace runs. They are not part of its
-config, so run the two commands again after each create or start. Point Codex at them:
-
-```markdown ~/.codex/AGENTS.md
-The services this task reaches are folders and shell commands in your
-workspace. `/VFS.md` lists the folders and what each holds; `/SKILL.md` lists
-each command and how to call it. Read them with `cat` before using a service.
-```
-
-An MCP server that runs as a local program stays in Codex's own MCP
-settings. [Mounts, CLIs or MCP](/home/agents/service-access) covers which service
-fits which way.
+To add service CLIs and MCP servers, see the [Codex example](/home/examples/codex).
 
 ## MCP
 

@@ -1,13 +1,13 @@
 ---
 title: "MCP to CLI in Python"
 sidebarTitle: "From MCP"
-description: "Turn a remote streamable-HTTP MCP server into a CLI from Python. Each tool becomes a subcommand that takes one JSON object or flags."
+description: "Turn a remote streamable-HTTP MCP server into a CLI from Python. Each tool becomes a subcommand that takes flags or one JSON object."
 icon: /images/mcp-icon.svg
 ---
 
 An MCP server's tools become one CLI: each tool is a subcommand that takes
-the tool's arguments as one JSON object. Profiles, network rules and
-snapshots apply to it as to any CLI.
+one flag per argument. Profiles, network rules and snapshots apply to it as
+to any CLI.
 
 ## Register a server
 
@@ -30,12 +30,11 @@ ws.register_cli("issues", await mcp_cli(config), config)
 ```bash
 issues --help
 issues search-issues --help
-issues search-issues '{"query": "login bug"}'
+issues search-issues --query 'login bug'
 ```
 
 A tool named `search_issues` becomes the subcommand `search-issues`; its
-`--help` prints the tool's description and the JSON schema of its
-arguments. `mcp_cli` raises `MCPToolsError` when the server cannot be
+`--help` prints the tool's description and one option per argument. `mcp_cli` raises `MCPToolsError` when the server cannot be
 listed within 5 minutes in all, it lists more than 1024 tools or more
 than 16 MiB of them, or its tools cannot all become distinct
 subcommands.
@@ -103,13 +102,13 @@ ws = Workspace(
 
 | Call | Result |
 | --- | --- |
-| `issues search-issues '{"query": "x"}'` | the tool's answer on stdout, exit 0 |
+| `issues search-issues --query x` | the tool's answer on stdout, exit 0 |
 | `issues list-labels` | the tool called with `{}` |
 | the tool reports an error | its text on stderr, exit 1 |
 | the server cannot be reached | `search-issues: MCP server failed: <reason>`, exit 1 |
 | the server gives no answer within 5 minutes | `search-issues: MCP server timed out`, exit 1 |
 | the answer is larger than 16 MiB | `search-issues: MCP server reply exceeds 16777216 bytes`, exit 1 |
-| the operand is not one JSON object | `search-issues: invalid JSON`, `JSON must be an object` or `takes one JSON object`, exit 2, nothing sent |
+| an option the CLI refuses, or an operand | a usage error such as `issues search-issues: option '--query' is required`, exit 2, nothing sent |
 
 Text content prints as text; any other content prints as one line of
 JSON. A failed call is not retried. Cancelling the line cancels the call.
@@ -118,15 +117,9 @@ A `pre_network` policy or a `network:` setting that excludes the server's
 host refuses the call before anything is sent; a config's `network:` also
 refuses listing its servers when it loads.
 
-## Flags instead of a JSON string
+## How arguments become flags
 
-With `flags: true` in its config, each subcommand takes one flag per
-argument instead of a single JSON string, and calls the tool with the same
-arguments:
-
-```
-$ issues search-issues --query 'login bug'
-```
+Each property of a tool's argument schema becomes one option:
 
 | In the schema | The option |
 | --- | --- |
@@ -147,8 +140,23 @@ abbreviated. An option left out is not sent, and a plain option cannot send
 one left out, a value outside its choices or not a number) and any operand
 exit 2 with nothing sent. A tool whose arguments are composed (`allOf`,
 `anyOf`, `oneOf`, `not` or `$ref` at the top of its schema) or free-form
-(`additionalProperties` or `patternProperties` and no `properties`) keeps
-the single JSON string. A snapshot keeps the setting.
+(`additionalProperties` or `patternProperties` and no `properties`) takes
+them as one JSON string, as below, and the CLI's `--help` names it.
+
+## One JSON string instead
+
+With `flags: false` in its config, every subcommand takes the tool's
+arguments as one JSON object, and its `--help` prints their JSON schema:
+
+```
+$ issues search-issues '{"query": "login bug"}'
+```
+
+| Call | Result |
+| --- | --- |
+| the operand is not one JSON object | `search-issues: invalid JSON`, `JSON must be an object` or `takes one JSON object`, exit 2, nothing sent |
+
+A snapshot keeps the setting.
 
 ## Profiles
 

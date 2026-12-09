@@ -18,9 +18,9 @@ import { parseOpenAPIConfig } from './config.ts'
 const BASE = { spec: 'https://x/openapi.json', base_url: 'https://x' }
 
 describe('OpenAPIConfig', () => {
-  it('keeps flags off unless set, and takes only a boolean', () => {
-    expect(parseOpenAPIConfig(BASE).flags).toBe(false)
-    expect(parseOpenAPIConfig({ ...BASE, flags: true }).flags).toBe(true)
+  it('keeps flags on unless set, and takes only a boolean', () => {
+    expect(parseOpenAPIConfig(BASE).flags).toBe(true)
+    expect(parseOpenAPIConfig({ ...BASE, flags: false }).flags).toBe(false)
     expect(() => parseOpenAPIConfig({ ...BASE, flags: 'maybe' })).toThrow()
   })
 

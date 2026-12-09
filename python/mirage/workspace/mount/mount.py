@@ -62,6 +62,10 @@ from mirage.cache.types import (
     ReplaceRequest,
     WriteContext,
 )
+from mirage.commands.builtin.generic.grep import (
+    parse_flags as parse_grep_flags,
+)
+from mirage.commands.builtin.generic.grep import search_target_admitted
 from mirage.commands.builtin.utils.links import dispatch_of, link_view
 from mirage.commands.builtin.utils.paths import (
     dispatch_stat,
@@ -76,12 +80,14 @@ from mirage.commands.config import (
     CommandFnResult,
     Context,
 )
-from mirage.commands.spec import CommandSpec
+from mirage.commands.errors import IncompatibleSearchGrammar
+from mirage.commands.spec import SPECS, CommandSpec
+from mirage.commands.spec.builtins import is_builtin_grammar
 from mirage.commands.spec.constants import (
     STDIN_DASH_COMMANDS,
     STDIN_DASH_LEADING,
 )
-from mirage.commands.spec.flag_view import FlagBag
+from mirage.commands.spec.flag_view import FlagBag, FlagView
 from mirage.commands.spec.standard import (
     has_injected_help,
     has_injected_version,
@@ -903,6 +909,20 @@ class MountEntry:
         """
         return self._general_cmds.get(cmd_name)
 
+    def requires_file_scopes(self, cmd_name: str) -> bool:
+        """Whether a builtin directory search can select handlers by suffix."""
+        if not any(
+            name == cmd_name and bool(extension)
+            for name, extension in self._cmds
+        ):
+            return False
+        directory = self._resolve_cascade(
+            cmd_name, None, self._cmds, self._general_cmds
+        )
+        return bool(directory) and all(
+            is_builtin_grammar(cmd_name, cmd.spec) for cmd in directory
+        )
+
     def resolve_command(
         self,
         cmd_name: str,
@@ -1249,6 +1269,10 @@ class MountEntry:
         texts: list[str],
         flag_kwargs: dict[str, FlagValue],
         ctx: Context = Context(),
+        *,
+        builtin_search: bool = False,
+        resolve_hint: PathSpec | None = None,
+        charge_walk_file: Callable[[Limit | None], bool] | None = None,
     ) -> tuple[ByteSource | None, IOResult]:
         """Execute a command on this mount's VFS.
 
@@ -1267,11 +1291,23 @@ class MountEntry:
                 with the facts only this mount can supply added. A
                 handler reads the fields it wants, so no list of command
                 names is kept here.
+            builtin_search (bool): the compositor prepared the builtin grammar.
+            resolve_hint (PathSpec | None): effective search target for the
+                handler cascade and backend key when the operand is a link.
+            charge_walk_file (Callable | None): charge a walked file against
+                the admitted handler's declared limit before dispatch.
         """
         async with self.use():
-            handlers = await self._pick_handlers(
-                cmd_name, paths, vfs_stat_path(ctx.vfs)
+            stat = vfs_stat_path(ctx.vfs, preserve_loop=builtin_search)
+            handlers = (
+                await self._search_handlers(
+                    cmd_name, paths, flag_kwargs, stat, resolve_hint
+                )
+                if builtin_search
+                else await self._pick_handlers(cmd_name, paths, stat)
             )
+            if handlers is None:
+                return None, IOResult(exit_code=1)
             if not handlers:
                 return None, IOResult(
                     exit_code=NOT_FOUND_STATUS,
@@ -1283,7 +1319,7 @@ class MountEntry:
                 for cmd in handlers:
                     user = self._is_user_command(cmd)
                     operands = (
-                        self._keyed_paths(cmd_name, paths)
+                        self._keyed_paths(cmd_name, paths, resolve_hint)
                         if user
                         else [virtual_key(p) for p in paths]
                     )
@@ -1295,6 +1331,10 @@ class MountEntry:
                     refusal = self._command_refusal(cmd_name, cmd, flags)
                     if refusal is not None:
                         return None, refusal
+                    if charge_walk_file is not None and not charge_walk_file(
+                        cmd.limit
+                    ):
+                        return None, IOResult(exit_code=2)
                     result = await self._run_one(
                         cmd_name,
                         cmd,
@@ -1308,6 +1348,69 @@ class MountEntry:
                     if result is not None:
                         return result
                 return None, IOResult()
+
+    async def validate_search_grammar(
+        self,
+        name: str,
+        target: PathSpec,
+        flags: dict[str, FlagValue],
+        stat_path: StatPath,
+    ) -> None:
+        """Check the native cascade for one explicit search target.
+
+        Args:
+            name (str): builtin command name.
+            target (PathSpec): operand in the session's visible namespace.
+            flags (dict[str, FlagValue]): flags parsed under the builtin spec.
+            stat_path (StatPath): the dispatcher's stat.
+        """
+        await self._search_handlers(name, [target], flags, stat_path)
+
+    async def _search_handlers(
+        self,
+        name: str,
+        paths: list[PathSpec],
+        flags: dict[str, FlagValue],
+        stat_path: StatPath | None,
+        resolve_hint: PathSpec | None = None,
+    ) -> list[Command] | None:
+        """Validate the native cascade, returning None for an excluded target.
+
+        Args:
+            name (str): builtin command name.
+            paths (list[PathSpec]): the target passed to native execution.
+            flags (dict[str, FlagValue]): flags under the builtin spec.
+            stat_path (StatPath | None): the dispatcher's stat.
+            resolve_hint (PathSpec | None): effective target for suffix selection.
+        """
+        admit = (
+            functools.partial(
+                search_target_admitted,
+                parse_grep_flags(
+                    FlagView(flags, spec=SPECS[name]), never_match=False
+                ),
+            )
+            if name == "grep"
+            else None
+        )
+        handlers = await self._pick_handlers(
+            name,
+            paths,
+            stat_path,
+            probe=True,
+            admit=admit,
+            resolve_hint=resolve_hint,
+        )
+        if handlers is None or not paths:
+            return handlers
+        for handler in handlers:
+            if self._command_refusal(name, handler, flags) is not None:
+                break
+            if not is_builtin_grammar(name, handler.spec):
+                raise IncompatibleSearchGrammar(
+                    name, paths[0].raw_path or paths[0].virtual
+                )
+        return handlers
 
     def write_context(
         self, landing: Mapping[str, Measured | None] | None = None
@@ -1364,7 +1467,11 @@ class MountEntry:
         cmd_name: str,
         paths: list[PathSpec],
         stat_path: StatPath | None,
-    ) -> list[Command]:
+        *,
+        probe: bool = False,
+        admit: Callable[[PathSpec, FileStat], bool] | None = None,
+        resolve_hint: PathSpec | None = None,
+    ) -> list[Command] | None:
         """The handlers to try in order.
 
         A filetype handler is selected from the operand's NAME, and a
@@ -1382,23 +1489,41 @@ class MountEntry:
             cmd_name (str): command name.
             paths (list[PathSpec]): positional path args.
             stat_path (StatPath | None): the dispatcher's stat.
+            probe (bool): confirm target metadata under dispatcher policy.
+            admit (Callable | None): command filter for a known target.
+            resolve_hint (PathSpec | None): effective target for suffix selection.
         """
-        extension = get_extension(paths[0].virtual) if paths else None
+        extension = (
+            get_extension((resolve_hint or paths[0]).virtual)
+            if paths
+            else None
+        )
         if (
-            extension is not None
-            and paths
+            paths
             and stat_path is not None
-            and (cmd_name, extension) in self._cmds
+            and (
+                probe
+                or (
+                    extension is not None
+                    and (cmd_name, extension) in self._cmds
+                )
+            )
         ):
-            entry = await stat_path(paths[0].virtual)
-            if entry is not None and entry.type == FileType.DIRECTORY:
-                extension = None
+            entry = await stat_path(paths[0] if probe else paths[0].virtual)
+            if entry is not None:
+                if admit is not None and not admit(paths[0], entry):
+                    return None
+                if entry.type == FileType.DIRECTORY:
+                    extension = None
         return self._resolve_cascade(
             cmd_name, extension, self._cmds, self._general_cmds
         )
 
     def _keyed_paths(
-        self, cmd_name: str, paths: list[PathSpec]
+        self,
+        cmd_name: str,
+        paths: list[PathSpec],
+        resolve_hint: PathSpec | None = None,
     ) -> list[PathSpec]:
         """Stamp this mount's backend key onto each path operand, for a
         handler that addresses its backend through the mount's accessor
@@ -1412,6 +1537,8 @@ class MountEntry:
         Args:
             cmd_name (str): command name.
             paths (list[PathSpec]): positional path args.
+            resolve_hint (PathSpec | None): effective location of a search's
+                first operand, whose virtual name remains the original name.
         """
         mount_prefix = self.prefix.rstrip("/")
         stdin_slots = (
@@ -1425,7 +1552,13 @@ class MountEntry:
             and index < stdin_slots
             and p.raw_path == "-"
             else dataclasses.replace(
-                p, vfs_path=mount_key(p.virtual, mount_prefix)
+                p,
+                vfs_path=mount_key(
+                    resolve_hint.virtual
+                    if index == 0 and resolve_hint
+                    else p.virtual,
+                    mount_prefix,
+                ),
             )
             if isinstance(p, PathSpec)
             else p

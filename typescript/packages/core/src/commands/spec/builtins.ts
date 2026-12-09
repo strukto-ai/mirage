@@ -16,6 +16,12 @@ import { SPECS as SPEC_TABLE } from './builtin_specs/index.ts'
 import { HELP_OPTION, VERSION_OPTION } from './constants.ts'
 import { CommandSpec, type Argument } from './types.ts'
 
+export type SearchName = 'grep' | 'rg'
+
+export function isSearchCommand(name: string): name is SearchName {
+  return name === 'grep' || name === 'rg'
+}
+
 export function specOf(name: string): CommandSpec {
   const spec = BUILTIN_SPECS[name]
   if (spec === undefined) throw new Error(`no builtin spec: ${name}`)

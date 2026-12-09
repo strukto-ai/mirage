@@ -13,11 +13,18 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from dataclasses import replace
+from typing import Literal, TypeAlias, TypeGuard
 
 from mirage.commands.spec.builtin_specs import SPECS
 from mirage.commands.spec.compile import compile_spec
 from mirage.commands.spec.constants import HELP_OPTION, VERSION_OPTION
 from mirage.commands.spec.types import CommandSpec
+
+SearchName: TypeAlias = Literal["grep", "rg"]
+
+
+def is_search_command(name: str) -> TypeGuard[SearchName]:
+    return name in ("grep", "rg")
 
 
 def help_spec(spec: CommandSpec) -> CommandSpec:

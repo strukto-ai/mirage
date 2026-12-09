@@ -38,6 +38,8 @@ export default defineConfig({
     'src/routers/e2b.ts',
     'src/ssh/config.ts',
     'src/ssh/constants.ts',
+    'src/ssh/keys.ts',
+    'src/ssh/stream.ts',
     'src/ssh/codex.ts',
     'src/ssh/relay.ts',
     'src/ssh/server.ts',

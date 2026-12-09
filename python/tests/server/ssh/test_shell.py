@@ -19,7 +19,7 @@ import asyncssh
 import pytest
 
 from mirage.server.ssh import stream
-from mirage.server.ssh.shell import ends_shell
+from mirage.server.ssh.stream import ends_shell
 from mirage.utils.abort import MirageAbortError, run_cancellable
 from mirage.workspace.workspace import workspace as workspace_module
 

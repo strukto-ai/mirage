@@ -49,7 +49,12 @@ class Mock:
     @classmethod
     @contextmanager
     def spawn(
-        cls, service: str, empty: dict, port: int = MOCK_PORT
+        cls,
+        service: str,
+        empty: dict,
+        port: int = MOCK_PORT,
+        host: str = "0.0.0.0",
+        via: str | None = None,
     ) -> Iterator["Mock"]:
         """Run the mock while the context lasts, open to the other
         containers, so an agent's own CLI and mount reach it too.
@@ -59,6 +64,9 @@ class Mock:
                 ``integ/server``.
             empty (dict): its data before any is loaded.
             port (int): the port it listens on.
+            host (str): the address it listens on.
+            via (str | None): the address its callers use instead, a
+                proxy in front of it; None for its own.
         """
         url = f"http://127.0.0.1:{port}"
         with tempfile.TemporaryDirectory(prefix="mock-") as root:
@@ -77,7 +85,7 @@ class Mock:
                 cwd=MOCKS,
                 env={
                     **os.environ,
-                    "MIRAGE_BIND_HOST": "0.0.0.0",
+                    "MIRAGE_BIND_HOST": host,
                     "MIRAGE_RUN_TOKEN_PATTERN": GOOGLE_KEY,
                 },
             )
@@ -90,7 +98,7 @@ class Mock:
                     ):
                         raise RuntimeError(f"no {service} mock at {url}")
                     time.sleep(0.2)
-                yield cls(url, fixtures)
+                yield cls(via or url, fixtures)
             finally:
                 process.terminate()
                 process.wait()

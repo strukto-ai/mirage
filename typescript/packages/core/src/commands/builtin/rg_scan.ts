@@ -99,6 +99,9 @@ export class WalkFilter {
  * cannot read.
  */
 export interface Haystack {
+  operandIndex?: number | undefined
+  /** The absolute name reached through namespace links. */
+  logical?: string | undefined
   virtual: string
   shown: string
   stat: FileStat | null
@@ -308,7 +311,11 @@ export async function* walkHaystacks(
   parallel = false,
   ignore: { readonly sources: IgnoreSources; readonly reader: IgnoreReader } | null = null,
   notes: string[] | null = null,
+  operandIndex?: number,
+  visit?: (path: string) => boolean,
+  logicalRoot?: string,
 ): AsyncGenerator<Haystack> {
+  if (visit?.(root) === false) return
   const walker = new Walker(
     readdirFn,
     statFn,
@@ -323,6 +330,8 @@ export async function* walkHaystacks(
     parallel,
     ignore?.reader ?? null,
     notes,
+    operandIndex,
+    visit,
   )
   const stack = ignore === null ? null : await rootStack(root, ignore.sources, ignore.reader)
   if (stack !== null) {
@@ -331,7 +340,16 @@ export async function* walkHaystacks(
       if (said !== '' && !(warnings ?? []).includes(`rg: ${said}`)) walker.warn(`rg: ${said}`)
     }
   }
-  yield* walker.below(root, root, shownRoot, 0, [[root, walker.named(shownRoot)]], false, stack)
+  yield* walker.below(
+    root,
+    root,
+    shownRoot,
+    0,
+    [[root, walker.named(shownRoot)]],
+    false,
+    stack,
+    logicalRoot,
+  )
 }
 
 // What one operand's walk reads with and keeps, for every level. Mirrors
@@ -352,6 +370,8 @@ class Walker {
     readonly reader: IgnoreReader | null = null,
     // Collects a walked directory's ignore-file lines that do not compile.
     readonly notes: string[] | null = null,
+    readonly operandIndex?: number,
+    readonly visit?: (path: string) => boolean,
   ) {}
 
   // `stack` with `here`'s own ignore files on top, read when its listing
@@ -440,6 +460,7 @@ class Walker {
         if (this.follow) yield* this.through(child, shown, depth, chain, rules, ruled)
         continue
       }
+      if (this.visit?.(child) === false) continue
       let s: FileStat
       try {
         s = resolver !== null ? await resolver.stat(entry) : await this.statFn(entry)
@@ -467,7 +488,15 @@ class Walker {
           )
         }
       } else if (s.type === FileType.FILE && this.walk.admitsFile(candidate, name, s, files)) {
-        yield { virtual: child, shown, stat: s, spec: null, resolver }
+        yield {
+          virtual: child,
+          shown,
+          stat: s,
+          spec: null,
+          resolver,
+          operandIndex: this.operandIndex,
+          logical: logical === null ? undefined : ruled,
+        }
       }
     }
   }
@@ -494,6 +523,7 @@ class Walker {
     let s: FileStat
     try {
       target = resolver.target(link)
+      if (this.visit?.(target) === false) return
       s = await resolver.stat(target)
     } catch (err) {
       if (!isWalkError(err)) throw err
@@ -524,7 +554,15 @@ class Walker {
         )
       }
     } else if (s.type === FileType.FILE && this.walk.admitsFile(candidate, name, s, files)) {
-      yield { virtual: target, shown, stat: s, spec: null, resolver }
+      yield {
+        virtual: target,
+        shown,
+        stat: s,
+        spec: null,
+        resolver,
+        operandIndex: this.operandIndex,
+        logical: ruled,
+      }
     }
   }
 }

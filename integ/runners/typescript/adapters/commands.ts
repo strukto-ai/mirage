@@ -17,12 +17,13 @@ import { concatAggregate } from '@struktoai/mirage-core/commands/builtin/aggrega
 import { CLI as CLIProgram, CLIHandler } from '@struktoai/mirage-core/commands/cli/types'
 import { Argument, CommandSpec } from '@struktoai/mirage-core/commands/spec/types'
 import { generic } from '@struktoai/mirage-core/commands/builtin/generic_bind/index'
-import type { FileStat, PathSpec } from '@struktoai/mirage-core/types'
+import { type FileStat, Limit, type PathSpec } from '@struktoai/mirage-core/types'
 import type { Handed } from '@struktoai/mirage-core/vfs/types'
 import { BaseVFS } from '@struktoai/mirage-core/vfs/base'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { command, type Command } from '@struktoai/mirage-core/commands/config'
 import { specOf } from '@struktoai/mirage-core/commands/spec/builtins'
+import { FlagView } from '@struktoai/mirage-core/commands/spec/flag_view'
 import { type ByteSource, IOResult, materialize } from '@struktoai/mirage-core/io/types'
 import { eacces } from '@struktoai/mirage-core/errors/fs'
 
@@ -40,8 +41,15 @@ export class CommandService extends RAMVFS {
   private readonly calls: string[] = []
   private readonly dropped: readonly string[]
 
-  constructor(metadataOnly = false) {
+  constructor(
+    private readonly backend:
+      | 'command-service'
+      | 'metadata-service'
+      | 'private-search-service'
+      | 'limited-search-service',
+  ) {
     super()
+    const metadataOnly = backend === 'metadata-service'
     this.dropped = metadataOnly ? ['grep', 'rg'] : []
     // Without its own search it has no subtree read either. Mirrors
     // Python's `_without_tree`.
@@ -57,12 +65,28 @@ export class CommandService extends RAMVFS {
       .filter((name) => !this.dropped.includes(name))
       .map((name) => generic(name))
     const handlers = wrapped.flatMap((original) => {
+      const isSearch = original.name === 'grep' || original.name === 'rg'
+      const privateSearch = this.backend === 'private-search-service' && isSearch
+      const limit =
+        this.backend === 'limited-search-service' && isSearch ? new Limit({ walkLimit: 1 }) : null
+      const spec = privateSearch
+        ? new CommandSpec({
+            name: original.name,
+            arguments: [new Argument('-i'), new Argument('paths', { type: 'path', nargs: '*' })],
+          })
+        : specOf(original.name)
       return command({
         name: original.name,
         vfs: 'ram',
-        spec: specOf(original.name),
+        spec,
+        limit,
         fn: async (accessor, paths, texts, ctx) => {
           this.calls.push(...paths.map((p) => original.name + ' ' + p.virtual))
+          if (privateSearch) {
+            const label = new FlagView(ctx.flags, spec).asStr('i', '')
+            const out = paths.map((path) => `private ${label}: ${path.rawPath}\n`).join('')
+            return [new TextEncoder().encode(out), new IOResult()]
+          }
           if (original.name === 'rev' && paths[0]!.virtual.endsWith('.gated')) {
             GATE.ready ??= new Promise<void>((resolve) => {
               GATE.release = resolve

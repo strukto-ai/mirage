@@ -216,6 +216,15 @@ def _last(fl: FlagView, *names: str) -> str | None:
     return found
 
 
+def messages_silenced(fl: FlagView) -> bool:
+    """Whether the last of --no-messages and --messages silences errors.
+
+    Args:
+        fl (FlagView): rg's spec-bound flags.
+    """
+    return _last(fl, "no_messages", "messages") == "no_messages"
+
+
 def filename_flag(fl: FlagView) -> str | None:
     """Which of -H and -I the line set last, the one ripgrep obeys.
 
@@ -429,7 +438,7 @@ def parse_flags(fl: FlagView) -> RgFlags:
         binary=binary_mode != "auto",
         sort=values["sort"],
         sort_reverse=values["sort_reverse"],
-        no_messages=_last(fl, "no_messages", "messages") == "no_messages",
+        no_messages=messages_silenced(fl),
         no_ignore_messages=_last(fl, "no_ignore_messages", "ignore_messages")
         == "no_ignore_messages",
         threads=values["threads"],
@@ -438,6 +447,23 @@ def parse_flags(fl: FlagView) -> RgFlags:
         regex_size_limit=values["regex_size_limit"],
         dfa_size_limit=values["dfa_size_limit"],
     )
+
+
+def is_implicit_cwd(path: PathSpec) -> bool:
+    """Distinguish the synthetic cwd operand from a typed empty path."""
+    return path.raw_path == IMPLICIT_CWD and path.walk_error is None
+
+
+def rg_type_listing(f: RgFlags) -> tuple[bytes, IOResult] | None:
+    """Render the builtin type definitions after applying the type options.
+
+    Args:
+        f (RgFlags): effective search flags.
+    """
+    if not f.type_list:
+        return None
+    types = FileTypes(f.type_changes, f.type_selections)
+    return format_records(type_listing(types.definitions)), IOResult()
 
 
 def walk_filter(
@@ -684,9 +710,9 @@ async def rg_generic(
     f = parse_flags(fl)
     if unbounded is not None and f.max_depth is None:
         readdir, stat = unbounded
+    if (listing := rg_type_listing(f)) is not None:
+        return listing
     types = FileTypes(f.type_changes, f.type_selections)
-    if f.type_list:
-        return format_records(type_listing(types.definitions)), IOResult()
     notes: list[str] = []
     walk = walk_filter(
         f, types, await ignore_rules(fl, dispatch_of(ctx), notes)
@@ -716,9 +742,13 @@ async def rg_generic(
         paths = [STDIN_OPERAND]
 
     mounts = mounts_of(ctx)
-    rd = mount_parent_readdir(
-        lambda path: readdir(to_pathspec(path)), mounts, mount_root(ctx)
-    )
+
+    # Named operands use the dispatcher's listing errors. Only the walk
+    # wrapper can answer empty for a separately searched mount.
+    async def operand_readdir(path: str) -> list[str]:
+        return await readdir(to_pathspec(path))
+
+    rd = mount_parent_readdir(operand_readdir, mounts, mount_root(ctx))
     st = mount_parent_stat(lambda path: stat(to_pathspec(path)), mounts)
 
     if (
@@ -726,7 +756,9 @@ async def rg_generic(
         and len(paths) == 1
         and not (f.stats or f.json or f.search_zip or f.pre)
     ):
-        single = await _search_single(paths[0], pat, f, st, rd, operand_stream)
+        single = await _search_single(
+            paths[0], pat, f, st, operand_readdir, operand_stream
+        )
         if single is not None:
             return await _noted(single, notes, f)
 
@@ -737,8 +769,7 @@ async def rg_generic(
     # A typed '' shares the synthetic operand's spelling; the walk's
     # verdict is what tells them apart.
     implicit = any(
-        p.raw_path == IMPLICIT_CWD
-        and p.walk_error is None
+        is_implicit_cwd(p)
         and (
             f.one_file_system
             or not (mounts is not None and mounts.descendants(p.virtual))
@@ -762,6 +793,7 @@ async def rg_generic(
         stopped,
         ignore_reader(ctx.vfs, ctx.scope_root),
         notes,
+        operand_readdir=operand_readdir,
     )
     if f.sort not in (None, "none") and not (
         f.sort == "path" and not f.sort_reverse
@@ -1118,7 +1150,7 @@ def _lead(
 
 
 async def haystacks(
-    paths: list[PathSpec],
+    paths: Sequence[PathSpec],
     rd: Callable[[str], Awaitable[list[str]]],
     st: Callable[[str], Awaitable[FileStat]],
     cwd: str,
@@ -1130,12 +1162,16 @@ async def haystacks(
     stopped: set[str],
     reader: IgnoreReader | None = None,
     notes: list[str] | None = None,
+    *,
+    operand_readdir: Callable[[str], Awaitable[list[str]]] | None = None,
+    visit: Callable[[int, str], bool] | None = None,
+    operand_origin: Callable[[PathSpec], PathSpec | None] | None = None,
 ) -> AsyncIterator[Haystack]:
     """Every input the line searches, in order: a stdin operand, a named
     file as itself whatever the filters say, and a directory walked.
 
     Args:
-        paths (list[PathSpec]): the operands.
+        paths (Sequence[PathSpec]): the operands.
         rd (Callable): the wrapped readdir.
         st (Callable): the wrapped stat.
         cwd (str): the session's working directory.
@@ -1153,17 +1189,22 @@ async def haystacks(
             it meets, None to read none.
         notes (list[str] | None): collects a walked directory's
             ignore-file lines that do not compile; None logs them.
+        operand_readdir (Callable | None): the explicit operand probe before
+            the walk applies mount boundaries. None uses ``rd``.
+        visit (Callable | None): whether this operand's walk may enter a path.
+        operand_origin (Callable | None): the operand before link resolution.
     """
     # ripgrep holds one path that is not a directory to one thread, as it
     # does -j1 and a sort; every other line runs its parallel walker.
     parallel = runs_parallel(f)
     several = parallel and len(paths) > 1
+    probe = operand_readdir if operand_readdir is not None else rd
     # The parallel walker looks every operand up before it searches any, so
     # one that is not there is reported even when the output's reader
     # stops early; the one-thread walker reaches each in turn, and stops at
     # a closed pipe before the rest (14.1.1).
     ahead = (
-        [await _looked_up(p, st, rd, warnings, several) for p in paths]
+        [await _looked_up(p, st, probe, warnings, several) for p in paths]
         if parallel
         else None
     )
@@ -1172,7 +1213,7 @@ async def haystacks(
         entry = (
             ahead[index]
             if ahead is not None
-            else await _looked_up(p, st, rd, warnings, several)
+            else await _looked_up(p, st, probe, warnings, several)
         )
         if entry is None:
             continue
@@ -1192,6 +1233,7 @@ async def haystacks(
                 on_other_mount, boundary.root_of, boundary.root_of(p.virtual)
             )
         )
+        original = operand_origin(p) if operand_origin is not None else None
         walked = walk_haystacks(
             rd,
             st,
@@ -1207,6 +1249,11 @@ async def haystacks(
             parallel,
             ignore,
             notes=notes,
+            operand_index=index,
+            visit=partial(visit, index) if visit is not None else None,
+            logical_root=None
+            if original is None
+            else original.dotted or original.virtual,
         )
         try:
             async for hit in walked:
@@ -1391,7 +1438,7 @@ async def _search_all(
             size = None if stdin or h.stat is None else h.stat.size
             try:
                 source = (
-                    h.resolver.read(h.virtual)
+                    h.resolver.read(h.logical or h.virtual)
                     if h.resolver is not None
                     else operand_stream(
                         to_pathspec(h.virtual) if h.spec is None else h.spec
@@ -1581,7 +1628,11 @@ def facts(fl: FlagView, operands: Sequence[str | PathSpec]) -> LineFacts:
         or _last(fl, "one_file_system", "no_one_file_system")
         == "one_file_system"
     )
-    return LineFacts(walks=walks, reads_subtree=True)
+    return LineFacts(
+        walks=walks,
+        walks_links=walks and _last(fl, "follow", "no_follow") == "follow",
+        reads_subtree=True,
+    )
 
 
 __all__ = ["facts", "rg_generic"]

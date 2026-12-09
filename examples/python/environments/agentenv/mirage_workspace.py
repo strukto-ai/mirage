@@ -76,7 +76,7 @@ class MirageWorkspace:
             user (str): the agent-env role they call as.
         """
         auth = {"type": "header", "name": ROLE_HEADER, "token": user}
-        config = {"url": self.gateway_url, "auth": auth, "flags": True}
+        config = {"url": self.gateway_url, "auth": auth}
         entry = {"cli": "mcp", "machine": "in_process"}
         own = {
             CLIS.get(name, name): {

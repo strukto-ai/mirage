@@ -22,31 +22,21 @@ import { traceHeaders } from '../env.ts'
 import type { WorkspaceEntry, WorkspaceRegistry } from '../registry.ts'
 import { requestContext } from '../trace.ts'
 import { openLogin, stillServed } from './login.ts'
-import { ChannelInput, ChannelOutput, Mark, channelStdin, deliver } from './stream.ts'
+import {
+  ChannelInput,
+  ChannelOutput,
+  Mark,
+  channelStdin,
+  deliver,
+  endsShell,
+  prompt,
+} from './stream.ts'
 import type { ChannelRequest } from './types.ts'
 
 const FALLBACK_PROMPT = 'mirage$ '
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
-
-function prompt(cwd: string): string {
-  return `mirage:${cwd}$ `
-}
-
-/**
- * Whether a typed line asks the interactive shell to leave. mirage
- * contains `exit` within the line it runs, so the shell reads the words
- * instead: `exit` or `exit N` leaves, while `exit 1 2` is bash's "too many
- * arguments" and stays.
- */
-export function endsShell(line: string): boolean {
-  const words = line
-    .trim()
-    .split(/\s+/)
-    .filter((w) => w !== '')
-  return words[0] === 'exit' && words.length <= 2
-}
 
 /**
  * Leave `$?` at 130 after a Ctrl-C, as an interactive bash does: an

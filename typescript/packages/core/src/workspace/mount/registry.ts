@@ -147,6 +147,9 @@ export class MountRegistry {
   fillEnv?: (session: SessionState, names: ReadonlySet<string>) => Promise<void>
   observer: Observer | null = null
   private readonly mountList: MountEntry[]
+  // Moves with every mount and unmount, so a copy of the mount list knows
+  // when to take it again.
+  private listVersion = 0
   // `mountRows`, built once per change to the mount list.
   private rowCache: MountRow[] | null = null
   readonly retiringMounts = new Map<BaseVFS, Promise<void>>()
@@ -644,6 +647,7 @@ export class MountRegistry {
       this.attachManager(m)
       this.mountList.push(m)
       this.mountList.sort((a, b) => b.prefix.length - a.prefix.length)
+      this.listVersion += 1
       this.changes.note(norm)
       if (norm === '/') this.rootRef = m
       return m
@@ -707,6 +711,7 @@ export class MountRegistry {
     }
     const [removed] = this.mountList.splice(idx, 1)
     this.rowCache = null
+    this.listVersion += 1
     this.changes.note(norm)
     if (removed === undefined) {
       throw new Error(`no mount at prefix: ${norm}`)
@@ -906,6 +911,25 @@ export class MountRegistry {
       }
     })
     return [...this.rowCache]
+  }
+
+  /** A count that moves whenever a mount or an unmount changes the mount list. Mirrors Python's `version`. */
+  get version(): number {
+    return this.listVersion
+  }
+
+  /**
+   * The places in `allMounts()` of the mounts a callback keeps from the
+   * session the current context runs as (a document view it has not
+   * opened), the ones `visibleMounts` leaves out. Mirrors Python's
+   * `hidden_views`.
+   */
+  hiddenViews(): number[] {
+    const hidden: number[] = []
+    this.mountList.forEach((m, at) => {
+      if (m.visible !== null && !m.visible(null)) hidden.push(at)
+    })
+    return hidden
   }
 
   /** The mounts the session a call through a facade of `sessionId` runs as

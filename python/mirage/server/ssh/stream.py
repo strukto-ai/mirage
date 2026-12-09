@@ -53,6 +53,25 @@ NEWLINE = b"\r\n"
 Send = Callable[[bytes, bool], Awaitable[None]]
 
 
+def prompt(cwd: str) -> str:
+    """The interactive shell's prompt in ``cwd``."""
+    return f"mirage:{cwd}$ "
+
+
+def ends_shell(line: str) -> bool:
+    """Whether a typed line asks the interactive shell to leave.
+
+    mirage contains ``exit`` within the line it runs, so the shell reads
+    the words instead: ``exit`` or ``exit N`` leaves, while ``exit 1 2``
+    is bash's "too many arguments" and stays.
+
+    Args:
+        line (str): the line as typed.
+    """
+    words = line.split()
+    return bool(words) and words[0] == "exit" and len(words) <= 2
+
+
 class Mark(Enum):
     """A control or input limit delivered in band with channel input."""
 

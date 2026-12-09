@@ -12,14 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.types import FileType, HiddenPaths, Visibility
+from mirage.types import HiddenPaths, Visibility
 from mirage.view.namespace_view import (
     child_mount_names,
     merge_readdir,
-    namespace_folders,
     namespace_listing,
     namespace_names,
-    namespace_stat,
     visible_child_segments,
 )
 
@@ -101,17 +99,6 @@ def test_link_ancestors_synthesize_like_mount_prefixes():
     assert namespace_listing(None, [], links, "/ghost/deep") == [
         "/ghost/deep/lnk"
     ]
-    st = namespace_stat(None, [], links, "/ghost")
-    assert st is not None and st.type is FileType.DIRECTORY
-    # The link itself is not structure: its stat is the lstat surface's.
-    assert namespace_stat(None, [], links, "/ghost/deep/lnk") is None
-
-
-def test_structure_stat_agrees_with_the_listing():
-    st = namespace_stat(None, PREFIXES, None, "/base")
-    assert st is not None and st.type is FileType.DIRECTORY
-    assert st.name == "base"
-    assert namespace_stat(None, PREFIXES, None, "/base/ghost") is None
 
 
 def test_structure_answers_hide_a_hidden_mount():
@@ -119,9 +106,8 @@ def test_structure_answers_hide_a_hidden_mount():
     # session the namespace must deny knowing anything there, or the
     # parent's existence hands back the child's name.
     assert namespace_listing(SCOPED, ["/top/secret/"], None, "/top") is None
-    assert namespace_stat(SCOPED, ["/top/secret/"], None, "/top") is None
     # A visible mount keeps answering through the same session.
-    assert namespace_stat(SCOPED, PREFIXES, None, "/base") is not None
+    assert namespace_listing(SCOPED, PREFIXES, None, "/base") is not None
 
 
 def test_link_names_filter_by_owning_mount():
@@ -185,14 +171,3 @@ def test_link_names_withhold_a_hidden_links_only_ancestor():
     # the synthesized ancestor with it.
     links = _Links({"/ghost/deep/lk": "/data/x.txt"})
     assert namespace_names(BLIND, [], links, "/") == []
-
-
-def test_namespace_folders_are_the_mounts_and_folders_above_links():
-    links = _Links({"/base/lnk": "/other", "/base/up/deep/l": "/other"})
-    assert namespace_folders(None, PREFIXES, links, "/base") == {
-        "inner",
-        "up",
-    }
-    assert namespace_folders(SCOPED, PREFIXES, None, "/") == {"base"}
-    st = namespace_stat(None, PREFIXES, links, "/base")
-    assert st is not None and st.nlink == 4
