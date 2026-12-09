@@ -1,0 +1,42 @@
+---
+title: "Floo Sandbox for AI Agents in Python"
+sidebarTitle: Floo
+description: "Run an AI agent's programs in a Floo cloud sandbox from Python: install mirage-ai[floo] and declare provider floo with a sandbox_id, or let Mirage start one on an app."
+---
+
+Runs programs in a Floo cloud sandbox. Floo sandboxes keep their files in a workspace, so reading and editing them needs no machine; a micro-VM attaches while a command runs and lets go once the sandbox goes idle.
+
+## Install
+
+```bash
+pip install 'mirage-ai[floo]'
+```
+
+Set `FLOO_KEY` to your Floo API key. The `floo-sandbox` SDK reads `FLOO_API_KEY` itself, so the provider bridges `FLOO_KEY` to that name for its calls.
+
+## Usage
+
+`captures` defaults to [`@external`](/home/setup/machine/overview#captures): every program Mirage does not have itself. Name `@python` to run Python in the sandbox too.
+
+```python
+from mirage import RAMVFS, MountMode, Workspace
+
+ws = Workspace(
+    {"/data": RAMVFS()},
+    mode=MountMode.EXEC,
+    machines={
+        "box": {
+            "provider": "floo",
+            "sandbox_id": "sandbox-id",
+            "captures": ["@python", "@external"],
+        }
+    },
+)
+await ws.shell("python3 -c 'print(1 + 1)'")
+```
+
+Leave `sandbox_id` out and Mirage starts a sandbox on the `app` named in the config (default `mirage`, created if missing), with the config's `timeout` in seconds when one is set.
+
+## Notes
+
+The exec takes no stdin through this provider, so a run given input is refused before it starts. Stdout and stderr come back separately, each read whole once the command ends. Closing the workspace never terminates the sandbox: one you brought is yours, and one Mirage started lives until its timeout.

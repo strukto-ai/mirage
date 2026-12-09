@@ -186,6 +186,9 @@ boxd = [
 daytona     = [
     "daytona>=0.227.0,<1",
 ]
+floo = [
+    "floo-sandbox>=0.2.0",
+]
 
 # --- meta: install everything ---
 all = [
@@ -218,6 +221,7 @@ all = [
     "mirage-ai[boxd]",
     "mirage-ai[daytona]",
     "mirage-ai[e2b]",
+    "mirage-ai[floo]",
 ]
 sandbox = [
     "mirage-ai[s3]",

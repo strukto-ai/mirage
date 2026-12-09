@@ -763,6 +763,7 @@
                   "python/machine/microsandbox",
                   "python/machine/smolvm",
                   "python/machine/e2b",
+                  "python/machine/floo",
                   "python/machine/daytona",
                   "python/machine/boxd",
                   "python/machine/cloudflare_container"
