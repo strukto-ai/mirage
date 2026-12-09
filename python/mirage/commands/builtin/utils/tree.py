@@ -139,17 +139,18 @@ class WalkBudget:
         self._last = (directory, limit, owner)
         return limit, owner
 
+    def _limit_error(self, owner: str, limit: int) -> WalkLimitError:
+        below = self.operand.virtual.rstrip("/") + "/"
+        return WalkLimitError(
+            PathSpec.from_str_path(owner)
+            if owner != "/" and owner.startswith(below)
+            else self.operand,
+            limit,
+        )
+
     def _stop(self, owner: str, limit: int) -> None:
         self._stopped_owners.add(owner)
-        below = self.operand.virtual.rstrip("/") + "/"
-        line = str(
-            WalkLimitError(
-                PathSpec.from_str_path(owner)
-                if owner != "/" and owner.startswith(below)
-                else self.operand,
-                limit,
-            )
-        )
+        line = str(self._limit_error(owner, limit))
         if line not in self.stopped:
             self.stopped.append(line)
 
@@ -185,6 +186,31 @@ class WalkBudget:
             bool(self._stopped_owners)
             and self._counted(directory)[1] in self._stopped_owners
         )
+
+    def is_limited(self, directory: str) -> bool:
+        """Whether an effective path shares a finite allowance on its mount.
+
+        Args:
+            directory (str): effective virtual path reached by the walk.
+        """
+        return self._counted(directory)[0] >= 0
+
+    def charge_read(
+        self, directory: str, scope: PathSpec, local_limit: int, read: int
+    ) -> None:
+        """Charge a native directory read against this walk and its own cap.
+
+        Args:
+            directory (str): effective path of the directory.
+            scope (PathSpec): the native scope's logical operand.
+            local_limit (int): the native handler's resolved limit.
+            read (int): files charged within this native run so far.
+        """
+        if 0 <= local_limit <= read and self.opens(directory):
+            raise WalkLimitError(scope, local_limit)
+        if not self.spend(directory):
+            limit, owner = self._counted(directory)
+            raise self._limit_error(owner, limit)
 
     def opens(self, directory: str) -> bool:
         """Whether the walk may still list ``directory``; a folder whose

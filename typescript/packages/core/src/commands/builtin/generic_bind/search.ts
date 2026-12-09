@@ -27,7 +27,7 @@ import { isFsError } from '../../../errors/fs.ts'
 import { revisionFor } from '../../../observe/context.ts'
 import { PolicyDenied } from '../../../policy/errors.ts'
 import { FileType, type FileStat, type PathSpec, type ReadStreamFn } from '../../../types.ts'
-import type { Context } from '../../config.ts'
+import type { Context, WalkCharge } from '../../config.ts'
 import { WalkLimitError } from '../../../errors/types.ts'
 import type { LinkView, MountView } from '../../../view/types.ts'
 import { specOf } from '../../spec/builtins.ts'
@@ -298,6 +298,7 @@ export function cappedReads(
   operands: readonly PathSpec[],
   mounts: MountView | undefined,
   links?: LinkView,
+  chargeWalkRead?: WalkCharge,
 ): [ReadStreamFn, (p: PathSpec) => void] {
   const limits = new Map<string, number>()
   if (mounts?.walkLimit !== undefined) {
@@ -311,7 +312,7 @@ export function cappedReads(
     }
   }
   const capped = operands
-    .filter((d) => (limits.get(d.virtual) ?? -1) >= 0)
+    .filter((d) => chargeWalkRead !== undefined || (limits.get(d.virtual) ?? -1) >= 0)
     .sort((a, b) => rstripSlash(b.virtual).length - rstripSlash(a.virtual).length)
   const named = new Set(operands.map((d) => d.virtual))
   const taken = new Map<string, number>()
@@ -322,7 +323,8 @@ export function cappedReads(
       if (!p.virtual.startsWith(`${rstripSlash(d.virtual)}/`)) continue
       const limit = limits.get(d.virtual) ?? -1
       const count = taken.get(d.virtual) ?? 0
-      if (count >= limit) throw new WalkLimitError(d, limit)
+      if (chargeWalkRead !== undefined) chargeWalkRead(d, limit, count)
+      else if (count >= limit) throw new WalkLimitError(d, limit)
       taken.set(d.virtual, count + 1)
       charged.add(p.virtual)
       return
@@ -552,6 +554,7 @@ export async function searchReads(
     walked ? paths : [],
     mounts,
     grep?.dereference === true ? links : undefined,
+    ctx.chargeWalkRead,
   )
   const narrows = files.answers('files_containing') || crossesMounts(ctx)
   const lines = files.answers('lines_containing') ? files.linesContaining : undefined

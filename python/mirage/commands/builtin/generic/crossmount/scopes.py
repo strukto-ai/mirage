@@ -35,12 +35,15 @@ from mirage.workspace.files import Files
 logger = logging.getLogger(__name__)
 
 
-def links_cross_mount(virtual: str, vfs: Files | None) -> bool:
+def links_cross_mount(
+    virtual: str, vfs: Files | None, budget: WalkBudget | None = None
+) -> bool:
     """Whether following namespace links below the operand can enter another mount.
 
     Args:
         virtual (str): Absolute path of the search operand.
         vfs (Files | None): Filtered namespace for the current invocation.
+        budget (WalkBudget | None): Ignore destinations the walk already stopped on.
     """
     links = link_view(vfs)
     mounts = mount_view(vfs)
@@ -50,25 +53,40 @@ def links_cross_mount(virtual: str, vfs: Files | None) -> bool:
     below = virtual.rstrip("/") + "/"
     pending = [virtual]
     seen = {virtual}
-    owner_links: list[str] | None = None
+    processed_links: set[str] = set()
+    owner_links: dict[str, list[str]] = {}
     while pending:
         directory = pending.pop()
         candidates: Iterable[str]
         if directory == virtual:
             candidates = (link for link, _ in links.subtree(directory))
         else:
-            if owner_links is None:
-                owner_links = sorted(link for link, _ in links.subtree(owner))
+            directory_owner = (
+                owner if budget is None else mounts.root_of(directory)
+            )
+            if directory_owner not in owner_links:
+                owner_links[directory_owner] = sorted(
+                    link for link, _ in links.subtree(directory_owner)
+                )
             candidates = sorted_prefix(
-                owner_links, directory.rstrip("/") + "/"
+                owner_links[directory_owner], directory.rstrip("/") + "/"
             )
         for link in candidates:
+            if link in processed_links:
+                continue
+            processed_links.add(link)
             try:
                 target = links.resolve(link)
             except CycleError:
                 # A link cycle reaches no other owner.
                 continue
-            if mounts.root_of(target) != owner or mounts.descendants(target):
+            if (
+                mounts.root_of(target) != owner
+                and (budget is None or not budget.stopped_at(target))
+            ) or any(
+                budget is None or not budget.stopped_at(root)
+                for root in mounts.descendants(target)
+            ):
                 return True
             if target not in seen and not target.startswith(below):
                 pending.append(target)
@@ -77,7 +95,10 @@ def links_cross_mount(virtual: str, vfs: Files | None) -> bool:
 
 
 def crosses_owners(
-    virtual: str, vfs: Files | None, follow_links: bool
+    virtual: str,
+    vfs: Files | None,
+    follow_links: bool,
+    budget: WalkBudget | None = None,
 ) -> bool:
     """Whether walking this path can reach another owner.
 
@@ -85,11 +106,16 @@ def crosses_owners(
         virtual (str): Effective path being walked.
         vfs (Files | None): Filtered namespace of the invocation.
         follow_links (bool): Whether to follow encountered links.
+        budget (WalkBudget | None): Ignore destinations the walk already stopped on.
     """
     mounts = mount_view(vfs)
-    return bool(mounts and mounts.descendants(virtual)) or (
-        follow_links and links_cross_mount(virtual, vfs)
-    )
+    return bool(
+        mounts
+        and any(
+            budget is None or not budget.stopped_at(root)
+            for root in mounts.descendants(virtual)
+        )
+    ) or (follow_links and links_cross_mount(virtual, vfs, budget))
 
 
 async def owned_scopes(
@@ -136,7 +162,7 @@ async def owned_scopes(
             else path.virtual
         )
         stopped = budget is not None and budget.stopped_at(target)
-        if stopped and not crosses_owners(target, vfs, follow_links):
+        if stopped and not crosses_owners(target, vfs, follow_links, budget):
             return
         info, _ = await dispatch("stat", path, nofollow=True)
         info = cast(FileStat, info)

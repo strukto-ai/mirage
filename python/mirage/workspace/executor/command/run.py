@@ -23,7 +23,7 @@ from mirage.commands.builtin.generic.crossmount.constants import (
 from mirage.commands.builtin.generic.rg import messages_silenced
 from mirage.commands.builtin.generic_bind.dispatch import run_dispatch
 from mirage.commands.builtin.utils.stream import is_stdin
-from mirage.commands.config import Context
+from mirage.commands.config import Context, WalkCharge
 from mirage.commands.errors import IncompatibleSearchGrammar, UsageError
 from mirage.commands.spec import SPECS, FlagView
 from mirage.commands.spec.types import CommandSpec, FlagValue
@@ -229,6 +229,7 @@ async def run_on_mount(
     follow: FollowOperands | None = None,
     find: FindExpr | None = None,
     scope_root: str | None = None,
+    charge_walk_read: WalkCharge | None = None,
     builtin_search: bool = False,
 ) -> tuple[ByteSource | None, IOResult]:
     """Run one already-parsed command on the mount that owns its paths.
@@ -267,6 +268,8 @@ async def run_on_mount(
         scope_root (str | None): the root of the mount a cross-mount
             search's operand is on, which a run over a mount nested in
             it looks for parent ignore files up to.
+        charge_walk_read (WalkCharge | None): native directory reads count
+            against a walk the compositor already started.
         builtin_search (bool): the compositor prepared the builtin grammar.
     """
     session = context.session
@@ -393,6 +396,7 @@ async def run_on_mount(
                 argv=argv,
                 find=find,
                 scope_root=scope_root,
+                charge_walk_read=charge_walk_read,
             ),
         )
     except UsageError as exc:

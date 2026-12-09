@@ -29,6 +29,8 @@ import { OWN_OPTION_LOOP } from './spec/constants.ts'
 import { helpPage, versionLine } from './spec/standard.ts'
 import type { CommandSpec, FlagValue } from './spec/types.ts'
 
+export type WalkCharge = (scope: PathSpec, limit: number, read: number) => void
+
 /**
  * Everything a handler gets besides its handle and its operands.
  *
@@ -93,6 +95,8 @@ export interface Context {
    * starts its own walk.
    */
   scopeRoot?: string
+  /** Accounts for a delegated directory read with its scope, limit, and reads so far. */
+  chargeWalkRead?: WalkCharge
   signal?: AbortSignal
   timeoutSeconds?: number
 }

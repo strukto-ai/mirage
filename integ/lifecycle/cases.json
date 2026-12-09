@@ -7424,6 +7424,61 @@
       ]
     },
     {
+      "id": "a_search_walk_shares_its_mount_allowance_across_native_scopes",
+      "settings": {
+        "mode": "write",
+        "mounts": {
+          "/a": {
+            "vfs": "limited-ram",
+            "command_limits": {
+              "grep": { "walk_limit": 1 },
+              "rg": { "walk_limit": 1 }
+            },
+            "config": {
+              "files": {
+                "/dir/00-first.txt": "match\n",
+                "/dir/10-sub/first.txt": "match\n",
+                "/dir/20-pruned/leaf.txt": "match\n"
+              }
+            }
+          },
+          "/b": {
+            "vfs": "limited-ram",
+            "config": { "files": { "/source/first.txt": "match\n" } }
+          }
+        }
+      },
+      "steps": [
+        {
+          "op": "exec",
+          "command": "ln -s /b/source /a/dir/30-alias",
+          "expect": { "value": { "exit_code": 0, "stdout": "", "stderr": "" } }
+        },
+        {
+          "op": "exec",
+          "command": "grep -R match /a/dir /a/dir/10-sub/first.txt",
+          "expect": {
+            "value": {
+              "exit_code": 2,
+              "stdout": "/a/dir/00-first.txt:match\n/a/dir/30-alias/first.txt:match\n/a/dir/10-sub/first.txt:match\n",
+              "stderr": "grep: /a/dir: stopped after 1 files (walk_limit); narrow the path\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "rg -L --sort path match /a/dir /a/dir/10-sub/first.txt",
+          "expect": {
+            "value": {
+              "exit_code": 2,
+              "stdout": "/a/dir/00-first.txt:match\n/a/dir/30-alias/first.txt:match\n/a/dir/10-sub/first.txt:match\n",
+              "stderr": "rg: /a/dir: stopped after 1 files (walk_limit); narrow the path\n"
+            }
+          }
+        }
+      ]
+    },
+    {
       "id": "ambiguous-write-fallback-requires-a-target",
       "settings": {
         "mode": "write",

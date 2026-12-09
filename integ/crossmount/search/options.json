@@ -81,6 +81,16 @@
         "stdout": "/data/search-glob/keep-first.txt:hello first\n/data2/search-input.txt:hello second\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "xm_search_empty_implicit_rg_agrees_across_mounts",
+      "seq": 961208,
+      "command": "mkdir /data/search-empty-control /data/search-empty-linked /data2/search-empty-target && ln -s /data2/search-empty-target /data/search-empty-linked/target && { (cd /data/search-empty-control && rg -L hit); printf 'ordinary=%s\\n' \"$?\"; (cd /data/search-empty-linked && rg -L hit); printf 'composed=%s\\n' \"$?\"; } && rm -r /data/search-empty-control /data/search-empty-linked /data2/search-empty-target",
+      "expect": {
+        "exit": 0,
+        "stdout": "ordinary=2\ncomposed=2\n",
+        "stderr": "rg: No files were searched, which means ripgrep probably applied a filter you didn't expect.\nRunning with --debug will show why files are being skipped.\nrg: No files were searched, which means ripgrep probably applied a filter you didn't expect.\nRunning with --debug will show why files are being skipped.\n"
+      }
     }
   ]
 }

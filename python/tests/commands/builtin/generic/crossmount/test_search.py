@@ -29,8 +29,11 @@ from mirage.commands.config import Command
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.errors.fs import enotdir
 from mirage.io.types import IOResult
+from mirage.policy.base import Policy
+from mirage.policy.types import VfsContext
 from mirage.types import FileStat, FileType, Limit, PathSpec
 from mirage.vfs.ram import RAMVFS
+from mirage.workspace.mount.spec import Mount
 
 
 async def _file(
@@ -412,5 +415,73 @@ async def test_search_charges_each_followed_mount_under_its_operand(
                 "narrow the path\n"
             ).encode(),
         )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("name", "follow"), [("grep", "-R"), ("rg", "-L --sort path")]
+)
+async def test_search_prunes_exhausted_branches_but_reaches_another_mount(
+    name, follow
+):
+    listed = []
+
+    class Listings(Policy):
+        async def pre_vfs(self, ctx: VfsContext) -> None:
+            if ctx.call.name == "readdir":
+                listed.append(ctx.path.virtual)
+
+    ws = Workspace(
+        {
+            "/a": Mount(RAMVFS(), command_limits={name: Limit(walk_limit=1)}),
+            "/b": RAMVFS(),
+        },
+        mode=MountMode.WRITE,
+        policies=[Listings()],
+    )
+    builtin = generic(name)
+    native = []
+
+    async def canonical(accessor, paths, texts, ctx):
+        native.extend(path.raw_path for path in paths)
+        return await builtin.fn(accessor, paths, texts, ctx)
+
+    try:
+        if name == "grep":
+            ws.mount("/b").register(
+                Command(
+                    name,
+                    spec=builtin.spec,
+                    vfs=None,
+                    filetype=None,
+                    fn=canonical,
+                )
+            )
+        setup = await ws.shell(
+            "mkdir -p /a/dir/{10-sub,20-pruned,30-exit} /b/source; "
+            "echo match > /a/dir/00-first.txt; echo match > /a/dir/10-sub/first.txt; "
+            "echo match > /a/dir/20-pruned/leaf.txt; echo match > /b/source/first.txt; "
+            "ln -s /b/source /a/dir/30-exit/alias"
+        )
+        assert setup.exit_code == 0
+        listed.clear()
+        result = await ws.shell(
+            f"{name} {follow} match /a/dir /a/dir/10-sub/first.txt"
+        )
+        assert (result.exit_code, result.stdout, result.stderr) == (
+            2,
+            b"/a/dir/00-first.txt:match\n/a/dir/30-exit/alias/first.txt:match\n"
+            b"/a/dir/10-sub/first.txt:match\n",
+            (
+                f"{name}: /a/dir: stopped after 1 files (walk_limit); "
+                "narrow the path\n"
+            ).encode(),
+        )
+        assert "/a/dir/10-sub" in listed
+        assert "/a/dir/20-pruned" not in listed
+        if name == "grep":
+            assert native == ["/a/dir/30-exit/alias"]
     finally:
         await ws.close()

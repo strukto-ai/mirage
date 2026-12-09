@@ -487,6 +487,11 @@ function usage(message: string, exitCode = 2): CommandFnResult {
   return [null, new IOResult({ exitCode, stderr: ENC.encode(`${message}\n`) })]
 }
 
+/** Distinguish the synthetic cwd operand from a typed empty path. */
+export function isImplicitCwd(path: PathSpec): boolean {
+  return path.rawPath === IMPLICIT_CWD && path.walkError === null
+}
+
 export function rgTypeListing(f: RgFlags): CommandFnResult | null {
   if (!f.typeList) return null
   const types = new FileTypes(f.typeChanges, f.typeSelections)
@@ -575,8 +580,7 @@ export async function rgGeneric(
     // them apart.
     const implicit = paths.some(
       (p) =>
-        p.rawPath === IMPLICIT_CWD &&
-        p.walkError === null &&
+        isImplicitCwd(p) &&
         (f.oneFileSystem || mounts === undefined || mounts.descendants(p.virtual).length === 0),
     )
     // A mount below the operand shadows whatever the backend holds there; the
@@ -596,7 +600,7 @@ export async function rgGeneric(
       stopped,
       ignoreReader(ctx.vfs, ctx.scopeRoot),
       notes,
-      operandReaddir,
+      { operandReaddir },
     )
     if (f.sort !== null && f.sort !== 'none' && !(f.sort === 'path' && !f.sortReverse)) {
       const listed: Haystack[] = []
@@ -910,8 +914,12 @@ export async function* haystacks(
   stopped: ReadonlySet<string>,
   reader: IgnoreReader | null = null,
   notes: string[] | null = null,
-  operandReaddir: (path: string) => Promise<string[]> = rd,
+  options: {
+    operandReaddir?: (path: string) => Promise<string[]>
+    visit?: (operandIndex: number, path: string) => boolean
+  } = {},
 ): AsyncGenerator<Haystack> {
+  const { operandReaddir = rd, visit } = options
   // ripgrep holds one path that is not a directory to one thread, as it
   // does -j1 and a sort; every other line runs its parallel walker.
   const parallel = runsParallel(f)
@@ -966,6 +974,7 @@ export async function* haystacks(
       reader === null ? null : { sources: f.ignoreSources, reader },
       notes,
       index,
+      visit === undefined ? undefined : (path) => visit(index, path),
     )) {
       yield hit
       if (stopped.has(p.virtual)) break

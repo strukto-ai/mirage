@@ -853,6 +853,76 @@
         "stdout": "/b/b.txt:hit b\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "xm_native_rg_empty_implicit_followed_directory",
+      "seq": 961220,
+      "command": "mkdir /plain/empty-rg /b/empty-rg && ln -s /b/empty-rg /plain/empty-rg/link && cd /plain/empty-rg && rg -L hit",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "rg: No files were searched, which means ripgrep probably applied a filter you didn't expect.\nRunning with --debug will show why files are being skipped.\n"
+      }
+    },
+    {
+      "id": "xm_native_rg_empty_implicit_followed_directory_no_messages",
+      "seq": 961221,
+      "command": "cd /plain/empty-rg && rg -L --no-messages hit",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "xm_native_rg_empty_explicit_followed_directory",
+      "seq": 961222,
+      "command": "cd /plain/empty-rg && rg -L hit .",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "xm_native_rg_empty_followed_directory_list_files",
+      "seq": 961223,
+      "command": "cd /plain/empty-rg && rg -L --files",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "xm_native_rg_empty_implicit_followed_directory_stats",
+      "seq": 961224,
+      "command": "set -o pipefail; cd /plain/empty-rg && rg -L --no-messages --stats hit | grep -E '^0 (matches|files searched)$'",
+      "expect": {
+        "exit": 2,
+        "stdout": "0 matches\n0 files searched\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "xm_native_rg_empty_explicit_followed_directory_summary",
+      "seq": 961225,
+      "command": "set -o pipefail; cd /plain/empty-rg && rg -L --json hit . | jq -c '.data.stats.searches'",
+      "expect": {
+        "exit": 1,
+        "stdout": "0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "xm_native_rg_empty_directory_private_grammar",
+      "seq": 961226,
+      "command": "mkdir /private/empty-rg && ln -s /b/empty-rg /private/empty-rg/link && cd /private/empty-rg && rg -i label",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
     }
   ]
 }

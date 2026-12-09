@@ -106,11 +106,15 @@ export class WalkBudget {
     return [limit, owner]
   }
 
-  private stop(owner: string, limit: number): void {
-    this.stoppedOwners.add(owner)
+  private limitError(owner: string, limit: number): WalkLimitError {
     const below = `${rstripSlash(this.operand.virtual)}/`
     const at = owner !== '/' && owner.startsWith(below) ? PathSpec.fromStrPath(owner) : this.operand
-    const line = new WalkLimitError(at, limit).message
+    return new WalkLimitError(at, limit)
+  }
+
+  private stop(owner: string, limit: number): void {
+    this.stoppedOwners.add(owner)
+    const line = this.limitError(owner, limit).message
     if (!this.stopped.includes(line)) this.stopped.push(line)
   }
 
@@ -134,6 +138,22 @@ export class WalkBudget {
   /** Whether this walk has already reported a stop on the effective path's owner. */
   stoppedAt(directory: string): boolean {
     return this.stoppedOwners.size > 0 && this.stoppedOwners.has(this.counted(directory)[1])
+  }
+
+  /** Whether the effective path shares a finite allowance on its mount. */
+  isLimited(directory: string): boolean {
+    return this.counted(directory)[0] >= 0
+  }
+
+  /** Charge a native directory read against this walk and its own cap. */
+  chargeRead(directory: string, scope: PathSpec, localLimit: number, read: number): void {
+    if (localLimit >= 0 && localLimit <= read && this.opens(directory)) {
+      throw new WalkLimitError(scope, localLimit)
+    }
+    if (!this.spend(directory)) {
+      const [limit, owner] = this.counted(directory)
+      throw this.limitError(owner, limit)
+    }
   }
 
   /**

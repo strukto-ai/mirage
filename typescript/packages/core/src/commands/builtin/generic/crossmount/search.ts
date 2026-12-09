@@ -30,6 +30,8 @@ import {
   runsParallel,
   sortHaystacks,
   rgTypeListing,
+  isImplicitCwd,
+  NOTHING_SEARCHED,
 } from '../rg.ts'
 import type { GrepFlags } from '../../grep_binary.ts'
 import { patternArg, compilePattern } from '../../grep_pattern.ts'
@@ -165,27 +167,24 @@ export async function runSearch(
     if (rg === null || walk === null) throw new Error('Missing rg walk filters')
     const root = roots[0] ?? PathSpec.fromStrPath(cwd)
     const warnings: string[] = []
-    const stopped = new Set<string>()
     const mounts = mountView(files) ?? null
     const budgets = roots.map((p) => sharedBudget ?? new WalkBudget(p, mounts))
     const reported = new Set<string>()
     const listingFiles = rg.listFiles
+    const follow = rg.follow
+    const visit = (index: number, virtual: string): boolean => {
+      const budget = budgets[index]
+      return budget?.stoppedAt(virtual) !== true || crossesOwners(virtual, files, follow, budget)
+    }
     // The plan hands each file over alone, which no search narrows, so
     // each file counts here against the mount serving it; a listing reads
     // none.
     const charged = (h: Haystack): boolean => {
       if (h.operandIndex === undefined || listingFiles) return true
-      const top = roots[h.operandIndex]
       const budget = budgets[h.operandIndex]
-      if (top === undefined || budget === undefined) return true
+      if (budget === undefined) return true
       const before = budget.stopped.length
       if (budget.spend(h.virtual)) return true
-      if (budget.stopped.length === before) return false
-      if (
-        !crossesOwners(top.virtual, files, rg.follow) &&
-        roots.filter((p) => p.virtual === top.virtual).length === 1
-      )
-        stopped.add(top.virtual)
       for (const line of budget.stopped.slice(before)) {
         if (reported.has(line)) continue
         reported.add(line)
@@ -205,8 +204,10 @@ export async function runSearch(
       warnings,
       rg.oneFileSystem ? (mounts ?? null) : null,
       resolver,
-      stopped,
+      new Set(),
       ignoreReader(files, scopeRoot),
+      null,
+      { visit },
     )
     if (rg.sort !== null && rg.sort !== 'none' && !(rg.sort === 'path' && !rg.sortReverse)) {
       const listed = []
@@ -287,7 +288,20 @@ export async function runSearch(
           }
           continue
         }
-        yield top === undefined ? scope : { ...scope, scopeRoot: top }
+        const chargeWalkRead =
+          grep !== null &&
+          scope.walked &&
+          scope.stat?.type === FileType.DIRECTORY &&
+          budget.isLimited(target.virtual)
+            ? (path: PathSpec, limit: number, read: number) => {
+                budget.chargeRead(target.virtual, path, limit, read)
+              }
+            : undefined
+        yield {
+          ...scope,
+          ...(top === undefined ? {} : { scopeRoot: top }),
+          ...(chargeWalkRead === undefined ? {} : { chargeWalkRead }),
+        }
       }
     }
   }
@@ -354,6 +368,7 @@ export async function runSearch(
           ...(scope.resolveHint === undefined ? {} : { resolveHint: scope.resolveHint }),
           ...(signal === undefined ? {} : { signal }),
           ...(scope.scopeRoot === undefined ? {} : { scopeRoot: scope.scopeRoot }),
+          ...(scope.chargeWalkRead === undefined ? {} : { chargeWalkRead: scope.chargeWalkRead }),
         })
         try {
           let pieces: AsyncIterable<Uint8Array> = operandOutput(name, scope.path, out, run, signal)
@@ -391,6 +406,13 @@ export async function runSearch(
           if (run.decision !== null) io.decision = run.decision
         }
         if (stops && run.exitCode === 0) break
+      }
+      if (rg !== null && !rg.listFiles && codes.length === 0) {
+        if (paths.some(isImplicitCwd)) {
+          codes.push(2)
+          if (!rg.noMessages) said.push(formatRecords([NOTHING_SEARCHED]))
+        }
+        footers = rg.stats === true || jsonSummary(rg)
       }
       if (footers && rg !== null) yield await totalFooter(rg, totals, printed, started)
     } catch (err) {

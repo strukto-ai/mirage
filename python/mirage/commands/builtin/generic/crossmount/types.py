@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from enum import Enum, StrEnum
 from typing import Callable, NamedTuple
 
-from mirage.commands.config import AggregateFn
+from mirage.commands.config import AggregateFn, WalkCharge
 from mirage.io import IOResult
 from mirage.io.types import ByteSource
 from mirage.types import FileStat, PathSpec
@@ -123,6 +123,7 @@ class OwnedScope:
     scope_root: str | None = None
     warning: str | None = None
     resolve_hint: PathSpec | None = None
+    charge_walk_read: WalkCharge | None = None
 
 
 @dataclass(frozen=True, slots=True)

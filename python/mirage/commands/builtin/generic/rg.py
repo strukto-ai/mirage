@@ -449,6 +449,11 @@ def parse_flags(fl: FlagView) -> RgFlags:
     )
 
 
+def is_implicit_cwd(path: PathSpec) -> bool:
+    """Distinguish the synthetic cwd operand from a typed empty path."""
+    return path.raw_path == IMPLICIT_CWD and path.walk_error is None
+
+
 def rg_type_listing(f: RgFlags) -> tuple[bytes, IOResult] | None:
     """Render the builtin type definitions after applying the type options.
 
@@ -764,8 +769,7 @@ async def rg_generic(
     # A typed '' shares the synthetic operand's spelling; the walk's
     # verdict is what tells them apart.
     implicit = any(
-        p.raw_path == IMPLICIT_CWD
-        and p.walk_error is None
+        is_implicit_cwd(p)
         and (
             f.one_file_system
             or not (mounts is not None and mounts.descendants(p.virtual))
@@ -1160,6 +1164,7 @@ async def haystacks(
     notes: list[str] | None = None,
     *,
     operand_readdir: Callable[[str], Awaitable[list[str]]] | None = None,
+    visit: Callable[[int, str], bool] | None = None,
 ) -> AsyncIterator[Haystack]:
     """Every input the line searches, in order: a stdin operand, a named
     file as itself whatever the filters say, and a directory walked.
@@ -1185,6 +1190,7 @@ async def haystacks(
             ignore-file lines that do not compile; None logs them.
         operand_readdir (Callable | None): the explicit operand probe before
             the walk applies mount boundaries. None uses ``rd``.
+        visit (Callable | None): whether this operand's walk may enter a path.
     """
     # ripgrep holds one path that is not a directory to one thread, as it
     # does -j1 and a sort; every other line runs its parallel walker.
@@ -1241,6 +1247,7 @@ async def haystacks(
             ignore,
             notes=notes,
             operand_index=index,
+            visit=partial(visit, index) if visit is not None else None,
         )
         try:
             async for hit in walked:

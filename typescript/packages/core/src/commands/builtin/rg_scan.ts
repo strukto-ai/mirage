@@ -310,7 +310,9 @@ export async function* walkHaystacks(
   ignore: { readonly sources: IgnoreSources; readonly reader: IgnoreReader } | null = null,
   notes: string[] | null = null,
   operandIndex?: number,
+  visit?: (path: string) => boolean,
 ): AsyncGenerator<Haystack> {
+  if (visit?.(root) === false) return
   const walker = new Walker(
     readdirFn,
     statFn,
@@ -326,6 +328,7 @@ export async function* walkHaystacks(
     ignore?.reader ?? null,
     notes,
     operandIndex,
+    visit,
   )
   const stack = ignore === null ? null : await rootStack(root, ignore.sources, ignore.reader)
   if (stack !== null) {
@@ -356,6 +359,7 @@ class Walker {
     // Collects a walked directory's ignore-file lines that do not compile.
     readonly notes: string[] | null = null,
     readonly operandIndex?: number,
+    readonly visit?: (path: string) => boolean,
   ) {}
 
   // `stack` with `here`'s own ignore files on top, read when its listing
@@ -444,6 +448,7 @@ class Walker {
         if (this.follow) yield* this.through(child, shown, depth, chain, rules, ruled)
         continue
       }
+      if (this.visit?.(child) === false) continue
       let s: FileStat
       try {
         s = resolver !== null ? await resolver.stat(entry) : await this.statFn(entry)
@@ -505,6 +510,7 @@ class Walker {
     let s: FileStat
     try {
       target = resolver.target(link)
+      if (this.visit?.(target) === false) return
       s = await resolver.stat(target)
     } catch (err) {
       if (!isWalkError(err)) throw err

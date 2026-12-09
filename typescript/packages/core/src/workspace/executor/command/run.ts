@@ -16,6 +16,7 @@ import { shellVoice } from '../../../shell/voice.ts'
 import type { JobConsole } from '../../../shell/console/index.ts'
 import { DISPATCH_BUILDERS } from '../../../commands/builtin/generic/crossmount/constants.ts'
 import { messagesSilenced } from '../../../commands/builtin/generic/rg.ts'
+import type { WalkCharge } from '../../../commands/config.ts'
 import { runDispatch } from '../../../commands/builtin/generic_bind/dispatch.ts'
 import { IncompatibleSearchGrammar, UsageError } from '../../../commands/errors.ts'
 import { isStdin } from '../../../commands/builtin/utils/stream.ts'
@@ -224,6 +225,7 @@ export async function runOnMount(
     // The root of the mount a cross-mount search's operand is on, which a run
     // over a mount nested in it looks for parent ignore files up to.
     scopeRoot?: string
+    chargeWalkRead?: WalkCharge
     builtinSearch?: boolean
   } = {},
 ): Promise<[ByteSource | null, IOResult]> {
@@ -355,6 +357,7 @@ export async function runOnMount(
         ...(opts.argv !== undefined ? { argv: opts.argv } : {}),
         ...(opts.find !== undefined ? { find: opts.find } : {}),
         ...(opts.scopeRoot !== undefined ? { scopeRoot: opts.scopeRoot } : {}),
+        ...(opts.chargeWalkRead !== undefined ? { chargeWalkRead: opts.chargeWalkRead } : {}),
       },
       opts.builtinSearch,
       opts.builtinSearch === true ? hint : null,

@@ -26,26 +26,38 @@ import type { Files } from '../../../../workspace/files.ts'
 import { LinkResolver, linkView, mountView } from '../../utils/links.ts'
 
 /** Whether the namespace links below an operand can take its walk to another mount. */
-export function linksCrossMount(virtual: string, vfs: Files | undefined): boolean {
+export function linksCrossMount(
+  virtual: string,
+  vfs: Files | undefined,
+  budget?: WalkBudget,
+): boolean {
   const links = linkView(vfs)
   const mounts = mountView(vfs)
   if (links === undefined || mounts === undefined) return false
   const owner = mounts.rootOf(virtual)
   const below = rstripSlash(virtual) + '/'
   const directories = new Set([virtual])
-  let ownerLinks: string[] | undefined
+  const processedLinks = new Set<string>()
+  const ownerLinks = new Map<string, string[]>()
   for (const directory of directories) {
     let candidates: Iterable<string>
     if (directory === virtual) {
       candidates = links.subtree(directory).map(([link]) => link)
     } else {
-      ownerLinks ??= links
-        .subtree(owner)
-        .map(([link]) => link)
-        .sort(compareCodePoints)
-      candidates = sortedPrefix(ownerLinks, rstripSlash(directory) + '/')
+      const directoryOwner = budget === undefined ? owner : mounts.rootOf(directory)
+      let indexed = ownerLinks.get(directoryOwner)
+      if (indexed === undefined) {
+        indexed = links
+          .subtree(directoryOwner)
+          .map(([link]) => link)
+          .sort(compareCodePoints)
+        ownerLinks.set(directoryOwner, indexed)
+      }
+      candidates = sortedPrefix(indexed, rstripSlash(directory) + '/')
     }
     for (const link of candidates) {
+      if (processedLinks.has(link)) continue
+      processedLinks.add(link)
       let target: string
       try {
         target = links.resolve(link)
@@ -53,7 +65,11 @@ export function linksCrossMount(virtual: string, vfs: Files | undefined): boolea
         if (error instanceof CycleError) continue
         throw error
       }
-      if (mounts.rootOf(target) !== owner || mounts.descendants(target).length > 0) return true
+      if (
+        (mounts.rootOf(target) !== owner && budget?.stoppedAt(target) !== true) ||
+        mounts.descendants(target).some((root) => budget?.stoppedAt(root) !== true)
+      )
+        return true
       if (!target.startsWith(below)) directories.add(target)
     }
   }
@@ -65,10 +81,13 @@ export function crossesOwners(
   virtual: string,
   vfs: Files | undefined,
   followLinks: boolean,
+  budget?: WalkBudget,
 ): boolean {
   return (
-    (mountView(vfs)?.descendants(virtual).length ?? 0) > 0 ||
-    (followLinks && linksCrossMount(virtual, vfs))
+    mountView(vfs)
+      ?.descendants(virtual)
+      .some((root) => budget?.stoppedAt(root) !== true) === true ||
+    (followLinks && linksCrossMount(virtual, vfs, budget))
   )
 }
 
@@ -97,7 +116,7 @@ export async function* ownedScopes(
     const resolver = links === undefined ? null : new LinkResolver(links, dispatch, '/')
     target = resolver?.target(path.virtual) ?? path.virtual
     const stopped = budget?.stoppedAt(target) === true
-    if (stopped && !crossesOwners(target, vfs, followLinks)) return
+    if (stopped && !crossesOwners(target, vfs, followLinks, budget)) return
     const [info] = await dispatch('stat', path, [], { nofollow: true })
     let stat = info as FileStat
     if (resolver !== null && stat.type === FileType.SYMLINK) stat = await resolver.stat(target)

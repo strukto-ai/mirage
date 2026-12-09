@@ -36,6 +36,8 @@ from mirage.utils.ids import IdSource, SystemIdSource
 from mirage.view.types import SessionView
 from mirage.workspace.files import Files
 
+WalkCharge = Callable[[PathSpec, int, int], None]
+
 
 @dataclass(frozen=True, slots=True)
 class Context:
@@ -84,6 +86,8 @@ class Context:
             nested in it: that run looks for parent ignore files up to
             here, not up to its own mount's root. None for a run that
             starts its own walk.
+        charge_walk_read (WalkCharge | None): Accounts for a delegated
+            directory read, with its scope, local limit and reads so far.
     """
 
     stdin: ByteSource | None = None
@@ -102,6 +106,7 @@ class Context:
     find: FindExpr | None = None
     cli_name: str | None = None
     scope_root: str | None = None
+    charge_walk_read: WalkCharge | None = None
 
 
 CommandFnResult = CommandOutput | None

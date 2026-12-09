@@ -22,6 +22,7 @@ from collections.abc import (
 )
 from contextlib import aclosing
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import cast
 
 from mirage.commands.builtin.generic.crossmount.fanout.exit import (
@@ -47,11 +48,13 @@ from mirage.commands.builtin.generic.grep import (
     search_target_admitted,
 )
 from mirage.commands.builtin.generic.rg import (
+    NOTHING_SEARCHED,
     filters_files,
     haystacks,
     headed,
     ignore_reader,
     ignore_rules,
+    is_implicit_cwd,
     json_summary,
     label_flags,
     rg_type_listing,
@@ -244,9 +247,14 @@ async def run_search(
     ) -> AsyncGenerator[OwnedScope, None]:
         assert rg is not None and walk is not None
         warnings: list[str] = []
-        stopped: set[str] = set()
         budgets = [shared_budget or WalkBudget(p, mounts) for p in roots]
         reported: set[str] = set()
+
+        def visit(operand_index: int, virtual: str) -> bool:
+            budget = budgets[operand_index]
+            return not budget.stopped_at(virtual) or crosses_owners(
+                virtual, vfs, rg.follow, budget
+            )
 
         def charged(h: Haystack) -> bool:
             # The plan hands each file over alone, which no search
@@ -254,18 +262,10 @@ async def run_search(
             # serving it; a listing reads none.
             if h.operand_index is None or rg.list_files:
                 return True
-            root = roots[h.operand_index]
             budget = budgets[h.operand_index]
             before = len(budget.stopped)
             if budget.spend(h.virtual):
                 return True
-            if len(budget.stopped) == before:
-                return False
-            if (
-                not crosses_owners(root.virtual, vfs, rg.follow)
-                and sum(p.virtual == root.virtual for p in roots) == 1
-            ):
-                stopped.add(root.virtual)
             for line in budget.stopped[before:]:
                 if line not in reported:
                     reported.add(line)
@@ -285,8 +285,9 @@ async def run_search(
             warnings,
             mounts if rg.one_file_system else None,
             resolver,
-            stopped,
+            set(),
             ignore_reader(vfs, scope_root),
+            visit=visit,
         )
         if rg.sort not in (None, "none") and not (
             rg.sort == "path" and not rg.sort_reverse
@@ -372,7 +373,18 @@ async def run_search(
                             async for file in discovered:
                                 yield replace(file, scope_root=top)
                         continue
-                    yield replace(scope, scope_root=top)
+                    charge = (
+                        partial(budget.charge_read, target.virtual)
+                        if grep is not None
+                        and scope.walked
+                        and info is not None
+                        and info.type == FileType.DIRECTORY
+                        and budget.is_limited(target.virtual)
+                        else None
+                    )
+                    yield replace(
+                        scope, scope_root=top, charge_walk_read=charge
+                    )
 
     footed = rg is not None and (rg.stats or rg.json)
     separator = run_separator(name, flags)
@@ -459,6 +471,7 @@ async def run_search(
                     local,
                     scope_root=scope.scope_root,
                     resolve_hint=scope.resolve_hint,
+                    charge_walk_read=scope.charge_walk_read,
                 )
                 pieces = operand_output(name, scope.path, out, run)
                 try:
@@ -497,6 +510,12 @@ async def run_search(
                         io.decision = run.decision
                 if stops and run.exit_code == 0:
                     break
+            if rg is not None and not rg.list_files and not codes:
+                if any(is_implicit_cwd(path) for path in paths):
+                    codes.append(2)
+                    if not rg.no_messages:
+                        said.append(format_records([NOTHING_SEARCHED]))
+                footers = rg.stats or json_summary(rg)
             if footers:
                 assert rg is not None
                 yield _total_footer(rg, totals, printed, started)

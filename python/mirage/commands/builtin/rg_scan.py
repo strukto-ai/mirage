@@ -14,7 +14,7 @@
 
 import logging
 import posixpath
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -416,6 +416,7 @@ async def walk_haystacks(
     notes: list[str] | None = None,
     *,
     operand_index: int | None = None,
+    visit: Callable[[str], bool] | None = None,
 ) -> AsyncIterator[Haystack]:
     """The files a walk of one directory operand searches, in walk order.
 
@@ -454,7 +455,10 @@ async def walk_haystacks(
             leaves the exit status alone; None logs it. A directory above
             the operand reports its own into ``warnings``, an error.
         operand_index (int | None): index of this walk's operand.
+        visit (Callable | None): whether to enter an effective path in this walk.
     """
+    if visit is not None and not visit(root):
+        return
     walker = _Walker(
         readdir_fn,
         stat_fn,
@@ -470,6 +474,7 @@ async def walk_haystacks(
         None if ignore is None else ignore[1],
         notes,
         operand_index,
+        visit,
     )
     stack = None if ignore is None else await root_stack(root, *ignore)
     if stack is not None:
@@ -505,6 +510,7 @@ class _Walker:
         notes (list[str] | None): collects a walked directory's
             ignore-file lines that do not compile; None logs them.
         operand_index (int | None): index of this walk's operand.
+        visit (Callable | None): whether to enter an effective path in this walk.
     """
 
     readdir_fn: AsyncReaddirFn
@@ -521,6 +527,7 @@ class _Walker:
     reader: IgnoreReader | None = None
     notes: list[str] | None = None
     operand_index: int | None = None
+    visit: Callable[[str], bool] | None = None
 
     async def rules(
         self,
@@ -649,6 +656,8 @@ class _Walker:
                     ):
                         yield found
                 continue
+            if self.visit is not None and not self.visit(child):
+                continue
             try:
                 if resolver is not None:
                     s = await resolver.stat(entry)
@@ -722,6 +731,8 @@ class _Walker:
         named = self.named(shown)
         try:
             target = resolver.target(link)
+            if self.visit is not None and not self.visit(target):
+                return
             s = await resolver.stat(target)
         except WALK_ERRORS as exc:
             self.warn(walk_error_line(named, exc, self.parallel))
