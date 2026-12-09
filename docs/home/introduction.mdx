@@ -3,6 +3,59 @@ title: A Virtual Terminal for AI Agents
 sidebarTitle: Introduction
 description: Mirage puts a unified virtual filesystem, virtual CLIs and virtual machines behind one shell, so AI agents can use a terminal everywhere.
 icon: /images/mirage-icon-light.svg
+structuredData:
+  "@type": FAQPage
+  mainEntity:
+    - "@type": Question
+      name: "How is Mirage different from MCP?"
+      acceptedAnswer:
+        "@type": Answer
+        text: "With MCP, an agent calls one tool per action and gets each result back in its context. Mirage gives it one shell instead: services appear as files it reads with ls, cat and grep, and actions run as commands whose output can go through a pipe or into a file. The two work together, since Mirage turns a remote MCP server into a CLI and serves each workspace over MCP. See Mounts, CLIs and MCP for which to use."
+    - "@type": Question
+      name: "Can I use my existing MCP servers?"
+      acceptedAnswer:
+        "@type": Answer
+        text: "Yes, if the server has a streamable-HTTP URL and accepts one fixed header, such as a bearer token, to authenticate. MCP to CLI turns its tools into one CLI, each tool a subcommand that takes its arguments as one JSON object, under the same profiles and network rules as any other command. A server that runs as a local program (stdio) or needs each user to sign in stays in the agent's own MCP settings."
+    - "@type": Question
+      name: "How is it different from a sandbox such as E2B or Daytona?"
+      acceptedAnswer:
+        "@type": Answer
+        text: "A sandbox gives each agent a machine with fixed CPU, memory and disk. Mirage gives the agent a terminal over your data inside your application, and sends a program that needs a real machine to one, including an E2B or Daytona sandbox. See the in-process terminal comparison and machines."
+    - "@type": Question
+      name: "Do I need FUSE?"
+      acceptedAnswer:
+        "@type": Answer
+        text: "It is not required, but use FUSE where the platform supports it. Without it, agents use workspace files through Mirage. With it, the workspace is a real folder on the host, so host tools such as editors and language servers can open those files too."
+    - "@type": Question
+      name: "Where does the shell run? Is it really bash?"
+      acceptedAnswer:
+        "@type": Answer
+        text: "Mirage provides a Bash-compatible shell in your application. It supports common commands, pipes, redirects, variables and jobs. See the shell guide for supported behavior and differences from Bash."
+    - "@type": Question
+      name: "Is it sandboxed?"
+      acceptedAnswer:
+        "@type": Answer
+        text: "The shell sees only the virtual filesystems in its workspace, and a session profile can narrow that further. A program sent to a machine gets that machine's file and network access, so check machine file and network access before choosing one."
+    - "@type": Question
+      name: "What about latency and cost?"
+      acceptedAnswer:
+        "@type": Answer
+        text: "Operations use the APIs of the services you connect, so their latency and usage charges apply."
+    - "@type": Question
+      name: "Which agent frameworks are supported?"
+      acceptedAnswer:
+        "@type": Answer
+        text: "Any agent that can call a shell tool can use Mirage. See the agent integrations for setup guides."
+    - "@type": Question
+      name: "Python or TypeScript?"
+      acceptedAnswer:
+        "@type": Answer
+        text: "TypeScript is recommended. It runs in Node, the browser and Cloudflare Workers. Both SDKs provide workspaces, shell commands and service integrations, and the runtime comparison shows where their runtimes differ. Start with the TypeScript or Python quickstart."
+    - "@type": Question
+      name: "What if a VFS I want isn't supported yet?"
+      acceptedAnswer:
+        "@type": Answer
+        text: "You can add a custom filesystem. See Add a VFS for the required API and examples."
 ---
 
 LLMs are post-trained in terminal environments, so AI agents are most familiar
@@ -135,6 +188,15 @@ See the [examples](/home/examples/in-process-terminal).
 ## FAQ
 
 <AccordionGroup>
+  <Accordion title="How is Mirage different from MCP?">
+    With MCP, an agent calls one tool per action and gets each result back in its context. Mirage gives it one shell instead: services appear as files it reads with ls, cat and grep, and actions run as commands whose output can go through a pipe or into a file. The two work together, since Mirage turns a remote MCP server into a CLI and serves each workspace over MCP. See <a href="/home/agents/service-access">Mounts, CLIs and MCP</a> for which to use.
+  </Accordion>
+  <Accordion title="Can I use my existing MCP servers?">
+    Yes, if the server has a streamable-HTTP URL and accepts one fixed header, such as a bearer token, to authenticate. <a href="/home/setup/cli/mcp">MCP to CLI</a> turns its tools into one CLI, each tool a subcommand that takes its arguments as one JSON object, under the same profiles and network rules as any other command. A server that runs as a local program (stdio) or needs each user to sign in stays in the agent's own MCP settings.
+  </Accordion>
+  <Accordion title="How is it different from a sandbox such as E2B or Daytona?">
+    A sandbox gives each agent a machine with fixed CPU, memory and disk. Mirage gives the agent a terminal over your data inside your application, and sends a program that needs a real machine to one, including an E2B or Daytona sandbox. See the <a href="/home/examples/in-process-terminal">in-process terminal</a> comparison and <a href="/home/setup/machine/overview">machines</a>.
+  </Accordion>
   <Accordion title="Do I need FUSE?">
     It is not required, but use <a href="/home/setup/fuse">FUSE</a> where the platform supports it. Without it, agents use workspace files through Mirage. With it, the workspace is a real folder on the host, so host tools such as editors and language servers can open those files too.
   </Accordion>
