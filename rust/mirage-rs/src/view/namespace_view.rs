@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
+use crate::policy::VisibilityMatcher;
 use crate::utils::path::{Text, norm_dir, points, rstrip_slash, trace_symlinks};
-use crate::workspace::dispatcher::{VisibilityMatcher, path_visible};
 use crate::workspace::mount::namespace::{Namespace, Node};
 
 const SLASH: u8 = b'/';
@@ -33,7 +33,10 @@ fn visible_child_segments<'a>(
             continue;
         };
         let name = rest.split(|c| *c == SLASH).next().unwrap_or_default();
-        if name.is_empty() || out.contains(name) || !path_visible(vis, path) {
+        if name.is_empty()
+            || out.contains(name)
+            || vis.is_some_and(|vis| !vis.path_visible(&points(path)))
+        {
             continue;
         }
         out.insert(name.to_vec());
@@ -132,7 +135,7 @@ pub fn namespace_stat(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workspace::dispatcher::matcher;
+    use crate::policy::stream::visibility_matcher;
     use crate::workspace::mount::namespace::NodeMeta;
 
     fn table(links: &[(&str, &str)]) -> Namespace {
@@ -191,8 +194,10 @@ mod tests {
     fn a_hidden_mount_names_no_folder() {
         let table = table(&[]);
         let prefixes: [&[u8]; 2] = [b"/data/a/", b"/data/b/"];
-        let vis = matcher(br#"{"visibility": {"hidden": {"paths": [[47,100,97,116,97,47,97]]}}}"#)
-            .unwrap();
+        let vis = visibility_matcher(
+            br#"{"visibility": {"hidden": {"paths": [[47,100,97,116,97,47,97]]}}}"#,
+        )
+        .unwrap();
         assert_eq!(
             names(&namespace_folders(Some(&vis), &prefixes, &table, b"/data")),
             vec!["b"]
