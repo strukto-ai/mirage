@@ -688,7 +688,7 @@ async function runSingleMount(
   files: Files,
   view: SessionView,
   routingScopes: readonly PathSpec[],
-  borrowed: boolean,
+  overridesBuiltinGrammar: boolean,
   prepared: ParsedCommand | null,
   findExpr: FindExpr | null,
   stdin: ByteSource | null,
@@ -739,7 +739,10 @@ async function runSingleMount(
       : null
 
   const singleStat: StatPath = (path) => pathStat(dispatch, path)
-  if (!borrowed && shouldFanOut(cmdName, paths, parts, session.cwd, registry, files)) {
+  if (
+    !overridesBuiltinGrammar &&
+    shouldFanOut(cmdName, paths, parts, session.cwd, registry, files)
+  ) {
     const builtinSearch = isSearchCommand(cmdName) && parsedLine.builtin
     const [fanOut0, fanIo, fanNode] = await fanOutTraversal(
       cmdName,
@@ -909,18 +912,16 @@ function routedScopes(
 }
 
 /**
- * Refuse a line whose paths span mounts its command cannot. Path-flag targets
- * count: a command bound to one mount cannot write its output through another.
- * A borrowed line runs on its predicted mount, so every path its own spec
- * reads, operand or option value, must lie there too, or its handler reads
- * another mount's path through its own. Mirrors Python's _spanning.
+ * Refuse a line whose paths span mounts its command cannot. A command with
+ * a grammar override runs on its predicted mount. Every path its spec
+ * declares, including an option's target, must belong to that mount.
  */
 function spanning(
   cmdName: string,
   cmdStr: string,
   registry: MountRegistry,
   routingScopes: PathSpec[],
-  borrowedMount: MountEntry | null,
+  privateGrammarMount: MountEntry | null,
   ownSpec: CommandSpec | null,
   parts: readonly (string | PathSpec)[],
   session: SessionState,
@@ -928,7 +929,7 @@ function spanning(
 ): RedirectResult | null {
   let spanScopes = routingScopes
   const mountPrefixes = new Set<string>()
-  if (borrowedMount !== null) {
+  if (privateGrammarMount !== null) {
     const own = parseFlags(parts.slice(1), ownSpec, cmdName, session.cwd)
     spanScopes = [
       ...own.paths,
@@ -936,8 +937,8 @@ function spanning(
         .flatMap((value) => (Array.isArray(value) ? value : [value]))
         .filter((item): item is PathSpec => item instanceof PathSpec),
     ]
-    if (reader === null || reader.isMount(borrowedMount.prefix)) {
-      mountPrefixes.add(borrowedMount.prefix)
+    if (reader === null || reader.isMount(privateGrammarMount.prefix)) {
+      mountPrefixes.add(privateGrammarMount.prefix)
     }
   }
   for (const s of spanScopes) {
@@ -1183,9 +1184,9 @@ export async function handleCommand(
           sessionAccess(session),
         )
   const ownSpec = searchGrammar === null ? (ownMount?.specFor(cmdName) ?? null) : searchGrammar.spec
-  const borrowed =
+  const overridesBuiltinGrammar =
     SPECS[cmdName] !== undefined && ownSpec !== null && !isBuiltinGrammar(cmdName, ownSpec)
-  if (!borrowed && cmdName in CWD_DEFAULT_RAW) {
+  if (!overridesBuiltinGrammar && cmdName in CWD_DEFAULT_RAW) {
     const operand = defaultCwdOperand(parts, cmdName, registry, session.cwd, stdin)
     if (operand !== null) {
       // Where GNU's implied `.` sits: after the pattern for grep/rg
@@ -1219,7 +1220,7 @@ export async function handleCommand(
   }
 
   let prepared: ParsedCommand | null = null
-  if (!borrowed && isSearchCommand(cmdName) && cmdSpec !== null) {
+  if (!overridesBuiltinGrammar && isSearchCommand(cmdName) && cmdSpec !== null) {
     const candidate = parseFlags(parts.slice(1), cmdSpec, cmdName, session.cwd)
     if (
       mixedSearch ||
@@ -1244,10 +1245,10 @@ export async function handleCommand(
         throw err
       }
     }
-  } else if (borrowed && searchGrammar?.kind === 'local-search') {
+  } else if (overridesBuiltinGrammar && searchGrammar?.kind === 'local-search') {
     prepared = parseFlags(parts.slice(1), searchGrammar.spec, cmdName, session.cwd)
   }
-  if (!borrowed && PROGRAM_FILE_COMMANDS.has(cmdName)) {
+  if (!overridesBuiltinGrammar && PROGRAM_FILE_COMMANDS.has(cmdName)) {
     const programSpec = SPECS[cmdName]
     if (programSpec !== undefined) {
       const candidate =
@@ -1286,12 +1287,12 @@ export async function handleCommand(
     }
   }
 
-  const [routingScopes, flagScopes] = borrowed
+  const [routingScopes, flagScopes] = overridesBuiltinGrammar
     ? [operands, []]
     : routedScopes(cmdName, cmdMount, rawArgv, parts, pathScopes, prepared, session)
 
   let findExpr: FindExpr | null = null
-  if (!borrowed && cmdName === 'find') {
+  if (!overridesBuiltinGrammar && cmdName === 'find') {
     const found = await boundFind(
       cmdStr,
       parts,
@@ -1311,7 +1312,7 @@ export async function handleCommand(
   // Path-valued flags count: `cp -t /other/mount/dir src` spans mounts
   // exactly like a positional destination would.
   if (
-    !borrowed &&
+    !overridesBuiltinGrammar &&
     (mixedSearch ||
       (!isSearchCommand(cmdName) &&
         isCrossMount(cmdName, operandMounts(registry, cmdName, routingScopes), flagScopes)))
@@ -1345,7 +1346,7 @@ export async function handleCommand(
     cmdStr,
     registry,
     visibleRouting,
-    borrowed ? ownMount : null,
+    overridesBuiltinGrammar ? ownMount : null,
     ownSpec,
     parts,
     session,
@@ -1355,7 +1356,11 @@ export async function handleCommand(
 
   let mount: MountEntry | null
   try {
-    if (borrowed && searchGrammar?.kind === 'local-search' && searchGrammar.mount !== null) {
+    if (
+      overridesBuiltinGrammar &&
+      searchGrammar?.kind === 'local-search' &&
+      searchGrammar.mount !== null
+    ) {
       mount = searchGrammar.mount
       await mount.ensureReady()
     } else
@@ -1393,7 +1398,7 @@ export async function handleCommand(
     files,
     view,
     visibleRouting,
-    borrowed,
+    overridesBuiltinGrammar,
     prepared,
     findExpr,
     stdin,

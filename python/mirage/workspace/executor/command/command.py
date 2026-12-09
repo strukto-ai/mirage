@@ -848,7 +848,7 @@ async def _run_single_mount(
     files: Files,
     view: SessionView,
     follow: FollowOperands | None,
-    borrowed: bool,
+    overrides_builtin_grammar: bool,
     prepared: ParsedCommand | None,
     find_expr: FindExpr | None,
     stdin: ByteSource | None,
@@ -871,8 +871,8 @@ async def _run_single_mount(
         files (Files): the session's files, made by the command.
         view (SessionView): the session plane's view.
         follow (FollowOperands | None): the line's operand resolution.
-        borrowed (bool): the mount registers its own command under a
-            builtin's name.
+        overrides_builtin_grammar (bool): the mount supplies a different
+            grammar for this builtin name.
         prepared (ParsedCommand | None): a program line already parsed.
         find_expr (FindExpr | None): the bound expression of a find line.
         stdin (ByteSource | None): the line's input.
@@ -927,7 +927,7 @@ async def _run_single_mount(
         if dispatch is not None
         else None
     )
-    if not borrowed and _should_fan_out(
+    if not overrides_builtin_grammar and _should_fan_out(
         cmd_name, paths, parts, session.cwd, registry, vfs=files
     ):
         builtin_search = is_search_command(cmd_name) and single_parsed.builtin
@@ -1128,7 +1128,7 @@ def _spanning(
     cmd_str: str,
     registry: MountRegistry,
     routing_scopes: list[PathSpec],
-    borrowed_mount: MountEntry | None,
+    private_grammar_mount: MountEntry | None,
     own_spec: CommandSpec | None,
     parts: list[str | PathSpec],
     session: SessionState,
@@ -1136,17 +1136,16 @@ def _spanning(
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode] | None:
     """Refuse a line whose paths span mounts its command cannot.
 
-    Path-flag targets count: a command bound to one mount cannot write its
-    output through another. A borrowed line runs on its predicted mount, so
-    every path its own spec reads, operand or option value, must lie there
-    too, or its handler reads another mount's path through its own.
+    A command with a grammar override runs on its predicted mount. Every
+    path its spec declares, including an option's target, must belong to
+    that mount.
 
     Args:
         cmd_name (str): the command.
         cmd_str (str): the line, for the node.
         registry (MountRegistry): the mounts.
         routing_scopes (list[PathSpec]): the paths that route it.
-        borrowed_mount (MountEntry | None): a borrowed line's own mount.
+        private_grammar_mount (MountEntry | None): owner of the override.
         own_spec (CommandSpec | None): that mount's spec.
         parts (list[str | PathSpec]): the classified words.
         session (SessionState): the session.
@@ -1154,14 +1153,14 @@ def _spanning(
     """
     span_scopes = routing_scopes
     mount_prefixes = set()
-    if borrowed_mount is not None:
+    if private_grammar_mount is not None:
         own = parse_flags(parts[1:], own_spec, cmd_name, session.cwd)
         span_scopes = list(own.paths)
         for value in own.flag_kwargs.values():
             items = value if isinstance(value, list) else [value]
             span_scopes += [i for i in items if isinstance(i, PathSpec)]
-        if reader is None or reader.is_mount(borrowed_mount.prefix):
-            mount_prefixes.add(borrowed_mount.prefix)
+        if reader is None or reader.is_mount(private_grammar_mount.prefix):
+            mount_prefixes.add(private_grammar_mount.prefix)
     for s in span_scopes:
         if reader is not None:
             owner = reader.mount_of(s) if reader.visible(s) else None
@@ -1458,13 +1457,13 @@ async def handle_command(
         if own_mount is not None
         else None
     )
-    borrowed = (
+    overrides_builtin_grammar = (
         not mixed_search
         and cmd_name in SPECS
         and own_spec is not None
         and not is_builtin_grammar(cmd_name, own_spec)
     )
-    if not borrowed and cmd_name in CWD_DEFAULT_RAW:
+    if not overrides_builtin_grammar and cmd_name in CWD_DEFAULT_RAW:
         operand = default_cwd_operand(
             parts, cmd_name, registry, session.cwd, stdin
         )
@@ -1505,7 +1504,7 @@ async def handle_command(
         )
 
     prepared: ParsedCommand | None = None
-    if not borrowed and cmd_name in PROGRAM_FILE_COMMANDS:
+    if not overrides_builtin_grammar and cmd_name in PROGRAM_FILE_COMMANDS:
         candidate = parse_flags(
             parts[1:],
             cmd_spec
@@ -1580,7 +1579,7 @@ async def handle_command(
 
     routing_scopes, flag_scopes = (
         (operands, [])
-        if borrowed
+        if overrides_builtin_grammar
         else _routed_scopes(
             cmd_name,
             cmd_mount,
@@ -1595,7 +1594,7 @@ async def handle_command(
         routing_scopes = [p for p in routing_scopes if reader.visible(p)]
 
     find_expr: FindExpr | None = None
-    if not borrowed and cmd_name == "find":
+    if not overrides_builtin_grammar and cmd_name == "find":
         found = await _bound_find(
             cmd_str,
             parts,
@@ -1616,7 +1615,7 @@ async def handle_command(
     # exactly like a positional destination would.
     if mixed_search or (
         not is_search_command(cmd_name)
-        and not borrowed
+        and not overrides_builtin_grammar
         and is_cross_mount(
             cmd_name,
             _operand_mounts(registry, cmd_name, routing_scopes),
@@ -1664,7 +1663,7 @@ async def handle_command(
         cmd_str,
         registry,
         visible_routing,
-        own_mount if borrowed else None,
+        own_mount if overrides_builtin_grammar else None,
         own_spec,
         parts,
         session,
@@ -1722,7 +1721,7 @@ async def handle_command(
         files,
         view,
         follow,
-        borrowed,
+        overrides_builtin_grammar,
         prepared,
         find_expr,
         stdin,
