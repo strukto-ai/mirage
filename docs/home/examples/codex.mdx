@@ -41,8 +41,7 @@ mirage workspace create workspace.yaml --id demo-fuse
 codex -C /tmp/mirage-notion
 ```
 
-Codex then searches and reads Notion with plain commands, so `grep -r` does
-roughly what Notion's own search does:
+Codex searches Notion with `grep` instead of a Notion search tool:
 
 ```bash
 ls pages
