@@ -1,5 +1,6 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::hash::BuildHasher;
+use std::ops::Bound;
 
 use foldhash::fast::RandomState;
 use hashbrown::hash_table::{Entry, HashTable};
@@ -252,8 +253,9 @@ pub struct Namespace {
     nodes: HashTable<Box<Node>>,
     hasher: RandomState,
     next: u64,
-    /// How many nodes are links.
-    links: usize,
+    /// Every link's path, in path order, so the links below a directory
+    /// are found without walking every node.
+    links: BTreeSet<Text>,
     /// Each mount's prefix in its directory form, in the registry's order.
     mounts: Vec<Text>,
 }
@@ -268,7 +270,7 @@ impl Namespace {
     pub fn load(&mut self, entries: Vec<(Text, NodeMeta)>, bin_free: bool, now: f64) {
         self.nodes.clear();
         self.next = 0;
-        self.links = 0;
+        self.links.clear();
         for (path, meta) in entries {
             self.insert(&path, meta);
         }
@@ -356,12 +358,13 @@ impl Namespace {
             .collect()
     }
 
-    /// Every link's path, in no order.
-    pub fn link_paths(&self) -> impl Iterator<Item = &[u8]> {
-        self.nodes
-            .iter()
-            .filter(|node| node.is_link())
-            .map(|node| node.path())
+    /// The path of every link under `base`, a directory form, in path
+    /// order.
+    pub fn link_paths<'a>(&'a self, base: &'a [u8]) -> impl Iterator<Item = &'a [u8]> {
+        self.links
+            .range::<[u8], _>((Bound::Included(base), Bound::Unbounded))
+            .map(Vec::as_slice)
+            .take_while(move |path| path.starts_with(base))
     }
 
     /// Whether the node at `path` is a link.
@@ -371,13 +374,13 @@ impl Namespace {
 
     /// Whether any node is a link.
     pub fn holds_links(&self) -> bool {
-        self.links > 0
+        !self.links.is_empty()
     }
 
     /// `path` with every link prefix resolved; the path as given, dots
     /// and all, while the table holds no link.
     pub fn follow(&self, path: &[u8]) -> Result<Text, Cycle> {
-        if self.links == 0 {
+        if self.links.is_empty() {
             return Ok(path.to_vec());
         }
         resolve_symlinks(path, |held| self.node(held).and_then(Node::target))
@@ -691,7 +694,9 @@ impl Namespace {
         let hash = self.hasher.hash_one(path);
         let held = self.nodes.find_entry(hash, |node| node.path() == path);
         let node = held.ok().map(|entry| entry.remove().0)?;
-        self.links -= usize::from(node.is_link());
+        if node.is_link() {
+            self.links.remove(node.path());
+        }
         Some(node)
     }
 
@@ -718,19 +723,24 @@ impl Namespace {
     fn place(&mut self, node: Box<Node>) {
         let hasher = &self.hasher;
         let hash = hasher.hash_one(node.path());
-        self.links += usize::from(node.is_link());
+        let link = node.is_link().then(|| node.path().to_vec());
         match self.nodes.entry(
             hash,
             |held| held.path() == node.path(),
             |held| hasher.hash_one(held.path()),
         ) {
             Entry::Occupied(mut held) => {
-                self.links -= usize::from(held.get().is_link());
+                if held.get().is_link() {
+                    self.links.remove(held.get().path());
+                }
                 *held.get_mut() = node;
             }
             Entry::Vacant(free) => {
                 free.insert(node);
             }
+        }
+        if let Some(path) = link {
+            self.links.insert(path);
         }
     }
 
@@ -746,7 +756,11 @@ impl Namespace {
         node.set &= !SEEDED;
         let now = node.is_link();
         let meta = node.meta();
-        self.links = self.links + usize::from(now) - usize::from(was);
+        if now && !was {
+            self.links.insert(path.to_vec());
+        } else if was && !now {
+            self.links.remove(path);
+        }
         meta
     }
 
@@ -874,6 +888,25 @@ mod tests {
         assert_eq!(table.stored_nodes().len(), 1);
         table.mount_added(&text("/bin"));
         assert_eq!(links(&table), ["/bin:usr/bin"]);
+    }
+
+    #[test]
+    fn the_links_under_a_directory_follow_every_change() {
+        let under = |table: &Namespace, base: &str| -> Vec<String> {
+            texts(table.link_paths(base.as_bytes()).collect())
+        };
+        let mut table = loaded(&[("/data/a/l", link("/x")), ("/datum", link("/y"))], true);
+        table.clear_times(&text("/data/f"), Some(1.0), false);
+        assert_eq!(under(&table, "/data/"), ["/data/a/l"]);
+        assert_eq!(under(&table, "/"), ["/bin", "/data/a/l", "/datum"]);
+        table.symlink(&text("/data/m"), &text("/z"), 2.0);
+        table.rename(&text("/data/a/l"), &text("/elsewhere"));
+        assert_eq!(under(&table, "/data/"), ["/data/m"]);
+        table.unlink(&text("/data/m"));
+        table.mount_added(&text("/bin"));
+        assert_eq!(under(&table, "/"), ["/datum", "/elsewhere"]);
+        table.load(Vec::new(), false, 0.0);
+        assert!(!table.holds_links());
     }
 
     #[test]

@@ -70,8 +70,8 @@ fn link_names(vis: Option<&VisibilityMatcher>, table: &Namespace, parent: &[u8])
     }
     let below = norm_dir(parent);
     let shown: Vec<&[u8]> = table
-        .link_paths()
-        .filter(|path| path.starts_with(&below) && link_visible(vis, table, path))
+        .link_paths(&below)
+        .filter(|path| link_visible(vis, table, path))
         .collect();
     visible_child_segments(vis, shown, parent)
 }
