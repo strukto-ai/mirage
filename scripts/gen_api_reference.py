@@ -211,7 +211,7 @@ def render(doc: dict[str, Any]) -> str:
 title: "Mirage HTTP API Endpoint Reference"
 sidebarTitle: "API Reference"
 description: "Search every Mirage HTTP API endpoint by resource, path, parameter or \
-response field, with request fields, response schemas and examples from openapi.yaml."
+response field, with request fields, response schemas and examples from the OpenAPI spec."
 icon: list
 ---
 
