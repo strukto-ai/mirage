@@ -856,6 +856,56 @@ it('checks private search spans against the session-visible namespace', async ()
   }
 })
 
+it('explains the same search targets that admission sees through a link', async () => {
+  const observed: string[][] = []
+  const ws = new Workspace(
+    { '/private': new RAMVFS(), '/public': new RAMVFS() },
+    {
+      mode: MountMode.WRITE,
+      policies: [
+        {
+          preCommand: (ctx) => {
+            if (ctx.command !== 'grep') return null
+            const paths = ctx.paths.map((path) => path.virtual)
+            observed.push(paths)
+            return paths.includes('/private/local')
+              ? { kind: 'deny', reason: 'local target' }
+              : null
+          },
+        },
+      ],
+    },
+  )
+  try {
+    ws.mount('/private').registerCommands(
+      command({
+        name: 'grep',
+        vfs: null,
+        fn: OK_CMD_STDOUT,
+        spec: new CommandSpec({
+          arguments: [
+            new Argument('-i'),
+            new Argument('text'),
+            new Argument('paths', { type: 'path', nargs: '*' }),
+          ],
+        }),
+      }),
+    )
+    expect((await ws.shell('ln -s /public/log /private/alias')).exitCode).toBe(0)
+    const line = 'cd /private && grep -i needle local alias'
+    const explained = await ws.explain(line)
+    const ran = await ws.shell(line)
+    expect(explained.exitCode).toBe(126)
+    expect(ran.exitCode).toBe(126)
+    expect(observed).toEqual([
+      ['/private/local', '/private/alias', '/public/log'],
+      ['/private/local', '/private/alias', '/public/log'],
+    ])
+  } finally {
+    await ws.close()
+  }
+})
+
 it('admits both orders of an explicit search span with the builtin positional roles', async () => {
   let deny = false
   const admitted: string[][] = []

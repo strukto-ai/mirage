@@ -833,6 +833,26 @@
         "stdout": "grep /walk/00-first.txt\nrg /walk/00-first.txt\nrg /walk/00-first.txt\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "xm_native_rg_messages_last",
+      "seq": 961194,
+      "command": "rg --no-messages --messages hit /a/top.txt/sub /b/b.txt",
+      "expect": {
+        "exit": 2,
+        "stdout": "/b/b.txt:hit b\n",
+        "stderr": "rg: /a/top.txt/sub: Not a directory (os error 20)\n"
+      }
+    },
+    {
+      "id": "xm_native_rg_no_messages_last",
+      "seq": 961195,
+      "command": "rg --messages --no-messages hit /a/top.txt/sub /b/b.txt",
+      "expect": {
+        "exit": 2,
+        "stdout": "/b/b.txt:hit b\n",
+        "stderr": ""
+      }
     }
   ]
 }

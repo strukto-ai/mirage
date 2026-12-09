@@ -949,7 +949,7 @@ async function runArgv(
     const literal = argv.operands.map(
       (word) => !(word instanceof PathSpec && word.pattern !== null && word.pattern !== ''),
     )
-    const words = await classifiedWords(name, argv.args, session, registry, literal)
+    const words = await classifiedWords(name, argv.args, session, registry, literal, namespace)
     argv = new Argv(argv.name, argv.args, words.slice(1), argv.prefix, argv.found)
   }
 
@@ -1776,6 +1776,7 @@ async function wrappedVerdict(
       view,
       registry,
       inner.argv.slice(1).map(wordLiteral),
+      namespace,
     )
     const verdict = await admit(
       name,

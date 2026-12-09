@@ -27,6 +27,7 @@ from mirage.commands.builtin.generic.crossmount.search import (
 from mirage.commands.builtin.generic_bind import generic
 from mirage.commands.config import Command
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.errors.fs import enotdir
 from mirage.io.types import IOResult
 from mirage.types import FileStat, FileType, Limit, PathSpec
 from mirage.vfs.ram import RAMVFS
@@ -310,6 +311,44 @@ async def test_grep_applies_path_rules_inside_a_followed_directory(
             [("/a/dir/alias/allowed.txt", "source/allowed.txt")]
             if split_scope
             else []
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("options", "failure", "status", "message"),
+    [
+        (
+            "--no-messages --messages",
+            "operand",
+            2,
+            b"rg: /a/file: Not a directory\n",
+        ),
+        ("--messages --no-messages", "operand", 2, None),
+        ("--no-messages", "backend", 1, b"rg: search backend unavailable\n"),
+    ],
+)
+async def test_rg_message_flags_for_native_errors(
+    monkeypatch, options, failure, status, message
+):
+    ws = Workspace({"/a": RAMVFS(), "/b": RAMVFS()}, mode=MountMode.WRITE)
+
+    async def unavailable(*_args, **_kwargs):
+        if failure == "operand":
+            raise enotdir(PathSpec.from_str_path("/a/file"))
+        raise RuntimeError("search backend unavailable")
+
+    try:
+        setup = await ws.shell("echo match > /a/file; echo match > /b/file")
+        assert setup.exit_code == 0
+        monkeypatch.setattr(ws.mount("/a"), "run_command", unavailable)
+        result = await ws.shell(f"rg {options} match /a/file /b/file")
+        assert (result.exit_code, result.stdout, result.stderr) == (
+            status,
+            b"/b/file:match\n",
+            message,
         )
     finally:
         await ws.close()

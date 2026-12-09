@@ -603,6 +603,7 @@ async function* judgeWords(
     session,
     registry,
     words.slice(1).map(wordLiteral),
+    namespace,
   )
   const readWords = [...words.slice(1), ...redirectWords]
   const kinds = [

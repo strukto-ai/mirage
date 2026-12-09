@@ -20,19 +20,21 @@ from typing import Any
 from mirage.commands.builtin.generic.crossmount.constants import (
     DISPATCH_BUILDERS,
 )
+from mirage.commands.builtin.generic.rg import messages_silenced
 from mirage.commands.builtin.generic_bind.dispatch import run_dispatch
 from mirage.commands.builtin.utils.stream import is_stdin
 from mirage.commands.config import Context
 from mirage.commands.errors import IncompatibleSearchGrammar, UsageError
+from mirage.commands.spec import SPECS, FlagView
 from mirage.commands.spec.types import CommandSpec, FlagValue
 from mirage.commands.spec.usage import (
     input_fail_exit_code,
     read_fail_exit_code,
 )
 from mirage.context.session_context import session_access
-from mirage.errors.fs import enoent, walk_refusal
+from mirage.errors.fs import enoent, fs_strerror, walk_refusal
 from mirage.errors.render import format_fs_error
-from mirage.errors.types import CommandTimeoutError
+from mirage.errors.types import CommandTimeoutError, NoMountError
 from mirage.io import IOResult
 from mirage.io.errors import PipeClosed
 from mirage.io.types import ByteSource
@@ -269,7 +271,14 @@ async def run_on_mount(
     """
     session = context.session
     stdin_search = builtin_search and bool(paths) and is_stdin(paths[0])
-    silent = builtin_search and flag_kwargs.get("no_messages") is True
+    silent = False
+    if builtin_search:
+        view = FlagView(flag_kwargs, spec=SPECS[cmd_name])
+        silent = (
+            messages_silenced(view)
+            if cmd_name == "rg"
+            else view.as_bool("no_messages")
+        )
     if builtin_search and paths and not stdin_search:
         target = paths[0]
         failure: OSError | None = None
@@ -414,7 +423,12 @@ async def run_on_mount(
         exit_code = (
             input_fail_exit_code if builtin_search else read_fail_exit_code
         )
+        quiet_error = silent and (
+            isinstance(exc, NoMountError) or fs_strerror(exc) is not None
+        )
         return None, IOResult(
             exit_code=exit_code(cmd_name, exc),
-            stderr=None if silent else format_fs_error(cmd_name, exc, paths),
+            stderr=None
+            if quiet_error
+            else format_fs_error(cmd_name, exc, paths),
         )

@@ -216,6 +216,15 @@ def _last(fl: FlagView, *names: str) -> str | None:
     return found
 
 
+def messages_silenced(fl: FlagView) -> bool:
+    """Whether the last of --no-messages and --messages silences errors.
+
+    Args:
+        fl (FlagView): rg's spec-bound flags.
+    """
+    return _last(fl, "no_messages", "messages") == "no_messages"
+
+
 def filename_flag(fl: FlagView) -> str | None:
     """Which of -H and -I the line set last, the one ripgrep obeys.
 
@@ -429,7 +438,7 @@ def parse_flags(fl: FlagView) -> RgFlags:
         binary=binary_mode != "auto",
         sort=values["sort"],
         sort_reverse=values["sort_reverse"],
-        no_messages=_last(fl, "no_messages", "messages") == "no_messages",
+        no_messages=messages_silenced(fl),
         no_ignore_messages=_last(fl, "no_ignore_messages", "ignore_messages")
         == "no_ignore_messages",
         threads=values["threads"],

@@ -179,6 +179,11 @@ function last(fl: FlagView, ...names: string[]): string | null {
   return found
 }
 
+/** Whether the last of --no-messages and --messages silences errors. */
+export function messagesSilenced(fl: FlagView): boolean {
+  return last(fl, 'no_messages', 'messages') === 'no_messages'
+}
+
 // Which of -H and -I the line set last, the one ripgrep obeys.
 export function filenameFlag(fl: FlagView): string | null {
   return last(fl, 'with_filename', 'no_filename')
@@ -337,7 +342,7 @@ export function parseFlags(fl: FlagView): RgFlags {
     binary: binaryMode !== 'auto',
     sort: values.sort,
     sortReverse: values.sort_reverse,
-    noMessages: last(fl, 'no_messages', 'messages') === 'no_messages',
+    noMessages: messagesSilenced(fl),
     noIgnoreMessages: last(fl, 'no_ignore_messages', 'ignore_messages') === 'no_ignore_messages',
     threads: values.threads,
     text: binaryMode === 'text',

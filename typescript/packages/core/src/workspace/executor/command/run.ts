@@ -15,6 +15,7 @@
 import { shellVoice } from '../../../shell/voice.ts'
 import type { JobConsole } from '../../../shell/console/index.ts'
 import { DISPATCH_BUILDERS } from '../../../commands/builtin/generic/crossmount/constants.ts'
+import { messagesSilenced } from '../../../commands/builtin/generic/rg.ts'
 import { runDispatch } from '../../../commands/builtin/generic_bind/dispatch.ts'
 import { IncompatibleSearchGrammar, UsageError } from '../../../commands/errors.ts'
 import { isStdin } from '../../../commands/builtin/utils/stream.ts'
@@ -231,8 +232,11 @@ export async function runOnMount(
   const hint = opts.resolveHint ?? null
   let mount = opts.mount ?? null
   const first = paths[0]
-  const noMessages =
-    opts.builtinSearch === true && new FlagView(flagKwargs, specOf(cmdName)).asBool('no_messages')
+  let noMessages = false
+  if (opts.builtinSearch === true) {
+    const view = new FlagView(flagKwargs, specOf(cmdName))
+    noMessages = cmdName === 'rg' ? messagesSilenced(view) : view.asBool('no_messages')
+  }
   if (opts.builtinSearch === true && first !== undefined && !isStdin(first)) {
     const error =
       first.walkError !== null

@@ -485,6 +485,53 @@ async def test_private_search_spans_use_the_session_visible_namespace():
             await ws.close()
 
 
+@pytest.mark.asyncio
+async def test_explain_and_admission_see_the_same_search_targets_through_a_link():
+    observed = []
+
+    class DenyLocalTarget(Policy):
+        async def pre_command(self, ctx: CommandContext) -> Deny | None:
+            if ctx.command != "grep":
+                return None
+            paths = [path.virtual for path in ctx.paths]
+            observed.append(paths)
+            return Deny("local target") if "/private/local" in paths else None
+
+    ws = Workspace(
+        {"/private": RAMVFS(), "/public": RAMVFS()},
+        mode=MountMode.WRITE,
+        policies=[DenyLocalTarget()],
+    )
+    try:
+        ws.mount("/private/").register(
+            Command(
+                "grep",
+                spec=CommandSpec(
+                    arguments=(
+                        Argument("-i"),
+                        Argument("text"),
+                        Argument("paths", type="path", nargs="*"),
+                    )
+                ),
+                vfs=None,
+                filetype=None,
+                fn=echo_command,
+            )
+        )
+        setup = await ws.shell("ln -s /public/log /private/alias")
+        assert setup.exit_code == 0
+        line = "cd /private && grep -i needle local alias"
+        explained = await ws.explain(line)
+        ran = await ws.shell(line)
+        assert explained.exit_code == ran.exit_code == 126
+        assert observed == [
+            ["/private/local", "/private/alias", "/public/log"],
+            ["/private/local", "/private/alias", "/public/log"],
+        ]
+    finally:
+        await ws.close()
+
+
 class SearchInputsRAM(RAMVFS):
     def __init__(self) -> None:
         super().__init__()

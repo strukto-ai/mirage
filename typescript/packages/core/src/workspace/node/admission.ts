@@ -294,12 +294,13 @@ export async function classifiedWords(
   session: SessionState,
   registry: MountRegistry,
   literal: readonly boolean[] = [],
+  namespace: Namespace | null = null,
 ): Promise<(string | PathSpec)[]> {
   const spelled = [
     name,
     ...args.map((arg, at) => (literal[at] === true ? globWalk.markGlobs(arg) : arg)),
   ]
-  const [wordKinds, wordBases] = wordHints(spelled, session, registry)
+  const [wordKinds, wordBases] = wordHints(spelled, session, registry, namespace)
   const classified = await classifyParts(spelled, registry, session.cwd, wordKinds, wordBases)
   return classified.map((item) => globWalk.literalWord(item))
 }
@@ -641,7 +642,9 @@ export async function gate(
     const literal = operands.map(
       (word) => !(word instanceof PathSpec && word.pattern !== null && word.pattern !== ''),
     )
-    const classified = (await classifiedWords(named, args, session, registry, literal)).slice(1)
+    const classified = (
+      await classifiedWords(named, args, session, registry, literal, namespace)
+    ).slice(1)
     const own = readLine(
       registry,
       named,
@@ -847,6 +850,7 @@ export async function admitTest(
     session,
     registry,
     words.map(() => true),
+    namespace,
   )
   const verdict = await admit(
     name,
@@ -977,6 +981,7 @@ export async function loopCommandGate(
     session,
     registry,
     words.map(() => true),
+    namespace,
   )
   return gate(
     name,
@@ -1007,6 +1012,7 @@ function wordHints(
   line: readonly string[],
   session: SessionState,
   registry: MountRegistry,
+  namespace: Namespace | null,
 ): [(ValueType | null)[] | null, (string | null)[] | null] {
   const consumed = registry.matchCommandPrefix([...line])
   const joined = line.slice(0, consumed).join(' ')
@@ -1040,12 +1046,13 @@ function wordHints(
     line.slice(consumed),
     sessionAccess(session),
     consumer === Consumer.MOUNT && isSearchCommand(runs)
-      ? new NamespaceReader(
-          null,
-          () => registry.mountRows(),
-          session.sessionId,
-          () => session.visibility,
-        )
+      ? (namespace?.sessionLinks(session) ??
+          new NamespaceReader(
+            null,
+            () => registry.mountRows(),
+            session.sessionId,
+            () => session.visibility,
+          ))
       : undefined,
   )
   if (spec === null) return [null, null]

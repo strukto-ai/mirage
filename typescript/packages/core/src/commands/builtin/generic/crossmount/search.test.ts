@@ -12,11 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { generic } from '../../generic_bind/factory.ts'
 import { command as registerCommand } from '../../../config.ts'
 import { Argument, CommandSpec } from '../../../spec/types.ts'
 import { IOResult, materialize } from '../../../../io/types.ts'
+import { enotdir } from '../../../../errors/fs.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { SessionProfile } from '../../../../policy/profile.ts'
 import { FileStat, FileType, Limit, MountMode, PathSpec } from '../../../../types.ts'
@@ -295,3 +296,28 @@ it.each([false, true])(
     }
   },
 )
+
+it.each([
+  ['--no-messages --messages', 'operand', 2, 'rg: /a/file: Not a directory\n'],
+  ['--messages --no-messages', 'operand', 2, ''],
+  ['--no-messages', 'backend', 1, 'rg: search backend unavailable\n'],
+] as const)('handles native rg errors with %s (%s)', async (options, failure, status, message) => {
+  const ws = new Workspace({ '/a': new RAMVFS(), '/b': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    const setup = await ws.shell('echo match > /a/file; echo match > /b/file')
+    expect(setup.exitCode).toBe(0)
+    const error =
+      failure === 'operand'
+        ? enotdir(PathSpec.fromStrPath('/a/file'))
+        : new Error('search backend unavailable')
+    vi.spyOn(ws.mount('/a'), 'runCommand').mockRejectedValue(error)
+    const result = await ws.shell(`rg ${options} match /a/file /b/file`)
+    expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
+      status,
+      '/b/file:match\n',
+      message,
+    ])
+  } finally {
+    await ws.close()
+  }
+})
