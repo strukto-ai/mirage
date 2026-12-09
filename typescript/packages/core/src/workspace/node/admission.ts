@@ -15,7 +15,7 @@
 import { leafOptions, walk } from '../../commands/cli/walk.ts'
 import type { CLI } from '../../commands/cli/types.ts'
 import type { CommandSpec, ValueType } from '../../commands/spec/types.ts'
-import { isBuiltinGrammar } from '../../commands/spec/builtins.ts'
+import { isBuiltinGrammar, isSearchCommand } from '../../commands/spec/builtins.ts'
 import {
   callerSignal,
   currentCaller,
@@ -82,12 +82,7 @@ import {
 } from '../executor/command/routing.ts'
 import { classifyParts } from '../expand/classify/parts.ts'
 import { classifyBarePath } from '../expand/classify/path.ts'
-import {
-  isSearchCommand,
-  specForCommand,
-  specWordBases,
-  specWordKinds,
-} from '../expand/spec_hints.ts'
+import { specForCommand, specWordBases, specWordKinds } from '../expand/spec_hints.ts'
 import { NamespaceReader } from '../dispatcher/reader.ts'
 import { INTERPRETER_NAMES, WRITING_PROGRAMS } from '../lookup/constants.ts'
 import { pathProgram } from '../lookup/lookup.ts'

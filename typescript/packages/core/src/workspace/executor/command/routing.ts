@@ -17,7 +17,7 @@ import { recurses } from '../../../commands/builtin/generic/grep.ts'
 import { FILE_KEYS } from '../../../commands/builtin/generic/program.ts'
 import type { CLI } from '../../../commands/cli/types.ts'
 import { SPECS } from '../../../commands/spec/index.ts'
-import { isBuiltinGrammar } from '../../../commands/spec/builtins.ts'
+import { isBuiltinGrammar, isSearchCommand } from '../../../commands/spec/builtins.ts'
 import {
   OWN_OPTION_LOOP,
   REFUSED,
@@ -323,9 +323,13 @@ export function routedOperands(
  * it, so it routes nowhere: `awk p /data/a x=1 /data/b` runs on /data like
  * the same line without it. A lone `-` is standard input to the commands in
  * STDIN_DASH_COMMANDS, so it routes nowhere either, past STDIN_DASH_LEADING's
- * leading operands only where it names an output (split's PREFIX).
+ * leading operands only where it names an output (split's PREFIX). Builtin
+ * searches also read named stdin aliases from the descriptor.
  */
 export function routableScopes(cmdName: string, scopes: PathSpec[]): PathSpec[] {
+  if (isSearchCommand(cmdName)) {
+    return scopes.filter((path) => path.rawPath !== '-' && !STDIN_PATHS.has(path.virtual))
+  }
   const leading = STDIN_DASH_LEADING.get(cmdName) ?? scopes.length
   const routed = STDIN_DASH_COMMANDS.has(cmdName)
     ? scopes.filter((s, index) => s.rawPath !== '-' || index >= leading)

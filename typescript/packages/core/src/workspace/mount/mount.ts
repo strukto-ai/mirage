@@ -795,6 +795,20 @@ export class MountEntry {
     return this.cmdSpecs.get(cmdName) ?? null
   }
 
+  /** Whether a builtin directory search can select handlers by suffix. */
+  requiresFileScopes(cmdName: string): boolean {
+    for (const cmd of this.cmds.values()) {
+      if (cmd.name === cmdName && cmd.filetype !== null && cmd.filetype !== '') {
+        const directory = this.resolveCascade(cmdName, null, this.cmds, this.generalCmds)
+        return (
+          directory.length > 0 &&
+          directory.every((handler) => isBuiltinGrammar(cmdName, handler.spec))
+        )
+      }
+    }
+    return false
+  }
+
   commands(): Record<string, (string | null)[]> {
     const result = new Map<string, (string | null)[]>()
     for (const rc of this.cmds.values()) {

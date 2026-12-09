@@ -296,18 +296,18 @@ def parse_flags(fl: FlagView, never_match: bool) -> GrepFlags:
 def search_target_admitted(
     f: GrepFlags, path: PathSpec, info: FileStat
 ) -> bool:
-    """Whether a known explicit operand participates in grep.
+    """Whether grep searches an operand with known metadata.
 
     Args:
         f (GrepFlags): effective search flags.
-        path (PathSpec): explicit operand.
+        path (PathSpec): operand with its original spelling.
         info (FileStat): metadata visible to the search.
     """
     if info.type == FileType.DIRECTORY:
         return not f.skip_directories
     return (
         not f.skip_devices or info.type not in DEVICE_TYPES or is_stdin(path)
-    ) and file_admitted(path.virtual, f.filters)
+    ) and file_admitted(path.raw_path or path.virtual, f.filters)
 
 
 def line_warnings(fl: FlagView, matcher: LineRegex | None) -> bytes:

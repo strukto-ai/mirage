@@ -18,13 +18,18 @@ from typing import Any
 
 import pytest
 
+from mirage import MountMode, Workspace
 from mirage.commands.builtin.generic.crossmount.search import (
     SearchContext,
     SearchRequest,
     run_search,
 )
+from mirage.commands.builtin.generic_bind import generic
+from mirage.commands.config import Command
+from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.io.types import IOResult
-from mirage.types import FileStat, FileType, PathSpec
+from mirage.types import FileStat, FileType, Limit, PathSpec
+from mirage.vfs.ram import RAMVFS
 
 
 async def _file(
@@ -113,3 +118,104 @@ async def test_cancellation_during_footer_buffering_closes_the_active_run():
     assert started == closed == ["/m1/a"]
     assert io.stderr == b"rg: /m1/c: Permission denied\n"
     assert io.exit_code == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name, recursive", [("grep", "-r"), ("rg", "")])
+async def test_composed_search_checks_filetypes_in_a_native_directory(
+    name, recursive
+):
+    ws = Workspace(
+        {"/a": RAMVFS(), "/b": RAMVFS()},
+        mode=MountMode.WRITE,
+        command_limits={name: Limit(walk_limit=1)},
+    )
+    builtin = generic(name)
+    native = []
+    private = []
+
+    async def canonical(accessor, paths, texts, ctx):
+        native.extend(path.virtual for path in paths)
+        return await builtin.fn(accessor, paths, texts, ctx)
+
+    async def incompatible(_accessor, paths, _texts, _ctx):
+        private.extend(path.virtual for path in paths)
+        return b"private\n", IOResult()
+
+    command = f"{name} {recursive}"
+    targets = "/a/early /b/dir /a/later"
+    try:
+        ws.mount("/b").register(
+            Command(
+                name, spec=builtin.spec, vfs=None, filetype=None, fn=canonical
+            )
+        )
+        setup = await ws.shell(
+            "mkdir /b/dir; echo match > /a/early; "
+            "echo match > /b/dir/blocked.txt; echo match > /a/later"
+        )
+        assert setup.exit_code == 0
+        control = await ws.shell(f"{command} match {targets}")
+        assert control.exit_code == 0
+        assert native == ["/b/dir"]
+        native.clear()
+        ws.mount("/b").register(
+            Command(
+                name,
+                spec=CommandSpec(arguments=(Argument("-i"),)),
+                vfs=None,
+                filetype=".txt",
+                fn=incompatible,
+            )
+        )
+
+        refused = await ws.shell(f"{command} match {targets}")
+        assert (refused.exit_code, refused.stdout, refused.stderr) == (
+            2,
+            b"/a/early:match\n",
+            f"{name}: incompatible command grammar for /b/dir/blocked.txt\n".encode(),
+        )
+        quiet = await ws.shell(f"{command} -q match {targets}")
+        assert (quiet.exit_code, quiet.stdout or b"", quiet.stderr or b"") == (
+            0,
+            b"",
+            b"",
+        )
+        assert not native and not private
+
+        if name == "rg":
+            assert (
+                await ws.shell("echo '*.txt' > /b/dir/.ignore")
+            ).exit_code == 0
+            excluded = await ws.shell(f"{command} match {targets}")
+        else:
+            excluded = await ws.shell(
+                f"{command} --exclude='*.txt' match {targets}"
+            )
+        assert (
+            excluded.exit_code,
+            excluded.stdout,
+            excluded.stderr or b"",
+        ) == (
+            0,
+            b"/a/early:match\n/a/later:match\n",
+            b"",
+        )
+        assert not native and not private
+
+        setup = await ws.shell(
+            "rm -f /b/dir/.ignore; echo match > /b/dir/a-first"
+        )
+        assert setup.exit_code == 0
+        bounded = await ws.shell(f"{command} match {targets}")
+        assert (bounded.exit_code, bounded.stdout, bounded.stderr) == (
+            2,
+            b"/a/early:match\n/b/dir/a-first:match\n/a/later:match\n",
+            (
+                f"{name}: /b/dir: stopped after 1 files (walk_limit); "
+                "narrow the path\n"
+            ).encode(),
+        )
+        assert native == ["/b/dir/a-first"] and not private
+    finally:
+        await ws.close()

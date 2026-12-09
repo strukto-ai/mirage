@@ -44,7 +44,7 @@ from mirage.types import PathSpec, Producer
 from mirage.utils.hidden import path_visible
 from mirage.view.types import FollowOperands, SessionView
 from mirage.workspace.executor.command.handler import framed, mount_voice
-from mirage.workspace.files import Files
+from mirage.workspace.files import Files, reader_of
 from mirage.workspace.lookup import line_facts
 from mirage.workspace.mount import (
     MountCommandUnsupported,
@@ -61,6 +61,20 @@ _TRAVERSAL_CMDS = frozenset({"find", "du"})
 # mount's rows, ls and the searches from each mount's own part. tree walks
 # them through the dispatcher's listings.
 _COMPOSED = _TRAVERSAL_CMDS | {"ls", "dir", "vdir", "grep", "rg"}
+
+
+def requires_file_scopes(
+    registry: MountRegistry, files: Files | None, name: str, virtual: str
+) -> bool:
+    """Whether a directory's visible owner can route by filetype."""
+    if files is None:
+        return False
+    reader = reader_of(files)
+    owner = reader.mount_of(virtual) if reader.visible(virtual) else None
+    if owner is None:
+        return False
+    entry = registry.try_mount_for_prefix(owner, include_hidden=True)
+    return entry is not None and entry.requires_file_scopes(name)
 
 
 async def _own_part(
@@ -233,6 +247,9 @@ async def _fan_out_traversal(
                 ids=registry.ids,
                 cwd=cwd,
                 follow=follow,
+                requires_file_scopes=functools.partial(
+                    requires_file_scopes, registry, vfs, cmd_name
+                ),
             )
     except UsageError as exc:
         stdout, io = (

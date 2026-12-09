@@ -764,6 +764,98 @@ it.each([
   }
 })
 
+it('keeps a private search option free of builtin traversal policy', async () => {
+  const observed: { walks: boolean | undefined; paths: string[] }[] = []
+  const ws = new Workspace(
+    { '/private': new RAMVFS() },
+    {
+      mode: MountMode.WRITE,
+      policies: [
+        {
+          preCommand: (ctx) => {
+            if (ctx.command !== 'grep') return null
+            observed.push({ walks: ctx.walks, paths: ctx.paths.map((path) => path.virtual) })
+            return ctx.walks ? { kind: 'deny', reason: 'recursive commands are disabled' } : null
+          },
+        },
+      ],
+    },
+  )
+  try {
+    ws.mount('/private').registerCommands(
+      command({
+        name: 'grep',
+        vfs: null,
+        fn: ECHO_CMD,
+        spec: new CommandSpec({
+          arguments: [
+            new Argument('-r', { action: 'store_true' }),
+            new Argument('rest', { nargs: '*' }),
+          ],
+        }),
+      }),
+    )
+    const line = 'cd /private && grep -r needle'
+    const explained = await ws.explain(line)
+    const ran = await ws.shell(line)
+    expect(explained.exitCode).toBe(0)
+    expect([ran.exitCode, ran.stdoutText, ran.stderrText]).toEqual([0, '[[],["needle"]]', ''])
+    expect(observed).toEqual([
+      { walks: false, paths: [] },
+      { walks: false, paths: [] },
+    ])
+  } finally {
+    await ws.close()
+  }
+})
+
+it('checks private search spans against the session-visible namespace', async () => {
+  for (const hidden of [false, true]) {
+    const ws = new Workspace(
+      {
+        '/private': new RAMVFS(),
+        '/visible': new RAMVFS(),
+        ...(hidden ? { '/hidden': new RAMVFS() } : {}),
+      },
+      { mode: MountMode.WRITE },
+    )
+    try {
+      ws.mount('/private').registerCommands(
+        command({
+          name: 'grep',
+          vfs: null,
+          fn: ECHO_CMD,
+          spec: new CommandSpec({
+            arguments: [
+              new Argument('--config', { type: 'path' }),
+              new Argument('input', { type: 'path' }),
+              new Argument('label'),
+            ],
+          }),
+        }),
+      )
+      ws.createSession('filtered', { profile: { paths: { hide: ['/hidden'] } } })
+      for (const [args, out] of [
+        ['/hidden/log /visible/label', '[["/hidden/log"],["/visible/label"]]'],
+        ['--config=/hidden/settings /private/log label', '[["/private/log"],["label"]]'],
+      ] as const) {
+        const ran = await ws.shell(`cd /private && grep ${args}`, { sessionId: 'filtered' })
+        expect([ran.exitCode, ran.stdoutText, ran.stderrText]).toEqual([0, out, ''])
+      }
+      for (const args of ['/visible/log label', '--config=/visible/settings /private/log label']) {
+        const ran = await ws.shell(`cd /private && grep ${args}`, { sessionId: 'filtered' })
+        expect([ran.exitCode, ran.stdoutText, ran.stderrText]).toEqual([
+          1,
+          '',
+          'grep: paths span multiple mounts (/private/, /visible/), cross-mount not supported\n',
+        ])
+      }
+    } finally {
+      await ws.close()
+    }
+  }
+})
+
 it('admits both orders of an explicit search span with the builtin positional roles', async () => {
   let deny = false
   const admitted: string[][] = []
@@ -959,6 +1051,55 @@ it('uses the concrete glob targets for both admission and grammar preflight', as
     const literal = await ws.shell("grep hit '/logs/*/x'")
     expect(literal.stderrText).toContain('/logs/*/x')
     expect(literal.stderrText).not.toContain('incompatible command grammar')
+  } finally {
+    await ws.close()
+  }
+})
+
+it.each(['grep', 'rg'])('honors the selected grammar for %s glob refusals', async (name) => {
+  const ws = new Workspace({ '/a': new RAMVFS(), '/b': new RAMVFS() }, { mode: MountMode.WRITE })
+  const spec = new CommandSpec({ arguments: [new Argument('rest', { nargs: '*' })] })
+  const echoTexts: CommandFn = (_accessor, _paths, texts) => [
+    new TextEncoder().encode(texts.join(' ') + '\n'),
+    new IOResult(),
+  ]
+  try {
+    for (const commandName of [name, 'mycmd']) {
+      ws.mount('/b').registerCommands(
+        command({ name: commandName, vfs: null, spec, fn: echoTexts }),
+      )
+    }
+    for (const commandName of ['mycmd', name]) {
+      const result = await ws.shell(`cd /b && shopt -s failglob && ${commandName} foo missing*`)
+      expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
+        0,
+        'foo missing*\n',
+        '',
+      ])
+    }
+
+    for (const [args, missing] of [
+      ['foo missing*', 'missing*'],
+      ['-f patterns* missing*', 'patterns*'],
+    ] as const) {
+      const refusal = await ws.shell(`cd /a && shopt -s failglob && ${name} ${args}`)
+      expect([refusal.exitCode, refusal.stdoutText, refusal.stderrText]).toEqual([
+        1,
+        '',
+        `bash: line 1: no match: ${missing}\n`,
+      ])
+    }
+
+    const setup = await ws.shell("echo foo > '/a/missing*' && echo foo > /a/missing-other")
+    expect(setup.exitCode).toBe(0)
+    const literal = await ws.shell(
+      `cd /a && shopt -s failglob && set -f && ${name} -H foo missing*`,
+    )
+    expect([literal.exitCode, literal.stdoutText, literal.stderrText]).toEqual([
+      0,
+      'missing*:foo\n',
+      '',
+    ])
   } finally {
     await ws.close()
   }

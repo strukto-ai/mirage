@@ -23,7 +23,7 @@ from mirage.commands.builtin.utils.paths import dot_refusal
 from mirage.commands.builtin.utils.stream import attached_stat, stdin_target
 from mirage.commands.cli.types import CLI
 from mirage.commands.spec import SPECS, parse_command, parse_to_kwargs
-from mirage.commands.spec.builtins import is_builtin_grammar
+from mirage.commands.spec.builtins import is_builtin_grammar, is_search_command
 from mirage.commands.spec.constants import (
     OWN_OPTION_LOOP,
     REFUSED,
@@ -392,12 +392,19 @@ def routable_scopes(cmd_name: str, scopes: list[PathSpec]) -> list[PathSpec]:
     /data/b`` runs on /data like the same line without it. A lone ``-``
     is standard input to the commands in ``STDIN_DASH_COMMANDS``, so it
     routes nowhere either, past ``STDIN_DASH_LEADING``'s leading
-    operands only where it names an output (split's PREFIX).
+    operands only where it names an output (split's PREFIX). Builtin
+    searches also read named stdin aliases from the descriptor.
 
     Args:
         cmd_name (str): command name.
         scopes (list[PathSpec]): the line's routing path words.
     """
+    if is_search_command(cmd_name):
+        return [
+            path
+            for path in scopes
+            if path.raw_path != "-" and path.virtual not in STDIN_PATHS
+        ]
     if cmd_name in STDIN_DASH_COMMANDS:
         leading = STDIN_DASH_LEADING.get(cmd_name, len(scopes))
         scopes = [

@@ -33,6 +33,7 @@ import { runRelay } from './relay/index.ts'
 import { runStream } from './stream/index.ts'
 import { runSearch } from './search.ts'
 import { runDu } from './du.ts'
+import { isSearchCommand } from '../../../spec/builtins.ts'
 import type { FlagValue } from '../../../spec/types.ts'
 import { readFailExitCode } from '../../../spec/usage.ts'
 import { UsageError } from '../../../errors.ts'
@@ -104,23 +105,33 @@ export async function handleCrossMount(
   // Runs a nested line in the session, for the RELAY generic that runs
   // commands of its own (rg --pre).
   shell?: ShellFn,
+  requiresFileScopes?: (virtual: string) => boolean,
 ): Promise<CrossResult> {
   try {
-    const search = aggregate === null && (cmdName === 'grep' || cmdName === 'rg')
-    const input = !search
-      ? resolveSource(stdin)
-      : stdin instanceof SizedInput
-        ? new SharedInput(stdin, null, true, stdin.fstat, null, stdin.path)
-        : share(stdin)
+    const searchName = aggregate === null && isSearchCommand(cmdName) ? cmdName : null
+    const input =
+      searchName === null
+        ? resolveSource(stdin)
+        : stdin instanceof SizedInput
+          ? new SharedInput(stdin, null, true, stdin.fstat, null, stdin.path)
+          : share(stdin)
     const runNative: RunSingle = (name, paths, texts, flags, options) =>
       runSingle(name, paths, texts, flags, {
         ...options,
         stdin: paths.some((p) => isStdin(p)) ? input : (options?.stdin ?? null),
       })
-    if (search) {
+    if (searchName !== null) {
       return await runSearch(
-        { name: cmdName, paths: scopes, texts: textArgs, flags: flagKwargs },
-        { dispatch, runNative, files: vfs, cwd, utf8: utf8Locale(sessionView?.snapshot()), signal },
+        { name: searchName, paths: scopes, texts: textArgs, flags: flagKwargs },
+        {
+          dispatch,
+          runNative,
+          files: vfs,
+          cwd,
+          utf8: utf8Locale(sessionView?.snapshot()),
+          signal,
+          requiresFileScopes,
+        },
       )
     }
     if (aggregate !== null) {

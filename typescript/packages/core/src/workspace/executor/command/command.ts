@@ -34,7 +34,11 @@ import { findIds, identityFrom } from '../../../commands/builtin/utils/identity.
 import type { CLI } from '../../../commands/cli/types.ts'
 import { invokedEnvNames, suppliedEnvNames } from '../../../commands/cli/walk.ts'
 import { IncompatibleSearchGrammar, UsageError } from '../../../commands/errors.ts'
-import { isBuiltinGrammar, registeredSpec } from '../../../commands/spec/builtins.ts'
+import {
+  isBuiltinGrammar,
+  isSearchCommand,
+  registeredSpec,
+} from '../../../commands/spec/builtins.ts'
 import { BZIP2_FAMILY, STANDARD_AFTER_SCAN } from '../../../commands/spec/constants.ts'
 import { FlagView, spreadOperands } from '../../../commands/spec/flag_view.ts'
 import { SPECS } from '../../../commands/spec/index.ts'
@@ -62,11 +66,12 @@ import { NOT_FOUND_STATUS } from '../../../shell/constants.ts'
 import { Follow, PathSpec } from '../../../types.ts'
 import { abortable, mergeSignals } from '../../../utils/abort.ts'
 import { concat } from '../../../utils/bytes.ts'
+import { normDir } from '../../../utils/path.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import type { FollowOperands, SessionView, StatPath } from '../../../view/types.ts'
 import type { EvaluationContext } from '../../evaluation.ts'
+import type { NamespaceReader } from '../../dispatcher/reader.ts'
 import { globOptions, resolveGlobs } from '../../expand/globs.ts'
-import { isSearchCommand } from '../../expand/spec_hints.ts'
 import type { ProcessTable } from '../../../execution/process/table.ts'
 import type { ExecuteFn } from '../../expand/types.ts'
 import type { ExecuteNodeDeps } from '../deps.ts'
@@ -88,7 +93,7 @@ import type { Context } from '../../../commands/config.ts'
 import { envSnapshot, sessionView, visibleEnv } from '../../session/state.ts'
 import { ExecutionNode } from '../../types.ts'
 import { operandFollow } from '../builtins/links/links.ts'
-import { fanOutTraversal, runWithFanout, shouldFanOut } from '../fanout.ts'
+import { fanOutTraversal, requiresFileScopes, runWithFanout, shouldFanOut } from '../fanout.ts'
 import { applyFindActions, openFindFiles, runListedFind } from '../find_action_dispatch.ts'
 import { entryPaths, resolveNewerRefs, resolveSameFiles } from '../find_refs.ts'
 import { handleDisown } from '../builtins/disown/disown.ts'
@@ -495,6 +500,7 @@ async function runCrossMount(
   prepared: ParsedCommand | null,
   findExpr: FindExpr | null,
   stdin: ByteSource | null,
+  builtinSearch: boolean,
 ): Promise<RedirectResult> {
   const { registry, context, dispatch, namespace, executeFn, signal, follow } = runCtx
   const session = context.session
@@ -559,24 +565,26 @@ async function runCrossMount(
     runOnMount(runCtx, name, ps, ts, fk, {
       ...(findExpr !== null ? { find: findExpr } : {}),
       ...opts,
-      builtinSearch: isSearchCommand(cmdName),
+      builtinSearch,
     })
   // A per-operand native run is single-mount by construction, so a
   // traversal operand holding nested mounts has to fan out inside it,
   // exactly as the same operand would on a line of its own.
   const csStat: StatPath = (path) => pathStat(dispatch, path)
-  const runOperand = runWithFanout(
-    runSingle,
-    registry,
-    session.cwd,
-    files,
-    view,
-    mergeSignals(signal, context.frame.abortSignal),
-    dispatch,
-    follow,
-    findExpr ?? undefined,
-    parts,
-  )
+  const runOperand = builtinSearch
+    ? runSingle
+    : runWithFanout(
+        runSingle,
+        registry,
+        session.cwd,
+        files,
+        view,
+        mergeSignals(signal, context.frame.abortSignal),
+        dispatch,
+        follow,
+        findExpr ?? undefined,
+        parts,
+      )
   // What fails outside every mount's own run (a relay generic outgrowing the
   // workspace's memory) is this command's, in the voice one mount's run gives
   // it, before the output or while it streams.
@@ -590,7 +598,7 @@ async function runCrossMount(
       csTexts,
       csFlags,
       dispatch,
-      isSearchCommand(cmdName) ? runSingle : runOperand,
+      runOperand,
       stdin,
       makeStorageKey(registry),
       files,
@@ -606,6 +614,9 @@ async function runCrossMount(
       executeFn === undefined
         ? undefined
         : nestedShell(executeFn, session, mergeSignals(signal, context.frame.abortSignal)),
+      builtinSearch
+        ? (virtual) => requiresFileScopes(registry, files, cmdName, virtual)
+        : undefined,
     )
   } catch (err) {
     if (voice.passes(err)) throw err
@@ -729,6 +740,7 @@ async function runSingleMount(
 
   const singleStat: StatPath = (path) => pathStat(dispatch, path)
   if (!borrowed && shouldFanOut(cmdName, paths, parts, session.cwd, registry, files)) {
+    const builtinSearch = isSearchCommand(cmdName) && parsedLine.builtin
     const [fanOut0, fanIo, fanNode] = await fanOutTraversal(
       cmdName,
       paths,
@@ -748,7 +760,7 @@ async function runSingleMount(
           ...(findExpr !== null ? { find: findExpr } : {}),
           ...opts,
           argv: spelledWords(parts.slice(1)),
-          builtinSearch: isSearchCommand(cmdName),
+          builtinSearch,
         }),
       follow,
       findExpr ?? undefined,
@@ -912,6 +924,7 @@ function spanning(
   ownSpec: CommandSpec | null,
   parts: readonly (string | PathSpec)[],
   session: SessionState,
+  reader: NamespaceReader | null,
 ): RedirectResult | null {
   let spanScopes = routingScopes
   const mountPrefixes = new Set<string>()
@@ -923,12 +936,18 @@ function spanning(
         .flatMap((value) => (Array.isArray(value) ? value : [value]))
         .filter((item): item is PathSpec => item instanceof PathSpec),
     ]
-    mountPrefixes.add(borrowedMount.prefix)
+    if (reader === null || reader.isMount(borrowedMount.prefix)) {
+      mountPrefixes.add(borrowedMount.prefix)
+    }
   }
   for (const s of spanScopes) {
-    // a scope outside any mount contributes nothing here
-    const m = registry.tryMountFor(s.virtual)
-    if (m !== null) mountPrefixes.add(m.prefix)
+    if (reader !== null) {
+      const owner = reader.visible(s) ? reader.mountOf(s) : null
+      if (owner !== null) mountPrefixes.add(normDir(owner))
+    } else {
+      const m = registry.tryMountFor(s.virtual)
+      if (m !== null) mountPrefixes.add(m.prefix)
+    }
   }
   if (mountPrefixes.size <= 1) return null
   const prefixesStr = [...mountPrefixes].sort(compareCodePoints).join(', ')
@@ -1173,10 +1192,7 @@ export async function handleCommand(
       // (the first positional is the pattern), right after the command
       // name for find/tree/du/ls (find's expression tokens must stay
       // behind the path).
-      parts =
-        cmdName === 'grep' || cmdName === 'rg'
-          ? [...parts, operand]
-          : [head, operand, ...parts.slice(1)]
+      parts = isSearchCommand(cmdName) ? [...parts, operand] : [head, operand, ...parts.slice(1)]
     }
   }
 
@@ -1297,7 +1313,7 @@ export async function handleCommand(
   if (
     !borrowed &&
     (mixedSearch ||
-      (searchGrammar === null &&
+      (!isSearchCommand(cmdName) &&
         isCrossMount(cmdName, operandMounts(registry, cmdName, routingScopes), flagScopes)))
   ) {
     return runCrossMount(
@@ -1313,20 +1329,27 @@ export async function handleCommand(
       prepared,
       findExpr,
       stdin,
+      mixedSearch,
     )
   }
 
+  const spanReader = searchGrammar?.kind === 'local-search' ? readerOf(files) : null
+  const visibleRouting =
+    spanReader === null
+      ? routingScopes
+      : routingScopes.filter(
+          (path) => spanReader.visible(path) && spanReader.mountOf(path) !== null,
+        )
   const spans = spanning(
     cmdName,
     cmdStr,
     registry,
-    searchGrammar?.kind === 'local-search' && !borrowed
-      ? routingScopes.filter((path) => files.mountOf(path) !== null)
-      : routingScopes,
+    visibleRouting,
     borrowed ? ownMount : null,
     ownSpec,
     parts,
     session,
+    spanReader,
   )
   if (spans !== null) return spans
 
@@ -1338,7 +1361,7 @@ export async function handleCommand(
     } else
       mount = await registry.resolveMount(
         cmdName,
-        routingScopes,
+        visibleRouting,
         session.cwd,
         rawArgv,
         sessionAccess(session),
@@ -1369,7 +1392,7 @@ export async function handleCommand(
     mount,
     files,
     view,
-    routingScopes,
+    visibleRouting,
     borrowed,
     prepared,
     findExpr,

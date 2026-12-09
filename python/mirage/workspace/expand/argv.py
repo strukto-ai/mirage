@@ -17,11 +17,13 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, TypeAlias
 
+from mirage.commands.spec.builtins import is_search_command
 from mirage.commands.spec.types import CommandSpec, ValueType
 from mirage.context.session_context import session_access
 from mirage.policy.match import scopes_paths
 from mirage.runtime.types import RouteDecision, RuntimeIdentity
 from mirage.shell.call_stack import CallStack
+from mirage.shell.errors import DiscardSignal
 from mirage.shell.types import TSNodeLike
 from mirage.types import PathSpec, word_text
 from mirage.utils.glob_walk import (
@@ -44,7 +46,6 @@ from mirage.workspace.expand.globs import glob_options, resolve_globs
 from mirage.workspace.expand.parts import expand_words
 from mirage.workspace.expand.spec_hints import (
     CommandGrammar,
-    is_search_command,
     spec_for_command,
     spec_word_bases,
     spec_word_kinds,
@@ -236,7 +237,9 @@ async def expand_argv(
     program = native or in_process or tree or runs_file
     spec: CommandSpec | None = None
     search_grammar: CommandGrammar | None = None
-    target_groups: dict[int, list[str | PathSpec]] | None = None
+    target_groups: dict[int, list[str | PathSpec] | DiscardSignal] | None = (
+        None
+    )
     word_kinds: list[ValueType | None] | None = None
     word_bases: list[str | None] | None = None
     glob_opts = glob_options(session)
@@ -268,7 +271,7 @@ async def expand_argv(
         spec = grammar.spec
         target_groups = grammar.expanded
         if flat_search and spec is not None and not spec.subcommands:
-            search_grammar = grammar
+            search_grammar = grammar._replace(expanded=None)
         if spec:
             # Before anything reads the line: an option carrying a
             # program hands the words after it to that program, and
@@ -328,16 +331,23 @@ async def expand_argv(
         word_kinds=word_kinds,
         word_bases=word_bases,
     )
+    glob_refusal: DiscardSignal | None = None
     if target_groups:
-        classified = [
-            match
-            for index, item in enumerate(classified)
-            for match in (
-                target_groups.get(index - consumed, [item])
+        confirmed: list[str | PathSpec] = []
+        for index, item in enumerate(classified):
+            group = (
+                target_groups.get(index - consumed)
                 if isinstance(item, PathSpec)
-                else [item]
+                else None
             )
-        ]
+            if isinstance(group, DiscardSignal):
+                glob_refusal = group
+                break
+            if group is None:
+                confirmed.append(item)
+            else:
+                confirmed.extend(group)
+        classified = confirmed
     # A glob word is resolved by whoever consumes it, exactly once:
     # WordPolicy.SHELL words get matches here; mount commands keep
     # patterns for backend pushdown; unknown names fail without
@@ -374,6 +384,9 @@ async def expand_argv(
             else literal_word(item)
             for item in classified
         ]
+    # A preceding path can still fail during the batch above.
+    if glob_refusal is not None:
+        raise glob_refusal
     if program and spec:
         words = await _program_words(
             words,

@@ -47,8 +47,8 @@ export function linksCrossMount(virtual: string, vfs: Files | undefined): boolea
 }
 
 /** Lazily partition an operand into maximal scopes with one owner.
- * Only directories that can reach mount boundaries are expanded. Listings
- * come through the dispatcher so hidden and shadowed entries stay hidden. */
+ * Expand directories that reach mount boundaries or need per-file routing.
+ * Listings come through the dispatcher so shadowed entries stay hidden. */
 export async function* ownedScopes(
   path: PathSpec,
   dispatch: DispatchFn,
@@ -57,6 +57,7 @@ export async function* ownedScopes(
   walked = false,
   followLinks = false,
   ancestors: readonly string[] = [],
+  splitDirectory?: (virtual: string) => boolean,
 ): AsyncIterable<OwnedScope> {
   if (path.walkError !== null || isStdin(path)) {
     yield { path, walked }
@@ -85,7 +86,11 @@ export async function* ownedScopes(
     const boundaries = mountView(vfs)?.descendants(path.virtual) ?? []
     if (
       stat.type !== FileType.DIRECTORY ||
-      !(boundaries.length > 0 || (followLinks && linksCrossMount(path.virtual, vfs)))
+      !(
+        boundaries.length > 0 ||
+        (followLinks && linksCrossMount(path.virtual, vfs)) ||
+        splitDirectory?.(path.virtual) === true
+      )
     ) {
       yield { path, walked, stat }
       return
@@ -106,7 +111,7 @@ export async function* ownedScopes(
       vfsPath: stripSlash(virtual),
       rawPath: respellOne(virtual, path.virtual, path.rawPath),
     })
-    yield* ownedScopes(child, dispatch, vfs, admit, true, followLinks, ancestors)
+    yield* ownedScopes(child, dispatch, vfs, admit, true, followLinks, ancestors, splitDirectory)
   }
 }
 

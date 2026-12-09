@@ -14,7 +14,7 @@
 
 import { findLayout } from '../../rs/find.ts'
 import { walk } from '../../commands/cli/walk.ts'
-import { BUILTIN_HELP_SPECS, BUILTIN_SPECS } from '../../commands/spec/builtins.ts'
+import { BUILTIN_HELP_SPECS, BUILTIN_SPECS, isSearchCommand } from '../../commands/spec/builtins.ts'
 import * as constants from '../../commands/spec/constants.ts'
 import { parseCommand } from '../../commands/spec/parser.ts'
 import { WordKind, type CommandSpec, type ValueType } from '../../commands/spec/types.ts'
@@ -32,10 +32,6 @@ export type CommandGrammar =
   | { kind: 'ordinary'; spec: CommandSpec | null }
   | { kind: 'local-search'; spec: CommandSpec | null; mount: MountEntry | null }
   | { kind: 'mixed-search'; spec: CommandSpec }
-
-export function isSearchCommand(name: string): name is 'grep' | 'rg' {
-  return name === 'grep' || name === 'rg'
-}
 
 /** Classify only positional search targets, keyed by their argv slot. */
 export function searchTargets(

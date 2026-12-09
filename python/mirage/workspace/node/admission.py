@@ -20,7 +20,7 @@ from typing import Any
 
 from mirage.commands.cli.types import CLI
 from mirage.commands.cli.walk import leaf_options, walk
-from mirage.commands.spec.builtins import is_builtin_grammar
+from mirage.commands.spec.builtins import is_builtin_grammar, is_search_command
 from mirage.commands.spec.types import CommandSpec, ValueType
 from mirage.context.session_context import (
     current_caller,
@@ -605,20 +605,33 @@ async def gate(
     env = env_snapshot(session)
     if (
         search_spec is None
-        and name in ("grep", "rg")
+        and is_search_command(name)
         and lookup(name, session, registry) is Consumer.MOUNT
+        and command_tree(registry, name, session.cwd, args) is None
     ):
+        spelled = [glob_walk.mark_globs(arg) for arg in args]
+        for slot, operand in enumerate(operands[: len(args)]):
+            if isinstance(operand, PathSpec) and operand.pattern is not None:
+                spelled[slot] = args[slot]
         grammar = await spec_for_command(
             name,
             registry,
             session.cwd,
-            args,
-            reader=None
-            if namespace is None
-            else namespace.session_links(session),
+            spelled,
+            reader=namespace.session_links(session)
+            if namespace is not None
+            else NamespaceReader(
+                None,
+                registry.mount_rows,
+                session.session_id,
+                lambda: session.visibility,
+            ),
             access=session_access(session),
         )
         search_spec = grammar.spec
+    private_search = search_spec is not None and not is_builtin_grammar(
+        name, search_spec
+    )
     reading = read_line(
         registry, name, args, operands, session.cwd, env, search_spec
     )
@@ -626,8 +639,7 @@ async def gate(
         default_cwd_operand(
             [name, *operands], name, registry, session.cwd, stdin
         )
-        if name in CWD_DEFAULT_RAW
-        and (search_spec is None or is_builtin_grammar(name, search_spec))
+        if not private_search and name in CWD_DEFAULT_RAW
         else None
     )
     # The methods read the session this command is judged in, which for a
@@ -644,7 +656,11 @@ async def gate(
     # deadline lands before the policies are asked.
     budget = YieldBudget()
     await budget.run()
-    facts = line_facts(name, [name, *operands], session.cwd)
+    facts = (
+        LineFacts()
+        if private_search
+        else line_facts(name, [name, *operands], session.cwd)
+    )
     follows = facts.follows is not Follow.NONE
     links = (
         namespace.session_links(session)
@@ -1369,7 +1385,7 @@ async def _word_hints(
     if (
         joined == runs
         and consumer is Consumer.MOUNT
-        and runs in ("grep", "rg")
+        and is_search_command(runs)
     ):
         reader = (
             namespace.session_links(session)

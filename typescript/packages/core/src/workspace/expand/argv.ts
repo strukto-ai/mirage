@@ -45,9 +45,8 @@ import { expandBoundaryGlobs, globOptions, resolveGlobs } from './globs.ts'
 import type { ExecuteFn } from './types.ts'
 import { expandWords } from './parts.ts'
 import { type CommandSpec, type ValueType } from '../../commands/spec/types.ts'
-import { BUILTIN_HELP_SPECS } from '../../commands/spec/builtins.ts'
+import { BUILTIN_HELP_SPECS, isSearchCommand } from '../../commands/spec/builtins.ts'
 import {
-  isSearchCommand,
   searchTargets,
   specForCommand,
   specWordBases,

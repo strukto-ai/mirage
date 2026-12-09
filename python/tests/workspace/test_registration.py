@@ -375,6 +375,116 @@ async def test_a_borrowed_name_and_the_builtin_keep_their_own_lines(
     ) == (code, stdout, stderr)
 
 
+@pytest.mark.asyncio
+async def test_private_search_option_has_no_builtin_traversal_policy():
+    observed = []
+
+    class NoWalks(Policy):
+        async def pre_command(self, ctx: CommandContext) -> Deny | None:
+            if ctx.command != "grep":
+                return None
+            observed.append((ctx.walks, [path.virtual for path in ctx.paths]))
+            return (
+                Deny("recursive commands are disabled") if ctx.walks else None
+            )
+
+    ws = Workspace(
+        {"/private": RAMVFS()}, mode=MountMode.WRITE, policies=[NoWalks()]
+    )
+    try:
+        ws.mount("/private/").register(
+            Command(
+                "grep",
+                spec=CommandSpec(
+                    arguments=(
+                        Argument("-r", action="store_true"),
+                        Argument("rest", nargs="*"),
+                    )
+                ),
+                vfs=None,
+                filetype=None,
+                fn=echo_command,
+            )
+        )
+        line = "cd /private && grep -r needle"
+        explained = await ws.explain(line)
+        result = await ws.shell(line)
+        assert explained.exit_code == 0
+        assert (result.exit_code, result.stdout, result.stderr) == (
+            0,
+            b"[] ['needle']\n",
+            None,
+        )
+        assert observed == [(False, []), (False, [])]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_private_search_spans_use_the_session_visible_namespace():
+    for hidden in (False, True):
+        mounts = {"/private": RAMVFS(), "/visible": RAMVFS()}
+        if hidden:
+            mounts["/hidden"] = RAMVFS()
+        ws = Workspace(mounts, mode=MountMode.WRITE)
+        try:
+            ws.mount("/private/").register(
+                Command(
+                    "grep",
+                    spec=CommandSpec(
+                        arguments=(
+                            Argument("--config", type="path"),
+                            Argument("input", type="path"),
+                            Argument("label"),
+                        )
+                    ),
+                    vfs=None,
+                    filetype=None,
+                    fn=echo_command,
+                )
+            )
+            ws.create_session(
+                "filtered", profile={"paths": {"hide": ["/hidden"]}}
+            )
+            for args, output in (
+                (
+                    "/hidden/log /visible/label",
+                    b"['/hidden/log'] ['/visible/label']\n",
+                ),
+                (
+                    "--config=/hidden/settings /private/log label",
+                    b"['/private/log'] ['label']\n",
+                ),
+            ):
+                result = await ws.shell(
+                    f"cd /private && grep {args}", session_id="filtered"
+                )
+                assert (
+                    result.exit_code,
+                    result.stdout,
+                    result.stderr or b"",
+                ) == (0, output, b"")
+            for args in (
+                "/visible/log label",
+                "--config=/visible/settings /private/log label",
+            ):
+                result = await ws.shell(
+                    f"cd /private && grep {args}", session_id="filtered"
+                )
+                assert (
+                    result.exit_code,
+                    result.stdout or b"",
+                    result.stderr,
+                ) == (
+                    1,
+                    b"",
+                    b"grep: paths span multiple mounts (/private/, /visible/), "
+                    b"cross-mount not supported\n",
+                )
+        finally:
+            await ws.close()
+
+
 class SearchInputsRAM(RAMVFS):
     def __init__(self) -> None:
         super().__init__()
@@ -551,6 +661,60 @@ async def test_mixed_search_uses_builtin_information(
         control.stderr,
     )
     assert not calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["grep", "rg"])
+async def test_search_glob_refusal_uses_the_selected_grammar(
+    ws_two_mounts, name
+):
+    ws = ws_two_mounts
+    spec = CommandSpec(arguments=(Argument("rest", nargs="*"),))
+
+    async def echo_texts(_accessor, _paths, texts, _ctx):
+        return (" ".join(texts) + "\n").encode(), IOResult()
+
+    for command_name in (name, "mycmd"):
+        ws.mount("/b/").register(
+            Command(
+                command_name, spec=spec, vfs=None, filetype=None, fn=echo_texts
+            )
+        )
+    for command_name in ("mycmd", name):
+        result = await ws.shell(
+            f"cd /b && shopt -s failglob && {command_name} foo missing*"
+        )
+        assert (result.exit_code, result.stdout, result.stderr or b"") == (
+            0,
+            b"foo missing*\n",
+            b"",
+        )
+
+    for arguments, missing in (
+        ("foo missing*", "missing*"),
+        ("-f patterns* missing*", "patterns*"),
+    ):
+        refusal = await ws.shell(
+            f"cd /a && shopt -s failglob && {name} {arguments}"
+        )
+        assert (refusal.exit_code, refusal.stdout or b"", refusal.stderr) == (
+            1,
+            b"",
+            f"bash: line 1: no match: {missing}\n".encode(),
+        )
+
+    setup = await ws.shell(
+        "echo foo > '/a/missing*' && echo foo > /a/missing-other"
+    )
+    assert setup.exit_code == 0
+    literal = await ws.shell(
+        f"cd /a && shopt -s failglob && set -f && {name} -H foo missing*"
+    )
+    assert (literal.exit_code, literal.stdout, literal.stderr or b"") == (
+        0,
+        b"missing*:foo\n",
+        b"",
+    )
 
 
 @pytest.mark.asyncio

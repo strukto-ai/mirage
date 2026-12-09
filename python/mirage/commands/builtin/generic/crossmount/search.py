@@ -13,10 +13,16 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import time
-from collections.abc import AsyncGenerator, AsyncIterator, Mapping, Sequence
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterator,
+    Callable,
+    Mapping,
+    Sequence,
+)
 from contextlib import aclosing
 from dataclasses import dataclass, replace
-from typing import Literal, cast
+from typing import cast
 
 from mirage.commands.builtin.generic.crossmount.fanout.exit import (
     combined_exit,
@@ -70,6 +76,7 @@ from mirage.commands.builtin.utils.output import format_records
 from mirage.commands.builtin.utils.tree import WalkBudget
 from mirage.commands.errors import IncompatibleSearchGrammar
 from mirage.commands.spec import SPECS
+from mirage.commands.spec.builtins import SearchName
 from mirage.commands.spec.flag_view import FlagBag, FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.context.session_context import current_caller, with_caller
@@ -90,7 +97,7 @@ from mirage.workspace.files import Files
 class SearchRequest:
     """Prepared operands and occurrence-aware options for one search."""
 
-    name: Literal["grep", "rg"]
+    name: SearchName
     paths: Sequence[PathSpec]
     texts: Sequence[str]
     flags: Mapping[str, FlagValue]
@@ -105,6 +112,7 @@ class SearchContext:
     files: Files | None
     cwd: str
     utf8: bool
+    requires_file_scopes: Callable[[str], bool] | None = None
 
 
 def _admit_grep(flags: GrepFlags, path: PathSpec, info: FileStat) -> bool:
@@ -228,118 +236,156 @@ async def run_search(
         )
         return cast(FileStat, data)
 
+    async def planned_scopes(
+        roots: Sequence[PathSpec],
+        shared_budget: WalkBudget | None = None,
+        scope_root: str | None = None,
+    ) -> AsyncGenerator[OwnedScope, None]:
+        assert rg is not None and walk is not None
+        warnings: list[str] = []
+        stopped: set[str] = set()
+        budgets = {
+            p.virtual: shared_budget or WalkBudget(p, mounts) for p in roots
+        }
+        reported: set[str] = set()
+
+        def charged(h: Haystack) -> bool:
+            # The plan hands each file over alone, which no search
+            # narrows, so each file counts here against the mount
+            # serving it; a listing reads none.
+            if h.spec is not None or rg.list_files:
+                return True
+            root = next(
+                (
+                    p
+                    for p in roots
+                    if h.virtual.startswith(p.virtual.rstrip("/") + "/")
+                ),
+                None,
+            )
+            if root is None:
+                return True
+            budget = budgets[root.virtual]
+            if budget.spend(h.virtual):
+                return True
+            if not budget.opens(root.virtual):
+                stopped.add(root.virtual)
+            for line in budget.stopped:
+                if line not in reported:
+                    reported.add(line)
+                    warnings.append(f"rg: {line}")
+            return False
+
+        resolver = (
+            LinkResolver(links, dispatch, cwd) if links is not None else None
+        )
+        found = haystacks(
+            roots,
+            readdir,
+            stat,
+            cwd,
+            walk,
+            rg,
+            warnings,
+            mounts if rg.one_file_system else None,
+            resolver,
+            stopped,
+            ignore_reader(vfs, scope_root),
+        )
+        if rg.sort not in (None, "none") and not (
+            rg.sort == "path" and not rg.sort_reverse
+        ):
+            listed = [
+                h
+                for h in sort_haystacks([h async for h in found], rg)
+                if charged(h)
+            ]
+            for message in warnings:
+                yield OwnedScope(roots[0], diagnostic=message + "\n")
+            warnings.clear()
+            for h in listed:
+                yield OwnedScope(
+                    h.spec
+                    or replace(
+                        PathSpec.from_str_path(h.virtual), raw_path=h.shown
+                    ),
+                    h.spec is None,
+                    h.stat,
+                )
+            return
+        try:
+            async for h in found:
+                admitted = charged(h)
+                for message in warnings:
+                    yield OwnedScope(roots[0], diagnostic=message + "\n")
+                warnings.clear()
+                if not admitted:
+                    continue
+                yield OwnedScope(
+                    h.spec
+                    or replace(
+                        PathSpec.from_str_path(h.virtual), raw_path=h.shown
+                    ),
+                    h.spec is None,
+                    h.stat,
+                )
+        finally:
+            await close_quietly(found)
+        for message in warnings:
+            yield OwnedScope(roots[0], diagnostic=message + "\n")
+
     async def scopes() -> AsyncGenerator[OwnedScope, None]:
         if planned:
-            assert rg is not None and walk is not None
-            warnings: list[str] = []
-            stopped: set[str] = set()
-            budgets = {p.virtual: WalkBudget(p, mounts) for p in paths}
-            reported: set[str] = set()
-
-            def charged(h: Haystack) -> bool:
-                # The plan hands each file over alone, which no search
-                # narrows, so each file counts here against the mount
-                # serving it; a listing reads none.
-                if h.spec is not None or rg.list_files:
-                    return True
-                root = next(
-                    (
-                        p
-                        for p in paths
-                        if h.virtual.startswith(p.virtual.rstrip("/") + "/")
-                    ),
-                    None,
-                )
-                if root is None:
-                    return True
-                budget = budgets[root.virtual]
-                if budget.spend(h.virtual):
-                    return True
-                if not budget.opens(root.virtual):
-                    stopped.add(root.virtual)
-                for line in budget.stopped:
-                    if line not in reported:
-                        reported.add(line)
-                        warnings.append(f"rg: {line}")
-                return False
-
-            resolver = (
-                LinkResolver(links, dispatch, cwd)
-                if links is not None
-                else None
-            )
-            found = haystacks(
-                paths,
-                readdir,
-                stat,
-                cwd,
-                walk,
-                rg,
-                warnings,
-                mounts if rg.one_file_system else None,
-                resolver,
-                stopped,
-                ignore_reader(vfs),
-            )
-            if rg.sort not in (None, "none") and not (
-                rg.sort == "path" and not rg.sort_reverse
-            ):
-                listed = [
-                    h
-                    for h in sort_haystacks([h async for h in found], rg)
-                    if charged(h)
-                ]
-                for message in warnings:
-                    yield OwnedScope(paths[0], diagnostic=message + "\n")
-                warnings.clear()
-                for h in listed:
-                    yield OwnedScope(
-                        h.spec
-                        or replace(
-                            PathSpec.from_str_path(h.virtual), raw_path=h.shown
-                        ),
-                        h.spec is None,
-                        h.stat,
-                    )
-                return
-            try:
-                async for h in found:
-                    admitted = charged(h)
-                    for message in warnings:
-                        yield OwnedScope(paths[0], diagnostic=message + "\n")
-                    warnings.clear()
-                    if not admitted:
-                        continue
-                    yield OwnedScope(
-                        h.spec
-                        or replace(
-                            PathSpec.from_str_path(h.virtual), raw_path=h.shown
-                        ),
-                        h.spec is None,
-                        h.stat,
-                    )
-            finally:
-                await close_quietly(found)
-            for message in warnings:
-                yield OwnedScope(paths[0], diagnostic=message + "\n")
+            async with aclosing(planned_scopes(paths)) as discovered:
+                async for scope in discovered:
+                    yield scope
             return
+        requires_files = context.requires_file_scopes
         for path in paths:
-            if rg is not None or (grep is not None and grep.recursive):
-                top = None if vfs is None else vfs.mount_of(path)
-                owned = owned_scopes(
+            if rg is None and (grep is None or not grep.recursive):
+                yield OwnedScope(path)
+                continue
+            top = None if vfs is None else vfs.mount_of(path)
+            budget = WalkBudget(path, mounts)
+            async with aclosing(
+                owned_scopes(
                     path,
                     dispatch,
                     vfs,
                     admit,
                     follow_links=bool(grep and grep.dereference),
+                    split_directory=requires_files
+                    if grep is not None
+                    else None,
                 )
-                try:
-                    async for scope in owned:
-                        yield replace(scope, scope_root=top)
-                finally:
-                    await close_quietly(owned)
-            else:
-                yield OwnedScope(path)
+            ) as owned:
+                async for scope in owned:
+                    info = scope.stat
+                    if (
+                        requires_files is not None
+                        and info is not None
+                        and requires_files(scope.path.virtual)
+                    ):
+                        if rg is not None and info.type == FileType.DIRECTORY:
+                            async with aclosing(
+                                planned_scopes((scope.path,), budget, top)
+                            ) as discovered:
+                                async for file in discovered:
+                                    yield replace(file, scope_root=top)
+                            continue
+                        if (
+                            grep is not None
+                            and scope.walked
+                            and info.type == FileType.FILE
+                        ):
+                            before = len(budget.stopped)
+                            if not budget.spend(scope.path.virtual):
+                                for line in budget.stopped[before:]:
+                                    yield OwnedScope(
+                                        path, diagnostic=f"grep: {line}\n"
+                                    )
+                                continue
+                    yield replace(scope, scope_root=top)
 
     footed = rg is not None and (rg.stats or rg.json)
     separator = run_separator(name, flags)

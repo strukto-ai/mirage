@@ -909,6 +909,20 @@ class MountEntry:
         """
         return self._general_cmds.get(cmd_name)
 
+    def requires_file_scopes(self, cmd_name: str) -> bool:
+        """Whether a builtin directory search can select handlers by suffix."""
+        if not any(
+            name == cmd_name and bool(extension)
+            for name, extension in self._cmds
+        ):
+            return False
+        directory = self._resolve_cascade(
+            cmd_name, None, self._cmds, self._general_cmds
+        )
+        return bool(directory) and all(
+            is_builtin_grammar(cmd_name, cmd.spec) for cmd in directory
+        )
+
     def resolve_command(
         self,
         cmd_name: str,

@@ -52,6 +52,20 @@ const COMPOSED: ReadonlySet<string> = new Set([
   'rg',
 ])
 
+/** Whether a directory's visible owner can route by filetype. */
+export function requiresFileScopes(
+  registry: MountRegistry,
+  files: Files | undefined,
+  name: string,
+  virtual: string,
+): boolean {
+  if (files === undefined) return false
+  const reader = readerOf(files)
+  const owner = reader.visible(virtual) ? reader.mountOf(virtual) : null
+  if (owner === null) return false
+  return registry.tryMountForPrefix(owner, true)?.requiresFileScopes(name) ?? false
+}
+
 /**
  * One mount's part of a find or du, on the command that mount serves. A mount
  * that registers no find or du of its own still answers its part through the
@@ -204,6 +218,8 @@ export async function fanOutTraversal(
         registry.diff,
         registry.ids,
         signal,
+        undefined,
+        (virtual) => requiresFileScopes(registry, vfs, cmdName, virtual),
       )
     }
   } catch (err) {

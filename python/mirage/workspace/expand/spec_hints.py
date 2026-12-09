@@ -19,10 +19,11 @@ from typing import NamedTuple
 from mirage.commands.builtin.utils.stream import is_stdin
 from mirage.commands.cli.walk import walk
 from mirage.commands.spec import SPECS, constants
-from mirage.commands.spec.builtins import registered_spec
+from mirage.commands.spec.builtins import is_search_command, registered_spec
 from mirage.commands.spec.parser import parse_command
 from mirage.commands.spec.types import CommandSpec, ValueType, WordKind
 from mirage.rs.find import find_layout
+from mirage.shell.errors import DiscardSignal
 from mirage.types import PathSpec
 from mirage.utils.glob_walk import unmark_globs
 from mirage.utils.path import CycleError
@@ -41,11 +42,7 @@ class CommandGrammar(NamedTuple):
     spec: CommandSpec | None
     search_mount: MountEntry | None = None
     mixed_search: bool = False
-    expanded: dict[int, list[str | PathSpec]] | None = None
-
-
-def is_search_command(name: str) -> bool:
-    return name in ("grep", "rg")
+    expanded: dict[int, list[str | PathSpec] | DiscardSignal] | None = None
 
 
 def search_targets(
@@ -126,16 +123,23 @@ async def spec_for_command(
     )
     owners: set[str] = set()
     operands: list[PathSpec] = []
-    expanded: dict[int, list[str | PathSpec]] = {}
+    expanded: dict[int, list[str | PathSpec] | DiscardSignal] = {}
     for slot, path in search_targets(name, spec, registry, cwd, argv).items():
         group: list[str | PathSpec] = [path]
         if path.pattern and glob_options is not None:
-            if shell_globs or path.dotted:
-                group = await resolve_globs(
-                    group, registry, links=reader, options=glob_options
-                )
-            else:
-                group = await expand_boundary_globs(group, registry, reader)
+            try:
+                if shell_globs or path.dotted:
+                    group = await resolve_globs(
+                        group, registry, links=reader, options=glob_options
+                    )
+                else:
+                    group = await expand_boundary_globs(
+                        group, registry, reader
+                    )
+            except DiscardSignal as exc:
+                # The selected grammar may still read this slot as text.
+                expanded[slot] = exc
+                continue
             if group != [path]:
                 expanded[slot] = group
         for target in group:

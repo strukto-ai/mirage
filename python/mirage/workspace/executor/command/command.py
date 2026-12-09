@@ -42,7 +42,11 @@ from mirage.commands.cli.walk import invoked_env_names, supplied_env_names
 from mirage.commands.config import Context
 from mirage.commands.errors import IncompatibleSearchGrammar, UsageError
 from mirage.commands.spec import SPECS
-from mirage.commands.spec.builtins import is_builtin_grammar, registered_spec
+from mirage.commands.spec.builtins import (
+    is_builtin_grammar,
+    is_search_command,
+    registered_spec,
+)
 from mirage.commands.spec.constants import (
     BZIP2_FAMILY,
     STANDARD_AFTER_SCAN,
@@ -68,7 +72,9 @@ from mirage.shell.console import JobConsole
 from mirage.shell.constants import NOT_FOUND_STATUS
 from mirage.shell.voice import shell_voice
 from mirage.types import Follow, PathSpec, Producer
+from mirage.utils.path import norm_dir
 from mirage.view.types import FollowOperands, SessionView, StatPath
+from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.builtins.disown.disown import handle_disown
 from mirage.workspace.executor.builtins.jobs.jobs import handle_jobs
@@ -141,6 +147,7 @@ from mirage.workspace.executor.deps import ExecuteNodeDeps
 from mirage.workspace.executor.fanout import (
     _fan_out_traversal,
     _should_fan_out,
+    requires_file_scopes,
     run_with_fanout,
 )
 from mirage.workspace.executor.find_action_dispatch import (
@@ -620,6 +627,8 @@ async def _run_cross_mount(
     stdin: ByteSource | None,
     sink: JobConsole | None = None,
     processes: ProcessTable | None = None,
+    *,
+    builtin_search: bool,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Run a line whose operands span mounts.
 
@@ -645,6 +654,7 @@ async def _run_cross_mount(
             which an ``-exec`` run's stderr goes to in order.
         processes (ProcessTable | None): the workspace's processes,
             which each ``-exec`` run of a find joins.
+        builtin_search (bool): the line selected the builtin search grammar.
     """
     session = context.session
     # Cross-mount execution bypasses a VFS command handler. Parse
@@ -731,7 +741,7 @@ async def _run_cross_mount(
     )
     run_operand = (
         functools.partial(run_single, builtin_search=True)
-        if cmd_name in ("grep", "rg")
+        if builtin_search
         else functools.partial(
             run_with_fanout,
             run_single,
@@ -773,6 +783,11 @@ async def _run_cross_mount(
             shell=None
             if execute_fn is None
             else nested_shell(execute_fn, session.session_id),
+            requires_file_scopes=functools.partial(
+                requires_file_scopes, registry, files, cmd_name
+            )
+            if builtin_search
+            else None,
         )
     except voice.passes:
         raise
@@ -915,6 +930,7 @@ async def _run_single_mount(
     if not borrowed and _should_fan_out(
         cmd_name, paths, parts, session.cwd, registry, vfs=files
     ):
+        builtin_search = is_search_command(cmd_name) and single_parsed.builtin
         # The name plane's facts plus the dispatcher-backed start-point
         # stat. A start point only the namespace serves (a nested
         # mount's ancestor) has no backend listing, so without them the
@@ -941,7 +957,7 @@ async def _run_single_mount(
                 argv=spelled_words(parts[1:]),
                 execute_fn=execute_fn,
                 find=find_expr,
-                builtin_search=cmd_name in ("grep", "rg"),
+                builtin_search=builtin_search,
             ),
             follow=follow,
             find=find_expr,
@@ -1116,6 +1132,7 @@ def _spanning(
     own_spec: CommandSpec | None,
     parts: list[str | PathSpec],
     session: SessionState,
+    reader: NamespaceReader | None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode] | None:
     """Refuse a line whose paths span mounts its command cannot.
 
@@ -1133,6 +1150,7 @@ def _spanning(
         own_spec (CommandSpec | None): that mount's spec.
         parts (list[str | PathSpec]): the classified words.
         session (SessionState): the session.
+        reader (NamespaceReader | None): visible owners for a local search.
     """
     span_scopes = routing_scopes
     mount_prefixes = set()
@@ -1142,12 +1160,17 @@ def _spanning(
         for value in own.flag_kwargs.values():
             items = value if isinstance(value, list) else [value]
             span_scopes += [i for i in items if isinstance(i, PathSpec)]
-        mount_prefixes.add(borrowed_mount.prefix)
+        if reader is None or reader.is_mount(borrowed_mount.prefix):
+            mount_prefixes.add(borrowed_mount.prefix)
     for s in span_scopes:
-        m = registry.try_mount_for(s.virtual)
-        # a scope outside any mount contributes nothing here
-        if m is not None:
-            mount_prefixes.add(m.prefix)
+        if reader is not None:
+            owner = reader.mount_of(s) if reader.visible(s) else None
+            if owner is not None:
+                mount_prefixes.add(norm_dir(owner))
+        else:
+            m = registry.try_mount_for(s.virtual)
+            if m is not None:
+                mount_prefixes.add(m.prefix)
     if len(mount_prefixes) <= 1:
         return None
     prefixes_str = ", ".join(sorted(mount_prefixes))
@@ -1450,7 +1473,7 @@ async def handle_command(
             # grep/rg (the first positional is the pattern), right
             # after the command name for find/tree/du/ls (find's
             # expression tokens must stay behind the path).
-            if cmd_name in ("grep", "rg"):
+            if is_search_command(cmd_name):
                 parts = [*parts, operand]
             else:
                 parts = [parts[0], operand, *parts[1:]]
@@ -1492,7 +1515,7 @@ async def handle_command(
             session.cwd,
         )
         composed_search = mixed_search or (
-            cmd_name in ("grep", "rg")
+            is_search_command(cmd_name)
             and _should_fan_out(
                 cmd_name,
                 candidate.paths,
@@ -1592,7 +1615,7 @@ async def handle_command(
     # Path-valued flags count: `cp -t /other/mount/dir src` spans mounts
     # exactly like a positional destination would.
     if mixed_search or (
-        cmd_name not in ("grep", "rg")
+        not is_search_command(cmd_name)
         and not borrowed
         and is_cross_mount(
             cmd_name,
@@ -1620,23 +1643,32 @@ async def handle_command(
             stdin,
             sink,
             job_table.processes if job_table is not None else None,
+            builtin_search=mixed_search,
         )
 
+    span_reader = (
+        reader if search_grammar is not None and not mixed_search else None
+    )
+    visible_routing = (
+        routing_scopes
+        if span_reader is None
+        else [
+            path
+            for path in routing_scopes
+            if span_reader.visible(path)
+            and span_reader.mount_of(path) is not None
+        ]
+    )
     spanning = _spanning(
         cmd_name,
         cmd_str,
         registry,
-        routing_scopes,
+        visible_routing,
         own_mount if borrowed else None,
         own_spec,
-        [
-            word
-            for word in parts
-            if not isinstance(word, PathSpec) or reader.visible(word)
-        ]
-        if search_grammar is not None and borrowed
-        else parts,
+        parts,
         session,
+        span_reader,
     )
     if spanning is not None:
         return spanning
@@ -1652,7 +1684,7 @@ async def handle_command(
         else:
             mount = await registry.resolve_mount(
                 cmd_name,
-                routing_scopes,
+                visible_routing,
                 session.cwd,
                 spelled_words(parts[1:]),
                 session_access(session),

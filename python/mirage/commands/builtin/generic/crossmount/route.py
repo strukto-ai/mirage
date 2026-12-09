@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import functools
-from typing import Any, Callable, Literal, cast
+from typing import Any, Callable
 
 from mirage.commands.builtin.generic.crossmount.detect import strategy_for
 from mirage.commands.builtin.generic.crossmount.du import run_du
@@ -38,6 +38,7 @@ from mirage.commands.builtin.generic.crossmount.utils import (
 from mirage.commands.builtin.utils.stream import is_stdin, resolve_source
 from mirage.commands.config import AggregateFn
 from mirage.commands.errors import UsageError
+from mirage.commands.spec.builtins import is_search_command
 from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import read_fail_exit_code
 from mirage.context import current_caller
@@ -102,6 +103,7 @@ async def handle_cross_mount(
     diff: DiffComputer | None = None,
     ids: IdSource | None = None,
     shell: ShellFn | None = None,
+    requires_file_scopes: Callable[[str], bool] | None = None,
 ) -> CrossResult:
     """Run a command whose path operands span mounts.
 
@@ -144,12 +146,16 @@ async def handle_cross_mount(
             which a walk through the dispatcher's globs take.
         shell (ShellFn | None): runs a nested line in the session, for
             the RELAY generic that runs commands of its own (rg --pre).
+        requires_file_scopes (Callable | None): whether a directory's owner
+            can select a different search handler by filetype.
     """
     native = run_single
-    search = aggregate is None and cmd_name in ("grep", "rg")
+    search_name = (
+        cmd_name if aggregate is None and is_search_command(cmd_name) else None
+    )
     input_source = (
         resolve_source(stdin)
-        if not search
+        if search_name is None
         or (isinstance(stdin, bytes) and not isinstance(stdin, DeviceInput))
         else stdin
     )
@@ -177,10 +183,10 @@ async def handle_cross_mount(
             return body, await merge_operand_ios(
                 results, max((r.io.exit_code for r in results), default=0)
             )
-        if search:
+        if search_name is not None:
             return await run_search(
                 SearchRequest(
-                    name=cast(Literal["grep", "rg"], cmd_name),
+                    name=search_name,
                     paths=scopes,
                     texts=text_args,
                     flags=flag_kwargs,
@@ -190,6 +196,7 @@ async def handle_cross_mount(
                     run_native=run_single,
                     files=vfs,
                     cwd=cwd,
+                    requires_file_scopes=requires_file_scopes,
                     utf8=utf8_locale(
                         None
                         if session_view is None

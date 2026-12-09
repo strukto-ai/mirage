@@ -13,9 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it } from 'vitest'
+import { generic } from '../../generic_bind/factory.ts'
+import { command as registerCommand } from '../../../config.ts'
+import { Argument, CommandSpec } from '../../../spec/types.ts'
 import { IOResult, materialize } from '../../../../io/types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
-import { FileStat, FileType, PathSpec } from '../../../../types.ts'
+import { FileStat, FileType, Limit, MountMode, PathSpec } from '../../../../types.ts'
+import { RAMVFS } from '../../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { runSearch } from './search.ts'
 import type { RunSingle } from './types.ts'
 
@@ -129,3 +134,90 @@ it('releases a native pull that stalls while rg buffers its footer', async () =>
   expect(new TextDecoder().decode(await materialize(io.stderr))).toBe('prior diagnostic\n')
   expect(io.exitCode).toBe(2)
 })
+
+it.each([
+  ['grep', '-r'],
+  ['rg', ''],
+] as const)(
+  'checks filetypes inside a native directory during a composed %s',
+  async (name, recursive) => {
+    const ws = new Workspace(
+      { '/a': new RAMVFS(), '/b': new RAMVFS() },
+      { mode: MountMode.WRITE, commandLimits: { [name]: new Limit({ walkLimit: 1 }) } },
+    )
+    const builtin = generic(name)
+    const native: string[] = []
+    const privateCalls: string[] = []
+    const command = `${name} ${recursive}`
+    const targets = '/a/early /b/dir /a/later'
+    try {
+      ws.mount('/b').registerCommands(
+        registerCommand({
+          name,
+          vfs: null,
+          spec: builtin.spec,
+          fn: (accessor, paths, texts, ctx) => {
+            native.push(...paths.map((path) => path.virtual))
+            return builtin.fn(accessor, paths, texts, ctx)
+          },
+        }),
+      )
+      const setup = await ws.shell(
+        'mkdir /b/dir; echo match > /a/early; echo match > /b/dir/blocked.txt; echo match > /a/later',
+      )
+      expect(setup.exitCode).toBe(0)
+      const control = await ws.shell(`${command} match ${targets}`)
+      expect(control.exitCode).toBe(0)
+      expect(native).toEqual(['/b/dir'])
+      native.length = 0
+      ws.mount('/b').registerCommands(
+        registerCommand({
+          name,
+          vfs: null,
+          filetype: '.txt',
+          spec: new CommandSpec({
+            arguments: [new Argument('-i')],
+          }),
+          fn: (_accessor, paths) => {
+            privateCalls.push(...paths.map((path) => path.virtual))
+            return [new TextEncoder().encode('private\n'), new IOResult()]
+          },
+        }),
+      )
+      const refused = await ws.shell(`${command} match ${targets}`)
+      expect([refused.exitCode, refused.stdoutText, refused.stderrText]).toEqual([
+        2,
+        '/a/early:match\n',
+        `${name}: incompatible command grammar for /b/dir/blocked.txt\n`,
+      ])
+      const quiet = await ws.shell(`${command} -q match ${targets}`)
+      expect([quiet.exitCode, quiet.stdoutText, quiet.stderrText]).toEqual([0, '', ''])
+      expect(native).toEqual([])
+      expect(privateCalls).toEqual([])
+
+      if (name === 'rg') expect((await ws.shell("echo '*.txt' > /b/dir/.ignore")).exitCode).toBe(0)
+      const filter = name === 'grep' ? "--exclude='*.txt'" : ''
+      const excluded = await ws.shell(`${command} ${filter} match ${targets}`)
+      expect([excluded.exitCode, excluded.stdoutText, excluded.stderrText]).toEqual([
+        0,
+        '/a/early:match\n/a/later:match\n',
+        '',
+      ])
+      expect(native).toEqual([])
+      expect(privateCalls).toEqual([])
+
+      const budgetSetup = await ws.shell('rm -f /b/dir/.ignore; echo match > /b/dir/a-first')
+      expect(budgetSetup.exitCode).toBe(0)
+      const bounded = await ws.shell(`${command} match ${targets}`)
+      expect([bounded.exitCode, bounded.stdoutText, bounded.stderrText]).toEqual([
+        2,
+        '/a/early:match\n/b/dir/a-first:match\n/a/later:match\n',
+        `${name}: /b/dir: stopped after 1 files (walk_limit); narrow the path\n`,
+      ])
+      expect(native).toEqual(['/b/dir/a-first'])
+      expect(privateCalls).toEqual([])
+    } finally {
+      await ws.close()
+    }
+  },
+)

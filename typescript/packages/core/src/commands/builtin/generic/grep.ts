@@ -241,7 +241,7 @@ export function searchTargetAdmitted(f: GrepFlags, path: PathSpec, info: FileSta
   if (info.type === FileType.DIRECTORY) return f.skipDirectories !== true
   return (
     (f.skipDevices !== true || !DEVICE_TYPES.has(info.type) || isStdin(path)) &&
-    fileAdmitted(path.virtual, f.filters)
+    fileAdmitted(path.rawPath || path.virtual, f.filters)
   )
 }
 

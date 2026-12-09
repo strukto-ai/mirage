@@ -72,13 +72,14 @@ async def owned_scopes(
     walked: bool = False,
     follow_links: bool = False,
     ancestors: tuple[str, ...] = (),
+    *,
+    split_directory: Callable[[str], bool] | None = None,
 ) -> AsyncGenerator[OwnedScope, None]:
     """Yield maximal scopes with one owner, without reading file contents.
 
-    Only directories that can reach a mount boundary are expanded. Dispatcher
-    listings supply visible children and shadowed backend entries never
-    become delegated operands. Iteration is lazy so a reducer can stop
-    before another subtree is even listed.
+    Expand directories that reach a mount boundary or need per-file
+    routing. Dispatcher listings supply visible children. Iteration is
+    lazy so a reducer can stop before another subtree is listed.
 
     Args:
         path (PathSpec): One operand, retaining its typed spelling.
@@ -88,6 +89,8 @@ async def owned_scopes(
         walked (bool): Whether this entry was discovered below an operand.
         follow_links (bool): Follow links encountered below an operand.
         ancestors (tuple[str, ...]): Resolved directories on the active walk.
+        split_directory (Callable | None): Whether this directory needs
+            its files dispatched separately.
     """
     mounts = mount_view(vfs)
     if path.walk_error is not None or is_stdin(path):
@@ -123,7 +126,11 @@ async def owned_scopes(
             mounts.descendants(path.virtual) if mounts is not None else []
         )
         if info.type != FileType.DIRECTORY or not (
-            boundaries or follow_links and links_cross_mount(path.virtual, vfs)
+            boundaries
+            or follow_links
+            and links_cross_mount(path.virtual, vfs)
+            or split_directory is not None
+            and split_directory(path.virtual)
         ):
             yield OwnedScope(path, walked, info)
             return
@@ -147,7 +154,14 @@ async def owned_scopes(
         )
         async with aclosing(
             owned_scopes(
-                child, dispatch, vfs, admit, True, follow_links, ancestors
+                child,
+                dispatch,
+                vfs,
+                admit,
+                True,
+                follow_links,
+                ancestors,
+                split_directory=split_directory,
             )
         ) as subtree:
             async for scope in subtree:
