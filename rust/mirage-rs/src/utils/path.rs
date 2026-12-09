@@ -73,6 +73,20 @@ pub fn rstrip_slash(path: &[u8]) -> &[u8] {
     &path[..end]
 }
 
+/// `path` in its directory form, one slash at each end, the root a lone
+/// slash: the form a prefix comparison needs, so `/a/` cannot match `/ab`.
+pub fn norm_dir(path: &[u8]) -> Text {
+    let start = path.iter().position(|c| *c != SLASH).unwrap_or(path.len());
+    let body = rstrip_slash(&path[start..]);
+    let mut out = Vec::with_capacity(body.len() + 2);
+    out.push(SLASH);
+    if !body.is_empty() {
+        out.extend_from_slice(body);
+        out.push(SLASH);
+    }
+    out
+}
+
 /// Resolve `.` and `..` and collapse repeated slashes without touching
 /// any store, as POSIX `normpath` does, a leading `//` one slash too.
 pub fn posix_normpath(path: &[u8]) -> Text {
@@ -350,6 +364,14 @@ mod tests {
 
     fn text(value: &str) -> Text {
         value.as_bytes().to_vec()
+    }
+
+    #[test]
+    fn a_directory_form_has_one_slash_at_each_end() {
+        assert_eq!(norm_dir(b"data/s"), text("/data/s/"));
+        assert_eq!(norm_dir(b"//data//"), text("/data/"));
+        assert_eq!(norm_dir(b""), text("/"));
+        assert_eq!(norm_dir(b"///"), text("/"));
     }
 
     #[test]

@@ -197,6 +197,11 @@ class MountRegistry:
         self.observer: Observer | None = None
         self.diff: DiffComputer | None = None
         self._mounts: list[MountEntry] = []
+        # Moves with every change to the mount table, so a copy of it
+        # knows when to take it again; and whether any mount's callback
+        # decides who is told of it.
+        self._version = 0
+        self._viewed = False
         # ``mount_rows`` as last built; a mount, an unmount or the
         # anchor changing clears it.
         self._rows: list[MountRow] | None = None
@@ -653,6 +658,7 @@ class MountRegistry:
             self._attach_manager(m)
             self._mounts.append(m)
             self._mounts.sort(key=lambda x: len(x.prefix), reverse=True)
+            self._table_changed()
             self.changes.note(norm_prefix)
             if norm_prefix == "/":
                 self._root = m
@@ -716,6 +722,7 @@ class MountRegistry:
             if m.prefix == norm_prefix:
                 del self._mounts[i]
                 self._rows = None
+                self._table_changed()
                 self.changes.note(norm_prefix)
                 if m is self._root:
                     self._root = None
@@ -1297,10 +1304,33 @@ class MountRegistry:
             if m.visible is None or m.visible(session_id)
         ]
 
+    @property
+    def version(self) -> int:
+        """A count that moves whenever the mount table changes: a mount,
+        an unmount, or a row changed in place (``rows_changed``)."""
+        return self._version
+
+    def _table_changed(self) -> None:
+        self._version += 1
+        self._viewed = any(m.visible is not None for m in self._mounts)
+
+    def hidden_views(self) -> list[int]:
+        """The places in ``mounts()`` of the mounts a callback keeps from
+        the session the current context runs as (a document view it has
+        not opened), the ones ``visible_mounts`` leaves out."""
+        if not self._viewed:
+            return []
+        return [
+            at
+            for at, m in enumerate(self._mounts)
+            if m.visible is not None and not m.visible(None)
+        ]
+
     def rows_changed(self) -> None:
         """Say a mount's row changed in place (its mode, who is told of
         it), so ``mount_rows`` builds afresh."""
         self._rows = None
+        self._table_changed()
 
     def mount_rows(self) -> list[MountRow]:
         """One row per registered mount, for the namespace reader the

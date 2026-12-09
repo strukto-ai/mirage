@@ -1,9 +1,11 @@
 use std::collections::HashSet;
 
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyInt, PyIterator, PyList, PyTuple};
-use streams::workspace::dispatcher::{self, Errno, Event, Op, PathSpec, Subject, Walk, Which};
-use streams::workspace::mount::namespace::{Change, Namespace as Inner, NodeMeta, Owner};
+use pyo3::types::{PyBytes, PyDict, PyInt, PyIterator, PyList, PyTuple};
+use streams::workspace::dispatcher::{
+    self, Checked, Entry, Errno, Event, Held, Op, PathSpec, StatAnswer, Subject, Walk, Which,
+};
+use streams::workspace::mount::namespace::{Change, Namespace as Inner, NodeMeta, Owner, Patch};
 
 use crate::text::{from_utf8, utf8_of};
 
@@ -288,6 +290,47 @@ fn events_py<'py>(py: Python<'py>, events: &[Event]) -> PyResult<Bound<'py, PyLi
     Ok(list)
 }
 
+/// What the namespace sets on a stat row, as the keywords a row is
+/// replaced with: only the fields it sets, the modified time as epoch
+/// seconds for the host to write as its stamp.
+fn patch_py<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyDict>> {
+    let fields = PyDict::new(py);
+    fields.set_item("dev", patch.dev)?;
+    if let Some(name) = &patch.name {
+        fields.set_item("name", from_utf8(py, name)?)?;
+    }
+    if let Some(mode) = patch.mode {
+        fields.set_item("mode", mode)?;
+    }
+    if patch.uid.is_some() {
+        fields.set_item("uid", owner_py(py, &patch.uid)?)?;
+    }
+    if patch.gid.is_some() {
+        fields.set_item("gid", owner_py(py, &patch.gid)?)?;
+    }
+    if let Some(atime) = &patch.atime {
+        fields.set_item("atime", from_utf8(py, atime)?)?;
+    }
+    if let Some(modified) = patch.modified {
+        fields.set_item("modified", modified)?;
+    }
+    if let Some(nlink) = patch.nlink {
+        fields.set_item("nlink", nlink)?;
+    }
+    Ok(fields)
+}
+
+/// What a store holds at a folder, from its code: 0 nothing, 1 a
+/// directory, 2 something else, 3 not asked.
+fn checked_of(code: u8) -> Checked {
+    match code {
+        0 => Checked::Missing,
+        1 => Checked::Directory,
+        2 => Checked::Other,
+        _ => Checked::Unchecked,
+    }
+}
+
 /// The node table mirage-rs keeps (`Namespace` in mirage-rs), asked by the
 /// workspace's namespace, which keeps its store.
 #[pyclass(module = "mirage._rs")]
@@ -319,6 +362,117 @@ impl Namespace {
 
     fn __len__(&self) -> usize {
         self.0.len()
+    }
+
+    /// Take `prefixes` as the mount table, in the registry's order.
+    fn set_mounts(&mut self, prefixes: &Bound<'_, PyAny>) -> PyResult<()> {
+        let held = texts_of(prefixes)?;
+        let slices: Vec<&[u8]> = held.iter().map(Vec::as_slice).collect();
+        self.0.set_mounts(&slices);
+        Ok(())
+    }
+
+    /// The device `path` is on; `hidden` names by place the mounts a
+    /// callback keeps from the caller's session.
+    fn device(&self, path: &Bound<'_, PyAny>, hidden: Vec<usize>) -> PyResult<u64> {
+        Ok(dispatcher::device(&self.0, &hidden, &utf8_of(path)?))
+    }
+
+    /// The name and link count of the directory `path` stats as where it
+    /// exists only as namespace structure, or None.
+    fn namespace_stat<'py>(
+        &self,
+        py: Python<'py>,
+        path: &Bound<'py, PyAny>,
+        vis: Option<&[u8]>,
+        hidden: Vec<usize>,
+    ) -> PyResult<Option<(Bound<'py, PyAny>, u64)>> {
+        let vis = visibility(vis)?;
+        let prefixes = self.0.mount_prefixes(&hidden);
+        streams::view::namespace_view::namespace_stat(
+            vis.as_deref(),
+            &prefixes,
+            &self.0,
+            &utf8_of(path)?,
+        )
+        .map(|(name, nlink)| Ok((from_utf8(py, &name)?, nlink)))
+        .transpose()
+    }
+
+    /// The stat of `path` as the dispatcher answers it, from its store's
+    /// row as `(directory, root, dated, nlink)`, None for a miss, and the
+    /// codes of what the store holds at each folder asked so far: `(0,
+    /// None)` for a miss that stands, `(1, names)` to ask the store about
+    /// each name below the path, `(2, fields)` for a directory the
+    /// namespace makes, `(3, fields)` for the row with `fields` set.
+    #[allow(clippy::too_many_arguments)]
+    fn stat_answer<'py>(
+        &self,
+        py: Python<'py>,
+        path: &Bound<'py, PyAny>,
+        vis: Option<&[u8]>,
+        hidden: Vec<usize>,
+        held: Option<(bool, bool, bool, Option<u64>)>,
+        checked: Vec<u8>,
+    ) -> PyResult<(u8, Bound<'py, PyAny>)> {
+        let vis = visibility(vis)?;
+        let held = held.map(|(directory, root, dated, nlink)| Held {
+            directory,
+            root,
+            dated,
+            nlink,
+        });
+        let checked: Vec<Checked> = checked.into_iter().map(checked_of).collect();
+        let answer = dispatcher::stat_answer(
+            &self.0,
+            vis.as_deref(),
+            &hidden,
+            &utf8_of(path)?,
+            held,
+            &checked,
+        );
+        Ok(match answer {
+            StatAnswer::Missing => (0, py.None().into_bound(py)),
+            StatAnswer::Check(names) => (1, paths_py(py, &names)?.into_any()),
+            StatAnswer::Made(patch) => (2, patch_py(py, &patch)?.into_any()),
+            StatAnswer::Row(patch) => (3, patch_py(py, &patch)?.into_any()),
+        })
+    }
+
+    /// What the dispatcher sets on each row of a subtree read of `path`,
+    /// each entry given as `(rel, dated, nlink)`, as the fields of
+    /// `stat_answer`.
+    fn tree_answer<'py>(
+        &self,
+        py: Python<'py>,
+        path: &Bound<'py, PyAny>,
+        vis: Option<&[u8]>,
+        hidden: Vec<usize>,
+        entries: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let vis = visibility(vis)?;
+        let held = entries
+            .try_iter()?
+            .map(|item| {
+                let (rel, dated, nlink): (Bound<'_, PyAny>, bool, Option<u64>) = item?.extract()?;
+                Ok((utf8_of(&rel)?.into_owned(), dated, nlink))
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        let entries: Vec<Entry<'_>> = held
+            .iter()
+            .map(|(rel, dated, nlink)| Entry {
+                rel,
+                dated: *dated,
+                nlink: *nlink,
+            })
+            .collect();
+        let patches =
+            dispatcher::tree_answer(&self.0, vis.as_deref(), &hidden, &utf8_of(path)?, &entries);
+        let list = PyList::empty(py);
+        for patch in &patches {
+            list.append(patch_py(py, patch)?)?;
+        }
+        Ok(list)
     }
 
     /// The walk of an op and, where it needs no probe, its follow, as event

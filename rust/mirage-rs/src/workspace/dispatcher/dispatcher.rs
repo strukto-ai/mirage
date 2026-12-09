@@ -7,7 +7,9 @@ use crate::policy::stream::visibility_matcher;
 use crate::utils::path::{
     Cycle, Text, ends_at_dot, parent, points, posix_normpath, rstrip_slash, trace_symlinks,
 };
-use crate::workspace::mount::namespace::Namespace;
+use crate::utils::stat_view::ident;
+use crate::view::namespace_view::{namespace_folders, namespace_stat};
+use crate::workspace::mount::namespace::{Namespace, Patch, overlay};
 
 pub use crate::commands::builtin::utils::paths::{
     DotRefusal, DotWalk, PathSpec, dot_refusal, hidden_walk, walk_spelling,
@@ -455,6 +457,186 @@ pub fn follow(
     walker.out
 }
 
+/// A store's stat row, as far as the namespace's answer reads it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Held {
+    pub directory: bool,
+    /// Its name is `/`: a mount root answering as its backend's own root.
+    pub root: bool,
+    /// It carries a modified time.
+    pub dated: bool,
+    pub nlink: Option<u64>,
+}
+
+/// What a store holds at a folder the namespace adds to a directory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Checked {
+    /// Nothing: the folder is the namespace's alone.
+    Missing,
+    Directory,
+    /// Something that is not a directory.
+    Other,
+    /// The store could not be asked.
+    Unchecked,
+}
+
+/// How the dispatcher answers a stat its store answered.
+#[derive(Clone, Debug, PartialEq)]
+pub enum StatAnswer {
+    /// Nothing stands at the path: the store's miss stands.
+    Missing,
+    /// Stat each name below the path in its store, in order, and answer
+    /// again with what each holds.
+    Check(Vec<Text>),
+    /// A directory the namespace makes where the store holds nothing: its
+    /// name and link count, dated by the namespace, then the overlay and
+    /// the device.
+    Made(Patch),
+    /// The store's row, with what the namespace sets on it.
+    Row(Patch),
+}
+
+/// A row of a subtree read, as far as the namespace's answer reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Entry<'a> {
+    /// Its path below the directory read.
+    pub rel: &'a [u8],
+    /// It carries a modified time.
+    pub dated: bool,
+    pub nlink: Option<u64>,
+}
+
+/// The device `path` is on: its serving mount's, or where none serves it
+/// the namespace's own, the one a root mount would have. A runtime reports
+/// it as a guest's st_dev, so `stat %d` and `os.stat` name one device, and
+/// a walk tells a mount boundary by it.
+pub fn device(table: &Namespace, hidden: &[usize], path: &[u8]) -> u64 {
+    ident(table.mount_of(path, hidden).unwrap_or(b"/"))
+}
+
+/// The stat of `path` as the dispatcher answers it, from the row its store
+/// answered (`held`, None for a miss) and what the store holds at each
+/// folder asked of it so far (`checked`). A miss stands unless a mount or
+/// a link below makes the path a directory. A mount's root answers in its
+/// store as the store's own root, and is named here as it is mounted. A
+/// directory gains a link for each folder the namespace adds to it that
+/// its store holds no directory at, as a mount point is a folder of the
+/// directory it sits in on Linux; a store that counts no links keeps its
+/// count unknown, and a folder its store could not be asked about is left
+/// to the store's count. Then the overlay, and the device.
+pub fn stat_answer(
+    table: &Namespace,
+    vis: Option<&VisibilityMatcher>,
+    hidden: &[usize],
+    path: &[u8],
+    held: Option<Held>,
+    checked: &[Checked],
+) -> StatAnswer {
+    let mut patch = Patch {
+        dev: device(table, hidden, path),
+        ..Patch::default()
+    };
+    let Some(held) = held else {
+        let prefixes = table.mount_prefixes(hidden);
+        let Some((name, nlink)) = namespace_stat(vis, &prefixes, table, path) else {
+            return StatAnswer::Missing;
+        };
+        patch.name = Some(name);
+        patch.nlink = Some(nlink);
+        overlay(table.node(path), true, &mut patch);
+        return StatAnswer::Made(patch);
+    };
+    if let (true, Some(nlink)) = (held.directory, held.nlink) {
+        let prefixes = table.mount_prefixes(hidden);
+        let folders = namespace_folders(vis, &prefixes, table, path);
+        if checked.len() < folders.len() {
+            return StatAnswer::Check(folders.into_iter().collect());
+        }
+        let added = checked
+            .iter()
+            .filter(|held| matches!(held, Checked::Missing | Checked::Other))
+            .count() as u64;
+        if added > 0 {
+            patch.nlink = Some(nlink + added);
+        }
+    }
+    if held.root {
+        let name = rstrip_slash(path).rsplit(|c| *c == b'/').next();
+        if let Some(name) = name.filter(|name| !name.is_empty()) {
+            patch.name = Some(name.to_vec());
+        }
+    }
+    overlay(table.node(path), held.dated, &mut patch);
+    StatAnswer::Row(patch)
+}
+
+/// What the dispatcher sets on each row of a subtree read of `path`, in
+/// order: a link for each mount point a directory in it holds that the
+/// read holds nothing at, as `stat_answer` counts one for a stat, then the
+/// overlay of the entry's path, and the device.
+pub fn tree_answer(
+    table: &Namespace,
+    vis: Option<&VisibilityMatcher>,
+    hidden: &[usize],
+    path: &[u8],
+    entries: &[Entry<'_>],
+) -> Vec<Patch> {
+    let dev = device(table, hidden, path);
+    let base = rstrip_slash(path);
+    let mut under = base.to_vec();
+    under.push(b'/');
+    let mut folders: Vec<&[u8]> = Vec::new();
+    for prefix in table.mount_prefixes(hidden) {
+        let point = rstrip_slash(prefix);
+        let Some(rel) = point.strip_prefix(under.as_slice()) else {
+            continue;
+        };
+        if !path_visible(vis, prefix) {
+            continue;
+        }
+        let ends = rel.iter().enumerate().filter(|(_, c)| **c == b'/');
+        for (end, _) in ends.skip(1) {
+            folders.push(&rel[..end]);
+        }
+        if rel.contains(&b'/') {
+            folders.push(rel);
+        }
+    }
+    folders.sort_unstable();
+    folders.dedup();
+    let mut added: Vec<(&[u8], u64)> = Vec::new();
+    for folder in folders {
+        if entries.iter().any(|entry| entry.rel == folder) {
+            continue;
+        }
+        let parent = &folder[..folder.iter().rposition(|c| *c == b'/').unwrap_or(0)];
+        match added.iter_mut().find(|(held, _)| *held == parent) {
+            Some((_, count)) => *count += 1,
+            None => added.push((parent, 1)),
+        }
+    }
+    let mut key = under;
+    let stem = key.len();
+    entries
+        .iter()
+        .map(|entry| {
+            let mut patch = Patch {
+                dev,
+                ..Patch::default()
+            };
+            if let Some(nlink) = entry.nlink
+                && let Some((_, count)) = added.iter().find(|(held, _)| *held == entry.rel)
+            {
+                patch.nlink = Some(nlink + count);
+            }
+            key.truncate(stem);
+            key.extend_from_slice(entry.rel);
+            overlay(table.node(&key), entry.dated, &mut patch);
+            patch
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -649,5 +831,158 @@ mod tests {
             events.last(),
             Some(&Event::Refuse(Errno::Eloop, Subject::Walked(Which::Path)))
         );
+    }
+
+    fn mounted(links: &[(&str, &str)], prefixes: &[&str]) -> Namespace {
+        let mut table = table(links);
+        let prefixes: Vec<&[u8]> = prefixes.iter().map(|prefix| prefix.as_bytes()).collect();
+        table.set_mounts(&prefixes);
+        table
+    }
+
+    fn directory(nlink: u64) -> Held {
+        Held {
+            directory: true,
+            dated: true,
+            nlink: Some(nlink),
+            ..Held::default()
+        }
+    }
+
+    #[test]
+    fn a_path_is_on_its_longest_mount_and_the_first_of_equals() {
+        let table = mounted(&[], &["/", "/data", "/data/s/", "/data/"]);
+        assert_eq!(device(&table, &[], b"/data/s/f"), ident(b"/data/s/"));
+        assert_eq!(device(&table, &[], b"/data/f"), ident(b"/data/"));
+        assert_eq!(device(&table, &[2], b"/data/s/f"), ident(b"/data/"));
+        assert_eq!(device(&table, &[], b"/etc"), ident(b"/"));
+        assert_eq!(device(&mounted(&[], &[]), &[], b"/etc"), ident(b"/"));
+    }
+
+    #[test]
+    fn a_mount_root_is_named_as_mounted_and_a_file_gains_no_link() {
+        let table = mounted(&[], &["/data/"]);
+        let root = Held {
+            root: true,
+            nlink: Some(1),
+            ..Held::default()
+        };
+        let StatAnswer::Row(patch) = stat_answer(&table, None, &[], b"/data/", Some(root), &[])
+        else {
+            panic!("a row")
+        };
+        assert_eq!(patch.name, Some(text("data")));
+        assert_eq!(patch.nlink, None);
+        assert_eq!(patch.dev, ident(b"/data/"));
+        let StatAnswer::Row(patch) = stat_answer(&table, None, &[], b"/", Some(root), &[]) else {
+            panic!("a row")
+        };
+        assert_eq!(patch.name, None);
+    }
+
+    #[test]
+    fn a_directory_counts_each_folder_its_store_holds_no_directory_at() {
+        let table = mounted(&[("/data/x/l", "/f")], &["/data/", "/data/a/", "/data/b/"]);
+        let asked = stat_answer(&table, None, &[], b"/data", Some(directory(2)), &[]);
+        assert_eq!(
+            asked,
+            StatAnswer::Check(vec![text("a"), text("b"), text("x")])
+        );
+        let checked = [Checked::Missing, Checked::Directory, Checked::Unchecked];
+        let StatAnswer::Row(patch) =
+            stat_answer(&table, None, &[], b"/data", Some(directory(2)), &checked)
+        else {
+            panic!("a row")
+        };
+        assert_eq!(patch.nlink, Some(3));
+        let unknown = Held {
+            nlink: None,
+            ..directory(2)
+        };
+        assert!(matches!(
+            stat_answer(&table, None, &[], b"/data", Some(unknown), &[]),
+            StatAnswer::Row(Patch { nlink: None, .. })
+        ));
+    }
+
+    #[test]
+    fn a_miss_stands_unless_the_namespace_makes_a_directory_there() {
+        let table = mounted(&[], &["/data/", "/data/x/y/"]);
+        assert_eq!(
+            stat_answer(&table, None, &[], b"/data/z", None, &[]),
+            StatAnswer::Missing
+        );
+        let StatAnswer::Made(patch) = stat_answer(&table, None, &[], b"/data/x", None, &[]) else {
+            panic!("a made directory")
+        };
+        assert_eq!(patch.name, Some(text("x")));
+        assert_eq!(patch.nlink, Some(3));
+        assert_eq!(patch.dev, ident(b"/data/"));
+        assert_eq!(
+            stat_answer(&table, None, &[1], b"/data/x", None, &[]),
+            StatAnswer::Missing
+        );
+    }
+
+    #[test]
+    fn the_overlay_lays_over_a_row_and_fills_a_missing_time() {
+        let mut table = mounted(&[], &["/data/"]);
+        table.load(
+            vec![(
+                text("/data/f"),
+                NodeMeta {
+                    mode: Some(0o600),
+                    observed_mtime: Some(7.0),
+                    ..NodeMeta::default()
+                },
+            )],
+            false,
+            0.0,
+        );
+        let file = Held::default();
+        let StatAnswer::Row(patch) = stat_answer(&table, None, &[], b"/data/f", Some(file), &[])
+        else {
+            panic!("a row")
+        };
+        assert_eq!((patch.mode, patch.modified), (Some(0o600), Some(7.0)));
+    }
+
+    #[test]
+    fn a_tree_counts_deeper_mount_points_and_lays_each_overlay() {
+        let mut table = mounted(&[], &["/data/", "/data/a/m/", "/data/a/b/n/"]);
+        table.load(
+            vec![(
+                text("/data/a/f"),
+                NodeMeta {
+                    mtime: Some(3.0),
+                    ..NodeMeta::default()
+                },
+            )],
+            false,
+            0.0,
+        );
+        let entries = [
+            Entry {
+                rel: b"a",
+                dated: true,
+                nlink: Some(2),
+            },
+            Entry {
+                rel: b"a/b",
+                dated: true,
+                nlink: Some(2),
+            },
+            Entry {
+                rel: b"a/f",
+                dated: true,
+                nlink: Some(1),
+            },
+        ];
+        let patches = tree_answer(&table, None, &[], b"/data", &entries);
+        assert_eq!(patches[0].nlink, Some(3));
+        assert_eq!(patches[1].nlink, Some(3));
+        assert_eq!(patches[2].nlink, None);
+        assert_eq!(patches[2].modified, Some(3.0));
+        assert!(patches.iter().all(|patch| patch.dev == ident(b"/data/")));
     }
 }

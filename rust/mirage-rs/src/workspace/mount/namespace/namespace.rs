@@ -5,7 +5,7 @@ use foldhash::fast::RandomState;
 use hashbrown::hash_table::{Entry, HashTable};
 
 use crate::utils::path::{
-    Cycle, Text, ancestors, glob_prefix_matcher, resolve_symlinks, rstrip_slash,
+    Cycle, Text, ancestors, glob_prefix_matcher, norm_dir, resolve_symlinks, rstrip_slash,
 };
 
 const SLASH: u8 = b'/';
@@ -207,6 +207,18 @@ impl Node {
         (self.set & MODE != 0).then_some(self.mode)
     }
 
+    pub fn uid(&self) -> Option<&Owner> {
+        self.rare.as_deref().and_then(|rare| rare.uid.as_ref())
+    }
+
+    pub fn gid(&self) -> Option<&Owner> {
+        self.rare.as_deref().and_then(|rare| rare.gid.as_ref())
+    }
+
+    pub fn atime(&self) -> Option<&[u8]> {
+        self.rare.as_deref().and_then(|rare| rare.atime.as_deref())
+    }
+
     /// Whether the node sets an owner, a group, an access time or an
     /// extended attribute.
     pub fn has_rare(&self) -> bool {
@@ -232,9 +244,9 @@ impl Node {
 
 /// The node table: every symlink and attribute overlay by virtual path,
 /// in the order each path was first set, and every question asked of
-/// it. The host keeps the store each change is written to and asks the
-/// mount table for what only it knows (whether `/bin` is free, the mounts
-/// under a path); nothing here does I/O.
+/// it, beside the mount prefixes the host's registry holds. The host
+/// keeps the store each change is written to and the mounts themselves;
+/// nothing here does I/O.
 #[derive(Debug, Default)]
 pub struct Namespace {
     nodes: HashTable<Box<Node>>,
@@ -242,6 +254,8 @@ pub struct Namespace {
     next: u64,
     /// How many nodes are links.
     links: usize,
+    /// Each mount's prefix in its directory form, in the registry's order.
+    mounts: Vec<Text>,
 }
 
 impl Namespace {
@@ -276,6 +290,39 @@ impl Namespace {
         }
     }
 
+    /// Take `prefixes` as the mount table, in the registry's order.
+    pub fn set_mounts(&mut self, prefixes: &[&[u8]]) {
+        self.mounts = prefixes.iter().map(|prefix| norm_dir(prefix)).collect();
+    }
+
+    /// The prefixes of the mounts a call is told of, in directory form:
+    /// every mount but those `hidden` names by place, the views a callback
+    /// keeps from the caller's session.
+    pub fn mount_prefixes(&self, hidden: &[usize]) -> Vec<&[u8]> {
+        self.mounts
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| !hidden.contains(at))
+            .map(|(_, prefix)| prefix.as_slice())
+            .collect()
+    }
+
+    /// The prefix of the mount serving `path` among those a call is told
+    /// of: the longest prefix the path lies under, the first of equals.
+    pub fn mount_of(&self, path: &[u8], hidden: &[usize]) -> Option<&[u8]> {
+        let target = norm_dir(path);
+        let mut found: Option<&[u8]> = None;
+        for (at, prefix) in self.mounts.iter().enumerate() {
+            if target.starts_with(prefix)
+                && found.is_none_or(|held| prefix.len() > held.len())
+                && !hidden.contains(&at)
+            {
+                found = Some(prefix);
+            }
+        }
+        found
+    }
+
     pub fn len(&self) -> usize {
         self.nodes.len()
     }
@@ -307,6 +354,14 @@ impl Namespace {
             .into_iter()
             .filter_map(|node| Some((node.path(), node.target()?)))
             .collect()
+    }
+
+    /// Every link's path, in no order.
+    pub fn link_paths(&self) -> impl Iterator<Item = &[u8]> {
+        self.nodes
+            .iter()
+            .filter(|node| node.is_link())
+            .map(|node| node.path())
     }
 
     /// Whether the node at `path` is a link.

@@ -71,7 +71,8 @@ def operand_name(path: PathSpec) -> str:
     """What a stat row's ``name`` should say for this operand.
 
     The basename, or ``/`` for the workspace root, which is the spelling
-    ``namespace_stat`` already uses for a namespace-only directory.
+    ``Namespace.namespace_stat`` already uses for a namespace-only
+    directory.
 
     Args:
         path (PathSpec): the operand.

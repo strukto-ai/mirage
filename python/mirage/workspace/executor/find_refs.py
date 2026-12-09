@@ -24,7 +24,6 @@ from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.expand.classify.path import classify_bare_path
 from mirage.workspace.mount import MountRegistry
 from mirage.workspace.mount.namespace import Namespace
-from mirage.workspace.mount.namespace.overlay import merge_overlay_stat
 
 
 def missing_reference_line(ref: str, utf8: bool = False) -> bytes:
@@ -71,9 +70,10 @@ async def reference_stat(
 
     Args:
         virtual (str): the reference's absolute virtual path.
-        stat_path (StatPath): the dispatcher's stat probe.
+        stat_path (StatPath): the dispatcher's stat probe, whose rows
+            carry the attribute overlay.
         namespace (Namespace | None): the name plane, whose node table
-            holds the links and whose attr overlay may hold the mtime.
+            holds the links.
         follow (bool): whether the leading option follows links.
 
     Raises:
@@ -84,17 +84,11 @@ async def reference_stat(
     links = namespace.session_links()
     own = links.link_stat_at(virtual)
     if own is None:
-        stat = await stat_path(virtual)
-        if stat is None:
-            return None
-        return merge_overlay_stat(namespace.meta_for(virtual), stat)
+        return await stat_path(virtual)
     if not follow:
         return own
-    target = links.follow(virtual)
-    stat = await stat_path(target)
-    if stat is None:
-        return own
-    return merge_overlay_stat(namespace.meta_for(target), stat)
+    stat = await stat_path(links.follow(virtual))
+    return own if stat is None else stat
 
 
 def entry_paths(
