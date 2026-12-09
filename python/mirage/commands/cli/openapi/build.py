@@ -37,6 +37,24 @@ from mirage.core.openapi.types import OpenAPIOperation, OpenAPISource
 from mirage.types import JsonValue
 
 
+def _no_option_name(operation: OpenAPIOperation) -> str | None:
+    """Why an operation's inputs cannot each become an option, or None.
+
+    Args:
+        operation (OpenAPIOperation): the operation.
+    """
+    try:
+        flag_leaf(
+            operation.name,
+            operation.description,
+            operation.input_schema,
+            HELP_LIMIT,
+        )
+    except ValueError as error:
+        return str(error)
+    return None
+
+
 def leaf(
     operation: OpenAPIOperation, flags: bool = True
 ) -> tuple[CommandSpec, tuple[FlagInput, ...] | None]:
@@ -153,5 +171,6 @@ async def openapi_cli(
         validated.operations,
         validated.base_url,
         validated.unsupported,
+        _no_option_name if validated.flags else None,
     )
     return build_cli(replace(source, flags=validated.flags))

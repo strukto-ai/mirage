@@ -137,6 +137,44 @@ async def test_openapi_cli_passes_base_url_and_unsupported(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "setting, outcome",
+    [
+        ({}, ["list-items"]),
+        ({"flags": False}, ["list-items", "search-items"]),
+        (
+            {"unsupported": "refuse"},
+            "operations that cannot become commands: search-items "
+            "(property 'help' has no option name of its own)",
+        ),
+    ],
+)
+async def test_an_input_with_no_option_name_is_unsupported_under_flags(
+    setting, outcome
+):
+    help_query = {"name": "help", "in": "query", "schema": {"type": "string"}}
+    paths = {
+        "/items": {"get": {"operationId": "listItems", "description": "l"}},
+        "/search": {
+            "get": {
+                "operationId": "searchItems",
+                "description": "s",
+                "parameters": [help_query],
+            }
+        },
+    }
+    document = {"openapi": "3.0.0", "paths": paths}
+    config = {"spec": "./m.json", "base_url": "http://x", **setting}
+    if isinstance(outcome, list):
+        cli = await openapi_cli(config, document)
+        assert [leaf.name for leaf in cli.spec.subcommands] == outcome
+        return
+    with pytest.raises(OpenAPISpecError) as caught:
+        await openapi_cli(config, document)
+    assert str(caught.value) == outcome
+
+
+@pytest.mark.asyncio
 async def test_a_path_without_its_document_is_refused():
     with pytest.raises(OpenAPISpecError) as caught:
         await openapi_cli({"spec": "./items.yaml", "base_url": "http://x"})

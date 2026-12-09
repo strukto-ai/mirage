@@ -128,6 +128,36 @@ describe('openapiCli', () => {
     expect(await refusal(() => openapiCli(config, document))).toBe(message)
   })
 
+  it.each([
+    [{}, ['list-items']],
+    [{ flags: false }, ['list-items', 'search-items']],
+    [
+      { unsupported: 'refuse' },
+      "operations that cannot become commands: search-items (property 'help' has no option name of its own)",
+    ],
+  ])(
+    'takes an input with no option name as unsupported under flags (%j)',
+    async (setting, outcome) => {
+      const helpQuery = { name: 'help', in: 'query', schema: { type: 'string' } }
+      const document = {
+        openapi: '3.0.0',
+        paths: {
+          '/items': { get: { operationId: 'listItems', description: 'l' } },
+          '/search': {
+            get: { operationId: 'searchItems', description: 's', parameters: [helpQuery] },
+          },
+        },
+      }
+      const config = { spec: './m.json', base_url: 'http://x', ...setting }
+      if (Array.isArray(outcome)) {
+        const cli = await openapiCli(config, document)
+        expect(cli.spec.subcommands.map((leaf) => leaf.name)).toEqual(outcome)
+        return
+      }
+      expect(await refusal(() => openapiCli(config, document))).toBe(outcome)
+    },
+  )
+
   it('uses a given document as is', async () => {
     const cli = await openapiCli(
       { spec: './items.yaml', base_url: 'http://x', operations: ['listItems'] },

@@ -23,6 +23,16 @@ import { CLI, CLIHandler, type CLIVerbFn, type FlagInput } from '../types.ts'
 import { callOperation } from './call.ts'
 import { HELP_LIMIT, NAME, READ_METHODS } from './constants.ts'
 
+/** Why an operation's inputs cannot each become an option, or null. */
+function noOptionName(operation: OpenAPIOperation): string | null {
+  try {
+    flagLeaf(operation.name, operation.description, operation.inputSchema, HELP_LIMIT)
+  } catch (error) {
+    return (error as Error).message
+  }
+  return null
+}
+
 /**
  * One operation's subcommand, taking one option per argument, or without
  * `flags` one JSON object; and its options, null for the JSON object. Throws
@@ -116,6 +126,7 @@ export async function openapiCli(
     validated.operations ?? null,
     validated.baseUrl,
     validated.unsupported,
+    validated.flags ? noOptionName : null,
   )
   return buildCli({ ...source, flags: validated.flags })
 }

@@ -155,7 +155,9 @@ An operation cannot become a command when it:
   goes under `body` whole;
 - has a parameter without a name, or one not in the path, query, header or
   cookie, or in a style the CLI cannot write;
-- has schemas past the size limit, or two inputs that become one key.
+- has schemas past the size limit, or two inputs that become one key;
+- with `flags` on, has an input with no option name of its own, such as
+  one named `help` (`flags: false` takes it in the JSON object).
 
 Under either setting the spec is refused when an operation named in
 `operations` is one of these
