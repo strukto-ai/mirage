@@ -1325,7 +1325,14 @@ if pid == 0:
     let captured: Vec<String> = paths(&first.entries());
     assert!(captured.contains(&"bg".to_owned()), "{captured:?}");
     assert!(captured.contains(&"m.bin".to_owned()), "{captured:?}");
-    let second = guest.exec("r2", json!({}), "true");
+    // Two more appends to `bg` mean the thawed writer finished at least one
+    // whole loop, so `m.bin` holds a counter the first seal never saw.
+    let second = guest.exec(
+        "r2",
+        json!({}),
+        "s=$(stat -c %s bg); for _ in $(seq 500); do \
+         [ \"$(stat -c %s bg)\" -ge $((s + 2)) ] && break; sleep 0.01; done",
+    );
     assert_eq!(second.frame["sealed"]["proof"], "frozen");
     let captured: Vec<String> = paths(&second.entries());
     assert!(
