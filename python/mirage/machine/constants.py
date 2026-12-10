@@ -972,22 +972,35 @@ def machine_dir_line(prefixes: Sequence[str]) -> str:
     """The shell words that set ``d`` to Mirage's folder on the machine
     (``MACHINE_DIR``), made if need be, the line's user's own and no one
     else's to write in: under that user's home, else beside it in
-    ``$TMPDIR`` or ``/tmp``. A place under a workspace prefix is passed
-    over, since a mount there would cover what Mirage keeps, and so is a
-    symlink. A line that finds no place exits 1 there.
+    ``$TMPDIR`` or ``/tmp``, named with every symlink above it resolved. A
+    place under a workspace prefix, as named or with symlinks resolved, is
+    passed over, since a mount there would cover what Mirage keeps, and so
+    is a symlink. A line that finds
+    no place exits 1 there.
 
     Args:
         prefixes (Sequence[str]): the workspace prefixes the machine has
             at the same paths (``served_prefixes``).
     """
-    covered = "|".join(
-        single_quote(prefix.rstrip("/") + "/") + "*" for prefix in prefixes
+    covered = " ".join(single_quote(prefix.rstrip("/")) for prefix in prefixes)
+    # l/c: the candidate as named and with its parent's symlinks resolved;
+    # p/r: the same two for the prefix, parent only, so a mountpoint is
+    # never touched. Either name of one under either name of the other is
+    # passed over.
+    skip = (
+        f"for p in {covered}; do "
+        'b=$(cd "${p%/*}/" 2>/dev/null && pwd -P) && r="${b%/}/${p##*/}" || r=$p; '
+        'case "$l/" in ("$p"/*|"${r%/}"/*) continue 2;; esac; '
+        'case "$c/" in ("$p"/*|"${r%/}"/*) continue 2;; esac; done; '
+        if covered
+        else ""
     )
-    skip = f'case "$c/" in ({covered}) continue;; esac; ' if covered else ""
     return (
         f"d=$(PATH={TOOLS_PATH}; u=$(id -u); "
         f'for c in ${{HOME:+"$HOME/{MACHINE_DIR}"}} '
         f'"${{TMPDIR:-/tmp}}/{MACHINE_DIR}-$u" "/tmp/{MACHINE_DIR}-$u"; do '
+        'l=$c; b=$(cd "${c%/*}/" 2>/dev/null && pwd -P) || continue; '
+        'c="${b%/}/${c##*/}"; '
         f"{skip}"
         'mkdir -p -m 700 "$c" 2>/dev/null && [ ! -L "$c" ] && [ -O "$c" ] && '
         'chmod 700 "$c" 2>/dev/null && [ -w "$c" ] && '

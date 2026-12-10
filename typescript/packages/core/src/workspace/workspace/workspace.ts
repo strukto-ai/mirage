@@ -106,6 +106,7 @@ import type { MachineProcess } from '../../execution/machine/types.ts'
 import type { Machine, MachineFinding } from '../../execution/machine/types.ts'
 import type { MachineOwner } from '../../machine/types.ts'
 import { SyncModeNotImplementedError } from '../../machine/sync/errors.ts'
+import type { MachineChanges } from '../../machine/sync/upper.ts'
 import {
   validateSyncMachine,
   validateSyncNarrowing,
@@ -767,6 +768,7 @@ export class Workspace {
       (machine) => this.localPrefixes(machine),
       (sessionId) => this.watched(sessionId),
       checkMachineSync,
+      (prefix) => this.machineChanges(prefix),
     )
     this.machineTable = new MachineTable(
       handles,
@@ -1057,9 +1059,19 @@ export class Workspace {
       .map((entry) => entry.prefix)
   }
 
+  /**
+   * The paths machines changed under the `sync: never` mount at `prefix`;
+   * null for any other mount. Mirrors Python's `_machine_changes`.
+   */
+  machineChanges(prefix: string): MachineChanges | null {
+    const want = rstripSlash(prefix)
+    const entry = this.registry.allMounts().find((e) => rstripSlash(e.prefix) === want)
+    return entry?.machineChanges ?? null
+  }
+
   private checkMachineSync(): void {
     for (const entry of this.registry.allMounts()) {
-      if (entry.sync !== null) {
+      if (entry.sync !== null && entry.sync.mode !== 'never') {
         throw new SyncModeNotImplementedError(entry.sync.mode, rstripSlash(entry.prefix) || '/')
       }
     }
@@ -1275,11 +1287,14 @@ export class Workspace {
    * path under the view; null when nothing lies there.
    *
    * @param virtual an absolute virtual path under the view.
+   * @throws DirtyOnMachineError a machine changed the path under a
+   *   `sync: never` mount beneath.
    */
   private binBeneath(virtual: string): readonly [BaseVFS, PathSpec] | null {
     const view = this.registry.tryMountForPrefix(BIN_PREFIX)
     const entry = view === null ? null : this.registry.mountBeneath(view, virtual)
     if (entry === null) return null
+    entry.machineChanges?.check(virtual)
     return [
       entry.vfs,
       new PathSpec({

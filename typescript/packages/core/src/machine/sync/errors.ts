@@ -25,3 +25,23 @@ export class SyncModeNotImplementedError extends Error {
     this.name = 'SyncModeNotImplementedError'
   }
 }
+
+/**
+ * A host call reaches a path a machine changed under a `sync: never` mount:
+ * the machine holds the only current copy, so the store's would be stale and
+ * a host write would be lost behind the machine's. EBUSY at that path.
+ * Mirrors Python's `DirtyOnMachineError`.
+ */
+export class DirtyOnMachineError extends Error {
+  readonly code = 'EBUSY'
+  readonly virtualPath: string
+
+  constructor(
+    path: string,
+    readonly machine: string,
+  ) {
+    super(`${path}: changed on machine '${machine}', which keeps it (sync: never)`)
+    this.name = 'DirtyOnMachineError'
+    this.virtualPath = path
+  }
+}

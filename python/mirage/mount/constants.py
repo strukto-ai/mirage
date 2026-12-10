@@ -80,6 +80,29 @@ FSPROTO_READ_CONCURRENCY = 8
 # The fsproto ops that change nothing a later request could see: a server
 # answers them together, and an op that changes something waits for every
 # request before it and holds back every request after it.
+# What a client with an upper layer may ask of a ``sync: never`` prefix:
+# reads of the store it merges, and the requests that bind its layer and
+# record what it changed. Any other request, and an open that writes, is
+# refused as EROFS.
+FSPROTO_LOWER_OPS = frozenset(
+    {
+        "hello",
+        "bind",
+        "dirty",
+        "getattr",
+        "list",
+        "readall",
+        "readlink",
+        "open",
+        "read",
+        "flush",
+        "release",
+        "statfs",
+        "getxattr",
+        "listxattr",
+    }
+)
+
 FSPROTO_READ_OPS = frozenset(
     {
         "hello",

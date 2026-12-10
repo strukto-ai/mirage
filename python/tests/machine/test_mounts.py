@@ -27,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
+from types import SimpleNamespace
 
 import pytest
 
@@ -77,8 +78,10 @@ from mirage.machine.mounts import (
     sshfs_line,
     top_prefixes,
     unmount_line,
+    upper_of,
 )
 from mirage.machine.sync.errors import SyncModeNotImplementedError
+from mirage.machine.sync.upper import MachineChanges
 from mirage.machine.types import MachinePipe
 from mirage.mount.changes import SERVED_BY
 from mirage.mount.fsproto import encode_frame
@@ -718,6 +721,26 @@ def test_top_prefixes_leave_out_the_root_devices_and_nested_mounts():
     assert top_prefixes(prefixes) == ["/a/b", "/data", "/database"]
 
 
+def test_a_never_prefix_gets_an_upper_layer_of_its_workspace_s_own():
+    changes = MachineChanges("/notes", lambda: MountMode.WRITE)
+    binding = SimpleNamespace(
+        machine_changes=lambda p: (
+            changes if p.rstrip("/") == "/notes" else None
+        )
+    )
+    source = source_name("ws-1", "box")
+    upper = upper_of(binding, "/notes/", "/home/user/.mirage", source)
+    assert upper is not None and upper.changes is changes
+    assert upper.dir == f"/home/user/.mirage/upper/{source}/_2fnotes"
+    other = upper_of(
+        binding, "/notes/", "/home/user/.mirage", "mirage-ws-2.box"
+    )
+    assert other is not None and other.dir != upper.dir
+    assert upper_of(binding, "/data", "/home/user/.mirage", source) is None
+    nothing = SimpleNamespace(machine_changes=None)
+    assert upper_of(nothing, "/notes", "/m", source) is None
+
+
 def test_served_prefixes_leave_out_what_the_machine_holds_itself():
     prefixes = ["/", "/dev/", "/tmp/", "/tmp/cache/", "/data/", "/data/sub/"]
     assert served_prefixes(prefixes, ["/tmp/"]) == ["/data", "/tmp/cache"]
@@ -727,7 +750,7 @@ def test_served_prefixes_leave_out_what_the_machine_holds_itself():
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("mount_type", "mode"),
-    [("mirage", "lifecycle"), ("both", "command"), ("mirage", "never")],
+    [("mirage", "lifecycle"), ("both", "command")],
 )
 async def test_sync_modes_route_prefixes_and_guard_machine_execution(
     tmp_path, mount_type, mode, monkeypatch
@@ -763,11 +786,7 @@ async def test_sync_modes_route_prefixes_and_guard_machine_execution(
         binding = ws._runtime_binding
         assert served_prefixes(
             binding.resolver.prefixes(), binding.machine_prefixes("e2b")
-        ) == [
-            "/data",
-            "/gdrive",
-            *(["/workspace"] if mode == "never" else []),
-        ]
+        ) == ["/data", "/gdrive"]
         sync = ws.mount("/workspace").sync
         assert sync is not None and sync.mode == mode
         assert (await ws.shell("echo host")).exit_code == 0
@@ -849,7 +868,7 @@ async def test_sync_guard_refuses_search_before_connecting_to_either_machine(
         {
             "/": "@first",
             "/work": Mount(
-                SqlVFS(path=str(tmp_path / "work.db")), sync="never"
+                SqlVFS(path=str(tmp_path / "work.db")), sync="lifecycle"
             ),
         },
         machines=on(first)["machines"] | on(second)["machines"],
@@ -863,7 +882,7 @@ async def test_sync_guard_refuses_search_before_connecting_to_either_machine(
             captured.value.prefix,
         ) == (
             "sync_mode_not_implemented",
-            "never",
+            "lifecycle",
             "/work",
         )
         assert (first.connects, second.connects) == (0, 0)
@@ -1056,6 +1075,30 @@ async def test_ssh_serves_a_prefix_again_once_an_unsized_mount_joins_it():
     assert list(sandbox.table) == ["/data"]
     assert (await ws.shell("python3 job.py")).exit_code == 0
     assert len(sandbox.pipes) == 2
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_never_mount_replaced_at_its_prefix_is_served_again(tmp_path):
+    # The server keeps the replaced mount's upper layer and changes, so
+    # the new mount's writes would stay on the machine.
+    sandbox = FakeMachine("mirage")
+    ws = Workspace(
+        {
+            "/": RAMVFS(),
+            "/notes": Mount(SqlVFS(path=str(tmp_path / "n.db")), sync="never"),
+        },
+        mode=MountMode.WRITE,
+        **on(sandbox),
+    )
+    assert (await ws.shell("python3 job.py")).exit_code == 0
+    assert served(sandbox) == ["/notes"]
+    await ws.unmount("/notes")
+    ws.add_mount("/notes", RAMVFS(), MountMode.WRITE)
+    assert (await ws.shell("python3 job.py")).exit_code == 0
+    assert served(sandbox) == ["/notes", "/notes"]
+    assert (await ws.shell("python3 job.py")).exit_code == 0
+    assert served(sandbox) == ["/notes", "/notes"]
     await ws.close()
 
 

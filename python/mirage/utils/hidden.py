@@ -211,6 +211,24 @@ def hidden_under(vis: Visibility | None, virtual: str) -> bool:
     )
 
 
+def hidden_within(vis: Visibility | None, virtual: str) -> bool:
+    """Whether anything at or under this path stays hidden from the
+    session: a hide over it that no deeper show reopens, or one that could
+    reach below it.
+
+    Args:
+        vis (Visibility | None): the session's visibility, None for an
+            unrestricted one.
+        virtual (str): absolute virtual path.
+    """
+    if vis is None or vis.paths is None:
+        return False
+    return (
+        visibility_matcher(vis).ask("hidden_within", path=units(virtual))
+        is True
+    )
+
+
 def var_hidden(vis: Visibility | None, name: str) -> bool:
     """Whether the session hides this variable name.
 

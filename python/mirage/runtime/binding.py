@@ -27,6 +27,7 @@ from mirage.context.session_context import (
 )
 from mirage.execution.process.table import ProcessTable
 from mirage.io.memory import check_memory
+from mirage.machine.sync.upper import MachineChanges
 from mirage.mount.changes import RecentChanges
 from mirage.runtime.resolver import MountResolver
 from mirage.runtime.types import DispatchFn, OutputFn, RunAnswer, RunResult
@@ -70,7 +71,9 @@ class WorkspaceBinding:
     served, ``local_prefixes`` the prefixes a machine holds itself, and
     ``watched`` whether a policy judges a session's file calls, by its
     id. ``check_machine_sync`` checks replica readiness before a machine
-    runs. Each is None outside a workspace.
+    runs, and ``machine_changes`` the paths machines changed under a
+    ``sync: never`` prefix, None for any other. Each is None outside a
+    workspace.
     """
 
     def __init__(
@@ -86,6 +89,7 @@ class WorkspaceBinding:
         local_prefixes: Callable[[str], list[str]] | None = None,
         watched: Callable[[str], Awaitable[bool]] | None = None,
         check_machine_sync: Callable[[], None] | None = None,
+        machine_changes: Callable[[str], MachineChanges | None] | None = None,
     ) -> None:
         self.dispatch = dispatch
         self.resolver = resolver
@@ -98,6 +102,7 @@ class WorkspaceBinding:
         self._local_prefixes = local_prefixes
         self.watched = watched
         self.check_machine_sync = check_machine_sync
+        self.machine_changes = machine_changes
 
     def machine_prefixes(self, machine: str) -> list[str]:
         """The prefixes reserved for local replicas or held by a machine

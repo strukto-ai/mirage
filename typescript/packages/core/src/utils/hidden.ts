@@ -138,6 +138,16 @@ export function hiddenUnder(vis: Visibility | null | undefined, virtual: string)
     visibilityMatcher(vis).ask('hides_intersect', { path: units(virtual) }) === true
   )
 }
+/**
+ * Whether anything at or under this path stays hidden from the session: a
+ * hide over it that no deeper show reopens, or one that could reach below it.
+ */
+export function hiddenWithin(vis: Visibility | null | undefined, virtual: string): boolean {
+  return (
+    vis?.paths != null &&
+    visibilityMatcher(vis).ask('hidden_within', { path: units(virtual) }) === true
+  )
+}
 /** Whether the session hides this variable name. */
 export function varHidden(vis: Visibility | null | undefined, name: string): boolean {
   return (

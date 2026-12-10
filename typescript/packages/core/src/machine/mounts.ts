@@ -25,7 +25,8 @@ import { compareCodePoints } from '../utils/sort.ts'
 import { abortable, mergeSignals } from '../utils/abort.ts'
 import { runDetached } from '../utils/async_context.ts'
 import { SERVED_BY } from '../mount/changes.ts'
-import type { ServedPrefix } from '../mount/types.ts'
+import type { ServedPrefix, UpperServe } from '../mount/types.ts'
+import type { MachineChanges } from './sync/upper.ts'
 import { ruleTable } from '../rs/policy.ts'
 import { FileType } from '../types.ts'
 import { readerOf, type Files } from '../workspace/files.ts'
@@ -297,6 +298,24 @@ export function sizesKnown(files: Files, prefix: string): boolean {
     .shown()
     .filter((m) => base === '' || rstripSlash(m.prefix) === base || m.prefix.startsWith(base + '/'))
     .every((m) => m.sizesAlwaysKnown ?? false)
+}
+
+/**
+ * The upper layer the client of a `sync: never` prefix keeps, in a folder of
+ * its own under Mirage's folder on the machine, named for the workspace and
+ * machine as its mounts are (`source` is `sourceName`), so another workspace
+ * on the same machine never sees it; null for any other prefix. Mirrors
+ * Python's `upper_of`.
+ */
+export function upperOf(
+  binding: WorkspaceBinding,
+  prefix: string,
+  folder: string,
+  source: string,
+): UpperServe | null {
+  const changes = binding.machineChanges?.(prefix) ?? null
+  if (changes === null) return null
+  return { dir: `${folder}/upper/${source}/${escapeName(rstripSlash(prefix) || '/')}`, changes }
 }
 
 /** `text` with each byte of a character outside `[A-Za-z0-9-]` written `_xx`. */
@@ -609,6 +628,10 @@ export class MachineMounts {
   // Whether each prefix sshfs serves held only mounts that size their files
   // when it was served: its options are fixed from then on.
   private readonly sized = new Map<string, boolean>()
+  // The machine changes each prefix's mount kept when it was served, null
+  // for a mount that is not `sync: never`: a mount replaced at the same
+  // prefix is served again.
+  private readonly changes = new Map<string, MachineChanges | null>()
   private lock: Promise<unknown> = Promise.resolve()
   private readonly random = `${SSHFS_SOURCE_PREFIX}${crypto.randomUUID().replaceAll('-', '')}`
   private name = this.random
@@ -1131,10 +1154,14 @@ export class MachineMounts {
     const resized = [...this.served.keys()].filter(
       (p) => this.sized.has(p) && this.sized.get(p) !== sizesKnown(files, p),
     )
+    const replaced = [...this.served.keys()].filter(
+      (p) => (this.changes.get(p) ?? null) !== (binding.machineChanges?.(p) ?? null),
+    )
     if (
       this.seen === seen &&
       ended.length === 0 &&
       resized.length === 0 &&
+      replaced.length === 0 &&
       (this.servesAll || ruled.size === 0)
     ) {
       return null
@@ -1182,7 +1209,8 @@ export class MachineMounts {
       }
     }
     const dropped = [...this.served.keys()].filter(
-      (p) => !wanted.includes(p) || ended.includes(p) || resized.includes(p),
+      (p) =>
+        !wanted.includes(p) || ended.includes(p) || resized.includes(p) || replaced.includes(p),
     )
     for (const prefix of dropped) await this.drop(prefix, present, signal)
     // What a drop unmounted is gone from the machine: a prefix served again
@@ -1205,8 +1233,13 @@ export class MachineMounts {
         throw new Error(`${this.provider}: ${ssh ? SSHFS_HINT : MIRAGE_FUSE_HINT}`)
       }
       const folder = await this.folder(served, signal)
+      const uppers = new Map(fresh.map((p) => [p, upperOf(binding, p, folder, this.name)]))
+      if (ssh && [...uppers.values()].some((u) => u !== null)) {
+        throw new Error(`${this.provider}: sync: never needs mirage-fuse, not sshfs`)
+      }
       try {
         for (const prefix of fresh) {
+          this.changes.set(prefix, uppers.get(prefix)?.changes ?? null)
           await this.serve(
             make(files, session, (op) => this.lend(op), {
               prefix,
@@ -1216,6 +1249,7 @@ export class MachineMounts {
               readAhead: this.readAhead,
               readAheadTotal: this.readAheadTotal,
               readAheadAdapts: this.readAheadAdapts,
+              upper: uppers.get(prefix) ?? null,
             }),
             prefix,
             present,
@@ -1577,6 +1611,7 @@ export class MachineMounts {
     this.served.delete(prefix)
     this.under.delete(prefix)
     this.sized.delete(prefix)
+    this.changes.delete(prefix)
     const onTop = present.get(prefix)?.[0] === entry.source
     if (onTop) this.detach.set(prefix, entry.source)
     if (entry.cut) await this.killCut(prefix, signal)

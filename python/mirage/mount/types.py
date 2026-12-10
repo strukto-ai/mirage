@@ -16,6 +16,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 from mirage.io.spool import ByteSlice, ByteSpool
+from mirage.machine.sync.upper import MachineChanges
 from mirage.mount.changes import RecentChanges
 from mirage.runtime.handles import ChunkedHandle
 from mirage.runtime.handles.mode import READ, OpenMode
@@ -109,6 +110,20 @@ class Handle:
 
 
 @dataclass(frozen=True)
+class UpperServe:
+    """The upper layer a ``sync: never`` prefix's client keeps.
+
+    Args:
+        dir (str): the layer's folder on the machine.
+        changes (MachineChanges): the paths machines changed under the
+            mount.
+    """
+
+    dir: str
+    changes: MachineChanges
+
+
+@dataclass(frozen=True)
 class ServedPrefix:
     """What a served prefix's server serves beyond its session.
 
@@ -130,6 +145,8 @@ class ServedPrefix:
         read_ahead_adapts (bool | None): whether the client holds less
             than that total while what it asked for comes too late to use;
             None leaves it to the client.
+        upper (UpperServe | None): the upper layer the client keeps
+            for a ``sync: never`` prefix; None writes through.
     """
 
     prefix: str
@@ -139,3 +156,4 @@ class ServedPrefix:
     read_ahead: int | None = None
     read_ahead_total: int | None = None
     read_ahead_adapts: bool | None = None
+    upper: UpperServe | None = None

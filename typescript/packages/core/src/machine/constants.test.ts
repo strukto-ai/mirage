@@ -16,6 +16,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
+  realpathSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -283,7 +284,7 @@ function folderFor(home: string, spare: string, prefixes: readonly string[]): st
 // Mirage's folder is the user's alone, made or tightened to 700, and never
 // under a workspace prefix, which a mount there would cover, nor a symlink.
 it("keeps Mirage's folder private and off every workspace prefix", () => {
-  const root = mkdtempSync(join(tmpdir(), 'mirage-dir-'))
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'mirage-dir-')))
   try {
     const [work, spare, home] = [join(root, 'work'), join(root, 'spare'), join(root, 'home')]
     mkdirSync(join(work, 'home'), { recursive: true })
@@ -299,6 +300,13 @@ it("keeps Mirage's folder private and off every workspace prefix", () => {
     unlinkSync(join(home, '.mirage'))
     expect(folderFor(home, spare, [work])).toBe(join(home, '.mirage'))
     expect(statSync(join(home, '.mirage')).mode & 0o777).toBe(0o700)
+    symlinkSync(join(work, 'home'), join(root, 'linked'))
+    expect(folderFor(join(root, 'linked'), spare, [work])).toBe(folder)
+    expect(existsSync(join(work, 'home', '.mirage'))).toBe(false)
+    symlinkSync(root, join(root, 'alias'))
+    expect(
+      folderFor(join(root, 'alias', 'work', 'home'), spare, [join(root, 'alias', 'work')]),
+    ).toBe(folder)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

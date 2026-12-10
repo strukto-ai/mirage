@@ -13,6 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import contextvars
+import errno
 import json
 import re
 import struct
@@ -21,6 +23,7 @@ from types import MappingProxyType
 import pytest
 
 from mirage import RAMVFS, MountMode, Workspace
+from mirage.machine.sync import DirtyOnMachineError
 from mirage.mount.changes import SERVED_BY, RecentChanges
 from mirage.mount.constants import (
     FSPROTO_FRAME_BYTES,
@@ -36,10 +39,19 @@ from mirage.mount.fsproto import (
     encode_frame,
     wire,
 )
-from mirage.mount.types import MountAttrs, ServedPrefix
+from mirage.mount.types import MountAttrs, ServedPrefix, UpperServe
 from mirage.policy import Action, Policy, VfsContext
-from mirage.types import FileStat, PathSpec
+from mirage.types import (
+    FileStat,
+    HiddenPaths,
+    PathSpec,
+    ShowEntry,
+    ShownPaths,
+    Visibility,
+)
 from mirage.utils.clock import ManualClock
+from mirage.vfs.sql import SqlVFS
+from mirage.workspace.mount.spec import Mount
 
 
 class Client:
@@ -864,3 +876,261 @@ async def test_what_the_client_asked_is_told_once_with_the_barrier_s_trip():
         server.asked(),
     )
     await end.end(serving)
+
+
+async def served_never(tmp_path, run=None, mode=MountMode.WRITE):
+    """A ``sync: never`` mount at ``/notes`` in ``mode`` served to machine
+    ``dev``, whose client keeps an upper layer; ``run`` runs each
+    request."""
+    vfs = SqlVFS(path=str(tmp_path / "notes.db"))
+    await vfs.write(PathSpec.from_str_path("/plan.txt"), b"plan")
+    ws = Workspace(
+        {"/notes": Mount(vfs, sync="never", mode=mode)}, mode=MountMode.WRITE
+    )
+    await ws.session("agent")
+    changes = ws._machine_changes("/notes")
+    assert changes is not None
+    server = FsprotoServer(
+        ws.vfs,
+        ws.get_session("agent"),
+        run,
+        ServedPrefix(
+            "/notes",
+            "dev",
+            None,
+            upper=UpperServe("/root/.mirage/upper/notes", changes),
+        ),
+    )
+    end = Client()
+    serving = asyncio.create_task(server.serve(end.reader, end))
+    return ws, server, end, serving
+
+
+def _in_own_task(work):
+    """Answer ``work`` in a task of its own, with a fresh context."""
+    return asyncio.create_task(work, context=contextvars.Context())
+
+
+async def _hello_bind(end: Client, nonempty: bool = False) -> int:
+    hello = await end.call(
+        {"op": "hello", "proto": FSPROTO_VERSION, "caps": ["upper"]}
+    )
+    assert hello.head["upper"] == {"dir": "/root/.mirage/upper/notes"}
+    bound = await end.call(
+        {"op": "bind", "incarnation": "layer-1", "nonempty": nonempty}
+    )
+    return bound.head["epoch"]
+
+
+@pytest.mark.asyncio
+async def test_a_never_prefix_is_refused_to_a_client_that_keeps_no_upper(
+    tmp_path,
+):
+    ws, server, end, serving = await served_never(tmp_path)
+    hello = await end.call({"op": "hello", "proto": FSPROTO_VERSION})
+    assert hello.head["errno"] == "ENOTSUP"
+    await end.end(serving)
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_never_prefix_takes_no_change_through_the_host(tmp_path):
+    ws, server, end, serving = await served_never(tmp_path)
+    await _hello_bind(end)
+    for head in (
+        {"op": "mkdir", "path": "/notes/d", "mode": 0o755},
+        {"op": "unlink", "path": "/notes/plan.txt"},
+        {"op": "create", "path": "/notes/new.txt", "mode": 0o644},
+        {"op": "open", "path": "/notes/plan.txt", "write": True},
+        {"op": "open", "path": "/notes/plan.txt", "truncate": True},
+    ):
+        refused = await end.call(head)
+        assert refused.head["errno"] == "EROFS", head
+    opened = await end.call({"op": "open", "path": "/notes/plan.txt"})
+    assert "fh" in opened.head
+    assert await ws.vfs.read("/notes/plan.txt") == b"plan"
+    await end.end(serving)
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_path_the_machine_changed_refuses_the_host_but_not_its_client(
+    tmp_path,
+):
+    ws, server, end, serving = await served_never(tmp_path, _in_own_task)
+    await ws.vfs.write("/notes/other.txt", b"other")
+    epoch = await _hello_bind(end)
+    marked = await end.call(
+        {"op": "dirty", "epoch": epoch, "paths": ["/notes/plan.txt"]}
+    )
+    assert marked.head["covered"] == ["/notes/plan.txt"]
+    for touch in (
+        ws.vfs.read("/notes/plan.txt"),
+        ws.vfs.write("/notes/plan.txt", b"host"),
+        ws.vfs.readdir("/notes"),
+    ):
+        with pytest.raises(DirtyOnMachineError) as refused:
+            await touch
+        assert refused.value.machine == "dev"
+    assert await ws.vfs.read("/notes/other.txt") == b"other"
+    copied = await end.call({"op": "readall", "path": "/notes/plan.txt"})
+    assert copied.body == b"plan"
+    stale = await end.call(
+        {"op": "dirty", "epoch": epoch + 1, "paths": ["/notes/other.txt"]}
+    )
+    assert stale.head["errno"] == "ESTALE"
+    await end.end(serving)
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_read_only_never_prefix_lets_its_machine_change_nothing(
+    tmp_path,
+):
+    ws, server, end, serving = await served_never(
+        tmp_path, mode=MountMode.READ
+    )
+    epoch = await _hello_bind(end)
+    refused = await end.call(
+        {"op": "dirty", "epoch": epoch, "paths": ["/notes/new.txt"]}
+    )
+    assert refused.head["errno"] == "EROFS"
+    changes = ws._machine_changes("/notes")
+    assert changes.holder("/notes/new.txt") is None
+    bound = await end.call(
+        {"op": "bind", "incarnation": "layer-2", "nonempty": True}
+    )
+    assert bound.head["covered"] == []
+    assert changes.holder("/notes/new.txt") == "dev"
+    await end.end(serving)
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_never_prefix_made_read_only_takes_no_new_marker(tmp_path):
+    ws, server, end, serving = await served_never(tmp_path)
+    epoch = await _hello_bind(end)
+    ws.set_mount_mode("/notes", MountMode.READ)
+    refused = await end.call(
+        {"op": "dirty", "epoch": epoch, "paths": ["/notes/new.txt"]}
+    )
+    assert refused.head["errno"] == "EROFS"
+    await end.end(serving)
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_no_marker_stands_over_a_region_the_session_may_only_read(
+    tmp_path,
+):
+    ws, server, end, serving = await served_never(tmp_path)
+    ws.get_session("agent").visibility = Visibility(
+        shown=ShownPaths(
+            entries=(
+                ShowEntry("/notes", MountMode.WRITE),
+                ShowEntry("/notes/d/locked", MountMode.READ),
+            )
+        )
+    )
+    epoch = await _hello_bind(end)
+    for path, errno_ in (
+        ("/notes/d", "EROFS"),
+        ("/notes/d/locked/x", "EROFS"),
+        ("/notes/d/free", None),
+    ):
+        marked = await end.call(
+            {"op": "dirty", "epoch": epoch, "paths": [path]}
+        )
+        assert marked.head.get("errno") == errno_, path
+    await end.end(serving)
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_no_marker_stands_over_a_path_the_session_cannot_see(tmp_path):
+    ws, server, end, serving = await served_never(tmp_path)
+    ws.get_session("agent").visibility = Visibility(
+        paths=HiddenPaths(paths=("/notes/d/secret.txt",))
+    )
+    epoch = await _hello_bind(end)
+    for path, errno_ in (
+        ("/notes/d/secret.txt", "EROFS"),
+        ("/notes/d", "EROFS"),
+        ("/notes/d/free", None),
+    ):
+        marked = await end.call(
+            {"op": "dirty", "epoch": epoch, "paths": [path]}
+        )
+        assert marked.head.get("errno") == errno_, path
+    await end.end(serving)
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_marker_stands_in_a_subtree_a_show_reopens(tmp_path):
+    ws, server, end, serving = await served_never(tmp_path)
+    ws.get_session("agent").visibility = Visibility(
+        paths=HiddenPaths(paths=("/notes/private",)),
+        shown=ShownPaths(
+            entries=(ShowEntry("/notes/private/public", MountMode.WRITE),)
+        ),
+    )
+    epoch = await _hello_bind(end)
+    for path, errno_ in (
+        ("/notes/private/public/f.txt", None),
+        ("/notes/private/public", None),
+        ("/notes/private/other.txt", "EROFS"),
+        ("/notes/private", "EROFS"),
+    ):
+        marked = await end.call(
+            {"op": "dirty", "epoch": epoch, "paths": [path]}
+        )
+        assert marked.head.get("errno") == errno_, path
+    await end.end(serving)
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_layer_the_host_never_heard_of_counts_as_changed_at_its_root(
+    tmp_path,
+):
+    ws, server, end, serving = await served_never(tmp_path)
+    epoch = await _hello_bind(end, nonempty=True)
+    again = await end.call(
+        {"op": "bind", "incarnation": "layer-1", "nonempty": True}
+    )
+    assert (again.head["epoch"], again.head["covered"]) == (
+        epoch + 1,
+        ["/notes"],
+    )
+    with pytest.raises(DirtyOnMachineError):
+        await ws.vfs.read("/notes/plan.txt")
+    await end.end(serving)
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_read_of_the_upper_layer_shares_the_hid_space_with_barriers(
+    tmp_path,
+):
+    ws, server, end, serving = await served_never(tmp_path)
+    await _hello_bind(end)
+    read = asyncio.create_task(server.read_upper("stat", "/notes/plan.txt"))
+    barrier = asyncio.create_task(server.begin())
+    await end.until(lambda: len(end.pushes) >= 2)
+    asked = {f.head["op"]: f.head for f in end.pushes}
+    assert asked["read_upper"]["hid"] != asked["begin"]["hid"]
+    assert asked["read_upper"]["path"] == "/notes/plan.txt"
+    end.send({"hid": asked["begin"]["hid"]})
+    end.send({"hid": asked["read_upper"]["hid"], "state": "upper", "a": {}})
+    assert await barrier is True
+    assert (await read).head["state"] == "upper"
+    for reply, code in (({"errno": "ENOENT"}, errno.ENOENT), ({}, errno.EIO)):
+        task = asyncio.create_task(server.read_upper("stat", "/notes/x"))
+        await end.until(lambda: len(end.pushes) >= 3)
+        end.send({"hid": end.pushes.pop().head["hid"], **reply})
+        with pytest.raises(OSError) as failed:
+            await task
+        assert failed.value.errno == code
+    await end.end(serving)
+    await ws.close()

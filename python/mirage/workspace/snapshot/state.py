@@ -397,7 +397,24 @@ def cli_spec_from_entry(entry: dict[str, Any]) -> str | CLI:
     )
 
 
+def _refuse_machine_changes(ws: WorkspaceLike) -> None:
+    """Refuse a snapshot or restore while a machine holds changes under a
+    ``sync: never`` mount: the store's copy of those paths is stale, and a
+    restore would write under them.
+
+    Args:
+        ws (WorkspaceLike): the workspace.
+
+    Raises:
+        DirtyOnMachineError: a machine changed something under a mount.
+    """
+    for entry in ws.registry.mounts():
+        if entry.machine_changes is not None:
+            entry.machine_changes.check(entry.prefix)
+
+
 async def to_state_dict(ws: WorkspaceLike) -> dict[str, Any]:
+    _refuse_machine_changes(ws)
     auto_prefixes = {
         "/dev/",
         norm_dir(HISTORY_PREFIX),
@@ -971,6 +988,7 @@ async def apply_state_dict(
             state is loaded into them.
     """
     check_format_version(state)
+    _refuse_machine_changes(ws)
     sessions, seed_vars = _read_restored_state(state)
     manager = ws._session_mgr
     prefixes = [

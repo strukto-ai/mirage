@@ -258,10 +258,19 @@ impl VisibilityMatcher {
     }
 
     pub fn hides_intersect(&self, path: &[u32]) -> bool {
-        if self.patterns.iter().any(|entry| entry.head.is_none()) {
-            return true;
-        }
-        if self.hide_depth(path).is_some() || self.path_covers(path, true) {
+        self.hide_depth(path).is_some() || self.hides_below(path)
+    }
+
+    /// Whether anything at or under `path` stays hidden: a hide over it
+    /// that no deeper show reopens, or one that could reach below it.
+    pub fn hidden_within(&self, path: &[u32]) -> bool {
+        self.hide_depth(path)
+            .is_some_and(|hidden| self.show_depth(path).is_none_or(|shown| shown <= hidden))
+            || self.hides_below(path)
+    }
+
+    fn hides_below(&self, path: &[u32]) -> bool {
+        if self.patterns.iter().any(|entry| entry.head.is_none()) || self.path_covers(path, true) {
             return true;
         }
         let norm = norm_abs(path);
@@ -620,6 +629,23 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_show_reopens_what_it_covers_but_not_what_it_leads_through() {
+        let vis = matcher(&["/notes/private"], &[("/notes/private/public", None)]);
+        assert!(!vis.hidden_within(&text("/notes/private/public")));
+        assert!(!vis.hidden_within(&text("/notes/private/public/a")));
+        assert!(vis.hidden_within(&text("/notes/private")));
+        assert!(vis.hidden_within(&text("/notes")));
+        assert!(vis.hidden_within(&text("/notes/private/other")));
+        assert!(vis.hides_intersect(&text("/notes/private/public/a")));
+        let nested = matcher(
+            &["/notes/private", "/notes/private/public/secret"],
+            &[("/notes/private/public", None)],
+        );
+        assert!(nested.hidden_within(&text("/notes/private/public")));
+        assert!(!nested.hidden_within(&text("/notes/private/public/a")));
     }
 
     #[test]

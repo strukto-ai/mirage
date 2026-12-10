@@ -91,8 +91,11 @@ import {
   sourceName,
   sshfsLine,
   topPrefixes,
+  upperOf,
   type PipeServer,
 } from './mounts.ts'
+import { MachineChanges } from './sync/upper.ts'
+import type { WorkspaceBinding } from '../runtime/binding.ts'
 import { on } from '../../tests/fixtures/machine.ts'
 import { fileDriver } from '../../tests/workspace/fixtures/sqlite_driver.ts'
 import { SERVED_BY } from '../mount/changes.ts'
@@ -947,10 +950,25 @@ describe('servedPrefixes', () => {
     expect(servedPrefixes(prefixes)).toEqual(['/data', '/tmp'])
   })
 
+  it("gives a never prefix an upper layer of its workspace's own", () => {
+    const changes = new MachineChanges('/notes', () => MountMode.WRITE)
+    const binding = {
+      machineChanges: (p: string) => (p.replace(/\/+$/, '') === '/notes' ? changes : null),
+    } as unknown as WorkspaceBinding
+    const source = sourceName('ws-1', 'box')
+    const upper = upperOf(binding, '/notes/', '/home/user/.mirage', source)
+    expect(upper?.changes).toBe(changes)
+    expect(upper?.dir).toBe(`/home/user/.mirage/upper/${source}/_2fnotes`)
+    const other = upperOf(binding, '/notes/', '/home/user/.mirage', 'mirage-ws-2.box')
+    expect(other?.dir).not.toBe(upper?.dir)
+    expect(upperOf(binding, '/data', '/home/user/.mirage', source)).toBeNull()
+    const nothing = { machineChanges: null } as unknown as WorkspaceBinding
+    expect(upperOf(nothing, '/notes', '/m', source)).toBeNull()
+  })
+
   it.each([
     ['mirage', 'lifecycle'],
     ['both', 'command'],
-    ['mirage', 'never'],
   ] as const)(
     'routes mount_type %s with sync %s and refuses machine execution',
     async (mountType, mode) => {
@@ -1032,7 +1050,7 @@ describe('servedPrefixes', () => {
         const binding = admission.mock.calls[0]?.[1]
         if (binding == null) throw new Error('Expected the machine to receive a workspace binding')
         expect(servedPrefixes(binding.resolver.prefixes(), binding.machinePrefixes('e2b'))).toEqual(
-          ['/data', '/gdrive', ...(mode === 'never' ? ['/workspace'] : [])],
+          ['/data', '/gdrive'],
         )
         await expect(ws.vfs.stat('/guest/note')).rejects.toMatchObject(syncError)
         await expect(
@@ -1062,14 +1080,14 @@ describe('servedPrefixes', () => {
       }
       const vfs = new SqlVFS(fileDriver(join(dir, 'work.db')), { ownsDriver: true })
       ws = new Workspace(
-        { '/': '@first', '/work': new Mount(vfs, { sync: 'never' }) },
+        { '/': '@first', '/work': new Mount(vfs, { sync: 'lifecycle' }) },
         { machines: { ...on(first).machines, ...on(second).machines } },
       )
       const refused = ws.shell('custom-tool')
       await expect(refused).rejects.toBeInstanceOf(SyncModeNotImplementedError)
       await expect(refused).rejects.toMatchObject({
         code: 'sync_mode_not_implemented',
-        mode: 'never',
+        mode: 'lifecycle',
         prefix: '/work',
       })
       expect([first.connects, second.connects]).toEqual([0, 0])
@@ -1208,6 +1226,31 @@ describe('MachineMounts', () => {
     expect((await ws.shell('python3 job.py')).exitCode).toBe(0)
     expect(sandbox.pipes).toHaveLength(2)
     await ws.close()
+  })
+
+  it('serves a never mount replaced at its prefix again', async () => {
+    // The server keeps the replaced mount's upper layer and changes, so the
+    // new mount's writes would stay on the machine.
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-never-'))
+    const sandbox = new FakeMachine('mirage')
+    const vfs = new SqlVFS(fileDriver(join(dir, 'n.db')), { ownsDriver: true })
+    const ws = new Workspace(
+      { '/': new RAMVFS(), '/notes': new Mount(vfs, { sync: 'never' }) },
+      { mode: MountMode.WRITE, ...on(sandbox) },
+    )
+    try {
+      expect((await ws.shell('python3 job.py')).exitCode).toBe(0)
+      expect(sandbox.served()).toEqual(['/notes'])
+      await ws.unmount('/notes')
+      ws.addMount('/notes', new RAMVFS(), MountMode.WRITE)
+      expect((await ws.shell('python3 job.py')).exitCode).toBe(0)
+      expect(sandbox.served()).toEqual(['/notes', '/notes'])
+      expect((await ws.shell('python3 job.py')).exitCode).toBe(0)
+      expect(sandbox.served()).toEqual(['/notes', '/notes'])
+    } finally {
+      await ws.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('serves a directory mounted where a file was', async () => {

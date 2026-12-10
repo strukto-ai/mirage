@@ -1,9 +1,13 @@
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+mod answer;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod fs;
 #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 mod link;
 #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 mod proto;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod upper;
 
 use std::process::ExitCode;
 
@@ -41,6 +45,8 @@ fn serve(source: &str, mountpoint: &str) -> ExitCode {
     let link = Arc::new(link::Link::new(Box::new(io::stdout())));
     let (notes, pending) = channel::<Note>();
     let shared = Arc::new(Shared::new(root.to_string(), notes));
+    let (asks, asked) = channel();
+    shared.answer_with(asks);
     let reader = {
         let (link, shared) = (link.clone(), shared.clone());
         std::thread::spawn(move || {
@@ -49,8 +55,11 @@ fn serve(source: &str, mountpoint: &str) -> ExitCode {
             }
         })
     };
-    let served = match link.call("hello", json!({ "proto": proto::PROTOCOL }), &[]) {
-        Ok(frame) if frame.u64("proto") == Some(proto::PROTOCOL) => Served::of(&frame),
+    let hello = json!({ "proto": proto::PROTOCOL, "caps": CAPS });
+    let (served, layer) = match link.call("hello", hello, &[]) {
+        Ok(frame) if frame.u64("proto") == Some(proto::PROTOCOL) => {
+            (Served::of(&frame), frame.head.get("upper").cloned())
+        }
         Ok(frame) => {
             eprintln!(
                 "mirage-fuse: the host speaks fsproto {:?}, this client {}",
@@ -64,7 +73,30 @@ fn serve(source: &str, mountpoint: &str) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let fs = MirageFs::new(link.clone(), shared, served);
+    let mut fs = MirageFs::new(link.clone(), shared, served);
+    let mut upper = None;
+    if let Some(layer) = layer {
+        match bind(&link, &layer, mountpoint) {
+            Ok(layer) => {
+                upper = Some(layer.upper.clone());
+                fs = fs.layered(layer);
+            }
+            Err(err) => {
+                eprintln!("mirage-fuse: binding the upper layer failed: {err}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+    {
+        let (link, answers) = (link.clone(), answer::Answers::new(root.to_string(), upper));
+        std::thread::spawn(move || {
+            answers.serve(asked, |head, body| {
+                if let Err(err) = link.send(head, body) {
+                    eprintln!("mirage-fuse: answering the host failed: {err}");
+                }
+            })
+        });
+    }
     let (mounted, direct) = mount(fs, source, mountpoint);
     let failed = |doing: &str, err: io::Error| {
         eprintln!("mirage-fuse: {doing} {mountpoint} failed: {err}");
@@ -116,6 +148,105 @@ fn serve(source: &str, mountpoint: &str) -> ExitCode {
     let _ = reader.join();
     unmount(mountpoint);
     std::process::exit(0)
+}
+
+/// What this client offers in `hello`: an upper layer for a `sync: never`
+/// mount, which it keeps only on Linux.
+#[cfg(target_os = "linux")]
+const CAPS: &[&str] = &["upper"];
+#[cfg(target_os = "macos")]
+const CAPS: &[&str] = &[];
+
+/// Open the upper layer the host's `hello` named in folder `layer.dir`,
+/// and bind it before anything is mounted: the host answers with the
+/// epoch its markers are fenced by and the paths they cover.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn bind(
+    link: &link::Link,
+    layer: &serde_json::Value,
+    mountpoint: &str,
+) -> Result<fs::Layer, String> {
+    use serde_json::{Value, json};
+    use std::path::Path;
+    use std::sync::Arc;
+
+    let dir = layer
+        .get("dir")
+        .and_then(Value::as_str)
+        .map(Path::new)
+        .filter(|dir| dir.is_absolute())
+        .ok_or("the host named no absolute folder")?;
+    let at = |path: &Path| physical(path).map_err(|err| format!("{}: {err}", path.display()));
+    if at(dir)?.starts_with(at(Path::new(mountpoint))?) {
+        return Err(format!("{} is under the mountpoint", dir.display()));
+    }
+    refuse_volatile(dir)?;
+    let upper = upper::Upper::open(dir, upper::MAX_BYTES, upper::MAX_ENTRIES)
+        .map_err(|err| format!("opening {}: {err}", dir.display()))?;
+    let nonempty = upper.nonempty().map_err(|err| err.to_string())?;
+    let args = json!({ "incarnation": upper.id(), "nonempty": nonempty });
+    let frame = link
+        .call("bind", args, &[])
+        .map_err(|err| format!("the host refused it: {err:?}"))?;
+    let epoch = frame.u64("epoch").ok_or("the host named no epoch")?;
+    let covered = frame
+        .head
+        .get("covered")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|path| path.as_str().map(String::from))
+        .collect();
+    Ok(fs::Layer::new(Arc::new(upper), epoch, covered))
+}
+
+/// `path` as the disk holds it: its nearest folder that resolves (one that
+/// exists, not a mount whose server died) with every symlink resolved, then
+/// the names under that.
+fn physical(path: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    let mut names = Vec::new();
+    let mut at = path;
+    loop {
+        match at.canonicalize() {
+            Ok(real) => return Ok(names.iter().rev().fold(real, |path, name| path.join(name))),
+            Err(err) => {
+                names.push(at.file_name().ok_or(err)?);
+                at = at.parent().unwrap_or(std::path::Path::new("/"));
+            }
+        }
+    }
+}
+
+/// Refuse an upper folder whose nearest existing folder is on a
+/// filesystem that keeps it in memory or elsewhere: tmpfs, FUSE or NFS.
+#[cfg(target_os = "linux")]
+fn refuse_volatile(dir: &std::path::Path) -> Result<(), String> {
+    use std::os::unix::ffi::OsStrExt;
+
+    const TMPFS: i64 = 0x0102_1994;
+    const FUSE: i64 = 0x6573_5546;
+    const NFS: i64 = 0x6969;
+    let at = dir
+        .ancestors()
+        .find(|at| at.exists())
+        .unwrap_or(std::path::Path::new("/"));
+    let path = std::ffi::CString::new(at.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+    let mut fs: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(path.as_ptr(), &mut fs) } != 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    match fs.f_type as i64 {
+        TMPFS | FUSE | NFS => Err(format!(
+            "{} is on a filesystem an upper layer cannot live on",
+            dir.display()
+        )),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn refuse_volatile(_dir: &std::path::Path) -> Result<(), String> {
+    Ok(())
 }
 
 /// The session for `mountpoint`, and whether this process mounted it
@@ -351,4 +482,25 @@ fn version() -> String {
 fn serve(_source: &str, _mountpoint: &str) -> ExitCode {
     eprintln!("mirage-fuse: serving needs Linux or macOS");
     ExitCode::from(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_reached_through_a_symlink_is_named_where_it_is() {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("mirage-physical-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("mnt/home")).unwrap();
+        std::os::unix::fs::symlink(root.join("mnt/home"), root.join("home")).unwrap();
+        let dir = physical(&root.join("home/.mirage/upper/x")).unwrap();
+        assert_eq!(dir, root.join("mnt/home/.mirage/upper/x"));
+        assert!(dir.starts_with(physical(&root.join("mnt")).unwrap()));
+        assert_eq!(physical(&root.join("mnt")).unwrap(), root.join("mnt"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

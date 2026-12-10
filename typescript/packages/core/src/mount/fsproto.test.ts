@@ -12,11 +12,18 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { type FileStat, MountMode, type PathSpec } from '../types.ts'
+import { DEFAULT_VISIBILITY, type FileStat, MountMode, PathSpec } from '../types.ts'
 import { ManualClock } from '../utils/clock.ts'
 import type { Action } from '../policy/types.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
+import { SqlVFS } from '../vfs/sql/sql.ts'
+import { Mount } from '../workspace/mount/spec.ts'
+import { DirtyOnMachineError } from '../machine/sync/errors.ts'
+import { fileDriver } from '../../tests/workspace/fixtures/sqlite_driver.ts'
 import { Workspace } from '../workspace/workspace/workspace.ts'
 import { RecentChanges, SERVED_BY } from './changes.ts'
 import {
@@ -769,5 +776,210 @@ describe('FsprotoServer', () => {
     )
     end.close()
     await serving
+  })
+})
+
+/**
+ * A `sync: never` mount at `/notes` served to machine `dev`, whose client
+ * keeps an upper layer.
+ */
+async function servedNever(mode: MountMode = MountMode.WRITE) {
+  const dir = mkdtempSync(join(tmpdir(), 'mirage-never-'))
+  const vfs = new SqlVFS(fileDriver(join(dir, 'notes.db')), { ownsDriver: true })
+  await vfs.write(PathSpec.fromStrPath('/plan.txt'), new TextEncoder().encode('plan'))
+  const ws = new Workspace(
+    { '/notes': new Mount(vfs, { sync: 'never', mode }) },
+    { mode: MountMode.WRITE },
+  )
+  await ws.session('agent')
+  const changes = ws.machineChanges('/notes')
+  if (changes === null) throw new Error('Expected machine changes for /notes')
+  const server = new FsprotoServer(ws.vfs, ws.getSession('agent'), undefined, {
+    prefix: '/notes',
+    machine: 'dev',
+    changes: null,
+    upper: { dir: '/root/.mirage/upper/notes', changes },
+  })
+  const end = client()
+  const serving = server.serve(end.reader, end.writer)
+  const close = async (): Promise<void> => {
+    end.close()
+    await serving
+    await ws.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+  return { ws, server, end, close }
+}
+
+async function helloBind(end: ReturnType<typeof client>, nonempty = false): Promise<number> {
+  const hello = await end.call({ op: 'hello', proto: FSPROTO_VERSION, caps: ['upper'] })
+  expect(hello.head.upper).toEqual({ dir: '/root/.mirage/upper/notes' })
+  const bound = await end.call({ op: 'bind', incarnation: 'layer-1', nonempty })
+  return bound.head.epoch as number
+}
+
+describe('FsprotoServer under sync: never', () => {
+  it('refuses a never prefix to a client that keeps no upper', async () => {
+    const { end, close } = await servedNever()
+    const hello = await end.call({ op: 'hello', proto: FSPROTO_VERSION })
+    expect(hello.head.errno).toBe('ENOTSUP')
+    await close()
+  })
+
+  it('takes no change through the host', async () => {
+    const { ws, end, close } = await servedNever()
+    await helloBind(end)
+    for (const head of [
+      { op: 'mkdir', path: '/notes/d', mode: 0o755 },
+      { op: 'unlink', path: '/notes/plan.txt' },
+      { op: 'create', path: '/notes/new.txt', mode: 0o644 },
+      { op: 'open', path: '/notes/plan.txt', write: true },
+      { op: 'open', path: '/notes/plan.txt', truncate: true },
+    ]) {
+      expect((await end.call(head)).head.errno).toBe('EROFS')
+    }
+    expect((await end.call({ op: 'open', path: '/notes/plan.txt' })).head.fh).toBeDefined()
+    expect(DEC.decode(await ws.vfs.read('/notes/plan.txt'))).toBe('plan')
+    await close()
+  })
+
+  it('refuses the host a path the machine changed, but not its client', async () => {
+    const { ws, end, close } = await servedNever()
+    await ws.vfs.write('/notes/other.txt', 'other')
+    const epoch = await helloBind(end)
+    const marked = await end.call({ op: 'dirty', epoch, paths: ['/notes/plan.txt'] })
+    expect(marked.head.covered).toEqual(['/notes/plan.txt'])
+    for (const touch of [
+      () => ws.vfs.read('/notes/plan.txt'),
+      () => ws.vfs.write('/notes/plan.txt', 'host'),
+      () => ws.vfs.readdir('/notes'),
+    ]) {
+      await expect(touch()).rejects.toMatchObject({ code: 'EBUSY', machine: 'dev' })
+    }
+    expect(DEC.decode(await ws.vfs.read('/notes/other.txt'))).toBe('other')
+    const copied = await end.call({ op: 'readall', path: '/notes/plan.txt' })
+    expect(DEC.decode(copied.body)).toBe('plan')
+    const stale = await end.call({ op: 'dirty', epoch: epoch + 1, paths: ['/notes/other.txt'] })
+    expect(stale.head.errno).toBe('ESTALE')
+    await close()
+  })
+
+  it('takes no new marker once the never prefix is made read-only', async () => {
+    const { ws, end, close } = await servedNever()
+    const epoch = await helloBind(end)
+    ws.setMountMode('/notes', MountMode.READ)
+    const refused = await end.call({ op: 'dirty', epoch, paths: ['/notes/new.txt'] })
+    expect(refused.head.errno).toBe('EROFS')
+    await close()
+  })
+
+  it('lets the machine of a read-only never prefix change nothing', async () => {
+    const { ws, end, close } = await servedNever(MountMode.READ)
+    const epoch = await helloBind(end)
+    const refused = await end.call({ op: 'dirty', epoch, paths: ['/notes/new.txt'] })
+    expect(refused.head.errno).toBe('EROFS')
+    const changes = ws.machineChanges('/notes')
+    expect(changes?.holder('/notes/new.txt')).toBeNull()
+    const bound = await end.call({ op: 'bind', incarnation: 'layer-2', nonempty: true })
+    expect(bound.head.covered).toEqual([])
+    expect(changes?.holder('/notes/new.txt')).toBe('dev')
+    await close()
+  })
+
+  it('lets no marker stand over a region the session may only read', async () => {
+    const { ws, end, close } = await servedNever()
+    ws.getSession('agent').visibility = {
+      ...DEFAULT_VISIBILITY,
+      shown: {
+        entries: [
+          { path: '/notes', mode: MountMode.WRITE },
+          { path: '/notes/d/locked', mode: MountMode.READ },
+        ],
+      },
+    }
+    const epoch = await helloBind(end)
+    for (const [path, errno] of [
+      ['/notes/d', 'EROFS'],
+      ['/notes/d/locked/x', 'EROFS'],
+      ['/notes/d/free', undefined],
+    ] as const) {
+      const marked = await end.call({ op: 'dirty', epoch, paths: [path] })
+      expect(marked.head.errno, path).toBe(errno)
+    }
+    await close()
+  })
+
+  it('lets no marker stand over a path the session cannot see', async () => {
+    const { ws, end, close } = await servedNever()
+    ws.getSession('agent').visibility = {
+      ...DEFAULT_VISIBILITY,
+      paths: { paths: ['/notes/d/secret.txt'] },
+    }
+    const epoch = await helloBind(end)
+    for (const [path, errno] of [
+      ['/notes/d/secret.txt', 'EROFS'],
+      ['/notes/d', 'EROFS'],
+      ['/notes/d/free', undefined],
+    ] as const) {
+      const marked = await end.call({ op: 'dirty', epoch, paths: [path] })
+      expect(marked.head.errno, path).toBe(errno)
+    }
+    await close()
+  })
+
+  it('lets a marker stand in a subtree a show reopens', async () => {
+    const { ws, end, close } = await servedNever()
+    ws.getSession('agent').visibility = {
+      ...DEFAULT_VISIBILITY,
+      paths: { paths: ['/notes/private'] },
+      shown: { entries: [{ path: '/notes/private/public', mode: MountMode.WRITE }] },
+    }
+    const epoch = await helloBind(end)
+    for (const [path, errno] of [
+      ['/notes/private/public/f.txt', undefined],
+      ['/notes/private/public', undefined],
+      ['/notes/private/other.txt', 'EROFS'],
+      ['/notes/private', 'EROFS'],
+    ] as const) {
+      const marked = await end.call({ op: 'dirty', epoch, paths: [path] })
+      expect(marked.head.errno, path).toBe(errno)
+    }
+    await close()
+  })
+
+  it('counts a layer the host never heard of as changed at its root', async () => {
+    const { ws, end, close } = await servedNever()
+    const epoch = await helloBind(end, true)
+    const again = await end.call({ op: 'bind', incarnation: 'layer-1', nonempty: true })
+    expect([again.head.epoch, again.head.covered]).toEqual([epoch + 1, ['/notes']])
+    await expect(ws.vfs.read('/notes/plan.txt')).rejects.toBeInstanceOf(DirtyOnMachineError)
+    await close()
+  })
+
+  it('shares the hid space between upper reads and barriers', async () => {
+    const { server, end, close } = await servedNever()
+    await helloBind(end)
+    const read = server.readUpper('stat', '/notes/plan.txt')
+    const barrier = server.begin()
+    await end.until(() => end.pushes.length >= 2)
+    const asked: Record<string, Record<string, unknown>> = Object.fromEntries(
+      end.pushes.map((f) => [String(f.head.op), f.head]),
+    )
+    expect(asked.read_upper?.hid).not.toBe(asked.begin?.hid)
+    expect(asked.read_upper?.path).toBe('/notes/plan.txt')
+    end.send({ hid: asked.begin?.hid })
+    end.send({ hid: asked.read_upper?.hid, state: 'upper', a: {} })
+    expect(await barrier).toBe(true)
+    expect((await read).head.state).toBe('upper')
+    for (const [reply, code] of [
+      [{ errno: 'ENOENT' }, 'ENOENT'],
+      [{}, 'EIO'],
+    ] as const) {
+      const task = server.readUpper('stat', '/notes/x')
+      await end.until(() => end.pushes.length >= 3)
+      end.send({ hid: end.pushes.pop()?.head.hid, ...reply })
+      await expect(task).rejects.toMatchObject({ code })
+    }
+    await close()
   })
 })

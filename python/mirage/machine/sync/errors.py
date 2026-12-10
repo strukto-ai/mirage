@@ -11,6 +11,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import errno
 from typing import ClassVar, Literal
 
 from mirage.machine.sync.types import MountSyncMode
@@ -28,4 +29,18 @@ class SyncModeNotImplementedError(RuntimeError):
         self.prefix = prefix
         super().__init__(
             f"sync mode {mode!r} is not implemented for mount {prefix!r}"
+        )
+
+
+class DirtyOnMachineError(OSError):
+    """A host call reaches a path a machine changed under a ``sync: never``
+    mount: the machine holds the only current copy, so the store's would
+    be stale and a host write would be lost behind the machine's."""
+
+    def __init__(self, path: str, machine: str) -> None:
+        self.machine = machine
+        super().__init__(
+            errno.EBUSY,
+            f"changed on machine {machine!r}, which keeps it (sync: never)",
+            path,
         )

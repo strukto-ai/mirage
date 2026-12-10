@@ -120,6 +120,7 @@ from mirage.io.spool import MEMORY_LIMIT, ByteSpool
 from mirage.io.stream import OutputStream, close_quietly, rechunk
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.machine.sync.types import MountSyncConfig
+from mirage.machine.sync.upper import MachineChanges
 from mirage.observe.context import (
     RecordingScope,
     command_records,
@@ -719,6 +720,13 @@ class MountEntry:
         # snapshots; None for one constructed in code.
         self.vfs_ref = vfs_ref
         self.sync = sync
+        # The paths machines changed under a ``sync: never`` mount, which
+        # host calls must not read past or write over.
+        self.machine_changes = (
+            MachineChanges(prefix, lambda: self.mode)
+            if sync is not None and sync.mode == "never"
+            else None
+        )
         self.index_config = (
             index_config.model_copy(deep=True)
             if index_config is not None

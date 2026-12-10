@@ -25,9 +25,16 @@ from dataclasses import dataclass, field, replace
 from time import monotonic
 from typing import Any
 
-from mirage.errors.fs import eacces, ebadf, eexist, efbig, enoent
+from mirage.context.session_context import (
+    effective_path_mode,
+    readonly_below,
+    session_access,
+)
+from mirage.errors.fs import eacces, ebadf, eexist, efbig, enoent, erofs
+from mirage.machine.sync.upper import run_lower_only
 from mirage.mount.constants import (
     FSPROTO_FRAME_BYTES,
+    FSPROTO_LOWER_OPS,
     FSPROTO_READ_CONCURRENCY,
     FSPROTO_READ_OPS,
     FSPROTO_VERSION,
@@ -38,8 +45,9 @@ from mirage.mount.errors import classify_error
 from mirage.mount.types import MountAttrs, ServedPrefix
 from mirage.runtime.handles.mode import READ, OpenMode
 from mirage.runtime.types import ByteReader, PipeWriter
-from mirage.types import JsonValue
+from mirage.types import JsonValue, MountMode
 from mirage.utils.filetype import get_extension
+from mirage.utils.hidden import hidden_within
 from mirage.utils.path import CycleError
 from mirage.workspace.files import Files, reader_of
 from mirage.workspace.session import SessionState
@@ -50,6 +58,8 @@ EMPTY = b""
 # How long a barrier waits for the machine's answer before the line is
 # refused.
 BEGIN_WAIT_SECONDS = 15.0
+# How long a read of the machine's upper layer waits for its answer.
+READ_UPPER_WAIT_SECONDS = 30.0
 
 Head = dict[str, Any]
 
@@ -262,6 +272,7 @@ class FsprotoServer:
     ) -> None:
         self._core = MountCore(files, session=session)
         self._files = files._for_session(session.session_id)
+        self._session = session
         self._session_id = session.session_id
         self._run = run
         self._served = served
@@ -269,7 +280,9 @@ class FsprotoServer:
         self._requests: asyncio.Queue[Frame | None] = asyncio.Queue()
         self._lost: dict[int, tuple[str, Exception]] = {}
         self._told: set[int] = set()
-        self._acks: dict[int, asyncio.Future[bool]] = {}
+        # The host's requests to the client waiting for their replies, by
+        # ``hid``: a barrier and every read of the upper layer share them.
+        self._pending: dict[int, asyncio.Future[Frame | None]] = {}
         self._invalid: dict[str, None] = {}
         self._flushing = False
         self._hid = 0
@@ -311,10 +324,10 @@ class FsprotoServer:
             if stop is not None:
                 stop()
             self._ended = True
-            for ack in self._acks.values():
-                if not ack.done():
-                    ack.set_result(False)
-            self._acks.clear()
+            for waiting in self._pending.values():
+                if not waiting.done():
+                    waiting.set_result(None)
+            self._pending.clear()
             await self._requests.put(None)
             try:
                 await worker
@@ -340,21 +353,68 @@ class FsprotoServer:
             self._keeping = False
             self._send({"push": "watch"})
         self._flush()
+        sent = monotonic()
+        reply = await self._ask({"op": "begin"}, BEGIN_WAIT_SECONDS)
+        if reply is None or "errno" in reply.head:
+            return False
+        self._trip = monotonic() - sent
+        return True
+
+    async def read_upper(
+        self, what: str, path: str, **args: JsonValue
+    ) -> Frame:
+        """Read the machine's upper layer at ``path``: what it holds there
+        (``stat``), a page of a folder (``list``), or a chunk of a file
+        (``read``).
+
+        Args:
+            what (str): ``stat``, ``list`` or ``read``.
+            path (str): an absolute workspace path under the prefix.
+            **args (JsonValue): ``cursor``, ``pin``, ``offset``, ``size``.
+
+        Raises:
+            OSError: the errno the client answered, ENOTSUP when this
+                prefix keeps no upper layer, EIO when the client did not
+                answer or answered without a state.
+        """
+        if self._served is None or self._served.upper is None:
+            raise OSError(errno.ENOTSUP, "no upper layer", path)
+        reply = await self._ask(
+            {"op": "read_upper", "what": what, "path": path, **args},
+            READ_UPPER_WAIT_SECONDS,
+        )
+        if reply is None:
+            raise OSError(errno.EIO, "the machine did not answer", path)
+        code = reply.head.get("errno")
+        if isinstance(code, str):
+            raise OSError(getattr(errno, code, errno.EIO), code, path)
+        if not isinstance(reply.head.get("state"), str):
+            raise OSError(errno.EIO, "the machine answered no state", path)
+        return reply
+
+    async def _ask(self, head: Head, wait: float) -> Frame | None:
+        """Send the client a request of the host's under the next ``hid``
+        and wait up to ``wait`` seconds for its reply.
+
+        Returns:
+            Frame | None: the reply; None when none came in time or the
+            pipe ended first.
+        """
+        if self._ended or self._writer is None:
+            return None
         self._hid += 1
         hid = self._hid
-        ack: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
-        self._acks[hid] = ack
-        sent = monotonic()
-        self._send({"hid": hid, "op": "begin"})
+        reply: asyncio.Future[Frame | None] = (
+            asyncio.get_running_loop().create_future()
+        )
+        self._pending[hid] = reply
+        self._send({"hid": hid, **head})
         try:
-            answered = await asyncio.wait_for(ack, BEGIN_WAIT_SECONDS)
+            return await asyncio.wait_for(reply, wait)
         except TimeoutError:
-            return False
+            return None
         finally:
-            self._acks.pop(hid, None)
-        if answered:
-            self._trip = monotonic() - sent
-        return answered
+            self._pending.pop(hid, None)
 
     def asked(self) -> str | None:
         """What the client asked for since this last told it, forgotten
@@ -432,9 +492,11 @@ class FsprotoServer:
     def _take(self, frame: Frame) -> None:
         hid = num(frame.head.get("hid"))
         if hid is not None:
-            ack = self._acks.pop(int(hid), None)
-            if ack is not None and not ack.done():
-                ack.set_result(True)
+            waiting = (
+                self._pending.pop(int(hid), None) if hid.is_integer() else None
+            )
+            if waiting is not None and not waiting.done():
+                waiting.set_result(frame)
             return
         if num(frame.head.get("id")) is not None:
             self._requests.put_nowait(frame)
@@ -556,9 +618,17 @@ class FsprotoServer:
             frame (Frame): the request.
         """
         rid = frame.head["id"]
+        served = self._served
         try:
             task = self._answer(frame)
-            head, body = await (task if self._run is None else self._run(task))
+            # The flag goes inside the runner, so it holds wherever that
+            # runner awaits the answer.
+            work = (
+                run_lower_only(served.machine, task)
+                if served is not None and served.upper is not None
+                else task
+            )
+            head, body = await (work if self._run is None else self._run(work))
             return bounded({**head, "id": rid}, body)
         except Exception as err:
             return encode_frame({"id": rid, "errno": condition(err)})
@@ -583,11 +653,26 @@ class FsprotoServer:
             out.append([name, row])
         return out
 
-    def _hello(self) -> Head:
+    def _hello(self, h: Head) -> Head:
         """The reply to ``hello``: the protocol, that attributes carry
-        ``x`` (``_wired``), and the read-ahead the served prefix sets."""
+        ``x`` (``_wired``), the read-ahead the served prefix sets, and the
+        upper layer a ``sync: never`` prefix's client keeps, refused as
+        ENOTSUP to a client that cannot keep one.
+
+        Args:
+            h (Head): the client's ``hello``.
+        """
         head: Head = {"proto": FSPROTO_VERSION, "xattrs": True}
         served = self._served
+        if served is not None and served.upper is not None:
+            caps = h.get("caps")
+            if not isinstance(caps, list) or "upper" not in caps:
+                raise OSError(
+                    errno.ENOTSUP,
+                    "sync: never needs a mirage-fuse that keeps an upper layer",
+                    served.prefix,
+                )
+            head["upper"] = {"dir": served.upper.dir}
         if served is not None and served.read_ahead is not None:
             head["read_ahead"] = served.read_ahead
         if served is not None and served.read_ahead_total is not None:
@@ -700,7 +785,20 @@ class FsprotoServer:
             self._inside(path)
         op = h.get("op")
         if op == "hello":
-            return self._hello(), EMPTY
+            return self._hello(h), EMPTY
+        upper = self._served.upper if self._served is not None else None
+        if upper is not None:
+            if op not in FSPROTO_LOWER_OPS or (
+                op == "open"
+                and any(
+                    h.get(k) is True for k in ("write", "truncate", "append")
+                )
+            ):
+                raise erofs(path)
+            if op == "bind":
+                return self._bind(h), EMPTY
+            if op == "dirty":
+                return self._dirty(h), EMPTY
         if op == "getattr":
             fh = num(h.get("fh"))
             if fh is not None:
@@ -865,6 +963,70 @@ class FsprotoServer:
             await core.removexattr(path, str(h.get("name")))
             return {}, EMPTY
         raise ValueError(f"fsproto: no such request {op!r}")
+
+    def _bind(self, h: Head) -> Head:
+        """Bind the client's upper layer: the epoch its markers carry and
+        the paths already recorded as changed.
+
+        Args:
+            h (Head): ``{incarnation, nonempty}``.
+        """
+        served = self._served
+        assert served is not None and served.upper is not None
+        incarnation = h.get("incarnation")
+        if not isinstance(incarnation, str) or not incarnation:
+            raise OSError(errno.EINVAL, "bind names no layer", served.prefix)
+        epoch, covered = served.upper.changes.bind(
+            served.machine, incarnation, h.get("nonempty") is True
+        )
+        return {
+            "epoch": epoch,
+            "covered": [p for p in covered if self._may_change(p)],
+        }
+
+    def _dirty(self, h: Head) -> Head:
+        """Record the paths the client is about to change, before it
+        changes them; one this session may not change, with all under it
+        (``_may_change``), is refused as EROFS, as a write there would be.
+
+        Args:
+            h (Head): ``{epoch, paths}``.
+        """
+        served = self._served
+        assert served is not None and served.upper is not None
+        epoch = num(h.get("epoch"))
+        paths = h.get("paths")
+        if epoch is None or not isinstance(paths, list):
+            raise OSError(
+                errno.EINVAL, "dirty names no epoch or paths", served.prefix
+            )
+        named = [self._inside(workspace_path(p)) for p in paths]
+        for path in named:
+            if not self._may_change(path):
+                raise erofs(path)
+        covered = served.upper.changes.dirty(served.machine, int(epoch), named)
+        return {"epoch": int(epoch), "covered": covered}
+
+    def _may_change(self, path: str) -> bool:
+        """Whether this session may change ``path`` and everything under
+        it, and sees all of it, so that a marker there stands for all of
+        it: the client makes no more ``dirty`` requests under a marker it
+        holds.
+
+        Args:
+            path (str): an absolute path under the never prefix.
+        """
+        served = self._served
+        assert served is not None and served.upper is not None
+        changes = served.upper.changes
+        access = session_access(self._session)
+        ceiling = changes.mode()
+        mode = effective_path_mode(path, changes.root, ceiling, access)
+        return (
+            mode != MountMode.READ
+            and readonly_below(path, changes.root, ceiling, access) is None
+            and not hidden_within(access.visibility, path)
+        )
 
     async def _setattr(self, path: str, h: Head) -> tuple[Head, bytes]:
         core = self._core

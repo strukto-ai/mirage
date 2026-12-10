@@ -2692,6 +2692,9 @@ class Dispatcher:
         walked_dst = slots[WHICH_DST][1] if typed_dst is not None else None
         if typed_dst is not None:
             kwargs["dst"] = walked_dst
+        for checked in (walked, walked_dst):
+            if checked is not None:
+                self._refuse_machine_changed(checked.virtual)
         return _Call(
             name=name,
             path=walked,
@@ -2741,6 +2744,21 @@ class Dispatcher:
             probed.append((probe, exists, is_dir))
             events = ask(probed)
         return events
+
+    def _refuse_machine_changed(self, virtual: str) -> None:
+        """Refuse a host call at a path a machine changed under a ``sync:
+        never`` mount, or above or below one: only the machine holds it
+        now. The machine's own client reading the store is let through.
+
+        Args:
+            virtual (str): the walked path.
+
+        Raises:
+            DirtyOnMachineError: a machine changed it.
+        """
+        mount = self._namespace.try_mount_for(virtual)
+        if mount is not None and mount.machine_changes is not None:
+            mount.machine_changes.check(virtual)
 
     async def _refuse_rename(self, call: _Call) -> None:
         """Refuse a rename the namespace forbids before any backend runs.
@@ -2810,8 +2828,12 @@ class Dispatcher:
         if slot[2] is not slot[1]:
             call.walked = slot[1]
             call.path = slot[2]
+            # The walk checked the link's own name; the link reaches a
+            # path a machine may have changed.
+            self._refuse_machine_changed(call.path.virtual)
         if call.dst is not None:
             call.dst = call.kwargs["dst"] = call.slots[WHICH_DST][2]
+            self._refuse_machine_changed(call.dst.virtual)
 
     async def _walk_operands(self, call: _Call) -> None:
         """Walk and follow each other path argument as the path is.
