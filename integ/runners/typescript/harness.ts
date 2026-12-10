@@ -145,6 +145,8 @@ export interface Target {
   docs?: string
   dataset?: string
   facet?: string
+  // V8 flags the target's node process needs; a run without them skips it.
+  node_flags?: string[]
   // Where background jobs live: { type: 'redis' } puts each session's
   // job list and each job's console on REDIS_URL. Only the ram opener
   // consults it; main.ts refuses it on any other VFS.
@@ -465,7 +467,7 @@ export function validateCases(root: string, cases: Case[]): void {
       )
     }
     if (
-      c.expect.rss !== undefined &&
+      c.expect?.rss !== undefined &&
       c.targets.some((t) => targets.get(t)?.hosts.includes('python') === true)
     ) {
       throw new Error(`case ${c.id}: rss measures the TypeScript host's wasm; drop the python host`)

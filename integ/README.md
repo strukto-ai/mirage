@@ -898,7 +898,9 @@ full gc before the command to Linux's peak mark (`VmHWM`) after it; `min`
 keeps a case that compiles nothing from passing. Only the TypeScript host runs
 the wasm modules, so both runners refuse `rss` on a target the Python host
 runs. V8's flags and the peak mark are per process, so each facet is its own
-run with one target, on Linux with Node 24, where the budgets were set:
+run with one target, on Linux with Node 24, where the budgets were set. A
+target lists its flags in `node_flags`; a run without them skips the target,
+and `--strict` fails it:
 
 ```bash
 cd integ

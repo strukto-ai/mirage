@@ -12,8 +12,6 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { readFileSync, writeFileSync } from 'node:fs'
-
 import { Outcome, Scope } from '@struktoai/mirage-core/policy/index'
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
@@ -32,6 +30,12 @@ export interface Expect {
   elapsed?: { min: number; max: number }
   // MiB the process's peak RSS rises over the command, which runs only on Linux under --expose-gc.
   rss?: { min: number; max: number }
+}
+
+/** Reads the process's RSS around a case: a baseline in bytes, then the peak since it. */
+export interface RssProbe {
+  baseline(id: string): number
+  peak(id: string): number
 }
 
 export interface StatCheck {
@@ -467,6 +471,7 @@ export async function runCase(
   c: Case,
   reasons: readonly string[] = [],
   faults?: string,
+  probe?: RssProbe,
 ): Promise<{
   exitCode: number
   out: string
@@ -516,7 +521,9 @@ export async function runCase(
   let unspent: string[] = []
   let result: ExecResult
   let elapsed: number
-  const base = c.expect.rss === undefined ? null : rssBaseline(c.id)
+  if (c.expect.rss !== undefined && probe === undefined)
+    throw new Error(`case ${c.id}: rss needs the node runner's probe`)
+  const base = c.expect.rss === undefined ? null : (probe?.baseline(c.id) ?? null)
   try {
     result = await ws.shell(c.command, c.session === undefined ? {} : { sessionId: c.session })
     elapsed = (performance.now() - start) / 1000
@@ -541,7 +548,7 @@ export async function runCase(
     out,
     err,
     elapsed,
-    rss: base === null ? null : (rssPeak(c.id) - base) / MIB,
+    rss: base === null || probe === undefined ? null : (probe.peak(c.id) - base) / MIB,
     checkOut,
     notes: [
       ...undecodable({ stdout: result.stdout, stderr: result.stderr }),
@@ -583,19 +590,3 @@ export function compare(
 }
 
 const MIB = 2 ** 20
-
-/** Collect garbage, take the resident set, and reset Linux's peak-RSS mark to it. */
-function rssBaseline(id: string): number {
-  if (globalThis.gc === undefined) throw new Error(`case ${id}: rss needs node --expose-gc`)
-  globalThis.gc()
-  const base = process.memoryUsage.rss()
-  writeFileSync('/proc/self/clear_refs', '5')
-  return base
-}
-
-/** The peak resident set since the last reset, from Linux's VmHWM. */
-function rssPeak(id: string): number {
-  const kib = /^VmHWM:\s+(\d+) kB$/m.exec(readFileSync('/proc/self/status', 'utf8'))?.[1]
-  if (kib === undefined) throw new Error(`case ${id}: no VmHWM in /proc/self/status`)
-  return Number(kib) * 1024
-}
