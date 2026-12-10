@@ -52,7 +52,7 @@ pub struct Pending {
 }
 
 /// How many finished runs a root remembers, so a replay of one launches
-/// nothing.
+/// nothing. An older run is retired: a replay of it is refused.
 const RECENT_RUNS: usize = 64;
 
 /// A run `pre` claimed and armed, not yet sealed.
@@ -215,14 +215,6 @@ impl Manifest {
             .find(|(name, _)| name == run)
             .map(|(_, outcome)| Claim::Finished(outcome))
     }
-
-    fn finish_run(&mut self, run: &str, outcome: Outcome) {
-        self.finished.retain(|(name, _)| name != run);
-        self.finished.push((run.to_owned(), outcome));
-        if self.finished.len() > RECENT_RUNS {
-            self.finished.remove(0);
-        }
-    }
 }
 
 pub struct Guest {
@@ -246,6 +238,12 @@ fn fence(message: &str) -> Failure {
 fn sealed_pending(sealed: &Sealed) -> Failure {
     Failure::new("sealed_pending", "A capture is awaiting acknowledgment")
         .with("attempt", sealed.attempt.clone())
+}
+
+/// A refusal for a run this root never claimed that already ran: on
+/// another root, or so long ago that its outcome is gone.
+fn spent_run(run: &str) -> Failure {
+    fence("The run already ran").with("run", run.to_owned())
 }
 
 /// A refusal for a run that already finished.
@@ -354,6 +352,43 @@ impl Guest {
     /// back.
     pub fn run_dir(&self, run: &str) -> PathBuf {
         self.state.join(format!("run-{run}"))
+    }
+
+    /// Where the guest marks the runs that left a root's recent runs.
+    fn retired(&self) -> PathBuf {
+        self.state.join("retired")
+    }
+
+    /// Records `run`'s outcome. A run that leaves the recent runs is
+    /// retired before the manifest write that drops it.
+    fn finish_run(&self, manifest: &mut Manifest, run: &str, outcome: Outcome) -> Result<()> {
+        manifest.finished.retain(|(name, _)| name != run);
+        let leaving = (manifest.finished.len() + 1).saturating_sub(RECENT_RUNS);
+        if leaving > 0 {
+            let retired = self.retired();
+            create_dir_durable(&retired)?;
+            for (old, _) in &manifest.finished[..leaving] {
+                File::create(retired.join(old))?;
+            }
+            sync_dir(&retired)?;
+            manifest.finished.drain(..leaving);
+        }
+        manifest.finished.push((run.to_owned(), outcome));
+        Ok(())
+    }
+
+    /// Refuses `run` if `root` never claimed it but it already ran.
+    pub fn require_unspent(&self, root: &str, run: &str) -> Result<()> {
+        let retired = self.retired().join(run).try_exists()?;
+        if retired
+            || self
+                .manifests()?
+                .iter()
+                .any(|m| m.root != root && m.claim(run).is_some())
+        {
+            return Err(spent_run(run));
+        }
+        Ok(())
     }
 
     /// Takes run `run`'s supervisor lock, held until the returned file
@@ -1017,7 +1052,8 @@ impl Guest {
         exit: Option<i32>,
         blockers: Vec<Value>,
     ) -> Result<()> {
-        manifest.finish_run(
+        self.finish_run(
+            manifest,
             run,
             Outcome::Failed {
                 code: failure.code.to_owned(),
@@ -1025,7 +1061,7 @@ impl Guest {
                 exit,
                 blockers,
             },
-        );
+        )?;
         manifest.armed = None;
         self.write_root(manifest)?;
         Ok(())
@@ -1054,7 +1090,8 @@ impl Guest {
                 return Ok(Value::Object(sealed.reply()));
             }
             Some(Claim::Finished(outcome)) => return Err(finished_run(attempt, outcome)),
-            Some(Claim::Armed) | None => {}
+            Some(Claim::Armed) => {}
+            None => self.require_unspent(root, attempt)?,
         }
         if let Some(sealed) = &manifest.sealed {
             return Err(sealed_pending(sealed));
@@ -1149,7 +1186,7 @@ impl Guest {
         manifest.cursor = Some(revision);
         manifest.sealed = None;
         manifest.ack = Some(receipt);
-        manifest.finish_run(attempt, Outcome::Acked { revision });
+        self.finish_run(manifest, attempt, Outcome::Acked { revision })?;
         manifest.settled = sealed.transfer_ids();
         let reply = self.write_root(manifest)?;
         fail::point("acked");
@@ -1200,7 +1237,7 @@ impl Guest {
             return Err(fence("Discard does not match the sealed capture"));
         }
         manifest.sealed = None;
-        manifest.finish_run(attempt, Outcome::Discarded);
+        self.finish_run(manifest, attempt, Outcome::Discarded)?;
         manifest.settled = sealed.transfer_ids();
         let reply = self.write_root(manifest)?;
         if manifest.baseline.as_deref() != Some(sealed.baseline.as_str()) {

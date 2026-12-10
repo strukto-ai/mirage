@@ -827,6 +827,46 @@ fn recovers_an_armed_run_with_the_rules_it_was_armed_with() {
 }
 
 #[test]
+fn refuses_a_run_another_root_claimed() {
+    let mut guest = Guest::new("two-roots");
+    guest.hydrate(&[]);
+    let first = guest.exec("r1", json!({}), "true");
+    assert!(first.started(), "{}", first.frame);
+    let other = guest.base.join("other");
+    let mut control = guest.control_record(msync::Purpose::Hydrate, None, 1);
+    control.root = "other".into();
+    let xfer = guest.publish("hydrate-other", &archive(&control, &[]));
+    guest.ok(json!({
+        "op": "hydrate", "root": "other", "path": other.to_string_lossy(),
+        "incarnation": INCARNATION, "revision": 1, "archive": xfer,
+    }));
+    let request = guest.request(
+        "r1",
+        json!({"root": "other", "head": 1, "cwd": other.to_string_lossy(), "ack": null}),
+    );
+    let refused = guest.exec_request(&request, &["/bin/sh", "-c", "touch ran"]);
+    assert_eq!(refused.error(), "fence", "{}", refused.frame);
+    assert!(!other.join("ran").exists());
+}
+
+#[test]
+fn refuses_a_run_older_than_the_recent_runs() {
+    let mut guest = Guest::new("retired");
+    guest.hydrate(&[]);
+    for index in 0..66 {
+        let run = format!("r{index}");
+        let outcome = guest.exec(&run, json!({}), "true");
+        assert!(outcome.started(), "{run}: {}", outcome.frame);
+        let sealed = outcome.frame["sealed"].clone();
+        guest.accept(&sealed, None, &run);
+    }
+    let request = guest.request("r0", json!({}));
+    let replay = guest.exec_request(&request, &["/bin/sh", "-c", "touch ran"]);
+    assert_eq!(replay.error(), "fence", "{}", replay.frame);
+    assert!(!guest.replica.join("ran").exists());
+}
+
+#[test]
 fn reports_a_live_supervisor_and_refuses_a_second_one() {
     let mut guest = Guest::new("live");
     guest.hydrate(&[]);

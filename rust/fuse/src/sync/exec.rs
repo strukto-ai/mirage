@@ -251,6 +251,7 @@ fn pre(guest: &Guest, request: &Request) -> Result<Pre> {
     if let Some(claim) = claimed(&manifest, run) {
         return Ok(Pre::Claimed(claim));
     }
+    guest.require_unspent(&request.root, run)?;
     resolve_predecessor(guest, &mut manifest, request)?;
     if let Some(armed) = &manifest.armed {
         return Err(unsealed_run(&armed.run));
