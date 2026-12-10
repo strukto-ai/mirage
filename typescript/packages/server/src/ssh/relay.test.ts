@@ -100,4 +100,47 @@ describe('relaySsh', () => {
       })
     })
   })
+
+  // As a hosted API without SSH answers: a 404 on a connection it keeps
+  // alive. The relay's process ends only once it closes its own end.
+  it('closes the connection of an upgrade refused on a connection kept alive', async () => {
+    const body = '{"detail":"Not Found"}'
+    const sockets: Socket[] = []
+    const server = createServer((socket) => {
+      sockets.push(socket)
+      socket.once('data', () => {
+        socket.write(
+          `HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: ${String(body.length)}\r\n\r\n${body}`,
+        )
+      })
+    })
+    const closed = new Promise<string>((resolve) => {
+      server.once('connection', (socket: Socket) => {
+        socket.once('close', () => {
+          resolve('closed')
+        })
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address() as AddressInfo
+    let wait: ReturnType<typeof setTimeout> | undefined
+    try {
+      await expect(relaySsh(`ws://127.0.0.1:${String(port)}/`, {})).rejects.toMatchObject({
+        name: 'TunnelRefused',
+        status: 404,
+      })
+      const open = new Promise<string>((resolve) => {
+        wait = setTimeout(resolve, 2_000, 'still open')
+      })
+      await expect(Promise.race([closed, open])).resolves.toBe('closed')
+    } finally {
+      clearTimeout(wait)
+      for (const socket of sockets) socket.destroy()
+      await new Promise<void>((resolve) => {
+        server.close(() => {
+          resolve()
+        })
+      })
+    }
+  })
 })

@@ -96,11 +96,17 @@ export async function relaySsh(url: string, headers: Record<string, string>): Pr
       resolve()
     })
     ws.once('unexpected-response', (req, res) => {
+      // Where the server keeps the refused upgrade's connection alive, Node
+      // frees its socket for reuse with no agent to take it, and destroying
+      // the request no longer closes it: closed here, or it keeps this
+      // process running until the server drops it.
+      const { socket } = req
       let body = ''
       res.on('data', (chunk: Buffer) => (body += chunk.toString()))
       res.once('error', transportFailed)
       res.on('end', () => {
         req.destroy()
+        socket?.destroy()
         fail(
           new TunnelRefused(
             `the server refused: ${String(res.statusCode)} ${refusalMessage(body)}`,
