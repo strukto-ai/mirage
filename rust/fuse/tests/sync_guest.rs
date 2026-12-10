@@ -1737,14 +1737,6 @@ impl OwnedCgroup {
 #[cfg(target_os = "linux")]
 impl Drop for OwnedCgroup {
     fn drop(&mut self) {
-        let _ = fs::write(self.0.join("cgroup.kill"), "1");
-        for _ in 0..500 {
-            let events = fs::read_to_string(self.0.join("cgroup.events")).unwrap_or_default();
-            if events.lines().any(|line| line == "populated 0") {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
         let mut folders = vec![self.0.clone()];
         let mut at = 0;
         while at < folders.len() {
@@ -1757,8 +1749,28 @@ impl Drop for OwnedCgroup {
             }
             at += 1;
         }
+        // Kernels before 5.14 have no `cgroup.kill`; a frozen task still
+        // takes SIGKILL.
+        if fs::write(self.0.join("cgroup.kill"), "1").is_err() {
+            for folder in &folders {
+                let procs = fs::read_to_string(folder.join("cgroup.procs")).unwrap_or_default();
+                let pids: Vec<&str> = procs.split_whitespace().collect();
+                if !pids.is_empty() {
+                    let _ = Command::new("kill").arg("-9").args(&pids).status();
+                }
+            }
+        }
+        for _ in 0..500 {
+            let events = fs::read_to_string(self.0.join("cgroup.events")).unwrap_or_default();
+            if events.lines().any(|line| line == "populated 0") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
         for folder in folders.iter().rev() {
-            let _ = fs::remove_dir(folder);
+            if let Err(error) = fs::remove_dir(folder) {
+                eprintln!("cannot remove test cgroup {}: {error}", folder.display());
+            }
         }
     }
 }
