@@ -959,6 +959,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mirage-msync"
+version = "0.1.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "mirage-pdf-wasm"
 version = "0.1.1"
 dependencies = [
