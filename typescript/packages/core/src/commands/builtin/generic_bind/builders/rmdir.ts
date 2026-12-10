@@ -38,7 +38,7 @@ function followedParent(virtual: string, links: LinkView | null): string {
     return linkLocation(links, virtual)
   } catch (err) {
     if (!(err instanceof CycleError)) throw err
-    console.warn(`rmdir: following ${virtual} failed: ${String(err)}`)
+    console.debug(`rmdir: following ${virtual} failed: ${String(err)}`)
     return virtual
   }
 }

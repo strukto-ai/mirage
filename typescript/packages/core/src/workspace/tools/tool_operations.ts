@@ -143,9 +143,9 @@ async function missing(vfs: Files, path: string): Promise<boolean> {
     // anything else (an unknown session) is not a probe answer.
     if (typeof (err as { code?: unknown } | null)?.code !== 'string') throw err
     // A policy refusal is routine (the policy that refused the read refuses
-    // the probe too); any other failure, a backend EACCES included, warns.
+    // the probe too); any other failure, a backend EACCES included, is logged.
     if (!(err instanceof PolicyDenied)) {
-      console.warn(`exists probe failed for ${path}: ${String(err)}`)
+      console.debug(`exists probe failed for ${path}: ${String(err)}`)
     }
     return false
   }

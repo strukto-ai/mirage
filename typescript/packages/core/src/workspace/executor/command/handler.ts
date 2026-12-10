@@ -206,7 +206,7 @@ function abandon(body: Promise<CommandFnResult>, err: unknown, name: string): vo
     },
     (late: unknown) => {
       if (late !== err && !aborted(late))
-        console.error(`${name}: failed after its caller left: ${String(late)}`)
+        console.debug(`${name}: failed after its caller left: ${String(late)}`)
     },
   )
 }

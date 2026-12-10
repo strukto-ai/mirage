@@ -279,7 +279,7 @@ export async function writeOutput(
         refusal = await openRefusal(stat, path, paths.slice(0, index))
       } catch (err) {
         if (err instanceof SyncModeNotImplementedError) throw err
-        console.warn(`tee: probing ${path.virtual} failed: ${String(err)}`)
+        console.debug(`tee: probing ${path.virtual} failed: ${String(err)}`)
         probed = false
       }
       if (probed && refusal === null) continue
@@ -324,7 +324,7 @@ export async function writeOutput(
         proved = refusal === null
       } catch (err) {
         if (err instanceof SyncModeNotImplementedError) throw err
-        console.warn(`tee: probing ${path.virtual} failed: ${String(err)}`)
+        console.debug(`tee: probing ${path.virtual} failed: ${String(err)}`)
       }
     }
     if (refusal !== null && refusal.code !== 'ENOENT') {

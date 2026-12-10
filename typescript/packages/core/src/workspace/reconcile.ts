@@ -279,7 +279,7 @@ export class Reconciler {
     } catch (err) {
       if (isEnoent(err) || isEnotdir(err) || isMissingOp(err, 'stat')) return false
       if (err instanceof TypeError || err instanceof ReferenceError) throw err
-      console.warn(`listing check failed for ${key}: ${String(err)}`)
+      console.debug(`listing check failed for ${key}: ${String(err)}`)
       return false
     }
     return remote === version

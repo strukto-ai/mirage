@@ -78,7 +78,7 @@ export async function settleAfter<T>(
   } catch (error) {
     await bindCaller({ ...currentCaller(), versionReads: false }, () => settle(undefined)).catch(
       (settleError: unknown) => {
-        console.warn(`settling after a failed op: ${String(settleError)}`)
+        console.debug(`settling after a failed op: ${String(settleError)}`)
       },
     )
     throw error

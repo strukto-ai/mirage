@@ -76,7 +76,7 @@ async function rootVersion(
     // A Hub that refuses the head gives no answer about the version; a
     // transport failure or anything else propagates.
     if (!(err instanceof HfHubError)) throw err
-    console.warn(`head of ${accessor.repoId} not answered: ${String(err)}`)
+    console.debug(`head of ${accessor.repoId} not answered: ${String(err)}`)
     return null
   }
 }

@@ -31,7 +31,7 @@ export function uploadStat<T extends object>(
   try {
     return statOf(item)
   } catch (err) {
-    console.warn(`unreadable upload reply for ${virtual}: ${String(err)}`)
+    console.debug(`unreadable upload reply for ${virtual}: ${String(err)}`)
     return null
   }
 }

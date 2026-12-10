@@ -275,7 +275,7 @@ describe('box stat on a scratch store', () => {
   // A folder is asked for by id as a file is; one gone by id is walked.
   it('a folder hint is asked by id then walked', async () => {
     const [a, b] = await deep()
-    const diagnostic = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const diagnostic = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
     try {
       await account.run.recordRequests()
       const info = await scratchStat(account.accessor(), '/a/b/c.txt', {
@@ -332,7 +332,7 @@ describe('box stat on a scratch store', () => {
     async (_id, change) => {
       const [a, b, fileId] = await deep()
       const walk = await change(a, b, fileId)
-      const diagnostic = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      const diagnostic = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
       try {
         await account.run.recordRequests()
         await expect(
@@ -351,7 +351,7 @@ describe('box stat on a scratch store', () => {
     await account.run.call('DELETE', `/2.0/files/${old}`)
     const other = new TextEncoder().encode('other')
     await account.put('c.txt', other, b)
-    const diagnostic = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const diagnostic = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
     try {
       await account.run.recordRequests()
       const info = await scratchStat(account.accessor(), '/a/b/c.txt', { rowId: old })
@@ -366,7 +366,7 @@ describe('box stat on a scratch store', () => {
   it('a hint Box refuses to answer falls back to the walk', async () => {
     const [a, b, fileId] = await deep()
     await account.run.answerNext('GET', FILE_ROUTE, 403)
-    const diagnostic = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const diagnostic = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
     try {
       await account.run.recordRequests()
       const info = await scratchStat(account.accessor(), '/a/b/c.txt', { rowId: fileId })
@@ -386,7 +386,7 @@ describe('box stat on a scratch store', () => {
   ])('an answer failing one check falls back to the walk (%s)', async (_id, change) => {
     const [a, b, fileId] = await deep()
     await answerInstead(fileId, change)
-    const diagnostic = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const diagnostic = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
     try {
       await account.run.recordRequests()
       const info = await scratchStat(account.accessor(), '/a/b/c.txt', { rowId: fileId })

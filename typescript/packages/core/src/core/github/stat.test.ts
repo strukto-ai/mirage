@@ -169,20 +169,20 @@ describe('the root stat names the head commit', () => {
     expect(checked.fingerprint).toBe(head)
   })
 
-  // A refused head names no version, never falls into a refill, and says why
-  // on stderr, the way Python logs it.
+  // A refused head names no version, never falls into a refill, and logs why
+  // at debug, the way Python does.
   it.each([404, 500])('names no version when the head answers %i', async (status) => {
     await repo.create(THREE)
     await repo.refuse('dir', status, 'refused')
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
     const accessor = repo.accessor()
     const found = await stat(accessor, ROOT, null, new ListingCheckStore())
     expect(found.fingerprint).toBeNull()
     expect(await repo.count('recursive')).toBe(0)
     expect(accessor.tree).toEqual({})
-    expect(warn).toHaveBeenCalledTimes(1)
-    expect(String(warn.mock.calls[0]?.[0])).toMatch(/^head of [^/]+\/[^ ]+ not answered: /)
-    warn.mockRestore()
+    expect(debug).toHaveBeenCalledTimes(1)
+    expect(String(debug.mock.calls[0]?.[0])).toMatch(/^head of [^/]+\/[^ ]+ not answered: /)
+    debug.mockRestore()
   })
 })
 

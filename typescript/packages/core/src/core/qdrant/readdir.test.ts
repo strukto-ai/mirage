@@ -124,13 +124,13 @@ describe('qdrant readdir sizes', () => {
   it('keeps listing when a blob value cannot be sized, and says why', async () => {
     // An undecodable blob must leave that one size unknown, not fail the
     // whole directory listing; the failure is logged rather than swallowed.
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
     const broken = { id: 1, payload: { ...CAT.payload, image_bytes: 42 } }
     const out = rowsOf(await readdir(accessorOf(ANIMALS, [broken]), spec('/animals/cat/big')))
     expect(out).toHaveLength(3)
     expect(out.find((r) => r.name === '1.png')?.size).toBeNull()
-    expect(warn).toHaveBeenCalledOnce()
-    warn.mockRestore()
+    expect(debug).toHaveBeenCalledOnce()
+    debug.mockRestore()
   })
 })
 

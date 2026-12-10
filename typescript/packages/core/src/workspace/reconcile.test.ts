@@ -876,13 +876,13 @@ describe('the listing version gate', () => {
     const vfs = new VersionedVFS('mount')
     if (outcome === 'enoent') vfs.rejects = enoent('/m')
     else vfs.remote = null
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
     await withVersioned(vfs, async ({ mount, rec }) => {
       await store(mount, '/m/a', 'v1')
       expect(await inCommand(rec, mount, '/m/a', 'v1')).toBe(false)
       expect(vfs.stats).toEqual(['/m'])
       expect((await mount.indexStore.listDir('/m/a')).version).toBe('v1')
-      const logged = warn.mock.calls.map((c) => String(c[0]))
+      const logged = debug.mock.calls.map((c) => String(c[0]))
       expect(logged).toEqual([])
     })
   })
@@ -902,12 +902,12 @@ describe('the listing version gate', () => {
   it('refuses silently without a stat op', async () => {
     const vfs = new VersionedVFS('mount')
     vfs.hasStat = false
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
     await withVersioned(vfs, async ({ mount, rec, asked }) => {
       await store(mount, '/m/a', 'v1')
       expect(await inCommand(rec, mount, '/m/a', 'v1')).toBe(false)
       expect(asked).toEqual(['stat'])
-      expect(warn).not.toHaveBeenCalled()
+      expect(debug).not.toHaveBeenCalled()
     })
   })
 
@@ -1006,7 +1006,7 @@ describe('the listing version gate', () => {
     const vfs = new VersionedVFS('mount')
     vfs.hold()
     vfs.rejects = new Error('backend down')
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    vi.spyOn(console, 'debug').mockImplementation(() => undefined)
     await withVersioned(vfs, async ({ mount, rec }) => {
       await store(mount, '/m/a', 'v1')
       let open = (): void => undefined

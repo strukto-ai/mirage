@@ -182,7 +182,7 @@ export async function liveItem(
           : await getFileInfo(accessor.tokenManager, lead.id)
     } catch (err) {
       if (!(err instanceof BoxApiError) || (err.status !== 403 && err.status !== 404)) throw err
-      console.warn(`listed id for ${path.virtual} unusable: ${String(err)}`)
+      console.debug(`listed id for ${path.virtual} unusable: ${String(err)}`)
     }
     if (item !== null && namesThisPath(accessor, item, path)) return item
   }

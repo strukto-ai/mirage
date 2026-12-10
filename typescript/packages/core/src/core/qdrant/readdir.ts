@@ -34,7 +34,7 @@ function blobSize(value: unknown): number | null {
   try {
     return blobBytes(value).byteLength
   } catch (err) {
-    console.warn(`qdrant: unsizeable blob value (${String(err)}); size stays unknown`)
+    console.debug(`qdrant: unsizeable blob value (${String(err)}); size stays unknown`)
     return null
   }
 }
