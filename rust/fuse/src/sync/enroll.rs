@@ -14,7 +14,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
 
 use rustix::fs::{Mode, RawMode};
 
@@ -25,6 +25,8 @@ use super::guest::read_admission;
 pub const NOT_RUN: u8 = 126;
 /// The mark ahead of the pid line (the host's `RUN_PID_MARK`).
 const PID_MARK: &str = "\x1emirage-pid ";
+/// Where `sudo` is found for a join (the host's `TOOLS_PATH`).
+const TOOLS_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
 /// One run's enrollment, as the supervisor passes it.
 pub struct Enrollment {
@@ -130,12 +132,7 @@ impl Enrollment {
     /// Moves this process into `group`, made if missing, and confirms the
     /// kernel lists it there.
     fn join(&self, group: &Path) -> std::result::Result<(), String> {
-        let joined = fs::create_dir_all(group).and_then(|()| {
-            fs::OpenOptions::new()
-                .write(true)
-                .open(group.join("cgroup.procs"))?
-                .write_all(format!("{}\n", std::process::id()).as_bytes())
-        });
+        let joined = fs::create_dir_all(group).and_then(|()| move_into(group));
         joined.map_err(|error| format!("cannot join {}: {error}", group.display()))?;
         let expected = group
             .strip_prefix(&self.cgroup_root)
@@ -152,6 +149,39 @@ impl Enrollment {
         } else {
             Err(format!("the program is not in {}", group.display()))
         }
+    }
+}
+
+/// Writes this process's pid into `group`'s `cgroup.procs`. A user who
+/// made the group may still lack the right to move a process into it,
+/// which takes root: then it goes through `sudo -n tee`, as the host's
+/// run wrapper does.
+fn move_into(group: &Path) -> io::Result<()> {
+    let procs = group.join("cgroup.procs");
+    let pid = format!("{}\n", std::process::id());
+    let direct = fs::OpenOptions::new()
+        .write(true)
+        .open(&procs)
+        .and_then(|mut file| file.write_all(pid.as_bytes()));
+    match direct {
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            let mut sudo = Command::new("sudo")
+                .env("PATH", TOOLS_PATH)
+                .args(["-n", "tee"])
+                .arg(&procs)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()?;
+            let written = sudo
+                .stdin
+                .take()
+                .map_or(Ok(()), |mut stdin| stdin.write_all(pid.as_bytes()));
+            let status = sudo.wait()?;
+            written?;
+            if status.success() { Ok(()) } else { Err(error) }
+        }
+        other => other,
     }
 }
 
@@ -189,8 +219,8 @@ fn start_time(pid: u32) -> Option<String> {
         )
         .arg("sh")
         .arg(pid.to_string())
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
         .output()
         .ok()?;
     let text = String::from_utf8(output.stdout).ok()?;

@@ -189,6 +189,14 @@ impl Request {
     }
 }
 
+/// Whether `group` is a run's group, `<home>/<tag>/<run>`: the shape the
+/// host makes and the freezer's blocker list walks.
+fn is_run_group(home: &Path, group: &Path) -> bool {
+    group
+        .strip_prefix(home)
+        .is_ok_and(|relative| relative.components().count() == 2)
+}
+
 /// An absolute path with no `.` or `..`.
 fn is_plain_absolute(path: &Path) -> bool {
     let mut components = path.components();
@@ -558,7 +566,7 @@ fn run_program(guest: &Guest, request: &Request, argv: &[OsString]) -> i32 {
     let status = run_enrolled(guest, request, argv);
     if let Some(group) = &request.group {
         let _ = fs::remove_dir(group);
-        if let Some(tag) = group.parent().filter(|tag| *tag != guest.cgroups.home) {
+        if let Some(tag) = group.parent() {
             let _ = fs::remove_dir(tag);
         }
     }
@@ -631,9 +639,9 @@ pub fn run(paths: &Paths, raw: &str, argv: Vec<OsString>) -> ExitCode {
         line
     };
     if let Some(group) = &request.group
-        && !group.starts_with(&guest.cgroups.home)
+        && !is_run_group(&guest.cgroups.home, group)
     {
-        return refuse(refusal(bad("group must be a folder under the cgroup home")));
+        return refuse(refusal(bad("group must be <cgroup home>/<tag>/<run>")));
     }
     let _exec_lock = match guest.hold_exec(&request.run) {
         Ok(file) => file,

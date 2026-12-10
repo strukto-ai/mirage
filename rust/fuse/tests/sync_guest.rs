@@ -554,16 +554,21 @@ fn does_not_run_a_program_it_could_not_enroll() {
         "the empty group is removed"
     );
 
-    let outside = guest.home.join("group");
-    let refused = guest.exec(
-        "r2",
-        json!({"group": outside.to_string_lossy()}),
-        "touch ran",
-    );
-    assert!(!refused.started(), "{}", refused.frame);
-    assert_eq!(refused.status, 126);
-    assert_eq!(refused.error(), "bad_request");
-    assert!(!guest.replica.join("ran").exists());
+    // Only `<home>/<tag>/<run>`: the home itself, a shallower or deeper
+    // folder, or one elsewhere is refused before anything runs.
+    for (run, group) in [
+        ("r2", guest.home.join("t1/r1")),
+        ("r3", guest.cgroup.clone()),
+        ("r4", guest.cgroup.join("t1")),
+        ("r5", guest.cgroup.join("t1/r1/deeper")),
+    ] {
+        let refused = guest.exec(run, json!({"group": group.to_string_lossy()}), "touch ran");
+        assert!(!refused.started(), "{group:?}: {}", refused.frame);
+        assert_eq!(refused.status, 126);
+        assert_eq!(refused.error(), "bad_request");
+        assert!(!guest.replica.join("ran").exists());
+    }
+    assert!(guest.cgroup.is_dir(), "the cgroup home stays");
 }
 
 #[test]
