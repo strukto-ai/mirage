@@ -1,0 +1,230 @@
+{
+  "description": "Shared exclude/include glob grammar and matching cases for the sync config on every host and the guest.",
+  "grammar": [
+    {
+      "pattern": "build",
+      "error": null
+    },
+    {
+      "pattern": "data/raw",
+      "error": null
+    },
+    {
+      "pattern": "**",
+      "error": null
+    },
+    {
+      "pattern": "**/report.html",
+      "error": null
+    },
+    {
+      "pattern": "cache/**",
+      "error": null
+    },
+    {
+      "pattern": "a/**/b",
+      "error": null
+    },
+    {
+      "pattern": "*.whl",
+      "error": null
+    },
+    {
+      "pattern": "a[!0-9]?",
+      "error": null
+    },
+    {
+      "pattern": "[",
+      "error": null
+    },
+    {
+      "pattern": ".venv",
+      "error": null
+    },
+    {
+      "pattern": "...",
+      "error": null
+    },
+    {
+      "pattern": ".git",
+      "error": null
+    },
+    {
+      "pattern": "",
+      "error": "empty"
+    },
+    {
+      "pattern": "!build",
+      "error": "negated"
+    },
+    {
+      "pattern": "a\u0000b",
+      "error": "nul"
+    },
+    {
+      "pattern": "/build",
+      "error": "slash"
+    },
+    {
+      "pattern": "build/",
+      "error": "slash"
+    },
+    {
+      "pattern": "/",
+      "error": "slash"
+    },
+    {
+      "pattern": "a//b",
+      "error": "component"
+    },
+    {
+      "pattern": "./a",
+      "error": "component"
+    },
+    {
+      "pattern": "a/./b",
+      "error": "component"
+    },
+    {
+      "pattern": "a/../b",
+      "error": "component"
+    },
+    {
+      "pattern": "..",
+      "error": "component"
+    },
+    {
+      "pattern": ".",
+      "error": "component"
+    },
+    {
+      "pattern": "a**",
+      "error": "double_star"
+    },
+    {
+      "pattern": "**.py",
+      "error": "double_star"
+    },
+    {
+      "pattern": "a/**b/c",
+      "error": "double_star"
+    }
+  ],
+  "matches": [
+    {
+      "pattern": "build",
+      "path": "build",
+      "matches": true
+    },
+    {
+      "pattern": "build",
+      "path": "pkg/build",
+      "matches": true
+    },
+    {
+      "pattern": "build",
+      "path": "build/out.o",
+      "matches": false
+    },
+    {
+      "pattern": "data/raw",
+      "path": "data/raw",
+      "matches": true
+    },
+    {
+      "pattern": "data/raw",
+      "path": "lib/data/raw",
+      "matches": false
+    },
+    {
+      "pattern": "data/raw",
+      "path": "data/raw/x",
+      "matches": false
+    },
+    {
+      "pattern": "*.whl",
+      "path": "dist/x.whl",
+      "matches": true
+    },
+    {
+      "pattern": "*.whl",
+      "path": "dist/x.whlx",
+      "matches": false
+    },
+    {
+      "pattern": "**/report.html",
+      "path": "report.html",
+      "matches": true
+    },
+    {
+      "pattern": "**/report.html",
+      "path": "a/b/report.html",
+      "matches": true
+    },
+    {
+      "pattern": "cache/**",
+      "path": "cache",
+      "matches": true
+    },
+    {
+      "pattern": "cache/**",
+      "path": "cache/a/b",
+      "matches": true
+    },
+    {
+      "pattern": "cache/**",
+      "path": "x/cache",
+      "matches": false
+    },
+    {
+      "pattern": "a/**/b",
+      "path": "a/b",
+      "matches": true
+    },
+    {
+      "pattern": "a/**/b",
+      "path": "a/x/y/b",
+      "matches": true
+    },
+    {
+      "pattern": "a/**/b",
+      "path": "a/x/c",
+      "matches": false
+    },
+    {
+      "pattern": "a?c",
+      "path": "abc",
+      "matches": true
+    },
+    {
+      "pattern": "a?c",
+      "path": "ac",
+      "matches": false
+    },
+    {
+      "pattern": "a[!0-9]",
+      "path": "a1",
+      "matches": false
+    },
+    {
+      "pattern": "a[!0-9]",
+      "path": "ab",
+      "matches": true
+    },
+    {
+      "pattern": "Build",
+      "path": "build",
+      "matches": false
+    },
+    {
+      "pattern": "[",
+      "path": "[",
+      "matches": true
+    },
+    {
+      "pattern": "*",
+      "path": ".hidden",
+      "matches": true
+    }
+  ]
+}

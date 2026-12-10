@@ -322,3 +322,23 @@ def test_shared_sync_config_contract(case):
             prefix: block.sync.mode if block.sync is not None else None
             for prefix, block in restored.mounts.items()
         } == case["accepted"]
+
+
+GLOB_CASES = json.loads(
+    (
+        Path(__file__).resolve().parents[4] / "integ/config/sync-globs.json"
+    ).read_text(encoding="utf-8")
+)["grammar"]
+
+
+@pytest.mark.parametrize(
+    "case", GLOB_CASES, ids=[repr(case["pattern"]) for case in GLOB_CASES]
+)
+@pytest.mark.parametrize("field", ["exclude", "include"])
+def test_sync_globs_follow_the_guest_grammar(case, field):
+    sync = {"mode": "command", field: [case["pattern"]]}
+    if case["error"] is None:
+        assert getattr(check_mount_sync(sync), field) == (case["pattern"],)
+    else:
+        with pytest.raises(ValueError, match=rf"sync\.{field} globs"):
+            check_mount_sync(sync)

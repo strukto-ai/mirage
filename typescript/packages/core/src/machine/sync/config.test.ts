@@ -12,8 +12,23 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { checkMountSync, dumpMountSync } from './config.ts'
+
+interface GlobCase {
+  pattern: string
+  error: string | null
+}
+
+const GLOB_CASES = (
+  JSON.parse(
+    readFileSync(
+      new URL('../../../../../../integ/config/sync-globs.json', import.meta.url),
+      'utf8',
+    ),
+  ) as { grammar: GlobCase[] }
+).grammar
 
 describe('checkMountSync', () => {
   it.each(['lifecycle', 'command', 'never'])('fills the glob defaults for %s', (mode) => {
@@ -55,6 +70,17 @@ describe('checkMountSync', () => {
       mode: 'lifecycle',
       include: ['vendor/node_modules/**', '.cache/**'],
       exclude: ['*.tmp'],
+    })
+  })
+
+  describe.each(['exclude', 'include'])('%s follows the guest glob grammar', (field) => {
+    it.each(GLOB_CASES.map((c) => [JSON.stringify(c.pattern), c] as const))('%s', (_, c) => {
+      const value = { mode: 'command', [field]: [c.pattern] }
+      if (c.error === null) {
+        expect(checkMountSync(value)[field as 'exclude' | 'include']).toEqual([c.pattern])
+      } else {
+        expect(() => checkMountSync(value)).toThrow(new RegExp(`${field}\\.0`))
+      }
     })
   })
 })

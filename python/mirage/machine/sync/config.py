@@ -24,16 +24,38 @@ from mirage.machine.sync.types import (
 SCHEMA = frozenset({"mode", "exclude", "include"})
 
 
+def glob_error(pattern: str) -> str | None:
+    """Why ``pattern`` is outside the glob grammar the guest matches, or
+    None when it is inside.
+
+    Args:
+        pattern (str): one ``exclude`` or ``include`` glob.
+    """
+    if not pattern:
+        return "must not be empty"
+    if pattern.startswith("!"):
+        return "must not start with '!'"
+    if "\0" in pattern:
+        return "must not contain NUL"
+    if pattern.startswith("/") or pattern.endswith("/"):
+        return "must not start or end with '/'"
+    for part in pattern.split("/"):
+        if part in ("", ".", ".."):
+            return "must not have an empty, '.' or '..' component"
+        if part != "**" and "**" in part:
+            return "may use '**' only as a whole component"
+    return None
+
+
 def _globs(value: Mapping[str, Any], field: str) -> tuple[str, ...]:
     patterns = value.get(field, ())
     if not isinstance(patterns, (list, tuple)) or not all(
         isinstance(pattern, str) for pattern in patterns
     ):
         raise ValueError(f"sync.{field} must be a list of strings")
-    if any(not pattern for pattern in patterns):
-        raise ValueError(f"sync.{field} globs must not be empty")
-    if any(pattern.startswith("!") for pattern in patterns):
-        raise ValueError(f"sync.{field} globs must not start with '!'")
+    for pattern in patterns:
+        if error := glob_error(pattern):
+            raise ValueError(f"sync.{field} globs {error}")
     return tuple(patterns)
 
 

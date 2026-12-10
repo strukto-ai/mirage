@@ -16,11 +16,26 @@ import * as z from 'zod'
 import { isPlainObject } from '../../utils/records.ts'
 import { MOUNT_SYNC_MODES, type MountSyncConfig } from './types.ts'
 
+/** Why `pattern` is outside the glob grammar the guest matches, or undefined when it is inside. */
+export function globError(pattern: string): string | undefined {
+  if (pattern === '') return 'must not be empty'
+  if (pattern.startsWith('!')) return 'must not start with !'
+  if (pattern.includes('\0')) return 'must not contain NUL'
+  if (pattern.startsWith('/') || pattern.endsWith('/')) return "must not start or end with '/'"
+  for (const part of pattern.split('/')) {
+    if (part === '' || part === '.' || part === '..') {
+      return "must not have an empty, '.' or '..' component"
+    }
+    if (part !== '**' && part.includes('**')) return "may use '**' only as a whole component"
+  }
+  return undefined
+}
+
 const globs = z.array(
-  z
-    .string()
-    .min(1, 'must not be empty')
-    .refine((glob) => !glob.startsWith('!'), 'must not start with !'),
+  z.string().superRefine((glob, context) => {
+    const message = globError(glob)
+    if (message !== undefined) context.addIssue({ code: 'custom', message })
+  }),
 )
 const SCHEMA = z.strictObject({
   mode: z.enum(MOUNT_SYNC_MODES),

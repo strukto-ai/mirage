@@ -1,0 +1,1152 @@
+//! The guest's state and every operation on it, each under one file lock.
+//!
+//! `<home>/state/` holds the admission file, the highest generation ever
+//! opened, the freezer intent, and per root a manifest and immutable
+//! baseline files. Every root change is one manifest replacement:
+//! `post` writes a proposed baseline and then the manifest naming it,
+//! `ack` makes it current, and `apply` writes the baseline after the
+//! patch with the manifest that names it.
+
+use std::fs::{self, File};
+use std::io::{self, BufWriter, Write};
+use std::os::fd::AsFd;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use sha2::{Digest as _, Sha256};
+
+use super::baseline::Baseline;
+use super::cgroup::{Cgroups, shared_writable};
+use super::pattern::Rules;
+use super::scan::{self, Options};
+use super::transfer::{self, Xfer};
+use super::tree::Tree;
+use super::{
+    CONTROL_VERSION, Failure, MSYNC_REVISION, Paths, Result, STATE_SCHEMA, SYNC_ADMISSION,
+    SYNC_TRANSFERS, atomic_write, fail, hex, json_bytes, now_ns, patch, sync_dir,
+};
+
+/// A host patch the guest staged and has not finished applying.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Pending {
+    pub purpose: String,
+    pub base: Option<u64>,
+    pub target: u64,
+    pub digest: String,
+    pub stage: String,
+}
+
+/// A run `pre` claimed and armed, not yet sealed.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Armed {
+    pub run: String,
+    pub generation: u64,
+    pub epoch: u64,
+    pub base: u64,
+    pub scratch: Value,
+}
+
+/// A sealed capture awaiting ACK or `discard_attempt`.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Sealed {
+    pub attempt: String,
+    pub epoch: u64,
+    pub base: u64,
+    pub scratch: Value,
+    pub exit: Option<i32>,
+    pub archive: Value,
+    pub entries: u64,
+    pub noop: bool,
+    pub baseline: String,
+    pub carry: Option<Value>,
+    pub scratch_set: Vec<String>,
+    pub populated: bool,
+    /// How many files the capture read rather than trusted.
+    pub hashed: u64,
+}
+
+impl Sealed {
+    pub fn sha256(&self) -> &str {
+        self.archive["sha256"].as_str().unwrap_or("")
+    }
+
+    pub fn reply(&self) -> Map<String, Value> {
+        let mut reply = Map::new();
+        reply.insert("archive".into(), self.archive.clone());
+        reply.insert("entries".into(), self.entries.into());
+        reply.insert("noop".into(), self.noop.into());
+        reply.insert("exit".into(), json!(self.exit));
+        reply.insert("carry".into(), json!(self.carry));
+        reply.insert("scratch".into(), json!(self.scratch_set));
+        reply.insert("populated".into(), self.populated.into());
+        reply.insert("hashed".into(), self.hashed.into());
+        reply
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Ack {
+    pub attempt: String,
+    pub sha256: String,
+    pub revision: u64,
+}
+
+/// Everything the guest knows about one root.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Manifest {
+    pub schema: u64,
+    pub root: String,
+    pub path: String,
+    pub identity: (u64, u64),
+    pub incarnation: String,
+    pub cursor: Option<u64>,
+    pub baseline: Option<String>,
+    pub next_baseline: u64,
+    pub hydrated: Option<(u64, String)>,
+    pub last_apply: Option<(u64, u64, String)>,
+    pub pending: Option<Pending>,
+    pub sealed: Option<Sealed>,
+    pub armed: Option<Armed>,
+    pub ack: Option<Ack>,
+    pub discarded: Option<String>,
+    pub boot_id: Option<String>,
+    pub captured_at: Option<i64>,
+}
+
+impl Manifest {
+    pub fn record(&self) -> Value {
+        json!({
+            "root": self.root,
+            "path": self.path,
+            "incarnation": self.incarnation,
+            "cursor": self.cursor,
+            "pending": self.pending.as_ref().map(|p| p.target),
+            "sealed": self.sealed.as_ref().map(|s| json!({"attempt": s.attempt, "sha256": s.sha256()})),
+            "armed": self.armed.as_ref().map(|a| a.run.clone()),
+        })
+    }
+}
+
+/// A patch the host sends: its archive in a transfer or inline.
+pub enum Source {
+    Transfer(Xfer),
+    Inline(Vec<u8>, String),
+}
+
+impl Source {
+    pub fn digest(&self) -> &str {
+        match self {
+            Self::Transfer(xfer) => &xfer.sha256,
+            Self::Inline(_, digest) => digest,
+        }
+    }
+}
+
+pub struct Guest {
+    pub paths: Paths,
+    pub state: PathBuf,
+    pub roots: PathBuf,
+    pub transfers: PathBuf,
+    pub admission_file: PathBuf,
+    pub cgroups: Cgroups,
+}
+
+/// Held for one operation: the state lock.
+pub struct Locked {
+    _file: File,
+}
+
+fn fence(message: &str) -> Failure {
+    Failure::new("fence", message.to_owned())
+}
+
+fn sealed_pending(sealed: &Sealed) -> Failure {
+    Failure::new("sealed_pending", "A capture is awaiting acknowledgment")
+        .with("attempt", sealed.attempt.clone())
+}
+
+/// Whether stamps from the last capture still compare with `now`: the
+/// same boot, and the realtime clock not behind that capture's start.
+pub fn clock_sound(boot: Option<&str>, manifest: &Manifest, now: i128) -> bool {
+    boot.is_some()
+        && boot == manifest.boot_id.as_deref()
+        && manifest.captured_at.is_some_and(|at| now >= i128::from(at))
+}
+
+/// The kernel's boot id, `None` where there is none to read.
+pub fn boot_id() -> Option<String> {
+    fs::read_to_string("/proc/sys/kernel/random/boot_id")
+        .ok()
+        .map(|text| text.trim().to_owned())
+        .filter(|text| !text.is_empty())
+}
+
+impl Guest {
+    pub fn new(paths: &Paths) -> Self {
+        let absolute = |path: &PathBuf| {
+            fs::canonicalize(path)
+                .or_else(|_| std::path::absolute(path))
+                .unwrap_or_else(|_| path.clone())
+        };
+        let home = absolute(&paths.home);
+        let state = home.join("state");
+        Self {
+            roots: state.join("roots"),
+            transfers: home.join(SYNC_TRANSFERS),
+            admission_file: home.join(SYNC_ADMISSION),
+            cgroups: Cgroups {
+                home: absolute(&paths.cgroup_home),
+                root: absolute(&paths.cgroup_root),
+                intent: state.join("freeze.json"),
+            },
+            state,
+            paths: Paths {
+                home,
+                cgroup_home: absolute(&paths.cgroup_home),
+                cgroup_root: absolute(&paths.cgroup_root),
+            },
+        }
+    }
+
+    /// Makes the layout, takes the state lock, and checks the schema.
+    pub fn lock(&self) -> Result<Locked> {
+        fs::create_dir_all(&self.roots)?;
+        fs::create_dir_all(&self.transfers)?;
+        let file = File::options()
+            .create(true)
+            .append(true)
+            .open(self.state.join("lock"))?;
+        rustix::fs::flock(file.as_fd(), rustix::fs::FlockOperation::LockExclusive)?;
+        let schema = self.state.join("schema");
+        match fs::read_to_string(&schema) {
+            Ok(text) if text.trim() == STATE_SCHEMA.to_string() => {}
+            Ok(text) => {
+                return Err(Failure::new("state_schema", "Unknown guest state schema")
+                    .with("schema", text.trim().to_owned()));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                atomic_write(&schema, format!("{STATE_SCHEMA}\n").as_bytes())?;
+            }
+            Err(error) => return Err(error.into()),
+        }
+        if !self.admission_file.exists() {
+            atomic_write(&self.admission_file, b"closed 1\n")?;
+        }
+        Ok(Locked { _file: file })
+    }
+
+    pub fn admission(&self) -> Result<(bool, u64)> {
+        let text = fs::read_to_string(&self.admission_file)?;
+        let invalid = || Failure::new("io", "Invalid stored admission record");
+        let (state, generation) = text.trim().split_once(' ').ok_or_else(invalid)?;
+        let generation: u64 = generation
+            .parse()
+            .ok()
+            .filter(|g| *g >= 1)
+            .ok_or_else(invalid)?;
+        match state {
+            "open" => Ok((true, generation)),
+            "closed" => Ok((false, generation)),
+            _ => Err(invalid()),
+        }
+    }
+
+    fn admission_json(&self) -> Result<Value> {
+        let (open, generation) = self.admission()?;
+        Ok(json!({"state": if open { "open" } else { "closed" }, "generation": generation}))
+    }
+
+    fn set_admission(&self, open: bool, generation: u64) -> Result<Value> {
+        let state = if open { "open" } else { "closed" };
+        atomic_write(
+            &self.admission_file,
+            format!("{state} {generation}\n").as_bytes(),
+        )?;
+        Ok(json!({"state": state, "generation": generation}))
+    }
+
+    fn opened(&self) -> Result<u64> {
+        match fs::read(self.state.join("opened")) {
+            Ok(raw) => serde_json::from_slice(&raw)
+                .map_err(|_| Failure::new("io", "Invalid opened record")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn set_opened(&self, generation: u64) -> Result<()> {
+        Ok(atomic_write(
+            &self.state.join("opened"),
+            generation.to_string().as_bytes(),
+        )?)
+    }
+
+    /// The highest generation ever opened, the open one included.
+    pub fn highest_opened(&self) -> Result<u64> {
+        let (open, generation) = self.admission()?;
+        let opened = self.opened()?;
+        Ok(if open { opened.max(generation) } else { opened })
+    }
+
+    /// Opens admission at `generation`, which `exec`'s `pre` alone does in
+    /// command mode.
+    pub fn open_generation(&self, generation: u64) -> Result<()> {
+        self.set_admission(true, generation)?;
+        Ok(())
+    }
+
+    /// Where one run keeps what its shell carries back.
+    pub fn run_dir(&self, run: &str) -> PathBuf {
+        self.state.join(format!("run-{run}"))
+    }
+
+    pub fn close_admission(&self, generation: u64) -> Result<Value> {
+        let (open, current) = self.admission()?;
+        if generation < current {
+            return Err(fence("Admission generation has advanced"));
+        }
+        if open {
+            self.set_opened(self.opened()?.max(current))?;
+        }
+        Ok(json!({"admission": self.set_admission(false, generation)?}))
+    }
+
+    pub fn open_admission(&self, generation: u64) -> Result<Value> {
+        if self.manifests()?.iter().any(|m| m.pending.is_some()) {
+            return Err(Failure::new("pending_apply", "A replica apply is pending"));
+        }
+        let (open, current) = self.admission()?;
+        if open && current == generation {
+            return Ok(json!({"admission": self.admission_json()?}));
+        }
+        if generation <= self.highest_opened()? || generation < current {
+            return Err(fence("Admission generation has advanced"));
+        }
+        Ok(json!({"admission": self.set_admission(true, generation)?}))
+    }
+
+    fn require_closed(&self) -> Result<()> {
+        if self.admission()?.0 {
+            return Err(Failure::new(
+                "admission_open",
+                "Close admission before settling the replicas",
+            ));
+        }
+        Ok(())
+    }
+
+    fn root_dir(&self, root: &str) -> PathBuf {
+        self.roots.join(root)
+    }
+
+    pub fn manifests(&self) -> Result<Vec<Manifest>> {
+        let mut out = Vec::new();
+        let mut names: Vec<_> = fs::read_dir(&self.roots)?
+            .filter_map(|entry| entry.ok().map(|e| e.file_name()))
+            .collect();
+        names.sort();
+        for name in names {
+            if let Some(manifest) = self.load(&name.to_string_lossy())? {
+                out.push(manifest);
+            }
+        }
+        Ok(out)
+    }
+
+    fn load(&self, root: &str) -> Result<Option<Manifest>> {
+        match fs::read(self.root_dir(root).join("manifest")) {
+            Ok(raw) => serde_json::from_slice(&raw)
+                .map(Some)
+                .map_err(|_| Failure::new("baseline_lost", "The replica manifest is unreadable")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    pub fn get_root(&self, root: &str, incarnation: &str) -> Result<Manifest> {
+        match self.load(root)? {
+            Some(manifest) if manifest.incarnation == incarnation => Ok(manifest),
+            _ => Err(fence("Unknown replica incarnation")),
+        }
+    }
+
+    pub fn write_root(&self, manifest: &Manifest) -> Result<Value> {
+        let dir = self.root_dir(&manifest.root);
+        fs::create_dir_all(&dir)?;
+        let raw = serde_json::to_vec(manifest).map_err(|e| Failure::new("io", e.to_string()))?;
+        atomic_write(&dir.join("manifest"), &raw)?;
+        Ok(manifest.record())
+    }
+
+    pub fn baseline(&self, manifest: &Manifest) -> Result<Baseline> {
+        match &manifest.baseline {
+            None => Ok(Baseline::default()),
+            Some(name) => Baseline::read(&self.root_dir(&manifest.root).join(name)),
+        }
+    }
+
+    /// Writes `baseline` as the root's next immutable baseline file and
+    /// returns its name.
+    fn write_baseline(&self, manifest: &mut Manifest, baseline: &Baseline) -> Result<String> {
+        let name = format!("baseline-{}", manifest.next_baseline);
+        manifest.next_baseline += 1;
+        let path = self.root_dir(&manifest.root).join(&name);
+        let _ = fs::remove_file(&path);
+        baseline.write(&path)?;
+        sync_dir(&self.root_dir(&manifest.root))?;
+        Ok(name)
+    }
+
+    /// Deletes staging and baseline files no manifest names.
+    pub fn reclaim(&self) -> Result<()> {
+        let manifests = self.manifests()?;
+        let staged: Vec<&str> = manifests
+            .iter()
+            .filter_map(|m| m.pending.as_ref().map(|p| p.stage.as_str()))
+            .collect();
+        for entry in fs::read_dir(&self.state)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if (name.starts_with("patch-") || name.starts_with("capture-"))
+                && !staged.contains(&name.as_str())
+            {
+                fs::remove_dir_all(entry.path())?;
+            }
+        }
+        for manifest in &manifests {
+            let keep: Vec<&str> = manifest
+                .baseline
+                .iter()
+                .map(String::as_str)
+                .chain(manifest.sealed.as_ref().map(|s| s.baseline.as_str()))
+                .collect();
+            for entry in fs::read_dir(self.root_dir(&manifest.root))? {
+                let entry = entry?;
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with("baseline-") && !keep.contains(&name.as_str()) {
+                    fs::remove_file(entry.path())?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn state_op(&self, root: Option<&str>) -> Result<Value> {
+        let roots: Vec<Value> = self
+            .manifests()?
+            .iter()
+            .filter(|m| root.is_none_or(|r| r == m.root))
+            .map(Manifest::record)
+            .collect();
+        Ok(json!({
+            "admission": self.admission_json()?,
+            "group": self.cgroups.state(None)?.to_json(),
+            "roots": roots,
+        }))
+    }
+
+    pub fn probe(&self) -> Result<Value> {
+        let exe = std::env::current_exe()
+            .and_then(fs::read)
+            .map(|bytes| hex(&Sha256::digest(&bytes)))
+            .unwrap_or_default();
+        Ok(json!({
+            "version": CONTROL_VERSION,
+            "msync": MSYNC_REVISION,
+            "state_schema": STATE_SCHEMA,
+            "package_version": env!("CARGO_PKG_VERSION"),
+            "sha256": exe,
+            "cgroup": self.cgroups.probe(),
+            "admission": self.admission_json()?,
+            "roots": self.manifests()?.iter().map(Manifest::record).collect::<Vec<_>>(),
+        }))
+    }
+
+    pub fn freeze(&self, timeout_ms: u64) -> Result<Value> {
+        self.require_closed()?;
+        Ok(json!({"group": self.cgroups.freeze(Duration::from_millis(timeout_ms))?.to_json()}))
+    }
+
+    pub fn thaw(&self) -> Result<Value> {
+        Ok(json!({"group": self.cgroups.thaw()?.to_json()}))
+    }
+
+    fn check_root_path(&self, raw: &str) -> Result<PathBuf> {
+        let bad = || {
+            Failure::new(
+                "bad_request",
+                "Replica path must be absolute and normalized",
+            )
+        };
+        if !raw.starts_with('/') || raw.starts_with("//") || raw.contains('\0') {
+            return Err(bad());
+        }
+        if raw != "/"
+            && (raw.ends_with('/') || raw[1..].split('/').any(|p| matches!(p, "" | "." | "..")))
+        {
+            return Err(bad());
+        }
+        let path = PathBuf::from(raw);
+        let home = &self.paths.home;
+        let resolved = resolve_missing_tail(&path);
+        if resolved == *home || home.starts_with(&resolved) || resolved.starts_with(home) {
+            return Err(Failure::new(
+                "bad_request",
+                "Replica path overlaps the sync home",
+            ));
+        }
+        if let Some(parent) = path.parent()
+            && resolve_missing_tail(parent) != parent
+        {
+            return Err(Failure::new(
+                "unexpected_tree",
+                "Replica parent crosses a symlink",
+            ));
+        }
+        Ok(path)
+    }
+
+    /// Copies a patch's archive into a fresh stage, decodes it, and checks
+    /// it against the operation's control record.
+    fn stage(
+        &self,
+        expected: &msync::Control,
+        source: &Source,
+    ) -> Result<(PathBuf, Vec<msync::Entry>)> {
+        let stage = self
+            .state
+            .join(format!("patch-{}-{}", std::process::id(), now_ns()));
+        fs::create_dir(&stage)?;
+        let staged = (|| {
+            let archive = stage.join("archive");
+            {
+                let mut out = BufWriter::new(File::create(&archive)?);
+                match source {
+                    Source::Transfer(xfer) => transfer::read(&self.transfers, xfer, &mut out)?,
+                    Source::Inline(bytes, digest) => {
+                        if hex(&Sha256::digest(bytes)) != *digest {
+                            return Err(Failure::new("transfer", "Inline patch digest differs"));
+                        }
+                        out.write_all(bytes)?;
+                    }
+                }
+                out.into_inner()
+                    .map_err(|e| Failure::from(e.into_error()))?
+                    .sync_all()?;
+            }
+            let decoded = patch::decode(&mut File::open(&archive)?, &stage, true)?;
+            if decoded.control != *expected {
+                return Err(fence("Archive control does not match the operation"));
+            }
+            patch::preflight(&stage, &decoded.entries)?;
+            sync_dir(&stage)?;
+            Ok(decoded.entries)
+        })();
+        match staged {
+            Ok(entries) => Ok((stage, entries)),
+            Err(failure) => {
+                let _ = fs::remove_dir_all(&stage);
+                Err(failure)
+            }
+        }
+    }
+
+    fn record_pending(
+        &self,
+        manifest: &mut Manifest,
+        control: &msync::Control,
+        digest: &str,
+        stage: &Path,
+    ) -> Result<()> {
+        manifest.pending = Some(Pending {
+            purpose: purpose_name(control.purpose).to_owned(),
+            base: control.base,
+            target: control.target.unwrap_or(0),
+            digest: digest.to_owned(),
+            stage: stage
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        });
+        self.write_root(manifest)?;
+        fail::point("pending_recorded");
+        Ok(())
+    }
+
+    /// Finishes the pending patch, which must be the one `control` and
+    /// `digest` name.
+    fn resume(
+        &self,
+        manifest: &mut Manifest,
+        control: &msync::Control,
+        digest: &str,
+    ) -> Result<Value> {
+        let pending = manifest
+            .pending
+            .clone()
+            .ok_or_else(|| fence("No apply is pending"))?;
+        if pending.purpose != purpose_name(control.purpose)
+            || pending.base != control.base
+            || Some(pending.target) != control.target
+            || pending.digest != digest
+        {
+            return Err(Failure::new(
+                "pending_apply",
+                "Replay the pending apply before changing the replica",
+            ));
+        }
+        let stage = self.state.join(&pending.stage);
+        let entries =
+            patch::decode(&mut File::open(stage.join("archive"))?, &stage, false)?.entries;
+        let root = PathBuf::from(&manifest.path);
+        let plan = match patch::saved_plan(&stage)? {
+            Some(plan) => plan,
+            None => match patch::make_plan(&root, manifest.identity, &stage, &entries) {
+                Ok(plan) => plan,
+                Err(failure) if failure.code == "archive" || failure.code == "limit" => {
+                    patch::restore_undo(&root, manifest.identity, &stage)?;
+                    manifest.pending = None;
+                    self.write_root(manifest)?;
+                    let _ = fs::remove_dir_all(&stage);
+                    return Err(failure);
+                }
+                Err(failure) => return Err(failure),
+            },
+        };
+        fail::point("plan_saved");
+        let current = self.baseline(manifest)?;
+        let after = patch::apply(&root, manifest.identity, &stage, &entries, &plan, &current)?;
+        fail::point("applied");
+        let previous = manifest.baseline.clone();
+        manifest.baseline = Some(self.write_baseline(manifest, &after)?);
+        let revision = control.target.unwrap_or(0);
+        manifest.cursor = Some(revision);
+        manifest.pending = None;
+        match control.purpose {
+            msync::Purpose::Hydrate => manifest.hydrated = Some((revision, digest.to_owned())),
+            _ => {
+                manifest.last_apply = Some((control.base.unwrap_or(0), revision, digest.to_owned()))
+            }
+        }
+        let reply = self.write_root(manifest)?;
+        fail::point("apply_committed");
+        let _ = fs::remove_dir_all(&stage);
+        if let Some(previous) = previous
+            && manifest.baseline.as_deref() != Some(previous.as_str())
+        {
+            let _ = fs::remove_file(self.root_dir(&manifest.root).join(previous));
+        }
+        Ok(reply)
+    }
+
+    pub fn hydrate(
+        &self,
+        root: &str,
+        raw_path: &str,
+        incarnation: &str,
+        revision: u64,
+        archive: &Xfer,
+    ) -> Result<Value> {
+        let path = self.check_root_path(raw_path)?;
+        let control = msync::Control {
+            purpose: msync::Purpose::Hydrate,
+            root: root.to_owned(),
+            incarnation: incarnation.to_owned(),
+            epoch: None,
+            attempt: None,
+            base: None,
+            target: Some(revision),
+        };
+        if let Some(mut manifest) = self.load(root)? {
+            if manifest.incarnation != incarnation || manifest.path != raw_path {
+                return Err(fence("Replica incarnation or path differs"));
+            }
+            if manifest.pending.is_some() {
+                return self.resume(&mut manifest, &control, &archive.sha256);
+            }
+            if manifest.hydrated != Some((revision, archive.sha256.clone())) {
+                return Err(fence("Replica has already been hydrated"));
+            }
+            Tree::open(&path, Some(manifest.identity))?.verify()?;
+            return Ok(manifest.record());
+        }
+        for other in self.manifests()? {
+            let other = PathBuf::from(&other.path);
+            if other.starts_with(&path) || path.starts_with(&other) {
+                return Err(fence("Replica overlaps another replica"));
+            }
+        }
+        let (stage, _) = self.stage(&control, &Source::Transfer(archive.clone()))?;
+        let made = (|| {
+            match fs::create_dir_all(&path) {
+                Ok(()) => {
+                    if let Some(parent) = path.parent() {
+                        sync_dir(parent)?;
+                    }
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(Failure::from(error)),
+            }
+            let tree = Tree::open(&path, None)?;
+            if !super::tree::names(tree.fd.as_fd())?.is_empty() {
+                return Err(Failure::new("unexpected_tree", "Replica root is not empty"));
+            }
+            Ok(tree.id())
+        })();
+        let identity = match made {
+            Ok(identity) => identity,
+            Err(failure) => {
+                let _ = fs::remove_dir_all(&stage);
+                return Err(failure);
+            }
+        };
+        let mut manifest = Manifest {
+            schema: STATE_SCHEMA,
+            root: root.to_owned(),
+            path: raw_path.to_owned(),
+            identity,
+            incarnation: incarnation.to_owned(),
+            cursor: None,
+            baseline: None,
+            next_baseline: 1,
+            hydrated: None,
+            last_apply: None,
+            pending: None,
+            sealed: None,
+            armed: None,
+            ack: None,
+            discarded: None,
+            boot_id: None,
+            captured_at: None,
+        };
+        self.record_pending(&mut manifest, &control, &archive.sha256, &stage)?;
+        self.resume(&mut manifest, &control, &archive.sha256)
+    }
+
+    /// Applies `source` from `base` to `revision`; the caller has checked
+    /// admission and the group.
+    pub fn apply_patch(
+        &self,
+        manifest: &mut Manifest,
+        base: u64,
+        revision: u64,
+        source: &Source,
+    ) -> Result<Value> {
+        let control = msync::Control {
+            purpose: msync::Purpose::Apply,
+            root: manifest.root.clone(),
+            incarnation: manifest.incarnation.clone(),
+            epoch: None,
+            attempt: None,
+            base: Some(base),
+            target: Some(revision),
+        };
+        if manifest.pending.is_some() {
+            return self.resume(manifest, &control, source.digest());
+        }
+        if let Some(sealed) = &manifest.sealed {
+            return Err(sealed_pending(sealed));
+        }
+        Tree::open(Path::new(&manifest.path), Some(manifest.identity))?;
+        if manifest.cursor == Some(revision)
+            && manifest.last_apply == Some((base, revision, source.digest().to_owned()))
+        {
+            return Ok(manifest.record());
+        }
+        if manifest.cursor != Some(base) || revision < base {
+            return Err(fence("Apply base does not match the replica cursor"));
+        }
+        let (stage, _) = self.stage(&control, source)?;
+        self.record_pending(manifest, &control, source.digest(), &stage)?;
+        self.resume(manifest, &control, source.digest())
+    }
+
+    pub fn apply(
+        &self,
+        root: &str,
+        incarnation: &str,
+        base: u64,
+        revision: u64,
+        archive: &Xfer,
+    ) -> Result<Value> {
+        self.require_closed()?;
+        self.cgroups.require(false)?;
+        let mut manifest = self.get_root(root, incarnation)?;
+        if let Some(armed) = &manifest.armed {
+            return Err(unsealed_run(&armed.run));
+        }
+        self.apply_patch(
+            &mut manifest,
+            base,
+            revision,
+            &Source::Transfer(archive.clone()),
+        )
+    }
+
+    /// Captures the root under empty or frozen proof and seals `attempt`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn seal(
+        &self,
+        manifest: &mut Manifest,
+        attempt: &str,
+        epoch: u64,
+        base: u64,
+        scratch: &Value,
+        exit: Option<i32>,
+        populated: bool,
+    ) -> Result<()> {
+        let rules = Rules::parse(scratch)?;
+        let control = msync::Control {
+            purpose: msync::Purpose::Capture,
+            root: manifest.root.clone(),
+            incarnation: manifest.incarnation.clone(),
+            epoch: Some(epoch),
+            attempt: Some(attempt.to_owned()),
+            base: Some(base),
+            target: None,
+        };
+        let started_at = now_ns();
+        let boot = boot_id();
+        let clock_sound = clock_sound(boot.as_deref(), manifest, started_at);
+        let mapped = if populated {
+            shared_writable(&self.cgroups.members()?)
+        } else {
+            Some(Default::default())
+        };
+        let options = Options {
+            shortcut: scan::shortcut_enabled() && clock_sound && mapped.is_some(),
+            mapped: mapped.unwrap_or_default(),
+            started_at,
+        };
+        let current = self.baseline(manifest)?;
+        let stage = self
+            .state
+            .join(format!("capture-{}-{}", std::process::id(), now_ns()));
+        fs::create_dir(&stage)?;
+        let sealed = (|| -> Result<Sealed> {
+            let tree = Tree::open(Path::new(&manifest.path), Some(manifest.identity))?;
+            let archive_path = stage.join("archive");
+            let captured = {
+                let mut out = BufWriter::new(File::create(&archive_path)?);
+                let captured = scan::capture(&tree, &current, &rules, &control, &options, &mut out)
+                    .map_err(|failure| match failure.code {
+                        "io" if failure.message.contains("ermission") => {
+                            Failure::new("io", "Cannot read replica entries during capture")
+                        }
+                        _ => failure,
+                    })?;
+                out.flush()?;
+                captured
+            };
+            let bytes = fs::read(&archive_path)?;
+            let id = hex(&Sha256::digest(json_bytes(&json!([
+                "capture",
+                control.root,
+                control.incarnation,
+                epoch,
+                attempt,
+                base
+            ]))));
+            let archive = transfer::publish(&self.transfers, &id, &bytes)?;
+            let carry_file = self.run_dir(attempt).join("carry");
+            let carry = match fs::read(&carry_file) {
+                Ok(raw) if !raw.is_empty() => {
+                    let id = hex(&Sha256::digest(format!("carry {attempt}").as_bytes()));
+                    Some(transfer::publish(&self.transfers, &id, &raw)?.to_json())
+                }
+                Ok(_) => None,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                Err(error) => return Err(error.into()),
+            };
+            let proposed = if captured.baseline == current && manifest.baseline.is_some() {
+                manifest.baseline.clone().unwrap_or_default()
+            } else {
+                self.write_baseline(manifest, &captured.baseline)?
+            };
+            Ok(Sealed {
+                attempt: attempt.to_owned(),
+                epoch,
+                base,
+                scratch: scratch.clone(),
+                exit,
+                archive: archive.to_json(),
+                entries: captured.entries,
+                noop: captured.entries == 0,
+                baseline: proposed,
+                carry,
+                scratch_set: captured.scratch,
+                populated,
+                hashed: captured.hashed,
+            })
+        })();
+        let _ = fs::remove_dir_all(&stage);
+        let sealed = sealed?;
+        fail::point("before_seal");
+        manifest.sealed = Some(sealed);
+        manifest.armed = None;
+        manifest.boot_id = boot;
+        manifest.captured_at = i64::try_from(started_at).ok();
+        self.write_root(manifest)?;
+        fail::point("sealed");
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn capture(
+        &self,
+        root: &str,
+        incarnation: &str,
+        epoch: u64,
+        attempt: &str,
+        base: u64,
+        scratch: &Value,
+    ) -> Result<Value> {
+        self.require_closed()?;
+        let group = self.cgroups.require(true)?;
+        let mut manifest = self.get_root(root, incarnation)?;
+        if manifest.pending.is_some() {
+            return Err(Failure::new("pending_apply", "A replica apply is pending"));
+        }
+        if let Some(sealed) = &manifest.sealed {
+            if sealed.attempt != attempt {
+                return Err(sealed_pending(sealed));
+            }
+            if sealed.epoch != epoch || sealed.base != base || sealed.scratch != *scratch {
+                return Err(fence(
+                    "Capture attempt fields differ from the sealed request",
+                ));
+            }
+            return Ok(Value::Object(sealed.reply()));
+        }
+        if let Some(armed) = &manifest.armed
+            && (armed.run != attempt || armed.epoch != epoch || armed.base != base)
+        {
+            return Err(unsealed_run(&armed.run));
+        }
+        if manifest.cursor != Some(base)
+            || manifest
+                .ack
+                .as_ref()
+                .is_some_and(|ack| ack.attempt == attempt)
+            || manifest.discarded.as_deref() == Some(attempt)
+        {
+            return Err(fence(
+                "Capture base or attempt does not match the replica cursor",
+            ));
+        }
+        self.seal(
+            &mut manifest,
+            attempt,
+            epoch,
+            base,
+            scratch,
+            None,
+            group.populated == Some(true),
+        )?;
+        let sealed = manifest
+            .sealed
+            .as_ref()
+            .ok_or_else(|| fence("Capture did not seal"))?;
+        Ok(Value::Object(sealed.reply()))
+    }
+
+    fn drop_seal_transfers(&self, sealed: &Sealed) -> Result<()> {
+        if let Some(id) = sealed.archive["id"].as_str() {
+            transfer::remove(&self.transfers, id)?;
+        }
+        if let Some(id) = sealed.carry.as_ref().and_then(|c| c["id"].as_str()) {
+            transfer::remove(&self.transfers, id)?;
+        }
+        let _ = fs::remove_dir_all(self.run_dir(&sealed.attempt));
+        Ok(())
+    }
+
+    /// Makes the sealed capture's baseline current at `revision`.
+    pub fn ack_root(
+        &self,
+        manifest: &mut Manifest,
+        attempt: &str,
+        sha256: &str,
+        revision: u64,
+    ) -> Result<Value> {
+        let receipt = Ack {
+            attempt: attempt.to_owned(),
+            sha256: sha256.to_owned(),
+            revision,
+        };
+        if manifest.ack.as_ref() == Some(&receipt) && manifest.sealed.is_none() {
+            return Ok(manifest.record());
+        }
+        let Some(sealed) = manifest.sealed.clone() else {
+            return Err(fence("Acknowledgment does not match the sealed capture"));
+        };
+        if sealed.attempt != attempt
+            || sealed.sha256() != sha256
+            || manifest.cursor.is_some_and(|cursor| revision < cursor)
+        {
+            return Err(fence("Acknowledgment does not match the sealed capture"));
+        }
+        let previous = manifest.baseline.replace(sealed.baseline.clone());
+        manifest.cursor = Some(revision);
+        manifest.sealed = None;
+        manifest.ack = Some(receipt);
+        let reply = self.write_root(manifest)?;
+        fail::point("acked");
+        if previous.as_deref().is_some_and(|p| p != sealed.baseline) {
+            let _ = fs::remove_file(
+                self.root_dir(&manifest.root)
+                    .join(previous.unwrap_or_default()),
+            );
+        }
+        self.drop_seal_transfers(&sealed)?;
+        Ok(reply)
+    }
+
+    pub fn ack(
+        &self,
+        root: &str,
+        incarnation: &str,
+        attempt: &str,
+        sha256: &str,
+        revision: u64,
+    ) -> Result<Value> {
+        let mut manifest = self.get_root(root, incarnation)?;
+        self.ack_root(&mut manifest, attempt, sha256, revision)
+    }
+
+    /// Drops the sealed capture and keeps the current baseline, so the next
+    /// capture includes everything since the last acknowledged one.
+    pub fn discard_root(
+        &self,
+        manifest: &mut Manifest,
+        attempt: &str,
+        sha256: &str,
+    ) -> Result<Value> {
+        if manifest.sealed.is_none() && manifest.discarded.as_deref() == Some(attempt) {
+            return Ok(manifest.record());
+        }
+        let Some(sealed) = manifest.sealed.clone() else {
+            return Err(fence("No sealed capture to discard"));
+        };
+        if sealed.attempt != attempt || sealed.sha256() != sha256 {
+            return Err(fence("Discard does not match the sealed capture"));
+        }
+        manifest.sealed = None;
+        manifest.discarded = Some(attempt.to_owned());
+        let reply = self.write_root(manifest)?;
+        if manifest.baseline.as_deref() != Some(sealed.baseline.as_str()) {
+            let _ = fs::remove_file(self.root_dir(&manifest.root).join(&sealed.baseline));
+        }
+        self.drop_seal_transfers(&sealed)?;
+        Ok(reply)
+    }
+
+    pub fn discard_attempt(
+        &self,
+        root: &str,
+        incarnation: &str,
+        attempt: &str,
+        sha256: &str,
+    ) -> Result<Value> {
+        let mut manifest = self.get_root(root, incarnation)?;
+        self.discard_root(&mut manifest, attempt, sha256)
+    }
+
+    pub fn drop_transfer(&self, id: &str) -> Result<Value> {
+        for manifest in self.manifests()? {
+            if let Some(sealed) = &manifest.sealed {
+                let held = sealed.archive["id"].as_str() == Some(id)
+                    || sealed.carry.as_ref().and_then(|c| c["id"].as_str()) == Some(id);
+                if held {
+                    return Err(sealed_pending(sealed));
+                }
+            }
+        }
+        transfer::remove(&self.transfers, id)?;
+        Ok(json!({}))
+    }
+}
+
+pub fn unsealed_run(run: &str) -> Failure {
+    Failure::new("unsealed_run", "A run was armed and never sealed").with("run", run.to_owned())
+}
+
+fn purpose_name(purpose: msync::Purpose) -> &'static str {
+    match purpose {
+        msync::Purpose::Hydrate => "hydrate",
+        msync::Purpose::Apply => "apply",
+        msync::Purpose::Capture => "capture",
+    }
+}
+
+/// `path` with its symlinks resolved, keeping a missing tail as written.
+fn resolve_missing_tail(path: &Path) -> PathBuf {
+    let mut missing = Vec::new();
+    let mut current = path.to_path_buf();
+    loop {
+        if let Ok(resolved) = fs::canonicalize(&current) {
+            let mut out = resolved;
+            for part in missing.iter().rev() {
+                out.push(part);
+            }
+            return out;
+        }
+        match (current.file_name().map(|n| n.to_owned()), current.parent()) {
+            (Some(name), Some(parent)) => {
+                missing.push(name);
+                current = parent.to_path_buf();
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn manifest(boot: Option<&str>, captured_at: Option<i64>) -> Manifest {
+        Manifest {
+            schema: STATE_SCHEMA,
+            root: "work".into(),
+            path: "/work".into(),
+            identity: (1, 2),
+            incarnation: "0".repeat(32),
+            cursor: Some(1),
+            baseline: None,
+            next_baseline: 1,
+            hydrated: None,
+            last_apply: None,
+            pending: None,
+            sealed: None,
+            armed: None,
+            ack: None,
+            discarded: None,
+            boot_id: boot.map(str::to_owned),
+            captured_at,
+        }
+    }
+
+    #[test]
+    fn trusts_stamps_only_on_the_same_boot_with_the_clock_not_behind() {
+        let last = manifest(Some("boot-a"), Some(1_000));
+        assert!(clock_sound(Some("boot-a"), &last, 1_000));
+        assert!(clock_sound(Some("boot-a"), &last, 5_000));
+        assert!(
+            !clock_sound(Some("boot-a"), &last, 999),
+            "the clock stepped back"
+        );
+        assert!(!clock_sound(Some("boot-b"), &last, 5_000), "another boot");
+        assert!(
+            !clock_sound(None, &manifest(None, Some(1_000)), 5_000),
+            "no boot id"
+        );
+        assert!(!clock_sound(
+            Some("boot-a"),
+            &manifest(Some("boot-a"), None),
+            5_000
+        ));
+    }
+}

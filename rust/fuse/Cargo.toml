@@ -15,6 +15,13 @@ path = "src/main.rs"
 [dependencies]
 serde_json.workspace = true
 
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+base64 = { version = "0.23", default-features = false, features = ["std"] }
+msync = { package = "mirage-msync", path = "../msync" }
+rustix = { version = "1", features = ["fs", "event", "process", "std"] }
+serde.workspace = true
+sha2.workspace = true
+
 [target.'cfg(target_os = "linux")'.dependencies]
 fuser = { version = "=0.18.0", default-features = false }
 libc = "0.2"
