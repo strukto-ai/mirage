@@ -80,9 +80,31 @@ impl Order {
         if let Entry::File(file) = entry {
             self.bytes += file.size;
             if self.bytes > MAX_INT {
-                return Err(Reason::Size);
+                return Err(Reason::Limit);
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::header::{Digest, File};
+
+    #[test]
+    fn refuses_body_totals_past_max_int_as_a_limit() {
+        let file = |path: &str| {
+            Entry::File(File {
+                path: path.to_owned(),
+                mode: 0o644,
+                mtime_ns: 0,
+                size: 1 << 52,
+                sha256: Digest([0; 32]),
+            })
+        };
+        let mut order = Order::new(Purpose::Apply);
+        order.admit(&file("a")).unwrap();
+        assert_eq!(order.admit(&file("b")), Err(Reason::Limit));
     }
 }

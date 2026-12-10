@@ -11,9 +11,9 @@ use crate::reason::Reason;
 /// [`Encoder::entry`] one header, and [`Encoder::finish`] the end record.
 /// A file's body goes between its header and the next record: the caller
 /// writes the bytes and passes the same bytes to [`Encoder::body`], which
-/// holds them to the header's size and digest. The
-/// encoder refuses what the decoder would, so what it writes decodes.
-/// Too many entries, header bytes or body bytes are [`Reason::Limit`].
+/// holds them to the header's size and digest. The encoder refuses what
+/// the decoder would, in the same order and with the same [`Reason`], so
+/// what it writes decodes.
 /// After an error the encoder is spent.
 pub struct Encoder {
     order: Order,
@@ -28,7 +28,6 @@ pub struct Encoder {
 
 impl Encoder {
     pub fn new(control: &Control, out: &mut Vec<u8>) -> Result<Self, Reason> {
-        control.check()?;
         let mut encoder = Self {
             order: Order::new(control.purpose),
             digest: Sha256::new(),
@@ -37,9 +36,11 @@ impl Encoder {
             body_digest: Sha256::new(),
             expected: Digest([0; 32]),
         };
+        let record = encoder.frame(control)?;
+        control.check()?;
         encoder.digest.update(MAGIC);
         out.extend_from_slice(MAGIC);
-        encoder.record(control, out)?;
+        encoder.commit(&record, out);
         Ok(encoder)
     }
 
@@ -49,12 +50,10 @@ impl Encoder {
         if self.body != 0 {
             return Err(Reason::Size);
         }
+        let record = self.frame(entry)?;
         entry.check()?;
-        self.order.admit(entry).map_err(|reason| match reason {
-            Reason::Size => Reason::Limit,
-            reason => reason,
-        })?;
-        self.record(entry, out)?;
+        self.order.admit(entry)?;
+        self.commit(&record, out);
         if let Entry::File(file) = entry {
             self.body = file.size;
             self.expected = file.sha256;
@@ -110,18 +109,26 @@ impl Encoder {
         Ok(end)
     }
 
-    fn record(&mut self, header: &impl Canonical, out: &mut Vec<u8>) -> Result<(), Reason> {
+    /// The header's length-prefixed record, held to the frame and header-byte
+    /// limits first, as the decoder checks them before it reads a header.
+    fn frame(&self, header: &impl Canonical) -> Result<Vec<u8>, Reason> {
         let mut record = vec![0; 4];
         header.write_json(&mut record);
         let length = record.len() - 4;
-        self.metadata += length as u64;
-        if length > FRAME_BYTES as usize || self.metadata > HEADER_BYTES {
+        if !(1..=FRAME_BYTES as usize).contains(&length) {
+            return Err(Reason::HeaderLength);
+        }
+        if self.metadata + length as u64 > HEADER_BYTES {
             return Err(Reason::Limit);
         }
         record[..4].copy_from_slice(&(length as u32).to_be_bytes());
-        self.digest.update(&record);
-        out.extend_from_slice(&record);
-        Ok(())
+        Ok(record)
+    }
+
+    fn commit(&mut self, record: &[u8], out: &mut Vec<u8>) {
+        self.metadata += (record.len() - 4) as u64;
+        self.digest.update(record);
+        out.extend_from_slice(record);
     }
 }
 
@@ -239,7 +246,7 @@ mod tests {
             path: "a".to_owned(),
             target: "t".repeat(FRAME_BYTES as usize),
         });
-        assert_eq!(encoder.entry(&long, &mut out), Err(Reason::Limit));
+        assert_eq!(encoder.entry(&long, &mut out), Err(Reason::HeaderLength));
 
         let mut encoder = Encoder::new(&control(Purpose::Apply), &mut out).unwrap();
         for index in 0..ENTRY_LIMIT {

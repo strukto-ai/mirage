@@ -221,9 +221,7 @@ impl Canonical for End {
 /// Reads one header: its JSON, then its kind and fields, then whether it is
 /// spelled canonically. Paths are checked later, against the archive's order.
 pub(crate) fn parse(raw: &[u8]) -> Result<Header, Reason> {
-    let Json::Object(mut fields) = json::parse(raw)? else {
-        return Err(Reason::Json);
-    };
+    let mut fields = json::parse_object(raw)?;
     let kind = match fields.get("type") {
         Some(Json::String(kind)) => kind.clone(),
         _ => return Err(Reason::Field),

@@ -25,21 +25,25 @@ pub(crate) enum Json {
     Object(BTreeMap<String, Json>),
 }
 
-/// Parses one header's bytes: [`Reason::Json`] for anything that is not a
-/// single JSON value, then [`Reason::DuplicateKey`] for a repeated key. A
-/// number outside a double's range, or nesting past the parser's 128
-/// levels, is not JSON this reads.
-pub(crate) fn parse(raw: &[u8]) -> Result<Json, Reason> {
+/// Parses one header's bytes as a JSON object: [`Reason::Json`] for
+/// anything that is not a single JSON value or whose value is not an
+/// object, then [`Reason::DuplicateKey`] for a repeated key. A number
+/// outside a double's range, or nesting past the parser's 128 levels, is
+/// not JSON this reads.
+pub(crate) fn parse_object(raw: &[u8]) -> Result<BTreeMap<String, Json>, Reason> {
     let duplicate = Cell::new(false);
     let mut parser = serde_json::Deserializer::from_slice(raw);
     let value = Seed(&duplicate)
         .deserialize(&mut parser)
         .and_then(|value| parser.end().map(|()| value))
         .map_err(|_| Reason::Json)?;
+    let Json::Object(fields) = value else {
+        return Err(Reason::Json);
+    };
     if duplicate.get() {
         return Err(Reason::DuplicateKey);
     }
-    Ok(value)
+    Ok(fields)
 }
 
 #[derive(Clone, Copy)]
@@ -209,24 +213,27 @@ mod tests {
 
     #[test]
     fn finds_duplicate_keys_at_any_depth() {
-        assert_eq!(parse(br#"{"a":1,"a":1}"#), Err(Reason::DuplicateKey));
+        assert_eq!(parse_object(br#"{"a":1,"a":1}"#), Err(Reason::DuplicateKey));
         assert_eq!(
-            parse(br#"{"a":[{"b":1,"b":2}]}"#),
+            parse_object(br#"{"a":[{"b":1,"b":2}]}"#),
             Err(Reason::DuplicateKey)
         );
-        assert_eq!(parse(br#"{"a":1,}"#), Err(Reason::Json));
-        assert_eq!(parse(br#"{"a":1,"a":2,}"#), Err(Reason::Json));
-        assert_eq!(parse(b"{} {}"), Err(Reason::Json));
-        assert_eq!(parse(b"NaN"), Err(Reason::Json));
-        assert_eq!(parse(br#""\ud800""#), Err(Reason::Json));
+        assert_eq!(parse_object(br#"{"a":1,}"#), Err(Reason::Json));
+        assert_eq!(parse_object(br#"{"a":1,"a":2,}"#), Err(Reason::Json));
+        assert_eq!(parse_object(b"{} {}"), Err(Reason::Json));
+        assert_eq!(parse_object(b"NaN"), Err(Reason::Json));
+        assert_eq!(parse_object(br#""\ud800""#), Err(Reason::Json));
+    }
+
+    #[test]
+    fn refuses_a_value_that_is_not_an_object_before_its_duplicate_keys() {
+        assert_eq!(parse_object(br#"[{"a":1,"a":2}]"#), Err(Reason::Json));
+        assert_eq!(parse_object(b"1"), Err(Reason::Json));
     }
 
     #[test]
     fn keeps_number_forms_apart() {
-        let object = |raw: &[u8]| match parse(raw).unwrap() {
-            Json::Object(mut map) => map.remove("n").unwrap(),
-            other => panic!("{other:?}"),
-        };
+        let object = |raw: &[u8]| parse_object(raw).unwrap().remove("n").unwrap();
         assert_eq!(
             object(br#"{"n":9007199254740991}"#),
             Json::Unsigned((1 << 53) - 1)
