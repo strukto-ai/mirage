@@ -807,8 +807,7 @@ async function append(dispatch: DispatchFn, target: string, data: ByteSource): P
   } catch (err) {
     if (err instanceof PipeClosed || isAborting(err) || err instanceof SyncModeNotImplementedError)
       throw err
-    // Host diagnostics stay off stdout, which carries the shell's output.
-    console.error(`exec write failed for ${target}: ${String(err)}`)
+    console.debug(`exec write failed for ${target}: ${String(err)}`)
   }
 }
 

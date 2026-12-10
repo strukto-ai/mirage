@@ -847,6 +847,28 @@ describe('handleRedirect missing < source', () => {
     }
   })
 
+  it('logs the probe at debug, never at error', async () => {
+    const { ws } = makeIntegrationWS()
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      const [exit, out, err] = await runResult(ws, 'wc -l < /data/missing.txt')
+      expect([exit, out, err]).toEqual([
+        1,
+        '',
+        'bash: line 1: /data/missing.txt: No such file or directory\n',
+      ])
+      expect(debug).toHaveBeenCalledWith(
+        expect.stringContaining('redirect probe found nothing at /data/missing.txt'),
+      )
+      expect(error).not.toHaveBeenCalled()
+    } finally {
+      debug.mockRestore()
+      error.mockRestore()
+      await ws.close()
+    }
+  })
+
   it('short-circuits && and runs ||', async () => {
     const { ws } = makeIntegrationWS()
     try {
@@ -949,7 +971,7 @@ describe('handleRedirect unwritable > target', () => {
       expect(exit).toBe(0)
       expect(out).toBe('next\n')
       expect(err).toBe('bash: line 1: /nodir/f: No such file or directory\n')
-      const diagnostic = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      const diagnostic = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
       const originalWrite = data.write.bind(data)
       const originalPwrite = data.pwrite.bind(data)
       try {
@@ -1578,10 +1600,16 @@ describe('a redirect the store refuses', () => {
       },
       { mode: MountMode.WRITE },
     )
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     try {
       const io = await ws.shell('exec 2>/data/e 3>/bad/r.txt; echo after')
       expect([io.exitCode, io.stdoutText]).toEqual([0, 'after\n'])
+      expect(debug).toHaveBeenCalledWith(expect.stringContaining('exec write failed for /data/e'))
+      expect(error).not.toHaveBeenCalled()
     } finally {
+      debug.mockRestore()
+      error.mockRestore()
       await ws.close()
     }
   })

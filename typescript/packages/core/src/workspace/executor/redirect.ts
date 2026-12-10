@@ -422,13 +422,6 @@ export class PipeRecorder extends Recorder {
   }
 }
 
-/** Host diagnostics stay separate from redirected shell output. */
-const logger = {
-  debug(message: string): void {
-    console.error(message)
-  },
-}
-
 const TO_STDOUT = Symbol('stdout')
 const TO_STDERR = Symbol('stderr')
 // Where `>&-` points a descriptor: bytes written there are dropped, and a
@@ -509,7 +502,7 @@ export class JobRoute extends JobOutput {
             for await (const data of byteChunks(source)) await this.write(key, data)
           } catch (error) {
             if (!isFsError(error)) throw error
-            logger.debug(`held job write failed: ${String(error)}`)
+            console.debug(`held job write failed: ${String(error)}`)
           }
         }
         held = this.recorder
@@ -929,7 +922,7 @@ class Opened {
           error instanceof SyncModeNotImplementedError
         )
           throw error
-        logger.debug(`redirect error reporting failed: ${String(error)}`)
+        console.debug(`redirect error reporting failed: ${String(error)}`)
       }
     }
     return [stdout, io, node]
@@ -1699,7 +1692,7 @@ async function statType(dispatch: DispatchFn, scope: PathSpec): Promise<FileType
     ;[stat] = await dispatch('stat', scope)
   } catch (err) {
     if (isAborting(err) || err instanceof SyncModeNotImplementedError) throw err
-    logger.debug(`redirect probe found nothing at ${scope.rawPath}: ${String(err)}`)
+    console.debug(`redirect probe found nothing at ${scope.rawPath}: ${String(err)}`)
     return null
   }
   return stat instanceof FileStat ? stat.type : null
