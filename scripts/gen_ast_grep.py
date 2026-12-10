@@ -144,7 +144,8 @@ def main() -> None:
     parser.add_argument("--output", type=pathlib.Path, default=ASSET)
     output = parser.parse_args().output
     target = "wasm32-unknown-unknown"
-    shutil.rmtree(VENDOR, ignore_errors=True)
+    if VENDOR.exists():
+        shutil.rmtree(VENDOR)
     subprocess.run(
         ["cargo", "vendor", "--locked", "--versioned-dirs", str(VENDOR)],
         cwd=CRATE,
