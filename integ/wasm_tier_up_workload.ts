@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 
 import { MountMode, RAMVFS, Workspace } from '@struktoai/mirage-core'
 import { AST_GREP } from '@struktoai/mirage-core/clis/ast_grep'
@@ -42,14 +42,13 @@ const run = async (line: string): Promise<void> => {
   globalThis.gc?.()
 }
 await run(workload.setup)
-// The baseline comes before the first run, where a hot lexer already tiers up; on Linux a write of
-// 5 to clear_refs resets the peak-RSS mark, so the peak covers the runs alone.
-const HWM = '/proc/self/clear_refs'
+// The baseline comes before the first run, where a hot lexer already tiers up; a write of 5 to
+// clear_refs resets Linux's peak-RSS mark, so the peak covers the runs alone.
 const base = process.memoryUsage.rss()
-if (existsSync(HWM)) writeFileSync(HWM, '5')
+writeFileSync('/proc/self/clear_refs', '5')
 for (let i = 0; i < workload.runs; i++) await run(workload.line)
-const peak = existsSync(HWM)
-  ? Number(/^VmHWM:\s+(\d+) kB$/m.exec(readFileSync('/proc/self/status', 'utf8'))?.[1]) * 1024
-  : process.resourceUsage().maxRSS * 1024
+const hwm = /^VmHWM:\s+(\d+) kB$/m.exec(readFileSync('/proc/self/status', 'utf8'))?.[1]
+if (hwm === undefined) throw new Error('no VmHWM in /proc/self/status')
+const peak = Number(hwm) * 1024
 await ws.close()
 console.log(`rss ${JSON.stringify({ base, peak })}`)

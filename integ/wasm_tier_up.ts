@@ -103,7 +103,8 @@ if (seen === 0) {
   process.exitCode = 1
 }
 
-for (const name of WORKLOADS) {
+// The workloads read the peak-RSS mark Linux resets at the baseline; CI runs them on Linux.
+for (const name of process.platform === 'linux' ? WORKLOADS : []) {
   const out = node(
     ['--expose-gc', '--wasm-sync-tier-up', '--trace-wasm-compilation-times', WORKLOAD, name],
     name,
@@ -124,3 +125,5 @@ for (const name of WORKLOADS) {
     console.log(`ok   ${line}`)
   }
 }
+if (process.platform !== 'linux')
+  console.log('workloads skipped: they measure RSS through Linux /proc')
