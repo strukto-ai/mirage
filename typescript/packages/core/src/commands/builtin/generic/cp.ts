@@ -89,8 +89,9 @@ import type { FsCondition, WalkDeclinedError } from '../../../errors/types.ts'
 import { classify } from '../../../errors/classify.ts'
 import { copying, DEFAULT_UMASK, sessionUmask } from '../../../context/session_context.ts'
 import { DEFAULT_DIR_MODE, DEFAULT_FILE_MODE } from '../../../utils/mode.ts'
+import { getLogger } from '../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.builtin.generic.cp')
 
 const ENC = new TextEncoder()
 

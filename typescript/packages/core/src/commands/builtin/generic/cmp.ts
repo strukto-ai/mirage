@@ -30,8 +30,9 @@ import { STDIN_OPERAND } from '../utils/constants.ts'
 import { isStdin, stdinStream } from '../utils/stream.ts'
 import { extraOperandError, missingOperandError } from '../../spec/usage.ts'
 import { CommandName, type FlagValue } from '../../spec/types.ts'
+import { getLogger } from '../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.builtin.generic.cmp')
 
 const ENC = new TextEncoder()
 

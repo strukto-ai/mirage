@@ -22,8 +22,9 @@ import { lstripSlash, stripSlash } from '../../utils/slash.ts'
 import type { GitHubTransport } from './client.ts'
 import { SCOPE_WARN, SEARCH_PAGE_SIZE } from './constants.ts'
 import { countScopeFiles, searchSafe, unsearchableKeys } from './pushdown.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.github.search')
 
 export interface SearchResult {
   path: string

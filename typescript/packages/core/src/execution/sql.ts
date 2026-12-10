@@ -30,8 +30,9 @@ import type { Line } from './line/types.ts'
 import type { Process } from './process/types.ts'
 import { lineFromFields, lineToFields, processFromFields, processToFields } from './serde.ts'
 import { type LineId, ProcessId } from './types.ts'
+import { getLogger } from '../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.execution.sql')
 
 /** Every statement the sql execution store runs, by name. Mirrors Python's `EXECUTION_SQL`. */
 export const EXECUTION_SQL = Object.freeze({

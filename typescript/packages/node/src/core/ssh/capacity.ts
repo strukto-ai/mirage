@@ -16,8 +16,9 @@ import { CapacityState, type CapacityResult } from '@struktoai/mirage-core/types
 import type { SSHAccessor } from '../../accessor/ssh.ts'
 import { joinRoot } from '@struktoai/mirage-core/core/posix/utils'
 import { sftpCall } from './utils.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.ssh.capacity')
 
 /**
  * The space of the filesystem the mount's root sits on, for df, from the

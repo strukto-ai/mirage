@@ -31,8 +31,9 @@ import type { RecordFields } from '@struktoai/mirage-core/workspace/record/types
 import { RedisConnection } from '../optional_peer.ts'
 import { RedisConsoleStore } from '../shell/console/redis/index.ts'
 import { CAS_SCRIPT } from '../workspace/mount/namespace/redis.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.execution.redis')
 
 export const LEASE_SCRIPT = readFileSync(new URL('./lease.lua', import.meta.url), 'utf8')
 export const PID_SCRIPT = readFileSync(new URL('./pid.lua', import.meta.url), 'utf8')

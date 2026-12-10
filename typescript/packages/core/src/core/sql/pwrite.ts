@@ -28,8 +28,9 @@ import {
   type Walk,
 } from './path.ts'
 import { landFresh } from './write.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.sql.pwrite')
 
 // Make the file `data` lands in and answer null, or answer the file another
 // writer made at its name after the walk read it, which the write then lands

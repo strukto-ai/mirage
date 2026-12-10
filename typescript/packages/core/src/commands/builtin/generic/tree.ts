@@ -49,8 +49,9 @@ import { sortByVersion } from './ls.ts'
 import { isoTimestamp } from '../../../utils/dates.ts'
 import { contentSize, posixMode } from '../../../utils/stat_view.ts'
 import { rstripChars } from '../../../utils/text.ts'
+import { getLogger } from '../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.builtin.generic.tree')
 
 const UNOPENABLE_MARK = '  [error opening dir]'
 const RECURSIVE_MARK = '  [recursive, not followed]'

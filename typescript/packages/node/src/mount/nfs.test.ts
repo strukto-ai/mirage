@@ -25,7 +25,8 @@ import { DiskVFS } from '../vfs/disk/disk.ts'
 import { Workspace } from '../workspace.ts'
 import type * as ConstantsModule from './constants.ts'
 import { MountCore } from '@struktoai/mirage-core/mount/core'
-import { MirageNFSServer, logger, mountArgs, unmountArgs } from './nfs.ts'
+import { MirageNFSServer, mountArgs, unmountArgs } from './nfs.ts'
+import { onLog } from '@struktoai/mirage-core/test-utils'
 
 vi.mock('./constants.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof ConstantsModule>()),
@@ -496,7 +497,7 @@ describe('MirageNFSServer handles and shutdown', () => {
       })
     })
     const debug = vi.fn()
-    logger.debug = debug
+    const stopLog = onLog('mirage.mount.nfs', 'debug', debug)
     void client.call(NFS, 1, opaque(root))
     await asked
     socket.destroy()
@@ -504,7 +505,7 @@ describe('MirageNFSServer handles and shutdown', () => {
     finish()
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(debug.mock.calls.flat().join('\n')).not.toContain('failed')
-    delete logger.debug
+    stopLog()
   })
 })
 

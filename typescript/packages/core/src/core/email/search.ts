@@ -22,8 +22,9 @@ import { fetchHeaders, listMessageUids, quoteString } from './client.ts'
 import { listFolders } from './folders.ts'
 import { dateBucket, msgFilename } from './readdir.ts'
 import { detectScope, NATIVE_KINDS } from './scope.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.email.search')
 
 // What a mounted .email.json holds besides the headers and body IMAP
 // searches: its key names, JSON literals, the system flags and the name an

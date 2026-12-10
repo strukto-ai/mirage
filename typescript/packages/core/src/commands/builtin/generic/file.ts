@@ -46,8 +46,9 @@ import { concat } from '../../../utils/bytes.ts'
 import { formatRecords } from '../utils/output.ts'
 import { linksOf, mountsOf, stdinLink } from '../utils/links.ts'
 import { vfsStatPath } from '../utils/paths.ts'
+import { getLogger } from '../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.builtin.generic.file')
 
 const ENC = new TextEncoder()
 

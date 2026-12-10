@@ -24,8 +24,9 @@ import { enoent } from '@struktoai/mirage-core/errors/fs'
 import { norm } from '@struktoai/mirage-core/utils/path'
 import { diskError } from './errors.ts'
 import { exactName, insidePath, probeName, resolveInside } from './utils.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.disk.read')
 
 const CHUNK = 1 << 20
 

@@ -27,8 +27,9 @@ import { TokenManager as OAuthTokenManager } from '../api/oauth.ts'
 import { BOX_API_BASE, BOX_TOKEN_URL, BOX_UPLOAD_BASE, TOKEN_BUFFER_SECONDS } from './constants.ts'
 import { ApiError } from '../api/errors.ts'
 import type { BoxConfig } from '../../vfs/box/config.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.box.client')
 
 function tokenUrlOf(config: BoxConfig): string {
   return config.endpoint !== undefined && config.endpoint !== ''

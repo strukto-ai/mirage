@@ -5,8 +5,9 @@ import type { ShellExecution } from '@struktoai/mirage-core/workspace/shell_exec
 import type { LineRequest, RequestTable } from './requests.ts'
 import { streamOf, type RouteReply } from './routes.ts'
 import { UploadStdin } from './stdin.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.server.stream')
 
 export const PAYLOAD_SIZE = CHUNK_SIZE / 2
 
@@ -50,7 +51,7 @@ export function shellResponse(
       job.stdin?.closeReader()
     })
   void completed.catch((error: unknown) => {
-    console.error('streamed shell completion failed', error)
+    logger.error?.('streamed shell completion failed', error)
   })
   let shell: ShellExecution | null = null
   void execution.then((opened) => {
@@ -63,7 +64,7 @@ export function shellResponse(
     void shell?.close()
     if (stdin instanceof UploadStdin)
       void stdin.discard().catch((error: unknown) => {
-        console.error('stdin cleanup failed', error)
+        logger.error?.('stdin cleanup failed', error)
       })
   }
   closed.addEventListener('abort', disconnected, { once: true })

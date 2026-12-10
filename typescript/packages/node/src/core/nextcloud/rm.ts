@@ -8,8 +8,9 @@ import { answered, davRequest, davUrl } from './dav.ts'
 import { mtimePatch } from './set_attrs.ts'
 import { parser, records } from './search/response.ts'
 import type { XmlElement } from './search/types.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.nextcloud.rm')
 
 /** The error for a status that ends a removal. Mirrors Python's `failure`. */
 export function failure(path: PathSpec, status: number): Error {

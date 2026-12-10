@@ -47,6 +47,9 @@ import type {
   StreamOps,
   SyncVFS,
 } from './types.ts'
+import { getLogger } from '../../../../utils/log.ts'
+
+const logger = getLogger('mirage.runtime.python.pyodide.fs.fs')
 
 // Emscripten's MEMFS makes these three at startup and its own stderr capture
 // reopens /dev/stderr when a run ends (`API.restore_stderr`). Mounting mirage's
@@ -117,7 +120,7 @@ function ownRow(sync: SyncVFS, path: string, entry: VFSEntry): VFSEntry | VFSSta
   try {
     return sync.stat(path)
   } catch (error) {
-    if (!isMissingPath(error)) console.warn(`mirage: cannot stat ${path}: ${String(error)}`)
+    if (!isMissingPath(error)) logger.warn?.(`mirage: cannot stat ${path}: ${String(error)}`)
     return entry
   }
 }

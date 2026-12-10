@@ -15,8 +15,9 @@
 import { rmdirSync } from 'node:fs'
 import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { forceUnmount, mount, type FuseHandle, type MountOptions } from '../fuse/mount.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.fuse')
 
 export interface CleanupEntry {
   mountpoint: string

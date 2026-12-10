@@ -49,8 +49,9 @@ import {
 import { Descriptors, openFlags } from './descriptors.ts'
 import { dirent, openedDir } from './list.ts'
 import { stats } from './stat.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.runtime.js.host.fs')
 
 type FsObject = Record<string, unknown>
 type Fn = (...args: unknown[]) => unknown

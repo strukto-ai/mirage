@@ -40,11 +40,9 @@ import { MountCore } from './core.ts'
 import { messageCondition } from './errors.ts'
 import type { MountAttrs, ServedPrefix } from './types.ts'
 import { rstripSlash } from '../utils/slash.ts'
+import { getLogger } from '../utils/log.ts'
 
-export const logger: {
-  debug?: (message: string) => void
-  info?: (message: string) => void
-} = {}
+const logger = getLogger('mirage.mount.fsproto')
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -179,7 +177,7 @@ function condition(err: unknown): string {
     )
   }
   const named = classify(err) ?? messageCondition(err)
-  if (named === null) console.warn(`unclassified mount error: ${String(err)}`)
+  if (named === null) logger.warn?.(`unclassified mount error: ${String(err)}`)
   return named ?? 'EIO'
 }
 

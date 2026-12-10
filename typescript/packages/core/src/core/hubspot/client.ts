@@ -18,8 +18,9 @@ import { isRecord } from '../../utils/records.ts'
 import { apiRequest, type RetryPolicy } from '../api/client.ts'
 import { MAX_BATCH, PAGE_SIZE } from './constants.ts'
 import { HubSpotApiError } from './errors.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.hubspot.client')
 
 export type Row = JsonObject
 

@@ -32,8 +32,9 @@ import {
 } from './readdir.ts'
 import { detectScope } from './scope.ts'
 import { parseTime } from '../time_range.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.gcal.events')
 
 /** Each event's files and `updated` stamp, by event id. */
 type Known = Map<string, [string[], string | null]>

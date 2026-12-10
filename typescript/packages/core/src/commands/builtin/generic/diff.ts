@@ -61,8 +61,9 @@ import { zoneFromEnv, type Zone } from '../../../utils/timezone.ts'
 import { linksOf, dispatchOf } from '../utils/links.ts'
 import { vfsStatPath } from '../utils/paths.ts'
 import { systemDate } from '../../../utils/clock.ts'
+import { getLogger } from '../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.builtin.generic.diff')
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder('utf-8', { fatal: false })

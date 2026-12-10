@@ -80,8 +80,9 @@ import { concat } from '../../../utils/bytes.ts'
 import { loopRefused, scan, scanned } from '../../../rs/scan.ts'
 import { decodeText, encodeText, textView } from '../../../shell/bytes.ts'
 import { engineConfig } from './sort.ts'
+import { getLogger } from '../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.builtin.generic.ls')
 
 export const LS_OK = 0
 export const LS_MINOR_PROBLEM = 1

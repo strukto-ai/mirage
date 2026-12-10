@@ -17,8 +17,9 @@ import { link, mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { ENV_HOME } from './env.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.server.paths')
 
 export function mirageHome(env: Record<string, string | undefined> = process.env): string {
   const override = env[ENV_HOME]

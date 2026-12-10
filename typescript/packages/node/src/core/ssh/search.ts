@@ -15,8 +15,9 @@
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import { filesContaining as posixFilesContaining } from '@struktoai/mirage-core/core/posix/search'
 import type { SSHAccessor } from '../../accessor/ssh.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.ssh.search')
 
 /**
  * The files under `under` whose bytes hold `text`, as grep on the server

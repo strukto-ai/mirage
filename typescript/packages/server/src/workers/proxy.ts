@@ -44,8 +44,9 @@ import type { WorkerPool } from './pool.ts'
 import type { Answer, Peeked } from './types.ts'
 import type { Worker } from './worker.ts'
 import { SERVER_FULL_FIX } from '../constants.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.server.workers.proxy')
 
 export interface WorkerProxyOptions {
   pool: WorkerPool
@@ -84,7 +85,7 @@ export class WorkerProxy {
     }
     this.server = createServer((req, res) => {
       this.handle(req, res).catch((error: unknown) => {
-        console.error('mirage: a worker request failed:', error)
+        logger.error?.('mirage: a worker request failed:', error)
         if (!res.headersSent) sendError(res, UNAVAILABLE)
         else res.destroy()
       })
@@ -380,7 +381,7 @@ export class WorkerProxy {
     const { allowedHosts } = this.options
     const refused = refusal(host, origin, fetchSite, allowedHosts)
     if (refused === undefined) return false
-    console.warn(refusalLine(this.client(req), refused, host, origin, fetchSite, allowedHosts))
+    logger.warn?.(refusalLine(this.client(req), refused, host, origin, fetchSite, allowedHosts))
     sendError(res, refused)
     return true
   }

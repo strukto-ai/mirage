@@ -41,9 +41,9 @@ import type { IndexCacheStore } from './index/store.ts'
 import { IndexView } from './index/view.ts'
 import { type Measured, OwnRead } from './types.ts'
 import { type VersionHistory, VersionScope } from './versions.ts'
+import { getLogger } from '../utils/log.ts'
 
-/** Opt-in sink for the debug lines a shared cold read logs. */
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.cache.manager')
 
 /** A cold stream being opened, joinable before its source is in hand. */
 interface Opening {
@@ -557,7 +557,7 @@ export class CacheManager {
       await mutationLock(cache, () => cache.keepFingerprints({ [key]: version }))
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      console.warn(`version not kept for ${key}: ${msg}`)
+      logger.warn?.(`version not kept for ${key}: ${msg}`)
     }
   }
 
@@ -823,12 +823,12 @@ export class CacheManager {
         else await cache.set(key, data, { fingerprint: token(), ttl: this.readTtl })
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
-        console.warn(`cache fill refused for ${key}: ${msg}`)
+        logger.warn?.(`cache fill refused for ${key}: ${msg}`)
         try {
           await cache.remove(key)
         } catch (dropErr) {
           const why = dropErr instanceof Error ? dropErr.message : String(dropErr)
-          console.warn(`stale copy not dropped for ${key}: ${why}`)
+          logger.warn?.(`stale copy not dropped for ${key}: ${why}`)
         }
       }
     })

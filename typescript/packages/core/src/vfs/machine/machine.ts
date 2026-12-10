@@ -84,8 +84,9 @@ import type { RedactedSchema } from '../secrets.ts'
 import type { ConfigState, Handed } from '../types.ts'
 import { MachineVFSConfig } from './config.ts'
 import { LiveWrites } from './live_writes.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.vfs.machine.machine')
 
 /**
  * A machine's own files at a prefix, reached through the exec the workspace

@@ -53,8 +53,9 @@ import { usageHint } from '../../spec/usage.ts'
 import { scanned } from '../../../rs/scan.ts'
 import { GREP_STDIN_LABEL } from '../utils/constants.ts'
 import { linksOf, mountsOf, mountRoot, ownOutput } from '../utils/links.ts'
+import { getLogger } from '../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.builtin.generic.grep')
 
 const ENC = new TextEncoder()
 // GNU grep with no pattern prints its synopsis and the help hint, exit 2

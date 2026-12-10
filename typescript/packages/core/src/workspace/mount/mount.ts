@@ -146,8 +146,9 @@ import {
 } from './listing.ts'
 import { coerceReadPolicy } from './read_policy.ts'
 import { coerceWritePolicy, createConditions, writeConditions } from './write_policy.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.mount.mount')
 
 type CmdKey = string
 
@@ -1507,7 +1508,7 @@ export class MountEntry {
       try {
         await index.invalidateMissing([...paths].sort(compareCodePoints))
       } catch (err) {
-        console.warn(`listing observation not kept for ${this.prefix}`, err)
+        logger.warn?.(`listing observation not kept for ${this.prefix}`, err)
       }
     }
   }

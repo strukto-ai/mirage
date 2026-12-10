@@ -22,8 +22,9 @@ import { compactJsonBytes } from '../render/json.ts'
 import { dayBounds } from './day.ts'
 import { bucketZone, calendarIndex, calendarPayload, scopedBucket } from './readdir.ts'
 import { detectScope } from './scope.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.gcal.read')
 
 async function readCalendarJson(
   accessor: GCalAccessor,

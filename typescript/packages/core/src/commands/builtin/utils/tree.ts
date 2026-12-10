@@ -22,8 +22,9 @@ import { compareCodePoints } from '../../../utils/sort.ts'
 import type { MountView } from '../../../view/types.ts'
 import { UsageError } from '../../errors.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
+import { getLogger } from '../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.builtin.utils.tree')
 
 // The conditions under which a guard's path reaches no directory to walk.
 const REPORTED_BY_WALK: ReadonlySet<FsCondition> = new Set([

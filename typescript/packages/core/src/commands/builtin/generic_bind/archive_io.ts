@@ -24,8 +24,9 @@ import type { DirProbe, WalkFn } from '../generic/archive/walk.ts'
 import type { CommandFiles } from './files.ts'
 import { beforeFullWalk, treeWalk, type ReadTree, type WalkCall } from '../utils/tree.ts'
 import { callerSignal } from '../../../context/session_context.ts'
+import { getLogger } from '../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.builtin.generic_bind.archive_io')
 
 function walkWith(
   readdir: WalkFindDeps['readdir'],

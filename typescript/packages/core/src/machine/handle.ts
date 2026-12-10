@@ -77,8 +77,9 @@ import { ConnectionLostError, MachineUnreachableError } from './errors.ts'
 import { MachineIdle } from './idle.ts'
 import { isPipeTransport } from './mixin.ts'
 import { MachineMounts } from './mounts.ts'
+import { getLogger } from '../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.machine.handle')
 
 /**
  * One stream of a run with the pid line its wrapper writes ahead of the
@@ -450,7 +451,7 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
         if (opened && this.connecting !== null) await this.close()
       }
     } catch (error) {
-      console.warn(
+      logger.warn?.(
         `${String(this.machine)}: releasing the deleted workspace's mounts failed:`,
         error,
       )
@@ -500,7 +501,7 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
    * deadline stopped the program or its exit's landing) is logged.
    */
   async settle(): Promise<void> {
-    for (const lost of (await this.mounts?.sync()) ?? []) console.warn(lost)
+    for (const lost of (await this.mounts?.sync()) ?? []) logger.warn?.(lost)
   }
 
   /**

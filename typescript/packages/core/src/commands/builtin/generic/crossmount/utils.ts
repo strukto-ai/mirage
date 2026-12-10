@@ -40,8 +40,9 @@ import { encodeText } from '../../../../shell/bytes.ts'
 import { currentCaller, withCaller } from '../../../../context/session_context.ts'
 import { CycleError } from '../../../../utils/path.ts'
 import type { NamespaceReader } from '../../../../workspace/dispatcher/reader.ts'
+import { getLogger } from '../../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.builtin.generic.crossmount.utils')
 
 // Run one native single-mount command per operand, in operand order. Each
 // operand executes on its owning mount through `runSingle` (which also

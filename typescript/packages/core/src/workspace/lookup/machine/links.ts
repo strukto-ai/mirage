@@ -24,8 +24,9 @@ import type { SessionState } from '../../session/session.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { Consumer, type ExternalTarget } from '../types.ts'
 import { machineMounts, onlyMachine, pathOnMount } from './mounts.ts'
+import { getLogger } from '../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.lookup.machine.links')
 
 /**
  * The machine an `ln` runs on whole, when one machine can make every link

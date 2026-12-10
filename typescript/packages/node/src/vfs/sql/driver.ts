@@ -23,8 +23,9 @@ import {
 import { lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, parse, resolve, sep } from 'node:path'
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.vfs.sql.driver')
 
 // Each `:memory:` database is its own, so each driver on one gets a location
 // of its own.

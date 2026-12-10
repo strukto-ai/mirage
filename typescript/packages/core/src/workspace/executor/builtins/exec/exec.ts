@@ -98,8 +98,9 @@ import {
   TO_STDIN,
   TO_STDOUT,
 } from './constants.ts'
+import { getLogger } from '../../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.executor.builtins.exec.exec')
 
 /**
  * The `exec` builtin without redirects. Bare `exec` is a no-op that

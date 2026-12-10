@@ -53,8 +53,9 @@ import { PyodideWorkerClient } from './worker/client.ts'
 import type { HostStdio, ProgramIds } from './worker/types.ts'
 import { CANNOT_EXECUTE_STATUS } from '../../../shell/constants.ts'
 import { boundSystemClock, systemNow } from '../../../utils/clock.ts'
+import { getLogger } from '../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.runtime.python.pyodide.runtime')
 
 /**
  * The run's streams on the main thread: its input taken as the guest
@@ -396,7 +397,7 @@ export class PyodideRuntime extends PythonRuntime<undefined> {
       try {
         await runtime.close()
       } catch (cleanupError) {
-        console.warn('pyodide runtime cleanup failed', cleanupError)
+        logger.warn?.('pyodide runtime cleanup failed', cleanupError)
         if (!(error instanceof Error))
           throw new AggregateError([error, cleanupError], 'pyodide execution and cleanup failed')
         Reflect.defineProperty(error, 'cause', {
@@ -614,7 +615,7 @@ export class PyodideRuntime extends PythonRuntime<undefined> {
     for (const prefix of all) {
       if (servable(prefix) || this.refused.has(prefix)) continue
       this.refused.add(prefix)
-      console.warn(
+      logger.warn?.(
         `mirage: the ${this.name} runtime cannot serve a mount at ` +
           `'${prefix}', because that is the interpreter's own filesystem ` +
           `root; python will not see it`,
@@ -970,7 +971,7 @@ export class PyodideRuntime extends PythonRuntime<undefined> {
       // Files closed before the failure are complete in MEMFS, so their
       // marks still flush; failures can only be warned here.
       const deadline = slot.armed?.disarm() === 'deadline'
-      for (const notice of [...seedNotices, ...this.drainMutations()]) console.warn(notice)
+      for (const notice of [...seedNotices, ...this.drainMutations()]) logger.warn?.(notice)
       if (deadline && ctx.timeoutSeconds !== undefined) {
         throw new CommandTimeoutError(this.name, ctx.timeoutSeconds)
       }

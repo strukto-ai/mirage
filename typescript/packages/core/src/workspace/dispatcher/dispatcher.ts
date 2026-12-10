@@ -197,8 +197,9 @@ import {
 import { type HeldFile, READ_AHEAD_BYTES, ReadBatch } from './read_batch.ts'
 import { sees } from './reader.ts'
 import { LentPayload, memoryAnswered, primed, served, withMemory } from './stream.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.dispatcher.dispatcher')
 
 /**
  * Whether a completed write op was an append of no bytes. That is an open for
@@ -3707,7 +3708,7 @@ export class Dispatcher {
         )
         enter()
         await finished.catch((err: unknown) => {
-          if (turn.late) console.warn(`${label} failed after its timeout: ${String(err)}`)
+          if (turn.late) logger.warn?.(`${label} failed after its timeout: ${String(err)}`)
         })
       }
       void keys.reduceRight<(holds: readonly KeyHold[]) => Promise<void>>(
@@ -4347,7 +4348,7 @@ export class Dispatcher {
       )
       await memory.beginLanding(recorded)
     } catch (err) {
-      console.warn(`staged files land without a record a restart could finish: ${String(err)}`)
+      logger.warn?.(`staged files land without a record a restart could finish: ${String(err)}`)
       await this.dropKept(recorded)
       return null
     }

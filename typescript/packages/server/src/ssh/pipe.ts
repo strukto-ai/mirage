@@ -16,8 +16,9 @@ import type { ServerChannel } from 'ssh2'
 import type { WorkspaceEntry, WorkspaceRegistry } from '../registry.ts'
 import { stillServed } from './login.ts'
 import { ChannelOutput, deliver } from './stream.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.server.ssh.pipe')
 
 const decoder = new TextDecoder()
 

@@ -38,8 +38,9 @@ import {
   timeTestsFailing,
 } from './find_eval.ts'
 import { type FindArgs, type FindEntry, type PrintfKind } from './types.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.generic.find')
 
 export interface WalkFindDeps {
   readdir: (spec: PathSpec, nofollow?: boolean, limit?: number) => Promise<string[]>

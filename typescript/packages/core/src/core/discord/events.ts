@@ -29,8 +29,9 @@ import {
 } from './constants.ts'
 import { channelDirname, guildDirname, snowflakeToDate } from './entry.ts'
 import { fileBlobName, isListed } from './files.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.discord.events')
 
 /**
  * The UTC day a message id was minted on, or null.

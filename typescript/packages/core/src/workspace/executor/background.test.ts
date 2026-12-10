@@ -27,7 +27,8 @@ import { EvaluationContext } from '../evaluation.ts'
 import { SessionState } from '../session/session.ts'
 import { RAMWorkspaceStateStore } from '../store/ram.ts'
 import { Workspace } from '../workspace/workspace.ts'
-import { logger, runStatement } from './background.ts'
+import { runStatement } from './background.ts'
+import { onLog } from '../../test-utils.ts'
 
 function buildWs(): Workspace {
   return new Workspace({ '/m': [new RAMVFS(), MountMode.WRITE] }, { mode: MountMode.WRITE })
@@ -656,7 +657,7 @@ it.each([
 
 it('logs a never-run job whose hold fails to drop and drops the others', async () => {
   const debug = vi.fn()
-  logger.debug = debug
+  const stopLog = onLog('mirage.workspace.executor.background', 'debug', debug)
   const unhold = vi
     .spyOn(AsyncLineIterator.prototype, 'unhold')
     .mockRejectedValueOnce(new Error('unhold failed'))
@@ -685,7 +686,7 @@ it('logs a never-run job whose hold fails to drop and drops the others', async (
       ...rest.map(() => 0),
     ])
   } finally {
-    delete logger.debug
+    stopLog()
     unhold.mockRestore()
     submitting.mockRestore()
     await ws.close()

@@ -59,6 +59,9 @@ import {
   type VfsResultContext,
   type WorkspaceContext,
 } from './types.ts'
+import { getLogger } from '../utils/log.ts'
+
+const logger = getLogger('mirage.policy.script')
 
 const DECODER = new TextDecoder()
 const ENCODER = new TextEncoder()
@@ -644,7 +647,7 @@ export class ScriptPolicy implements Policy, SessionScopedMixin {
     }
     if (result.exitCode !== 0) {
       const stderr = DECODER.decode(result.stderr)
-      console.error(
+      logger.error?.(
         `policy program on ${entry.runtime} exited ${String(result.exitCode)}\n${stderr.slice(-2000)}`,
       )
       throw new Error(`script exited ${String(result.exitCode)}`)
@@ -739,7 +742,7 @@ export class ScriptPolicy implements Policy, SessionScopedMixin {
 /** The fail-closed refusal: one wording however the program broke, logged. */
 function failed(entry: ProfileScript, detail: string): Deny {
   const reason = `profile '${entry.profile}' policy ${detail}`
-  console.error(reason)
+  logger.error?.(reason)
   return { kind: 'deny', reason }
 }
 

@@ -23,8 +23,9 @@ import { virtualOf } from '../../events/payload.ts'
 import { continueFolder, latestCursor, type DropboxEntry } from './api.ts'
 import { DropboxApiError } from './client.ts'
 import { dropboxPathOf } from './paths.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.dropbox.events')
 
 function isReset(err: unknown): boolean {
   return err instanceof DropboxApiError && err.status === 409 && err.summary.startsWith('reset')

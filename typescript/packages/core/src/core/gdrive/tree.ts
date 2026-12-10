@@ -19,8 +19,9 @@ import type { DriveFile } from '../google/drive.ts'
 import { FOLDER_MIME } from '../google/drive.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { listedNames, listedRows, readdir, vfsName } from './readdir.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.gdrive.tree')
 
 export const PARENTS_PER_QUERY = 40
 

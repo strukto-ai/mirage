@@ -31,8 +31,9 @@ import type { Entry, MemberKind, Problem, Scan, Walked } from './types.ts'
 import { linkLocation } from '../../utils/links.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { posixPhrase } from '../../../../errors/posix.ts'
+import { getLogger } from '../../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.builtin.generic.archive.walk')
 
 // A mount boundary is a filesystem boundary, so both archivers stop at
 // one and say so in GNU tar's --one-file-system wording. Descending

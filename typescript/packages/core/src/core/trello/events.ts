@@ -18,8 +18,9 @@ import { movedBelow } from '../../events/delta.ts'
 import { eventAt, field, textField } from '../../events/payload.ts'
 import { TrelloApiError, getBoard, getCard, getList, listWorkspaces } from './client.ts'
 import { boardDirname, cardDirname, listDirname, workspaceDirname } from './pathing.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.trello.events')
 
 const CARD_FILES = ['card.json', 'comments.jsonl'] as const
 

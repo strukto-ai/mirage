@@ -2,8 +2,9 @@ import { concat } from '@struktoai/mirage-core/utils/bytes'
 import { RAW_BODIES } from '../constants.ts'
 import { HttpError } from '../errors.ts'
 import type { RouteRequest } from '../routes.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.server.e2b.body')
 
 export async function* bodyChunks(
   request: RouteRequest,

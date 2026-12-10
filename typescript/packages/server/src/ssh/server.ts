@@ -44,6 +44,9 @@ import { refuse } from './login.ts'
 import { serveSFTP } from './sftp.ts'
 import { handleChannel, type ShellChannel } from './shell.ts'
 import type { ChannelRequest, Endpoint, SSHListener } from './types.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.server.ssh.server')
 
 /**
  * ssh2 is CommonJS, and Node's ESM loader names only the exports it can
@@ -89,7 +92,7 @@ export async function readAuthorizedKeys(
     text = await readFile(path, 'utf-8')
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
-    console.warn(`ssh: refusing logins, cannot read ${path}: ${message}`)
+    logger.warn?.(`ssh: refusing logins, cannot read ${path}: ${message}`)
     return []
   }
   const keys: AuthorizedKey[] = []
@@ -98,7 +101,7 @@ export async function readAuthorizedKeys(
     if (line === '' || line.startsWith('#')) continue
     const parsed = authorizedKey(line, utils)
     if (parsed instanceof Error) {
-      console.warn(`ssh: skipping an authorized key that cannot be read: ${parsed.message}`)
+      logger.warn?.(`ssh: skipping an authorized key that cannot be read: ${parsed.message}`)
       continue
     }
     keys.push(parsed)
@@ -229,7 +232,7 @@ function serveConnection(
         }
       })
       .catch((error: unknown) => {
-        console.warn('ssh: authentication failed', error)
+        logger.warn?.('ssh: authentication failed', error)
         ctx.reject(['publickey'])
       })
   })
@@ -329,7 +332,7 @@ function serveConnection(
   client.on('error', (err: NodeJS.ErrnoException) => {
     // A client that vanishes mid-handshake or mid-session resets the
     // socket; that ends its channels, and is not the daemon's failure.
-    if (err.code !== 'ECONNRESET') console.warn(`ssh: connection error: ${err.message}`)
+    if (err.code !== 'ECONNRESET') logger.warn?.(`ssh: connection error: ${err.message}`)
   })
 }
 
@@ -365,7 +368,7 @@ export async function startSSHServer(
     await access(config.authorizedKeysFile)
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
-    console.warn(
+    logger.warn?.(
       `ssh: ${config.authorizedKeysFile} does not exist; every login will be refused until it holds a public key`,
     )
   }

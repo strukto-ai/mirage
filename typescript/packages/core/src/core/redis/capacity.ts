@@ -15,8 +15,9 @@
 import type { RedisAccessor } from '../../accessor/redis.ts'
 import { CapacityState, type CapacityResult, type PathSpec } from '../../types.ts'
 import { norm } from '../../utils/path.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.redis.capacity')
 
 /**
  * The server's memory, for df, from `INFO memory`: its `maxmemory` limit as

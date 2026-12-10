@@ -39,8 +39,9 @@ import {
 } from './constants.ts'
 import { errorOf, hasStatus, TiDBFilesystemApiError } from './errors.ts'
 import type { Entry } from './types.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.tidb_filesystem.client')
 
 const ListedEntry = z.object({
   name: z.string(),

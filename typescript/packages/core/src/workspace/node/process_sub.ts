@@ -32,8 +32,9 @@ import type { ProcessSubLine } from '../frame.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import { closeReaders, type SessionState } from '../session/session.ts'
 import type { Substitution } from './types.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.node.process_sub')
 
 class SubstitutionConsole extends JobConsole {
   constructor(

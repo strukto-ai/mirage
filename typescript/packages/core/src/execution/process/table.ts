@@ -10,8 +10,9 @@ import { SIGCHLD, SIGCONT, SIGHUP, SIGKILL, SIGSTOP } from '../../shell/constant
 import { asyncContextIsolatesTasks } from '../../utils/async_context.ts'
 import { systemNow } from '../../utils/clock.ts'
 import { SignalStop } from '../../utils/abort.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.execution.process.table')
 
 /**
  * Deliver a signal to one runner of a group: one that ignores it hands it to

@@ -27,12 +27,14 @@ import type {
   RelaySocket,
 } from '@struktoai/mirage-core/machine/cloudflare_container/types'
 import { RELAY_WINDOW_BYTES } from '@struktoai/mirage-core/machine/cloudflare_container/constants'
-import { logger } from '@struktoai/mirage-core/machine/handle'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 import { answerOf } from '@struktoai/mirage-core/runtime/binding'
 import { PathSpec } from '@struktoai/mirage-core/types'
 import { concat } from '@struktoai/mirage-core/utils/bytes'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ContainerRelay, relayFetch, type RelayedContainer } from './relay.ts'
+
+const logger = getLogger('mirage.cloudflare.machine.container.relay')
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()

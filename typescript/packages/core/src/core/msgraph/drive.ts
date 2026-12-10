@@ -51,8 +51,9 @@ import {
 import type { resolveMsGraphConfig } from './config.ts'
 import { BATCH_LIMIT } from './constants.ts'
 import { checkItem } from './paths.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.msgraph.drive')
 
 const SIMPLE_UPLOAD_MAX = 4 * 1024 * 1024
 const UPLOAD_CHUNK = 10 * 327680

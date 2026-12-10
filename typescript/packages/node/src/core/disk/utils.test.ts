@@ -18,7 +18,8 @@ import { join, resolve, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { spec, tmpRoot } from '../../../tests/test-utils.ts'
 import { gnuBasename as basename, norm, parent } from '@struktoai/mirage-core/utils/path'
-import { logger, resolveInside, shownTarget } from './utils.ts'
+import { resolveInside, shownTarget } from './utils.ts'
+import { onLog } from '@struktoai/mirage-core/test-utils'
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof fs>()
@@ -146,14 +147,14 @@ describe('resolveInside', () => {
   })
   it('logs a failure of a probe the walk never awaits', async () => {
     const debug = vi.fn()
-    logger.debug = debug
+    const stopLog = onLog('mirage.core.disk.utils', 'debug', debug)
     vi.mocked(fs.open).mockRejectedValueOnce(Object.assign(new Error('denied'), { code: 'EACCES' }))
     await expect(resolveInside(root, spec('/lib64/a.txt'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
     await new Promise((settled) => setTimeout(settled, 20))
     expect(debug).toHaveBeenCalledWith('Disk probe failed: EACCES')
-    delete logger.debug
+    stopLog()
   })
   it('opens each parent once for a batch of checks that share their opens', async () => {
     // Checks that share `opened` prove a parent readable once for all of

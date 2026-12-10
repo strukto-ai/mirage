@@ -51,8 +51,9 @@ import {
 } from './credentials.ts'
 import { emit, fail, formatTable } from './output.ts'
 import { defaultLocalUrl, header, isLocalUrl, loadDaemonSettings, localUrl } from './settings.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.cli.login')
 
 const CALLBACK_PATH = '/callback'
 const CALLBACK_TIMEOUT_SECONDS = 300

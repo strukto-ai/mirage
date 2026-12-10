@@ -26,7 +26,8 @@ import { parseFlags as parseLineFlags } from '../../../workspace/executor/comman
 import { SeededIdSource } from '../../../utils/ids.ts'
 import { sha256Hex } from '../../../utils/hash.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
-import { emitCount, logger, parseFlags, shufGeneric, type ShufFlags } from './shuf.ts'
+import { emitCount, parseFlags, shufGeneric, type ShufFlags } from './shuf.ts'
+import { onLog } from '../../../test-utils.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -754,7 +755,7 @@ it.each([
   const first = new Error('first close failed')
   const later = new Error('later close failed')
   const debug = vi.fn()
-  logger.debug = debug
+  const stopLog = onLog('mirage.commands.builtin.generic.shuf', 'debug', debug)
   const close = vi.spyOn(ByteSpool.prototype, 'close').mockImplementation(async function (
     this: ByteSpool,
   ) {
@@ -782,7 +783,7 @@ it.each([
     if (failedAt === 0) expect(debug).toHaveBeenCalledWith(`shuf cleanup failed: ${String(later)}`)
   } finally {
     close.mockRestore()
-    delete logger.debug
+    stopLog()
   }
 })
 

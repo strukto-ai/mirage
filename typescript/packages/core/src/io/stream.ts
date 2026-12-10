@@ -16,8 +16,9 @@ import { KeyLock } from '../cache/lock.ts'
 import { concat } from '../utils/bytes.ts'
 import { SharedInput } from './async_line_iterator.ts'
 import type { ByteSource, IOResult } from './types.ts'
+import { getLogger } from '../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.io.stream')
 
 /**
  * One lazy cursor shared by the commands inheriting an input descriptor

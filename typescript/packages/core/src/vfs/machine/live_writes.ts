@@ -18,8 +18,9 @@ import type { Landing } from '../../core/machine/types.ts'
 import { unlink as machineUnlink } from '../../core/machine/unlink.ts'
 import { isMissingPath } from '../../errors/fs.ts'
 import type { PathSpec } from '../../types.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.vfs.machine.live_writes')
 
 /**
  * The key a removal of a name on a machine is under while it runs. Mirrors

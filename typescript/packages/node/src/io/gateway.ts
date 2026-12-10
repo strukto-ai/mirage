@@ -29,8 +29,9 @@ import { AsyncResource } from 'node:async_hooks'
 import dns from 'node:dns/promises'
 import net from 'node:net'
 import { type ConnectOptions, relayAt, watchNetwork } from './network.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.io.gateway')
 
 // The loopback address the gateway listens on.
 const LOOPBACK = '127.0.0.1'

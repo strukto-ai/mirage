@@ -38,8 +38,9 @@ import { JobHandle, type JobRunner, markKilled } from './handle.ts'
 import type { Job, JobState } from './types.ts'
 import { SystemClock, type Clock } from '../../utils/clock.ts'
 import { generationOf, type RecordFields } from '../../workspace/record/types.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.execution.job.table')
 
 // One job's entry in its session's list: its record, but for its number,
 // which keys the entry, and its session, which keys the list, and the

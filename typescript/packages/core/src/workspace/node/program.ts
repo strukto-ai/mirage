@@ -60,8 +60,9 @@ import type { SessionState } from '../session/session.ts'
 import { ExecutionNode } from '../types.ts'
 import { commandsHeld } from './admission.ts'
 import { isControlFlowError } from '../workspace/failure.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.node.program')
 
 /** Forward ordinary output while retaining chunks needing descriptor routing. */
 export class StatementRecorder extends Recorder {

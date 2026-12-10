@@ -59,8 +59,9 @@ import {
   type Values,
 } from './engine.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
+import { getLogger } from '../../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.cli.builtin.ast_grep')
 
 // A fixed token a mount's search is asked for: printable ASCII on one line.
 const PLAIN = /^[\x20-\x7e]+$/

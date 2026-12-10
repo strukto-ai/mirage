@@ -100,8 +100,9 @@ import {
   lifecycleRoutes,
   ROUTES as E2B_ROUTES,
 } from './routers/e2b.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.server.app')
 
 export interface BuildAppOptions {
   idleGraceSeconds?: number
@@ -355,7 +356,7 @@ function requestGuards(
       done()
       return
     }
-    console.warn(refusalLine(request.ip, refused, host, origin, fetchSite, allowedHosts))
+    logger.warn?.(refusalLine(request.ip, refused, host, origin, fetchSite, allowedHosts))
     void replyError(reply, refused)
   })
 }

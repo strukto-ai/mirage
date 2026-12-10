@@ -80,7 +80,6 @@ import {
   darwinKillLine,
   darwinTableLine,
   killLine,
-  logger,
   unmountLine,
   mirageSource,
   mountTable,
@@ -100,6 +99,7 @@ import { on } from '../../tests/fixtures/machine.ts'
 import { fileDriver } from '../../tests/workspace/fixtures/sqlite_driver.ts'
 import { SERVED_BY } from '../mount/changes.ts'
 import { ManualClock } from '../utils/clock.ts'
+import { onLog } from '../test-utils.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -2049,9 +2049,9 @@ describe('MachineMounts', () => {
       return { ...drain(files, session), asked: () => lines.pop() ?? null }
     })
     const said: string[] = []
-    logger.debug = (message) => {
+    const stopLog = onLog('mirage.machine.mounts', 'debug', (message) => {
       if (message.includes('asked')) said.push(message)
-    }
+    })
     try {
       const ws = workspace(new FakeMachine('ssh'))
       const agent = await ws.session('agent', { profile: 'agent' })
@@ -2064,7 +2064,7 @@ describe('MachineMounts', () => {
       expect(said).toEqual([])
       await ws.close()
     } finally {
-      delete logger.debug
+      stopLog()
       registerPipeServer('ssh', drain)
     }
   })

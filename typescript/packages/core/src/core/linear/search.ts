@@ -24,8 +24,9 @@ import { LinearApiError, searchIssues } from './client.ts'
 import { readdir } from './readdir.ts'
 import { detectScope } from './scope.ts'
 import { rstripSlash } from '../../utils/slash.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.linear.search')
 
 // The most issues one search answers; a full page may have left some out.
 export const SEARCH_LIMIT = 250

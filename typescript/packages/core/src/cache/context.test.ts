@@ -20,7 +20,6 @@ import {
   activeCacheManager,
   captureRead,
   deleteCondition,
-  logger,
   publishRead,
   nativeCondition,
   runWithWriteContext,
@@ -35,6 +34,7 @@ import {
   type WriteContext,
   type WriteKind,
 } from './types.ts'
+import { onLog } from '../test-utils.ts'
 
 class FakeManager {
   probedStat(): null {
@@ -86,7 +86,7 @@ describe('settleAfter', () => {
     [null, true, SettleFailed, 'done'],
   ] as const)('op error %o, settle breaks %s: raises %o', async (opError, breaks, raised, seen) => {
     const debug = vi.fn()
-    logger.debug = debug
+    const stopLog = onLog('mirage.cache.context', 'debug', debug)
     const results: (string | undefined)[] = []
     const run = settleAfter(
       () => (opError === null ? Promise.resolve('done') : Promise.reject(new opError())),
@@ -99,7 +99,7 @@ describe('settleAfter', () => {
     else await expect(run).rejects.toBeInstanceOf(raised)
     expect(results).toEqual([seen])
     expect(debug).toHaveBeenCalledTimes(opError !== null && breaks ? 1 : 0)
-    delete logger.debug
+    stopLog()
   })
 })
 

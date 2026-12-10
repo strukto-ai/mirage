@@ -16,7 +16,6 @@ import { createHmac } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { homedir, userInfo } from 'node:os'
 import { resolve } from 'node:path'
-import { debuglog } from 'node:util'
 import type {
   AnyAuthMethod,
   BaseAgent,
@@ -27,6 +26,9 @@ import type {
   ServerHostKeyAlgorithm,
   SigningRequestOptions,
 } from 'ssh2'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.utils.ssh')
 
 const HOST_KEY_ALGORITHMS: ServerHostKeyAlgorithm[] = [
   'ssh-ed25519',
@@ -111,7 +113,7 @@ export async function connectOptions(
       key = await readFile(path)
     } catch (error) {
       if (identityFile !== undefined) throw error
-      debuglog('mirage')('skipping default ssh key %s: %s', path, error)
+      logger.debug?.(`skipping default ssh key ${path}: ${String(error)}`)
       continue
     }
     methods.push({
@@ -227,7 +229,7 @@ async function agentFor(socket: string, publicPath: string): Promise<string | Ba
     text = await readFile(publicPath)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    debuglog('mirage')('offering every agent key, no %s', publicPath)
+    logger.debug?.(`offering every agent key, no ${publicPath}`)
     return socket
   }
   const ssh2 = await import('ssh2')

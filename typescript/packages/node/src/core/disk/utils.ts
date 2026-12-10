@@ -28,8 +28,9 @@ import type { PathSpec } from '@struktoai/mirage-core/types'
 import { enoent } from '@struktoai/mirage-core/errors/fs'
 import { lstripSlash } from '@struktoai/mirage-core/utils/slash'
 import { diskError } from './errors.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.disk.utils')
 
 async function nativeRealpath(file: string): Promise<string> {
   return realpath(file)

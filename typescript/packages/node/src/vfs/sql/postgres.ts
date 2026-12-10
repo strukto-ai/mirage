@@ -20,8 +20,9 @@ import {
   type SqlValue,
 } from '@struktoai/mirage-core/vfs/sql/types'
 import { missingPeer } from '@struktoai/mirage-core/utils/optional_peer'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.vfs.sql.postgres')
 
 interface PgClientLike {
   query(sql: string, params?: readonly unknown[]): Promise<{ rows: Record<string, unknown>[] }>

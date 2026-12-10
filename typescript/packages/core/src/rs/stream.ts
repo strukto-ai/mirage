@@ -19,6 +19,7 @@ import type { util } from 'zod'
 import { YieldBudget } from '../io/yield_budget.ts'
 import { concat } from '../utils/bytes.ts'
 import { StreamRefusal } from './errors.ts'
+import { getLogger } from '../utils/log.ts'
 
 interface Exports {
   readonly memory: WebAssembly.Memory
@@ -71,8 +72,7 @@ const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 const movables = new WeakMap<Exports, Set<OpenStream>>()
 
-/** Opt in by assigning a debug sink. */
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.rs.stream')
 
 type ModuleSource = WebAssembly.Module | (() => WebAssembly.Module)
 

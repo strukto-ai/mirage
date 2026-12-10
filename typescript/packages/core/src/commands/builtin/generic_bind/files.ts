@@ -43,8 +43,9 @@ import {
 import { isImplicitDir } from '../utils/paths.ts'
 import type { ReadTree } from '../utils/tree.ts'
 import { callerStream } from './dispatch.ts'
+import { getLogger } from '../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.builtin.generic_bind.files')
 
 /**
  * A command's files, path-first, every call sent to the dispatcher through

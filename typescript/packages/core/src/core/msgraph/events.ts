@@ -20,8 +20,9 @@ import { sortedJson } from '../../utils/sort.ts'
 import { encodedPath, GraphError, graphGet } from './client.ts'
 import type { resolveMsGraphConfig } from './config.ts'
 import { parentId } from './drive.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.msgraph.events')
 
 /** One drive a delta pull reads, and where its mount root sits. Mirrors Python `DeltaTarget`. */
 export interface DeltaTarget {

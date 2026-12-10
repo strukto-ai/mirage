@@ -25,8 +25,9 @@ import { MountCore } from '@struktoai/mirage-core/mount/core'
 import { OWNER } from '../mount/constants.ts'
 import { MirageNFSServer, mountNfs, unmountArgs, unmountNfs } from '../mount/nfs.ts'
 import { CLEANUP, type CleanupEntry, removeMountpointIfOwned } from './fuse.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.nfs')
 
 /**
  * Mounts one workspace subtree through the operating system's own NFS

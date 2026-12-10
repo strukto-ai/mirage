@@ -32,8 +32,9 @@ import type { ExecuteResult, SessionExecuteOptions } from '../workspace/types.ts
 import { FileVersionTracker } from './file_version.ts'
 import { decode, errorText, ioToStr, replaceText } from './io_text.ts'
 import { mediaOf, type WorkspaceMediaRead } from './read_file.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.tools.tool_operations')
 
 export interface ToolResult {
   [key: string]: unknown

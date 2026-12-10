@@ -78,11 +78,9 @@ import { makeBrief, makeDetail, makeStoppedBrief, makeStoppedDetail } from '../s
 import { NO_WORKSPACE_ID, requireOneAccount, storeRefusal } from './templates.ts'
 import * as e2b from '../e2b/constants.ts'
 import { queryFlag, requireEntry } from './vfs.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: {
-  debug?: (message: string) => void
-  info?: (message: string) => void
-} = {}
+const logger = getLogger('mirage.server.routers.workspaces')
 
 export interface WorkspaceRoutesDeps {
   registry: WorkspaceRegistry
@@ -346,7 +344,7 @@ async function kept(
   try {
     meta = await store.loadMeta(id)
   } catch (e) {
-    console.warn(`mirage: workspace ${id}'s store could not be read: ${(e as Error).message}`)
+    logger.warn?.(`mirage: workspace ${id}'s store could not be read: ${(e as Error).message}`)
     meta = null
   } finally {
     await store.close()
@@ -977,7 +975,7 @@ async function deleteWorkspace(
   try {
     await deps.registry.remove(id)
   } catch (err) {
-    console.error('mirage: workspace delete failed', err)
+    logger.error?.('mirage: workspace delete failed', err)
     throw new HttpError('internal', INTERNAL_MESSAGE, { cause: err })
   }
   return reply.status(204).send()

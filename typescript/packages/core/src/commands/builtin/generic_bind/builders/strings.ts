@@ -28,8 +28,9 @@ import { type FileStat, FileType, type JsonValue, type PathSpec } from '../../..
 import { shellQuoteAlways } from '../../../../utils/quote.ts'
 import { resolveSource, stdinStat, stdinStream } from '../../utils/stream.ts'
 import { perOperand, say } from '../../utils/operands.ts'
+import { getLogger } from '../../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.builtin.generic_bind.builders.strings')
 
 /**
  * mirage's strings usage, from its `Usage:` line on, which binutils prints for

@@ -55,13 +55,9 @@ import {
 } from './constants.ts'
 import type { OpRecord } from './record.ts'
 import { RAMObserverStore, type ObserverStore } from './store.ts'
+import { getLogger } from '../utils/log.ts'
 
-/**
- * Opt in by assigning a debug sink, as Python's module logger is off until
- * configured: history is read after every command, and a torn line stays in
- * the file, so a sink that always wrote would repeat it on every read.
- */
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.observe.observer')
 
 const KNOWN_EVENTS = new Set<string>([
   EVENT_COMMAND,

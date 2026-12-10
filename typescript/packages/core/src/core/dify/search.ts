@@ -24,8 +24,9 @@ import { searchScope, targetEntries, validateQuery } from '../slug_tree/search.t
 import { difyPost } from './client.ts'
 import { segmentText } from './read.ts'
 import { DIFY_TREE, SLUG_NOUN } from './tree.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.dify.search')
 
 export const METHODS: Record<string, string> = {
   semantic: 'semantic_search',

@@ -108,8 +108,9 @@ import { brokenPipe, writerWords } from './broken_pipe.ts'
 import { builtinError } from './builtins/shared.ts'
 import { writeErrorLine } from './statement.ts'
 import { ignoredSignals } from './traps.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.executor.redirect')
 
 // What these return streams into a redirect's file as it is read; a file one
 // reads or writes meanwhile (awk's `print > f`, sed's `w f`, tee's operands)

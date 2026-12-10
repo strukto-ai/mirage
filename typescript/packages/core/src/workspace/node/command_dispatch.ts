@@ -170,8 +170,9 @@ import { UNREADABLE_LINES } from './explain.ts'
 import { programLines, runsFunction, type Word, wordLiteral, wordValue } from './inner_lines.ts'
 import { argvFrame, claimantFor, evaluatedFrom, wholeOccurrence } from './occurrence.ts'
 import type { ExpandedWords } from './types.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.node.command_dispatch')
 
 /**
  * Await an expansion of the command's own words; an `ExitSignal` it raises

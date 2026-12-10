@@ -40,8 +40,9 @@ import {
   type MontyPoolLike,
   type MontySessionLike,
 } from './loader.ts'
+import { getLogger } from '../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.runtime.python.monty.execution')
 
 const INTERRUPTED = Symbol('interrupted')
 const ENC = new TextEncoder()

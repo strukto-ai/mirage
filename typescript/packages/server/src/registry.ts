@@ -51,8 +51,9 @@ import {
 } from './env.ts'
 import { RequestTable } from './requests.ts'
 import { mirageHome } from './paths.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.server.registry')
 
 // Under the daemon's state root: one record per workspace id naming the
 // account that owns it.
@@ -796,7 +797,7 @@ export class WorkspaceRegistry {
         entry.acceptingJobs = false
         await stop(entry, entry.ephemeral)
       } catch (error) {
-        console.error(`error stopping runner for ${id}:`, error)
+        logger.error?.(`error stopping runner for ${id}:`, error)
       }
     }
     this.cancelIdleTimer()
@@ -915,7 +916,7 @@ async function stop(entry: WorkspaceEntry, drop = false): Promise<void> {
       try {
         await entry.runner.call(entry.programs.close())
       } catch (error) {
-        console.error(`closing ${entry.id}'s policy programs: ${String(error)}`)
+        logger.error?.(`closing ${entry.id}'s policy programs: ${String(error)}`)
       }
     }
     await entry.runner.stop(drop ? { delete: true } : {})

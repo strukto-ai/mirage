@@ -25,8 +25,9 @@ import {
 } from './api.ts'
 import { BoxApiError } from './client.ts'
 import { ACTIVE, ALL_FILES_FOLDER_ID, SHA1, TRASH_FOLDER_ID } from './constants.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.box.resolve')
 
 export function pathParts(path: PathSpec): string[] {
   return path.vfsPath.split('/').filter((p) => p !== '')

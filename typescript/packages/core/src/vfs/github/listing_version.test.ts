@@ -25,10 +25,11 @@ import { GitHubRepo, TOKEN, TREES } from '../../../tests/core/github/repo.ts'
 import { stat } from '../../core/github/stat.ts'
 import { ListingVersion, MountMode, PathSpec, ReadPolicy } from '../../types.ts'
 import { Mount } from '../../workspace/mount/spec.ts'
-import { Reconciler, logger } from '../../workspace/reconcile.ts'
+import { Reconciler } from '../../workspace/reconcile.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 import { RAMVFS } from '../ram/ram.ts'
 import { GitHubVFS } from './github.ts'
+import { onLog } from '../../test-utils.ts'
 
 const DEC = new TextDecoder()
 const ROOT = new PathSpec({ vfsPath: '', virtual: '/gh', directory: '/gh' })
@@ -363,14 +364,14 @@ describe('github versions a listing by its head commit', () => {
     const before = await mount.indexStore.listDir('/gh/d1')
     vi.stubGlobal('fetch', () => Promise.reject(new TypeError('fetch failed')))
     const debug = vi.fn()
-    logger.debug = debug
+    const stopLog = onLog('mirage.workspace.reconcile', 'debug', debug)
     const rec = new Reconciler(w.cache, w.namespace)
     expect(
       await commandScope(() => rec.mayServeListing(mount, '/gh/d1', before.version ?? null)),
     ).toBe(false)
     expect((await mount.indexStore.listDir('/gh/d1')).entries).toEqual(before.entries)
     expect(debug).toHaveBeenCalledWith(expect.stringContaining('listing check failed for /gh'))
-    delete logger.debug
+    stopLog()
     vi.unstubAllGlobals()
   })
 

@@ -86,8 +86,9 @@ import type { FlagView } from '../../spec/flag_view.ts'
 import { posixPhrase } from '../../../errors/posix.ts'
 import { MoveError } from '../../../errors/types.ts'
 import type { FsCondition } from '../../../errors/types.ts'
+import { getLogger } from '../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.builtin.generic.mv')
 
 const ENC = new TextEncoder()
 

@@ -19,8 +19,9 @@ import { FileType, type FileStat } from '@struktoai/mirage-core/types'
 import { gnuDirname } from '@struktoai/mirage-core/utils/path'
 import { toFileError } from './errors.ts'
 import type { EnvFiles } from './world.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.pi_durable.watch')
 
 /** A watch target with its path resolved and its exclusions read once. */
 export interface ResolvedTarget {

@@ -43,8 +43,9 @@ import {
   setattrLink,
   setattrVia,
 } from './metadata.ts'
+import { getLogger } from '../../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.executor.builtins.metadata.touch')
 
 // GNU touch's --time words, aliases of one value together. Mirrors
 // Python's TIME_GROUPS.

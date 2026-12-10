@@ -28,8 +28,9 @@ import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles } from '../files.ts'
 import { posixPhrase } from '../../../../errors/posix.ts'
+import { getLogger } from '../../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.builtin.generic_bind.builders.rmdir')
 
 // `virtual` with its parent resolved through the namespace's links: rmdir(2)
 // follows every component but the last, which stays as named, so a link

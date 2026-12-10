@@ -55,8 +55,9 @@ import { ebadf, eexist, einval, eisdir, enoent, enotdir, isMissingOp } from '../
 import { concat, findBytes } from '../utils/bytes.ts'
 import { isMacosMetadata } from './platform/macos.ts'
 import type { MountAttrs, Handle, WriteBuf } from './types.ts'
+import { getLogger } from '../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.mount.core')
 
 export interface MountCoreOptions {
   rootPrefix?: string
@@ -136,7 +137,7 @@ export class MountCore {
     if (this.session !== null && skipped.length > 0) {
       // This entry point sees ops, never a line, so the profile's command
       // trees have nothing here to judge.
-      console.warn(
+      logger.warn?.(
         `session ${this.session.sessionId}: an entry point that sees only ops (a kernel mount, ` +
           `SFTP, codex-exec's file calls) cannot apply ${skipped.join('; ')}; ` +
           'hides and modes still hold',
@@ -1075,7 +1076,7 @@ export class MountCore {
       } catch (err) {
         // The mutation landed, so a refresh that fails must not fail it; the
         // next read through these handles fetches and reports.
-        console.warn(`fuse: refresh of ${path} after a change failed: ${String(err)}`)
+        logger.warn?.(`fuse: refresh of ${path} after a change failed: ${String(err)}`)
         for (const ctx of hydrated) delete ctx.data
         continue
       }
@@ -1092,7 +1093,7 @@ export class MountCore {
         if (ctx.chunked !== undefined) ctx.chunked.size = contentSize(s)
       }
     } catch (err) {
-      console.warn(`fuse: the length of ${path} after a change failed: ${String(err)}`)
+      logger.warn?.(`fuse: the length of ${path} after a change failed: ${String(err)}`)
     }
   }
 
@@ -1728,7 +1729,7 @@ export class MountCore {
     try {
       row = await this.op(() => this.files.stat(virtual))
     } catch (err) {
-      console.warn(`fuse: the row of ${path} before it goes failed: ${String(err)}`)
+      logger.warn?.(`fuse: the row of ${path} before it goes failed: ${String(err)}`)
     }
     for (const raw of [true, false]) {
       const lacking = named.filter(
@@ -1739,7 +1740,7 @@ export class MountCore {
       try {
         data = await this.op(() => this.files.read(virtual, MountCore.stored(raw)))
       } catch (err) {
-        console.warn(`fuse: holding ${path} before it goes failed: ${String(err)}`)
+        logger.warn?.(`fuse: holding ${path} before it goes failed: ${String(err)}`)
         for (const ctx of lacking) ctx.lost = err instanceof Error ? err : new Error(String(err))
         continue
       }

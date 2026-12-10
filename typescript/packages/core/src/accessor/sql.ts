@@ -21,8 +21,9 @@ import { norm } from '../utils/path.ts'
 import { stripSlash } from '../utils/slash.ts'
 import type { SqlDriver, SqlRow, SqlStatement, SqlValue } from '../vfs/sql/types.ts'
 import { Accessor } from './base.ts'
+import { getLogger } from '../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.accessor.sql')
 
 // How many times each driver's tree lost or moved an entry, through any
 // mount on it.

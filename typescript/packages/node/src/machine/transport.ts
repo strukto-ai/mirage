@@ -14,12 +14,15 @@
 
 import type { ByteSource } from '@struktoai/mirage-core/io/types'
 import type { MachineConfig } from '@struktoai/mirage-core/machine/config'
-import { MachineHandle, logger } from '@struktoai/mirage-core/machine/handle'
+import { MachineHandle } from '@struktoai/mirage-core/machine/handle'
 import { PIPE_TRANSPORT, type PipeTransport } from '@struktoai/mirage-core/machine/mixin'
 import type { MachinePipe } from '@struktoai/mirage-core/machine/types'
 import { answerOf } from '@struktoai/mirage-core/runtime/binding'
 import type { OutputFn, RunAnswer, RunResult } from '@struktoai/mirage-core/runtime/types'
 import { execArgs, openProgramPipe, runProgram } from './program.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.machine.transport')
 
 /**
  * A machine reached through a program on this host: each run is one exec of

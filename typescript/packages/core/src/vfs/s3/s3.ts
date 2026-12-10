@@ -43,8 +43,9 @@ import { stripSlash } from '../../utils/slash.ts'
 import { BaseVFS } from '../base.ts'
 import type { S3Config } from './config.ts'
 import type { Handed } from '../types.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.vfs.s3.s3')
 
 /**
  * The endpoint a mount declares, for its write-condition row: the config's,

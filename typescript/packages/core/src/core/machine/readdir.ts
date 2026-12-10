@@ -21,8 +21,9 @@ import type { PosixEntry } from '../posix/types.ts'
 import { chosen, kernelViewMachine } from './place.ts'
 import { entries, holderStat } from './stat.ts'
 import { Holder } from './types.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.machine.readdir')
 
 /**
  * Every machine's entries below one directory as one listing, each name

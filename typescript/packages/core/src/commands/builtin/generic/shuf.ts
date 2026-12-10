@@ -40,8 +40,9 @@ import {
 } from '../../../rs/stream.ts'
 import { YieldBudget } from '../../../io/yield_budget.ts'
 import { type IdSource, SystemIdSource } from '../../../utils/ids.ts'
+import { getLogger } from '../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.builtin.generic.shuf')
 
 const ENC = new TextEncoder()
 

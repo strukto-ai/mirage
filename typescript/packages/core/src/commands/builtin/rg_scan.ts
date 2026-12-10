@@ -34,8 +34,9 @@ import type { LinkResolver } from './utils/links.ts'
 import type { AsyncReaddirFn } from './utils/types.ts'
 import type { MountRoot } from '../../view/types.ts'
 import { rstripSlash } from '../../utils/slash.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.builtin.rg_scan')
 
 /**
  * What ripgrep's walker keeps below a directory operand. The ignore crate's

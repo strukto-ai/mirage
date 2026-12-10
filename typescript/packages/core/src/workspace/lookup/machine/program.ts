@@ -24,8 +24,9 @@ import type { MountRegistry } from '../../mount/registry.ts'
 import type { SessionState } from '../../session/session.ts'
 import { isPiped, machineMounts, onlyMachine, pathOnMount } from './mounts.ts'
 import { nearestMachine } from './search.ts'
+import { getLogger } from '../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.lookup.machine.program')
 
 /**
  * The machine a program named by its path runs on, when the file is one

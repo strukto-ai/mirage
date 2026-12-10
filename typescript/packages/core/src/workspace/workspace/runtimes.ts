@@ -28,9 +28,9 @@ import {
 } from '../../runtime/table.ts'
 import { WorkspaceRuntime } from '../../runtime/workspace.ts'
 import type { MountRegistry } from '../mount/registry.ts'
+import { getLogger } from '../../utils/log.ts'
 
-/** Set `warn` to receive the captures another runtime shadows. */
-export const logger: { warn?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.workspace.runtimes')
 
 /**
  * The runtime each of the workspace's machines runs, in capture order; the

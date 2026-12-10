@@ -25,8 +25,9 @@ import { GONE_STATUS, LOST_STATUS, CONFLICT_STATUS } from './constants.ts'
 import { liveOf } from './fingerprint.ts'
 import { liveItemOf, pathParts } from './resolve.ts'
 import { deleteResolved } from './unlink.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.box.rmdir')
 
 export async function rmdir(
   accessor: BoxAccessor,

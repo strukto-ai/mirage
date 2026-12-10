@@ -32,15 +32,12 @@ import { encodeBase64 } from '../../../utils/base64.ts'
 
 import { renderWriteOut } from './curl_write_out.ts'
 import { concat } from '../../../utils/bytes.ts'
+import { getLogger } from '../../../utils/log.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
 
-/**
- * Opt in by assigning a debug sink, as Python's module logger is off until
- * configured: a cookie file curl cannot read or write is skipped silently.
- */
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.builtin.general.curl')
 
 // Exit codes real curl uses for the failures mirage can hit. An HTTP error
 // status is deliberately absent: curl treats 4xx/5xx as a successful transfer

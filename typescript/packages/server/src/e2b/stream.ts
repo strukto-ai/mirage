@@ -13,8 +13,9 @@ import { encodeMessage, endStream, type StartCommand } from './connect.ts'
 import * as constants from './constants.ts'
 import { connectCode } from './errors.ts'
 import type { CommandEnd, DataHooks, EndCommand, LiveProcess, Sandbox } from './sandbox.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.server.e2b.stream')
 
 export function remainingSeconds(deadline: number | null): number | null {
   return deadline === null ? null : Math.max(0, deadline - performance.now()) / 1000
@@ -72,7 +73,7 @@ export function processResponse(
               return undefined
             }
             if (error instanceof HttpError) return error
-            console.error('sandbox command end failed:', error)
+            logger.error?.('sandbox command end failed:', error)
             return new HttpError('internal', 'command failed')
           },
         )
@@ -160,7 +161,7 @@ export function processResponse(
             frames: [endStream(connectCode(error.status), error.message)],
           }
         } else {
-          console.error('sandbox command failed:', error)
+          logger.error?.('sandbox command failed:', error)
           last = { end: { kind: 'failed' }, frames: [endStream('internal', 'command failed')] }
         }
       } finally {

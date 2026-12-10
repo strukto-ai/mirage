@@ -23,8 +23,9 @@ import { refusalsDenied } from './lookup.ts'
 import { headCommit, mountVersion } from './repo.ts'
 import { fetchPath, rowOf } from './tree.ts'
 import { stripSlash } from '../../utils/slash.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.hf_hub.stat')
 
 /**
  * Stat one path in the repository.

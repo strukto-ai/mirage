@@ -19,8 +19,9 @@ import { ContentType, type FileStat, FileType, PathSpec } from '../../types.ts'
 import { entryAt } from '../../../tests/workspace/fixtures/handed.ts'
 import { serve } from '../../../tests/fixtures/kit_fake.ts'
 import { readdir } from './readdir.ts'
-import { logger, stat, tree } from './stat.ts'
+import { stat, tree } from './stat.ts'
 import { GitHubRepo, TREES, blobSha } from '../../../tests/core/github/repo.ts'
+import { onLog } from '../../test-utils.ts'
 
 const ROOT = new PathSpec({ vfsPath: '', virtual: '/gh', directory: '/gh' })
 const FILES = { 'src/main.py': 'x'.repeat(120), 'README.md': 'y'.repeat(50) }
@@ -175,7 +176,7 @@ describe('the root stat names the head commit', () => {
     await repo.create(THREE)
     await repo.refuse('dir', status, 'refused')
     const debug = vi.fn()
-    logger.debug = debug
+    const stopLog = onLog('mirage.core.github.stat', 'debug', debug)
     const accessor = repo.accessor()
     const found = await stat(accessor, ROOT, null, new ListingCheckStore())
     expect(found.fingerprint).toBeNull()
@@ -183,7 +184,7 @@ describe('the root stat names the head commit', () => {
     expect(accessor.tree).toEqual({})
     expect(debug).toHaveBeenCalledTimes(1)
     expect(String(debug.mock.calls[0]?.[0])).toMatch(/^head of [^/]+\/[^ ]+ not answered: /)
-    delete logger.debug
+    stopLog()
   })
 })
 

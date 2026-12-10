@@ -23,8 +23,9 @@ import type { PathSpec } from '@struktoai/mirage-core/types'
 import type { SSHAccessor } from '../../accessor/ssh.ts'
 import { joinRoot } from '@struktoai/mirage-core/core/posix/utils'
 import { isNoSuchFile, openForWrite, sftpCall } from './utils.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.ssh.write')
 
 export async function write(
   accessor: SSHAccessor,

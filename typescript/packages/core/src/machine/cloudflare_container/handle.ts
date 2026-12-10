@@ -29,7 +29,7 @@ import {
   stopSignal,
 } from '../constants.ts'
 import { ConnectionLostError } from '../errors.ts'
-import { MachineHandle, logger } from '../handle.ts'
+import { MachineHandle } from '../handle.ts'
 import { PIPE_TRANSPORT, type PipeTransport } from '../mixin.ts'
 import { registerMachine } from '../registry.ts'
 import type { MachinePipe } from '../types.ts'
@@ -51,6 +51,9 @@ import {
 } from './constants.ts'
 import { RelayContainer } from './relay.ts'
 import type { Container, ExecProcess } from './types.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.machine.cloudflare_container.handle')
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()

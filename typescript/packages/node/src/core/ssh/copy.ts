@@ -24,8 +24,9 @@ import type { SSHAccessor } from '../../accessor/ssh.ts'
 import { exists } from './exists.ts'
 import { read } from './read.ts'
 import { write } from './write.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.ssh.copy')
 
 export async function copy(accessor: SSHAccessor, src: PathSpec, dst: PathSpec): Promise<void> {
   const data = await read(accessor, src)

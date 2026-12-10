@@ -137,8 +137,9 @@ import { timedBy, timingReport } from './timing.ts'
 import type { ExpandedWords } from './types.ts'
 import { checkEnv, entryBytes } from '../session/budget.ts'
 import { siteLines } from '../session/functions.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.node.execute_node')
 
 const STREAMING_KINDS: ReadonlySet<NodeKind> = new Set([
   NodeKind.PROGRAM,

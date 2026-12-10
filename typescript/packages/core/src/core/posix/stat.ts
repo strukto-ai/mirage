@@ -15,8 +15,9 @@
 import { singleQuote } from '../../utils/quote.ts'
 import { FIND, ENTRY_FORMAT } from './constants.ts'
 import type { PosixEntry } from './types.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.posix.stat')
 
 /**
  * The find that lists `scope` and what is below it, links followed, one

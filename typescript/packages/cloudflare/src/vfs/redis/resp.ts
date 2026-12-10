@@ -15,8 +15,9 @@
 import { judgeSocket } from '@struktoai/mirage-core/io/web/network'
 import { currentRequest, type IncomingRequest } from '@struktoai/mirage-core/io/web/request'
 import { concat } from '@struktoai/mirage-core/utils/bytes'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.cloudflare.vfs.redis.resp')
 
 /**
  * One TCP connection as a host hands it back: a byte stream each way.

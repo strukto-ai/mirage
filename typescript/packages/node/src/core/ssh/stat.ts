@@ -26,8 +26,9 @@ import type { Stats } from 'ssh2'
 import type { SSHAccessor } from '../../accessor/ssh.ts'
 import { tokenOf } from './fingerprint.ts'
 import { isNoSuchFile, isPermissionDenied, sftpCall } from './utils.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.ssh.stat')
 
 const FIND_TYPES: Readonly<Record<string, number>> = { d: S_IFDIR, f: S_IFREG }
 

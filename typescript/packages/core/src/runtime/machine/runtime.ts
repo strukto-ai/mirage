@@ -33,8 +33,9 @@ import {
   type ProcessExecutorMixin,
 } from '../mixin.ts'
 import type { OutputFn, RunAnswer, RunResult } from '../types.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.runtime.machine.runtime')
 
 /**
  * Stream a process substitution into the named pipe on the machine that

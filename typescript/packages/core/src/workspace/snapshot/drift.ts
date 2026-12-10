@@ -27,6 +27,9 @@ import { mountKey } from '../../utils/key_prefix.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import type { MountEntry } from '../mount/mount.ts'
 import type { FingerprintEntrySnapshot } from './types.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.workspace.snapshot.drift')
 
 /**
  * Raised at load time when a remote VFS's live fingerprint differs
@@ -161,7 +164,7 @@ export async function installFingerprints(
   }
   const liveOnly = state.live_only_mounts ?? []
   if (liveOnly.length > 0) {
-    console.warn(
+    logger.warn?.(
       `Workspace.load: ${String(liveOnly.length)} mount(s) opt out of snapshot replay; ` +
         `reads against them will serve current state with no drift detection: ` +
         liveOnly.join(', '),

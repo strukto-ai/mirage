@@ -46,8 +46,9 @@ import type {
   RunResult,
   RuntimeReach,
 } from './types.ts'
+import { getLogger } from '../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.runtime.base')
 
 /**
  * An engine the workspace can route commands or whole lines to.

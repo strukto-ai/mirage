@@ -24,8 +24,9 @@ import { wallNs } from '@struktoai/mirage-core/utils/dates'
 import { folderVersion } from './listing_version.ts'
 import { linkOf, statOf } from './stat.ts'
 import { readEntries, resolveInside, shownTarget } from './utils.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.disk.readdir')
 
 /**
  * An entry as `stat` answers it, null for one removed during the scan or a

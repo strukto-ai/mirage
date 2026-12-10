@@ -27,8 +27,9 @@ import { childPaths } from './list.ts'
 import { isDirRow, isRegularRow, statResult } from './stat.ts'
 import { boundSystemClock, type Clock } from '../../../utils/clock.ts'
 import { zoneFromEnv } from '../../../utils/timezone.ts'
+import { getLogger } from '../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.runtime.python.monty.fs')
 
 function payloadBytes(data: unknown): Uint8Array {
   if (data instanceof Uint8Array) return data

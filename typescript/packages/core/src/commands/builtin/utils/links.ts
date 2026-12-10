@@ -37,8 +37,9 @@ import { rstripSlash } from '../../../utils/slash.ts'
 import { type Files, operandsOf, readerOf } from '../../../workspace/files.ts'
 import { resolvePathStat } from './paths.ts'
 import { stdinTarget } from './stream.ts'
+import { getLogger } from '../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.builtin.utils.links')
 
 /**
  * Where a name stands as lstat reaches it: every link above its final name

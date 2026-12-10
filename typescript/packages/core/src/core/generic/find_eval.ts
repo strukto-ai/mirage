@@ -32,8 +32,9 @@ import type {
   PrintfKind,
   Regex,
 } from './types.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.generic.find_eval')
 
 const ACCESS_BITS = { r: 0o400, w: 0o200, x: 0o100 } as const
 const PERMISSION_BITS = 0o7777

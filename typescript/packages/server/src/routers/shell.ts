@@ -33,8 +33,9 @@ import type { WorkspaceEntry, WorkspaceRegistry } from '../registry.ts'
 import { UploadStdin } from '../stdin.ts'
 import { shellResponse } from '../stream.ts'
 import { failure, queryFlag, requireEntry, sessionOf } from './vfs.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.server.routers.shell')
 
 const ShellRequest = z
   .object({
@@ -438,7 +439,7 @@ async function shell(
     return errorResponse(reply, new HttpError('canceled', 'job canceled'))
   }
   if (job.error !== null) {
-    console.error(`mirage: line ${job.id.value} failed: ${job.error}`)
+    logger.error?.(`mirage: line ${job.id.value} failed: ${job.error}`)
     return errorResponse(reply, new HttpError('internal', INTERNAL_MESSAGE))
   }
   return job.result

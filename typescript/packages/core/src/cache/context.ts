@@ -32,8 +32,9 @@ import {
   type WriteContext,
   type WriteKind,
 } from './types.ts'
+import { getLogger } from '../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.cache.context')
 
 /**
  * Return the active cache manager for the current async context.

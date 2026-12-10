@@ -36,8 +36,9 @@ import { entryName } from '../../../../utils/remnants.ts'
 import { posixNormpath } from '../../../../utils/path.ts'
 import type { RepoLocation } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
+import { getLogger } from '../../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.cli.builtin.git.fs')
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()

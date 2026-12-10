@@ -18,8 +18,9 @@ import { mountedPath } from '../../utils/key_prefix.ts'
 import { GraphError, graphList } from './client.ts'
 import type { resolveMsGraphConfig } from './config.ts'
 import { type DriveLoc, iterTree } from './drive.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.msgraph.search')
 
 /**
  * The files under each scope Graph search names. Each scope is walked and

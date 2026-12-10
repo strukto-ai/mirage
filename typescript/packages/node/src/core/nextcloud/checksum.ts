@@ -20,8 +20,9 @@ import { CHECKSUM_PROPFIND, CHECKSUM_TYPES } from './constants.ts'
 import { davRequest, davUrl } from './dav.ts'
 import { parser, records, successfulStatus } from './search/response.ts'
 import type { XmlElement } from './search/types.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.nextcloud.checksum')
 
 /**
  * The digest Nextcloud keeps for a file, from `oc:checksums`.

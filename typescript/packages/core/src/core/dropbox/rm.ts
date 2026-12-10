@@ -24,8 +24,9 @@ import { GONE_SUMMARIES, LOST_SUMMARIES } from './constants.ts'
 import { liveOf } from './fingerprint.ts'
 import { checkPath, dropboxPathOf } from './paths.ts'
 import { deleteResolved } from './unlink.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.dropbox.rm')
 
 /**
  * Delete a folder file by file, each held to the version read or listed. A file

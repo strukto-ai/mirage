@@ -44,8 +44,9 @@ import {
 import { GitError } from './errors.ts'
 import type { RefObject, RepoLocation, TreeItem } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
+import { getLogger } from '../../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.cli.builtin.git.repo')
 
 // A v2 pack index is a 8-byte header then 256 fanout entries; the last one is
 // the object count, so the total is four bytes at a fixed offset. A v1 index

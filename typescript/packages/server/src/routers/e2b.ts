@@ -49,8 +49,9 @@ export type {
   LifecycleBackend,
   SandboxRecord,
 } from '../e2b/sandbox.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.server.routers.e2b')
 export { Sandbox }
 
 export function isLifecycleRequest(method: string, path: string): boolean {
@@ -558,7 +559,7 @@ function failure(reply: RouteReply, error: unknown, connect = false): RouteReply
     return reply.status(error.status).send({ code, message: error.message })
   }
   const mapped = fileError(error)
-  if (mapped.code === 'internal') console.warn('sandbox file operation failed', error)
+  if (mapped.code === 'internal') logger.warn?.('sandbox file operation failed', error)
   const status =
     !connect && mapped.code === 'resource_exhausted' ? 507 : CONNECT_STATUS[mapped.code]
   return reply

@@ -14,8 +14,9 @@
 
 import { RETRIED_ANSWERS } from './constants.ts'
 import { ApiError } from './errors.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.api.replace')
 
 /**
  * A name beside `name` that no other writer picks. Drawn from the process

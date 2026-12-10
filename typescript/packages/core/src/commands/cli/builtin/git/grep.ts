@@ -44,8 +44,9 @@ import { resolveObject, unwrapped } from './revparse.ts'
 import { placeNamed, shownEntries } from './seen.ts'
 import { resolveTree, treeEntries, type TreeEntry } from './tree.ts'
 import { checkSwitches, splitMarked, startPoint, verbUsage, requireVfs } from './util.ts'
+import { getLogger } from '../../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.cli.builtin.git.grep')
 
 type LineMatcher = (line: string, signal?: AbortSignal) => Promise<boolean>
 

@@ -86,6 +86,7 @@ import { backendCommands } from './backends.ts'
 import { MountCommandAmbiguous, SharedStorageError } from './errors.ts'
 import { MountEntry, type MountInit } from './mount.ts'
 import { keepsVersions } from './write_policy.ts'
+import { getLogger } from '../../utils/log.ts'
 
 // What the registry needs from a reconciler. Depending on this local
 // interface (not the concrete Reconciler) keeps the dependency pointing down:
@@ -97,7 +98,7 @@ interface ReadReconciler {
 }
 
 export const DEV_PREFIX = '/dev/'
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.mount.registry')
 
 // The dispatcher's landing of a unit's stage: all of it, or the files given.
 type WriteOut = (stage: Stage, caller: Caller, files: readonly StagedFile[] | null) => Promise<void>

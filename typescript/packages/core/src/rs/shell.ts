@@ -16,8 +16,9 @@ import MIRAGE_SHELL_WASM from '#mirage-shell-wasm'
 import { decodeText, encodeText } from '../shell/bytes.ts'
 import type { Heredoc, ShellNode } from '../shell/types.ts'
 import { compileSync } from './stream.ts'
+import { getLogger } from '../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.rs.shell')
 
 export interface Exports {
   readonly memory: WebAssembly.Memory

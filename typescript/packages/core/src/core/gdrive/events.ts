@@ -31,8 +31,9 @@ import type { DriveApi } from './api.ts'
 import { feedCheckpoint, feedState } from '../google/events.ts'
 import { itemsNaming, listedNames, uniqueSharedDriveName, vfsName } from './readdir.ts'
 import { rootContext } from './resolve.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.gdrive.events')
 
 /**
  * Whether a changed item is a folder the hook places by name; a shared drive's

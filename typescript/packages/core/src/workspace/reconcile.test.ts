@@ -34,9 +34,9 @@ import type { MountEntry } from './mount/mount.ts'
 
 const ENC = new TextEncoder()
 import { enotsup } from '../errors/fs.ts'
-import { Reconciler, logger } from './reconcile.ts'
+import { Reconciler } from './reconcile.ts'
 import { commandScope } from '../cache/index/scope.ts'
-import { ops } from '../test-utils.ts'
+import { ops, onLog } from '../test-utils.ts'
 import { Workspace } from './workspace/workspace.ts'
 import { VersionedVFS, versionedWorkspace } from '../../tests/workspace/fixtures/versioned_vfs.ts'
 
@@ -877,7 +877,7 @@ describe('the listing version gate', () => {
     if (outcome === 'enoent') vfs.rejects = enoent('/m')
     else vfs.remote = null
     const debug = vi.fn()
-    logger.debug = debug
+    const stopLog = onLog('mirage.workspace.reconcile', 'debug', debug)
     try {
       await withVersioned(vfs, async ({ mount, rec }) => {
         await store(mount, '/m/a', 'v1')
@@ -888,7 +888,7 @@ describe('the listing version gate', () => {
         expect(logged).toEqual([])
       })
     } finally {
-      delete logger.debug
+      stopLog()
     }
   })
 
@@ -908,7 +908,7 @@ describe('the listing version gate', () => {
     const vfs = new VersionedVFS('mount')
     vfs.hasStat = false
     const debug = vi.fn()
-    logger.debug = debug
+    const stopLog = onLog('mirage.workspace.reconcile', 'debug', debug)
     try {
       await withVersioned(vfs, async ({ mount, rec, asked }) => {
         await store(mount, '/m/a', 'v1')
@@ -917,7 +917,7 @@ describe('the listing version gate', () => {
         expect(debug).not.toHaveBeenCalled()
       })
     } finally {
-      delete logger.debug
+      stopLog()
     }
   })
 

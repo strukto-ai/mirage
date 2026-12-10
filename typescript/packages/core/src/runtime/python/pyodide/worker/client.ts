@@ -44,8 +44,9 @@ import type {
   WorkerPort,
   WorkerResult,
 } from './types.ts'
+import { getLogger } from '../../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.runtime.python.pyodide.worker.client')
 
 async function createPort(): Promise<WorkerPort | null> {
   const node = (globalThis as { process?: { versions?: { node?: string } } }).process?.versions
@@ -287,7 +288,7 @@ export class PyodideWorkerClient {
       for (;;) {
         const message = await this.nextMessage()
         if (message.kind === 'notice') {
-          console.warn(message.message)
+          logger.warn?.(message.message)
           continue
         }
         if (message.kind === 'vfs' && message.op === 'started') {

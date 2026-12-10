@@ -25,8 +25,9 @@ import {
   virtualKey,
 } from '../msgraph/drive.ts'
 import { driveBase, driveLoc } from './client.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.onedrive.stat')
 
 export async function stat(accessor: OneDriveAccessor, path: PathSpec): Promise<FileStat> {
   if (path.vfsPath === '') {

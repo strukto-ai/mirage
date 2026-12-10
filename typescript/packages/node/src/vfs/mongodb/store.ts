@@ -23,8 +23,9 @@ import { loadOptionalPeer } from '@struktoai/mirage-core/utils/optional_peer'
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import { DEFAULT_TIMEOUT } from '@struktoai/mirage-core/core/api/constants'
 import { VERSION } from '../../version.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.vfs.mongodb.store')
 
 const DRIVER_INFO = { name: 'Mirage', version: VERSION }
 

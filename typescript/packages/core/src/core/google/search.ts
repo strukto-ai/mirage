@@ -21,8 +21,9 @@ import { stripSlash } from '../../utils/slash.ts'
 import { GoogleApiError } from './client.ts'
 import { RENDERED_WORDS, TOP_LEVEL_DIRS } from './constants.ts'
 import { rstripSlash } from '../../utils/slash.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.google.search')
 
 /**
  * The whole words Drive is asked for `text` over an app mount's JSON, or null

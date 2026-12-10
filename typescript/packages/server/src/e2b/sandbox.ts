@@ -6,8 +6,9 @@ import { HttpError } from '../errors.ts'
 import * as constants from './constants.ts'
 import { SandboxNotRunning } from './errors.ts'
 import type { StartCommand } from './connect.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.server.e2b.sandbox')
 
 /**
  * One sandbox as any host stores it. `sandboxId` is what the E2B SDK sends

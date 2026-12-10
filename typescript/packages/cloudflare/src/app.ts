@@ -31,6 +31,9 @@ import { serveCodexSocket } from '@struktoai/mirage-server/ssh/codex'
 import { CLOUDFLARE_MAX_SESSIONS } from './constants.ts'
 import { cloudflareHost, RAMRecordClient } from './host.ts'
 import { WebRoutes } from './router.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.cloudflare.app')
 
 interface Served {
   check: NonNullable<ReturnType<typeof authenticator>>
@@ -91,7 +94,7 @@ export interface CloudflareApp {
 }
 
 function unauthorized(reason: string): Response {
-  console.warn(`rejecting request: ${reason}`)
+  logger.warn?.(`rejecting request: ${reason}`)
   const refused = new HttpError('unauthorized', 'unauthorized', {
     headers: { 'WWW-Authenticate': 'Bearer' },
   })
@@ -141,7 +144,7 @@ function codexSocket(
       server.close(code, reason)
     },
   }).catch((error: unknown) => {
-    console.warn('codex: connection failed', error)
+    logger.warn?.('codex: connection failed', error)
     server.close(1011)
   })
   return reply.send(new Response(null, { status: 101, webSocket: client }))

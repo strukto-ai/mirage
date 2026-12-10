@@ -19,8 +19,9 @@ import { underPath } from '../../utils/key_prefix.ts'
 import { NotionAPIError, type NotionTransport } from './client.ts'
 import { dataSourceSegmentName, databaseSegmentName, pageSegmentName } from './normalize.ts'
 import { getDataSource, getDatabase, getPage } from './pages.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.notion.events')
 
 const GONE: ReadonlySet<string> = new Set([
   'page.deleted',

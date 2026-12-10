@@ -20,8 +20,9 @@ import { lookup, movePath, type DropboxEntry } from './api.ts'
 import type { DropboxTokenManager } from './client.ts'
 import { replaceOnto } from './copy.ts'
 import { checkPath, dropboxPathOf } from './paths.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.dropbox.rename')
 
 /**
  * Move what landed at `landed` back to `back` while it is still what landed:

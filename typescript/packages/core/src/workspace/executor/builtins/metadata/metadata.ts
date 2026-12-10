@@ -55,8 +55,9 @@ import type { NamespaceReader } from '../../../dispatcher/reader.ts'
 import type { Namespace } from '../../../mount/namespace/namespace.ts'
 import type { SessionState } from '../../../session/session.ts'
 import { expandOperands, result } from '../shared.ts'
+import { getLogger } from '../../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.executor.builtins.metadata.metadata')
 
 /**
  * Parse a chown OWNER[:GROUP] argument against the user database. A name the

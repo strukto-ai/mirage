@@ -50,8 +50,9 @@ import { descendantPath, isImplicitDir } from '../utils/paths.ts'
 import { stdinStream } from '../utils/stream.ts'
 import { beforeFullWalk } from '../utils/tree.ts'
 import { rstripChars } from '../../../utils/text.ts'
+import { getLogger } from '../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.builtin.generic.decompress')
 
 export type SetAttrsFn = (path: PathSpec, fields: SetAttrFields) => Promise<unknown>
 

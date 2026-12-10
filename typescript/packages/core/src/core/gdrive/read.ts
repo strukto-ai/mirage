@@ -26,8 +26,9 @@ import { NATIVE_RESOURCE_TYPES, driveFingerprint } from './fingerprint.ts'
 import { Digest, md5HexAsync } from '../../utils/hash.ts'
 import { eisdir, enoent } from '../../errors/fs.ts'
 import { sliceWindow, windowFor } from '../../utils/ranges.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.gdrive.read')
 
 // Whether a read returned the whole object rather than a window. A token
 // describes the whole object, so a window stamped with one would read as

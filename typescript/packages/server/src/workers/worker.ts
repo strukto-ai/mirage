@@ -19,8 +19,9 @@ import { Worker as Thread } from 'node:worker_threads'
 import { ENV_FORWARDED_ALLOW_IPS, ENV_WORKER_SOCKET, ENV_WORKERS } from '../env.ts'
 import { EXIT_SECONDS, READY_SECONDS } from './constants.ts'
 import type { WorkerOptions } from './types.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.server.workers.worker')
 
 /**
  * One worker: the whole server, on a socket of its own. A worker that
@@ -73,7 +74,7 @@ export abstract class Worker {
     if (this.dead) return
     this.dead = true
     this.onExit()
-    if (code !== 0) console.error(`mirage: worker ${String(this.index)} exited (${String(code)})`)
+    if (code !== 0) logger.error?.(`mirage: worker ${String(this.index)} exited (${String(code)})`)
   }
 }
 
@@ -93,7 +94,7 @@ export class ProcessWorker extends Worker {
       this.exited(code)
     })
     child.once('error', (error) => {
-      console.error(`mirage: worker ${String(this.index)} did not start:`, error)
+      logger.error?.(`mirage: worker ${String(this.index)} did not start:`, error)
       this.exited(null)
     })
   }
@@ -135,7 +136,7 @@ export class ThreadWorker extends Worker {
       this.exited(code)
     })
     thread.once('error', (error) => {
-      console.error(`mirage: worker ${String(this.index)} failed:`, error)
+      logger.error?.(`mirage: worker ${String(this.index)} failed:`, error)
     })
   }
 

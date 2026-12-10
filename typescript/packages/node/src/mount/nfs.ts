@@ -23,8 +23,9 @@ import { OPEN_HANDLES, RESERVED_PORTS } from './constants.ts'
 import type { MountCore } from '@struktoai/mirage-core/mount/core'
 import { classifyErrno } from './errors.ts'
 import type { MountAttrs } from '@struktoai/mirage-core/mount/types'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.mount.nfs')
 
 export const HOST = '127.0.0.1'
 export const LINUX_OPTIONS =
@@ -100,7 +101,7 @@ export async function unmountNfs(mountpoint: string): Promise<void> {
       logger.debug?.(`nfs: ${command} ${rest.join(' ')} failed: ${String(err)}`)
     }
   }
-  console.warn(`nfs: ${mountpoint} is still mounted`)
+  logger.warn?.(`nfs: ${mountpoint} is still mounted`)
 }
 
 /** A time as NFS carries it: `[seconds, nanoseconds]`; before the epoch reads as the epoch. */
@@ -187,7 +188,7 @@ export class MirageNFSServer {
   private serve(socket: Socket): void {
     const port = socket.remotePort
     if (this.secure && (port === undefined || port >= RESERVED_PORTS)) {
-      console.warn(`nfs: refused a client on unreserved port ${String(port)}`)
+      logger.warn?.(`nfs: refused a client on unreserved port ${String(port)}`)
       socket.destroy()
       return
     }

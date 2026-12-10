@@ -18,8 +18,9 @@ import { mountedPath } from '../../utils/key_prefix.ts'
 import { searchContent, type BoxSearchItem } from './api.ts'
 import { BoxApiError } from './client.ts'
 import { mountRelativeKey, pathParts } from './resolve.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.box.search')
 
 /**
  * The files under `under` Box content search returns. The scope is searched

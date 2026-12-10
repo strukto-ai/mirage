@@ -28,8 +28,9 @@ import {
 } from './constants.ts'
 import { affectedTs, channelIdOf, dayOf, itemChannel, subject } from './payload.ts'
 import type { ConversationDir } from './types.ts'
+import { getLogger } from '../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.slack.events.hook')
 
 /**
  * Map one Slack Events API delivery onto mount paths.

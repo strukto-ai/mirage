@@ -40,8 +40,9 @@ import { byteView, textView } from '../../../shell/bytes.ts'
 import { linkLocation, linksOf, mountRoot, nameLocation } from '../utils/links.ts'
 import { CycleError, resolvePath } from '../../../utils/path.ts'
 import type { LinkView } from '../../../view/types.ts'
+import { getLogger } from '../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.builtin.generic.patch')
 
 function companion(spec: PathSpec, suffix: string): PathSpec {
   return PathSpec.fromStrPath(spec.virtual + suffix, spec.vfsPath + suffix)

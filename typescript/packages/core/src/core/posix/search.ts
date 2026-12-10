@@ -19,8 +19,9 @@ import { GREP } from './constants.ts'
 import type { RunFn } from './types.ts'
 import { joinRoot } from './utils.ts'
 import { rstripSlash } from '../../utils/slash.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.posix.search')
 
 /**
  * The grep that lists the files under `scopes` holding `text`.

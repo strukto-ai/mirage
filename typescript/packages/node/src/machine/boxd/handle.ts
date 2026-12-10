@@ -35,8 +35,9 @@ import type { Boxd, ExecStream } from '@boxd-sh/sdk'
 import { BoxdConfig } from './config.ts'
 import { MACHINE_GONE } from './constants.ts'
 import { loadSdk, type BoxdSdk } from './sdk.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.machine.boxd.handle')
 
 const ENC = new TextEncoder()
 

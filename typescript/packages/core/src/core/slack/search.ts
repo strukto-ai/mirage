@@ -25,8 +25,9 @@ import { dayOf } from './events/payload.ts'
 import { cursorPages } from './paginate.ts'
 import { readdir } from './readdir.ts'
 import { detectScope } from './scope.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.slack.search')
 
 export const PAGE_SIZE = 100
 export const MAX_PAGES = 10

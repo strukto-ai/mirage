@@ -41,12 +41,9 @@ import { rstripSlash, stripSlash } from '../../../utils/slash.ts'
 import { flagOccurrences } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import type { FsCondition } from '../../../errors/types.ts'
+import { getLogger } from '../../../utils/log.ts'
 
-/**
- * Opt in by assigning a debug sink, as Python's module logger is off until
- * configured: every failed read runs the probe, and stdout may carry data.
- */
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.builtin.utils.paths')
 
 // What a path is, asked on both channels a backend can answer on.
 //

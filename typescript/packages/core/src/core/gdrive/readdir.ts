@@ -24,8 +24,9 @@ import { NAME_MAX_BYTES, byteLength, truncateBytes } from '../../utils/sanitize.
 import { compareCodePoints } from '../../utils/sort.ts'
 import { enotdir, enoent } from '../../errors/fs.ts'
 import { stripSlash } from '../../utils/slash.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.gdrive.readdir')
 
 const RESOURCE_TYPES: Readonly<Record<string, string>> = {
   'application/vnd.google-apps.folder': 'gdrive/folder',

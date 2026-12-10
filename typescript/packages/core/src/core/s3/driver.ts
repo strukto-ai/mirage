@@ -57,8 +57,9 @@ import {
   PART_SIZE,
   SCOPE_ERROR,
 } from './constants.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.s3.driver')
 
 const DELETE_BATCH = 1000
 
@@ -577,7 +578,7 @@ async function recoverCancelledCopy(
   absent: boolean,
 ): Promise<void> {
   const [recovered] = await recoverCopy(conn, dstKey, receipt, absent)
-  if (!recovered) console.warn('S3 move cancelled; destination cleanup incomplete')
+  if (!recovered) logger.warn?.('S3 move cancelled; destination cleanup incomplete')
 }
 
 async function moveFileIf(
@@ -641,7 +642,7 @@ async function moveFileIf(
       if (deleteRejected(err))
         await recoverCancelledCopy(conn, dstKey, receipt, destination.kind === 'absent')
       else if (!sourceRemoved)
-        console.warn('S3 move cancelled; source deletion outcome unknown, destination may remain')
+        logger.warn?.('S3 move cancelled; source deletion outcome unknown, destination may remain')
       throw makeAbortError(signal)
     }
     if (!lostCondition(err, true)) {
@@ -653,7 +654,7 @@ async function moveFileIf(
       ? await recoverCopy(conn, dstKey, receipt, destination.kind === 'absent')
       : ([false, null, 'source deletion outcome is unknown'] as const)
     if (hasAborted(signal)) {
-      if (!recovered) console.warn('S3 move cancelled; destination cleanup incomplete')
+      if (!recovered) logger.warn?.('S3 move cancelled; destination cleanup incomplete')
       throw makeAbortError(signal)
     }
     throw new ConditionLostError([srcKey], {

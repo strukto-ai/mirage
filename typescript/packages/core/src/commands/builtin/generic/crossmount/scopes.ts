@@ -25,10 +25,11 @@ import type { WalkBudget } from '../../utils/tree.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import type { LinkView } from '../../../../view/types.ts'
 import { LinkResolver, linkView, mountView } from '../../utils/links.ts'
+import { getLogger } from '../../../../utils/log.ts'
 
 export type LinkNames = (path: string) => Iterable<string>
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.builtin.generic.crossmount.scopes')
 
 /** Reuse visible link names across prefix lookups while resolving targets live. */
 export function indexedLinkNames(links: LinkView): LinkNames {

@@ -44,8 +44,9 @@ import { compilePattern, patternArg } from '../grep_pattern.ts'
 import type { SearchTerms } from '../types.ts'
 import { crossesMounts, linksOf, mountRoot, mountsOf, mountView } from '../utils/links.ts'
 import { dispatchedCall, type CommandFiles } from './files.ts'
+import { getLogger } from '../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.builtin.generic_bind.search')
 
 /**
  * What a grep line asks the mount's search; null when it must read every

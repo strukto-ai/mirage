@@ -18,8 +18,9 @@ import { type Policies, postNetworkGate, preNetworkGate } from '../../policy/pol
 import type { NetworkContext, NetworkEnd } from '../../policy/types.ts'
 import type { Limit } from '../../types.ts'
 import { REACHING, portOf, routed, targetOf, watchNetwork } from './network.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.io.web.gateway')
 
 let watching = false
 

@@ -43,8 +43,9 @@ import type { SessionAccess } from '../view/types.ts'
 import type { EvaluationContext } from '../workspace/evaluation.ts'
 import type { SessionState } from '../workspace/session/session.ts'
 import type { ExecutionNode } from '../workspace/types.ts'
+import { getLogger } from '../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.context.session_context')
 
 /** Whoever binds sessions: one per workspace, compared by identity. */
 export abstract class SessionOwner {

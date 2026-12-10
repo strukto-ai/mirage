@@ -74,8 +74,9 @@ import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
 import { envSnapshot } from '../session/state.ts'
 import { zoneFromEnv, type Zone } from '../../utils/timezone.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.executor.find_action_dispatch')
 
 /**
  * The shell line one `-exec` run becomes. GNU execs the words directly, so

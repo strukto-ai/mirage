@@ -14,8 +14,9 @@
 
 import { type Egress, liveEgress } from '../gateway.ts'
 import { type NetworkSetting, networkBound, networkLets, networkRoute } from '../network.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.io.web.network')
 
 // The schemes that reach a host; data:, blob: and the like never leave the page.
 export const REACHING = new Set(['http:', 'https:', 'ws:', 'wss:'])

@@ -25,8 +25,9 @@ import { Made } from '../../utils/dates.ts'
 import { stripSlash } from '../../utils/slash.ts'
 import { BaseVFS } from '../base.ts'
 import { type VFSStateBase } from '../types.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.vfs.bin.bin')
 
 /**
  * Read-only view VFS backing the /usr/bin mount. Lists one executable

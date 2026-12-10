@@ -47,8 +47,9 @@ import {
   VCS_NAMES,
 } from './constants.ts'
 import { cannot, checkDirectories, type Exclusion, planCreate } from './create.ts'
+import { getLogger } from '../../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.builtin.generic.tar.tar')
 
 function makePathSpec(virtual: string, prefix: string, operand?: PathSpec): PathSpec {
   return new PathSpec({

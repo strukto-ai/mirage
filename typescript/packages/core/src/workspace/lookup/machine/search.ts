@@ -29,8 +29,9 @@ import { envSnapshot } from '../../session/state.ts'
 import { lookup, lookupAll, programHead } from '../lookup.ts'
 import { Consumer } from '../types.ts'
 import { folderMachines, mountMachines, pathOnMount } from './mounts.ts'
+import { getLogger } from '../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.lookup.machine.search')
 
 /**
  * The machines a program no name captures is searched for on, in the order

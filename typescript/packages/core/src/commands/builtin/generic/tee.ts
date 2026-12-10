@@ -36,8 +36,9 @@ import { encodeText } from '../../../shell/bytes.ts'
 import { linksOf, mountRoot } from '../utils/links.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
 import { SIGPIPE_STATUS } from '../../../shell/constants.ts'
+import { getLogger } from '../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.builtin.generic.tee')
 
 /**
  * How tee answers a write into a pipe whose reader has gone: SIGPIPE without

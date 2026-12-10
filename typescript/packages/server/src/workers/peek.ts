@@ -15,8 +15,9 @@
 import { type IncomingMessage } from 'node:http'
 import { MAX_REQUEST_PART, partEvents } from '../multipart.ts'
 import type { Peeked } from './types.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.server.workers.peek')
 
 /** The workspace id a create names: its `id`, else its config's `workspace_id`. */
 export function idOf(body: Buffer): string | undefined {

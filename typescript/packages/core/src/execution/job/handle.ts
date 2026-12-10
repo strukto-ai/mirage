@@ -30,8 +30,9 @@ import { sleep } from '../../utils/abort.ts'
 import { SystemClock } from '../../utils/clock.ts'
 import { KILLED_EXIT_CODE, WATCH_RETRY_SECONDS } from './constants.ts'
 import type { Job, JobState } from './types.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.execution.job.handle')
 
 export type JobResult = [IOResult, ExecutionNode]
 

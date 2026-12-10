@@ -24,8 +24,9 @@ import {
 } from './constants.ts'
 import { OpenAPISpecError } from './errors.ts'
 import { requestOf } from './request.ts'
-import { buildSource, commandName, loadDocument, logger } from './spec.ts'
+import { buildSource, commandName, loadDocument } from './spec.ts'
 import type { OpenAPIOperation } from './types.ts'
+import { onLog } from '../../test-utils.ts'
 
 type Doc = Record<string, unknown>
 
@@ -198,12 +199,12 @@ describe('buildSource', () => {
     get.summary = 'A summary alone is not enough.'
     at(doc, 'paths', '/items/{id}', 'put').description = '  '
     const debug = vi.fn()
-    logger.debug = debug
+    const stopLog = onLog('mirage.core.openapi.spec', 'debug', debug)
     try {
       const source = buildSource(doc)
       expect(source.operations.map((op) => op.name)).toEqual(['create-item', 'post-items-id-tags'])
     } finally {
-      delete logger.debug
+      stopLog()
     }
     expect(debug.mock.calls).toEqual([
       ["skipping operation 'list-items': no description"],

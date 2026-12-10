@@ -53,6 +53,9 @@ import { newSessionId, openLogin, openSession } from './login.ts'
 import type { ChannelRequest } from './types.ts'
 import { ChannelInput, ChannelOutput, Mark, deliver } from './stream.ts'
 import { INTERRUPTED_STATUS } from '@struktoai/mirage-core/shell/constants'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.server.ssh.codex')
 
 type Message = Record<string, JsonValue>
 type Handler = (params: Message) => Promise<JsonValue>
@@ -195,7 +198,7 @@ export function argvLine(argv: readonly string[]): string {
 function rpcError(err: unknown): CodexRPCError {
   const condition = classify(err)
   if (condition === null && (err as { code?: unknown } | null | undefined)?.code === undefined) {
-    console.warn(`codex: unclassified error: ${String(err)}`)
+    logger.warn?.(`codex: unclassified error: ${String(err)}`)
   }
   const rpc = condition === 'ENOENT' ? RPC_NOT_FOUND : RPC_INTERNAL_ERROR
   return new CodexRPCError(rpc, strerrorOf(err))
@@ -693,7 +696,7 @@ class CodexChannel {
         code = INTERRUPTED_STATUS
       } else {
         const message = err instanceof Error ? err.message : String(err)
-        console.warn(`codex: process failed on ${this.entry.id}: ${message}`)
+        logger.warn?.(`codex: process failed on ${this.entry.id}: ${message}`)
         await this.emit(proc, encoder.encode(`mirage: ${message}\n`), true)
         code = 1
       }
@@ -957,7 +960,7 @@ export async function serveCodexSocket(
   ).then(
     () => new CodexChannel(registry, entry, sessionId, (text) => socket.send(text)),
     (err: unknown) => {
-      console.warn(`codex: cannot open a session on ${entry.id}`, err)
+      logger.warn?.(`codex: cannot open a session on ${entry.id}`, err)
       const reason = err instanceof Error ? err.message : String(err)
       socket.close(1011, `cannot open a session: ${reason}`.slice(0, 123))
       return null
@@ -969,7 +972,7 @@ export async function serveCodexSocket(
       try {
         await codex.receive(text)
       } catch (err) {
-        console.warn(`codex: a message failed on ${entry.id}`, err)
+        logger.warn?.(`codex: a message failed on ${entry.id}`, err)
         socket.close(1011)
       }
       return codex

@@ -44,10 +44,9 @@ import { MAX_PID_OPERAND } from '../constants.ts'
 import { grantsOf, jobResult, onMachine, sessionOf } from '../jobspec.ts'
 import * as constants from './constants.ts'
 import type { PsContext, PsOptions } from './types.ts'
+import { getLogger } from '../../../../utils/log.ts'
 
-// Opt in by assigning a debug sink, as Python's module logger is off until
-// configured.
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.executor.builtins.ps.ps')
 
 /** One `-p` list, refused in procps's words. */
 function psPids(value: string, option: string): number[] {

@@ -25,8 +25,9 @@ import type { ConflictedEntry, IndexEntry, IndexState } from './types.ts'
 import type { FileStat, PathSpec } from '../../../../types.ts'
 import type { MountView } from '../../../../view/types.ts'
 import type { Files } from '../../../../workspace/files.ts'
+import { getLogger } from '../../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.cli.builtin.git.index_file')
 
 const MERGE_HEAD = 'MERGE_HEAD'
 

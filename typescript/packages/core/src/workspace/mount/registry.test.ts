@@ -25,12 +25,13 @@ import { isNoMount } from '../../errors/fs.ts'
 import { RAMFileCacheStore } from '../../cache/file/ram.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import type { MountEntry } from './mount.ts'
-import { MountCommandUnsupported, MountRegistry, logger } from './registry.ts'
+import { MountCommandUnsupported, MountRegistry } from './registry.ts'
 import { MountCommandAmbiguous, SharedStorageError } from './errors.ts'
 import { SessionState } from '../session/session.ts'
 import { classifyPaths } from '../../utils/hidden.ts'
 import { Accessor } from '../../accessor/base.ts'
 import { ResponseCache } from '../../accessor/responses.ts'
+import { onLog } from '../../test-utils.ts'
 
 class StubVFS extends BaseVFS {
   override readonly name = 'stub'
@@ -359,14 +360,14 @@ describe('MountRegistry.executionMount: ambiguous fallback', () => {
   it('keeps deterministic reads and logs the fallback choice', () => {
     const registry = fallbackRegistry(false)
     const debug = vi.fn()
-    logger.debug = debug
+    const stopLog = onLog('mirage.workspace.mount.registry', 'debug', debug)
     try {
       expect(registry.executionMount('remote', [], '/')?.prefix).toBe('/longer/')
       expect(debug).toHaveBeenCalledWith(
         'remote: multiple mounts /longer/, /short/; using /longer/',
       )
     } finally {
-      delete logger.debug
+      stopLog()
     }
   })
 

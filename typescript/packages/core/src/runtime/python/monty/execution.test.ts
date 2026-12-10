@@ -23,8 +23,9 @@ import type { RuntimeFiles } from '../../files.ts'
 import type { Context } from '../../../commands/config.ts'
 import { runWithDeadline } from '../../../utils/abort.ts'
 import { POOL_WORKERS, SHARED_THREAD_SECONDS } from './constants.ts'
-import { MontyExecution, compileError, logger } from './execution.ts'
+import { MontyExecution, compileError } from './execution.ts'
 import type * as loader from './loader.ts'
+import { onLog } from '../../../test-utils.ts'
 
 const fake = vi.hoisted(() => ({ module: null as unknown, shared: false }))
 
@@ -201,7 +202,7 @@ describe('MontyExecution.run', () => {
       close: () => Promise.resolve(),
     })
     const debug = vi.fn()
-    logger.debug = debug
+    const stopLog = onLog('mirage.runtime.python.monty.execution', 'debug', debug)
     try {
       const result = await runOf(
         execution,
@@ -216,7 +217,7 @@ describe('MontyExecution.run', () => {
       })
       expect(debug.mock.calls.flat().join('\n')).not.toContain('s3cret')
     } finally {
-      delete logger.debug
+      stopLog()
       await execution.close()
     }
   })

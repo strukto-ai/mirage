@@ -12,7 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-export const logger: { debug?: (message: string) => void } = {}
+import { getLogger } from '../../../utils/log.ts'
+
+const logger = getLogger('mirage.runtime.python.pyodide.watchdog')
 
 /** How often a run's memory is read while it is in flight. */
 export const WATCH_INTERVAL_MS = 50

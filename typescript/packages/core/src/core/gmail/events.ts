@@ -22,8 +22,9 @@ import type { GmailApi } from './api.ts'
 import type { GmailLabel } from './labels.ts'
 import { extractAttachments, extractHeader, type GmailMessageRaw } from './messages.ts'
 import { attachDirName, dateFromInternal, MSG_SUFFIX, msgFilename } from './readdir.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.gmail.events')
 
 /**
  * The paths a message is under `labelIds`: its file in each label's day

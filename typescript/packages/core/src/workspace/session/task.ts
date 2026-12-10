@@ -33,8 +33,9 @@ import { concat } from '../../utils/bytes.ts'
 import { systemNow } from '../../utils/clock.ts'
 import type { EvaluationContext } from '../evaluation.ts'
 import type { SessionState } from './session.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.session.task')
 
 // Microseconds in a second, the unit of the clock the shell reads.
 const MICROS = 1_000_000

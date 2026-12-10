@@ -9,8 +9,9 @@ import type { NextcloudAccessor } from '../../accessor/nextcloud.ts'
 import { MAX_UPLOAD_CHUNKS, UPLOAD_CHUNK_SIZE } from './constants.ts'
 import { davRequest, davUrl, uploadsUrl } from './dav.ts'
 import { isNotFound, nextcloudKey } from './util.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.nextcloud.write')
 
 /**
  * Refuse a chunked upload's failed step as the file error a single PUT gives,

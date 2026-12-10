@@ -46,8 +46,9 @@ import {
   trashed,
 } from './client.ts'
 import { SCOPE_ERROR, TRASH_PREFIX } from './constants.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.gridfs.driver')
 
 /** Match the file at `stem` plus everything beneath it. */
 function subtreeQuery(stem: string): Record<string, unknown> {

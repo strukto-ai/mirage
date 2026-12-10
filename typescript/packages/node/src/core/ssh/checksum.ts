@@ -17,8 +17,9 @@ import type { PathSpec } from '@struktoai/mirage-core/types'
 import { checksum as posixChecksum } from '@struktoai/mirage-core/core/posix/checksum'
 import { joinRoot } from '@struktoai/mirage-core/core/posix/utils'
 import type { SSHAccessor } from '../../accessor/ssh.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.ssh.checksum')
 
 /**
  * A file's digest, by the matching coreutils sum on the server, so the bytes

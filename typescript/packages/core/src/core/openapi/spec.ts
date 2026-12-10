@@ -31,6 +31,7 @@ import {
 import { OpenAPISpecError } from './errors.ts'
 import { isForm } from './form.ts'
 import type { Location, OpenAPIOperation, OpenAPISource } from './types.ts'
+import { getLogger } from '../../utils/log.ts'
 
 type Doc = Record<string, unknown>
 type Found = readonly [string, string, Doc, Doc]
@@ -59,8 +60,7 @@ function textOf(value: unknown): string {
   return ''
 }
 
-/** Where a spec read's fallbacks are reported; silent until a host sets `debug`. */
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.openapi.spec')
 
 /** Reads a spec written in YAML; null until a host gives one, so a Worker that reads only JSON carries no YAML parser. */
 let yamlParse: ((text: string) => unknown) | null = null

@@ -19,8 +19,9 @@ import { LoginRefusedError } from './errors.ts'
 import { loginSession } from './login.ts'
 import { servePipe } from './pipe.ts'
 import type { Login } from './types.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.server.ssh.forward')
 
 /**
  * Carry one forward to `port` on the loopback of the machine the login's

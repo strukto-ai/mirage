@@ -73,8 +73,9 @@ import { readScriptBytes } from '../script/script.ts'
 import { absPath } from '../shared.ts'
 import type { BuiltinCall } from '../types.ts'
 import type { ExecuteFn } from '../../../expand/types.ts'
+import { getLogger } from '../../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.executor.builtins.xargs.xargs')
 
 // The sizes GNU findutils 4.10 reports with --show-limits on Linux with an
 // 8 MiB stack: exec takes 2 MiB of arguments and environment, 2 KiB of

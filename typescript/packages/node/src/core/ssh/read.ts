@@ -23,8 +23,9 @@ import { readChunks } from './stream.ts'
 import { lineCount as posixLineCount } from '@struktoai/mirage-core/core/posix/read'
 import { joinRoot } from '@struktoai/mirage-core/core/posix/utils'
 import { isNoSuchFile } from './utils.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.ssh.read')
 
 /**
  * Read a file, optionally only a byte range of it.

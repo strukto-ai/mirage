@@ -30,8 +30,9 @@ import { EXTERNAL_COMMANDS, WORKSPACE_PROVIDERS } from '../../../runtime/constan
 import { decodeText, encodeText } from '../../../shell/bytes.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { ExecutionNode } from '../../types.ts'
+import { getLogger } from '../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.executor.builtins.machine_view')
 
 /** The header of the column that says which machine a row is about. */
 export const MACHINE_HEADER = 'MACHINE'

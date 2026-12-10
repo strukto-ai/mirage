@@ -41,10 +41,9 @@ import {
 } from '../shared.ts'
 import type { BuiltinCall } from '../types.ts'
 import type { ExecuteFn } from '../../../expand/types.ts'
+import { getLogger } from '../../../../utils/log.ts'
 
-// Opt in by assigning a debug sink, as Python's module logger is off until
-// configured.
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.executor.builtins.mapfile.mapfile')
 
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/
 const DEFAULT_QUANTUM = 5000

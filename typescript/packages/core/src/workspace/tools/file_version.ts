@@ -17,8 +17,9 @@ import { posixPhrase } from '../../errors/posix.ts'
 import { type Files, readerOf } from '../files.ts'
 import { posixNormpath, resolvePath } from '../../utils/path.ts'
 import { encodeBase64 } from '../../utils/base64.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.tools.file_version')
 
 /**
  * Version stamp for one file's stored bytes.

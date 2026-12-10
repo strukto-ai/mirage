@@ -37,8 +37,9 @@ import { ABORT_JOIN_MS, runCancellable, stopSignal } from '../../../utils/abort.
 import { concat } from '../../../utils/bytes.ts'
 import { readerOf, type Files } from '../../files.ts'
 import { CANNOT_EXECUTE_STATUS } from '../../../shell/constants.ts'
+import { getLogger } from '../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.executor.command.handler')
 
 /**
  * What a voice says for one failure: the bytes the handler printed before
@@ -278,7 +279,7 @@ export async function runHandler(
           // workspace torn down under it) has no stream to land on; it is
           // reported rather than left as an unhandled rejection.
           const reason = dropErr instanceof Error ? dropErr.message : String(dropErr)
-          console.warn(`${name}: cache drop after timeout failed: ${reason}`)
+          logger.warn?.(`${name}: cache drop after timeout failed: ${reason}`)
         })
       }
     }

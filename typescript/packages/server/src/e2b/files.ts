@@ -8,8 +8,9 @@ import { type Files, readerOf } from '@struktoai/mirage-core/workspace/files'
 
 import * as constants from './constants.ts'
 import { FileError } from './errors.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.server.e2b.files')
 
 interface WriteInfo {
   name: string

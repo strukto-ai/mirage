@@ -39,12 +39,13 @@ import {
   TRACE_CONTENT_MAX_BYTES,
   TRACE_CONTENT_MAX_BYTES_ENV,
 } from './constants.ts'
-import { Observer, logger } from './observer.ts'
+import { Observer } from './observer.ts'
 import { OpRecord } from './record.ts'
 import { RAMObserverStore } from './store.ts'
 import { RouteError } from '../runtime/routing/index.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import { Workspace } from '../workspace/workspace/workspace.ts'
+import { onLog } from '../test-utils.ts'
 
 const NEW_YEAR = 1_609_459_200
 
@@ -293,7 +294,7 @@ describe('Observer', () => {
     }
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    logger.debug = debug
+    const stopLog = onLog('mirage.observe.observer', 'debug', debug)
     try {
       void o
         .logResult(new IOResult({ stdout: stdout() }), [readOp('/a', NEW_YEAR * 1000)], 's')
@@ -307,7 +308,7 @@ describe('Observer', () => {
       expect(debug).toHaveBeenCalledWith(expect.stringContaining(appendFailure.message))
       expect(append).toHaveBeenCalledTimes(1)
     } finally {
-      delete logger.debug
+      stopLog()
       vi.useRealTimers()
     }
   })
@@ -669,10 +670,11 @@ describe('a damaged history file', () => {
     await logCommand(o, 'third', 's1', NEW_YEAR + 2)
     const printed = vi.spyOn(console, 'debug')
     const debug = vi.fn()
+    let stopLog = (): void => undefined
     try {
       const shown = await o.sessionCommandEvents('s1')
       expect(shown.map((e) => e.command)).toEqual(['first', 'third'])
-      logger.debug = debug
+      stopLog = onLog('mirage.observe.observer', 'debug', debug)
       const every = await o.commandEvents()
       expect(every.map((e) => e.command)).toEqual(['first', 'third'])
       expect(printed).not.toHaveBeenCalled()
@@ -680,7 +682,7 @@ describe('a damaged history file', () => {
         expect.stringContaining(`skipping unparseable history line in ${path}`),
       )
     } finally {
-      delete logger.debug
+      stopLog()
       printed.mockRestore()
     }
   })

@@ -21,8 +21,9 @@ import { ROOT } from '../hierarchy/scope.ts'
 import { readdir } from './readdir.ts'
 import { detectScope } from './scope.ts'
 import { rstripSlash } from '../../utils/slash.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.gmail.search')
 
 // The directories above a message, walked down to its files.
 const WALKED: ReadonlySet<string> = new Set([ROOT, 'label', 'day'])

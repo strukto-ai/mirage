@@ -19,8 +19,9 @@ import type { WorkspaceRegistry } from '../registry.ts'
 import { serveCodexSocket } from '../ssh/codex.ts'
 import type { SSHEndpoint } from '../ssh/types.ts'
 import { SSH_FIX } from '../constants.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.server.routers.ssh')
 
 const decoder = new TextDecoder()
 
@@ -90,7 +91,7 @@ export function router(
           ),
         )
         .catch((error: unknown) => {
-          console.warn('ssh: tunnel failed', error)
+          logger.warn?.('ssh: tunnel failed', error)
           stream.destroy()
         })
     },
@@ -132,7 +133,7 @@ export function router(
           socket.close(code, reason)
         },
       }).catch((error: unknown) => {
-        console.warn('codex: connection failed', error)
+        logger.warn?.('codex: connection failed', error)
         socket.terminate()
       })
     },

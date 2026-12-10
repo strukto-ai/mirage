@@ -34,8 +34,9 @@ import { lookupAll } from '../lookup.ts'
 import { Consumer, MachineAnswer, ProgramLookup } from '../types.ts'
 import { machineHoldingAll } from './mounts.ts'
 import { searchedMachine } from './search.ts'
+import { getLogger } from '../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.lookup.machine.answers')
 
 /**
  * The machine a lookup of `name` asks: the one that would run it as a

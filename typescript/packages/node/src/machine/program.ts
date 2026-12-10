@@ -51,7 +51,7 @@ import {
 } from '@struktoai/mirage-core/machine/constants'
 import { parseDarwinResources, parseResources } from '@struktoai/mirage-core/machine/resources'
 import { currentCaller } from '@struktoai/mirage-core/context/session_context'
-import { debuglog, promisify } from 'node:util'
+import { promisify } from 'node:util'
 import { asyncChain, closeQuietly } from '@struktoai/mirage-core/io/stream'
 import type { ByteSource } from '@struktoai/mirage-core/io/types'
 import type { ProcessHandle } from '@struktoai/mirage-core/execution/process/handle'
@@ -68,6 +68,9 @@ import {
   faketimeEnv,
   HOST_STATES,
 } from '@struktoai/mirage-core/machine/constants'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.machine.program')
 
 /**
  * What a process on this host needs to read the running workspace's system
@@ -80,7 +83,7 @@ export async function systemTimeEnv(env: Record<string, string>): Promise<Record
   if (boundSystemClock() === null) return {}
   const library = process.platform === 'linux' ? await faketimeLibrary() : null
   if (library === null) {
-    debuglog('mirage')('libfaketime: none found, so the process runs on the host clock')
+    logger.debug?.(`libfaketime: none found, so the process runs on the host clock`)
     return {}
   }
   return faketimeEnv(library, env)
@@ -98,7 +101,7 @@ async function faketimeLibrary(): Promise<string | null> {
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code
       if (code === undefined) throw err
-      debuglog('mirage')('libfaketime: passing over %s: %s', path, code)
+      logger.debug?.(`libfaketime: passing over ${path}: ${code}`)
     }
   }
   return null
@@ -126,7 +129,7 @@ export function serve(folder: string): string[] {
   try {
     names.push(join(realpathSync(dirname(given)), basename(given)))
   } catch (err) {
-    debuglog('mirage')('cannot resolve the parent of %s: %s', given, err)
+    logger.debug?.(`cannot resolve the parent of ${given}: ${String(err)}`)
   }
   for (const name of names) SERVED.set(name, (SERVED.get(name) ?? 0) + 1)
   return names
@@ -192,7 +195,7 @@ export async function onHostPath(
       if (code === undefined) throw err
       // Not usable here (absent, not executable, an unreadable entry):
       // the next entry may be. Opt-in (NODE_DEBUG=mirage), on stderr.
-      debuglog('mirage')('%s is not usable: %s', candidate, code)
+      logger.debug?.(`${candidate} is not usable: ${code}`)
     }
   }
   return name
@@ -242,7 +245,7 @@ async function checkInterpreter(executable: string, cwd: string | undefined): Pr
       await file.close()
     }
   } catch (err) {
-    debuglog('mirage')("reading %s's first line failed: %s", executable, String(err))
+    logger.debug?.(`reading ${executable}'s first line failed: ${String(err)}`)
     return
   }
   if (head === null) throw failure('EACCES')
@@ -433,7 +436,7 @@ export async function runProgram(
     inputState.ended = true
   })
   child.stdin.on('error', (error: NodeJS.ErrnoException) => {
-    debuglog('mirage')('process stdin closed: %s', error)
+    logger.debug?.(`process stdin closed: ${String(error)}`)
   })
   const feeding = (async () => {
     try {
@@ -447,7 +450,7 @@ export async function runProgram(
       }
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'EPIPE' && !inputState.ended) throw err
-      debuglog('mirage')('process closed input: %s', err)
+      logger.debug?.(`process closed input: ${String(err)}`)
     } finally {
       child.stdin.end()
     }
@@ -575,7 +578,7 @@ async function hostBoot(): Promise<string> {
       boot = stdout.split(',')[0]?.trim() ?? ''
     }
   } catch (error) {
-    debuglog('mirage')(`host boot unread: ${String(error)}`)
+    logger.debug?.(`host boot unread: ${String(error)}`)
     return ''
   }
   return boot === '' ? '' : `${hostname()}:${boot}`
@@ -590,7 +593,7 @@ export async function hostOwner(): Promise<MachineOwner> {
   try {
     started = await startedAt(process.pid)
   } catch (error) {
-    debuglog('mirage')(`own start unread: ${String(error)}`)
+    logger.debug?.(`own start unread: ${String(error)}`)
   }
   const host = started === null ? '' : await hostBoot()
   return { host, pid: process.pid, started: started ?? 0 }
@@ -609,7 +612,7 @@ export async function ownerRuns(owner: MachineOwner): Promise<boolean | null> {
   try {
     started = await startedAt(owner.pid)
   } catch (error) {
-    debuglog('mirage')(`owner start unread: ${String(error)}`)
+    logger.debug?.(`owner start unread: ${String(error)}`)
     return null
   }
   if (started === null) return false
@@ -708,7 +711,7 @@ export async function scanHost(
     try {
       started = lstart(fields.slice(4, 9).join(' '))
     } catch (err) {
-      debuglog('mirage')('process %s: no start: %s', fields[0], err)
+      logger.debug?.(`process ${String(fields[0])}: no start: ${String(err)}`)
       continue
     }
     const args = line.trim().replace(/^(\S+\s+){14}/, '')
@@ -790,7 +793,7 @@ export async function stopHostRun(
     started = await startedAt(pid)
     if (started === null) members = await groupStarted(pid)
   } catch (err) {
-    debuglog('mirage')('process %d not checked: %s', pid, err)
+    logger.debug?.(`process ${String(pid)} not checked: ${String(err)}`)
     return false
   }
   if (started !== null) {
@@ -808,7 +811,7 @@ export async function stopHostRun(
       await delay(STOP_POLL_SECONDS * 1000)
       process.kill(-pid, 0)
     }
-    debuglog('mirage')('process group %d outlived signal %d', pid, signum)
+    logger.debug?.(`process group ${String(pid)} outlived signal ${String(signum)}`)
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code
     if (code === 'ESRCH') return true
@@ -819,7 +822,7 @@ export async function stopHostRun(
     process.kill(-pid, 9)
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'EPERM') return (await startedAt(pid)) === null
-    debuglog('mirage')('process group %d has already exited: %s', pid, err)
+    logger.debug?.(`process group ${String(pid)} has already exited: ${String(err)}`)
   }
   return true
 }
@@ -849,7 +852,7 @@ async function readInto(
       signal?.aborted !== true
     )
       throw error
-    debuglog('mirage')('process output closed: %s', error)
+    logger.debug?.(`process output closed: ${String(error)}`)
     stream.resume()
   }
 }
@@ -922,7 +925,7 @@ export async function cwdRefusal(
 ): Promise<RunResult | null> {
   const here = await stat(cwd).catch((err: unknown) => {
     if ((err as NodeJS.ErrnoException).code === undefined) throw err
-    debuglog('mirage')('cannot use %s as the working directory: %s', cwd, err)
+    logger.debug?.(`cannot use ${cwd} as the working directory: ${String(err)}`)
     return null
   })
   if (here?.isDirectory() === true) return null
@@ -955,7 +958,7 @@ export function killTree(child: ChildProcess, signum = 9): void {
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code
     if (code !== 'ESRCH' && code !== 'EPERM') throw err
-    debuglog('mirage')('process group %d has already exited', child.pid)
+    logger.debug?.(`process group ${String(child.pid)} has already exited`)
   }
 }
 
@@ -990,7 +993,7 @@ export async function endTree(
     }
     await delay(STOP_POLL_SECONDS * 1000)
   }
-  debuglog('mirage')('process group %d outlived signal %d', child.pid, signum)
+  logger.debug?.(`process group ${String(child.pid)} outlived signal ${String(signum)}`)
 }
 
 /**
@@ -1081,15 +1084,15 @@ export async function openProgramPipe(
     said = Buffer.concat([said, chunk]).subarray(-PIPE_DIAGNOSTIC_BYTES)
   })
   child.stderr.on('error', (err) => {
-    debuglog('mirage')('%s helper stderr closed: %s', executable, err)
+    logger.debug?.(`${executable} helper stderr closed: ${String(err)}`)
   })
   child.stdin.on('error', (err) => {
-    debuglog('mirage')('%s helper stdin closed: %s', executable, err)
+    logger.debug?.(`${executable} helper stdin closed: ${String(err)}`)
   })
   const exited = once(child, 'close').then(
     () => true,
     (err: unknown) => {
-      debuglog('mirage')('%s helper failed: %s', executable, err)
+      logger.debug?.(`${executable} helper failed: ${String(err)}`)
       return true
     },
   )
@@ -1154,7 +1157,7 @@ async function spawnWithInput(
   })
   const channel = child.stdio[3] as Writable | null
   channel?.on('error', (err) => {
-    debuglog('mirage')('%s closed its extra input: %s', command, err)
+    logger.debug?.(`${command} closed its extra input: ${String(err)}`)
   })
   channel?.end(data)
   return child as unknown as ChildProcessByStdio<Writable, Readable, Readable>

@@ -28,8 +28,9 @@ import type {
   WorkspaceDetail,
   WorkspaceInternals,
 } from './schemas.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.server.summary')
 
 const AUTO_PREFIXES = new Set(['/dev/', normDir(HISTORY_PREFIX), normDir(BIN_PREFIX)])
 const DESCRIPTION_MAX = 120

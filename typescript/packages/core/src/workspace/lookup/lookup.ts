@@ -47,6 +47,7 @@ import { shellQuote } from '../../utils/quote.ts'
 import { stripSlash } from '../../utils/slash.ts'
 import { BinViewVFS } from '../../vfs/bin/bin.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
+import { getLogger } from '../../utils/log.ts'
 
 export interface CliTarget {
   readonly kind: typeof Consumer.CLI
@@ -65,8 +66,7 @@ export type CommandTarget =
         | typeof Consumer.UNKNOWN
     }
 
-/** Debug sink for a link loop met while naming a program; set it to see one. */
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.lookup.lookup')
 
 /**
  * The program a path-spelled command word runs through the `/usr/bin` view

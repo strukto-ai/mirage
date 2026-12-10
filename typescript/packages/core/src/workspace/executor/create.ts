@@ -25,8 +25,9 @@ import { SyncModeNotImplementedError } from '../../machine/sync/errors.ts'
 import { closeQuietly, drain, OutputStream, sliceStream } from '../../io/stream.ts'
 import type { SessionState } from '../session/session.ts'
 import { hasAborted, makeAbortError } from '../../utils/abort.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.executor.create')
 
 /**
  * Write or append, giving a newly created file the umask's mode.

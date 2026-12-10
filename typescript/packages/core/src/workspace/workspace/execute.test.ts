@@ -24,7 +24,6 @@ import { LineId } from '../../execution/types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { MountMode, VFSName } from '../../types.ts'
 import type { Action, CommandContext, Policy } from '../../policy/index.ts'
-import { logger } from './failure.ts'
 import {
   cachingRamWorkspace,
   captureMarks,
@@ -33,6 +32,7 @@ import {
   stdoutStr,
 } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { Workspace } from './workspace.ts'
+import { onLog } from '../../test-utils.ts'
 
 const ENC = new TextEncoder()
 
@@ -43,7 +43,7 @@ const open: Workspace[] = []
 it('logs an unexpected execution failure and keeps the shell result', async () => {
   const error = new TypeError('broken routing invariant')
   const debug = vi.fn()
-  logger.debug = debug
+  const stopLog = onLog('mirage.workspace.workspace.failure', 'debug', debug)
   const ws = new Workspace(
     { '/ram': new RAMVFS() },
     {
@@ -60,7 +60,7 @@ it('logs an unexpected execution failure and keeps the shell result', async () =
   expect(debug).toHaveBeenCalledWith(`workspace execution failed: ${String(error.stack)}`)
   expect(String(error.stack)).toContain('broken routing invariant\n    at ')
   expect(ws.getSession(ws.defaultSessionId).lastExitCode).toBe(1)
-  delete logger.debug
+  stopLog()
 })
 
 it('links a pipeline CLI and operation history to the admitted execution', async () => {

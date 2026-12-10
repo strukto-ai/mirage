@@ -23,6 +23,9 @@ import { rstripSlash } from '../../utils/slash.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import type { ObjectStoreDriver, ReaddirFn, TreeFn } from './driver.ts'
 import { provesDirectory } from './stat.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.object_store.readdir')
 
 async function probeFile<A extends Accessor, C>(
   driver: ObjectStoreDriver<A, C>,
@@ -119,7 +122,7 @@ export function makeReaddir<A extends Accessor, C>(driver: ObjectStoreDriver<A, 
     }
     const unique = [...names].sort(compareCodePoints)
     if (unique.length > driver.scopeError) {
-      console.warn(
+      logger.warn?.(
         `${driver.vfs} readdir: ${path.virtual} returned ` +
           `${String(unique.length)} entries (limit ${String(driver.scopeError)})`,
       )

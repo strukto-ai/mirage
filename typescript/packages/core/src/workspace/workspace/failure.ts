@@ -32,8 +32,9 @@ import {
   SIGPIPE_STATUS,
   TIMEOUT_STATUS,
 } from '../../shell/constants.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.workspace.failure')
 
 /**
  * Caller-visible failures that propagate through the shell execution boundary.

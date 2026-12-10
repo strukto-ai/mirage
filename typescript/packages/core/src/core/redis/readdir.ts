@@ -21,8 +21,9 @@ import { rstripSlash } from '../../utils/slash.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import type { RedisAccessor } from '../../accessor/redis.ts'
 import { norm } from '../../utils/path.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.redis.readdir')
 
 export async function readdir(accessor: RedisAccessor, path: PathSpec): Promise<FileStat[]> {
   // A pattern spec addresses the directory whose entries the glob filters,

@@ -30,8 +30,9 @@ import { AirtableApiError } from './errors.ts'
 import { asRow, asRows } from './normalize.ts'
 import { baseDirname, tableDirname } from './pathing.ts'
 import { detectScope } from './scope.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.airtable.events')
 
 // The table changes a records.jsonl renders: its records, and its fields,
 // which key every record's cells.

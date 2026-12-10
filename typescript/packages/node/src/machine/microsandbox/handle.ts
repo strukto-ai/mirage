@@ -17,7 +17,6 @@ import type { MachineFinding } from '@struktoai/mirage-core/execution/machine/ty
 import type { ByteSource } from '@struktoai/mirage-core/io/types'
 import { checkOnPause, requireId } from '@struktoai/mirage-core/machine/config'
 import { MachineUnreachableError } from '@struktoai/mirage-core/machine/errors'
-import { logger } from '@struktoai/mirage-core/machine/handle'
 import { registerMachine } from '@struktoai/mirage-core/machine/registry'
 import type { MachinePipe } from '@struktoai/mirage-core/machine/types'
 import type { OutputFn, RunAnswer, RunResult } from '@struktoai/mirage-core/runtime/types'
@@ -36,6 +35,9 @@ import {
 } from './constants.ts'
 import { execArgs, openProgramPipe, reportedState } from '../program.ts'
 import { ProgramMachine } from '../transport.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.machine.microsandbox.handle')
 
 // An inspection never resumes a paused guest. A concurrent run can.
 const PASSIVE = new AsyncLocalStorage<boolean>()

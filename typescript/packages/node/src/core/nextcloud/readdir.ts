@@ -7,6 +7,9 @@ import type { NextcloudAccessor } from '../../accessor/nextcloud.ts'
 import { SCOPE_ERROR } from './constants.ts'
 import { statOf } from './stat.ts'
 import { isNotFound } from './util.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.core.nextcloud.readdir')
 
 // isFile and isDir probes that share one PROPFIND per key: one stat answers
 // both, a collection included, so a walk asking each of a component in turn
@@ -88,7 +91,7 @@ export async function readdir(accessor: NextcloudAccessor, path: PathSpec): Prom
   }
   names.sort(compareCodePoints)
   if (names.length > SCOPE_ERROR) {
-    console.warn(
+    logger.warn?.(
       `nextcloud readdir: ${virtualKey} returned ${String(names.length)} entries (limit ${String(SCOPE_ERROR)})`,
     )
   }

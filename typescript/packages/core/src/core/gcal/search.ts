@@ -28,8 +28,9 @@ import { dayBounds } from './day.ts'
 import { bucketZone, calendarIndex, normalize, readdir, scopedBucket } from './readdir.ts'
 import { detectScope } from './scope.ts'
 import { rstripSlash } from '../../utils/slash.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.gcal.search')
 
 // The bucket directories under `scope`; null for a scope inside a bucket or a
 // calendar's file.

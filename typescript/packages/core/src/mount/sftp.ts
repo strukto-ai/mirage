@@ -25,11 +25,9 @@ import { OPEN, PIPE_PACKET_SIZE, POSIX_RENAME, STATUS } from './constants.ts'
 import { MountCore } from './core.ts'
 import { messageCondition, SFTPStatusError } from './errors.ts'
 import type { MountAttrs } from './types.ts'
+import { getLogger } from '../utils/log.ts'
 
-export const logger: {
-  debug?: (message: string) => void
-  info?: (message: string) => void
-} = {}
+const logger = getLogger('mirage.mount.sftp')
 
 /** An entry's SFTP attributes, as ssh2 reads and writes them. */
 export interface Attributes {
@@ -165,7 +163,7 @@ function statusOf(err: unknown): [number, string] {
     return [STATUS.PERMISSION_DENIED, message]
   }
   if (condition === null && (err as { code?: unknown } | null)?.code === undefined) {
-    console.warn(`unclassified mount error: ${String(err)}`)
+    logger.warn?.(`unclassified mount error: ${String(err)}`)
   }
   return [STATUS.FAILURE, message]
 }

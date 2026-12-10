@@ -23,8 +23,9 @@ import {
   sandboxIdOf,
   verifyAccess,
 } from './sandbox.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.server.e2b.node')
 
 /** The owner of the sandboxes a request with `account` creates and reaches. */
 export function sandboxOwner(account: string | null): string {
@@ -213,7 +214,7 @@ export class MemoryLifecycleBackend implements LifecycleBackend {
 
   private expire(held: SandboxEntry): void {
     void this.remove(held).catch((error: unknown) => {
-      console.error(`removing sandbox ${held.workspaceEntry.id}:`, error)
+      logger.error?.(`removing sandbox ${held.workspaceEntry.id}:`, error)
     })
   }
 

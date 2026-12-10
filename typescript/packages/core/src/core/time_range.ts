@@ -9,8 +9,9 @@ import { abortable, sleep } from '../utils/abort.ts'
 import { jsonlBytes } from './render/json.ts'
 import { concat } from '../utils/bytes.ts'
 import { compareCodePoints } from '../utils/sort.ts'
+import { getLogger } from '../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.time_range')
 
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/
 

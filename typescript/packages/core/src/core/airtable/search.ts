@@ -21,8 +21,9 @@ import { AirtableApiError } from './errors.ts'
 import { recordsJsonl } from './normalize.ts'
 import { schemaTable } from './readdir.ts'
 import { detectScope } from './scope.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.airtable.search')
 
 // A line's keys besides its field names, and the JSON literals.
 export const LINE_KEYS: ReadonlySet<string> = new Set([

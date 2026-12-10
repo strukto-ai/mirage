@@ -84,10 +84,9 @@ import { armSignals, ignoredSignals, inheritTraps, ownAction, startJobTraps } fr
 import { descriptorName, ForkRoute } from './builtins/exec/index.ts'
 import { CLOSED, TO_STDERR, TO_STDOUT } from './builtins/exec/constants.ts'
 import { sessionOf } from './builtins/jobspec.ts'
+import { getLogger } from '../../utils/log.ts'
 
-// Opt in by assigning a debug sink, as Python's module logger is off until
-// configured.
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.executor.background')
 
 /**
  * Send a command's output to a console as chunks arrive.

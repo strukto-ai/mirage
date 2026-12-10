@@ -255,8 +255,9 @@ import type {
   WorkspaceOptions,
 } from './types.ts'
 import { forkForCall } from './utils.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.workspace.workspace')
 
 export { ExecuteResult } from './types.ts'
 export type { ExecuteOptions, MountSpec, SessionExecuteOptions, WorkspaceOptions } from './types.ts'
@@ -2149,7 +2150,7 @@ export class Workspace {
     try {
       landings = await this.meta.lapsedLandings()
     } catch (err) {
-      console.warn(`could not read the staged writes a crash cut off: ${String(err)}`)
+      logger.warn?.(`could not read the staged writes a crash cut off: ${String(err)}`)
       return
     }
     if (landings.length === 0) return
@@ -2161,7 +2162,7 @@ export class Workspace {
           try {
             await this.finishLanding(landing)
           } catch (err) {
-            console.warn(
+            logger.warn?.(
               `could not finish the staged writes a crash cut off; the next start tries again: ${String(err)}`,
             )
           }
@@ -2183,7 +2184,7 @@ export class Workspace {
       const hint = this.cache.outlivesProcess
         ? ''
         : ' (a Redis cache keeps staged writes, so a restart can finish them)'
-      console.warn(
+      logger.warn?.(
         `a crash cut off staged writes; these files may hold their old content or part of the new: ${unfinished.join(', ')}${hint}`,
       )
     }

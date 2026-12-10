@@ -24,8 +24,9 @@ import { namesMachine } from '../process/utils.ts'
 import { ProcessId, type MachineName, type MachinePid, type MachineResources } from '../types.ts'
 import type { RecordFields } from '../../workspace/record/types.ts'
 import type { Machine, MachineFinding, MachineProcess, MachineState } from './types.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.execution.machine.table')
 
 /** Scans the host programs' process groups, given each program's pid and tag. */
 export type HostStatus = (

@@ -21,8 +21,9 @@ import { enoent } from '../../errors/fs.ts'
 import { stripSlash } from '../../utils/slash.ts'
 import { GitHubApiError } from './client.ts'
 import { fetchDirTree, fetchHead, pointRow, refreshTree, rowOf } from './tree.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.github.stat')
 
 /**
  * Every entry under a directory of the repository, each as its row, from one

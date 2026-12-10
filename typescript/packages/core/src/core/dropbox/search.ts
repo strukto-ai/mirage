@@ -19,8 +19,9 @@ import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { searchFiles } from './api.ts'
 import { DropboxApiError } from './client.ts'
 import { checkPath, dropboxPathOf } from './paths.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.dropbox.search')
 
 /**
  * The files under `under` Dropbox search returns. Hits are

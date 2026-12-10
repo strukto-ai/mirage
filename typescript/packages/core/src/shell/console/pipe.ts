@@ -18,8 +18,9 @@ import { BytePipe, CAPACITY } from '../../io/pipe.ts'
 import type { ByteSource } from '../../io/types.ts'
 import { JobConsole } from './job_console.ts'
 import { Channel } from './types.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.shell.console.pipe')
 
 const READERS = new WeakMap<object, BytePipe>()
 

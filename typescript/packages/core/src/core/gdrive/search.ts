@@ -20,8 +20,9 @@ import { stripSlash } from '../../utils/slash.ts'
 import { GoogleApiError } from '../google/client.ts'
 import { rootContext } from './resolve.ts'
 import { PARENTS_PER_QUERY, iterTree } from './tree.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.gdrive.search')
 
 // Drive keeps an amount as one word, so 45 does not find 45.00, nor 250 1,250,
 // where grep -w does.

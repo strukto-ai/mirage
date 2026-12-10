@@ -28,8 +28,9 @@ import {
 } from './transport.ts'
 import { capMemory, KEPT_COMPILATIONS, pagesFor, startRefusal } from './limit.ts'
 import type { WasmView } from './view.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.runtime.wasm.execution')
 
 /** One run the host hands a worker: the module and what the guest starts with. */
 export interface GuestRun {

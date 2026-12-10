@@ -21,8 +21,9 @@ import { serve, type JsonValue } from '../../../tests/fixtures/kit_fake.ts'
 import { GitHubRepo, SEARCH, blobSha } from '../../../tests/core/github/repo.ts'
 import type { GitHubTransport } from './client.ts'
 import { SCOPE_WARN } from './constants.ts'
-import { filesContaining, logger, narrowPaths, searchCode } from './search.ts'
+import { filesContaining, narrowPaths, searchCode } from './search.ts'
 import { ensureTree } from './tree.ts'
+import { onLog } from '../../test-utils.ts'
 
 // GitHub's documented code-search limit; files at or over it are not indexed.
 const SEARCH_LIMIT = 384 * 1024
@@ -285,12 +286,12 @@ describe('narrowPaths', () => {
     await repo.create({ 'src/a.py': 'needle\n' })
     await repo.refuse('search', 422, 'boom')
     const debug = vi.fn()
-    logger.debug = debug
+    const stopLog = onLog('mirage.core.github.search', 'debug', debug)
     expect(await narrowPaths(await loaded(), 'needle', [scope('src')])).toBeNull()
     const said = debug.mock.calls.map((call) => String(call[0]))
     expect(said).toContainEqual(expect.stringMatching(/^github code search failed \(.*boom/))
     expect(said).toContainEqual(expect.stringMatching(/falling back to per-file scan$/))
-    delete logger.debug
+    stopLog()
   })
 
   it('filters a subdirectory scope by its repo-relative path', async () => {
