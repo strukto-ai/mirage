@@ -55,6 +55,7 @@ class IndexView(IndexCacheStore):
         note_written: Callable[[str], None] | None = None,
         listed_this_command: Callable[[str], bool] | None = None,
         excluded_prefixes: Callable[[], tuple[str, ...]] = tuple,
+        owns_by_prefix: bool = False,
     ) -> None:
         """Args:
         store (IndexCacheStore): the VFS's own index.
@@ -78,6 +79,10 @@ class IndexView(IndexCacheStore):
             running command fetched a folder's listing; None answers False.
         excluded_prefixes (Callable[[], tuple[str, ...]]): live nested
             mount roots protected from recursive deletion.
+        owns_by_prefix (bool): ``owns`` owns exactly the keys under
+            ``prefix`` and outside ``excluded_prefixes``, so a RAM store
+            reads in one call and checks ownership itself; otherwise each
+            key is asked of ``owns``.
         """
         super().__init__(store.clock)
         self._unverified = False
@@ -92,6 +97,7 @@ class IndexView(IndexCacheStore):
         self._note_written = note_written
         self._command_listed = listed_this_command
         self._excluded_prefixes = excluded_prefixes
+        self._owns_by_prefix = owns_by_prefix
 
     @property
     def store(self) -> IndexCacheStore:
@@ -149,8 +155,8 @@ class IndexView(IndexCacheStore):
             )
 
     async def get_many(self, vfs_paths: Sequence[str]) -> dict[str, FileStat]:
-        store = self._store
-        if isinstance(store, RAMIndexCacheStore):
+        store = self._ram()
+        if store is not None:
             async with self._fence():
                 prefix, owned, nested, _, _ = self._terms()
                 return store.rs.get_many(
@@ -218,6 +224,14 @@ class IndexView(IndexCacheStore):
                 }
             )
 
+    def _ram(self) -> RAMIndexCacheStore | None:
+        """The RAM store this view reads in one call, None where each key's
+        ownership is asked of ``owns`` or the store is another kind."""
+        store = self._store
+        if self._owns_by_prefix and isinstance(store, RAMIndexCacheStore):
+            return store
+        return None
+
     def _terms(self) -> Terms:
         """This view's terms on reading a RAM store: its prefix, whether
         the mount still owns it, the nested mounts, whether the store is
@@ -249,14 +263,14 @@ class IndexView(IndexCacheStore):
             gate = self._may_serve_listing
             if tag != Stored.ASK or gate is None:
                 return answer
-            folder, version = asked
-            served.append((folder, await gate(folder, version)))
+            folder, version, stamp = asked
+            served.append((folder, stamp, await gate(folder, version)))
 
     async def stored_listing(
         self, key: str, glob: bool = False
     ) -> list[str] | None:
-        store = self._store
-        if not isinstance(store, RAMIndexCacheStore):
+        store = self._ram()
+        if store is None:
             return await super().stored_listing(key, glob)
 
         def read(terms: Terms, served: Served, now: float) -> StoredRow:
@@ -267,8 +281,8 @@ class IndexView(IndexCacheStore):
     async def stored_stat(
         self, key: str, proves: Callable[[str], bool] | None = None
     ) -> FileStat | None:
-        store = self._store
-        if not isinstance(store, RAMIndexCacheStore):
+        store = self._ram()
+        if store is None:
             return await super().stored_stat(key, proves)
 
         def read(terms: Terms, served: Served, now: float) -> StoredRow:
@@ -278,8 +292,10 @@ class IndexView(IndexCacheStore):
         return stat_row(tag, row, key, proves)
 
     async def stored_tree(self, key: str) -> dict[str, FileStat] | None:
-        store = self._store
-        if not isinstance(store, RAMIndexCacheStore):
+        # A gated tree asks the gate of each folder as the walk reaches it,
+        # which the host's walk does once a folder.
+        store = self._ram()
+        if store is None or self._may_serve_listing is not None:
             return await super().stored_tree(key)
 
         def read(terms: Terms, served: Served, now: float) -> StoredRow:

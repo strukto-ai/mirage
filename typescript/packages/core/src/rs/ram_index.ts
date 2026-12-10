@@ -22,8 +22,12 @@ import { engine, instance, type Item } from './shell.ts'
  * Mirrors Python's Terms.
  */
 export type Terms = readonly [string | null, boolean, readonly string[], boolean, boolean]
-/** The listing gate's answers so far, by folder. Mirrors Python's Served. */
-export type Served = (readonly [string, boolean])[]
+/**
+ * The listing gate's answers so far: each folder, the stamp of the listing
+ * it was asked about, and whether that listing may serve. Mirrors Python's
+ * Served.
+ */
+export type Served = (readonly [string, number, boolean])[]
 /**
  * A read's answer: a Stored, then the row, children or rows (ROW), the
  * folder and version to ask the gate about (ASK), or nothing. Mirrors
@@ -32,7 +36,7 @@ export type Served = (readonly [string, boolean])[]
 export type StoredRow<T> =
   | readonly [typeof Stored.PASS | typeof Stored.ABSENT, null]
   | readonly [typeof Stored.ROW, T]
-  | readonly [typeof Stored.ASK, readonly [string, string | null]]
+  | readonly [typeof Stored.ASK, readonly [string, string | null, number]]
 
 /** The terms of a store read raw: every key owned, every listing served. */
 export const RAW: Terms = [null, true, [], false, false]
@@ -71,7 +75,7 @@ function room(held: string | null): number {
 function termsRoom([prefix, , nested]: Terms, served: Served): number {
   let size = 9 + room(prefix)
   for (const held of nested) size += room(held)
-  for (const [folder] of served) size += 1 + room(folder)
+  for (const [folder] of served) size += 9 + room(folder)
   return size
 }
 
@@ -109,8 +113,9 @@ function putTerms([prefix, owned, nested, unverified, gated]: Terms, served: Ser
   putWord(nested.length)
   for (const held of nested) putText(held)
   putWord(served.length)
-  for (const [folder, serves] of served) {
+  for (const [folder, stamp, serves] of served) {
     putText(folder)
+    putTime(stamp)
     putByte(serves ? 1 : 0)
   }
 }
@@ -168,14 +173,19 @@ function takeKeys(): string[] {
   return keys
 }
 
-function takeAsk(): readonly [typeof Stored.ASK, readonly [string, string | null]] {
-  return [Stored.ASK, [takeText() ?? '', takeText()]]
+function takeAsk(): readonly [typeof Stored.ASK, readonly [string, string | null, number]] {
+  const folder = takeText() ?? ''
+  const version = takeText()
+  const stamp = words.getFloat64(cursor, true)
+  cursor += 8
+  return [Stored.ASK, [folder, version, stamp]]
 }
 
 function answer<T>(item: Item, found: (item: Item) => T): StoredRow<T> {
-  const [tag, value, version] = item as readonly Item[]
+  const [tag, value, version, stamp] = item as readonly Item[]
   if (tag === Stored.ROW) return [Stored.ROW, found(value ?? null)]
-  if (tag === Stored.ASK) return [Stored.ASK, [text(value ?? null), maybeText(version ?? null)]]
+  if (tag === Stored.ASK)
+    return [Stored.ASK, [text(value ?? null), maybeText(version ?? null), stamp as number]]
   return [Stored.PASS, null]
 }
 
@@ -186,7 +196,7 @@ function termItems([prefix, owned, nested, unverified, gated]: Terms, served: Se
     nested.map(encode),
     unverified,
     gated,
-    served.map(([folder, serves]) => [encode(folder), serves]),
+    served.map(([folder, stamp, serves]) => [encode(folder), stamp, serves]),
   ]
 }
 
@@ -226,8 +236,25 @@ export class RAMIndex<R> {
     this.release(this.ask(op, args))
   }
 
-  private rowItems(rows: readonly (readonly [string, R, boolean])[]): Item[] {
-    return rows.map(([name, row, dir]) => [encode(name), this.keep(row), dir])
+  /**
+   * Ask `op` of a write that hands the store the rows at `slots`: a write
+   * that throws before the store takes them gives the slots back.
+   */
+  private write(op: string, args: readonly Item[], slots: readonly number[]): Item {
+    try {
+      return this.ask(op, args)
+    } catch (error) {
+      this.release(slots)
+      throw error
+    }
+  }
+
+  private rowItems(rows: readonly (readonly [string, R, boolean])[], slots: number[]): Item[] {
+    return rows.map(([name, row, dir]) => {
+      const slot = this.keep(row)
+      slots.push(slot)
+      return [encode(name), slot, dir]
+    })
   }
 
   seed(
@@ -236,12 +263,16 @@ export class RAMIndex<R> {
     expiresAt: number,
     version: string | null,
   ): void {
-    this.change('seed', [
-      this.rowItems(entries),
-      children.map(([folder, keys]) => [encode(folder), keys.map(encode)]),
-      float(expiresAt),
-      version === null ? null : encode(version),
-    ])
+    const folders = children.map(([folder, keys]) => [encode(folder), keys.map(encode)])
+    const slots: number[] = []
+    const rows = this.rowItems(entries, slots)
+    this.release(
+      this.write(
+        'seed',
+        [rows, folders, float(expiresAt), version === null ? null : encode(version)],
+        slots,
+      ),
+    )
   }
 
   /** The row held at `key`, read where the key's bytes are written. */
@@ -290,20 +321,22 @@ export class RAMIndex<R> {
   }
 
   put(key: string, row: R, dir: boolean): void {
-    this.change('put', [encode(key), this.keep(row), dir])
+    const held = encode(key)
+    const slot = this.keep(row)
+    this.release(this.write('put', [held, slot, dir], [slot]))
   }
 
   addEntry(key: string, row: R, dir: boolean, expiredAt: number | null, now: number): void {
-    this.change('add_entry', [encode(key), this.keep(row), dir, float(expiredAt), float(now)])
+    const held = encode(key)
+    const slot = this.keep(row)
+    this.release(this.write('add_entry', [held, slot, dir, float(expiredAt), float(now)], [slot]))
   }
 
   /** Replace a row that is there: false when none is. */
   replace(key: string, row: R, dir: boolean): boolean {
-    const [replaced, released] = this.ask('replace', [
-      encode(key),
-      this.keep(row),
-      dir,
-    ]) as readonly Item[]
+    const held = encode(key)
+    const slot = this.keep(row)
+    const [replaced, released] = this.write('replace', [held, slot, dir], [slot]) as readonly Item[]
     this.release(released ?? [])
     return replaced === true
   }
@@ -333,9 +366,8 @@ export class RAMIndex<R> {
     refill: string | null,
     now: number,
   ): (readonly [string, boolean])[] | null {
-    const [gone, released] = this.ask('set_dir', [
-      encode(key),
-      this.rowItems(rows),
+    const head = [encode(key)]
+    const tail = [
       float(expiredAt),
       partial,
       evict,
@@ -343,7 +375,14 @@ export class RAMIndex<R> {
       version === null ? null : encode(version),
       refill === null ? null : encode(refill),
       float(now),
-    ]) as readonly Item[]
+    ]
+    const slots: number[] = []
+    const items = this.rowItems(rows, slots)
+    const [gone, released] = this.write(
+      'set_dir',
+      [...head, items, ...tail],
+      slots,
+    ) as readonly Item[]
     this.release(released ?? [])
     if (gone === null || gone === undefined) return null
     return (gone as readonly (readonly Item[])[]).map(

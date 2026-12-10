@@ -276,6 +276,27 @@ async def test_an_unlocked_view_waits_for_the_mutation_lock(method):
         await asyncio.gather(call, return_exceptions=True)
 
 
+# Ownership a callback decides key by key is asked of it for each key; only
+# a view told its prefix and nested mounts say it all reads in one call.
+@pytest.mark.asyncio
+async def test_a_key_the_callback_refuses_is_never_read():
+    store = RAMIndexCacheStore()
+    await store.set_dir(
+        "/data", [("open", _row("open")), ("private", _row("private"))]
+    )
+    view = IndexView(
+        store,
+        RAMFileCacheStore(),
+        "/data",
+        lambda key: key != "/data/private",
+    )
+    assert await view.stored_stat("/data/private") is None
+    assert await view.stored_tree("/data") is None
+    assert set(await view.get_many(["/data/open", "/data/private"])) == {
+        "/data/open"
+    }
+
+
 # An awaiting store read is a window a mount can retire in; the RAM store
 # reads in one call, so a store that awaits stands for every other kind.
 @pytest.mark.asyncio

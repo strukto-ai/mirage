@@ -150,11 +150,14 @@ pub enum Listed {
     /// The listing's children's keys, with the version it was read at:
     /// `partial` names what it saw without proving anything absent,
     /// `window` is a capped view that proves nothing absent either.
+    /// `stamp` changes whenever the listing does, so an answer about it
+    /// holds only while it is the same listing.
     Held {
         children: Vec<Text>,
         version: Option<Text>,
         partial: bool,
         window: bool,
+        stamp: u64,
     },
 }
 
@@ -366,6 +369,8 @@ struct Listing {
     /// Names an invalidation removed, dropped from `children` when the
     /// list is next read.
     dropped: Set<Held>,
+    /// Moved by every change to the listing.
+    stamp: u64,
 }
 
 impl Listing {
@@ -419,8 +424,8 @@ fn bury<'n, R>(
 }
 
 /// The in-memory index: each path's row, each folder's listing and the
-/// tombstones a complete re-list diffs against. A write into a large
-/// folder costs what it changes, not its size. Rows are whatever the host
+/// tombstones a complete re-list diffs against. An invalidation in a large
+/// folder buries what changed since the last one, not every child. Rows are whatever the host
 /// keeps; the store reads only whether one is a directory, and hands back
 /// in `released` every row it lets go of. A folder holds its children by
 /// name, so a key's bytes are held once.
@@ -428,6 +433,8 @@ fn bury<'n, R>(
 pub struct RAMIndex<R> {
     ttl: f64,
     observation: u64,
+    /// The last stamp a listing was given.
+    stamps: u64,
     entries: Entries<R>,
     listings: Map<Held, Listing>,
     /// Each folder's tombstones: each child its last full knowledge named,
@@ -444,6 +451,7 @@ impl<R> RAMIndex<R> {
         Self {
             ttl,
             observation: 0,
+            stamps: 0,
             entries: Entries::new(),
             listings: Map::default(),
             tombstones: Map::default(),
@@ -453,6 +461,12 @@ impl<R> RAMIndex<R> {
 
     pub fn ttl(&self) -> f64 {
         self.ttl
+    }
+
+    /// A stamp no listing has held.
+    fn stamp(&mut self) -> u64 {
+        self.stamps += 1;
+        self.stamps
     }
 
     fn set_row(&mut self, key: &[u8], row: R, dir: bool) {
@@ -539,12 +553,14 @@ impl<R> RAMIndex<R> {
                 }
             }
             names.settle_order();
+            let stamp = self.stamp();
             self.listings.insert(
                 (*folder).into(),
                 Listing {
                     children: names,
                     expiry: expires_at,
                     version: version.map(Into::into),
+                    stamp,
                     ..Listing::default()
                 },
             );
@@ -607,6 +623,7 @@ impl<R> RAMIndex<R> {
         if stale {
             self.bury_listed(folder);
         }
+        let stamp = self.stamp();
         if was_folder && !dir {
             self.bury(folder, [name]);
             if let Some(listing) = self.listings.get_mut(folder) {
@@ -626,11 +643,13 @@ impl<R> RAMIndex<R> {
                     children,
                     expiry: expired_at.map_or(lifetime, |at| lifetime.min(at)),
                     partial: true,
+                    stamp,
                     ..Listing::default()
                 },
             );
             self.touch(folder);
         } else if let Some(listing) = self.listings.get_mut(folder) {
+            listing.stamp = stamp;
             match listing.named(name) {
                 Some(at) => listing.children.folders[at] = dir,
                 None => {
@@ -691,6 +710,7 @@ impl<R> RAMIndex<R> {
             version: listing.version.as_deref().map(<[u8]>::to_vec),
             partial: listing.partial,
             window: listing.window,
+            stamp: listing.stamp,
         }
     }
 
@@ -802,10 +822,12 @@ impl<R> RAMIndex<R> {
             self.set_row(&key, row, dir);
         }
         kids.settle_order();
+        let stamp = self.stamp();
         self.listings.insert(
             path.into(),
             Listing {
                 children: kids,
+                stamp,
                 expiry: exp,
                 partial,
                 window: !(partial || evict),
@@ -911,6 +933,8 @@ impl<R> RAMIndex<R> {
             }
             listing.expiry = 0.0;
             listing.version = None;
+            self.stamps += 1;
+            listing.stamp = self.stamps;
             changed = true;
             self.observation += 1;
         }
@@ -939,7 +963,9 @@ impl<R> RAMIndex<R> {
             self.bury(folder, [name]);
         }
         self.drop_row(key);
+        let stamp = self.stamp();
         if let Some(listing) = self.listings.get_mut(folder) {
+            listing.stamp = stamp;
             listing.fresh = Some(Set::default());
             if listing.named(name).is_some() {
                 listing.dropped.insert(name.into());

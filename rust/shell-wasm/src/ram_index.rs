@@ -233,13 +233,15 @@ fn store_call(store: &mut RAMIndex<u32>, op: &str, args: &mut Args) -> Reply {
             let mut served = Vec::new();
             for pair in args.list()? {
                 let mut pair = Args::new(one(pair, Args::list)?);
-                served.push((pair.bytes()?, pair.flag()?));
+                #[allow(clippy::cast_sign_loss)]
+                let triple = (pair.bytes()?, pair.int()? as u64, pair.flag()?);
+                served.push(triple);
             }
             let now = read_now(args)?;
             let nested = slices(&nested);
-            let served: Vec<(&[u8], bool)> = served
+            let served: Vec<(&[u8], u64, bool)> = served
                 .iter()
-                .map(|(folder, serves)| (folder.as_slice(), *serves))
+                .map(|(folder, stamp, serves)| (folder.as_slice(), *stamp, *serves))
                 .collect();
             let view = View {
                 prefix: prefix.as_deref(),
@@ -260,9 +262,12 @@ fn store_call(store: &mut RAMIndex<u32>, op: &str, args: &mut Args) -> Reply {
             match answer {
                 Ok(None) => Item::list([Item::int(0)]),
                 Ok(Some(found)) => Item::list([Item::int(1), found]),
-                Err(Ask(folder, version)) => {
-                    Item::list([Item::int(3), text(&folder), maybe_text(version.as_deref())])
-                }
+                Err(Ask(folder, version, stamp)) => Item::list([
+                    Item::int(3),
+                    text(&folder),
+                    maybe_text(version.as_deref()),
+                    Item::int(stamp),
+                ]),
             }
         }
         _ => return Err(format!("no index op {op}")),
@@ -350,7 +355,7 @@ struct Terms<'a> {
     prefix: Option<&'a [u8]>,
     flags: u8,
     nested: Vec<&'a [u8]>,
-    served: Vec<(&'a [u8], bool)>,
+    served: Vec<(&'a [u8], u64, bool)>,
 }
 
 impl<'a> Terms<'a> {
@@ -362,8 +367,9 @@ impl<'a> Terms<'a> {
             .map(|_| wire.text())
             .collect::<Option<Vec<_>>>()?;
         let count = wire.word()?;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let served = (0..count)
-            .map(|_| Some((wire.text()?, wire.byte()? != 0)))
+            .map(|_| Some((wire.text()?, wire.float()? as u64, wire.byte()? != 0)))
             .collect::<Option<Vec<_>>>()?;
         Some(Terms {
             prefix,
@@ -400,10 +406,12 @@ fn lay_keys(reply: &mut Vec<u8>, keys: &[Vec<u8>]) {
     }
 }
 
-fn lay_ask(reply: &mut Vec<u8>, folder: &[u8], version: Option<&[u8]>) {
+#[allow(clippy::cast_precision_loss)]
+fn lay_ask(reply: &mut Vec<u8>, folder: &[u8], version: Option<&[u8]>, stamp: u64) {
     reply.push(3);
     lay_text(reply, Some(folder));
     lay_text(reply, version);
+    reply.extend_from_slice(&(stamp as f64).to_le_bytes());
 }
 
 /// Run `answer` on store `handle` with a cleared reply: the reply's length,
@@ -446,7 +454,9 @@ pub extern "C" fn mirage_rs_ram_index_stat(handle: u32, len: usize) -> i32 {
                     reply.extend_from_slice(&slot.to_le_bytes());
                 }
                 Stored::Absent => reply.push(2),
-                Stored::Ask(folder, version) => lay_ask(reply, &folder, version.as_deref()),
+                Stored::Ask(folder, version, stamp) => {
+                    lay_ask(reply, &folder, version.as_deref(), stamp)
+                }
             }
         })
     })
@@ -479,7 +489,9 @@ pub extern "C" fn mirage_rs_ram_index_listing(handle: u32, len: usize) -> i32 {
                     reply.push(1);
                     lay_keys(reply, &children);
                 }
-                Err(Ask(folder, version)) => lay_ask(reply, &folder, version.as_deref()),
+                Err(Ask(folder, version, stamp)) => {
+                    lay_ask(reply, &folder, version.as_deref(), stamp)
+                }
             }
         })
     })
@@ -510,6 +522,7 @@ pub extern "C" fn mirage_rs_ram_index_list(handle: u32, len: usize) -> i32 {
                     version,
                     partial,
                     window,
+                    ..
                 } => {
                     reply.push(2);
                     reply.push(u8::from(partial) | u8::from(window) << 1);

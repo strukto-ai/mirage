@@ -21,10 +21,11 @@ from mirage._rs import RAMIndex
 # read raw), whether the mount still owns it, the nested mounts' prefixes,
 # whether the store is unverified, and whether the listing gate is asked.
 Terms: TypeAlias = tuple[str | None, bool, tuple[str, ...], bool, bool]
-# The listing gate's answers so far, by folder.
-Served: TypeAlias = list[tuple[str, bool]]
+# The listing gate's answers so far: each folder, the stamp of the listing
+# it was asked about, and whether that listing may serve.
+Served: TypeAlias = list[tuple[str, int, bool]]
 # A read's answer: a Stored, then the row, children or rows (ROW), the
-# folder and version to ask the gate about (ASK), or nothing.
+# folder, version and listing stamp to ask the gate about (ASK), or nothing.
 StoredRow: TypeAlias = tuple[int, Any]
 
 # The terms of a store read raw: every key owned, every listing served.

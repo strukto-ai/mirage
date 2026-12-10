@@ -40,6 +40,7 @@ export class IndexView extends IndexCacheStore {
   private readonly excludedPrefixes: () => readonly string[]
   private readonly noteWritten: ((folder: string) => void) | undefined
   private readonly commandListed: ((folder: string) => boolean) | undefined
+  private readonly ownsByPrefix: boolean
 
   constructor(
     private readonly inner: IndexCacheStore,
@@ -66,6 +67,12 @@ export class IndexView extends IndexCacheStore {
       readonly noteWritten?: (folder: string) => void
       /** Whether the running command fetched a folder's listing; unset answers false. */
       readonly listedThisCommand?: (folder: string) => boolean
+      /**
+       * `owns` owns exactly the keys under `prefix` and outside
+       * `excludedPrefixes`, so a RAM store reads in one call and checks
+       * ownership itself; unset asks `owns` of each key.
+       */
+      readonly ownsByPrefix?: boolean
     } = {},
   ) {
     super(inner.clock)
@@ -76,6 +83,7 @@ export class IndexView extends IndexCacheStore {
     this.noteWritten = options.noteWritten
     this.commandListed = options.listedThisCommand
     this.excludedPrefixes = options.excludedPrefixes ?? (() => [])
+    this.ownsByPrefix = options.ownsByPrefix ?? false
   }
 
   override listedThisCommand(folder: string): boolean {
@@ -110,6 +118,15 @@ export class IndexView extends IndexCacheStore {
   }
 
   /**
+   * The RAM store this view reads in one call, null where each key's
+   * ownership is asked of `owns` or the store is another kind.
+   */
+  private ram(): RAMIndexCacheStore | null {
+    const store = this.inner
+    return this.ownsByPrefix && store instanceof RAMIndexCacheStore ? store : null
+  }
+
+  /**
    * This view's terms on reading a RAM store: its prefix, whether the mount
    * still owns it, the nested mounts, whether the store is unverified, and
    * whether a listing gate is asked.
@@ -139,14 +156,14 @@ export class IndexView extends IndexCacheStore {
       )
       const gate = this.mayServeListing
       if (answer[0] !== Stored.ASK || gate === undefined) return answer
-      const [folder, version] = answer[1]
-      served.push([folder, await gate(folder, version)])
+      const [folder, version, stamp] = answer[1]
+      served.push([folder, stamp, await gate(folder, version)])
     }
   }
 
   override async storedListing(key: string, glob = false): Promise<string[] | null> {
-    const store = this.inner
-    if (!(store instanceof RAMIndexCacheStore)) return super.storedListing(key, glob)
+    const store = this.ram()
+    if (store === null) return super.storedListing(key, glob)
     const answer = await this.read((terms, served, now) =>
       store.rs.storedListing(key, glob, terms, served, now),
     )
@@ -157,8 +174,8 @@ export class IndexView extends IndexCacheStore {
     key: string,
     proves: ((folder: string) => boolean) | null = null,
   ): Promise<FileStat | null> {
-    const store = this.inner
-    if (!(store instanceof RAMIndexCacheStore)) return super.storedStat(key, proves)
+    const store = this.ram()
+    if (store === null) return super.storedStat(key, proves)
     const answer = await this.read((terms, served, now) =>
       store.rs.storedStat(key, terms, served, now),
     )
@@ -166,8 +183,10 @@ export class IndexView extends IndexCacheStore {
   }
 
   override async storedTree(key: string): Promise<Map<string, FileStat> | null> {
-    const store = this.inner
-    if (!(store instanceof RAMIndexCacheStore)) return super.storedTree(key)
+    // A gated tree asks the gate of each folder as the walk reaches it,
+    // which the host's walk does once a folder.
+    const store = this.ram()
+    if (store === null || this.mayServeListing !== undefined) return super.storedTree(key)
     const answer = await this.read((terms, served, now) =>
       store.rs.storedTree(key, terms, served, now),
     )
@@ -212,8 +231,8 @@ export class IndexView extends IndexCacheStore {
   }
 
   override getMany(vfsPaths: readonly string[]): Promise<Map<string, FileStat>> {
-    const store = this.inner
-    if (store instanceof RAMIndexCacheStore)
+    const store = this.ram()
+    if (store !== null)
       return this.fence(() => {
         const [prefix, owned, nested] = this.terms()
         return Promise.resolve(store.rs.getMany([...new Set(vfsPaths)], prefix, owned, nested))

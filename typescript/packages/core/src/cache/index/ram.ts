@@ -54,9 +54,9 @@ function rowsOf(entries: readonly (readonly [string, FileStat])[]): [string, Fil
 /**
  * In-memory index cache, kept by mirage-rs (`rs`). Each path's row, each
  * folder's listing and the tombstones a complete re-list diffs against live
- * in the Rust store; the rows are this host's own objects. A write into a
- * large folder costs what it changes, not its size, and a stored stat,
- * listing or subtree read is one call.
+ * in the Rust store; the rows are this host's own objects. An invalidation in
+ * a large folder buries what changed since the last one, not every child,
+ * and a stored stat, listing or subtree read is one call.
  */
 export class RAMIndexCacheStore extends IndexCacheStore {
   readonly rs: RAMIndex<FileStat>

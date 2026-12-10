@@ -1,5 +1,5 @@
 use crate::cache::index::ram::{Listed, RAMIndex, folder_of, under_path};
-use crate::utils::path::Text;
+use crate::utils::path::{Text, rstrip_slash};
 
 /// The terms a mount's view puts on reading its store: which keys the
 /// mount owns, whether a listing may serve, and what its listing gate has
@@ -19,8 +19,9 @@ pub struct View<'a> {
     pub unverified: bool,
     /// The mount's listing gate is asked before a listing serves.
     pub gated: bool,
-    /// The gate's answers so far, by folder.
-    pub served: &'a [(&'a [u8], bool)],
+    /// The gate's answers so far: each folder, the stamp of the listing
+    /// it was asked about, and whether that listing may serve.
+    pub served: &'a [(&'a [u8], u64, bool)],
 }
 
 impl View<'_> {
@@ -45,16 +46,24 @@ impl View<'_> {
         }
     }
 
-    /// Whether the gate lets `folder`'s listing serve; None until it has
-    /// been asked.
-    fn serves(&self, folder: &[u8]) -> Option<bool> {
+    /// Whether the gate lets `folder`'s listing at `stamp` serve; None
+    /// until that listing has been asked about.
+    fn serves(&self, folder: &[u8], stamp: u64) -> Option<bool> {
         if !self.gated {
             return Some(true);
         }
         self.served
             .iter()
-            .find(|(held, _)| *held == folder)
-            .map(|(_, serves)| *serves)
+            .find(|(held, asked, _)| *held == folder && *asked == stamp)
+            .map(|(_, _, serves)| *serves)
+    }
+
+    /// Whether `key` is a nested mount's root, which the mount's listing
+    /// leaves to that mount.
+    fn nests(&self, key: &[u8]) -> bool {
+        self.nested
+            .iter()
+            .any(|nested| rstrip_slash(nested) == rstrip_slash(key))
     }
 }
 
@@ -69,12 +78,13 @@ pub enum Stored<'a, R> {
     /// where that folder's listing proves a name absent.
     Absent,
     /// The gate must say whether the folder's listing, at the version it
-    /// holds, may serve.
-    Ask(Text, Option<Text>),
+    /// holds, may serve; the answer holds for the listing at this stamp.
+    Ask(Text, Option<Text>, u64),
 }
 
-/// A gate question a read must have answered before it goes on.
-pub struct Ask(pub Text, pub Option<Text>);
+/// A gate question a read must have answered before it goes on: the
+/// folder, the version its listing holds, and the listing's stamp.
+pub struct Ask(pub Text, pub Option<Text>, pub u64);
 
 impl<R> RAMIndex<R> {
     /// A listing as the view serves it: owned, verified, with no child at
@@ -94,14 +104,17 @@ impl<R> RAMIndex<R> {
         }
         let mut listed = self.list_dir(path, child, now);
         if let Listed::Held {
-            children, version, ..
+            children,
+            version,
+            stamp,
+            ..
         } = &mut listed
         {
-            children.retain(|key| !view.nested.contains(&&key[..]) || view.owns(key));
-            match view.serves(path) {
+            children.retain(|key| !view.nests(key) || view.owns(key));
+            match view.serves(path, *stamp) {
                 Some(true) => {}
                 Some(false) => return Ok(Listed::Expired),
-                None => return Err(Ask(path.to_vec(), version.clone())),
+                None => return Err(Ask(path.to_vec(), version.clone(), *stamp)),
             }
         }
         Ok(listed)
@@ -115,7 +128,7 @@ impl<R> RAMIndex<R> {
         let folder = folder_of(key);
         let listing = match self.view_list(view, folder, Some(key), now) {
             Ok(listing) => listing,
-            Err(Ask(folder, version)) => return Stored::Ask(folder, version),
+            Err(Ask(folder, version, stamp)) => return Stored::Ask(folder, version, stamp),
         };
         if let Some(entries) = listing.entries() {
             if !entries.iter().any(|entry| &entry[..] == key) {
@@ -130,7 +143,7 @@ impl<R> RAMIndex<R> {
             .is_some_and(|named| named.iter().any(|entry| &entry[..] == key))
         {
             match self.view_list(view, key, Some(&[]), now) {
-                Err(Ask(folder, version)) => return Stored::Ask(folder, version),
+                Err(Ask(folder, version, stamp)) => return Stored::Ask(folder, version, stamp),
                 Ok(own) if own.entries().is_none() => return Stored::Pass,
                 Ok(_) => {}
             }
@@ -304,24 +317,69 @@ mod tests {
             gated: true,
             ..mount(&[])
         };
-        assert!(matches!(
-            store.stored_stat(&ask, b"/m/f", 1.0),
-            Stored::Ask(..)
-        ));
-        let served: [(&[u8], bool); 1] = [(b"/m", true)];
+        let Stored::Ask(folder, version, stamp) = store.stored_stat(&ask, b"/m/f", 1.0) else {
+            panic!("a gated listing is asked about");
+        };
+        assert_eq!((folder.as_slice(), version), (&b"/m"[..], None));
+        let served: [(&[u8], u64, bool); 1] = [(b"/m", stamp, true)];
         let yes = View {
             gated: true,
             served: &served,
             ..mount(&[])
         };
         assert_eq!(store.stored_stat(&yes, b"/m/f", 1.0), Stored::Row(&2));
-        let refused: [(&[u8], bool); 1] = [(b"/m", false)];
+        let refused: [(&[u8], u64, bool); 1] = [(b"/m", stamp, false)];
         let no = View {
             gated: true,
             served: &refused,
             ..mount(&[])
         };
         assert_eq!(store.stored_stat(&no, b"/m/f", 1.0), Stored::Pass);
+    }
+
+    #[test]
+    fn a_verdict_holds_only_for_the_listing_it_was_given_about() {
+        let mut store = store();
+        let ask = View {
+            gated: true,
+            ..mount(&[])
+        };
+        let Stored::Ask(_, _, stamp) = store.stored_stat(&ask, b"/m/f", 1.0) else {
+            panic!("a gated listing is asked about");
+        };
+        store.set_dir(
+            b"/m",
+            vec![(&b"g"[..], 5, false)],
+            None,
+            false,
+            true,
+            &[],
+            None,
+            None,
+            1.0,
+        );
+        let served: [(&[u8], u64, bool); 1] = [(b"/m", stamp, true)];
+        let stale = View {
+            gated: true,
+            served: &served,
+            ..mount(&[])
+        };
+        assert!(matches!(
+            store.stored_stat(&stale, b"/m/g", 1.0),
+            Stored::Ask(_, _, fresh) if fresh != stamp
+        ));
+    }
+
+    #[test]
+    fn a_nested_root_leaves_its_parent_listing_however_it_is_spelled() {
+        let mut store = store();
+        let nested: [&[u8]; 1] = [b"/m/n/"];
+        let listed = store
+            .stored_listing(&mount(&nested), b"/m", false, 1.0)
+            .ok()
+            .flatten()
+            .unwrap();
+        assert_eq!(listed, [b"/m/d".to_vec(), b"/m/f".to_vec()]);
     }
 
     #[test]

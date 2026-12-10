@@ -41,8 +41,17 @@ fn ask_py<'py>(
     py: Python<'py>,
     folder: &[u8],
     version: Option<&[u8]>,
+    stamp: u64,
 ) -> PyResult<Bound<'py, PyAny>> {
-    Ok(PyTuple::new(py, [from_utf8(py, folder)?, maybe_text(py, version)?])?.into_any())
+    Ok(PyTuple::new(
+        py,
+        [
+            from_utf8(py, folder)?,
+            maybe_text(py, version)?,
+            stamp.into_pyobject(py)?.into_any(),
+        ],
+    )?
+    .into_any())
 }
 
 /// A mount view's terms as the host hands them: the prefix (None for a
@@ -55,7 +64,7 @@ struct Terms<'a> {
     nested: Vec<Vec<u8>>,
     unverified: bool,
     gated: bool,
-    served: Vec<(Cow<'a, [u8]>, bool)>,
+    served: Vec<(Cow<'a, [u8]>, u64, bool)>,
 }
 
 impl<'a> Terms<'a> {
@@ -74,8 +83,8 @@ impl<'a> Terms<'a> {
         };
         let mut answers = Vec::new();
         for pair in served.try_iter()? {
-            let (folder, serves): (Bound<'_, PyAny>, bool) = pair?.extract()?;
-            answers.push((Cow::Owned(utf8_of(&folder)?.into_owned()), serves));
+            let (folder, stamp, serves): (Bound<'_, PyAny>, u64, bool) = pair?.extract()?;
+            answers.push((Cow::Owned(utf8_of(&folder)?.into_owned()), stamp, serves));
         }
         Ok(Self {
             prefix,
@@ -121,7 +130,7 @@ impl RAMIndex {
     fn view<'t>(
         terms: &'t Terms<'_>,
         nested: &'t [&'t [u8]],
-        served: &'t [(&'t [u8], bool)],
+        served: &'t [(&'t [u8], u64, bool)],
     ) -> View<'t> {
         View {
             prefix: terms.prefix.as_deref(),
@@ -250,6 +259,7 @@ impl RAMIndex {
                 version,
                 partial,
                 window,
+                ..
             } => (2, Some(children), version, partial, window),
         };
         let children = match children {
@@ -382,10 +392,10 @@ impl RAMIndex {
     ) -> PyResult<(u8, Bound<'py, PyAny>)> {
         let terms = Terms::of(prefix, owned, nested, unverified, gated, served)?;
         let nested: Vec<&[u8]> = terms.nested.iter().map(|text| &text[..]).collect();
-        let served: Vec<(&[u8], bool)> = terms
+        let served: Vec<(&[u8], u64, bool)> = terms
             .served
             .iter()
-            .map(|(folder, serves)| (&folder[..], *serves))
+            .map(|(folder, stamp, serves)| (&folder[..], *stamp, *serves))
             .collect();
         let view = Self::view(&terms, &nested, &served);
         let none = py.None().into_bound(py);
@@ -393,7 +403,9 @@ impl RAMIndex {
             Stored::Pass => (PASS, none),
             Stored::Row(row) => (ROW, row.bind(py).clone()),
             Stored::Absent => (ABSENT, none),
-            Stored::Ask(folder, version) => (ASK, ask_py(py, &folder, version.as_deref())?),
+            Stored::Ask(folder, version, stamp) => {
+                (ASK, ask_py(py, &folder, version.as_deref(), stamp)?)
+            }
         })
     }
 
@@ -452,17 +464,19 @@ impl RAMIndex {
     ) -> PyResult<(u8, Bound<'py, PyAny>)> {
         let terms = Terms::of(prefix, owned, nested, unverified, gated, served)?;
         let nested: Vec<&[u8]> = terms.nested.iter().map(|text| &text[..]).collect();
-        let served: Vec<(&[u8], bool)> = terms
+        let served: Vec<(&[u8], u64, bool)> = terms
             .served
             .iter()
-            .map(|(folder, serves)| (&folder[..], *serves))
+            .map(|(folder, stamp, serves)| (&folder[..], *stamp, *serves))
             .collect();
         let view = Self::view(&terms, &nested, &served);
         Ok(
             match self.inner.stored_listing(&view, &utf8_of(key)?, glob, now) {
                 Ok(None) => (PASS, py.None().into_bound(py)),
                 Ok(Some(children)) => (ROW, keys_py(py, &children)?.into_any()),
-                Err(Ask(folder, version)) => (ASK, ask_py(py, &folder, version.as_deref())?),
+                Err(Ask(folder, version, stamp)) => {
+                    (ASK, ask_py(py, &folder, version.as_deref(), stamp)?)
+                }
             },
         )
     }
@@ -485,10 +499,10 @@ impl RAMIndex {
     ) -> PyResult<(u8, Bound<'py, PyAny>)> {
         let terms = Terms::of(prefix, owned, nested, unverified, gated, served)?;
         let nested: Vec<&[u8]> = terms.nested.iter().map(|text| &text[..]).collect();
-        let served: Vec<(&[u8], bool)> = terms
+        let served: Vec<(&[u8], u64, bool)> = terms
             .served
             .iter()
-            .map(|(folder, serves)| (&folder[..], *serves))
+            .map(|(folder, stamp, serves)| (&folder[..], *stamp, *serves))
             .collect();
         let view = Self::view(&terms, &nested, &served);
         let key = utf8_of(key)?;
@@ -502,7 +516,9 @@ impl RAMIndex {
                 }
                 (ROW, out.into_any())
             }
-            Err(Ask(folder, version)) => (ASK, ask_py(py, &folder, version.as_deref())?),
+            Err(Ask(folder, version, stamp)) => {
+                (ASK, ask_py(py, &folder, version.as_deref(), stamp)?)
+            }
         })
     }
 }

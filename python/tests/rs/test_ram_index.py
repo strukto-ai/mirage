@@ -64,12 +64,25 @@ def test_a_mount_owns_nothing_below_a_nested_mount_nor_once_retired():
 def test_a_gated_listing_asks_then_serves_or_refuses():
     store, rows = _store()
     terms = ("/m", True, (), False, True)
-    asked = store.stored_stat("/m/f", *terms, [], 1.0)
-    assert asked == (Stored.ASK, ("/m", None))
-    served = store.stored_stat("/m/f", *terms, [("/m", True)], 1.0)
+    tag, (folder, version, stamp) = store.stored_stat("/m/f", *terms, [], 1.0)
+    assert (tag, folder, version) == (Stored.ASK, "/m", None)
+    served = store.stored_stat("/m/f", *terms, [("/m", stamp, True)], 1.0)
     assert served == (Stored.ROW, rows["f"])
-    refused = store.stored_stat("/m/f", *terms, [("/m", False)], 1.0)
+    refused = store.stored_stat("/m/f", *terms, [("/m", stamp, False)], 1.0)
     assert refused == (Stored.PASS, None)
+
+
+def test_a_verdict_lapses_once_its_listing_is_replaced():
+    store, rows = _store()
+    terms = ("/m", True, (), False, True)
+    _, (_, _, stamp) = store.stored_stat("/m/f", *terms, [], 1.0)
+    store.set_dir(
+        "/m", [("f", rows["f"])], None, False, True, (), None, None, 1.0
+    )
+    tag, (_, _, fresh) = store.stored_stat(
+        "/m/f", *terms, [("/m", stamp, True)], 1.0
+    )
+    assert (tag, fresh != stamp) == (Stored.ASK, True)
 
 
 def test_a_tree_reads_rows_by_their_path_below_it():

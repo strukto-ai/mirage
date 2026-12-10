@@ -69,8 +69,9 @@ class RAMIndexCacheStore(IndexCacheStore):
 
     Each path's row, each folder's listing and the tombstones a complete
     re-list diffs against live in the Rust store; the rows are this host's
-    own objects. A write into a large folder costs what it changes, not its
-    size, and a stored stat, listing or subtree read is one call.
+    own objects. An invalidation in a large folder buries what changed since
+    the last one, not every child, and a stored stat, listing or subtree
+    read is one call.
 
     Args:
         ttl (float): seconds a listing lives when its writer names no expiry.

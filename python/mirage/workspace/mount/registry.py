@@ -535,6 +535,7 @@ class MountRegistry:
                 listing_gate if m.read.policy is ReadPolicy.FRESH else None
             ),
             excluded_prefixes=lambda: self.excluded_prefixes(m),
+            owns_by_prefix=True,
         )
 
     def check_vfs_available(self, vfs: BaseVFS) -> None:

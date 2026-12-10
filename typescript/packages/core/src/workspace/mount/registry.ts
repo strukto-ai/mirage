@@ -439,6 +439,7 @@ export class MountRegistry {
         : undefined,
       () => this.excludedPrefixes(m),
       keepsVersions(m.write),
+      true,
     )
   }
 

@@ -69,9 +69,24 @@ describe('RAMIndex', () => {
   it('asks the gate of a listing, then serves or refuses it', () => {
     const [index, rows] = store()
     const terms: Terms = ['/m', true, [], false, true]
-    expect(index.storedStat('/m/f', terms, [], 1)).toEqual([Stored.ASK, ['/m', null]])
-    expect(index.storedStat('/m/f', terms, [['/m', true]], 1)).toEqual([Stored.ROW, rows.f])
-    expect(index.storedStat('/m/f', terms, [['/m', false]], 1)).toEqual([Stored.PASS, null])
+    const asked = index.storedStat('/m/f', terms, [], 1)
+    if (asked[0] !== Stored.ASK) throw new Error('a gated listing is asked about')
+    const [folder, version, stamp] = asked[1]
+    expect([folder, version]).toEqual(['/m', null])
+    expect(index.storedStat('/m/f', terms, [['/m', stamp, true]], 1)).toEqual([Stored.ROW, rows.f])
+    expect(index.storedStat('/m/f', terms, [['/m', stamp, false]], 1)).toEqual([Stored.PASS, null])
+  })
+
+  it('lets a verdict lapse once its listing is replaced', () => {
+    const [index, rows] = store()
+    const terms: Terms = ['/m', true, [], false, true]
+    const asked = index.storedStat('/m/f', terms, [], 1)
+    if (asked[0] !== Stored.ASK) throw new Error('a gated listing is asked about')
+    const stamp = asked[1][2]
+    index.setDir('/m', [['f', rows.f, false]], null, false, true, [], null, null, 1)
+    const again = index.storedStat('/m/f', terms, [['/m', stamp, true]], 1)
+    expect(again[0]).toBe(Stored.ASK)
+    expect(again[0] === Stored.ASK && again[1][2] !== stamp).toBe(true)
   })
 
   it('reads a tree by each row path below it', () => {

@@ -539,7 +539,7 @@ class RAMIndex:
         nested: Iterable[str],
         unverified: bool,
         gated: bool,
-        served: Iterable[tuple[str, bool]],
+        served: Iterable[tuple[str, int, bool]],
         now: float,
     ) -> tuple[int, Any]: ...
     def stored_listing(
@@ -551,7 +551,7 @@ class RAMIndex:
         nested: Iterable[str],
         unverified: bool,
         gated: bool,
-        served: Iterable[tuple[str, bool]],
+        served: Iterable[tuple[str, int, bool]],
         now: float,
     ) -> tuple[int, Any]: ...
     def stored_tree(
@@ -562,6 +562,6 @@ class RAMIndex:
         nested: Iterable[str],
         unverified: bool,
         gated: bool,
-        served: Iterable[tuple[str, bool]],
+        served: Iterable[tuple[str, int, bool]],
         now: float,
     ) -> tuple[int, Any]: ...
