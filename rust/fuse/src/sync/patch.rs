@@ -89,15 +89,6 @@ pub fn decode(input: &mut impl Read, stage: &Path, write_bodies: bool) -> Result
     }
     decoder.finish()?;
     let control = control.ok_or_else(|| archive("truncated"))?;
-    if write_bodies {
-        for (index, entry) in entries.iter().enumerate() {
-            if let msync::Entry::File(file) = entry
-                && file.size == 0
-            {
-                File::create(stage.join(index.to_string()))?.sync_all()?;
-            }
-        }
-    }
     Ok(Decoded { control, entries })
 }
 

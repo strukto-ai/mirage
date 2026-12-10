@@ -336,6 +336,16 @@ impl Guest {
         self.set_admission(false, mark.max(generation))
     }
 
+    /// Closes the admission `generation` opened, unless a newer generation
+    /// holds it: that one opened only after this one was closed.
+    pub fn close_own(&self, generation: u64) -> Result<()> {
+        let (_, mark) = self.admission()?;
+        if mark <= generation {
+            self.set_admission(false, generation)?;
+        }
+        Ok(())
+    }
+
     /// Where one run keeps its supervisor lock and what its shell carries
     /// back.
     pub fn run_dir(&self, run: &str) -> PathBuf {
@@ -390,6 +400,10 @@ impl Guest {
         }
         let (open, mark) = self.admission()?;
         if open && mark == generation {
+            // The open that wrote this may have failed before flushing it.
+            if let Some(folder) = self.admission_file.parent() {
+                sync_dir(folder)?;
+            }
             return Ok(json!({"admission": self.admission_json()?}));
         }
         if generation <= mark {
@@ -977,9 +991,13 @@ impl Guest {
         let _ = fs::remove_dir_all(&stage);
         let sealed = sealed?;
         fail::point("before_seal");
-        manifest.sealed = Some(sealed);
-        manifest.armed = None;
-        self.write_root(manifest)?;
+        // Change the caller's manifest only once the seal is stored, so a
+        // failed write leaves the run armed for `fail_run` to record.
+        let mut next = manifest.clone();
+        next.sealed = Some(sealed);
+        next.armed = None;
+        self.write_root(&next)?;
+        *manifest = next;
         fail::point("sealed");
         Ok(())
     }
@@ -1060,12 +1078,17 @@ impl Guest {
         } else {
             Proof::Empty
         };
+        // An armed run seals with the rules it was armed with, as `post` does.
+        let scratch = manifest
+            .armed
+            .as_ref()
+            .map_or_else(|| scratch.clone(), |armed| armed.scratch.clone());
         self.seal(
             &mut manifest,
             attempt,
             epoch,
             base,
-            scratch,
+            &scratch,
             None,
             proof,
             group.blocking,

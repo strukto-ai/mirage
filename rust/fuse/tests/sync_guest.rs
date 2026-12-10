@@ -781,6 +781,63 @@ fn refuses_a_run_armed_and_never_sealed_until_the_host_captures_it() {
 }
 
 #[test]
+fn recovers_an_armed_run_with_the_rules_it_was_armed_with() {
+    let mut guest = Guest::new("armed-rules");
+    guest.hydrate(&[]);
+    let request = guest.request("r1", json!({}));
+    let crashed = guest
+        .exec_command(&request, "true")
+        .env("MIRAGE_SYNC_FAIL", "armed")
+        .output()
+        .unwrap();
+    assert!(!crashed.status.success());
+    fs::write(guest.replica.join("notes.log"), "kept").unwrap();
+    guest.ok(json!({"op": "close_admission", "generation": request["generation"]}));
+    let sealed = guest.control(json!({
+        "op": "capture", "root": "work", "incarnation": INCARNATION, "epoch": 1,
+        "attempt": "r1", "base": 1, "scratch": {"exclude": ["*.log"], "include": []},
+    }));
+    assert_eq!(sealed["ok"], true, "{sealed}");
+    let captured = paths(&decode(&guest.transfer(&sealed["archive"])).1);
+    assert!(captured.contains(&"notes.log".to_owned()), "{captured:?}");
+}
+
+#[test]
+fn leaves_a_newer_admission_open_when_an_older_run_ends() {
+    let mut guest = Guest::new("stale-post");
+    guest.hydrate(&[]);
+    let request = guest.request("r1", json!({}));
+    let release = guest.base.join("release");
+    let script = format!(
+        "touch started; for _ in $(seq 3000); do [ -e '{}' ] && break; sleep 0.01; done",
+        release.display()
+    );
+    let mut running = guest
+        .exec_command(&request, &script)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !guest.replica.join("started").exists() {
+        assert!(running.try_wait().unwrap().is_none());
+        assert!(Instant::now() < deadline, "the program did not start");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    guest.ok(json!({"op": "close_admission", "generation": request["generation"]}));
+    let newer = request["generation"].as_u64().unwrap() + 1;
+    guest.ok(json!({"op": "open_admission", "generation": newer}));
+    fs::write(&release, "").unwrap();
+    running.wait().unwrap();
+    let state = guest.ok(json!({"op": "state"}));
+    assert_eq!(
+        state["admission"],
+        json!({"state": "open", "generation": newer}),
+        "{state}"
+    );
+}
+
+#[test]
 fn reports_a_live_supervisor_and_refuses_a_second_one() {
     let mut guest = Guest::new("live");
     guest.hydrate(&[]);
@@ -1119,6 +1176,7 @@ fn applies_a_patch_that_creates_the_working_folder() {
     guest.hydrate(&[]);
     let patch = guest.patch(&[
         ("sub", Node::Directory),
+        ("sub/empty", Node::File(Vec::new())),
         ("sub/f", Node::File(b"patched\n".to_vec())),
     ]);
     guest.head += 1;
@@ -1135,6 +1193,7 @@ fn applies_a_patch_that_creates_the_working_folder() {
         String::from_utf8_lossy(&outcome.stderr)
     );
     assert!(String::from_utf8_lossy(&outcome.stdout).starts_with("patched\n"));
+    assert_eq!(fs::read(cwd.join("empty")).unwrap(), b"");
     assert_eq!(outcome.frame["sealed"]["noop"], true);
 }
 
