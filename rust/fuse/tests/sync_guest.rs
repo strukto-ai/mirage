@@ -775,8 +775,14 @@ fn refuses_a_run_armed_and_never_sealed_until_the_host_captures_it() {
         .output()
         .unwrap();
     assert_ne!(output.status.code(), Some(0));
-    std::thread::sleep(Duration::from_millis(100));
-    assert_eq!(guest.root_state()["exec_active"], false);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while guest.root_state()["exec_active"] != false {
+        assert!(
+            Instant::now() < deadline,
+            "the dead supervisor still holds its run"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
 
     let refused = guest.exec("r2", json!({}), "touch ran");
     assert_eq!(refused.error(), "unsealed_run");
@@ -1039,7 +1045,8 @@ fn abandons_a_frame_nobody_reads_and_keeps_the_seal() {
     let mut child = guest
         .exec_command(
             &request,
-            "echo a > a; head -c 1000000 /dev/zero >&2 & sleep 0.2",
+            "echo a > a; (head -c 16384 /dev/zero; touch full; exec head -c 1000000 /dev/zero) >&2 & \
+             for _ in $(seq 2000); do [ -e full ] && break; sleep 0.01; done",
         )
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -1612,7 +1619,7 @@ if pid == 0:
         m[0:8] = b'%08d' % i; i += 1
         with open('bg', 'a') as log: log.write('x')
         time.sleep(0.01)
-\" </dev/null >/dev/null 2>&1; sleep 0.3";
+\" </dev/null >/dev/null 2>&1; for _ in $(seq 2000); do [ -s bg ] && break; sleep 0.01; done";
     let first = guest.exec("r1", json!({"group": run_group.to_string_lossy()}), script);
     assert!(first.started(), "{}", first.frame);
     assert!(
