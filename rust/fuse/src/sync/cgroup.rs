@@ -390,10 +390,15 @@ impl Cgroups {
         Ok(group)
     }
 
+    /// Whether a cgroup v2 hierarchy is mounted at the root.
+    pub fn v2_mounted(&self) -> bool {
+        self.root.join("cgroup.controllers").is_file()
+    }
+
     /// Whether cgroup v2 is here, the home is writable, and an empty child
     /// can actually be frozen.
     pub fn probe(&self) -> Value {
-        let v2 = self.root.join("cgroup.controllers").is_file();
+        let v2 = self.v2_mounted();
         let writable = fs::metadata(&self.home).is_ok_and(|meta| meta.is_dir())
             && rustix::fs::access(
                 &self.home,

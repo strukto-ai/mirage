@@ -639,10 +639,17 @@ pub fn run(paths: &Paths, raw: &str, argv: Vec<OsString>) -> ExitCode {
         line.insert("error".into(), failure.to_json());
         line
     };
-    if let Some(group) = &request.group
-        && !is_run_group(&guest.cgroups.home, group)
-    {
-        return refuse(refusal(bad("group must be <cgroup home>/<tag>/<run>")));
+    match &request.group {
+        Some(group) if !is_run_group(&guest.cgroups.home, group) => {
+            return refuse(refusal(bad("group must be <cgroup home>/<tag>/<run>")));
+        }
+        // A program outside every run group can keep writing after it
+        // exits, unseen by the freezer, so `post` could not prove the tree
+        // quiet.
+        None if guest.cgroups.v2_mounted() => {
+            return refuse(refusal(bad("group is required where cgroup v2 is mounted")));
+        }
+        _ => {}
     }
     let _exec_lock = match guest.hold_exec(&request.run) {
         Ok(file) => file,

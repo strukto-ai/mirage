@@ -581,6 +581,20 @@ fn does_not_run_a_program_it_could_not_enroll() {
 }
 
 #[test]
+fn refuses_a_program_without_a_group_where_cgroup_v2_is_mounted() {
+    let mut guest = Guest::new("no-group");
+    guest.hydrate(&[]);
+    let root = guest.base.join("v2");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("cgroup.controllers"), "freezer\n").unwrap();
+    guest.cgroup_root = root;
+    let request = guest.request("r1", json!({}));
+    let refused = guest.exec_request(&request, &["/bin/sh", "-c", "touch ran"]);
+    assert_eq!(refused.error(), "bad_request", "{}", refused.frame);
+    assert!(!guest.replica.join("ran").exists());
+}
+
+#[test]
 fn checks_admission_before_the_program_runs() {
     let guest = Guest::new("admission");
     fs::create_dir_all(&guest.replica).unwrap();
@@ -1620,7 +1634,7 @@ if pid == 0:
     // whole loop, so `m.bin` holds a counter the first seal never saw.
     let second = guest.exec(
         "r2",
-        json!({}),
+        json!({"group": guest.cgroup.join("tag1/run2").to_string_lossy()}),
         "s=$(stat -c %s bg); for _ in $(seq 500); do \
          [ \"$(stat -c %s bg)\" -ge $((s + 2)) ] && break; sleep 0.01; done",
     );
