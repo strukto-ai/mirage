@@ -4,7 +4,7 @@
 //! component at any depth; one with `/` is anchored at the replica root,
 //! and a whole-component `**` spans zero or more components.
 
-use super::{Failure, Result};
+use super::failure::{Failure, Result};
 
 /// Refuses a pattern outside the grammar every host checks too: empty, a
 /// leading `!`, a NUL, a leading or trailing `/`, an empty, `.` or `..`

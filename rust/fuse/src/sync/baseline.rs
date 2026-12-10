@@ -10,8 +10,8 @@ use std::path::Path;
 
 use sha2::{Digest as _, Sha256};
 
+use super::failure::{Failure, Result};
 use super::tree::{Info, Kind};
-use super::{Failure, Result};
 
 const MAGIC: &[u8; 8] = b"MSYNCBL1";
 

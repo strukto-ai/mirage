@@ -11,7 +11,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::{FRAME_BYTES, Failure, Result, atomic_write, json_bytes};
+use super::durable::atomic_write;
+use super::failure::{Failure, Result};
+use super::protocol::{FRAME_BYTES, json_bytes};
 
 /// `cgroup.events`: `(populated, frozen)`, each `None` when unreadable.
 pub fn read_events(path: &Path) -> (Option<bool>, Option<bool>) {

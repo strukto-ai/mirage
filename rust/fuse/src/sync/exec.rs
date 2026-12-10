@@ -18,13 +18,13 @@ use serde_json::{Map, Value, json};
 
 use super::cgroup::Group;
 use super::control::{Fields, parse_object};
+use super::fail;
+use super::failure::{Failure, Result};
+use super::guest::Paths;
 use super::guest::{Armed, Guest, Manifest, Source, unsealed_run};
 use super::pattern::Rules;
+use super::protocol::{CONTROL_VERSION, INLINE_BYTES, SYNC_MARK, is_identifier, json_bytes};
 use super::transfer::{self, Xfer, is_digest};
-use super::{
-    CONTROL_VERSION, Failure, INLINE_BYTES, Paths, Result, SYNC_MARK, fail, is_identifier,
-    json_bytes,
-};
 
 /// The status a run reports when `pre` refused it and nothing started.
 pub const NOT_STARTED: i32 = 125;

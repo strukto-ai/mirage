@@ -19,14 +19,25 @@ use sha2::{Digest as _, Sha256};
 
 use super::baseline::Baseline;
 use super::cgroup::{Cgroups, shared_writable};
+use super::durable::{atomic_write, now_ns, sync_dir};
+use super::fail;
+use super::failure::{Failure, Result};
+use super::patch;
 use super::pattern::Rules;
+use super::protocol::{
+    CONTROL_VERSION, MSYNC_REVISION, STATE_SCHEMA, SYNC_ADMISSION, SYNC_TRANSFERS, hex, json_bytes,
+};
 use super::scan::{self, Options};
 use super::transfer::{self, Xfer};
 use super::tree::Tree;
-use super::{
-    CONTROL_VERSION, Failure, MSYNC_REVISION, Paths, Result, STATE_SCHEMA, SYNC_ADMISSION,
-    SYNC_TRANSFERS, atomic_write, fail, hex, json_bytes, now_ns, patch, sync_dir,
-};
+
+/// Where the guest keeps its state and finds the run cgroups.
+#[derive(Clone, Debug)]
+pub struct Paths {
+    pub home: PathBuf,
+    pub cgroup_home: PathBuf,
+    pub cgroup_root: PathBuf,
+}
 
 /// A host patch the guest staged and has not finished applying.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]

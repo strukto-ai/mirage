@@ -21,9 +21,9 @@ use rustix::fs::Mode;
 use sha2::{Digest as _, Sha256};
 
 use super::baseline::{Baseline, Record};
+use super::failure::{Failure, Result};
 use super::pattern::Rules;
 use super::tree::{Info, Kind, Tree, join, no_entry, read_flags, split, stat_at, stat_fd};
-use super::{Failure, Result};
 
 /// The most entries one capture may walk, the move search included.
 pub const WALK_LIMIT: u64 = 1_000_000;

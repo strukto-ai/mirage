@@ -12,9 +12,11 @@ use std::process::ExitCode;
 use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value, json};
 
+use super::failure::{Failure, Result};
 use super::guest::Guest;
+use super::guest::Paths;
+use super::protocol::{CONTROL_VERSION, FRAME_BYTES, is_identifier, json_bytes};
 use super::transfer::{Xfer, is_digest};
-use super::{CONTROL_VERSION, FRAME_BYTES, Failure, Paths, Result, is_identifier, json_bytes};
 
 /// The most an integer field may be: what a JavaScript host keeps exact.
 pub const MAX_INT: u64 = msync::MAX_INT;
