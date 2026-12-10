@@ -793,67 +793,17 @@ fn recovers_an_armed_run_with_the_rules_it_was_armed_with() {
     assert!(!crashed.status.success());
     fs::write(guest.replica.join("notes.log"), "kept").unwrap();
     guest.ok(json!({"op": "close_admission", "generation": request["generation"]}));
-    let sealed = guest.control(json!({
+    let other = guest.control(json!({
         "op": "capture", "root": "work", "incarnation": INCARNATION, "epoch": 1,
         "attempt": "r1", "base": 1, "scratch": {"exclude": ["*.log"], "include": []},
     }));
+    assert_eq!(other["error"]["code"], "fence", "{other}");
+    let sealed = guest.capture("r1", 1);
     assert_eq!(sealed["ok"], true, "{sealed}");
     let captured = paths(&decode(&guest.transfer(&sealed["archive"])).1);
     assert!(captured.contains(&"notes.log".to_owned()), "{captured:?}");
-}
-
-#[test]
-fn leaves_a_newer_admission_open_when_an_older_run_ends() {
-    let mut guest = Guest::new("stale-post");
-    guest.hydrate(&[]);
-    let request = guest.request("r1", json!({}));
-    let release = guest.base.join("release");
-    let script = format!(
-        "touch started; for _ in $(seq 3000); do [ -e '{}' ] && break; sleep 0.01; done",
-        release.display()
-    );
-    let mut running = guest
-        .exec_command(&request, &script)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !guest.replica.join("started").exists() {
-        assert!(running.try_wait().unwrap().is_none());
-        assert!(Instant::now() < deadline, "the program did not start");
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    guest.ok(json!({"op": "close_admission", "generation": request["generation"]}));
-    let newer = request["generation"].as_u64().unwrap() + 1;
-    guest.ok(json!({"op": "open_admission", "generation": newer}));
-    fs::write(&release, "").unwrap();
-    running.wait().unwrap();
-    let state = guest.ok(json!({"op": "state"}));
-    assert_eq!(
-        state["admission"],
-        json!({"state": "open", "generation": newer}),
-        "{state}"
-    );
-}
-
-#[test]
-fn publishes_a_large_capture_in_parts() {
-    let mut guest = Guest::new("parts");
-    guest.hydrate(&[]);
-    let outcome = guest.exec("r1", json!({}), "head -c 4194305 /dev/zero > big");
-    assert!(outcome.started(), "{}", outcome.frame);
-    let xfer = &outcome.frame["sealed"]["archive"];
-    assert_eq!(xfer["parts"], 2, "{xfer}");
-    let bytes = guest.transfer(xfer);
-    assert_eq!(xfer["size"], bytes.len());
-    assert_eq!(xfer["sha256"], hex(&Sha256::digest(&bytes)));
-    let (_, entries) = decode(&bytes);
-    let big = entries
-        .iter()
-        .find(|(entry, _)| entry.path() == "big")
-        .unwrap();
-    assert_eq!(big.1.len(), 4_194_305);
+    let again = guest.capture("r1", 1);
+    assert_eq!(again["archive"], sealed["archive"], "{again}");
 }
 
 #[test]

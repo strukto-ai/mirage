@@ -336,16 +336,6 @@ impl Guest {
         self.set_admission(false, mark.max(generation))
     }
 
-    /// Closes the admission `generation` opened, unless a newer generation
-    /// holds it: that one opened only after this one was closed.
-    pub fn close_own(&self, generation: u64) -> Result<()> {
-        let (_, mark) = self.admission()?;
-        if mark <= generation {
-            self.set_admission(false, generation)?;
-        }
-        Ok(())
-    }
-
     /// Where one run keeps its supervisor lock and what its shell carries
     /// back.
     pub fn run_dir(&self, run: &str) -> PathBuf {
@@ -1062,6 +1052,11 @@ impl Guest {
             if armed.run != attempt || armed.epoch != epoch || armed.base != base {
                 return Err(unsealed_run(&armed.run));
             }
+            // An armed run seals with the rules it was armed with, as `post`
+            // does, so the same request always gets the same answer.
+            if armed.scratch != *scratch {
+                return Err(fence("Capture rules differ from the armed run"));
+            }
             if self.exec_active(attempt)? {
                 return Err(
                     Failure::new("exec_active", "The run's supervisor is still running")
@@ -1077,17 +1072,12 @@ impl Guest {
         } else {
             Proof::Empty
         };
-        // An armed run seals with the rules it was armed with, as `post` does.
-        let scratch = manifest
-            .armed
-            .as_ref()
-            .map_or_else(|| scratch.clone(), |armed| armed.scratch.clone());
         self.seal(
             &mut manifest,
             attempt,
             epoch,
             base,
-            &scratch,
+            scratch,
             None,
             proof,
             group.blocking,

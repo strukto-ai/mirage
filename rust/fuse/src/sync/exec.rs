@@ -349,7 +349,7 @@ fn post(guest: &Guest, request: &Request, status: i32) -> Result<Post> {
         .clone()
         .filter(|a| a.run == request.run && a.generation == request.generation)
         .ok_or_else(|| Failure::new("fence", "The run is no longer armed"))?;
-    guest.close_own(armed.generation)?;
+    guest.close_through(armed.generation)?;
     fail::point("closed");
     let mut froze = false;
     let mut blockers = Vec::new();
