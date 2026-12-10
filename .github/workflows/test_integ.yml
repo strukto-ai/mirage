@@ -3236,8 +3236,7 @@ jobs:
         working-directory: integ
         run: pnpm run wandb:conformance
 
-      # V8 flags are per process, so each turbofan facet runs in its own, on the
-      # platform its rss budgets were set on: Linux x64, Node 24.
+      # V8 flags are per process, so each turbofan facet runs in its own (Linux x64, Node 24).
       - name: Run the turbofan facets (typescript host)
         if: ${{ !cancelled() }}
         working-directory: integ

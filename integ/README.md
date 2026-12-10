@@ -897,8 +897,8 @@ peak RSS. `expect.rss` is `{min, max}` in MiB, from the resident set after a
 full gc before the command to Linux's peak mark (`VmHWM`) after it; `min`
 keeps a case that compiles nothing from passing. Only the TypeScript host runs
 the wasm modules, so both runners refuse `rss` on a target the Python host
-runs. V8's flags are set per process, so each facet is its own run, on Linux
-with Node 24, where the budgets were set:
+runs. V8's flags and the peak mark are per process, so each facet is its own
+run with one target, on Linux with Node 24, where the budgets were set:
 
 ```bash
 cd integ
