@@ -37,16 +37,16 @@ export interface Access {
 }
 
 /**
- * What a member runs as: `full`, a profile, or `none`. One given none runs
- * as the terminal's default, marked so, or has none, but for its creator,
- * who has full access then; in a terminal without profiles every member
- * has full access.
+ * What a member runs as: `admin` (no profile, no limits), a profile, or
+ * `none`. One given none runs as the terminal's default, marked so, or has
+ * none, but for its creator, an admin then; in a terminal without profiles
+ * every member is an admin.
  */
 export function accessLabel(member: Member, access: Access, creator: string | null): string {
-  if (access.profiles.length === 0 || member.full) return 'full'
+  if (access.profiles.length === 0 || member.full) return 'admin'
   if (member.given && member.profile !== null) return member.profile
   if (access.default_profile !== null) return `${access.default_profile} (default)`
-  return member.user_id === creator ? 'full' : 'none'
+  return member.user_id === creator ? 'admin' : 'none'
 }
 
 function formatAccess(access: Access, creator: string | null): string {
@@ -115,10 +115,10 @@ async function listCmd(terminal: string): Promise<void> {
 async function setCmd(
   terminal: string,
   member: string,
-  opts: { profile?: string; full?: boolean },
+  opts: { profile?: string; admin?: boolean },
 ): Promise<void> {
-  if ((opts.profile !== undefined) === (opts.full === true))
-    fail('give --profile NAME or --full', 2)
+  if ((opts.profile !== undefined) === (opts.admin === true))
+    fail('give --profile NAME or --admin', 2)
   const c = makeClient()
   await c.ensureRunning({ allowSpawn: false })
   const { access } = await accessOf(c, terminal)
@@ -139,7 +139,7 @@ async function setCmd(
   emit(given, () =>
     typeof given.profile === 'string'
       ? `${member} runs as ${given.profile} in ${terminal}.`
-      : `${member} has full access to ${terminal}.`,
+      : `${member} has admin access to ${terminal}.`,
   )
 }
 
@@ -158,15 +158,15 @@ async function rmCmd(terminal: string, member: string): Promise<void> {
   const now = accessLabel({ ...found, full: false, profile: null, given: false }, access, creator)
   emit({ user_id: found.user_id }, () => {
     if (now === 'none') return `${member} has no access to ${terminal} now.`
-    if (now === 'full') return `${member} has full access to ${terminal} now.`
+    if (now === 'admin') return `${member} has admin access to ${terminal} now.`
     return `${member} runs as ${now} in ${terminal} now.`
   })
 }
 
 /**
  * `mirage access`: who in a hosted terminal's team runs as which of its
- * profiles. Each member runs as the profile given them, with full access,
- * or as the terminal's default when given none.
+ * profiles. Each member runs as the profile given them, as an admin with no
+ * limits, or as the terminal's default when given none.
  */
 export function app(program: Command): Command {
   const access = program
@@ -184,8 +184,8 @@ export function app(program: Command): Command {
     .argument('<terminal>', 'The terminal')
     .argument('<member>', "The member's email or user ID")
     .option('--profile <name>', 'Run as this profile')
-    .option('--full', 'Give full access: no profile, no limits')
-    .description('Give a member a profile, or full access.')
+    .option('--admin', 'Give admin access: no profile, no limits')
+    .description('Give a member a profile, or admin access.')
     .action(setCmd)
 
   access

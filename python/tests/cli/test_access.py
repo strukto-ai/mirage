@@ -239,14 +239,14 @@ def access(
 
 def test_access_label_names_what_each_member_runs_as():
     assert (
-        access_label(member(full=True, given=True), access(), None) == "full"
+        access_label(member(full=True, given=True), access(), None) == "admin"
     )
     assert (
         access_label(member(profile="member", given=True), access(), None)
         == "member"
     )
     assert access_label(member(), access(), None) == "none"
-    assert access_label(member(user_id=OWNER), access(), OWNER) == "full"
+    assert access_label(member(user_id=OWNER), access(), OWNER) == "admin"
     assert (
         access_label(member(), access(default_profile="member"), OWNER)
         == "member (default)"
@@ -255,7 +255,7 @@ def test_access_label_names_what_each_member_runs_as():
         access_label(
             member(profile="gone", given=True), access(profiles=[]), None
         )
-        == "full"
+        == "admin"
     )
 
 
@@ -264,7 +264,7 @@ def test_list_shows_each_member_and_what_they_run_as(fake, tty):
     assert done.exit_code == 0, done.output
     assert done.stdout == (
         "MEMBER              NAME   ROLE    ACCESS\n"
-        "owner@example.com   Owner  owner   full\n"
+        "owner@example.com   Owner  owner   admin\n"
         "Member@Example.com         member  member\n"
         "\n"
         "profiles: member, designer\n"
@@ -277,10 +277,10 @@ def test_list_prints_the_server_answer_as_json(fake):
     assert json.loads(done.stdout) == fake.access
 
 
-def test_a_terminal_without_profiles_gives_all_full_access(fake, tty):
+def test_a_terminal_without_profiles_makes_all_admins(fake, tty):
     fake.access["profiles"] = []
     done = runner.invoke(app, ["access", "list", "company"])
-    assert "Member@Example.com         member  full\n" in done.stdout
+    assert "Member@Example.com         member  admin\n" in done.stdout
     assert "profiles: -\n" in done.stdout
 
 
@@ -303,14 +303,14 @@ def test_set_gives_a_member_found_by_email_a_profile(fake, tty):
     assert fake.seen[-1]["body"] == {"profile": "designer"}
 
 
-def test_set_gives_full_access_by_user_id(fake, tty):
-    done = runner.invoke(app, ["access", "set", "company", MEMBER, "--full"])
-    assert done.stdout == f"{MEMBER} has full access to company.\n"
+def test_set_gives_admin_access_by_user_id(fake, tty):
+    done = runner.invoke(app, ["access", "set", "company", MEMBER, "--admin"])
+    assert done.stdout == f"{MEMBER} has admin access to company.\n"
     assert fake.seen[-1]["body"] == {"full": True}
 
 
 def test_set_prints_the_server_answer_as_json(fake):
-    done = runner.invoke(app, ["access", "set", "company", MEMBER, "--full"])
+    done = runner.invoke(app, ["access", "set", "company", MEMBER, "--admin"])
     assert json.loads(done.stdout) == {
         "user_id": MEMBER,
         "full": True,
@@ -342,22 +342,23 @@ def test_rm_says_what_a_member_runs_as_once_their_own_is_gone(fake, tty):
         app, ["access", "rm", "company", "owner@example.com"]
     )
     assert (
-        creator.stdout == "owner@example.com has full access to company now.\n"
+        creator.stdout
+        == "owner@example.com has admin access to company now.\n"
     )
 
 
-@pytest.mark.parametrize("extra", [[], ["--profile", "member", "--full"]])
-def test_set_wants_a_profile_or_full_access(fake, extra):
+@pytest.mark.parametrize("extra", [[], ["--profile", "member", "--admin"]])
+def test_set_wants_a_profile_or_admin_access(fake, extra):
     done = runner.invoke(app, ["access", "set", "company", MEMBER, *extra])
     assert done.exit_code == 2
-    assert done.stderr == "give --profile NAME or --full\n"
+    assert done.stderr == "give --profile NAME or --admin\n"
     assert fake.seen == []
 
 
 @pytest.mark.parametrize(
     "verb",
     [
-        ["set", "company", "nobody@example.com", "--full"],
+        ["set", "company", "nobody@example.com", "--admin"],
         ["rm", "company", "usr_nobody"],
     ],
 )
@@ -385,7 +386,7 @@ def test_a_profile_the_terminal_lacks_is_refused_before_any_change(fake):
 
 
 @pytest.mark.parametrize(
-    "verb", [["set", "company", MEMBER, "--full"], ["rm", "company", MEMBER]]
+    "verb", [["set", "company", MEMBER, "--admin"], ["rm", "company", MEMBER]]
 )
 def test_a_change_that_fails_prints_the_answer(fake, verb):
     fake.broken = True
@@ -395,7 +396,7 @@ def test_a_change_that_fails_prints_the_answer(fake, verb):
 
 
 @pytest.mark.parametrize(
-    "verb", [["set", "company", MEMBER, "--full"], ["rm", "company", MEMBER]]
+    "verb", [["set", "company", MEMBER, "--admin"], ["rm", "company", MEMBER]]
 )
 def test_a_refused_change_says_who_changes_access(fake, verb):
     fake.refusal = "an API key cannot change who reaches what in a terminal"

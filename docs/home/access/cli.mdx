@@ -465,9 +465,9 @@ On a terminal, a command that changes something names its context first, as
 ## Member access
 
 On the hosted API, each member of a terminal's team runs as the profile given
-to them, with full access, or as the terminal's default profile when given
-none. With no default, a member given none reaches nothing, except the
-terminal's creator, who then has full access.
+to them, as an admin with no limits, or as the terminal's default profile when
+given none. With no default, a member given none reaches nothing, except the
+terminal's creator, who is then an admin.
 
 ```bash
 mirage context team acme
@@ -478,13 +478,13 @@ mirage access rm company dana@example.com
 
 | Command | Does |
 | --- | --- |
-| `mirage access list TERMINAL` | List the team's members and what each runs as: `full`, a profile, `none`, or the default marked `(default)`. |
-| `mirage access set TERMINAL MEMBER (--profile NAME \| --full)` | Give a member one of the terminal's profiles, or full access. |
+| `mirage access list TERMINAL` | List the team's members and what each runs as: `admin` (no profile, no limits), a profile, `none`, or the default marked `(default)`. |
+| `mirage access set TERMINAL MEMBER (--profile NAME \| --admin)` | Give a member one of the terminal's profiles, or admin access. |
 | `mirage access rm TERMINAL MEMBER` | Take back a member's own access; they run as the default again. |
 
-`MEMBER` is an email or a user ID. Only the terminal's creator and the team's
-owners and admins change access, logged in with `mirage login`; an API key
-cannot. A server with no per-member access, such as the one on this machine,
+`MEMBER` is an email or a user ID. Admin access does not let a member change
+access: only the terminal's creator and the team's owners and admins do,
+logged in with `mirage login`; an API key cannot. A server with no per-member access, such as the one on this machine,
 says so.
 
 ## Call any route

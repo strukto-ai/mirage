@@ -1524,7 +1524,7 @@ async def lifecycle(
     access = []
     for words in (
         ("list", "i"),
-        ("set", "i", "ann@example.com", "--full"),
+        ("set", "i", "ann@example.com", "--admin"),
         ("rm", "i", "ann@example.com"),
     ):
         code, _, err = await cli("access", *words)

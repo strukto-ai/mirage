@@ -172,19 +172,19 @@ describe('accessLabel', () => {
   })
 
   it('names what each member runs as', () => {
-    expect(accessLabel(member({ full: true, given: true }), access(), null)).toBe('full')
+    expect(accessLabel(member({ full: true, given: true }), access(), null)).toBe('admin')
     expect(accessLabel(member({ profile: 'member', given: true }), access(), null)).toBe('member')
     expect(accessLabel(member({}), access(), null)).toBe('none')
-    expect(accessLabel(member({ user_id: OWNER }), access(), OWNER)).toBe('full')
+    expect(accessLabel(member({ user_id: OWNER }), access(), OWNER)).toBe('admin')
     expect(accessLabel(member({}), access({ default_profile: 'member' }), OWNER)).toBe(
       'member (default)',
     )
   })
 
-  it('gives every member full access in a terminal without profiles', () => {
+  it('makes every member an admin in a terminal without profiles', () => {
     expect(
       accessLabel(member({ profile: 'gone', given: true }), access({ profiles: [] }), null),
-    ).toBe('full')
+    ).toBe('admin')
   })
 })
 
@@ -215,7 +215,7 @@ describe('mirage access', () => {
     expect(done.stdout).toBe(
       [
         'MEMBER              NAME   ROLE    ACCESS',
-        'owner@example.com   Owner  owner   full',
+        'owner@example.com   Owner  owner   admin',
         'Member@Example.com         member  member',
         '',
         'profiles: member, designer',
@@ -227,14 +227,14 @@ describe('mirage access', () => {
     expect(JSON.parse(json.stdout)).toEqual(fake.access)
   })
 
-  it('shows a terminal without profiles as full access for all', async () => {
+  it('shows a terminal without profiles as admin for all', async () => {
     fake.access.profiles = []
     const done = await runCli(['access', 'list', 'company'], env, { tty: true })
-    expect(done.stdout).toContain('Member@Example.com         member  full\n')
+    expect(done.stdout).toContain('Member@Example.com         member  admin\n')
     expect(done.stdout).toContain('profiles: -\n')
   })
 
-  it('gives a member found by email a profile, and full access by user ID', async () => {
+  it('gives a member found by email a profile, and admin access by user ID', async () => {
     const tty = process.stderr.isTTY
     process.stderr.isTTY = true
     try {
@@ -249,10 +249,10 @@ describe('mirage access', () => {
     } finally {
       process.stderr.isTTY = tty
     }
-    const full = await runCli(['access', 'set', 'company', MEMBER, '--full'], env)
-    expect(JSON.parse(full.stdout)).toEqual({ user_id: MEMBER, full: true, profile: null })
-    const human = await runCli(['access', 'set', 'company', MEMBER, '--full'], env, { tty: true })
-    expect(human.stdout).toBe(`${MEMBER} has full access to company.\n`)
+    const admin = await runCli(['access', 'set', 'company', MEMBER, '--admin'], env)
+    expect(JSON.parse(admin.stdout)).toEqual({ user_id: MEMBER, full: true, profile: null })
+    const human = await runCli(['access', 'set', 'company', MEMBER, '--admin'], env, { tty: true })
+    expect(human.stdout).toBe(`${MEMBER} has admin access to company.\n`)
     expect(fake.seen.filter((s) => s.method === 'PUT').map((s) => s.body)).toEqual([
       { profile: 'designer' },
       { full: true },
@@ -278,21 +278,21 @@ describe('mirage access', () => {
     const creator = await runCli(['access', 'rm', 'company', 'owner@example.com'], env, {
       tty: true,
     })
-    expect(creator.stdout).toBe('owner@example.com has full access to company now.\n')
+    expect(creator.stdout).toBe('owner@example.com has admin access to company now.\n')
   })
 
-  it('wants a profile or full access, not both or neither', async () => {
-    for (const extra of [[], ['--profile', 'member', '--full']]) {
+  it('wants a profile or admin access, not both or neither', async () => {
+    for (const extra of [[], ['--profile', 'member', '--admin']]) {
       const done = await runCli(['access', 'set', 'company', MEMBER, ...extra], env)
       expect(done.code).toBe(2)
-      expect(done.stderr).toBe('give --profile NAME or --full\n')
+      expect(done.stderr).toBe('give --profile NAME or --admin\n')
     }
     expect(fake.seen).toEqual([])
   })
 
   it('refuses a member the team does not have before any change', async () => {
     for (const verb of [
-      ['set', 'company', 'nobody@example.com', '--full'],
+      ['set', 'company', 'nobody@example.com', '--admin'],
       ['rm', 'company', 'usr_nobody'],
     ]) {
       const done = await runCli(['access', ...verb], env)
@@ -315,7 +315,7 @@ describe('mirage access', () => {
   it('prints the answer of a change that fails', async () => {
     fake.broken = true
     for (const verb of [
-      ['set', 'company', MEMBER, '--full'],
+      ['set', 'company', MEMBER, '--admin'],
       ['rm', 'company', MEMBER],
     ]) {
       const done = await runCli(['access', ...verb], env)
@@ -327,7 +327,7 @@ describe('mirage access', () => {
   it('says who changes access when the server refuses', async () => {
     fake.refusal = 'an API key cannot change who reaches what in a terminal; sign in to'
     for (const verb of [
-      ['set', 'company', MEMBER, '--full'],
+      ['set', 'company', MEMBER, '--admin'],
       ['rm', 'company', MEMBER],
     ]) {
       const done = await runCli(['access', ...verb], env)

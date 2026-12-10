@@ -57,11 +57,12 @@ class Access(TypedDict):
 
 
 def access_label(member: Member, access: Access, creator: str | None) -> str:
-    """What a member runs as: ``full``, a profile, or ``none``.
+    """What a member runs as: ``admin`` (no profile, no limits), a
+    profile, or ``none``.
 
     One given none runs as the terminal's default, marked so, or has
-    none, but for its creator, who has full access then; in a terminal
-    without profiles every member has full access.
+    none, but for its creator, an admin then; in a terminal without
+    profiles every member is an admin.
 
     Args:
         member (Member): the member.
@@ -72,12 +73,12 @@ def access_label(member: Member, access: Access, creator: str | None) -> str:
         str: what they run as.
     """
     if not access["profiles"] or member["full"]:
-        return "full"
+        return "admin"
     if member["given"] and member["profile"] is not None:
         return member["profile"]
     if access["default_profile"] is not None:
         return f"{access['default_profile']} (default)"
-    return "full" if member["user_id"] == creator else "none"
+    return "admin" if member["user_id"] == creator else "none"
 
 
 def format_access(access: Access, creator: str | None) -> str:
@@ -186,13 +187,13 @@ def set_cmd(
     profile: str | None = typer.Option(
         None, "--profile", help="Run as this profile."
     ),
-    full: bool = typer.Option(
-        False, "--full", help="Give full access: no profile, no limits."
+    admin: bool = typer.Option(
+        False, "--admin", help="Give admin access: no profile, no limits."
     ),
 ) -> None:
-    """Give a member a profile, or full access."""
-    if (profile is not None) == full:
-        fail("give --profile NAME or --full", exit_code=2)
+    """Give a member a profile, or admin access."""
+    if (profile is not None) == admin:
+        fail("give --profile NAME or --admin", exit_code=2)
     with make_client() as client:
         client.ensure_running(allow_spawn=False)
         access, _ = access_of(client, terminal)
@@ -220,7 +221,7 @@ def set_cmd(
         human=lambda d: (
             f"{member} runs as {named} in {terminal}."
             if isinstance(named, str)
-            else f"{member} has full access to {terminal}."
+            else f"{member} has admin access to {terminal}."
         ),
     )
 
@@ -251,8 +252,8 @@ def rm_cmd(
     )
     if now == "none":
         said = f"{member} has no access to {terminal} now."
-    elif now == "full":
-        said = f"{member} has full access to {terminal} now."
+    elif now == "admin":
+        said = f"{member} has admin access to {terminal} now."
     else:
         said = f"{member} runs as {now} in {terminal} now."
     emit({"user_id": found["user_id"]}, human=lambda d: said)
