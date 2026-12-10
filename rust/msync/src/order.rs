@@ -1,5 +1,5 @@
 //! The rules that hold between entries: path form, strict order, nothing
-//! below a non-directory, a hydrate's parents present, and the limits.
+//! below a non-directory, a whole tree's parents present, and the limits.
 
 use std::cmp::Ordering;
 
@@ -61,7 +61,7 @@ impl Order {
         if self.parents.last().is_some_and(|(_, directory)| !directory) {
             return Err(Reason::Contradiction);
         }
-        if self.purpose == Purpose::Hydrate {
+        if self.purpose.is_whole_tree() {
             let parented = match path::parent(path) {
                 None => true,
                 Some(parent) => self.parents.last().is_some_and(|(last, _)| last == parent),

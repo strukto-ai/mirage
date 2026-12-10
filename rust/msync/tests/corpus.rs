@@ -171,7 +171,7 @@ fn chunkings(len: usize) -> Vec<Vec<usize>> {
 #[test]
 fn every_case_decodes_as_its_reason_says() {
     let cases = cases();
-    assert_eq!(cases.len(), 60);
+    assert_eq!(cases.len(), 64);
     for case in &cases {
         let whole = decode(&case.bytes, &[case.bytes.len().max(1)]);
         for sizes in chunkings(case.bytes.len()) {

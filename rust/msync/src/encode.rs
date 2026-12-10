@@ -168,7 +168,7 @@ mod tests {
         let (epoch, attempt, base, target) = match purpose {
             Purpose::Hydrate => (None, None, None, Some(1)),
             Purpose::Apply => (None, None, Some(1), Some(2)),
-            Purpose::Capture => (Some(1), Some("a".to_owned()), Some(1), None),
+            Purpose::Capture | Purpose::Image => (Some(1), Some("a".to_owned()), Some(1), None),
         };
         Control {
             purpose,
@@ -243,6 +243,26 @@ mod tests {
             Encoder::new(&bad, &mut Vec::new()).err(),
             Some(Reason::Field)
         );
+    }
+
+    #[test]
+    fn refuses_a_remove_or_an_orphan_in_a_whole_tree() {
+        let remove = Entry::Remove(Remove {
+            path: "a".to_owned(),
+        });
+        for purpose in [Purpose::Hydrate, Purpose::Image] {
+            let mut out = Vec::new();
+            let mut encoder = Encoder::new(&control(purpose), &mut out).unwrap();
+            assert_eq!(encoder.entry(&remove, &mut out), Err(Reason::Contradiction));
+            let mut encoder = Encoder::new(&control(purpose), &mut out).unwrap();
+            assert_eq!(
+                encoder.entry(&directory("a/b"), &mut out),
+                Err(Reason::Contradiction)
+            );
+        }
+        let mut out = Vec::new();
+        let mut encoder = Encoder::new(&control(Purpose::Capture), &mut out).unwrap();
+        encoder.entry(&remove, &mut out).unwrap();
     }
 
     #[test]
