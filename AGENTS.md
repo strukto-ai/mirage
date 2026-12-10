@@ -165,7 +165,7 @@ own module stays beside it.
   verb (`mcp`, `workspace create`), as the TypeScript CLI awaits it. That
   is the one exception to imports at the top;
   `scripts/check_cli_cold_start.py` gates both hosts.
-- Never swallow an exception. Log it with `logger.debug` or let it
+- Never swallow an exception. Log it at debug (see Production) or let it
   propagate.
 - Never annotate as `object`. Use `FlagValue`, `JsonValue`, `str | PathSpec`,
   `Accessor`, `IndexCacheStore | None`, `StatFn`, or a one-member `Enum` for a
@@ -222,6 +222,32 @@ same PR.
   through a spec-bound `FlagView`, never raw. Generics own flag
   interpretation and parse once into a frozen struct; backend wrappers are
   wiring only.
+
+### Production
+
+Mirage runs inside someone else's process (AWS Lambda, a Worker, a stdio
+MCP server), where the log level drives alerting and stdout may carry a
+protocol. A diagnostic never pages anyone and never lands on stdout.
+
+- Pick the level by who has to act. An outcome the shell already reports
+  to the agent, or a fallback the command recovers from (a missing file, a
+  failed probe, a listing check that could not run), is debug. Warning is
+  for harm nobody else will see (a stale cache left behind, a lock
+  reclaimed). Error is for a failure of the host process itself (a policy
+  that raised, a server route that broke).
+- One message, one level, in both languages. Python logs through
+  `logging.getLogger(__name__)`, which drops debug until the host sets up
+  logging.
+- TypeScript core has no such default, and Node prints `console.debug`
+  and `console.log` to stdout every time. Debug goes through the module's
+  silent hook, called as `logger.debug?.(...)` and declared as
+  `export const logger: { debug?: (message: string) => void } = {}`;
+  warning and error use `console.warn` and `console.error`. Never point a
+  debug helper at `console.error` or `console.warn`, and add no new
+  `console.debug`.
+- A test that pins a diagnostic asserts its level on both hosts: `caplog`
+  with `levelno` in Python, a spy on the hook or the `console` method in
+  TypeScript.
 
 ### Docs
 
