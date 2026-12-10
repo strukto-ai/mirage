@@ -651,24 +651,23 @@ pub fn run(paths: &Paths, raw: &str, argv: Vec<OsString>) -> ExitCode {
         }
         _ => {}
     }
-    let _exec_lock = match guest.hold_exec(&request.run) {
-        Ok(file) => file,
-        Err(failure) => return refuse(refusal(failure)),
-    };
+    // The run lock is taken under the state lock, which `reclaim` holds
+    // while it removes the folders of runs no supervisor holds.
     let decided = (|| {
         let _lock = guest.lock()?;
+        let exec_lock = guest.hold_exec(&request.run)?;
         guest.reclaim()?;
-        pre(&guest, &request)
+        pre(&guest, &request).map(|pre| (exec_lock, pre))
     })();
-    match decided {
-        Ok(Pre::Started) => {}
-        Ok(Pre::Claimed(claim)) => {
+    let _exec_lock = match decided {
+        Ok((exec_lock, Pre::Started)) => exec_lock,
+        Ok((_, Pre::Claimed(claim))) => {
             let mut line = header(&request, false);
             line.insert("claim".into(), claim);
             return refuse(line);
         }
         Err(failure) => return refuse(refusal(failure)),
-    }
+    };
     let status = run_program(&guest, &request, &argv);
     let mut line = header(&request, true);
     line.insert("exit".into(), status.into());
