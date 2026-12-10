@@ -21,3 +21,4 @@ HOSTED = "strukto"
 HOSTED_URL = "https://api.strukto.ai"
 DEFAULT_PORT = 8765
 CONTEXT_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
+TEAM_HEADER = "x-strukto-team"

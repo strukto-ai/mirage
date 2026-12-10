@@ -134,7 +134,11 @@ async def pump(
 
 
 async def relay_codex(
-    host: str, port: int, url: str, token: Callable[[], str]
+    host: str,
+    port: int,
+    url: str,
+    token: Callable[[], str],
+    headers: dict[str, str] | None = None,
 ) -> None:
     """Serve ``codex exec-server forward`` on ``host:port``, until stopped.
 
@@ -152,15 +156,19 @@ async def relay_codex(
             URL, as ``ws://`` or ``wss://``.
         token (Callable[[], str]): the bearer token, asked for on every
             connection; empty sends none.
+        headers (dict[str, str] | None): sent with every connection, as
+            the team a login acts in is.
     """
 
     async def carry(incoming: ServerConnection) -> None:
         bearer = await run_blocking(token)
-        headers = {"Authorization": f"Bearer {bearer}"} if bearer else {}
+        sent = dict(headers or {})
+        if bearer:
+            sent["Authorization"] = f"Bearer {bearer}"
         try:
             upstream = await connect(
                 url,
-                additional_headers=headers,
+                additional_headers=sent,
                 max_size=None,
                 compression=None,
             )

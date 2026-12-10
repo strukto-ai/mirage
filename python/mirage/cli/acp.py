@@ -114,10 +114,14 @@ def acp_cmd(
     # Load the protocol relay only for this CLI verb.
     from mirage.server.acp.relay import relay_stdio  # noqa: PLC0415
 
-    async def relay(url: str, token: Callable[[], str]) -> None:
+    async def relay(
+        url: str, token: Callable[[], str], headers: dict[str, str]
+    ) -> None:
         server = mcp_server(workspace_of(url), session_id)
         try:
-            status = await relay_stdio(list(agent), url, token, server, root)
+            status = await relay_stdio(
+                list(agent), url, token, server, root, headers
+            )
         except FileNotFoundError:
             fail(f"acp: {agent[0]}: command not found", exit_code=127)
         if status != 0:

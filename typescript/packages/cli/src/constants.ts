@@ -20,3 +20,4 @@ export const HOSTED = 'strukto'
 export const HOSTED_URL = 'https://api.strukto.ai'
 export const DEFAULT_PORT = 8765
 export const CONTEXT_NAME = /^[a-z0-9][a-z0-9._-]{0,62}$/
+export const TEAM_HEADER = 'x-strukto-team'

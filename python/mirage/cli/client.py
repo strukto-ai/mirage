@@ -26,6 +26,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from mirage.cli.constants import TEAM_HEADER
 from mirage.cli.credentials import (
     LoginError,
     fresh_token,
@@ -131,10 +132,21 @@ class DaemonClient:
             self.held = fresh_token(login, path)
             return self.held
 
+    def team_header(self) -> dict[str, str]:
+        """The header naming the team the login acts in.
+
+        Returns:
+            dict[str, str]: the header; empty when the context names no
+                team.
+        """
+        team = self.settings.team
+        return {TEAM_HEADER: team} if team else {}
+
     def headers(self) -> dict[str, str]:
         """The headers every request sends: the trace context this
-        process's environment holds, and the bearer token."""
-        headers = trace_headers(os.environ)
+        process's environment holds, the team the login acts in, and the
+        bearer token."""
+        headers = {**trace_headers(os.environ), **self.team_header()}
         token = self.token()
         if token:
             headers["Authorization"] = f"Bearer {token}"

@@ -48,9 +48,15 @@ async function hasSession(
  */
 async function deleteWorkspace(client: DaemonClient, workspaceId: string): Promise<void> {
   const path = `/v1/workspaces/${encodeURIComponent(workspaceId)}`
-  const { context, url, idleGraceSeconds } = client.settings
+  const { context, url, idleGraceSeconds, team } = client.settings
   const attempt = (bearer: string): Promise<Response> =>
-    new DaemonClient({ context, url, idleGraceSeconds, authToken: bearer }).request('DELETE', path)
+    new DaemonClient({
+      context,
+      url,
+      idleGraceSeconds,
+      authToken: bearer,
+      ...(team !== undefined ? { team } : {}),
+    }).request('DELETE', path)
   let done = await attempt(client.held)
   if (done.status === 401 && client.settings.login !== undefined) {
     let fresh: string
@@ -82,7 +88,11 @@ export async function relayWorkspace(
   workspace: string | undefined,
   session: string | undefined,
   endpoint: 'mcp' | 'rpc',
-  relay: (url: string, token: () => Promise<string>) => Promise<void>,
+  relay: (
+    url: string,
+    token: () => Promise<string>,
+    headers: Record<string, string>,
+  ) => Promise<void>,
   allCalls = false,
 ): Promise<void> {
   const client = makeClient()
@@ -119,7 +129,7 @@ export async function relayWorkspace(
         (error: unknown) => (error instanceof Error ? error.message : String(error)),
       )
     }
-    if (refusal === undefined) await relay(url, () => client.token())
+    if (refusal === undefined) await relay(url, () => client.token(), client.teamHeader())
   } finally {
     if (minted) await deleteWorkspace(client, workspaceId)
   }

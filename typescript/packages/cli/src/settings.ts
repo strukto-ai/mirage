@@ -139,6 +139,8 @@ export interface DaemonSettings {
   idleGraceSeconds: number
   /** The `mirage login` made for this URL, used when no token is set. */
   login?: Login
+  /** The team the login acts in, which goes with its token. */
+  team?: string
 }
 
 /**
@@ -146,8 +148,8 @@ export interface DaemonSettings {
  * else the context's: a context made by `mirage login` keeps its URL, and
  * `local` follows config.toml. The token is `MIRAGE_TOKEN`, else, for
  * `local` only, config.toml's `auth_token`. With neither, the context's
- * login gives one when it was made for this URL, and then a local URL
- * takes the token file's.
+ * login gives one when it was made for this URL, acting in the context's
+ * team, and then a local URL takes the token file's.
  */
 export function loadDaemonSettings(
   options: {
@@ -185,6 +187,7 @@ export function loadDaemonSettings(
     const login = readLogin(loginPath(name, env))
     if (login !== null && login.url === rstripSlash(settings.url)) {
       settings.login = login
+      if (context.team !== null && context.team !== '') settings.team = context.team
       return settings
     }
   }

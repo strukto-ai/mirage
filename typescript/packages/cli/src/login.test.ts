@@ -45,7 +45,15 @@ import {
   writeLogin,
   type Login,
 } from './credentials.ts'
-import { browserLogin, metadataUrl, registerLoginCommands, tokenLogin } from './login.ts'
+import { runCli } from '../tests/fixtures/run_cli.ts'
+import {
+  browserLogin,
+  metadataUrl,
+  pickTeam,
+  registerLoginCommands,
+  teamsOf,
+  tokenLogin,
+} from './login.ts'
 import { buildProgram } from './main.ts'
 import { loadDaemonSettings, localUrl, resolveWorkspace } from './settings.ts'
 
@@ -655,5 +663,221 @@ describe('contexts', () => {
     expect(done.exitCode).toBe(0)
     expect(readFileSync(join(dir, 'config.toml'), 'utf-8')).toContain('port = 9100')
     expect(loadDaemonSettings().url).toBe('http://127.0.0.1:9100')
+  })
+})
+
+/**
+ * A server's `/v1/me` for a person in two teams, their own and acme: the
+ * team header names the team a call acts in, refused for one they are not
+ * in, while the token `key` acts as an API key and keeps its own team
+ * whatever the header says. `me` false answers as a server without teams.
+ */
+class FakeTeams {
+  url = ''
+  me = true
+  readonly asked: (string | undefined)[] = []
+  readonly teams: Record<string, unknown>[] = [
+    { id: 'team_own', kind: 'personal', name: 'Personal', slug: 'personal', role: 'owner' },
+    { id: 'team_acme', kind: 'org', name: 'acme', slug: 'acme-1', role: 'admin' },
+  ]
+  private server: Server | undefined
+
+  async start(): Promise<this> {
+    this.server = createServer((req, res) => {
+      const reply = (status: number, body: unknown): void => {
+        res.writeHead(status, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify(body))
+      }
+      const auth = req.headers.authorization ?? ''
+      const path = new URL(req.url ?? '/', this.url).pathname
+      if (path === '/v1/workspaces') {
+        reply(['Bearer person', 'Bearer key'].includes(auth) ? 200 : 401, { items: [] })
+        return
+      }
+      if (path !== '/v1/me' || !this.me) {
+        reply(404, { detail: 'Not Found' })
+        return
+      }
+      const header = req.headers['x-strukto-team']
+      const team = typeof header === 'string' ? header : undefined
+      this.asked.push(team)
+      if (auth === 'Bearer key') {
+        reply(200, { team_id: 'team_own', via: 'api_key', teams: this.teams })
+        return
+      }
+      if (team !== undefined && !this.teams.some((t) => t.id === team)) {
+        reply(403, { detail: 'not a member of that team' })
+        return
+      }
+      reply(200, { team_id: team ?? 'team_own', via: 'oauth', teams: [...this.teams, 'junk'] })
+    })
+    await new Promise<void>((resolve) => this.server?.listen(0, '127.0.0.1', resolve))
+    this.url = `http://127.0.0.1:${String((this.server.address() as AddressInfo).port)}`
+    return this
+  }
+
+  async stop(): Promise<void> {
+    this.server?.closeAllConnections()
+    await new Promise((resolve) => this.server?.close(resolve))
+  }
+}
+
+describe('teams', () => {
+  let dir: string
+  let fake: FakeTeams
+  let env: Record<string, string | undefined>
+
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'mirage-teams-'))
+    fake = await new FakeTeams().start()
+    env = {
+      MIRAGE_HOME: dir,
+      MIRAGE_CONTEXT: undefined,
+      MIRAGE_DAEMON_URL: undefined,
+      MIRAGE_TOKEN: undefined,
+    }
+  })
+
+  afterEach(async () => {
+    await fake.stop()
+    vi.restoreAllMocks()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  const login = (...args: string[]) =>
+    runCli(['login', fake.url, '--token', 'person', '--name', 'hosted', ...args], env)
+  const team = () => readContext('hosted', { MIRAGE_HOME: dir })?.team
+
+  it('logs in to the team named by its slug, name or ID', async () => {
+    for (const [named, id] of [
+      ['acme-1', 'team_acme'],
+      ['Personal', 'team_own'],
+      ['team_acme', 'team_acme'],
+    ]) {
+      const done = await login('--team', named ?? '')
+      expect(done.code, named).toBe(0)
+      expect(team(), named).toBe(id)
+    }
+    expect(fake.asked).toEqual([undefined, 'team_acme', undefined, undefined, 'team_acme'])
+  })
+
+  it('refuses a team the login is not in, and keeps nothing', async () => {
+    const done = await login('--team', 'nope')
+    expect(done.code).toBe(2)
+    expect(done.stderr).toBe(`no team 'nope' at ${fake.url}; its teams: personal, acme-1\n`)
+    expect(readContext('hosted', { MIRAGE_HOME: dir })).toBeNull()
+    expect(existsSync(join(dir, 'logins', 'hosted.json'))).toBe(false)
+  })
+
+  it('refuses a name two teams share', async () => {
+    fake.teams.push({ id: 'team_acme2', kind: 'org', name: 'acme', slug: 'acme-2', role: 'member' })
+    const done = await login('--team', 'acme')
+    expect(done.code).toBe(2)
+    expect(done.stderr).toBe("'acme' names 2 teams; give one of acme-1, acme-2\n")
+  })
+
+  it('says an API key keeps its own team', async () => {
+    const done = await runCli(
+      ['login', fake.url, '--token', 'key', '--name', 'hosted', '--team', 'acme'],
+      env,
+    )
+    expect(done.code).toBe(2)
+    expect(done.stderr).toBe(
+      `${fake.url} will not act in team 'acme' for this login: an API key, or a token that ` +
+        'names its own organization, keeps its own team\n',
+    )
+  })
+
+  it("keeps the context's team on a new login while the login still acts in it", async () => {
+    expect((await login('--team', 'acme')).code).toBe(0)
+    expect((await login()).code).toBe(0)
+    expect(team()).toBe('team_acme')
+    const key = await runCli(['login', fake.url, '--token', 'key', '--name', 'hosted'], env)
+    expect(key.code).toBe(0)
+    expect(team()).toBe('team_own')
+    writeContext('hosted', { url: fake.url, team: 'team_gone' }, { MIRAGE_HOME: dir })
+    expect((await login()).code).toBe(0)
+    expect(team()).toBe('team_own')
+    expect((await login()).code).toBe(0)
+    expect(team()).toBe('team_own')
+    expect(fake.asked.filter((t) => t === 'team_gone')).toEqual([])
+  })
+
+  it('wants a login and a server that names teams for --team', async () => {
+    const browser = await runCli(['login', fake.url, '--team', 'acme'], env)
+    expect(browser.code).toBe(2)
+    expect(browser.stderr).toBe(`${fake.url} publishes no login to act in a team with\n`)
+    fake.me = false
+    const none = await login('--team', 'acme')
+    expect(none.code).toBe(2)
+    expect(none.stderr).toBe(`${fake.url} names no teams to act in\n`)
+  })
+
+  it("lists the login's teams and switches the context to one", async () => {
+    expect((await login()).code).toBe(0)
+    const listed = await runCli(['context', 'team'], env)
+    expect(listed.code).toBe(0)
+    expect(JSON.parse(listed.stdout)).toEqual([
+      {
+        id: 'team_own',
+        name: 'Personal',
+        slug: 'personal',
+        kind: 'personal',
+        role: 'owner',
+        current: true,
+      },
+      { id: 'team_acme', name: 'acme', slug: 'acme-1', kind: 'org', role: 'admin', current: false },
+    ])
+    const tty = process.stderr.isTTY
+    process.stderr.isTTY = true
+    try {
+      const switched = await runCli(['context', 'team', 'acme-1'], env, { tty: true })
+      expect(switched.code).toBe(0)
+      expect(switched.stdout).toBe('Using team acme-1 in context hosted.\n')
+      expect(switched.stderr).toBe('hosted · team team_acme · team set\n')
+    } finally {
+      process.stderr.isTTY = tty
+    }
+    expect(team()).toBe('team_acme')
+    const json = await runCli(['context', 'team', 'Personal'], env)
+    expect(JSON.parse(json.stdout)).toEqual({ context: 'hosted', team: 'team_own' })
+    writeContext('hosted', { url: fake.url, team: null }, { MIRAGE_HOME: dir })
+    const table = await runCli(['context', 'team'], env, { tty: true })
+    expect(table.stdout).toBe(
+      [
+        '   NAME      SLUG      KIND      ROLE   ID',
+        '*  Personal  personal  personal  owner  team_own',
+        '   acme      acme-1    org       admin  team_acme',
+        '',
+      ].join('\n'),
+    )
+  })
+
+  it('says a context without a login, or a server without teams, has none to act in', async () => {
+    const local = await runCli(['context', 'team'], env)
+    expect(local.code).toBe(2)
+    expect(local.stderr).toBe('context local has no login to act in a team with\n')
+    writeContext('dev', { url: 'https://dev.example', team: null }, { MIRAGE_HOME: dir })
+    const remote = await runCli(['--context', 'dev', 'context', 'team', 'acme'], env)
+    expect(remote.code).toBe(2)
+    expect(remote.stderr).toBe(
+      'context dev has no login to act in a team with; run `mirage login https://dev.example --name dev`\n',
+    )
+    expect((await login()).code).toBe(0)
+    fake.me = false
+    const none = await runCli(['context', 'team'], env)
+    expect(none.code).toBe(2)
+    expect(none.stderr).toBe(`${fake.url} names no teams to act in\n`)
+  })
+
+  it('reads only the teams a /v1/me answer lists', () => {
+    expect(teamsOf(null)).toEqual([])
+    expect(teamsOf({ teams: 'none' })).toEqual([])
+    expect(teamsOf({ teams: [null, { id: 1 }, { id: 'team_x', name: 7 }] })).toEqual([
+      { id: 'team_x', name: '', slug: '', kind: '', role: '' },
+    ])
+    expect(() =>
+      pickTeam([{ id: 'team_x', name: '', slug: '', kind: '', role: '' }], 'y', 'u'),
+    ).toThrow("no team 'y' at u; its teams: team_x")
   })
 })

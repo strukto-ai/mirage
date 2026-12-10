@@ -12,7 +12,13 @@ from typer.testing import CliRunner
 
 from mirage.cli import credentials
 from mirage.cli.client import DaemonClient, DaemonUnreachable
-from mirage.cli.credentials import Login, remove_login, write_login
+from mirage.cli.credentials import (
+    Context,
+    Login,
+    remove_login,
+    write_context,
+    write_login,
+)
 from mirage.cli.main import app
 from mirage.cli.mcp import MCP_ENV_NAMES, has_session, relay_workspace
 from mirage.server.mcp import relay as mcp_relay
@@ -161,14 +167,16 @@ def stub_daemon(
     refused: frozenset[str] = frozenset(),
 ) -> Iterator[tuple[str, list[str]]]:
     """A daemon that makes every workspace ``minted``; it records each
-    request with the bearer it carried, and refuses a delete sent with a
-    bearer in ``refused``."""
+    request with the bearer it carried and the team it named, and refuses
+    a delete sent with a bearer in ``refused``."""
     calls: list[str] = []
 
     class Daemon(BaseHTTPRequestHandler):
         def answer(self) -> None:
             sent = self.headers.get("Authorization", "")
-            calls.append(f"{self.command} {self.path} {sent}")
+            team = self.headers.get("x-strukto-team")
+            named = f" team={team}" if team else ""
+            calls.append(f"{self.command} {self.path} {sent}{named}")
             self.rfile.read(int(self.headers.get("Content-Length") or 0))
             status = 201 if self.command == "POST" else 200
             if self.command == "DELETE" and sent in refused:
@@ -211,12 +219,31 @@ def test_a_relay_that_outlives_its_login_still_deletes_its_workspace(
     with stub_daemon() as (url, calls):
         _logged_in(url, monkeypatch, tmp_path)
 
-        async def relay(endpoint: str, token) -> None:
+        async def relay(endpoint: str, token, headers) -> None:
             assert token() == "from-login"
             remove_login()
 
         relay_workspace(tree / "workspace.yaml", None, None, "mcp", relay)
     assert "DELETE /v1/workspaces/minted Bearer from-login" in calls
+
+
+def test_a_relay_acts_in_its_login_team_and_deletes_there(
+    tree, tmp_path, monkeypatch
+):
+    handed: list[dict[str, str]] = []
+    with stub_daemon() as (url, calls):
+        _logged_in(url, monkeypatch, tmp_path)
+        write_context("local", Context(team="team_acme"))
+
+        async def relay(endpoint: str, token, headers) -> None:
+            handed.append(headers)
+
+        relay_workspace(tree / "workspace.yaml", None, None, "mcp", relay)
+    assert handed == [{"x-strukto-team": "team_acme"}]
+    assert (
+        "DELETE /v1/workspaces/minted Bearer from-login team=team_acme"
+        in calls
+    )
 
 
 def test_a_relay_deletes_its_workspace_on_its_own_server(
@@ -225,7 +252,7 @@ def test_a_relay_deletes_its_workspace_on_its_own_server(
     with stub_daemon() as (url, calls), stub_daemon() as (other, elsewhere):
         _logged_in(url, monkeypatch, tmp_path)
 
-        async def relay(endpoint: str, token) -> None:
+        async def relay(endpoint: str, token, headers) -> None:
             token()
             monkeypatch.setenv("MIRAGE_DAEMON_URL", other)
 
@@ -256,7 +283,7 @@ def test_a_relay_refreshes_an_ended_token_to_delete_its_workspace(
             token_endpoint="https://clerk.example.com/oauth/token",
         )
 
-        async def relay(endpoint: str, token) -> None:
+        async def relay(endpoint: str, token, headers) -> None:
             assert token() == "from-login"
             login.expires_at = time.time() - 1
             write_login(login)
@@ -283,7 +310,7 @@ def test_a_relay_deletes_its_workspace_without_waiting_on_a_refresh(
             token_endpoint="https://clerk.example.com/oauth/token",
         )
 
-        async def relay(endpoint: str, token) -> None:
+        async def relay(endpoint: str, token, headers) -> None:
             assert token() == "from-login"
             login.expires_at = time.time() + 10
             write_login(login)
@@ -349,7 +376,7 @@ def relayed(monkeypatch):
     handed."""
     seen: list[str] = []
 
-    async def relay_stdio(url: str, token) -> None:
+    async def relay_stdio(url: str, token, headers) -> None:
         seen.append(f"{url} {token()}")
 
     monkeypatch.setattr(mcp_relay, "relay_stdio", relay_stdio)
@@ -439,7 +466,7 @@ def test_a_delete_it_cannot_refresh_a_token_for_is_reported(
             url, monkeypatch, tmp_path, expires_at=time.time() + 3600
         )
 
-        async def relay(endpoint: str, token) -> None:
+        async def relay(endpoint: str, token, headers) -> None:
             assert token() == "from-login"
             login.expires_at = time.time() - 1
             write_login(login)

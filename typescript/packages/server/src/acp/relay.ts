@@ -362,8 +362,9 @@ export async function relayAgent(
  * Relay this process's ACP client to an agent (`argv`), its files the
  * workspace's: `url` is the workspace's `/v1/workspaces/:id/rpc`, and the
  * bearer token is asked for on every request, so a login refreshed while
- * the relay runs is sent; an empty one sends none. Resolves to the agent's
- * exit status.
+ * the relay runs is sent; an empty one sends none. `headers` go with every
+ * request, as the team a login acts in does. Resolves to the agent's exit
+ * status.
  */
 export async function relayStdio(
   argv: string[],
@@ -371,6 +372,7 @@ export async function relayStdio(
   token: () => Promise<string>,
   server: JsonRecord,
   root: string,
+  headers: Record<string, string> = {},
 ): Promise<number> {
   let ids = 0
   const call: WorkspaceCall = async (method, params) => {
@@ -383,6 +385,7 @@ export async function relayStdio(
         method: 'POST',
         headers: {
           ...traceHeaders(process.env),
+          ...headers,
           ...(bearer !== '' ? { Authorization: `Bearer ${bearer}` } : {}),
           'content-type': 'application/json',
         },

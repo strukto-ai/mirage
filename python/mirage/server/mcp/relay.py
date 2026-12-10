@@ -106,7 +106,11 @@ class McpRelay:
         )
 
 
-async def relay_stdio(url: str, token: Callable[[], str]) -> None:
+async def relay_stdio(
+    url: str,
+    token: Callable[[], str],
+    headers: dict[str, str] | None = None,
+) -> None:
     """Relay this process's stdio to a daemon's MCP endpoint.
 
     A tool call may run for as long as its command does, so reads are
@@ -117,6 +121,8 @@ async def relay_stdio(url: str, token: Callable[[], str]) -> None:
         token (Callable[[], str]): the bearer token, asked for on every
             request, so a login refreshed while the relay runs is sent;
             empty sends none.
+        headers (dict[str, str] | None): sent with every request, as the
+            team a login acts in is.
     """
 
     class Bearer(httpx2.Auth):
@@ -131,7 +137,7 @@ async def relay_stdio(url: str, token: Callable[[], str]) -> None:
     async with (
         httpx2.AsyncClient(
             auth=Bearer(),
-            headers=trace_headers(os.environ),
+            headers={**trace_headers(os.environ), **(headers or {})},
             timeout=httpx2.Timeout(30.0, read=None),
         ) as http,
         Client(streamable_http_client(url, http_client=http)) as upstream,

@@ -5,6 +5,7 @@ import os
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 
 import httpx
@@ -238,9 +239,24 @@ async def test_answers_the_agents_files_from_the_workspace(
             monkeypatch.setattr(relay.sys, "stdout", stdout)
             client.write("".join(json.dumps(m) + "\n" for m in PROMPT))
             client.flush()
+            teams: list[str | None] = []
+
+            async def note(request: httpx.Request) -> None:
+                teams.append(request.headers.get("x-strukto-team"))
+
+            monkeypatch.setattr(
+                relay.httpx,
+                "AsyncClient",
+                partial(httpx.AsyncClient, event_hooks={"request": [note]}),
+            )
             running = asyncio.create_task(
                 relay.relay_stdio(
-                    agent(tmp_path), url, lambda: "", SERVER, "/"
+                    agent(tmp_path),
+                    url,
+                    lambda: "",
+                    SERVER,
+                    "/",
+                    {"x-strukto-team": "team_acme"},
                 )
             )
             await asyncio.wait_for(stdout.done.wait(), 30)
@@ -268,6 +284,8 @@ async def test_answers_the_agents_files_from_the_workspace(
     methods = [m.get("method") for m in stdout.messages()]
     assert methods.count("session/update") == 1
     assert not {"fs/read_text_file", "fs/write_text_file"} & set(methods)
+    assert teams
+    assert set(teams) == {"team_acme"}
 
 
 @pytest.mark.asyncio

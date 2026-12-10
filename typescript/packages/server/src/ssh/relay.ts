@@ -146,13 +146,15 @@ export async function relaySsh(url: string, headers: Record<string, string>): Pr
  * refused before it reaches the token. Each side waits for the other to take
  * a message before it reads the next, so a slow reader holds nothing up in
  * memory. `url` is the workspace's `/v1/workspaces/:id/codex-exec` URL as
- * `ws://` or `wss://`; port 0 picks a free one.
+ * `ws://` or `wss://`; port 0 picks a free one. `headers` go with every
+ * connection, as the team a login acts in does.
  */
 export async function relayCodex(
   host: string,
   port: number,
   url: string,
   token: () => Promise<string>,
+  headers: Record<string, string> = {},
 ): Promise<void> {
   const server = new WebSocketServer({
     host,
@@ -190,9 +192,9 @@ export async function relayCodex(
     token().then(
       (bearer) => {
         if (incoming.readyState !== WebSocket.OPEN) return
-        const headers: Record<string, string> =
-          bearer === '' ? {} : { Authorization: `Bearer ${bearer}` }
-        const socket = new WebSocket(url, { headers, perMessageDeflate: false })
+        const sent: Record<string, string> =
+          bearer === '' ? headers : { ...headers, Authorization: `Bearer ${bearer}` }
+        const socket = new WebSocket(url, { headers: sent, perMessageDeflate: false })
         upstream = socket
         socket.once('open', () => {
           for (const [data, isBinary] of held.splice(0)) socket.send(data, { binary: isBinary })

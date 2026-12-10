@@ -17,6 +17,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Command } from 'commander'
 import { DaemonConfigError } from '@struktoai/mirage-server/daemon_config'
+import { app as registerAccessCommands } from './access.ts'
 import { registerAcpCommand } from './acp.ts'
 import { registerApiCommand } from './api.ts'
 import { DaemonUnreachable } from './client.ts'
@@ -91,6 +92,7 @@ export function buildProgram(): Command {
   registerLoginCommands(program)
   registerDaemonCommands(program)
   registerContextCommands(program)
+  registerAccessCommands(program)
   return program
 }
 

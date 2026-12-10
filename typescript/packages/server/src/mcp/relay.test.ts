@@ -170,13 +170,25 @@ describe('relayStdio', () => {
       stdin.write(JSON.stringify(message) + '\n')
     }
     let asked = 0
-    await relayStdio(`${base}/v1/workspaces/${id}/mcp`, () => {
-      asked += 1
-      return Promise.resolve('secret')
+    const original = globalThis.fetch
+    const teams: (string | null)[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      teams.push(new Headers(init?.headers).get('x-strukto-team'))
+      return original(input, init)
     })
+    await relayStdio(
+      `${base}/v1/workspaces/${id}/mcp`,
+      () => {
+        asked += 1
+        return Promise.resolve('secret')
+      },
+      { 'x-strukto-team': 'team_acme' },
+    )
     for (const n of [2, 3]) {
       expect(answers.get(n)?.result.tools.map((tool) => tool.name)).toContain('shell')
     }
     expect(asked).toBeGreaterThanOrEqual(3)
+    expect(teams.length).toBeGreaterThanOrEqual(3)
+    expect(teams.every((team) => team === 'team_acme')).toBe(true)
   })
 })

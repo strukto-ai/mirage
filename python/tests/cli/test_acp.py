@@ -122,8 +122,8 @@ def _acp(url: str, tmp_path, monkeypatch, answer):
     an exception to raise)."""
     seen: list[tuple[Any, ...]] = []
 
-    async def relay_stdio(agent, url, token, server, root) -> int:
-        seen.append((agent, url, token(), server, root))
+    async def relay_stdio(agent, url, token, server, root, headers) -> int:
+        seen.append((agent, url, token(), server, root, headers))
         if isinstance(answer, BaseException):
             raise answer
         return answer
@@ -155,6 +155,7 @@ def test_the_agent_runs_on_the_workspace_session_and_its_root(
             "tk",
             mcp_server("ws_1", "agent"),
             "/proj",
+            {},
         )
     ]
 

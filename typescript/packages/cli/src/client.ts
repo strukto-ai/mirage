@@ -34,6 +34,7 @@ import { readDaemonTable, validateDaemonTable } from '@struktoai/mirage-server/d
 import { traceHeaders } from '@struktoai/mirage-server/env'
 import { mirageHome } from '@struktoai/mirage-server/paths'
 
+import { TEAM_HEADER } from './constants.ts'
 import { ENV_AUTH_MODE, ENV_AUTH_TOKEN, ENV_DAEMON_PORT, ENV_IDLE_GRACE_SECONDS } from './env.ts'
 import { LoginError, freshToken, loginCommand, loginPath, readLogin } from './credentials.ts'
 import { errorOf } from './output.ts'
@@ -114,8 +115,18 @@ export class DaemonClient {
     return this.refreshing
   }
 
+  /** The header naming the team the login acts in; empty when it names none. */
+  teamHeader(): Record<string, string> {
+    const team = this.settings.team
+    return team !== undefined && team !== '' ? { [TEAM_HEADER]: team } : {}
+  }
+
   private async headers(extra?: Record<string, string>): Promise<Record<string, string>> {
-    const h: Record<string, string> = { ...traceHeaders(process.env), ...extra }
+    const h: Record<string, string> = {
+      ...traceHeaders(process.env),
+      ...this.teamHeader(),
+      ...extra,
+    }
     const token = await this.token()
     if (token !== '') h.Authorization = `Bearer ${token}`
     return h

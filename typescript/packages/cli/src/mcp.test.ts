@@ -20,7 +20,7 @@ import { join } from 'node:path'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type CliRun, runCli } from '../tests/fixtures/run_cli.ts'
 import { DaemonClient } from './client.ts'
-import { readLogin, removeLogin, writeLogin, type Login } from './credentials.ts'
+import { readLogin, removeLogin, writeContext, writeLogin, type Login } from './credentials.ts'
 import { ENV_DAEMON_URL, ENV_TOKEN } from './env.ts'
 import { MCP_ENV_NAMES, relayWorkspace } from './mcp.ts'
 
@@ -219,13 +219,18 @@ describe('mirage mcp over stdio', () => {
   })
 })
 
-async function stubDaemon(
-  refused: readonly string[] = [],
-): Promise<{ url: string; calls: string[]; close: () => Promise<void> }> {
+async function stubDaemon(refused: readonly string[] = []): Promise<{
+  url: string
+  calls: string[]
+  teams: (string | string[] | undefined)[]
+  close: () => Promise<void>
+}> {
   const calls: string[] = []
+  const teams: (string | string[] | undefined)[] = []
   const stub = createHttpServer((req, res) => {
     const sent = req.headers.authorization ?? ''
     calls.push(`${req.method ?? ''} ${req.url ?? ''} ${sent}`)
+    teams.push(req.headers['x-strukto-team'])
     const refresh = req.url === '/oauth/token'
     const refuse = req.method === 'DELETE' && refused.includes(sent)
     res.writeHead(refuse ? 401 : req.method === 'POST' && !refresh ? 201 : 200, {
@@ -239,6 +244,7 @@ async function stubDaemon(
   return {
     url: `http://127.0.0.1:${String((stub.address() as AddressInfo).port)}`,
     calls,
+    teams,
     close: () => {
       const closed = stub[Symbol.asyncDispose]()
       stub.closeAllConnections()
@@ -290,6 +296,23 @@ describe('relayWorkspace', () => {
     }
     expect(daemon.calls).toContain('DELETE /v1/workspaces/minted Bearer from-login')
     expect(readLogin()).toBeNull()
+  })
+
+  it("acts in its login's team, the relay and the delete as well", async () => {
+    const daemon = await stubDaemon()
+    try {
+      loggedIn(daemon.url)
+      writeContext('local', { url: '', team: 'team_acme' })
+      await relayWorkspace(writeConfig(), undefined, undefined, 'mcp', (_url, _token, headers) => {
+        expect(headers).toEqual({ 'x-strukto-team': 'team_acme' })
+        return Promise.resolve()
+      })
+    } finally {
+      await daemon.close()
+    }
+    expect(daemon.calls).toContain('DELETE /v1/workspaces/minted Bearer from-login')
+    expect(daemon.teams.length).toBeGreaterThan(1)
+    expect(daemon.teams.every((team) => team === 'team_acme')).toBe(true)
   })
 
   it('deletes its workspace on its own server', async () => {
