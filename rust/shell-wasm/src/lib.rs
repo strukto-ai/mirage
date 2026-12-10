@@ -1,6 +1,8 @@
 #[cfg(target_arch = "wasm32")]
 mod namespace;
 #[cfg(target_arch = "wasm32")]
+mod ram_index;
+#[cfg(target_arch = "wasm32")]
 mod session;
 
 use mirage_rs::shell::parse::SourceMap;

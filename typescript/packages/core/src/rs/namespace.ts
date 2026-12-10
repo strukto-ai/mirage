@@ -154,7 +154,7 @@ const PATCH_ROW = 32
 // Text crosses as UTF-8, a lone surrogate written as its own three bytes
 // (Python's `surrogatepass`), so a string arrives whole: `out` takes the
 // bytes from `at`, room for three per unit; the count written.
-function encodeInto(text: string, out: Uint8Array, at: number): number {
+export function encodeInto(text: string, out: Uint8Array, at: number): number {
   let used = at
   for (let i = 0; i < text.length; i++) {
     let code = text.charCodeAt(i)
@@ -184,7 +184,7 @@ function encodeInto(text: string, out: Uint8Array, at: number): number {
 // Text for the engine: as itself where it holds no surrogate, which the
 // engine's codec writes as UTF-8 with nothing allocated; as its bytes where
 // a surrogate might stand alone, which the codec would not keep.
-function encode(text: string): Item {
+export function encode(text: string): Item {
   for (let i = 0; i < text.length; i++) {
     if ((text.charCodeAt(i) & 0xf800) !== 0xd800) continue
     const out = new Uint8Array(3 * text.length)
@@ -194,7 +194,7 @@ function encode(text: string): Item {
 }
 
 // The inverse of `encodeInto`: a surrogate's three bytes read back as it.
-function decode(bytes: Uint8Array): string {
+export function decode(bytes: Uint8Array): string {
   if (bytes.length === 0) return ''
   const units = new Uint16Array(bytes.length)
   let used = 0
@@ -224,7 +224,7 @@ function decode(bytes: Uint8Array): string {
 
 // Text from the engine: a string where it is UTF-8, its bytes where it
 // holds a lone surrogate.
-function text(item: Item): string {
+export function text(item: Item): string {
   return typeof item === 'string' ? item : decode(item as Uint8Array)
 }
 
@@ -233,7 +233,7 @@ function text(item: Item): string {
 let heap = new Uint8Array()
 let words = new DataView(heap.buffer)
 
-function memory(wasm: Exports): Uint8Array {
+export function memory(wasm: Exports): Uint8Array {
   if (heap.buffer !== wasm.memory.buffer) {
     heap = new Uint8Array(wasm.memory.buffer)
     words = new DataView(wasm.memory.buffer)
@@ -241,11 +241,11 @@ function memory(wasm: Exports): Uint8Array {
   return heap
 }
 
-function maybeText(item: Item): string | null {
+export function maybeText(item: Item): string | null {
   return item === null ? null : text(item)
 }
 
-function float(value: number | null): Item {
+export function float(value: number | null): Item {
   if (value === null) return null
   const out = new Uint8Array(8)
   new DataView(out.buffer).setFloat64(0, value, true)

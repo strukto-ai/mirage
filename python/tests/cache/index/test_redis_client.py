@@ -26,7 +26,6 @@ from mirage.cache.index.redis import RedisIndexCacheStore
 from mirage.cache.manager import CacheManager
 from mirage.types import FileChangeKind, FileStat, FileType, PathSpec
 from mirage.utils.ids import SeededIdSource
-from mirage.workspace.mount.listing import stored_stat
 
 
 async def _unavailable_seed_flush():
@@ -538,10 +537,10 @@ async def test_repeated_seeds_preserve_final_snapshot_without_reviving_races(
         if race == "none":
             assert listing.entries == ["/dir/c"]
             assert listing.version == "dir-3"
-            assert await stored_stat(store, "/dir/c") == rows["/dir/c"]
+            assert await store.stored_stat("/dir/c") == rows["/dir/c"]
         else:
             assert listing.status == LookupStatus.EXPIRED
-            assert await stored_stat(store, "/dir/c") is None
+            assert await store.stored_stat("/dir/c") is None
         other = await store.list_dir("/other")
         if race in ("global-change", "missing-global"):
             assert other.status == LookupStatus.EXPIRED
@@ -1534,7 +1533,7 @@ async def test_delayed_authoritative_add_preserves_a_newer_publication(
     assert listing.partial_entries == ([] if peer_name == "a" else ["/dir/b"])
     assert listing.version is None
     assert not listing.window
-    assert await stored_stat(writer, "/dir/a") is None
+    assert await writer.stored_stat("/dir/a") is None
     if own_listing:
         assert (await writer.list_dir("/dir/a")).status in {
             LookupStatus.EXPIRED,

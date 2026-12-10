@@ -16,7 +16,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FileChangeKind, FileStat, FileType } from '../../types.ts'
 import { ManualClock } from '../../utils/clock.ts'
 import { SeededIdSource } from '../../utils/ids.ts'
-import { storedStat } from '../../workspace/mount/listing.ts'
 import { CacheManager } from '../manager.ts'
 import { LookupStatus, type IndexDirectory } from './config.ts'
 import { ENTRY_PREFIX, GENERATION_KEY, REGISTRY_PAGE } from './constants.ts'
@@ -654,10 +653,10 @@ ${script}`,
         if (race === 'none') {
           expect(listing.entries).toEqual(['/dir/c'])
           expect(listing.version).toBe('dir-3')
-          expect(await storedStat(store, '/dir/c')).toEqual(rows.get('/dir/c'))
+          expect(await store.storedStat('/dir/c')).toEqual(rows.get('/dir/c'))
         } else {
           expect(listing.status).toBe(LookupStatus.EXPIRED)
-          expect(await storedStat(store, '/dir/c')).toBeNull()
+          expect(await store.storedStat('/dir/c')).toBeNull()
         }
         const other = await store.listDir('/other')
         if (race === 'global-change' || race === 'missing-global') {
@@ -1094,7 +1093,7 @@ ${script}`,
       expect(listing.partialEntries).toEqual(peerName === 'a' ? [] : ['/dir/b'])
       expect(listing.version ?? null).toBeNull()
       expect(listing.window ?? false).toBe(false)
-      expect(await storedStat(store, '/dir/a')).toBeNull()
+      expect(await store.storedStat('/dir/a')).toBeNull()
       if (ownListing)
         expect([LookupStatus.EXPIRED, LookupStatus.NOT_FOUND]).toContain(
           (await store.listDir('/dir/a')).status,
@@ -1575,6 +1574,9 @@ type StoreRead =
   | 'entries'
   | 'listedThisCommand'
   | 'holdsSubtree'
+  | 'storedListing'
+  | 'storedStat'
+  | 'storedTree'
   | 'close'
 
 type Classified = keyof typeof COUNTING | keyof typeof NOT_COUNTING | StoreRead

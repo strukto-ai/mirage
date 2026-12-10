@@ -15,17 +15,18 @@
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from typing import Any
 
 import pytest
 from fakeredis.aioredis import FakeRedis
 
-from mirage.cache.index import LookupResult, LookupStatus
 from mirage.cache.index.constants import LISTING_TRUST_WINDOW
 from mirage.cache.index.ram import RAMIndexCacheStore
 from mirage.cache.index.redis import RedisIndexCacheStore
 from mirage.cache.index.scope import command_scope
 from mirage.core.github.config import GitHubConfig
 from mirage.core.github.stat import stat
+from mirage.rs.ram_index import RAMIndex, Stored, StoredRow
 from mirage.types import (
     MountMode,
     PathSpec,
@@ -503,18 +504,38 @@ async def test_an_unreachable_backend_keeps_the_listing(repo, caplog):
         await ws.close()
 
 
-def _row_stays_missing(store, key: str) -> None:
-    get = store.get
+class _Hidden:
+    """The Rust store under ``RAMIndexCacheStore``, one row of it never
+    there, however often a refill writes it."""
 
-    async def missing(path):
-        result = await get(path)
-        return (
-            LookupResult(status=LookupStatus.NOT_FOUND)
-            if (path == key)
-            else result
-        )
+    def __init__(self, rs: RAMIndex, key: str) -> None:
+        self._rs = rs
+        self._key = key
 
-    store.get = missing
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._rs, name)
+
+    def get(self, path: str) -> Any:
+        return None if path == self._key else self._rs.get(path)
+
+    def stored_stat(self, path: str, *terms: Any) -> StoredRow:
+        answer = self._rs.stored_stat(path, *terms)
+        if path == self._key and answer[0] == Stored.ROW:
+            return (Stored.PASS, None)
+        return answer
+
+    def stored_tree(self, path: str, *terms: Any) -> StoredRow:
+        tag, rows = self._rs.stored_tree(path, *terms)
+        stem = "" if path == "/" else path
+        below = self._key[len(stem) + 1 :]
+        if tag == Stored.ROW and self._key.startswith(stem + "/"):
+            if below in rows:
+                return (Stored.PASS, None)
+        return (tag, rows)
+
+
+def _row_stays_missing(store: RAMIndexCacheStore, key: str) -> None:
+    store.rs = _Hidden(store.rs, key)  # type: ignore[assignment]
 
 
 # A listed child whose row is still missing after the eviction refill is
@@ -567,9 +588,10 @@ async def test_a_row_missing_after_its_relist_relists_once(repo):
             assert await repo.count("dir") == 1, command
 
 
-# A warm tree walk reads the root listing once: the version the liveness
-# probe read is the one the in-memory tree is matched against, and the
-# root stat find and du make reads nothing.
+# A warm tree walk reads the root listing once, inside the store's own
+# subtree read: no listing read beside it, the version the liveness probe
+# read is the one the in-memory tree is matched against, and the root stat
+# find and du make reads nothing.
 @pytest.mark.asyncio
 @pytest.mark.parametrize("line", ["find /gh", "du -a /gh"])
 async def test_a_warm_tree_walk_reads_the_root_listing_once(
@@ -582,5 +604,5 @@ async def test_a_warm_tree_walk_reads_the_root_listing_once(
         reads = _count_list_dirs(monkeypatch, ws.mount("/gh").index_store)
         await repo.run.record_requests()
         await _out(ws, line)
-        assert reads.count("/gh") == 1
+        assert reads.count("/gh") == 0
         assert await repo.counts() == (0, 0, 0)

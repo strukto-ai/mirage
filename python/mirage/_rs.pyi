@@ -476,3 +476,92 @@ class Namespace:
     def purge_under(
         self, directory: str, keep: Iterable[str], roots: Iterable[str]
     ) -> list[str]: ...
+
+# A listing as RAMIndex.list_dir answers it: 0 for none held, 1 for one
+# past its expiry, else 2 with its children, version, partial and window.
+ListedRow: TypeAlias = tuple[int, list[str] | None, str | None, bool, bool]
+
+class RAMIndex:
+    def __init__(self, ttl: float, directory: Any) -> None: ...
+    @property
+    def ttl(self) -> float: ...
+    def seed(
+        self,
+        entries: Mapping[str, Any],
+        children: Mapping[str, Sequence[str]],
+        expires_at: float,
+        version: str | None,
+    ) -> None: ...
+    def get(self, key: str) -> Any: ...
+    def entries(self) -> dict[str, Any]: ...
+    def get_many(
+        self,
+        keys: list[str],
+        prefix: str | None,
+        owned: bool,
+        nested: Iterable[str],
+    ) -> dict[str, Any]: ...
+    def put(self, key: str, row: Any) -> None: ...
+    def add_entry(
+        self, key: str, row: Any, expired_at: float | None, now: float
+    ) -> None: ...
+    def replace(self, key: str, row: Any) -> bool: ...
+    def list_dir(
+        self, key: str, child: str | None, now: float
+    ) -> ListedRow: ...
+    def set_dir(
+        self,
+        key: str,
+        entries: Iterable[tuple[str, Any]],
+        expired_at: float | None,
+        partial: bool,
+        evict: bool,
+        excluded: Iterable[str],
+        version: str | None,
+        refill: str | None,
+        now: float,
+    ) -> list[tuple[str, bool]] | None: ...
+    def refill_token(self) -> int: ...
+    def invalidate_missing(self, paths: Iterable[str], now: float) -> bool: ...
+    def invalidate_entry(self, key: str) -> None: ...
+    def invalidate_dir(self, key: str) -> None: ...
+    def invalidate_prefix(
+        self, key: str, excluded: Iterable[str], remember: bool
+    ) -> None: ...
+    def holds_subtree(self, key: str) -> bool: ...
+    def invalidate(self, now: float) -> None: ...
+    def clear(self) -> None: ...
+    def stored_stat(
+        self,
+        key: str,
+        prefix: str | None,
+        owned: bool,
+        nested: Iterable[str],
+        unverified: bool,
+        gated: bool,
+        served: Iterable[tuple[str, bool]],
+        now: float,
+    ) -> tuple[int, Any]: ...
+    def stored_listing(
+        self,
+        key: str,
+        glob: bool,
+        prefix: str | None,
+        owned: bool,
+        nested: Iterable[str],
+        unverified: bool,
+        gated: bool,
+        served: Iterable[tuple[str, bool]],
+        now: float,
+    ) -> tuple[int, Any]: ...
+    def stored_tree(
+        self,
+        key: str,
+        prefix: str | None,
+        owned: bool,
+        nested: Iterable[str],
+        unverified: bool,
+        gated: bool,
+        served: Iterable[tuple[str, bool]],
+        now: float,
+    ) -> tuple[int, Any]: ...

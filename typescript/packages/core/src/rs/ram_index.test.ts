@@ -1,0 +1,104 @@
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import { describe, expect, it } from 'vitest'
+import { RAMIndex, RAW, Stored, type Terms } from './ram_index.ts'
+
+interface Row {
+  readonly name: string
+}
+
+function store(): [RAMIndex<Row>, { d: Row; f: Row; n: Row }] {
+  const rows = { d: { name: 'd' }, f: { name: 'f' }, n: { name: 'n' } }
+  const index = new RAMIndex<Row>(60)
+  index.setDir(
+    '/m',
+    [
+      ['d', rows.d, true],
+      ['f', rows.f, false],
+      ['n', rows.n, true],
+    ],
+    null,
+    false,
+    true,
+    [],
+    null,
+    null,
+    0,
+  )
+  return [index, rows]
+}
+
+describe('RAMIndex', () => {
+  it('hands a row back as the object the host kept', () => {
+    const [index, rows] = store()
+    expect(index.get('/m/f')).toBe(rows.f)
+    expect(index.storedStat('/m/f', RAW, [], 1)).toEqual([Stored.ROW, rows.f])
+    expect(index.storedStat('/m/zz', RAW, [], 1)).toEqual([Stored.ABSENT, null])
+    expect(index.storedStat('/m/f', RAW, [], 61)).toEqual([Stored.PASS, null])
+  })
+
+  it('keys a row whole through lone surrogates', () => {
+    const index = new RAMIndex<Row>(60)
+    const name = '\ud800-\udcff-😀'
+    const row = { name }
+    index.setDir('/d', [[name, row, false]], null, false, true, [], null, null, 0)
+    expect(index.listDir('/d', null, 1)[1]).toEqual([`/d/${name}`])
+    expect(index.get(`/d/${name}`)).toBe(row)
+  })
+
+  it('owns nothing below a nested mount nor once retired', () => {
+    const [index] = store()
+    const terms: Terms = ['/m', true, ['/m/n'], false, false]
+    expect(index.storedListing('/m', false, terms, [], 1)).toEqual([Stored.ROW, ['/m/d', '/m/f']])
+    const gone: Terms = ['/m', false, [], false, false]
+    expect(index.storedStat('/m/f', gone, [], 1)).toEqual([Stored.PASS, null])
+  })
+
+  it('asks the gate of a listing, then serves or refuses it', () => {
+    const [index, rows] = store()
+    const terms: Terms = ['/m', true, [], false, true]
+    expect(index.storedStat('/m/f', terms, [], 1)).toEqual([Stored.ASK, ['/m', null]])
+    expect(index.storedStat('/m/f', terms, [['/m', true]], 1)).toEqual([Stored.ROW, rows.f])
+    expect(index.storedStat('/m/f', terms, [['/m', false]], 1)).toEqual([Stored.PASS, null])
+  })
+
+  it('reads a tree by each row path below it', () => {
+    const [index, rows] = store()
+    expect(index.storedTree('/m', RAW, [], 1)).toEqual([Stored.PASS, null])
+    index.setDir('/m/d', [], null, false, true, [], null, null, 0)
+    index.setDir('/m/n', [], null, false, true, [], null, null, 0)
+    expect(index.storedTree('/m', RAW, [], 1)).toEqual([
+      Stored.ROW,
+      new Map([
+        ['d', rows.d],
+        ['f', rows.f],
+        ['n', rows.n],
+      ]),
+    ])
+  })
+
+  it('names the gone on a re-list and writes nothing for a retired token', () => {
+    const [index, rows] = store()
+    const token = String(index.refillToken())
+    expect(
+      index.setDir('/m', [['f', rows.f, false]], null, false, true, [], null, null, 1),
+    ).toEqual([
+      ['/m/d', true],
+      ['/m/n', true],
+    ])
+    expect(index.invalidateMissing(['/m/new'], 1)).toBe(true)
+    expect(index.setDir('/m', [], null, false, true, [], null, token, 1)).toBeNull()
+  })
+})

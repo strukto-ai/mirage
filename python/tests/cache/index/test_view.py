@@ -276,11 +276,18 @@ async def test_an_unlocked_view_waits_for_the_mutation_lock(method):
         await asyncio.gather(call, return_exceptions=True)
 
 
+# An awaiting store read is a window a mount can retire in; the RAM store
+# reads in one call, so a store that awaits stands for every other kind.
 @pytest.mark.asyncio
 async def test_batch_filters_requested_paths_before_and_after_the_read(
     monkeypatch,
 ):
-    store = RAMIndexCacheStore()
+    client = FakeRedis()
+    store = RedisIndexCacheStore(
+        client=client,
+        url="redis://localhost:6379/0",
+        key_prefix=f"view:[{uuid4()}]:",
+    )
     owned = {"/data/a", "/data/retired", "/data/unrequested"}
     asked = []
     entered = asyncio.Event()
@@ -315,6 +322,8 @@ async def test_batch_filters_requested_paths_before_and_after_the_read(
     finally:
         release.set()
         await asyncio.gather(reading, return_exceptions=True)
+        await store.close()
+        await client.aclose()
 
 
 @pytest.mark.asyncio

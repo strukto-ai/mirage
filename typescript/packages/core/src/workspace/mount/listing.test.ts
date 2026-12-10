@@ -23,16 +23,7 @@ import { BaseVFS } from '../../vfs/base.ts'
 import type { Handed } from '../../vfs/types.ts'
 import { type Clock, ManualClock } from '../../utils/clock.ts'
 import { Workspace } from '../workspace/workspace.ts'
-import {
-  beyondWindow,
-  entryAt,
-  indexKey,
-  keepListing,
-  keepTree,
-  storedListing,
-  storedStat,
-  storedTree,
-} from './listing.ts'
+import { beyondWindow, entryAt, indexKey, keepListing, keepTree } from './listing.ts'
 
 interface Node {
   name: string
@@ -421,13 +412,13 @@ describe('a kept listing', () => {
       seeds: new Map([['d', [new FileStat({ name: 'in.txt', type: FileType.FILE })]]]),
     })
     expect(await keepListing(index, '/m', seeded)).toEqual(['/m/d', '/m/v.txt'])
-    expect(await storedListing(index, '/m/d')).toEqual(['/m/d/in.txt'])
-    expect((await storedStat(index, '/m/d/in.txt'))?.name).toBe('in.txt')
-    await expect(storedStat(index, '/m/nope')).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await index.storedListing('/m/d')).toEqual(['/m/d/in.txt'])
+    expect((await index.storedStat('/m/d/in.txt'))?.name).toBe('in.txt')
+    await expect(index.storedStat('/m/nope')).rejects.toMatchObject({ code: 'ENOENT' })
     await keepListing(index, '/p', new DirListing({ entries: [file], partial: true }))
-    expect(await storedListing(index, '/p')).toBeNull()
+    expect(await index.storedListing('/p')).toBeNull()
     expect((await entryAt(index, '/p/v.txt', null))?.name).toBe('v.txt')
-    expect(await storedStat(index, '/p/other')).toBeNull()
+    expect(await index.storedStat('/p/other')).toBeNull()
   })
 
   it('keys the virtual path, and a glob its directory', () => {
@@ -505,9 +496,9 @@ describe('a tree read', () => {
       ['e', new FileStat({ name: 'e', type: FileType.DIRECTORY })],
     ])
     await keepTree(index, '/m', tree)
-    expect(await storedListing(index, '/m/d')).toEqual(['/m/d/new.txt'])
-    expect(await storedListing(index, '/m')).toEqual(['/m/d', '/m/e'])
-    expect(await storedListing(index, '/m/e')).toEqual([])
+    expect(await index.storedListing('/m/d')).toEqual(['/m/d/new.txt'])
+    expect(await index.storedListing('/m')).toEqual(['/m/d', '/m/e'])
+    expect(await index.storedListing('/m/e')).toEqual([])
   })
 })
 
@@ -516,12 +507,12 @@ describe('a window', () => {
     const index = new RAMIndexCacheStore()
     const day = new FileStat({ name: 'd3', type: FileType.DIRECTORY })
     await keepListing(index, '/w', new DirListing({ entries: [day], window: true }))
-    expect(await storedListing(index, '/w')).toEqual(['/w/d3'])
-    expect(await storedListing(index, '/w', true)).toBeNull()
-    expect(await storedStat(index, '/w/d1')).toBeNull()
+    expect(await index.storedListing('/w')).toEqual(['/w/d3'])
+    expect(await index.storedListing('/w', true)).toBeNull()
+    expect(await index.storedStat('/w/d1')).toBeNull()
     expect(await beyondWindow(index, '/w/d1')).toBe(true)
     expect(await beyondWindow(index, '/w/d3')).toBe(false)
-    expect(await storedTree(index, '/w')).toBeNull()
+    expect(await index.storedTree('/w')).toBeNull()
   })
 
   it('leaves a name beyond it to the backend', async () => {

@@ -1242,6 +1242,7 @@ fn run(request: Vec<Item>) -> Reply {
         "shell" => shell_call(engine, &op, &mut args),
         "task" => task_call(engine, &op, &mut args),
         "namespace" => crate::namespace::call(&op, &mut args),
+        "ram_index" => crate::ram_index::call(&op, &mut args),
         other => Err(format!("no engine target {other}")),
     })
 }

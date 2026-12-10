@@ -16,18 +16,19 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 import pytest
 import pytest_asyncio
 from fakeredis.aioredis import FakeRedis
 
-from mirage.cache.index import LookupResult, LookupStatus
 from mirage.cache.index.constants import LISTING_TRUST_WINDOW
 from mirage.cache.index.ram import ListingCheckStore, RAMIndexCacheStore
 from mirage.cache.index.redis import RedisIndexCacheStore
 from mirage.cache.index.scope import command_scope
 from mirage.core.api.client import RetryPolicy
 from mirage.core.hf_hub.stat import stat
+from mirage.rs.ram_index import RAMIndex, Stored, StoredRow
 from mirage.types import (
     FileType,
     MountMode,
@@ -413,18 +414,38 @@ async def test_an_unlisted_name_is_absent_without_a_refill(repo, backend):
             await client.aclose()
 
 
-def _row_stays_missing(store, key: str) -> None:
-    get = store.get
+class _Hidden:
+    """The Rust store under ``RAMIndexCacheStore``, one row of it never
+    there, however often a refill writes it."""
 
-    async def missing(path):
-        result = await get(path)
-        return (
-            LookupResult(status=LookupStatus.NOT_FOUND)
-            if (path == key)
-            else result
-        )
+    def __init__(self, rs: RAMIndex, key: str) -> None:
+        self._rs = rs
+        self._key = key
 
-    store.get = missing
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._rs, name)
+
+    def get(self, path: str) -> Any:
+        return None if path == self._key else self._rs.get(path)
+
+    def stored_stat(self, path: str, *terms: Any) -> StoredRow:
+        answer = self._rs.stored_stat(path, *terms)
+        if path == self._key and answer[0] == Stored.ROW:
+            return (Stored.PASS, None)
+        return answer
+
+    def stored_tree(self, path: str, *terms: Any) -> StoredRow:
+        tag, rows = self._rs.stored_tree(path, *terms)
+        stem = "" if path == "/" else path
+        below = self._key[len(stem) + 1 :]
+        if tag == Stored.ROW and self._key.startswith(stem + "/"):
+            if below in rows:
+                return (Stored.PASS, None)
+        return (tag, rows)
+
+
+def _row_stays_missing(store: RAMIndexCacheStore, key: str) -> None:
+    store.rs = _Hidden(store.rs, key)  # type: ignore[assignment]
 
 
 # A listed child whose row is still missing after the eviction refill is

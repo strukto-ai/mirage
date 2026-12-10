@@ -396,8 +396,13 @@ describe('a lock-held view', () => {
   })
 })
 
+// An awaiting store read is a window a mount can retire in; the RAM store
+// reads in one call, so a store that awaits stands for every other kind.
 it('filters batch paths before and after the read', async () => {
-  const store = new RAMIndexCacheStore()
+  const store = new RedisIndexCacheStore({
+    ttl: 600,
+    keyPrefix: `view-batch:${crypto.randomUUID()}:`,
+  })
   const owned = new Set(['/data/a', '/data/retired', '/data/unrequested'])
   let enter = (): void => undefined
   let release = (): void => undefined

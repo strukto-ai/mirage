@@ -1,0 +1,346 @@
+use crate::cache::index::ram::{Listed, RAMIndex, folder_of, under_path};
+use crate::utils::path::Text;
+
+/// The terms a mount's view puts on reading its store: which keys the
+/// mount owns, whether a listing may serve, and what its listing gate has
+/// answered so far.
+#[derive(Debug, Default)]
+pub struct View<'a> {
+    /// The mount's prefix, or None for a store read raw, which owns every
+    /// key.
+    pub prefix: Option<&'a [u8]>,
+    /// The mount still owns its prefix: it is neither retiring nor
+    /// replaced.
+    pub owned: bool,
+    /// The nested mounts' prefixes, which own every key below them.
+    pub nested: &'a [&'a [u8]],
+    /// A failed observation left the store unverified, so no listing
+    /// serves until it is checked.
+    pub unverified: bool,
+    /// The mount's listing gate is asked before a listing serves.
+    pub gated: bool,
+    /// The gate's answers so far, by folder.
+    pub served: &'a [(&'a [u8], bool)],
+}
+
+impl View<'_> {
+    /// A view of a raw store: every key owned, every listing served.
+    pub fn raw() -> Self {
+        View {
+            owned: true,
+            ..View::default()
+        }
+    }
+
+    /// Whether the mount owns `key`: under its prefix and under no nested
+    /// mount.
+    pub fn owns(&self, key: &[u8]) -> bool {
+        match self.prefix {
+            None => true,
+            Some(prefix) => {
+                self.owned
+                    && under_path(key, prefix)
+                    && !self.nested.iter().any(|nested| under_path(key, nested))
+            }
+        }
+    }
+
+    /// Whether the gate lets `folder`'s listing serve; None until it has
+    /// been asked.
+    fn serves(&self, folder: &[u8]) -> Option<bool> {
+        if !self.gated {
+            return Some(true);
+        }
+        self.served
+            .iter()
+            .find(|(held, _)| *held == folder)
+            .map(|(_, serves)| *serves)
+    }
+}
+
+/// What the stored listings answer a stat with.
+#[derive(Debug, PartialEq)]
+pub enum Stored<'a, R> {
+    /// The row the parent's listing holds.
+    Row(&'a R),
+    /// Nothing the listings prove: the backend answers.
+    Pass,
+    /// A complete, live listing of the folder leaves the path out: absent
+    /// where that folder's listing proves a name absent.
+    Absent,
+    /// The gate must say whether the folder's listing, at the version it
+    /// holds, may serve.
+    Ask(Text, Option<Text>),
+}
+
+/// A gate question a read must have answered before it goes on.
+pub struct Ask(pub Text, pub Option<Text>);
+
+impl<R> RAMIndex<R> {
+    /// A listing as the view serves it: owned, verified, with no child at
+    /// a nested mount's root, and let through by the gate.
+    fn view_list(
+        &mut self,
+        view: &View,
+        path: &[u8],
+        child: Option<&[u8]>,
+        now: f64,
+    ) -> Result<Listed, Ask> {
+        if !view.owns(path) {
+            return Ok(Listed::Missing);
+        }
+        if view.unverified {
+            return Ok(Listed::Expired);
+        }
+        let mut listed = self.list_dir(path, child, now);
+        if let Listed::Held {
+            children, version, ..
+        } = &mut listed
+        {
+            children.retain(|key| !view.nested.contains(&&key[..]) || view.owns(key));
+            match view.serves(path) {
+                Some(true) => {}
+                Some(false) => return Ok(Listed::Expired),
+                None => return Err(Ask(path.to_vec(), version.clone())),
+            }
+        }
+        Ok(listed)
+    }
+
+    /// A stat the stored listings answer: the row the parent's listing
+    /// holds, an absence a complete listing proves, or nothing. A
+    /// directory whose own listing is held answers with the row a subtree
+    /// read kept for it.
+    pub fn stored_stat(&mut self, view: &View, key: &[u8], now: f64) -> Stored<'_, R> {
+        let folder = folder_of(key);
+        let listing = match self.view_list(view, folder, Some(key), now) {
+            Ok(listing) => listing,
+            Err(Ask(folder, version)) => return Stored::Ask(folder, version),
+        };
+        if let Some(entries) = listing.entries() {
+            if !entries.iter().any(|entry| &entry[..] == key) {
+                return if listing.window() {
+                    Stored::Pass
+                } else {
+                    Stored::Absent
+                };
+            }
+        } else if !listing
+            .partial_entries()
+            .is_some_and(|named| named.iter().any(|entry| &entry[..] == key))
+        {
+            match self.view_list(view, key, Some(&[]), now) {
+                Err(Ask(folder, version)) => return Stored::Ask(folder, version),
+                Ok(own) if own.entries().is_none() => return Stored::Pass,
+                Ok(_) => {}
+            }
+        }
+        if !view.owns(key) {
+            return Stored::Pass;
+        }
+        match self.get(key) {
+            Some(row) => Stored::Row(&row.row),
+            None => Stored::Pass,
+        }
+    }
+
+    /// The rows the view owns among `keys`, each with its place there.
+    pub fn stored_rows(&self, view: &View, keys: &[&[u8]]) -> Vec<(usize, &R)> {
+        keys.iter()
+            .enumerate()
+            .filter(|(_, key)| view.owns(key))
+            .filter_map(|(at, key)| Some((at, &self.get(key)?.row)))
+            .collect()
+    }
+
+    /// A directory's listing as the view holds it, None when no complete,
+    /// live listing is held; a window answers no glob.
+    pub fn stored_listing(
+        &mut self,
+        view: &View,
+        key: &[u8],
+        glob: bool,
+        now: f64,
+    ) -> Result<Option<Vec<Text>>, Ask> {
+        let listing = self.view_list(view, key, None, now)?;
+        if glob && listing.window() {
+            return Ok(None);
+        }
+        Ok(listing.entries().map(<[Text]>::to_vec))
+    }
+
+    /// Every entry below a directory as its parent's listing holds it, in
+    /// the order a walk finds them, with its row: None while a directory
+    /// under it has no complete, live listing (a window is not one) or a
+    /// listed child has no row.
+    pub fn stored_tree(
+        &mut self,
+        view: &View,
+        key: &[u8],
+        now: f64,
+    ) -> Result<Option<Vec<(Text, &R)>>, Ask> {
+        let mut found: Vec<Text> = Vec::new();
+        let mut pending: Vec<Text> = vec![key.to_vec()];
+        while let Some(dir) = pending.pop() {
+            let listing = self.view_list(view, &dir, None, now)?;
+            let children = if listing.window() {
+                None
+            } else {
+                listing.entries()
+            };
+            let Some(children) = children else {
+                return Ok(None);
+            };
+            for child in children {
+                let Some(dir) = self
+                    .get(child)
+                    .filter(|_| view.owns(child))
+                    .map(|row| row.dir)
+                else {
+                    return Ok(None);
+                };
+                found.push(child.clone());
+                if dir {
+                    pending.push(child.clone());
+                }
+            }
+        }
+        Ok(Some(
+            found
+                .into_iter()
+                .filter_map(|child| {
+                    let row = &self.get(&child)?.row;
+                    Some((child, row))
+                })
+                .collect(),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store() -> RAMIndex<u32> {
+        let mut store = RAMIndex::new(10.0);
+        store.set_dir(
+            b"/m",
+            vec![
+                (&b"d"[..], 1, true),
+                (&b"f"[..], 2, false),
+                (&b"n"[..], 3, true),
+            ],
+            None,
+            false,
+            true,
+            &[],
+            None,
+            None,
+            0.0,
+        );
+        store.set_dir(
+            b"/m/d",
+            vec![(&b"g"[..], 4, false)],
+            None,
+            false,
+            true,
+            &[],
+            None,
+            None,
+            0.0,
+        );
+        store
+    }
+
+    fn mount<'a>(nested: &'a [&'a [u8]]) -> View<'a> {
+        View {
+            prefix: Some(b"/m/"),
+            owned: true,
+            nested,
+            ..View::default()
+        }
+    }
+
+    #[test]
+    fn a_listed_child_stats_as_its_row_and_an_unlisted_one_as_absent() {
+        let mut store = store();
+        assert_eq!(
+            store.stored_stat(&View::raw(), b"/m/f", 1.0),
+            Stored::Row(&2)
+        );
+        assert_eq!(
+            store.stored_stat(&View::raw(), b"/m/zz", 1.0),
+            Stored::Absent
+        );
+        assert_eq!(store.stored_stat(&View::raw(), b"/m/f", 11.0), Stored::Pass);
+    }
+
+    #[test]
+    fn a_mount_owns_no_key_below_a_nested_mount_nor_any_once_retired() {
+        let mut store = store();
+        let nested: [&[u8]; 1] = [b"/m/n"];
+        let view = mount(&nested);
+        assert_eq!(store.stored_stat(&view, b"/m/n", 1.0), Stored::Absent);
+        assert_eq!(
+            store
+                .stored_listing(&view, b"/m", false, 1.0)
+                .ok()
+                .flatten()
+                .unwrap()
+                .len(),
+            2
+        );
+        let gone = View {
+            owned: false,
+            ..mount(&[])
+        };
+        assert_eq!(store.stored_stat(&gone, b"/m/f", 1.0), Stored::Pass);
+    }
+
+    #[test]
+    fn a_gated_listing_asks_once_and_then_serves_or_refuses() {
+        let mut store = store();
+        let ask = View {
+            gated: true,
+            ..mount(&[])
+        };
+        assert!(matches!(
+            store.stored_stat(&ask, b"/m/f", 1.0),
+            Stored::Ask(..)
+        ));
+        let served: [(&[u8], bool); 1] = [(b"/m", true)];
+        let yes = View {
+            gated: true,
+            served: &served,
+            ..mount(&[])
+        };
+        assert_eq!(store.stored_stat(&yes, b"/m/f", 1.0), Stored::Row(&2));
+        let refused: [(&[u8], bool); 1] = [(b"/m", false)];
+        let no = View {
+            gated: true,
+            served: &refused,
+            ..mount(&[])
+        };
+        assert_eq!(store.stored_stat(&no, b"/m/f", 1.0), Stored::Pass);
+    }
+
+    #[test]
+    fn a_tree_reads_every_listed_entry_until_a_listing_is_missing() {
+        let mut store = store();
+        assert!(
+            store
+                .stored_tree(&View::raw(), b"/m", 1.0)
+                .ok()
+                .flatten()
+                .is_none()
+        );
+        store.set_dir(b"/m/n", vec![], None, false, true, &[], None, None, 0.0);
+        let tree = store
+            .stored_tree(&View::raw(), b"/m", 1.0)
+            .ok()
+            .flatten()
+            .unwrap();
+        let keys: Vec<&[u8]> = tree.iter().map(|(key, _)| &key[..]).collect();
+        assert_eq!(keys, [&b"/m/d"[..], b"/m/f", b"/m/n", b"/m/d/g"]);
+    }
+}
