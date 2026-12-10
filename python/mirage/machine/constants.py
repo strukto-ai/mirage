@@ -983,6 +983,10 @@ def machine_dir_line(prefixes: Sequence[str]) -> str:
             at the same paths (``served_prefixes``).
     """
     covered = " ".join(single_quote(prefix.rstrip("/")) for prefix in prefixes)
+    # l/c: the candidate as named and with its parent's symlinks resolved;
+    # p/r: the same two for the prefix, parent only, so a mountpoint is
+    # never touched. Either name of one under either name of the other is
+    # passed over.
     skip = (
         f"for p in {covered}; do "
         'b=$(cd "${p%/*}/" 2>/dev/null && pwd -P) && r="${b%/}/${p##*/}" || r=$p; '
