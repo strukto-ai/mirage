@@ -70,19 +70,21 @@ impl Order {
                 return Err(Reason::Contradiction);
             }
         }
+        if self.entries >= ENTRY_LIMIT {
+            return Err(Reason::Limit);
+        }
+        let bytes = match entry {
+            Entry::File(file) => self.bytes.saturating_add(file.size),
+            _ => self.bytes,
+        };
+        if bytes > MAX_INT {
+            return Err(Reason::Limit);
+        }
         self.previous = Some(path.to_owned());
         self.parents
             .push((path.to_owned(), matches!(entry, Entry::Directory(_))));
         self.entries += 1;
-        if self.entries > ENTRY_LIMIT {
-            return Err(Reason::Limit);
-        }
-        if let Entry::File(file) = entry {
-            self.bytes += file.size;
-            if self.bytes > MAX_INT {
-                return Err(Reason::Limit);
-            }
-        }
+        self.bytes = bytes;
         Ok(())
     }
 }
@@ -106,5 +108,6 @@ mod tests {
         let mut order = Order::new(Purpose::Apply);
         order.admit(&file("a")).unwrap();
         assert_eq!(order.admit(&file("b")), Err(Reason::Limit));
+        assert_eq!((order.entries(), order.bytes()), (1, 1 << 52));
     }
 }

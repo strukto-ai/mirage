@@ -28,6 +28,8 @@ enum State {
     Body(u64),
     BodyEnd,
     Done,
+    /// An error ended the archive; every later call returns it.
+    Failed(Reason),
 }
 
 /// Reads an archive pushed to it in chunks of any size.
@@ -35,7 +37,7 @@ enum State {
 /// Call [`Decoder::next`] with the bytes at hand until it returns `None`,
 /// which means it consumed them all and needs more; at the end of input,
 /// [`Decoder::finish`] says whether the archive was complete. After an
-/// error the decoder is spent.
+/// error, every call returns that error.
 pub struct Decoder {
     state: State,
     /// The magic, length prefix or header gathered so far.
@@ -69,8 +71,20 @@ impl Decoder {
     /// The next event in `input`, advancing it past what was consumed, or
     /// `None` once all of `input` is consumed without completing one.
     pub fn next<'a>(&mut self, input: &mut &'a [u8]) -> Result<Option<Event<'a>>, Reason> {
+        if let State::Failed(reason) = self.state {
+            return Err(reason);
+        }
+        let event = self.step(input);
+        if let Err(reason) = event {
+            self.state = State::Failed(reason);
+        }
+        event
+    }
+
+    fn step<'a>(&mut self, input: &mut &'a [u8]) -> Result<Option<Event<'a>>, Reason> {
         loop {
             match self.state {
+                State::Failed(reason) => return Err(reason),
                 State::Done => {
                     return if input.is_empty() {
                         Ok(None)
@@ -146,6 +160,7 @@ impl Decoder {
     pub fn finish(&self) -> Result<(), Reason> {
         match self.state {
             State::Done => Ok(()),
+            State::Failed(reason) => Err(reason),
             _ => Err(Reason::Truncated),
         }
     }
