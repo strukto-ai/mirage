@@ -919,9 +919,15 @@ impl Guest {
                     _ => failure,
                 })?;
             let archive_path = stage.join("archive");
-            let write = |image: bool| -> Result<u64> {
+            // The delta, or past the archive limits the whole resulting tree
+            // under the `image` purpose, which follows the hydrate rules.
+            let write = |purpose: msync::Purpose| -> Result<u64> {
+                let control = msync::Control {
+                    purpose,
+                    ..control.clone()
+                };
                 let mut out = BufWriter::new(File::create(&archive_path)?);
-                let entries = if image {
+                let entries = if purpose.is_whole_tree() {
                     captured.write_image(&tree, &control, &mut out)?
                 } else {
                     captured.write_delta(&tree, &control, &mut out)?
@@ -929,9 +935,11 @@ impl Guest {
                 out.flush()?;
                 Ok(entries)
             };
-            let (entries, image) = match write(false) {
-                Ok(entries) => (entries, false),
-                Err(failure) if failure.code == "limit" => (write(true)?, true),
+            let (entries, purpose) = match write(msync::Purpose::Capture) {
+                Ok(entries) => (entries, msync::Purpose::Capture),
+                Err(failure) if failure.code == "limit" => {
+                    (write(msync::Purpose::Image)?, msync::Purpose::Image)
+                }
                 Err(failure) => return Err(failure),
             };
             let bytes = fs::read(&archive_path)?;
@@ -969,8 +977,8 @@ impl Guest {
                 blockers,
                 archive: archive.to_json(),
                 entries,
-                noop: entries == 0 && !image,
-                image,
+                noop: entries == 0 && purpose == msync::Purpose::Capture,
+                image: purpose == msync::Purpose::Image,
                 baseline: proposed,
                 carry,
                 scratch_set: captured.scratch,
@@ -1212,6 +1220,7 @@ fn purpose_name(purpose: msync::Purpose) -> &'static str {
         msync::Purpose::Hydrate => "hydrate",
         msync::Purpose::Apply => "apply",
         msync::Purpose::Capture => "capture",
+        msync::Purpose::Image => "image",
     }
 }
 

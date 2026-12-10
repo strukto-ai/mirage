@@ -277,7 +277,8 @@ impl Captured {
     }
 
     /// Writes the whole resulting tree as an `MSYNC1` archive under
-    /// `control`, for a delta past the archive limits.
+    /// `control`, for a delta past the archive limits: every record in
+    /// path order, each folder ahead of its entries, and no removes.
     pub fn write_image(
         &self,
         tree: &Tree,

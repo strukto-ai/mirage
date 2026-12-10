@@ -384,10 +384,13 @@ impl Guest {
                 Some(bytes) => bytes.to_vec(),
                 None => self.transfer(&sealed["archive"]),
             };
-            if sealed["image"] == true {
+            let (control, entries) = decode(&bytes);
+            let image = control.purpose == msync::Purpose::Image;
+            assert_eq!(sealed["image"] == true, image, "{sealed}");
+            if image {
                 self.model = Model::default();
             }
-            self.model.apply(&decode(&bytes).1);
+            self.model.apply(&entries);
             self.head += 1;
         }
         self.receipt = Some(json!({
