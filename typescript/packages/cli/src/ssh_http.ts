@@ -118,6 +118,13 @@ function reasonOf(status: number, text: string): string {
 
 class Refused extends Error {}
 
+/**
+ * Ends a connection on SIGHUP, as OpenSSH ends its ProxyCommand: an end, not
+ * a failure, so nothing is said of it. Destroyed without an error, a socket
+ * over stdio reports an AbortError.
+ */
+class HungUp extends Error {}
+
 /** A workspace's sessions and lines over its server's HTTP API, as this CLI's login. */
 class WorkspaceApi {
   private readonly base: string
@@ -445,7 +452,7 @@ function serveConnection(
     })
   })
   conn.on('error', (error) => {
-    note('connection error', error)
+    if (!(error instanceof HungUp)) note('connection error', error)
   })
 }
 
@@ -534,7 +541,7 @@ async function serveHere(
   ])
   const hostKey = await loadHostKey(join(defaultSSHDir(), HOST_KEY_NAME), ssh2.utils)
   const hangUp = (): void => {
-    socket.destroy()
+    socket.destroy(new HungUp('ssh hung up'))
   }
   process.once('SIGHUP', hangUp)
   try {

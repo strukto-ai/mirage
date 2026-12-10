@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from enum import IntEnum, IntFlag
-from typing import TypeAlias
+from typing import Any, TypeAlias
 
 from mirage._rs import Namespace
 
@@ -40,6 +40,41 @@ WalkEventRow: TypeAlias = (
     | tuple[int, int, Subject]
     | tuple[int, int, str]
 )
+
+# What the namespace sets on a stat row, as the keywords the row is
+# replaced with: the device, and only the other fields it sets, the
+# modified time as epoch seconds for the host to write as its stamp.
+StatFields: TypeAlias = dict[str, Any]
+# A store's stat row as the namespace's answer reads it: whether it is a
+# directory, whether it names itself "/" (a mount root), whether it carries
+# a modified time, and its link count.
+HeldRow: TypeAlias = tuple[bool, bool, bool, int | None]
+# How the dispatcher answers a stat: a StatAnswer, then the names to ask
+# the store about (CHECK), the fields (MADE, ROW), or nothing (MISSING).
+StatAnswerRow: TypeAlias = tuple[int, list[str] | StatFields | None]
+# A row of a subtree read as the namespace's answer reads it: its path
+# below the directory, whether it carries a modified time, its link count.
+TreeEntry: TypeAlias = tuple[str, bool, int | None]
+
+
+class StatAnswer(IntEnum):
+    """How the dispatcher answers a stat its store answered: the miss
+    stands, ask the store about names below the path, a directory the
+    namespace makes, or the row with the namespace's fields."""
+
+    MISSING = 0
+    CHECK = 1
+    MADE = 2
+    ROW = 3
+
+
+class Checked(IntEnum):
+    """What a store holds at a folder the namespace adds to a directory."""
+
+    MISSING = 0
+    DIRECTORY = 1
+    OTHER = 2
+    UNCHECKED = 3
 
 
 class WalkOps(IntFlag):
@@ -104,11 +139,17 @@ __all__ = [
     "WHICH_DST",
     "WHICH_PATH",
     "Changed",
+    "Checked",
+    "HeldRow",
     "Namespace",
     "NodeRow",
     "Spelling",
+    "StatAnswer",
+    "StatAnswerRow",
+    "StatFields",
     "Subject",
     "SubjectKind",
+    "TreeEntry",
     "WalkEvent",
     "WalkEventRow",
     "WalkOps",

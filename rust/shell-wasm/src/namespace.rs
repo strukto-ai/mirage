@@ -1,9 +1,13 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
-use mirage_rs::workspace::dispatcher::{self, Errno, Event, Op, PathSpec, Subject, Walk, Which};
+use mirage_rs::view::namespace_view::namespace_stat;
+use mirage_rs::workspace::dispatcher::{
+    self, Checked, Entry, Errno, Event, Held, Op, PathSpec, StatAnswer, Subject, VisibilityMatcher,
+    Walk, Which,
+};
 use mirage_rs::workspace::executor::codec::{Args, Item, one};
-use mirage_rs::workspace::mount::namespace::{Change, Namespace, Node, NodeMeta, Owner};
+use mirage_rs::workspace::mount::namespace::{Change, Namespace, Node, NodeMeta, Owner, Patch};
 
 use crate::ARGS;
 
@@ -136,6 +140,24 @@ fn change(change: Change) -> Item {
     }
 }
 
+/// The places of the mounts a callback keeps from the caller's session.
+fn read_hidden(args: &mut Args) -> Result<Vec<usize>, String> {
+    args.list()?
+        .into_iter()
+        .map(|item| {
+            let at = one(item, Args::int)?;
+            usize::try_from(at).map_err(|_| format!("no mount at {at}"))
+        })
+        .collect()
+}
+
+/// A visibility compiled from its config in the policy stream's shape.
+fn read_vis(args: &mut Args) -> Result<Option<std::rc::Rc<VisibilityMatcher>>, String> {
+    read_maybe_text(args)?
+        .map(|config| dispatcher::matcher(&config).map_err(|err| err.message))
+        .transpose()
+}
+
 fn slices(paths: &[Vec<u8>]) -> Vec<&[u8]> {
     paths.iter().map(Vec::as_slice).collect()
 }
@@ -184,6 +206,25 @@ fn table_call(table: &mut Namespace, op: &str, args: &mut Args) -> Reply {
         "mount_added" => {
             table.mount_added(&read_text(args)?);
             Item::Nil
+        }
+        "set_mounts" => {
+            let prefixes = read_texts(args)?;
+            table.set_mounts(&slices(&prefixes));
+            Item::Nil
+        }
+        "device" => {
+            let path = read_text(args)?;
+            Item::int(dispatcher::device(table, &read_hidden(args)?, &path))
+        }
+        "namespace_stat" => {
+            let path = read_text(args)?;
+            let vis = read_vis(args)?;
+            let hidden = read_hidden(args)?;
+            let prefixes = table.mount_prefixes(&hidden);
+            Item::opt(
+                namespace_stat(vis.as_deref(), &prefixes, table, &path),
+                |(name, nlink)| Item::tuple([text(&name), Item::int(nlink)]),
+            )
         }
         "len" => Item::int(table.len()),
         "paths" => texts(&table.paths()),
@@ -431,6 +472,21 @@ impl<'a> Wire<'a> {
             .map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]]))
     }
 
+    fn float(&mut self) -> Option<f64> {
+        self.take(8)
+            .and_then(|bytes| bytes.try_into().ok())
+            .map(f64::from_le_bytes)
+    }
+
+    /// The places of the mounts a callback keeps from the caller's
+    /// session: a count, then each.
+    fn hidden(&mut self) -> Option<Vec<usize>> {
+        let count = self.word()?;
+        (0..count)
+            .map(|_| self.word().map(|at| at as usize))
+            .collect()
+    }
+
     fn text(&mut self) -> Option<&'a [u8]> {
         let len = self.word()?;
         self.take(len as usize)
@@ -634,6 +690,215 @@ pub extern "C" fn mirage_rs_namespace_walk(handle: u32, later: u32, len: usize) 
             REPLY.with_borrow_mut(|reply| {
                 reply.clear();
                 lay_events(reply, &events);
+                i32::try_from(reply.len()).unwrap_or(i32::MAX)
+            })
+        })
+    })
+}
+
+/// Which fields a patch row sets.
+const NAME: u32 = 1;
+const PATCH_MODE: u32 = 2;
+const MODIFIED: u32 = 4;
+const NLINK: u32 = 8;
+const UID: u32 = 16;
+const GID: u32 = 32;
+const ATIME: u32 = 64;
+/// The bytes one patch takes in a reply of `mirage_rs_namespace_stat` or
+/// `mirage_rs_namespace_tree`: its flags as a `u32`, four bytes unused,
+/// then mode, modified time and link count as `f64`s.
+const PATCH_ROW: usize = 32;
+
+/// A patch's fixed row at `at`, its name and rare fields after the rows,
+/// as `lay_patch_tail` writes them.
+fn lay_patch(reply: &mut [u8], at: usize, patch: &Patch) {
+    let flags = [
+        (patch.name.is_some(), NAME),
+        (patch.mode.is_some(), PATCH_MODE),
+        (patch.modified.is_some(), MODIFIED),
+        (patch.nlink.is_some(), NLINK),
+        (patch.uid.is_some(), UID),
+        (patch.gid.is_some(), GID),
+        (patch.atime.is_some(), ATIME),
+    ]
+    .into_iter()
+    .filter(|(set, _)| *set)
+    .fold(0, |flags, (_, bit)| flags | bit);
+    #[allow(clippy::cast_precision_loss)]
+    let numbers = [
+        patch.mode.unwrap_or_default() as f64,
+        patch.modified.unwrap_or_default(),
+        patch.nlink.unwrap_or_default() as f64,
+    ];
+    let row = &mut reply[at..at + PATCH_ROW];
+    row[..4].copy_from_slice(&flags.to_le_bytes());
+    for (slot, number) in numbers.iter().enumerate() {
+        row[8 + slot * 8..16 + slot * 8].copy_from_slice(&number.to_le_bytes());
+    }
+}
+
+/// A patch's name, owner, group and access time where set, in that order,
+/// the name and time as a `u32` length and bytes, each owner as
+/// `lay_owner` writes it.
+fn lay_patch_tail(reply: &mut Vec<u8>, patch: &Patch) {
+    if let Some(name) = &patch.name {
+        lay_path(reply, name);
+    }
+    if let Some(uid) = &patch.uid {
+        lay_owner(reply, Some(uid));
+    }
+    if let Some(gid) = &patch.gid {
+        lay_owner(reply, Some(gid));
+    }
+    if let Some(atime) = &patch.atime {
+        lay_path(reply, atime);
+    }
+}
+
+/// The device as an `f64`, which holds its 48 bits exactly.
+fn lay_device(reply: &mut Vec<u8>, dev: u64) {
+    #[allow(clippy::cast_precision_loss)]
+    reply.extend_from_slice(&(dev as f64).to_le_bytes());
+}
+
+/// A stat's answer after its tag: the device, the patch row, its tail.
+fn lay_answer(reply: &mut Vec<u8>, tag: u8, patch: &Patch) {
+    reply.push(tag);
+    lay_device(reply, patch.dev);
+    let at = reply.len();
+    reply.resize(at + PATCH_ROW, 0);
+    lay_patch(reply, at, patch);
+    lay_patch_tail(reply, patch);
+}
+
+/// The stat of a path as the dispatcher answers it, from the args buffer's
+/// first `len` bytes: the visibility config, the hidden mounts, the path,
+/// a byte for the store's row (0 for a miss; else 1, then 2 for a
+/// directory, 4 for a mount root's own name, 8 for a modified time, 16
+/// for a link count) and its link count as an `f64`, then what the store
+/// holds at each folder asked so far (a count, then a byte each: 0
+/// nothing, 1 a directory, 2 something else, 3 not asked). The reply at
+/// `mirage_rs_namespace_reply`: a tag byte, 0 for a miss that stands, 1
+/// for names to ask the store about (a count, then each as a `u32` length
+/// and bytes), 2 for a made directory and 3 for the row, each followed by
+/// the device as an `f64`, one patch row and its tail. The reply's length;
+/// -1 for arguments that do not parse, -2 for no table `handle`, -3 for a
+/// visibility that does not compile.
+#[unsafe(no_mangle)]
+pub extern "C" fn mirage_rs_namespace_stat(handle: u32, len: usize) -> i32 {
+    ARGS.with_borrow(|args| {
+        let mut wire = Wire {
+            bytes: &args[..len.min(args.len())],
+        };
+        let (Some(vis), Some(hidden), Some(path), Some(held), Some(nlink), Some(count)) = (
+            wire.maybe_text(),
+            wire.hidden(),
+            wire.text(),
+            wire.byte(),
+            wire.float(),
+            wire.word(),
+        ) else {
+            return -1;
+        };
+        let Some(checked) = wire.take(count as usize) else {
+            return -1;
+        };
+        let checked: Vec<Checked> = checked
+            .iter()
+            .map(|code| match code {
+                0 => Checked::Missing,
+                1 => Checked::Directory,
+                2 => Checked::Other,
+                _ => Checked::Unchecked,
+            })
+            .collect();
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let held = (held & 1 != 0).then_some(Held {
+            directory: held & 2 != 0,
+            root: held & 4 != 0,
+            dated: held & 8 != 0,
+            nlink: (held & 16 != 0).then_some(nlink as u64),
+        });
+        let Ok(vis) = vis.map(dispatcher::matcher).transpose() else {
+            return -3;
+        };
+        TABLES.with_borrow(|tables| {
+            let Some(table) = tables.held.get(&handle) else {
+                return -2;
+            };
+            let answer =
+                dispatcher::stat_answer(table, vis.as_deref(), &hidden, path, held, &checked);
+            REPLY.with_borrow_mut(|reply| {
+                reply.clear();
+                match answer {
+                    StatAnswer::Missing => reply.push(0),
+                    StatAnswer::Check(names) => {
+                        reply.push(1);
+                        reply.extend_from_slice(
+                            &u32::try_from(names.len()).unwrap_or(u32::MAX).to_le_bytes(),
+                        );
+                        for name in &names {
+                            lay_path(reply, name);
+                        }
+                    }
+                    StatAnswer::Made(patch) => lay_answer(reply, 2, &patch),
+                    StatAnswer::Row(patch) => lay_answer(reply, 3, &patch),
+                }
+                i32::try_from(reply.len()).unwrap_or(i32::MAX)
+            })
+        })
+    })
+}
+
+/// What the dispatcher sets on each of `count` rows of a subtree read,
+/// from the args buffer's first `len` bytes: the visibility config, the
+/// hidden mounts, the directory read, then each row's path below it, a
+/// byte (1 for a modified time, 2 for a link count) and its link count as
+/// an `f64`. The reply at `mirage_rs_namespace_reply`: the device as an
+/// `f64`, one patch row per entry, then each patch's tail in order. The
+/// reply's length; -1, -2 and -3 as for `mirage_rs_namespace_stat`.
+#[unsafe(no_mangle)]
+pub extern "C" fn mirage_rs_namespace_tree(handle: u32, count: usize, len: usize) -> i32 {
+    ARGS.with_borrow(|args| {
+        let mut wire = Wire {
+            bytes: &args[..len.min(args.len())],
+        };
+        let (Some(vis), Some(hidden), Some(path)) = (wire.maybe_text(), wire.hidden(), wire.text())
+        else {
+            return -1;
+        };
+        let mut entries = Vec::with_capacity(count);
+        for _ in 0..count {
+            let (Some(rel), Some(flags), Some(nlink)) = (wire.text(), wire.byte(), wire.float())
+            else {
+                return -1;
+            };
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            entries.push(Entry {
+                rel,
+                dated: flags & 1 != 0,
+                nlink: (flags & 2 != 0).then_some(nlink as u64),
+            });
+        }
+        let Ok(vis) = vis.map(dispatcher::matcher).transpose() else {
+            return -3;
+        };
+        TABLES.with_borrow(|tables| {
+            let Some(table) = tables.held.get(&handle) else {
+                return -2;
+            };
+            let patches = dispatcher::tree_answer(table, vis.as_deref(), &hidden, path, &entries);
+            REPLY.with_borrow_mut(|reply| {
+                reply.clear();
+                lay_device(reply, dispatcher::device(table, &hidden, path));
+                let start = reply.len();
+                reply.resize(start + patches.len() * PATCH_ROW, 0);
+                for (at, patch) in patches.iter().enumerate() {
+                    lay_patch(reply, start + at * PATCH_ROW, patch);
+                }
+                for patch in &patches {
+                    lay_patch_tail(reply, patch);
+                }
                 i32::try_from(reply.len()).unwrap_or(i32::MAX)
             })
         })

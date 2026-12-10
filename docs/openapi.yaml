@@ -7189,7 +7189,7 @@ components:
         sync:
           description: Per-mount sync for persistent SQL storage. Phase 0 validates
             declarations and refuses machine execution with a configured sync mode.
-            The ignore and include lists accept non-empty glob patterns that cannot begin
+            The exclude and include lists accept non-empty glob patterns that cannot begin
             with an exclamation mark. The never mode accepts only empty lists and requires
             a machine mount_type of mirage or both. The planned never mode uses a lazy
             read-only store base through mirage-fuse, keeps writes on the machine, and
@@ -7204,7 +7204,7 @@ components:
                 mode:
                   type: string
                   enum: [lifecycle, command]
-                ignore:
+                exclude:
                   type: array
                   items:
                     type: string
@@ -7220,7 +7220,7 @@ components:
               properties:
                 mode:
                   const: never
-                ignore:
+                exclude:
                   type: array
                   maxItems: 0
                   items:

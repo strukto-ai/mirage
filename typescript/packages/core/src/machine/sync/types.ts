@@ -23,7 +23,7 @@ interface MountSyncBlock extends Partial<ScratchPolicy> {
 export type MountSyncInput = MountSyncMode | MountSyncBlock
 
 export interface ScratchPolicy {
-  readonly ignore: readonly string[]
+  readonly exclude: readonly string[]
   readonly include: readonly string[]
 }
 

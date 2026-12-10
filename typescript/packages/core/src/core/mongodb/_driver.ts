@@ -34,6 +34,11 @@ export interface MongoCollectionSpec {
   options?: { validator?: { $jsonSchema?: unknown } | Record<string, unknown> }
 }
 
+/**
+ * Documents a driver returns hold BSON values from bson 7, the major core
+ * renders them with: bson refuses a value from another major version, so a
+ * driver built on `mongodb` 6 fails every read of an ObjectId.
+ */
 export interface MongoDriver {
   listDatabases(): Promise<string[]>
   listCollections(database: string, kind?: EntityKind | null): Promise<string[]>

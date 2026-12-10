@@ -39,17 +39,17 @@ def _synced_mount(
 @pytest.mark.parametrize("mode", ["lifecycle", "command"])
 def test_mount_sync_normalizes_shorthand_and_mapping(mode):
     assert check_mount_sync(mode) == MountSyncConfig(
-        mode=mode, ignore=(), include=()
+        mode=mode, exclude=(), include=()
     )
     assert check_mount_sync(
         {
             "mode": mode,
-            "ignore": ["data/raw/**", "*.safetensors"],
+            "exclude": ["data/raw/**", "*.safetensors"],
             "include": ["vendor/node_modules/**"],
         }
     ) == MountSyncConfig(
         mode=mode,
-        ignore=("data/raw/**", "*.safetensors"),
+        exclude=("data/raw/**", "*.safetensors"),
         include=("vendor/node_modules/**",),
     )
 
@@ -64,9 +64,9 @@ def test_mount_sync_normalizes_shorthand_and_mapping(mode):
         ({}, r"sync\.mode"),
         ("live", r"sync\.mode"),
         ({"mode": None}, r"sync\.mode"),
-        ({"mode": "lifecycle", "ignored": []}, "unknown keys"),
-        ({"mode": "lifecycle", "ignore": [1]}, r"sync\.ignore"),
-        ({"mode": "lifecycle", "ignore": None}, r"sync\.ignore"),
+        ({"mode": "lifecycle", "ignore": []}, "unknown keys"),
+        ({"mode": "lifecycle", "exclude": [1]}, r"sync\.exclude"),
+        ({"mode": "lifecycle", "exclude": None}, r"sync\.exclude"),
         ({"mode": "command", "include": "vendor/**"}, r"sync\.include"),
         ({"mode": "command", "include": ["!vendor/**"]}, r"must not start"),
     ],
@@ -91,7 +91,7 @@ def test_to_workspace_kwargs_keeps_sync_metadata():
     )
     mounts = loaded.to_workspace_kwargs()["mounts"]
     assert mounts["/workspace"].sync == MountSyncConfig(
-        mode="command", ignore=(), include=("vendor/**",)
+        mode="command", exclude=(), include=("vendor/**",)
     )
     assert mounts["/tmp"].sync is None
     assert "sync" not in loaded.model_dump(mode="json")["mounts"]["/tmp"]

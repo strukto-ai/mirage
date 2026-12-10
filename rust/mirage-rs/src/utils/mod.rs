@@ -7,5 +7,6 @@ pub(crate) mod pcre;
 pub(crate) mod quote;
 pub(crate) mod regex;
 pub(crate) mod sanitize;
+pub(crate) mod stat_view;
 pub(crate) mod utf8;
 pub(crate) mod width;

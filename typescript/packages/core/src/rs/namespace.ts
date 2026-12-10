@@ -82,6 +82,38 @@ export const WalkRefusal = {
   WALK: 9,
 } as const
 
+/**
+ * What the namespace sets on a stat row: the device, and only the other
+ * fields it sets, the modified time as epoch seconds for the host to write
+ * as its stamp. Mirrors the fields Python's binding hands back.
+ */
+export interface StatFields {
+  dev: number
+  name?: string
+  mode?: number
+  uid?: number | string
+  gid?: number | string
+  atime?: string
+  modified?: number
+  nlink?: number
+}
+
+/** A store's stat row as the namespace's answer reads it: whether it is a directory, whether it names itself `/` (a mount root), whether it carries a modified time, and its link count. */
+export type HeldRow = readonly [boolean, boolean, boolean, number | null]
+
+/** A row of a subtree read as the namespace's answer reads it: its path below the directory, whether it carries a modified time, its link count. */
+export type TreeEntry = readonly [string, boolean, number | null]
+
+/** How the dispatcher answers a stat. Mirrors Python's StatAnswer. */
+export const StatAnswer = { MISSING: 0, CHECK: 1, MADE: 2, ROW: 3 } as const
+export type StatAnswerRow =
+  | readonly [typeof StatAnswer.MISSING]
+  | readonly [typeof StatAnswer.CHECK, string[]]
+  | readonly [typeof StatAnswer.MADE | typeof StatAnswer.ROW, StatFields]
+
+/** What a store holds at a folder the namespace adds. Mirrors Python's Checked. */
+export const Checked = { MISSING: 0, DIRECTORY: 1, OTHER: 2, UNCHECKED: 3 } as const
+
 /** How a subject names an argument. Mirrors Python's SubjectKind. */
 export const SubjectKind = { TYPED: 0, WALKED: 1, FOLLOWED: 2, TEXT: 3 } as const
 
@@ -106,6 +138,18 @@ const RARE = 16
 const NODE = 32
 // The bytes of one row: flags, target length, mtime, observed mtime, mode.
 const ROW = 32
+
+// The flags word that opens a patch's row, one bit for each field set, and
+// the bytes of one row: flags, four unused, mode, modified, link count. The
+// name, owner, group and access time follow the rows where set.
+const PATCH_NAME = 1
+const PATCH_MODE = 2
+const PATCH_MODIFIED = 4
+const PATCH_NLINK = 8
+const PATCH_UID = 16
+const PATCH_GID = 32
+const PATCH_ATIME = 64
+const PATCH_ROW = 32
 
 // Text crosses as UTF-8, a lone surrogate written as its own three bytes
 // (Python's `surrogatepass`), so a string arrives whole: `out` takes the
@@ -322,6 +366,48 @@ function takeSubject(): Subject {
   return kind === SubjectKind.TEXT ? [kind, takeText()] : [kind, takeWhich()]
 }
 
+// An owner or a group after a patch row, as the engine's lay_owner writes
+// it: 1 and an id, or 2 and a text.
+function takeOwner(): number | string {
+  const tag = heap[cursor]
+  cursor += 1
+  if (tag !== 1) return takeText()
+  cursor += 8
+  return Number(words.getBigInt64(cursor - 8, true))
+}
+
+/** The patch whose row is at `row`, on `dev`, its tail read from the cursor. */
+function takePatch(row: number, dev: number): StatFields {
+  const flags = words.getUint32(row, true)
+  const patch: StatFields = { dev }
+  if ((flags & PATCH_MODE) !== 0) patch.mode = words.getFloat64(row + 8, true)
+  if ((flags & PATCH_MODIFIED) !== 0) patch.modified = words.getFloat64(row + 16, true)
+  if ((flags & PATCH_NLINK) !== 0) patch.nlink = words.getFloat64(row + 24, true)
+  if ((flags & PATCH_NAME) !== 0) patch.name = takeText()
+  if ((flags & PATCH_UID) !== 0) patch.uid = takeOwner()
+  if ((flags & PATCH_GID) !== 0) patch.gid = takeOwner()
+  if ((flags & PATCH_ATIME) !== 0) patch.atime = takeText()
+  return patch
+}
+
+/** `count` patches laid out from `at`, their rows then their tails, each on `dev`. */
+function takePatches(at: number, count: number, dev: number): StatFields[] {
+  cursor = at + PATCH_ROW * count
+  const out: StatFields[] = []
+  for (let index = 0; index < count; index++) out.push(takePatch(at + PATCH_ROW * index, dev))
+  return out
+}
+
+function putFloat(value: number): void {
+  words.setFloat64(cursor, value, true)
+  cursor += 8
+}
+
+function putHidden(hidden: readonly number[]): void {
+  putWord(hidden.length)
+  for (const at of hidden) putWord(at)
+}
+
 /** The walk's events as the engine laid them out, each a tag byte and what it names. */
 function walkEvents(reply: number, size: number): WalkEventRow[] {
   cursor = reply
@@ -508,6 +594,112 @@ export class Namespace {
     const reply = wasm.mirage_rs_namespace_reply()
     memory(wasm)
     return walkEvents(reply, size)
+  }
+
+  /** Take `prefixes` as the mount table, in the registry's order. */
+  setMounts(prefixes: readonly string[]): void {
+    this.ask('set_mounts', [prefixes.map(encode)])
+  }
+
+  /** The device `path` is on; `hidden` names by place the mounts a callback keeps from the caller's session. */
+  device(path: string, hidden: readonly number[]): number {
+    return this.ask('device', [encode(path), [...hidden]]) as number
+  }
+
+  /** The name and link count of the directory `path` stats as where it exists only as namespace structure, or null. */
+  namespaceStat(
+    path: string,
+    vis: string | null,
+    hidden: readonly number[],
+  ): [string, number] | null {
+    const held = this.ask('namespace_stat', [
+      encode(path),
+      vis === null ? null : encode(vis),
+      [...hidden],
+    ]) as readonly Item[] | null
+    return held === null ? null : [text(held[0] ?? null), held[1] as number]
+  }
+
+  /**
+   * The stat of `path` as the dispatcher answers it, from its store's row
+   * (null for a miss) and what the store holds at each folder asked so far
+   * (`Checked` codes): a miss that stands, names to ask the store about, a
+   * directory the namespace makes, or the row's patch.
+   */
+  statAnswer(
+    path: string,
+    vis: string | null,
+    hidden: readonly number[],
+    held: HeldRow | null,
+    checked: readonly number[],
+  ): StatAnswerRow {
+    const wasm = instance()
+    const at = wasm.mirage_rs_args(
+      25 + room4(vis) + 4 * hidden.length + room4(path) + checked.length,
+    )
+    memory(wasm)
+    cursor = at
+    putText(vis)
+    putHidden(hidden)
+    putText(path)
+    if (held === null) {
+      putByte(0)
+      putFloat(0)
+    } else {
+      const [directory, root, dated, nlink] = held
+      putByte(
+        1 | (directory ? 2 : 0) | (root ? 4 : 0) | (dated ? 8 : 0) | (nlink === null ? 0 : 16),
+      )
+      putFloat(nlink ?? 0)
+    }
+    putWord(checked.length)
+    for (const code of checked) putByte(code)
+    const size = wasm.mirage_rs_namespace_stat(this.handle, cursor - at)
+    if (size === -2) throw new Error(`no namespace ${String(this.handle)}`)
+    if (size < 0) throw new Error(`the stat answer refused its arguments (${String(size)})`)
+    const reply = wasm.mirage_rs_namespace_reply()
+    memory(wasm)
+    const tag = heap[reply] ?? StatAnswer.MISSING
+    if (tag === StatAnswer.MISSING) return [StatAnswer.MISSING]
+    if (tag === StatAnswer.CHECK) {
+      const count = words.getUint32(reply + 1, true)
+      cursor = reply + 5
+      const names: string[] = []
+      for (let index = 0; index < count; index++) names.push(takeText())
+      return [StatAnswer.CHECK, names]
+    }
+    cursor = reply + 9 + PATCH_ROW
+    const patch = takePatch(reply + 9, words.getFloat64(reply + 1, true))
+    return [tag === StatAnswer.MADE ? StatAnswer.MADE : StatAnswer.ROW, patch]
+  }
+
+  /** What the dispatcher sets on each row of a subtree read of `path`, in order. */
+  treeAnswer(
+    path: string,
+    vis: string | null,
+    hidden: readonly number[],
+    entries: readonly TreeEntry[],
+  ): StatFields[] {
+    const wasm = instance()
+    let room = room4(vis) + 4 + 4 * hidden.length + room4(path)
+    for (const [rel] of entries) room += 9 + room4(rel)
+    const at = wasm.mirage_rs_args(room)
+    memory(wasm)
+    cursor = at
+    putText(vis)
+    putHidden(hidden)
+    putText(path)
+    for (const [rel, dated, nlink] of entries) {
+      putText(rel)
+      putByte((dated ? 1 : 0) | (nlink === null ? 0 : 2))
+      putFloat(nlink ?? 0)
+    }
+    const size = wasm.mirage_rs_namespace_tree(this.handle, entries.length, cursor - at)
+    if (size === -2) throw new Error(`no namespace ${String(this.handle)}`)
+    if (size < 0) throw new Error(`the tree answer refused its arguments (${String(size)})`)
+    const reply = wasm.mirage_rs_namespace_reply()
+    memory(wasm)
+    return takePatches(reply + 8, entries.length, words.getFloat64(reply, true))
   }
 
   keys(): string[] {

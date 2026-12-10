@@ -66,14 +66,14 @@
       "apple-mobile-web-app-capable": "yes",
       "apple-mobile-web-app-status-bar-style": "black-translucent",
       "og:type": "website",
-      "og:image": "https://raw.githubusercontent.com/strukto-ai/mirage/main/assets/mirage-og-light@2x.png",
+      "og:image": "https://docs.mirage.strukto.ai/images/mirage-og.png",
       "og:image:alt": "Mirage: a virtual terminal for AI agents",
       "og:site_name": "Mirage",
       "og:locale": "en_US",
       "twitter:card": "summary_large_image",
       "twitter:site": "@struktoai",
       "twitter:creator": "@struktoai",
-      "twitter:image": "https://raw.githubusercontent.com/strukto-ai/mirage/main/assets/mirage-og-light@2x.png",
+      "twitter:image": "https://docs.mirage.strukto.ai/images/mirage-og.png",
       "twitter:image:alt": "Mirage \u00b7 A Virtual Terminal for AI Agents | Strukto"
     }
   },
@@ -106,14 +106,15 @@
               },
               "home/examples/multi-machine-terminal",
               "home/examples/secured-terminal",
-              "home/examples/infra-agnostic-terminal"
+              "home/examples/infra-agnostic-terminal",
+              "home/examples/claude-code",
+              "home/examples/codex"
             ]
           },
           {
             "group": "Agents",
             "pages": [
               "home/agents",
-              "home/agents/service-access",
               {
                 "group": "Coding Agents",
                 "icon": "laptop-code",
@@ -1263,6 +1264,10 @@
     ]
   },
   "redirects": [
+    {
+      "source": "/home/agents/service-access",
+      "destination": "/home/examples/claude-code"
+    },
     {
       "source": "/home/setup/cli/office",
       "destination": "/home/setup/cli/officecli"

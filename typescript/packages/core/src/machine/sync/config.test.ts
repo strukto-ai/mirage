@@ -17,43 +17,44 @@ import { checkMountSync, dumpMountSync } from './config.ts'
 
 describe('checkMountSync', () => {
   it.each(['lifecycle', 'command', 'never'])('fills the glob defaults for %s', (mode) => {
-    expect(checkMountSync(mode)).toEqual({ mode, ignore: [], include: [] })
+    expect(checkMountSync(mode)).toEqual({ mode, exclude: [], include: [] })
   })
 
   it.each([
     [null, /must be lifecycle/],
     [false, /use sync: never/],
-    [{ mode: 'never', ignore: ['data/**'] }, /never does not accept non-empty/],
+    [{ mode: 'never', exclude: ['data/**'] }, /never does not accept non-empty/],
     [{ mode: 'never', include: ['data/**'] }, /never does not accept non-empty/],
     ['live', /mode/],
     [{}, /mode/],
     [{ mode: 'command', unknown: true }, /unknown/],
-    [{ mode: 'command', ignore: null }, /ignore/],
-    [{ mode: 'command', ignore: '**' }, /ignore/],
-    [{ mode: 'command', ignore: [1] }, /ignore\.0/],
+    [{ mode: 'command', ignore: [] }, /ignore/],
+    [{ mode: 'command', exclude: null }, /exclude/],
+    [{ mode: 'command', exclude: '**' }, /exclude/],
+    [{ mode: 'command', exclude: [1] }, /exclude\.0/],
     [{ mode: 'command', include: null }, /include/],
     [{ mode: 'command', include: [true] }, /include\.0/],
     [{ mode: 'command', include: ['!node_modules/**'] }, /include\.0.*start with !/],
-    [{ mode: 'command', ignore: ['!node_modules/**'] }, /ignore\.0.*start with !/],
-    [{ mode: 'command', ignore: [''] }, /ignore\.0.*must not be empty/],
+    [{ mode: 'command', exclude: ['!node_modules/**'] }, /exclude\.0.*start with !/],
+    [{ mode: 'command', exclude: [''] }, /exclude\.0.*must not be empty/],
     [{ mode: 'command', include: [''] }, /include\.0.*must not be empty/],
   ])('rejects invalid input %j', (value, message) => {
     expect(() => checkMountSync(value)).toThrow(message)
   })
 
   it('round-trips never with empty lists', () => {
-    const empty = { mode: 'never', ignore: [], include: [] }
+    const empty = { mode: 'never', exclude: [], include: [] }
     expect(dumpMountSync(checkMountSync(empty))).toEqual(empty)
   })
 
   it('preserves glob order and keeps the normalized result independent of the input', () => {
     const include = ['vendor/node_modules/**', '.cache/**']
-    const result = checkMountSync({ mode: 'lifecycle', include, ignore: ['*.tmp'] })
+    const result = checkMountSync({ mode: 'lifecycle', include, exclude: ['*.tmp'] })
     include.reverse()
     expect(result).toEqual({
       mode: 'lifecycle',
       include: ['vendor/node_modules/**', '.cache/**'],
-      ignore: ['*.tmp'],
+      exclude: ['*.tmp'],
     })
   })
 })

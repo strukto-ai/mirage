@@ -1,11 +1,12 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::hash::BuildHasher;
+use std::ops::Bound;
 
 use foldhash::fast::RandomState;
 use hashbrown::hash_table::{Entry, HashTable};
 
 use crate::utils::path::{
-    Cycle, Text, ancestors, glob_prefix_matcher, resolve_symlinks, rstrip_slash,
+    Cycle, Text, ancestors, glob_prefix_matcher, norm_dir, resolve_symlinks, rstrip_slash,
 };
 
 const SLASH: u8 = b'/';
@@ -207,6 +208,18 @@ impl Node {
         (self.set & MODE != 0).then_some(self.mode)
     }
 
+    pub fn uid(&self) -> Option<&Owner> {
+        self.rare.as_deref().and_then(|rare| rare.uid.as_ref())
+    }
+
+    pub fn gid(&self) -> Option<&Owner> {
+        self.rare.as_deref().and_then(|rare| rare.gid.as_ref())
+    }
+
+    pub fn atime(&self) -> Option<&[u8]> {
+        self.rare.as_deref().and_then(|rare| rare.atime.as_deref())
+    }
+
     /// Whether the node sets an owner, a group, an access time or an
     /// extended attribute.
     pub fn has_rare(&self) -> bool {
@@ -232,16 +245,19 @@ impl Node {
 
 /// The node table: every symlink and attribute overlay by virtual path,
 /// in the order each path was first set, and every question asked of
-/// it. The host keeps the store each change is written to and asks the
-/// mount table for what only it knows (whether `/bin` is free, the mounts
-/// under a path); nothing here does I/O.
+/// it, beside the mount prefixes the host's registry holds. The host
+/// keeps the store each change is written to and the mounts themselves;
+/// nothing here does I/O.
 #[derive(Debug, Default)]
 pub struct Namespace {
     nodes: HashTable<Box<Node>>,
     hasher: RandomState,
     next: u64,
-    /// How many nodes are links.
-    links: usize,
+    /// Every link's path, in path order, so the links below a directory
+    /// are found without walking every node.
+    links: BTreeSet<Text>,
+    /// Each mount's prefix in its directory form, in the registry's order.
+    mounts: Vec<Text>,
 }
 
 impl Namespace {
@@ -254,7 +270,7 @@ impl Namespace {
     pub fn load(&mut self, entries: Vec<(Text, NodeMeta)>, bin_free: bool, now: f64) {
         self.nodes.clear();
         self.next = 0;
-        self.links = 0;
+        self.links.clear();
         for (path, meta) in entries {
             self.insert(&path, meta);
         }
@@ -274,6 +290,39 @@ impl Namespace {
         {
             self.remove(BIN_LINK.as_bytes());
         }
+    }
+
+    /// Take `prefixes` as the mount table, in the registry's order.
+    pub fn set_mounts(&mut self, prefixes: &[&[u8]]) {
+        self.mounts = prefixes.iter().map(|prefix| norm_dir(prefix)).collect();
+    }
+
+    /// The prefixes of the mounts a call is told of, in directory form:
+    /// every mount but those `hidden` names by place, the views a callback
+    /// keeps from the caller's session.
+    pub fn mount_prefixes(&self, hidden: &[usize]) -> Vec<&[u8]> {
+        self.mounts
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| !hidden.contains(at))
+            .map(|(_, prefix)| prefix.as_slice())
+            .collect()
+    }
+
+    /// The prefix of the mount serving `path` among those a call is told
+    /// of: the longest prefix the path lies under, the first of equals.
+    pub fn mount_of(&self, path: &[u8], hidden: &[usize]) -> Option<&[u8]> {
+        let target = norm_dir(path);
+        let mut found: Option<&[u8]> = None;
+        for (at, prefix) in self.mounts.iter().enumerate() {
+            if target.starts_with(prefix)
+                && found.is_none_or(|held| prefix.len() > held.len())
+                && !hidden.contains(&at)
+            {
+                found = Some(prefix);
+            }
+        }
+        found
     }
 
     pub fn len(&self) -> usize {
@@ -309,6 +358,15 @@ impl Namespace {
             .collect()
     }
 
+    /// The path of every link under `base`, a directory form, in path
+    /// order.
+    pub fn link_paths<'a>(&'a self, base: &'a [u8]) -> impl Iterator<Item = &'a [u8]> {
+        self.links
+            .range::<[u8], _>((Bound::Included(base), Bound::Unbounded))
+            .map(Vec::as_slice)
+            .take_while(move |path| path.starts_with(base))
+    }
+
     /// Whether the node at `path` is a link.
     pub fn is_link(&self, path: &[u8]) -> bool {
         self.node(path).is_some_and(Node::is_link)
@@ -316,13 +374,13 @@ impl Namespace {
 
     /// Whether any node is a link.
     pub fn holds_links(&self) -> bool {
-        self.links > 0
+        !self.links.is_empty()
     }
 
     /// `path` with every link prefix resolved; the path as given, dots
     /// and all, while the table holds no link.
     pub fn follow(&self, path: &[u8]) -> Result<Text, Cycle> {
-        if self.links == 0 {
+        if self.links.is_empty() {
             return Ok(path.to_vec());
         }
         resolve_symlinks(path, |held| self.node(held).and_then(Node::target))
@@ -636,7 +694,9 @@ impl Namespace {
         let hash = self.hasher.hash_one(path);
         let held = self.nodes.find_entry(hash, |node| node.path() == path);
         let node = held.ok().map(|entry| entry.remove().0)?;
-        self.links -= usize::from(node.is_link());
+        if node.is_link() {
+            self.links.remove(node.path());
+        }
         Some(node)
     }
 
@@ -663,19 +723,24 @@ impl Namespace {
     fn place(&mut self, node: Box<Node>) {
         let hasher = &self.hasher;
         let hash = hasher.hash_one(node.path());
-        self.links += usize::from(node.is_link());
+        let link = node.is_link().then(|| node.path().to_vec());
         match self.nodes.entry(
             hash,
             |held| held.path() == node.path(),
             |held| hasher.hash_one(held.path()),
         ) {
             Entry::Occupied(mut held) => {
-                self.links -= usize::from(held.get().is_link());
+                if held.get().is_link() {
+                    self.links.remove(held.get().path());
+                }
                 *held.get_mut() = node;
             }
             Entry::Vacant(free) => {
                 free.insert(node);
             }
+        }
+        if let Some(path) = link {
+            self.links.insert(path);
         }
     }
 
@@ -691,7 +756,11 @@ impl Namespace {
         node.set &= !SEEDED;
         let now = node.is_link();
         let meta = node.meta();
-        self.links = self.links + usize::from(now) - usize::from(was);
+        if now && !was {
+            self.links.insert(path.to_vec());
+        } else if was && !now {
+            self.links.remove(path);
+        }
         meta
     }
 
@@ -819,6 +888,25 @@ mod tests {
         assert_eq!(table.stored_nodes().len(), 1);
         table.mount_added(&text("/bin"));
         assert_eq!(links(&table), ["/bin:usr/bin"]);
+    }
+
+    #[test]
+    fn the_links_under_a_directory_follow_every_change() {
+        let under = |table: &Namespace, base: &str| -> Vec<String> {
+            texts(table.link_paths(base.as_bytes()).collect())
+        };
+        let mut table = loaded(&[("/data/a/l", link("/x")), ("/datum", link("/y"))], true);
+        table.clear_times(&text("/data/f"), Some(1.0), false);
+        assert_eq!(under(&table, "/data/"), ["/data/a/l"]);
+        assert_eq!(under(&table, "/"), ["/bin", "/data/a/l", "/datum"]);
+        table.symlink(&text("/data/m"), &text("/z"), 2.0);
+        table.rename(&text("/data/a/l"), &text("/elsewhere"));
+        assert_eq!(under(&table, "/data/"), ["/data/m"]);
+        table.unlink(&text("/data/m"));
+        table.mount_added(&text("/bin"));
+        assert_eq!(under(&table, "/"), ["/datum", "/elsewhere"]);
+        table.load(Vec::new(), false, 0.0);
+        assert!(!table.holds_links());
     }
 
     #[test]

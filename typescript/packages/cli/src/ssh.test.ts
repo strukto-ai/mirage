@@ -176,7 +176,7 @@ describe('mirage ssh-proxy, where the server carries no SSH', () => {
       items: unknown[]
     }>().items.length
 
-  it('serves SSH itself over the API, and on SIGHUP ends once each line is stopped', async () => {
+  it('serves SSH itself over the API, and on SIGHUP ends quietly once each line is stopped', async () => {
     const { app, url, home } = await serving()
     vi.stubEnv('MIRAGE_HOME', home)
     await app.inject({ method: 'POST', url: '/v1/workspaces', payload: { ...RAM, id: 'w' } })
@@ -209,9 +209,15 @@ describe('mirage ssh-proxy, where the server carries no SSH', () => {
           if (d.toString().includes('over the api')) resolve()
         })
       })
-      // As OpenSSH ends its ProxyCommand.
-      process.emit('SIGHUP', 'SIGHUP')
-      await proxied
+      // As OpenSSH ends its ProxyCommand: an end, so nothing on stderr.
+      const said = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+      try {
+        process.emit('SIGHUP', 'SIGHUP')
+        await proxied
+        expect(said.mock.calls.map(([chunk]) => String(chunk)).join('')).toBe('')
+      } finally {
+        said.mockRestore()
+      }
       expect(await sessions(app)).toBe(before)
     } finally {
       client.end()

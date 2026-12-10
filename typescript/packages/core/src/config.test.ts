@@ -163,7 +163,7 @@ describe('mount sync', () => {
   })
 
   it('keeps the wire spelling and attaches normalized metadata to the built mount', async () => {
-    const sync: MountSyncInput = { mode: 'command', ignore: ['data/raw/**'] }
+    const sync: MountSyncInput = { mode: 'command', exclude: ['data/raw/**'] }
     const source = { mounts: { '/workspace': { ...sql, sync } } }
     expect(checkWorkspaceConfig(source, null)).toEqual(source)
     const config = loadWorkspaceConfig(source, null)

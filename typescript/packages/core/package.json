@@ -33,7 +33,7 @@
   },
   "type": "module",
   "engines": {
-    "node": ">=20.18.1 <21 || >=22"
+    "node": ">=20.19.0 <21 || >=22"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -160,7 +160,7 @@
     "@octokit/plugin-throttling": "^11.0.5",
     "@octokit/request-error": "^7.1.1",
     "@opentelemetry/api": "^1.10.0",
-    "bson": "^6.10.4",
+    "bson": "^7.3.2",
     "buffer": "^6.0.3",
     "isomorphic-git": "^1.38.9",
     "pako": "^1.0.11",

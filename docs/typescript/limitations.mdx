@@ -2,7 +2,7 @@
 title: "TypeScript SDK Limitations on Node and Browsers"
 sidebarTitle: "Limitations"
 icon: triangle-exclamation
-description: "Where the TypeScript SDK differs on Node and in a browser, such as patchNodeFs missing ESM imports and no FUSE in a page, and how to work around it."
+description: "Where the TypeScript SDK differs on Node and in a browser, such as the Node fs patch missing ESM imports and no FUSE in a page, and how to work around it."
 ---
 
 Mirage behaves the same in Python and TypeScript. This page lists where a
@@ -16,7 +16,7 @@ shares are on [Limits](/home/limits) and the [shell page](/home/core/shell#limit
 ### Node versions
 
 `@struktoai/mirage-node` needs Node `^22.20 || ^24.12 || >=25`. The core and
-browser packages, run under Node, need 20.18.1+ on 20, or 22+.
+browser packages, run under Node, need 20.19+ on 20, or 22+.
 
 ### `patchNodeFs` misses ESM imports
 
