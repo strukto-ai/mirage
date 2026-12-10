@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
@@ -1082,16 +1083,33 @@ fn abandons_a_frame_nobody_reads_and_keeps_the_seal() {
     let mut guest = Guest::new("blocked");
     guest.hydrate(&[]);
     let request = guest.request("r1", json!({}));
+    // Once the program runs, the test fills its stderr pipe, whatever the
+    // pipe's capacity, and nobody reads it until the supervisor exits.
+    let (reader, writer) = std::io::pipe().unwrap();
+    let running = guest.base.join("running");
+    let filled = guest.base.join("filled");
+    let script = format!(
+        "echo a > a; touch '{}'; for _ in $(seq 2000); do [ -e '{}' ] && break; sleep 0.01; done",
+        running.display(),
+        filled.display(),
+    );
     let mut child = guest
-        .exec_command(
-            &request,
-            "echo a > a; (head -c 16384 /dev/zero; touch full; exec head -c 1000000 /dev/zero) >&2 & \
-             for _ in $(seq 2000); do [ -e full ] && break; sleep 0.01; done",
-        )
+        .exec_command(&request, &script)
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::from(writer.try_clone().unwrap()))
         .spawn()
         .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !running.exists() {
+        assert!(Instant::now() < deadline, "the program did not start");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let flags = fcntl_getfl(&writer).unwrap();
+    fcntl_setfl(&writer, flags | OFlags::NONBLOCK).unwrap();
+    while rustix::io::write(&writer, &[0; 512]).is_ok() {}
+    fcntl_setfl(&writer, flags).unwrap();
+    drop(writer);
+    fs::write(&filled, "").unwrap();
     let started = std::time::Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
@@ -1104,7 +1122,7 @@ fn abandons_a_frame_nobody_reads_and_keeps_the_seal() {
         std::thread::sleep(Duration::from_millis(20));
     };
     assert!(status.success());
-    drop(child.stderr.take());
+    drop(reader);
     let reply = guest.capture("r1", 1);
     assert_eq!(reply["ok"], true, "{reply}");
     assert_eq!(reply["exit"], 0);
