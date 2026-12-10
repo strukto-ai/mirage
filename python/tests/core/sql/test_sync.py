@@ -1,0 +1,539 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import hashlib
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from mirage.accessor.sql import SqlAccessor
+from mirage.core.sql.mkdir import mkdir
+from mirage.core.sql.read import read
+from mirage.core.sql.readdir import readdir, tree
+from mirage.core.sql.rm import rm_r
+from mirage.core.sql.set_attrs import set_attrs
+from mirage.core.sql.stat import stat
+from mirage.core.sql.sync import (
+    HostPatch,
+    Publication,
+    Replica,
+    SealProof,
+    SealRecord,
+    SqlSync,
+    SyncDiscard,
+    SyncFenced,
+    SyncReceipt,
+)
+from mirage.core.sql.write import write
+from mirage.io.sync_archive import (
+    ARCHIVE_ENTRY_LIMIT,
+    ArchiveControl,
+    ArchiveDirectory,
+    ArchiveEvent,
+    ArchiveFile,
+    ArchiveRecord,
+    ArchiveSymlink,
+    decode_archive,
+    encode_archive,
+)
+from mirage.types import LINK_TARGET_KEY, FileType, PathSpec
+from mirage.vfs.sql.driver import SqliteDriver
+from mirage.vfs.sql.types import SqlRow, SqlStatement, SqlValue
+
+REPLICA = Replica("m-1", "sbx-1", "a" * 32)
+SCRATCH = '{"exclude":[],"include":[]}'
+
+
+class HookedDriver:
+    """An owner-mode SQLite driver whose ``hook`` sees each batch before it
+    runs, and whose ``seen`` lists every statement."""
+
+    def __init__(self, path: Path) -> None:
+        self.inner = SqliteDriver(str(path), owner=True)
+        self.hook: Callable[[Sequence[SqlStatement]], None] | None = None
+        self.seen: list[str] = []
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.inner, name)
+
+    def query(self, sql: str, params: Sequence[SqlValue] = ()) -> list[SqlRow]:
+        self.seen.append(sql)
+        return self.inner.query(sql, params)
+
+    def batch(self, statements: Sequence[SqlStatement]) -> None:
+        self.seen += [s.sql for s in statements]
+        if self.hook is not None:
+            self.hook(statements)
+        self.inner.batch(statements)
+
+    def sync(self) -> None:
+        self.inner.sync()
+
+
+@pytest.fixture
+def driver(tmp_path: Path):
+    hooked = HookedDriver(tmp_path / "db.sqlite")
+    yield hooked
+    hooked.inner.close()
+
+
+def at(p: str) -> PathSpec:
+    return PathSpec.from_str_path(p)
+
+
+async def gathered(chunks) -> bytes:
+    return b"".join([chunk async for chunk in chunks])
+
+
+async def events(data: bytes) -> list[ArchiveEvent]:
+    return [event async for event in decode_archive(data)]
+
+
+def file(
+    path: str, text: str, mode: int = 0o644, mtime_ns: int = 1_000_000_000
+) -> ArchiveRecord:
+    body = text.encode()
+    return ArchiveRecord(
+        ArchiveFile(
+            path, mode, mtime_ns, len(body), hashlib.sha256(body).hexdigest()
+        ),
+        body,
+    )
+
+
+def directory(
+    path: str, mode: int = 0o755, mtime_ns: int = 1_000_000_000
+) -> ArchiveRecord:
+    return ArchiveRecord(ArchiveDirectory(path, mode, mtime_ns))
+
+
+async def opened(driver: HookedDriver, capacity: int | None = None) -> SqlSync:
+    accessor = SqlAccessor(driver)  # type: ignore[arg-type]
+    sync = SqlSync(accessor, driver, capacity)  # type: ignore[arg-type]
+    await sync.activate("root-1", "command", SCRATCH)
+    return sync
+
+
+async def hydrated(
+    driver: HookedDriver, capacity: int | None = None
+) -> SqlSync:
+    """A synced database whose replica was hydrated at the head."""
+    sync = await opened(driver, capacity)
+    hydrate = await sync.hydrate_archive(REPLICA)
+    await gathered(hydrate.archive)
+    await sync.hydrated(REPLICA, hydrate.target)
+    return sync
+
+
+async def sealed(
+    sync: SqlSync,
+    run: str,
+    records: Sequence[ArchiveRecord],
+    proof: SealProof = "empty",
+    image: bool = False,
+    patch: HostPatch | None = None,
+) -> tuple[SealRecord, bytes]:
+    """Arm run ``run`` and seal ``records`` as its capture, as the guest
+    would."""
+    state = await sync.arm(REPLICA, run, patch)
+    control = ArchiveControl(
+        purpose="image" if image else "capture",
+        root=state.root_id,
+        incarnation=REPLICA.incarnation,
+        epoch=state.epoch,
+        attempt=run,
+        base=state.head_rev,
+    )
+    data = await gathered(encode_archive(control, records))
+    return SealRecord(
+        run,
+        state.epoch,
+        state.head_rev,
+        hashlib.sha256(data).hexdigest(),
+        0,
+        proof,
+        image,
+    ), data
+
+
+async def listing(sync: SqlSync) -> list[str]:
+    return sorted((await tree(sync.accessor, at("/"))) or {})
+
+
+async def patch_of(
+    sync: SqlSync,
+) -> tuple[int | None, int, list[ArchiveEvent]]:
+    """The host patch the replica needs, decoded."""
+    patch = await sync.host_patch(REPLICA)
+    assert patch is not None
+    return (
+        patch.base,
+        patch.target,
+        await events(await gathered(patch.archive)),
+    )
+
+
+def inode_count(driver: HookedDriver) -> int:
+    return int(
+        driver.inner.query("SELECT COUNT(*) AS n FROM fs_inode")[0]["n"]
+    )
+
+
+def receipt_of(publication: Publication) -> SyncReceipt:
+    assert publication.receipt is not None, publication
+    return publication.receipt
+
+
+@pytest.mark.asyncio
+async def test_activates_once_per_root_and_refuses_another_roots_database(
+    driver,
+):
+    sync = await opened(driver)
+    again = await sync.activate("root-1", "command", SCRATCH)
+    assert (again.phase, again.head_rev, again.epoch) == ("clean", 0, 0)
+    with pytest.raises(Exception, match="belongs to root root-1"):
+        await sync.activate("root-2", "command", "{}")
+    assert sync.accessor.synced()
+
+
+@pytest.mark.asyncio
+async def test_publishes_a_delta_and_moves_to_clean_after_an_empty_group(
+    driver,
+):
+    sync = await hydrated(driver)
+    seal, data = await sealed(
+        sync, "r1", [directory("src"), file("src/a.txt", "alpha")]
+    )
+    receipt = receipt_of(await sync.publish(seal, data))
+    assert (receipt.revision, receipt.outcome) == (1, "published")
+    state = await sync.state()
+    assert (state.phase, state.head_rev, state.attempt, state.base_rev) == (
+        "clean",
+        1,
+        None,
+        None,
+    )
+    assert await listing(sync) == ["src", "src/a.txt"]
+    assert await read(sync.accessor, at("/src/a.txt")) == b"alpha"
+
+
+@pytest.mark.asyncio
+async def test_moves_to_dirty_in_the_next_epoch_after_a_frozen_group(driver):
+    sync = await hydrated(driver)
+    seal, data = await sealed(sync, "r1", [file("a", "x")], "frozen")
+    receipt_of(await sync.publish(seal, data))
+    state = await sync.state()
+    assert (state.phase, state.epoch, state.base_rev, state.attempt) == (
+        "dirty",
+        2,
+        1,
+        None,
+    )
+    seal, data = await sealed(sync, "r2", [file("b", "y")])
+    assert seal.epoch == 2
+    receipt_of(await sync.publish(seal, data))
+    assert (await sync.state()).phase == "clean"
+
+
+@pytest.mark.asyncio
+async def test_records_a_noop_receipt_without_taking_a_revision(driver):
+    sync = await hydrated(driver)
+    seal, data = await sealed(sync, "r1", [])
+    receipt = receipt_of(await sync.publish(seal, data))
+    assert (receipt.revision, receipt.outcome) == (0, "noop")
+    state = await sync.state()
+    assert state.last_receipt is not None
+    assert (state.head_rev, state.phase, state.last_receipt.attempt) == (
+        0,
+        "clean",
+        "r1",
+    )
+
+
+@pytest.mark.asyncio
+async def test_returns_the_confirmed_receipt_when_a_publication_is_replayed(
+    driver,
+):
+    sync = await hydrated(driver)
+    seal, data = await sealed(sync, "r1", [file("a", "x")])
+    first = await sync.publish(seal, data)
+    assert await sync.publish(seal, data) == first
+    assert (await sync.state()).head_rev == 1
+    other = SealRecord(
+        seal.attempt,
+        seal.epoch,
+        seal.base,
+        "0" * 64,
+        seal.exit,
+        seal.proof,
+        seal.image,
+    )
+    with pytest.raises(Exception, match="another archive"):
+        await sync.publish(other, data)
+
+
+@pytest.mark.asyncio
+async def test_fences_a_batch_whose_lease_moved_after_it_was_read(driver):
+    sync = await hydrated(driver)
+    seal, data = await sealed(sync, "r1", [file("a", "x")])
+
+    def move(statements: Sequence[SqlStatement]) -> None:
+        if any("last_receipt = ?" in s.sql for s in statements):
+            driver.hook = None
+            driver.inner.batch(
+                [SqlStatement("UPDATE sync_state SET epoch = epoch + 1")]
+            )
+
+    driver.hook = move
+    with pytest.raises(SyncFenced):
+        await sync.publish(seal, data)
+    assert await listing(sync) == []
+    assert (await sync.state()).head_rev == 0
+
+
+@pytest.mark.asyncio
+async def test_recovers_a_crash_between_stage_and_splice(driver):
+    sync = await hydrated(driver)
+    before = inode_count(driver)
+    seal, data = await sealed(sync, "r1", [file("a", "x"), file("b", "y")])
+
+    def crash(statements: Sequence[SqlStatement]) -> None:
+        if any("last_receipt = ?" in s.sql for s in statements):
+            raise RuntimeError("process killed")
+
+    driver.hook = crash
+    with pytest.raises(RuntimeError, match="process killed"):
+        await sync.publish(seal, data)
+    assert inode_count(driver) == before + 2
+    driver.hook = None
+    reopened = SqlSync(SqlAccessor(driver), driver)  # type: ignore[arg-type]
+    state = await reopened.activate("root-1", "command", SCRATCH)
+    assert inode_count(driver) == before
+    assert (state.phase, state.attempt) == ("dirty", "r1")
+    assert receipt_of(await reopened.publish(seal, data)).revision == 1
+    assert await listing(reopened) == ["a", "b"]
+
+
+@pytest.mark.asyncio
+async def test_replaces_the_whole_tree_with_a_full_image(driver):
+    sync = await hydrated(driver)
+    seal, data = await sealed(
+        sync, "r1", [file("keep", "2"), directory("old"), file("old/x", "1")]
+    )
+    receipt_of(await sync.publish(seal, data))
+    seal, data = await sealed(
+        sync,
+        "r2",
+        [file("keep", "new"), directory("new"), file("new/y", "3")],
+        "empty",
+        True,
+    )
+    receipt = receipt_of(await sync.publish(seal, data))
+    assert (receipt.revision, receipt.outcome) == (2, "published")
+    assert await listing(sync) == ["keep", "new", "new/y"]
+    assert await read(sync.accessor, at("/keep")) == b"new"
+    assert inode_count(driver) == 4
+
+
+@pytest.mark.asyncio
+async def test_refuses_a_tree_past_the_capacity_and_releases_its_run(driver):
+    sync = await hydrated(driver, 8)
+    before = inode_count(driver)
+    seal, data = await sealed(sync, "r1", [file("big", "0123456789")])
+    assert await sync.publish(seal, data) == Publication(
+        "refused", code="quota"
+    )
+    state = await sync.state()
+    assert (state.phase, state.attempt, state.unpublished, state.discard) == (
+        "dirty",
+        None,
+        1,
+        SyncDiscard("r1", seal.sha256),
+    )
+    assert inode_count(driver) == before
+    assert await listing(sync) == []
+
+
+@pytest.mark.asyncio
+async def test_refuses_a_tree_whose_hydrate_headers_pass_the_limit(driver):
+    sync = await hydrated(driver)
+    deep = [str(i).ljust(250, "d") for i in range(15)]
+    dirs = [directory("/".join(deep[: i + 1])) for i in range(len(deep))]
+
+    def files(start: int) -> list[ArchiveRecord]:
+        return [
+            file(f"{'/'.join(deep)}/f{start + i:05d}", "") for i in range(1100)
+        ]
+
+    seal, data = await sealed(sync, "r1", [*dirs, *files(0)])
+    receipt_of(await sync.publish(seal, data))
+    seal, data = await sealed(sync, "r2", files(1100))
+    assert await sync.publish(seal, data) == Publication(
+        "refused", code="limit"
+    )
+    assert len(await listing(sync)) == 15 + 1100
+
+
+@pytest.mark.asyncio
+async def test_refuses_a_tree_past_the_entry_limit_after_host_writes(driver):
+    sync = await hydrated(driver)
+    await sync.mark_host_write()
+    top = inode_count(driver)
+    driver.inner.batch(
+        [
+            SqlStatement(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n"
+                " WHERE i < ?) INSERT INTO fs_inode (mode, size, mtime)"
+                " SELECT 32768, 0, 0 FROM n",
+                (ARCHIVE_ENTRY_LIMIT,),
+            ),
+            SqlStatement(
+                "INSERT INTO fs_dentry (name, parent_ino, ino)"
+                " SELECT 'f' || ino, 1, ino FROM fs_inode WHERE ino > ?",
+                (top,),
+            ),
+        ]
+    )
+    patch = HostPatch(0, 1, "1" * 64)
+    seal, data = await sealed(
+        sync, "r1", [file("one-more", "x")], "empty", False, patch
+    )
+    assert await sync.publish(seal, data) == Publication(
+        "refused", code="limit"
+    )
+
+
+@pytest.mark.asyncio
+async def test_undoes_an_arm_keeping_the_generation_it_took(driver):
+    sync = await hydrated(driver)
+    before = await sync.state()
+    armed = await sync.arm(REPLICA, "r1", None)
+    assert (armed.phase, armed.epoch, armed.attempt, armed.generation) == (
+        "dirty",
+        1,
+        "r1",
+        before.generation + 1,
+    )
+    undone = await sync.undo_arm("r1")
+    assert (undone.phase, undone.epoch, undone.attempt, undone.base_rev) == (
+        "clean",
+        0,
+        None,
+        None,
+    )
+    assert undone.generation == before.generation + 1
+    assert await sync.next_generation() == before.generation + 2
+
+
+@pytest.mark.asyncio
+async def test_refuses_to_arm_another_replica_or_with_host_changes_unsent(
+    driver,
+):
+    sync = await hydrated(driver)
+    with pytest.raises(SyncFenced):
+        await sync.arm(Replica("m-1", "sbx-1", "b" * 32), "r1", None)
+    await sync.mark_host_write()
+    with pytest.raises(SyncFenced, match="needs a patch"):
+        await sync.arm(REPLICA, "r1", None)
+
+
+@pytest.mark.asyncio
+async def test_sends_host_changes_as_a_patch_from_the_token_baseline(driver):
+    sync = await hydrated(driver)
+    seal, data = await sealed(
+        sync, "r1", [directory("gone"), file("gone/x", "1"), file("kept", "k")]
+    )
+    receipt_of(await sync.publish(seal, data))
+    await sync.mark_host_write()
+    await mkdir(sync.accessor, at("/new"))
+    await write(sync.accessor, at("/new/n.txt"), b"host")
+    await rm_r(sync.accessor, at("/gone"))
+    base, target, decoded = await patch_of(sync)
+    assert (base, target) == (1, 2)
+    first = decoded[0]
+    assert isinstance(first, ArchiveControl)
+    assert (first.purpose, first.base, first.target) == ("apply", 1, 2)
+    assert [
+        f"{e.type}:{e.path}" if hasattr(e, "path") else e.type
+        for e in decoded[1:-1]
+    ] == ["remove:gone", "directory:new", "file:new/n.txt", "body"]
+    await sync.arm(REPLICA, "r2", HostPatch(1, 2, "1" * 64))
+    await sync.release_run("r2", None)
+    state = await sync.state()
+    assert (
+        state.token_rev,
+        state.host_dirty,
+        state.phase,
+        state.unpublished,
+    ) == (2, False, "dirty", 1)
+    assert await sync.host_patch(REPLICA) is None
+
+
+@pytest.mark.asyncio
+async def test_sends_a_file_whose_mtime_was_set_back_by_hand(driver):
+    sync = await hydrated(driver)
+    seal, data = await sealed(
+        sync, "r1", [file("f", "aaaa", 0o644, 5_000_000_000)]
+    )
+    receipt_of(await sync.publish(seal, data))
+    await sync.mark_host_write()
+    await write(sync.accessor, at("/f"), b"bbbb")
+    await set_attrs(sync.accessor, at("/f"), mtime="1970-01-01T00:00:05Z")
+    statted = await stat(sync.accessor, at("/f"))
+    assert (statted.modified, statted.size) == ("1970-01-01T00:00:05Z", 4)
+    _, _, decoded = await patch_of(sync)
+    assert [e.path for e in decoded if isinstance(e, ArchiveFile)] == ["f"]
+
+
+@pytest.mark.asyncio
+async def test_keeps_modes_and_links_a_capture_brings_and_a_chmod(driver):
+    sync = await hydrated(driver)
+    seal, data = await sealed(
+        sync,
+        "r1",
+        [
+            file("run.sh", "#!/bin/sh", 0o755),
+            ArchiveRecord(ArchiveSymlink("to-run", "run.sh")),
+        ],
+    )
+    receipt_of(await sync.publish(seal, data))
+    script = await stat(sync.accessor, at("/run.sh"))
+    assert (script.type, script.mode) == (FileType.FILE, 0o755)
+    link = await stat(sync.accessor, at("/to-run"))
+    assert (link.type, link.extra[LINK_TARGET_KEY], link.size) == (
+        FileType.SYMLINK,
+        "run.sh",
+        6,
+    )
+    listed = await readdir(sync.accessor, at("/"))
+    assert [(s.name, s.type) for s in listed] == [
+        ("run.sh", FileType.FILE),
+        ("to-run", FileType.SYMLINK),
+    ]
+    assert await set_attrs(sync.accessor, at("/run.sh"), mode=0o700) == {}
+    assert (await stat(sync.accessor, at("/run.sh"))).mode == 0o700
+
+
+@pytest.mark.asyncio
+async def test_leaves_an_unsynced_database_without_sync_queries(driver):
+    accessor = SqlAccessor(driver)  # type: ignore[arg-type]
+    await write(accessor, at("/a"), b"x")
+    await stat(accessor, at("/a"))
+    await readdir(accessor, at("/"))
+    assert await set_attrs(
+        accessor, at("/a"), mode=0o600, mtime="2024-01-01T00:00:00Z"
+    ) == {"mode": 0o600}
+    assert [sql for sql in driver.seen if "sync_" in sql] == []

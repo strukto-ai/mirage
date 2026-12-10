@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { S_IFDIR, S_IFREG } from '../../utils/stat_view.ts'
+import { S_IFDIR, S_IFLNK, S_IFREG } from '../../utils/stat_view.ts'
 import { SqlDialect } from '../../vfs/sql/types.ts'
 
 /** The inode every path resolves from. */
@@ -28,6 +28,8 @@ export const DEFAULT_CHUNK_SIZE = 4096
 /** What `fs_inode.mode` holds: the type bits alone. */
 export const DIR = S_IFDIR
 export const FILE = S_IFREG
+/** A synced database's link row: its target is in `sync_attr`, and it has no bytes. */
+export const LINK = S_IFLNK
 
 /** The most parameters one statement binds: D1 and Durable Objects stop at 100. */
 export const MAX_PARAMS = 100

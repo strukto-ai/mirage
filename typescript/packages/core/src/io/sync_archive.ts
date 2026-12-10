@@ -16,6 +16,12 @@ import { StreamRefusal } from '../rs/errors.ts'
 import { runStream } from '../rs/stream.ts'
 import { SyncArchiveError } from './errors.ts'
 
+/** The most entries one archive may hold. Mirrors Python's `ARCHIVE_ENTRY_LIMIT`. */
+export const ARCHIVE_ENTRY_LIMIT = 50_000
+
+/** The most header bytes one archive may hold, its end record's included. Mirrors Python's `ARCHIVE_HEADER_BYTES`. */
+export const ARCHIVE_HEADER_BYTES = 8 * 1024 * 1024
+
 /** What an `MSYNC1` archive carries the receiver to do. Mirrors Python's `ArchivePurpose`. */
 export type ArchivePurpose = 'hydrate' | 'apply' | 'capture' | 'image'
 

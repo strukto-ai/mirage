@@ -31,6 +31,9 @@ const STRUCTURE = new WeakMap<SqlDriver, number>()
 // The last time each driver's writes landed at, in nanoseconds, through
 // any mount on it.
 const STAMPS = new WeakMap<SqlDriver, bigint>()
+// The drivers whose database a sync engine activated: their entries carry
+// permission bits, links and mtime generations in `sync_attr`.
+const SYNCED = new WeakSet<SqlDriver>()
 // A statement that removes or moves an entry or an inode.
 const RESHAPES = /DELETE FROM fs_(?:inode|dentry)|UPDATE fs_dentry/
 
@@ -160,6 +163,20 @@ export class SqlAccessor extends Accessor {
   /** Mark the tree as having lost or moved an entry. */
   reshaped(): void {
     STRUCTURE.set(this.driver, this.structure() + 1)
+  }
+
+  /**
+   * Whether a sync engine activated the database: its `sync_attr` table
+   * then holds the permission bits, links and mtime generations the ops read
+   * and write. An unsynced or Postgres database has no such table.
+   */
+  synced(): boolean {
+    return SYNCED.has(this.driver)
+  }
+
+  /** Mark the database as synced, once its sync tables are there. */
+  markSynced(): void {
+    SYNCED.add(this.driver)
   }
 
   /**

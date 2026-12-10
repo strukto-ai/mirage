@@ -13,19 +13,19 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { SqlAccessor } from '../../accessor/sql.ts'
-import { FileStat, FileType } from '../../types.ts'
+import { FileStat, FileType, LINK_TARGET_KEY } from '../../types.ts'
 import { isoToEpoch } from '../../utils/dates.ts'
 import { contentTypeForPath } from '../../utils/filetype.ts'
 import { gnuBasename } from '../../utils/path.ts'
 import type { SqlRow, SqlStatement, SqlValue } from '../../vfs/sql/types.ts'
 import type { INODE_COLUMNS } from './constants.ts'
-import { DIR, FILE, LAST_INO, MAX_PARAMS, SQL, subdirsOf } from './constants.ts'
+import { DIR, FILE, LAST_INO, LINK, MAX_PARAMS, SQL, subdirsOf } from './constants.ts'
 import { tokenOf } from './fingerprint.ts'
 
 /** One `fs_inode` row. Mirrors Python's `Inode`. */
 export interface Inode {
   readonly ino: number
-  /** The type bits: `DIR` or `FILE`. */
+  /** The type bits: `DIR`, `FILE`, or `LINK` in a synced database. */
   readonly mode: number
   readonly size: number
   readonly mtime: number
@@ -61,6 +61,50 @@ export function isFile(node: Inode): boolean {
   return node.mode === FILE
 }
 
+export function isLink(node: Inode): boolean {
+  return node.mode === LINK
+}
+
+/** What a synced database's `sync_attr` holds for an inode. Mirrors Python's `SyncAttr`. */
+export interface SyncAttr {
+  /** The permission bits, or null when none were set. */
+  readonly perm: number | null
+  /** A link's target, or null for any other entry. */
+  readonly target: string | null
+}
+
+/**
+ * The `sync_attr` rows of `nodes`, by inode; none unless the database is
+ * synced, so an unsynced or Postgres mount never names the table. Mirrors
+ * Python's `sync_attrs`.
+ */
+export async function syncAttrs(
+  accessor: SqlAccessor,
+  nodes: readonly Inode[],
+): Promise<Map<number, SyncAttr>> {
+  const attrs = new Map<number, SyncAttr>()
+  if (!accessor.synced()) return attrs
+  const inos = nodes.map((node) => node.ino)
+  for (let i = 0; i < inos.length; i += MAX_PARAMS) {
+    const batch = inos.slice(i, i + MAX_PARAMS)
+    const slots = batch.map(() => '?').join(', ')
+    const rows = await accessor.query(
+      `SELECT ino, perm, link_target FROM sync_attr WHERE ino IN (${slots})`,
+      batch,
+    )
+    for (const row of rows) {
+      attrs.set(Number(row.ino), {
+        perm: row.perm === null || row.perm === undefined ? null : Number(row.perm),
+        target:
+          row.link_target === null || row.link_target === undefined
+            ? null
+            : String(row.link_target),
+      })
+    }
+  }
+  return attrs
+}
+
 /**
  * Now, as `fs_inode` keeps a time: past every time the mount's driver gave a
  * write before, and past `after`'s own, so a rewrite always moves its file's
@@ -93,12 +137,32 @@ export function isoOf(seconds: number, nanoseconds: number): string {
 /**
  * What `stat` answers for the inode at mount path `p`: its type, size, mtime
  * and link count, a folder's being 2 and one per folder `subdirs` says it
- * holds. Mirrors Python's `inode_stat`.
+ * holds. A synced database's `attr` adds the permission bits and a link's
+ * target. Mirrors Python's `inode_stat`.
  */
-export function inodeStat(p: string, node: Inode, subdirs = 0): FileStat {
-  const common = { name: gnuBasename(p), modified: isoOf(node.mtime, node.mtimeNsec) }
+export function inodeStat(
+  p: string,
+  node: Inode,
+  subdirs = 0,
+  attr: SyncAttr | null = null,
+): FileStat {
+  const common = {
+    name: gnuBasename(p),
+    modified: isoOf(node.mtime, node.mtimeNsec),
+    mode: attr?.perm ?? null,
+  }
   if (isDir(node)) {
     return new FileStat({ ...common, type: FileType.DIRECTORY, nlink: 2 + subdirs })
+  }
+  if (isLink(node)) {
+    const target = attr?.target ?? null
+    return new FileStat({
+      ...common,
+      type: FileType.SYMLINK,
+      size: node.size,
+      nlink: 1,
+      extra: target === null ? {} : { [LINK_TARGET_KEY]: target },
+    })
   }
   return new FileStat({
     ...common,

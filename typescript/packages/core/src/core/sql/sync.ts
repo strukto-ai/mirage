@@ -1,0 +1,1339 @@
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import type { SqlAccessor } from '../../accessor/sql.ts'
+import {
+  ARCHIVE_ENTRY_LIMIT,
+  ARCHIVE_HEADER_BYTES,
+  type ArchiveControl,
+  type ArchiveEntry,
+  type ArchiveRecord,
+  decodeArchive,
+  encodeArchive,
+} from '../../io/sync_archive.ts'
+import { Digest, sha256Hex } from '../../utils/hash.ts'
+import { compareCodePoints } from '../../utils/sort.ts'
+import type { SqlRow, SqlStatement, SqlValue, SyncSqlDriver } from '../../vfs/sql/types.ts'
+import { DIR, FILE, FLUSH_BYTES, LINK, MAX_PARAMS, ROOT_INO } from './constants.ts'
+import { dropInodes } from './inode.ts'
+
+/** The layout of the sync tables this module reads and writes. */
+export const SYNC_SCHEMA_VERSION = 1
+
+/** The permission bits a directory without a `sync_attr` row has. */
+export const DEFAULT_DIR_PERM = 0o755
+
+/** The permission bits a file without a `sync_attr` row has. */
+export const DEFAULT_FILE_PERM = 0o644
+
+/**
+ * The tables a synced SQLite database holds beside the tree, made on
+ * activation and never on an unsynced mount:
+ * - `sync_state`, one row: the head revision, the replica, the lease and
+ *   its phase, the last receipt and any loss;
+ * - `sync_attr`, per inode: permission bits, a link's target and how many
+ *   times its mtime was set by hand;
+ * - `sync_token`, per path: the host token the replica was last brought to,
+ *   at `token_rev`, whose entry count and sizes the `tree_` columns keep;
+ * - `sync_stash`, archive blocks of a stale capture.
+ */
+const SYNC_TABLES: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS sync_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    schema_version INTEGER NOT NULL,
+    root_id TEXT NOT NULL,
+    mode TEXT NOT NULL CHECK (mode IN ('lifecycle', 'command')),
+    head_rev INTEGER NOT NULL CHECK (head_rev >= 0),
+    host_dirty INTEGER NOT NULL CHECK (host_dirty IN (0, 1)),
+    generation INTEGER NOT NULL CHECK (generation >= 0),
+    phase TEXT NOT NULL CHECK (phase IN ('clean', 'dirty', 'flushing', 'unconfirmed_loss')),
+    epoch INTEGER NOT NULL CHECK (epoch >= 0),
+    machine TEXT, sandbox_id TEXT, incarnation TEXT,
+    base_rev INTEGER, attempt TEXT, patch TEXT, armed_from TEXT, discard TEXT,
+    scratch TEXT NOT NULL,
+    token_rev INTEGER, tree_entries INTEGER, tree_header_bytes INTEGER, tree_bytes INTEGER,
+    last_receipt TEXT,
+    unpublished INTEGER NOT NULL DEFAULT 0 CHECK (unpublished >= 0),
+    loss TEXT,
+    CHECK (phase <> 'clean' OR (attempt IS NULL AND base_rev IS NULL)),
+    CHECK (phase <> 'dirty' OR (base_rev IS NOT NULL AND incarnation IS NOT NULL)),
+    CHECK (phase <> 'flushing' OR attempt IS NOT NULL))`,
+  `CREATE TABLE IF NOT EXISTS sync_attr (
+    ino INTEGER PRIMARY KEY, perm INTEGER, link_target TEXT,
+    mtime_generation INTEGER NOT NULL DEFAULT 0)`,
+  'CREATE TABLE IF NOT EXISTS sync_token (path TEXT PRIMARY KEY, token TEXT NOT NULL)',
+  `CREATE TABLE IF NOT EXISTS sync_stash (
+    attempt TEXT NOT NULL, block INTEGER NOT NULL, data BLOB NOT NULL, expires INTEGER,
+    PRIMARY KEY (attempt, block))`,
+]
+
+const STATE_COLUMNS = `schema_version, root_id, mode, head_rev, host_dirty, generation, phase,
+  epoch, machine, sandbox_id, incarnation, base_rev, attempt, patch, armed_from, discard,
+  scratch, token_rev, tree_entries, tree_header_bytes, tree_bytes, last_receipt, unpublished, loss`
+
+/** Every entry of the tree with its inode row and attributes, by root-relative path. */
+const TREE_ROWS = `WITH RECURSIVE tree (ino, rel) AS (
+    SELECT ino, name FROM fs_dentry WHERE parent_ino = ${String(ROOT_INO)}
+    UNION ALL
+    SELECT d.ino, t.rel || '/' || d.name FROM fs_dentry d JOIN tree t ON d.parent_ino = t.ino)
+  SELECT t.rel, i.ino, i.mode, i.size, i.mtime, i.mtime_nsec,
+    a.perm, a.link_target, a.mtime_generation
+  FROM tree t JOIN fs_inode i ON i.ino = t.ino LEFT JOIN sync_attr a ON a.ino = i.ino`
+
+/** The highest inode number the database ever gave, past which a stage numbers its own. */
+const TOP_INO = `SELECT MAX(
+    COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'fs_inode'), 0),
+    COALESCE((SELECT MAX(ino) FROM fs_inode), 0)) AS top`
+
+/** Inodes no entry names, other than the root: a stage a crash left, or bodies a splice unnamed. */
+const UNNAMED = `SELECT i.ino FROM fs_inode i
+  WHERE i.ino <> ${String(ROOT_INO)} AND NOT EXISTS (SELECT 1 FROM fs_dentry d WHERE d.ino = i.ino)
+  LIMIT 500`
+
+/** A lease phase. Mirrors Python's `SyncPhase`. */
+export type SyncPhase = 'clean' | 'dirty' | 'flushing' | 'unconfirmed_loss'
+
+/** Which trigger publishes the root. Mirrors Python's `SyncMode`. */
+export type SyncMode = 'lifecycle' | 'command'
+
+/** Why a seal may stand as its run's boundary. Mirrors Python's `SealProof`. */
+export type SealProof = 'empty' | 'frozen'
+
+/**
+ * A host patch queued with an arm: the replica goes from revision `base` to
+ * `target` by the archive whose transfer digest is `sha256`. Mirrors
+ * Python's `HostPatch`.
+ */
+export interface HostPatch {
+  readonly base: number
+  readonly target: number
+  readonly sha256: string
+}
+
+/** The replica a lease names. Mirrors Python's `Replica`. */
+export interface Replica {
+  readonly machine: string
+  readonly sandboxId: string
+  readonly incarnation: string
+}
+
+/**
+ * What a confirmed publication records for its run, and what the guest's
+ * ACK repeats. Mirrors Python's `SyncReceipt`.
+ */
+export interface SyncReceipt {
+  readonly attempt: string
+  readonly epoch: number
+  readonly base: number
+  readonly sha256: string
+  readonly revision: number
+  readonly exit: number | null
+  readonly proof: SealProof
+  readonly outcome: 'published' | 'noop'
+  readonly image: boolean
+}
+
+/** A seal a run asked to drop, which the next run's `pre` names. Mirrors Python's `SyncDiscard`. */
+export interface SyncDiscard {
+  readonly attempt: string
+  readonly sha256: string
+}
+
+/**
+ * The durable record of a replica lost while its changes were unpublished:
+ * the revision the store holds, the epoch and sandbox lost, when, and how
+ * many runs' changes were lost with it. Mirrors Python's `SyncLoss`.
+ */
+export interface SyncLoss {
+  readonly revision: number
+  readonly epoch: number
+  readonly sandbox: string | null
+  readonly at: string
+  readonly runs: number
+}
+
+/**
+ * The size of the tree at the token baseline, as the restorable limit and
+ * the capacity read it: its entries, the header bytes a hydrate archive of
+ * it takes, and its files' bytes. Mirrors Python's `TreeTotals`.
+ */
+export interface TreeTotals {
+  readonly entries: number
+  readonly headerBytes: number
+  readonly bytes: number
+}
+
+/** The decoded `sync_state` row. Mirrors Python's `SyncState`. */
+export interface SyncState {
+  readonly rootId: string
+  readonly mode: SyncMode
+  readonly headRev: number
+  readonly hostDirty: boolean
+  readonly generation: number
+  readonly phase: SyncPhase
+  readonly epoch: number
+  readonly replica: Replica | null
+  readonly baseRev: number | null
+  readonly attempt: string | null
+  readonly patch: HostPatch | null
+  readonly discard: SyncDiscard | null
+  readonly scratch: string
+  readonly tokenRev: number | null
+  readonly totals: TreeTotals | null
+  readonly lastReceipt: SyncReceipt | null
+  readonly unpublished: number
+  readonly loss: SyncLoss | null
+}
+
+/** A sealed capture as the guest reports it. Mirrors Python's `SealRecord`. */
+export interface SealRecord {
+  readonly attempt: string
+  readonly epoch: number
+  readonly base: number
+  /** The digest of the whole archive, as its transfer carries it. */
+  readonly sha256: string
+  readonly exit: number | null
+  readonly proof: SealProof
+  readonly image: boolean
+}
+
+/** How a publication ended. Mirrors Python's `Publication`. */
+export type Publication =
+  | { readonly outcome: 'published' | 'noop'; readonly receipt: SyncReceipt }
+  | { readonly outcome: 'refused'; readonly code: 'limit' | 'quota' }
+
+/** An archive that brings a replica from revision `base` (none for a hydrate) to `target`. Mirrors Python's `ReplicaArchive`. */
+export interface ReplicaArchive {
+  readonly base: number | null
+  readonly target: number
+  readonly archive: AsyncIterable<Uint8Array>
+}
+
+/** The lease does not hold what the operation requires; nothing changed. Mirrors Python's `SyncFenced`. */
+export class SyncFenced extends Error {
+  readonly code = 'fenced'
+  constructor(message: string) {
+    super(message)
+    this.name = 'SyncFenced'
+  }
+}
+
+/** Durable state that contradicts itself, or an archive that is not its seal's. Mirrors Python's `SyncIntegrityError`. */
+export class SyncIntegrityError extends Error {
+  readonly code = 'integrity'
+  constructor(message: string) {
+    super(message)
+    this.name = 'SyncIntegrityError'
+  }
+}
+
+type Kind = 'directory' | 'file' | 'symlink'
+
+/** One entry of the tree. */
+interface TreeNode {
+  readonly ino: number
+  readonly kind: Kind
+  readonly perm: number
+  readonly size: number
+  readonly mtime: number
+  readonly nsec: number
+  readonly generation: number
+  readonly target: string | null
+}
+
+/** A capture's effect on the tree: the tree it leaves, its statements, the inodes it unnamed and the paths it touched. */
+interface Splice {
+  readonly tree: Map<string, TreeNode>
+  readonly statements: SqlStatement[]
+  readonly unnamed: number[]
+  readonly touched: Set<string>
+}
+
+/** A guard on the singleton row: the batch fails whole unless `condition` holds. */
+interface Condition {
+  readonly sql: string
+  readonly params: readonly SqlValue[]
+}
+
+function nodeOf(row: SqlRow): TreeNode {
+  const mode = Number(row.mode)
+  const kind: Kind = mode === DIR ? 'directory' : mode === LINK ? 'symlink' : 'file'
+  const perm = row.perm === null || row.perm === undefined ? null : Number(row.perm)
+  return {
+    ino: Number(row.ino),
+    kind,
+    perm: perm ?? (kind === 'directory' ? DEFAULT_DIR_PERM : DEFAULT_FILE_PERM),
+    size: Number(row.size ?? 0),
+    mtime: Number(row.mtime ?? 0),
+    nsec: Number(row.mtime_nsec ?? 0),
+    generation: Number(row.mtime_generation ?? 0),
+    target:
+      row.link_target === null || row.link_target === undefined ? null : String(row.link_target),
+  }
+}
+
+/**
+ * The host token of one entry: every field a host change moves, so a
+ * replica brought to a tree sees each path whose token differs. A file
+ * rewritten in place moves its mtime, and one whose mtime was set back
+ * moves its generation.
+ */
+function tokenOf(node: TreeNode): string {
+  return [
+    node.kind,
+    node.ino,
+    `${String(node.mtime)}.${String(node.nsec).padStart(9, '0')}`,
+    node.generation,
+    node.size,
+    node.perm,
+    node.target ?? '',
+  ].join(':')
+}
+
+/** The entry a host token describes. */
+function nodeOfToken(token: string): TreeNode {
+  const [kind, ino, stamp, generation, size, perm, ...target] = token.split(':')
+  const [mtime, nsec] = (stamp ?? '0.0').split('.')
+  return {
+    ino: Number(ino),
+    kind: kind as Kind,
+    perm: Number(perm),
+    size: Number(size),
+    mtime: Number(mtime),
+    nsec: Number(nsec),
+    generation: Number(generation),
+    target: kind === 'symlink' ? target.join(':') : null,
+  }
+}
+
+function mtimeNs(node: TreeNode): bigint {
+  return BigInt(node.mtime) * 1_000_000_000n + BigInt(node.nsec)
+}
+
+function splitNs(ns: bigint): [number, number] {
+  return [Number(ns / 1_000_000_000n), Number(ns % 1_000_000_000n)]
+}
+
+function parentOf(path: string): string {
+  const at = path.lastIndexOf('/')
+  return at === -1 ? '' : path.slice(0, at)
+}
+
+function utf8Length(text: string): number {
+  return new TextEncoder().encode(text).byteLength
+}
+
+// Room for the control record's header, beyond its root.
+const CONTROL_HEADER_ROOM = 256
+
+// The end record's length prefix and header.
+const END_HEADER_BYTES =
+  4 +
+  utf8Length(
+    `{"bytes":${String(Number.MAX_SAFE_INTEGER)},"count":${String(ARCHIVE_ENTRY_LIMIT)},"sha256":"${'0'.repeat(64)}","type":"end"}`,
+  )
+
+/** The bytes one entry's hydrate record takes: its length prefix and canonical header. */
+function headerBytes(path: string, node: TreeNode): number {
+  const quoted = utf8Length(JSON.stringify(path))
+  const stamp = String(mtimeNs(node))
+  switch (node.kind) {
+    case 'directory':
+      return (
+        4 +
+        quoted +
+        `{"mode":${String(node.perm)},"mtimeNs":"${stamp}","path":,"type":"directory"}`.length
+      )
+    case 'file':
+      return (
+        4 +
+        quoted +
+        `{"mode":${String(node.perm)},"mtimeNs":"${stamp}","path":,"sha256":"${'0'.repeat(64)}","size":${String(node.size)},"type":"file"}`
+          .length
+      )
+    case 'symlink':
+      return (
+        4 +
+        quoted +
+        utf8Length(JSON.stringify(node.target ?? '')) +
+        '{"path":,"target":,"type":"symlink"}'.length
+      )
+  }
+}
+
+/** The totals of `tree`. */
+function totalsOf(tree: ReadonlyMap<string, TreeNode>): TreeTotals {
+  let headerTotal = 0
+  let bytes = 0
+  for (const [path, node] of tree) {
+    headerTotal += headerBytes(path, node)
+    if (node.kind === 'file') bytes += node.size
+  }
+  return { entries: tree.size, headerBytes: headerTotal, bytes }
+}
+
+/** `totals` after a splice: less each touched path's entry before it, plus its entry after. */
+function totalsAfter(
+  totals: TreeTotals,
+  before: ReadonlyMap<string, TreeNode>,
+  splice: Splice,
+): TreeTotals {
+  let { entries, headerBytes: headerTotal, bytes } = totals
+  for (const path of splice.touched) {
+    const old = before.get(path)
+    const now = splice.tree.get(path)
+    if (old !== undefined) {
+      entries -= 1
+      headerTotal -= headerBytes(path, old)
+      if (old.kind === 'file') bytes -= old.size
+    }
+    if (now !== undefined) {
+      entries += 1
+      headerTotal += headerBytes(path, now)
+      if (now.kind === 'file') bytes += now.size
+    }
+  }
+  return { entries, headerBytes: headerTotal, bytes }
+}
+
+function totalsParams(totals: TreeTotals): number[] {
+  return [totals.entries, totals.headerBytes, totals.bytes]
+}
+
+/**
+ * Whether a tree of `totals` fits one hydrate archive of `root`, so a fresh
+ * replica can be made from it: the entry limit and the header-byte limit.
+ */
+function fitsOneArchive(totals: TreeTotals, root: string): boolean {
+  return (
+    totals.entries <= ARCHIVE_ENTRY_LIMIT &&
+    CONTROL_HEADER_ROOM + utf8Length(root) + END_HEADER_BYTES + totals.headerBytes <=
+      ARCHIVE_HEADER_BYTES
+  )
+}
+
+function parsed(value: SqlValue | undefined): unknown {
+  return value === null || value === undefined ? null : JSON.parse(String(value))
+}
+
+/** Paths in archive order: component by component, by code point (as UTF-8 bytes order them). */
+function comparePaths(a: string, b: string): number {
+  const left = a.split('/')
+  const right = b.split('/')
+  for (let i = 0; i < Math.min(left.length, right.length); i += 1) {
+    const order = compareCodePoints(left[i] ?? '', right[i] ?? '')
+    if (order !== 0) return order
+  }
+  return left.length - right.length
+}
+
+/** `UPDATE` that voids the batch unless `condition` holds: `phase` would become NULL, which its column refuses. */
+function predicate(condition: Condition): SqlStatement {
+  return {
+    sql: `UPDATE sync_state SET phase = CASE WHEN ${condition.sql} THEN phase ELSE NULL END WHERE id = 1`,
+    params: condition.params,
+  }
+}
+
+/** The lease holding run `state.attempt` at `state`'s epoch, head and replica. */
+function armedAt(state: SyncState): Condition {
+  return {
+    sql: `phase = 'dirty' AND epoch = ? AND attempt = ? AND base_rev = ? AND head_rev = ?
+      AND incarnation = ?`,
+    params: [
+      state.epoch,
+      state.attempt,
+      state.headRev,
+      state.headRev,
+      state.replica?.incarnation ?? null,
+    ],
+  }
+}
+
+/** Statements that delete `inos`' rows from `table`, at most `MAX_PARAMS` a statement. */
+function perInodes(table: string, inos: readonly number[]): SqlStatement[] {
+  const out: SqlStatement[] = []
+  for (let i = 0; i < inos.length; i += MAX_PARAMS) {
+    const batch = inos.slice(i, i + MAX_PARAMS)
+    out.push({
+      sql: `DELETE FROM ${table} WHERE ino IN (${batch.map(() => '?').join(', ')})`,
+      params: batch,
+    })
+  }
+  return out
+}
+
+async function* hashed(
+  source: Uint8Array | AsyncIterable<Uint8Array>,
+  digest: Digest,
+): AsyncGenerator<Uint8Array> {
+  if (source instanceof Uint8Array) {
+    digest.update(source)
+    yield source
+    return
+  }
+  for await (const chunk of source) {
+    digest.update(chunk)
+    yield chunk
+  }
+}
+
+/**
+ * The publication engine of one synced SQLite database rooted at `/`: its
+ * sync tables, the lease, the guarded batch that splices a sealed capture
+ * into the tree with its receipt and the lease's next phase, and the host
+ * patches and hydrate archives that bring a replica to the store's head.
+ * Every method assumes the caller holds the root's exclusive permit.
+ * Mirrors Python's `SqlSync`.
+ */
+export class SqlSync {
+  /**
+   * @param accessor the mount's database, served from `/`
+   * @param driver the same database's driver, proven its exclusive owner
+   * @param capacity the most bytes the named tree's files may hold, or null
+   */
+  constructor(
+    readonly accessor: SqlAccessor,
+    readonly driver: SyncSqlDriver,
+    readonly capacity: number | null = null,
+  ) {}
+
+  /**
+   * Make the sync tables and the state row, or check the ones there, and
+   * reclaim what an interrupted publication left. The accessor's ops then
+   * read and write permission bits, links and mtime generations.
+   *
+   * @param rootId the root's identity, fixed when the row is first made
+   * @param mode the trigger that publishes it
+   * @param scratch the exclude and include rules, as the guest reads them
+   */
+  async activate(rootId: string, mode: SyncMode, scratch: string): Promise<SyncState> {
+    if (this.accessor.root !== '/') {
+      throw new SyncIntegrityError(
+        `a synced mount serves the whole database, not ${this.accessor.root}`,
+      )
+    }
+    await this.accessor.batch([
+      ...SYNC_TABLES.map((sql) => ({ sql })),
+      {
+        sql: `INSERT INTO sync_state (id, schema_version, root_id, mode, head_rev, host_dirty,
+          generation, phase, epoch, scratch)
+          SELECT 1, ?, ?, ?, 0, 0, 0, 'clean', 0, ?
+          WHERE NOT EXISTS (SELECT 1 FROM sync_state WHERE id = 1)`,
+        params: [SYNC_SCHEMA_VERSION, rootId, mode, scratch],
+      },
+    ])
+    const state = await this.state()
+    if (state.rootId !== rootId || state.mode !== mode) {
+      throw new SyncIntegrityError(
+        `database belongs to root ${state.rootId} (${state.mode}), not ${rootId} (${mode})`,
+      )
+    }
+    if (state.scratch !== scratch) {
+      await this.accessor.batch([
+        { sql: 'UPDATE sync_state SET scratch = ? WHERE id = 1', params: [scratch] },
+      ])
+    }
+    this.accessor.markSynced()
+    await this.reclaim()
+    await this.driver.sync()
+    return this.state()
+  }
+
+  /** The state row as it stands. */
+  async state(): Promise<SyncState> {
+    const row = (
+      await this.accessor.query(`SELECT ${STATE_COLUMNS} FROM sync_state WHERE id = 1`)
+    )[0]
+    if (row === undefined) throw new SyncIntegrityError('sync_state has no row')
+    if (Number(row.schema_version) !== SYNC_SCHEMA_VERSION) {
+      throw new SyncIntegrityError(`unsupported sync schema ${String(row.schema_version)}`)
+    }
+    const text = (value: SqlValue | undefined): string | null =>
+      value === null || value === undefined ? null : String(value)
+    const count = (value: SqlValue | undefined): number | null =>
+      value === null || value === undefined ? null : Number(value)
+    const machine = text(row.machine)
+    const incarnation = text(row.incarnation)
+    return {
+      rootId: String(row.root_id),
+      mode: String(row.mode) as SyncMode,
+      headRev: Number(row.head_rev),
+      hostDirty: Number(row.host_dirty) === 1,
+      generation: Number(row.generation),
+      phase: String(row.phase) as SyncPhase,
+      epoch: Number(row.epoch),
+      replica:
+        machine === null || incarnation === null
+          ? null
+          : { machine, sandboxId: text(row.sandbox_id) ?? '', incarnation },
+      baseRev: count(row.base_rev),
+      attempt: text(row.attempt),
+      patch: parsed(row.patch) as HostPatch | null,
+      discard: parsed(row.discard) as SyncDiscard | null,
+      scratch: String(row.scratch),
+      tokenRev: count(row.token_rev),
+      totals:
+        row.tree_entries === null || row.tree_entries === undefined
+          ? null
+          : {
+              entries: Number(row.tree_entries),
+              headerBytes: Number(row.tree_header_bytes),
+              bytes: Number(row.tree_bytes),
+            },
+      lastReceipt: parsed(row.last_receipt) as SyncReceipt | null,
+      unpublished: Number(row.unpublished),
+      loss: parsed(row.loss) as SyncLoss | null,
+    }
+  }
+
+  /**
+   * Run `statements` in one batch behind `condition`, then confirm them. A
+   * batch the condition voided is `SyncFenced`.
+   */
+  private async guarded(condition: Condition, statements: readonly SqlStatement[]): Promise<void> {
+    try {
+      await this.accessor.batch([predicate(condition), ...statements])
+    } catch (err) {
+      const row = (
+        await this.accessor.query(
+          `SELECT CASE WHEN ${condition.sql} THEN 1 ELSE 0 END AS holds FROM sync_state WHERE id = 1`,
+          condition.params,
+        )
+      )[0]
+      if (Number(row?.holds) !== 1)
+        throw new SyncFenced(`the lease moved under the batch: ${String(err)}`)
+      throw err
+    }
+    await this.driver.sync()
+  }
+
+  /**
+   * A fresh admission generation, confirmed before it is used: every exec
+   * and every `close_admission` takes one.
+   */
+  async nextGeneration(): Promise<number> {
+    await this.accessor.batch([
+      { sql: 'UPDATE sync_state SET generation = generation + 1 WHERE id = 1' },
+    ])
+    await this.driver.sync()
+    return (await this.state()).generation
+  }
+
+  /**
+   * Take a new head revision for a host mutation, confirmed before the
+   * mutation lands, which then reaches the replica as the next patch.
+   * Refused unless the lease is clean.
+   */
+  async markHostWrite(): Promise<number> {
+    const state = await this.state()
+    if (state.phase !== 'clean')
+      throw new SyncFenced(`a host write needs a clean lease, not ${state.phase}`)
+    await this.guarded({ sql: "phase = 'clean' AND head_rev = ?", params: [state.headRev] }, [
+      { sql: 'UPDATE sync_state SET head_rev = head_rev + 1, host_dirty = 1 WHERE id = 1' },
+    ])
+    return state.headRev + 1
+  }
+
+  /**
+   * Arm the lease for run `run` at the head it starts from, with the host
+   * patch queued for it, and take its launch generation: `dirty(epoch,
+   * run, base)` from `clean` (a new epoch) or from a dirty lease no run
+   * holds (the same epoch). The replica must be the one the lease names,
+   * holding a host-token baseline. Confirmed before the run launches.
+   *
+   * @param replica the replica the run executes on
+   * @param run the run's identifier, used once
+   * @param patch the host patch `pre` applies, or null when the replica is at the head
+   */
+  async arm(replica: Replica, run: string, patch: HostPatch | null): Promise<SyncState> {
+    const state = await this.state()
+    const free = state.phase === 'clean' || (state.phase === 'dirty' && state.attempt === null)
+    if (!free)
+      throw new SyncFenced(
+        `cannot arm ${run}: the lease is ${state.phase} for ${String(state.attempt)}`,
+      )
+    if (state.replica?.incarnation !== replica.incarnation || state.tokenRev === null) {
+      throw new SyncFenced(`replica ${replica.incarnation} is not the lease's hydrated replica`)
+    }
+    if (
+      patch === null
+        ? state.hostDirty
+        : patch.base !== state.tokenRev || patch.target !== state.headRev
+    ) {
+      throw new SyncFenced(
+        `the replica at ${String(state.tokenRev)} needs a patch to ${String(state.headRev)}`,
+      )
+    }
+    const epoch = state.phase === 'clean' ? state.epoch + 1 : state.epoch
+    const from = { phase: state.phase, epoch: state.epoch, base: state.baseRev }
+    await this.guarded(
+      {
+        sql: `(phase = 'clean' OR (phase = 'dirty' AND attempt IS NULL)) AND head_rev = ?
+          AND incarnation = ? AND token_rev = ?`,
+        params: [state.headRev, replica.incarnation, state.tokenRev],
+      },
+      [
+        {
+          sql: `UPDATE sync_state SET phase = 'dirty', epoch = ?, attempt = ?, base_rev = head_rev,
+            patch = ?, armed_from = ?, generation = generation + 1 WHERE id = 1`,
+          params: [epoch, run, patch === null ? null : JSON.stringify(patch), JSON.stringify(from)],
+        },
+      ],
+    )
+    return this.state()
+  }
+
+  /**
+   * Return an armed lease to the phase the arm replaced, after `pre`
+   * refused run `run` before changing the replica, so an idle replica's
+   * later loss is not taken for one.
+   */
+  async undoArm(run: string): Promise<SyncState> {
+    const state = await this.state()
+    if (state.phase !== 'dirty' || state.attempt !== run)
+      throw new SyncFenced(`run ${run} is not armed`)
+    const row = (await this.accessor.query('SELECT armed_from FROM sync_state WHERE id = 1'))[0]
+    const from = parsed(row?.armed_from) as {
+      phase: SyncPhase
+      epoch: number
+      base: number | null
+    } | null
+    if (from === null) throw new SyncIntegrityError(`run ${run} has no armed_from record`)
+    await this.guarded({ sql: "phase = 'dirty' AND attempt = ?", params: [run] }, [
+      {
+        sql: `UPDATE sync_state SET phase = ?, epoch = ?, base_rev = ?, attempt = NULL,
+          patch = NULL, armed_from = NULL WHERE id = 1`,
+        params: [from.phase, from.epoch, from.base],
+      },
+    ])
+    return this.state()
+  }
+
+  /**
+   * Leave run `run` unpublished: the guest recorded a failure for it, or
+   * the store refused its seal, which `discard` names for the next `pre`
+   * to drop. The lease stays dirty with no run, and the run's host patch
+   * counts as applied.
+   */
+  async releaseRun(run: string, discard: SyncDiscard | null): Promise<SyncState> {
+    const state = await this.state()
+    this.requireArmed(state, run)
+    const tree = await this.tree()
+    await this.guarded(armedAt(state), [
+      ...(await this.allTokens(tree)),
+      {
+        sql: `UPDATE sync_state SET attempt = NULL, patch = NULL, armed_from = NULL, host_dirty = 0,
+          token_rev = head_rev, tree_entries = ?, tree_header_bytes = ?, tree_bytes = ?, discard = ?,
+          unpublished = unpublished + 1 WHERE id = 1`,
+        params: [
+          ...totalsParams(totalsOf(tree)),
+          discard === null ? null : JSON.stringify(discard),
+        ],
+      },
+    ])
+    return this.state()
+  }
+
+  private requireArmed(state: SyncState, run: string): void {
+    if (state.phase !== 'dirty' || state.attempt !== run || state.baseRev !== state.headRev) {
+      throw new SyncFenced(
+        `lease ${state.phase}(${String(state.epoch)}, ${String(state.attempt)}) does not hold run ${run}`,
+      )
+    }
+  }
+
+  /**
+   * Publish the sealed capture of the armed run: stage its file bodies,
+   * then in one guarded batch splice its delta (or replace the tree with
+   * its image), write its receipt and the lease's next phase from the
+   * seal's proof: `clean` after an empty group, `dirty(epoch + 1)` after a
+   * frozen one. A capture that changes nothing keeps the head revision. A
+   * replay of a confirmed publication returns its receipt. A tree past one
+   * hydrate archive or the capacity is refused, and its run released with
+   * the seal to discard.
+   *
+   * @param seal the seal as the guest recorded it
+   * @param archive the seal's archive bytes
+   */
+  async publish(
+    seal: SealRecord,
+    archive: Uint8Array | AsyncIterable<Uint8Array>,
+  ): Promise<Publication> {
+    const state = await this.state()
+    const replayed = state.lastReceipt
+    if (replayed !== null && replayed.attempt === seal.attempt) {
+      if (replayed.sha256 !== seal.sha256) {
+        throw new SyncIntegrityError(`run ${seal.attempt} published another archive`)
+      }
+      return { outcome: replayed.outcome, receipt: replayed }
+    }
+    this.requireArmed(state, seal.attempt)
+    if (seal.epoch !== state.epoch || seal.base !== state.headRev) {
+      throw new SyncFenced(
+        `seal ${seal.attempt} is for epoch ${String(seal.epoch)} at ${String(seal.base)}`,
+      )
+    }
+    const expected: ArchiveControl = {
+      type: 'control',
+      purpose: seal.image ? 'image' : 'capture',
+      root: state.rootId,
+      incarnation: state.replica?.incarnation ?? '',
+      epoch: seal.epoch,
+      attempt: seal.attempt,
+      base: seal.base,
+      target: null,
+    }
+    const { entries, staged, next } = await this.stage(expected, seal.sha256, archive)
+    const known =
+      state.patch === null && state.tokenRev === state.headRev && !seal.image ? state.totals : null
+    const before = known === null ? await this.tree() : await this.baselineAt(entries)
+    const splice = spliced(before, entries, staged, next, seal.image)
+    const totals = totalsAfter(known ?? totalsOf(before), before, splice)
+    const code = !fitsOneArchive(totals, state.rootId)
+      ? 'limit'
+      : this.capacity !== null && totals.bytes > this.capacity
+        ? 'quota'
+        : null
+    if (code !== null) {
+      await this.releaseRun(seal.attempt, { attempt: seal.attempt, sha256: seal.sha256 })
+      await this.drop([...staged.values()].map((s) => s.ino))
+      return { outcome: 'refused', code }
+    }
+    const changed = entries.length > 0 || (seal.image && before.size > 0)
+    const revision = changed ? state.headRev + 1 : state.headRev
+    const receipt: SyncReceipt = {
+      attempt: seal.attempt,
+      epoch: seal.epoch,
+      base: seal.base,
+      sha256: seal.sha256,
+      revision,
+      exit: seal.exit,
+      proof: seal.proof,
+      outcome: changed ? 'published' : 'noop',
+      image: seal.image,
+    }
+    const successor =
+      seal.proof === 'empty'
+        ? { phase: 'clean', epoch: state.epoch, baseRev: null }
+        : { phase: 'dirty', epoch: state.epoch + 1, baseRev: revision }
+    const tokens = known === null ? await this.allTokens(splice.tree) : touchedTokens(splice)
+    await this.guarded(armedAt(state), [
+      ...splice.statements,
+      ...tokens,
+      {
+        sql: `UPDATE sync_state SET head_rev = ?, host_dirty = 0, patch = NULL, armed_from = NULL,
+          phase = ?, epoch = ?, attempt = NULL, base_rev = ?, token_rev = ?, tree_entries = ?,
+          tree_header_bytes = ?, tree_bytes = ?, last_receipt = ?, discard = NULL, unpublished = 0
+          WHERE id = 1`,
+        params: [
+          revision,
+          successor.phase,
+          successor.epoch,
+          successor.baseRev,
+          revision,
+          ...totalsParams(totals),
+          JSON.stringify(receipt),
+        ],
+      },
+    ])
+    await this.drop(splice.unnamed)
+    return { outcome: receipt.outcome, receipt }
+  }
+
+  /**
+   * Decode the archive into unnamed inodes, numbered past every inode the
+   * database ever gave, in bounded batches; check its control record and
+   * that its bytes are the ones the seal names. A failed stage drops what
+   * it made.
+   */
+  private async stage(
+    expected: ArchiveControl,
+    sha256: string,
+    archive: Uint8Array | AsyncIterable<Uint8Array>,
+  ): Promise<{ entries: ArchiveEntry[]; staged: Map<string, TreeNode>; next: number }> {
+    const chunkSize = await this.accessor.chunkSize()
+    let next = Number((await this.accessor.query(TOP_INO))[0]?.top ?? 0) + 1
+    const digest = new Digest('sha256')
+    const entries: ArchiveEntry[] = []
+    const staged = new Map<string, TreeNode>()
+    let pending: SqlStatement[] = []
+    let bytes = 0
+    const flush = async (): Promise<void> => {
+      await this.accessor.batch(pending)
+      pending = []
+      bytes = 0
+    }
+    let file: { ino: number; index: number; carry: Uint8Array } | null = null
+    const land = (data: Uint8Array): void => {
+      if (file === null) return
+      pending.push({
+        sql: 'INSERT INTO fs_data (ino, chunk_index, data) VALUES (?, ?, ?)',
+        params: [file.ino, file.index, data],
+      })
+      file.index += 1
+      bytes += data.byteLength
+    }
+    try {
+      for await (const event of decodeArchive(hashed(archive, digest))) {
+        if (event.type === 'control') {
+          if (!sameControl(event, expected)) {
+            throw new SyncFenced(`archive control ${JSON.stringify(event)} is not the seal's`)
+          }
+        } else if (event.type === 'body') {
+          if (file === null) throw new SyncIntegrityError('a body outside a file')
+          let data = event.data
+          if (file.carry.byteLength > 0) {
+            data = new Uint8Array(file.carry.byteLength + event.data.byteLength)
+            data.set(file.carry)
+            data.set(event.data, file.carry.byteLength)
+          }
+          let at = 0
+          for (; at + chunkSize <= data.byteLength; at += chunkSize)
+            land(data.slice(at, at + chunkSize))
+          file.carry = data.slice(at)
+          if (bytes >= FLUSH_BYTES) await flush()
+        } else if (event.type !== 'end') {
+          if (file !== null && file.carry.byteLength > 0) land(file.carry)
+          file = null
+          entries.push(event)
+          if (event.type !== 'file') continue
+          const ino = next
+          next += 1
+          const [seconds, nanoseconds] = splitNs(event.mtimeNs)
+          staged.set(event.path, {
+            ino,
+            kind: 'file',
+            perm: event.mode,
+            size: event.size,
+            mtime: seconds,
+            nsec: nanoseconds,
+            generation: 0,
+            target: null,
+          })
+          pending.push(
+            {
+              sql: 'INSERT INTO fs_inode (ino, mode, size, mtime, mtime_nsec) VALUES (?, ?, ?, ?, ?)',
+              params: [ino, FILE, event.size, seconds, nanoseconds],
+            },
+            { sql: 'INSERT INTO sync_attr (ino, perm) VALUES (?, ?)', params: [ino, event.mode] },
+          )
+          if (event.size > 0) file = { ino, index: 0, carry: new Uint8Array() }
+          if (pending.length >= MAX_PARAMS) await flush()
+        }
+      }
+      if (file !== null && file.carry.byteLength > 0) land(file.carry)
+      await flush()
+      const got = digest.digest()
+      if (got !== sha256)
+        throw new SyncIntegrityError(`archive digest ${got} is not the seal's ${sha256}`)
+    } catch (err) {
+      await this.drop([...staged.values()].map((node) => node.ino))
+      throw err
+    } finally {
+      digest.close()
+    }
+    return { entries, staged, next }
+  }
+
+  /** The named tree, by root-relative path. */
+  private async tree(): Promise<Map<string, TreeNode>> {
+    const tree = new Map<string, TreeNode>()
+    for (const row of await this.accessor.query(TREE_ROWS)) tree.set(String(row.rel), nodeOf(row))
+    return tree
+  }
+
+  /**
+   * The entries a capture's paths name in the token baseline, which holds
+   * the tree as the store last confirmed it: each path, its directory, and
+   * everything under a directory the capture replaces.
+   */
+  private async baselineAt(entries: readonly ArchiveEntry[]): Promise<Map<string, TreeNode>> {
+    const known = new Map<string, TreeNode>()
+    const paths = new Set<string>()
+    for (const entry of entries) {
+      paths.add(entry.path)
+      const up = parentOf(entry.path)
+      if (up !== '') paths.add(up)
+    }
+    const list = [...paths]
+    for (let i = 0; i < list.length; i += MAX_PARAMS) {
+      const batch = list.slice(i, i + MAX_PARAMS)
+      const rows = await this.accessor.query(
+        `SELECT path, token FROM sync_token WHERE path IN (${batch.map(() => '?').join(', ')})`,
+        batch,
+      )
+      for (const row of rows) known.set(String(row.path), nodeOfToken(String(row.token)))
+    }
+    for (const entry of entries) {
+      if (entry.type === 'directory' || known.get(entry.path)?.kind !== 'directory') continue
+      const rows = await this.accessor.query(
+        'SELECT path, token FROM sync_token WHERE path > ? AND path < ?',
+        [`${entry.path}/`, `${entry.path}0`],
+      )
+      for (const row of rows) known.set(String(row.path), nodeOfToken(String(row.token)))
+    }
+    return known
+  }
+
+  /** Statements that bring every path's `sync_token` row to `tree`'s token. */
+  private async allTokens(tree: ReadonlyMap<string, TreeNode>): Promise<SqlStatement[]> {
+    const stored = new Map<string, string>()
+    for (const row of await this.accessor.query('SELECT path, token FROM sync_token')) {
+      stored.set(String(row.path), String(row.token))
+    }
+    const out: SqlStatement[] = []
+    for (const [path, node] of tree) {
+      const token = tokenOf(node)
+      if (stored.get(path) !== token) out.push(upsertToken(path, token))
+      stored.delete(path)
+    }
+    for (const path of stored.keys())
+      out.push({ sql: 'DELETE FROM sync_token WHERE path = ?', params: [path] })
+    return out
+  }
+
+  /** Delete `inos` where no entry names them, with their bodies and attributes. */
+  private async drop(inos: readonly number[]): Promise<void> {
+    const attrs: SqlStatement[] = []
+    for (let i = 0; i < inos.length; i += 500) {
+      const list = inos
+        .slice(i, i + 500)
+        .map((ino) => String(Math.trunc(ino)))
+        .join(', ')
+      attrs.push({
+        sql: `DELETE FROM sync_attr WHERE ino IN (${list})
+          AND NOT EXISTS (SELECT 1 FROM fs_inode i WHERE i.ino = sync_attr.ino)`,
+      })
+    }
+    await this.accessor.batch([...dropInodes(inos), ...attrs])
+  }
+
+  /**
+   * Delete, in bounded batches, every inode no entry names, its bodies and
+   * attributes: what a splice unnamed, or a stage a crash left.
+   */
+  private async reclaim(): Promise<void> {
+    for (;;) {
+      const inos = (await this.accessor.query(UNNAMED)).map((row) => Number(row.ino))
+      if (inos.length === 0) break
+      await this.accessor.batch([
+        ...perInodes('fs_data', inos),
+        ...perInodes('sync_attr', inos),
+        ...perInodes('fs_inode', inos),
+      ])
+    }
+    await this.accessor.batch([
+      { sql: 'DELETE FROM sync_attr WHERE ino NOT IN (SELECT ino FROM fs_inode)' },
+    ])
+  }
+
+  /**
+   * The host patch that brings the lease's replica from its token baseline
+   * to the head: every path whose token changed, and the top-most removed
+   * ones. Null when the replica is at the head. The archive streams, one
+   * file's bytes at a time.
+   */
+  async hostPatch(replica: Replica): Promise<ReplicaArchive | null> {
+    const state = await this.state()
+    if (state.replica?.incarnation !== replica.incarnation || state.tokenRev === null) {
+      throw new SyncFenced(`replica ${replica.incarnation} has no token baseline; hydrate it`)
+    }
+    if (!state.hostDirty) return null
+    const tree = await this.tree()
+    const stored = new Map<string, string>()
+    for (const row of await this.accessor.query('SELECT path, token FROM sync_token')) {
+      stored.set(String(row.path), String(row.token))
+    }
+    const removed = new Set([...stored.keys()].filter((path) => !tree.has(path)))
+    const items: { path: string; node: TreeNode | null }[] = []
+    for (const path of removed) if (!removed.has(parentOf(path))) items.push({ path, node: null })
+    for (const [path, node] of tree)
+      if (stored.get(path) !== tokenOf(node)) items.push({ path, node })
+    const control: ArchiveControl = {
+      type: 'control',
+      purpose: 'apply',
+      root: state.rootId,
+      incarnation: replica.incarnation,
+      epoch: null,
+      attempt: null,
+      base: state.tokenRev,
+      target: state.headRev,
+    }
+    return {
+      base: state.tokenRev,
+      target: state.headRev,
+      archive: encodeArchive(control, this.recordsOf(items)),
+    }
+  }
+
+  /**
+   * The whole tree at the head as a hydrate archive for a fresh replica,
+   * streamed one file's bytes at a time. `hydrated` records the replica's
+   * baseline once the guest confirms it.
+   */
+  async hydrateArchive(replica: Replica): Promise<ReplicaArchive> {
+    const state = await this.state()
+    const tree = await this.tree()
+    const control: ArchiveControl = {
+      type: 'control',
+      purpose: 'hydrate',
+      root: state.rootId,
+      incarnation: replica.incarnation,
+      epoch: null,
+      attempt: null,
+      base: null,
+      target: state.headRev,
+    }
+    const items = [...tree].map(([path, node]) => ({ path, node }))
+    return {
+      base: null,
+      target: state.headRev,
+      archive: encodeArchive(control, this.recordsOf(items)),
+    }
+  }
+
+  /**
+   * Record that `replica` holds the tree at `revision` (a confirmed
+   * hydrate): the lease names it, its token baseline is the tree's, and
+   * host changes before it count as sent.
+   */
+  async hydrated(replica: Replica, revision: number): Promise<SyncState> {
+    const state = await this.state()
+    if (state.phase !== 'clean' || state.headRev !== revision) {
+      throw new SyncFenced(
+        `a hydrate at ${String(revision)} is not the clean head ${String(state.headRev)}`,
+      )
+    }
+    const tree = await this.tree()
+    await this.guarded({ sql: "phase = 'clean' AND head_rev = ?", params: [revision] }, [
+      ...(await this.allTokens(tree)),
+      {
+        sql: `UPDATE sync_state SET machine = ?, sandbox_id = ?, incarnation = ?, host_dirty = 0,
+          token_rev = head_rev, tree_entries = ?, tree_header_bytes = ?, tree_bytes = ?,
+          discard = NULL, last_receipt = NULL, unpublished = 0 WHERE id = 1`,
+        params: [
+          replica.machine,
+          replica.sandboxId,
+          replica.incarnation,
+          ...totalsParams(totalsOf(tree)),
+        ],
+      },
+    ])
+    return this.state()
+  }
+
+  /** Archive records for `items`, a removal where the node is null, in path order. */
+  private async *recordsOf(
+    items: readonly { path: string; node: TreeNode | null }[],
+  ): AsyncGenerator<ArchiveRecord> {
+    const sorted = [...items].sort((a, b) => comparePaths(a.path, b.path))
+    for (const { path, node } of sorted) {
+      if (node === null) {
+        yield { entry: { type: 'remove', path } }
+      } else if (node.kind === 'directory') {
+        yield { entry: { type: 'directory', path, mode: node.perm, mtimeNs: mtimeNs(node) } }
+      } else if (node.kind === 'symlink') {
+        yield { entry: { type: 'symlink', path, target: node.target ?? '' } }
+      } else {
+        const body = await this.body(node)
+        const sha256 = await sha256Hex(body)
+        yield {
+          entry: {
+            type: 'file',
+            path,
+            mode: node.perm,
+            mtimeNs: mtimeNs(node),
+            size: body.byteLength,
+            sha256,
+          },
+          body,
+        }
+      }
+    }
+  }
+
+  private async body(node: TreeNode): Promise<Uint8Array> {
+    const rows = await this.accessor.query(
+      'SELECT data FROM fs_data WHERE ino = ? ORDER BY chunk_index',
+      [node.ino],
+    )
+    const out = new Uint8Array(node.size)
+    let at = 0
+    for (const row of rows) {
+      const data = row.data as Uint8Array
+      const take = Math.min(data.byteLength, node.size - at)
+      out.set(data.subarray(0, take), at)
+      at += take
+    }
+    return out
+  }
+}
+
+function sameControl(a: ArchiveControl, b: ArchiveControl): boolean {
+  return (
+    a.purpose === b.purpose &&
+    a.root === b.root &&
+    a.incarnation === b.incarnation &&
+    a.epoch === b.epoch &&
+    a.attempt === b.attempt &&
+    a.base === b.base &&
+    a.target === b.target
+  )
+}
+
+function upsertToken(path: string, token: string): SqlStatement {
+  return {
+    sql: 'INSERT INTO sync_token (path, token) VALUES (?, ?) ON CONFLICT(path) DO UPDATE SET token = excluded.token',
+    params: [path, token],
+  }
+}
+
+/** Statements that bring the `sync_token` rows of the paths a splice touched to its tree. */
+function touchedTokens(splice: Splice): SqlStatement[] {
+  const out: SqlStatement[] = []
+  for (const path of splice.touched) {
+    const node = splice.tree.get(path)
+    out.push(
+      node === undefined
+        ? { sql: 'DELETE FROM sync_token WHERE path = ?', params: [path] }
+        : upsertToken(path, tokenOf(node)),
+    )
+  }
+  return out
+}
+
+/**
+ * The tree a capture leaves, and the statements that make it from
+ * `before`: an image replaces every entry; a delta removes, replaces and
+ * adds the paths it names. A kept directory keeps its inode; every other
+ * entry it writes is a new inode numbered from `first`, a file's the one
+ * staged for it.
+ */
+function spliced(
+  before: ReadonlyMap<string, TreeNode>,
+  entries: readonly ArchiveEntry[],
+  staged: ReadonlyMap<string, TreeNode>,
+  first: number,
+  image: boolean,
+): Splice {
+  const tree = new Map(image ? [] : before)
+  const unnamed: number[] = image ? [...before.values()].map((node) => node.ino) : []
+  const touched = new Set<string>(image ? before.keys() : [])
+  const named: SqlStatement[] = []
+  let next = first
+  const dropAt = (path: string): void => {
+    const node = tree.get(path)
+    if (node === undefined) return
+    const gone: [string, TreeNode][] = [[path, node]]
+    if (node.kind === 'directory') {
+      for (const [other, child] of tree) if (other.startsWith(`${path}/`)) gone.push([other, child])
+    }
+    for (const [each, child] of gone) {
+      unnamed.push(child.ino)
+      tree.delete(each)
+      touched.add(each)
+    }
+  }
+  const name = (path: string, node: TreeNode): void => {
+    const up = parentOf(path)
+    const parent = up === '' ? null : tree.get(up)
+    if (up !== '' && parent?.kind !== 'directory') {
+      throw new SyncIntegrityError(`the capture names ${path} without its directory`)
+    }
+    named.push({
+      sql: 'INSERT INTO fs_dentry (name, parent_ino, ino) VALUES (?, ?, ?)',
+      params: [path.slice(up === '' ? 0 : up.length + 1), parent?.ino ?? ROOT_INO, node.ino],
+    })
+    tree.set(path, node)
+    touched.add(path)
+  }
+  for (const entry of entries) {
+    const path = entry.path
+    const old = tree.get(path)
+    if (entry.type === 'remove') {
+      dropAt(path)
+    } else if (entry.type === 'directory') {
+      const [seconds, nanoseconds] = splitNs(entry.mtimeNs)
+      if (old?.kind === 'directory') {
+        tree.set(path, { ...old, perm: entry.mode, mtime: seconds, nsec: nanoseconds })
+        touched.add(path)
+        named.push(
+          {
+            sql: 'UPDATE fs_inode SET mtime = ?, mtime_nsec = ? WHERE ino = ?',
+            params: [seconds, nanoseconds, old.ino],
+          },
+          {
+            sql: 'INSERT INTO sync_attr (ino, perm) VALUES (?, ?) ON CONFLICT(ino) DO UPDATE SET perm = excluded.perm',
+            params: [old.ino, entry.mode],
+          },
+        )
+        continue
+      }
+      dropAt(path)
+      const node: TreeNode = {
+        ino: next,
+        kind: 'directory',
+        perm: entry.mode,
+        size: 0,
+        mtime: seconds,
+        nsec: nanoseconds,
+        generation: 0,
+        target: null,
+      }
+      next += 1
+      named.push(
+        {
+          sql: 'INSERT INTO fs_inode (ino, mode, size, mtime, mtime_nsec) VALUES (?, ?, 0, ?, ?)',
+          params: [node.ino, DIR, seconds, nanoseconds],
+        },
+        { sql: 'INSERT INTO sync_attr (ino, perm) VALUES (?, ?)', params: [node.ino, entry.mode] },
+      )
+      name(path, node)
+    } else if (entry.type === 'file') {
+      const node = staged.get(path)
+      if (node === undefined) throw new SyncIntegrityError(`${path} was not staged`)
+      dropAt(path)
+      name(path, node)
+    } else {
+      dropAt(path)
+      const node: TreeNode = {
+        ino: next,
+        kind: 'symlink',
+        perm: 0o777,
+        size: utf8Length(entry.target),
+        mtime: 0,
+        nsec: 0,
+        generation: 0,
+        target: entry.target,
+      }
+      next += 1
+      named.push(
+        {
+          sql: 'INSERT INTO fs_inode (ino, mode, size, mtime, mtime_nsec) VALUES (?, ?, ?, 0, 0)',
+          params: [node.ino, LINK, node.size],
+        },
+        {
+          sql: 'INSERT INTO sync_attr (ino, perm, link_target) VALUES (?, ?, ?)',
+          params: [node.ino, node.perm, entry.target],
+        },
+      )
+      name(path, node)
+    }
+  }
+  const unlinked: SqlStatement[] = image
+    ? [{ sql: 'DELETE FROM fs_dentry' }]
+    : perInodes('fs_dentry', unnamed)
+  return { tree, statements: [...unlinked, ...named], unnamed, touched }
+}

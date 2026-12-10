@@ -1,0 +1,544 @@
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
+import { afterEach, describe, expect, it } from 'vitest'
+import { SqlAccessor } from '../../accessor/sql.ts'
+import {
+  type ArchiveControl,
+  type ArchiveEvent,
+  type ArchiveRecord,
+  decodeArchive,
+  encodeArchive,
+} from '../../io/sync_archive.ts'
+import { FileType, LINK_TARGET_KEY, PathSpec } from '../../types.ts'
+import { sha256Hex } from '../../utils/hash.ts'
+import {
+  SqlDialect,
+  type SqlRow,
+  type SqlStatement,
+  type SyncSqlDriver,
+} from '../../vfs/sql/types.ts'
+import { ARCHIVE_ENTRY_LIMIT } from '../../io/sync_archive.ts'
+import { mkdir } from './mkdir.ts'
+import { read } from './read.ts'
+import { readdir, tree } from './readdir.ts'
+import { setAttrs } from './set_attrs.ts'
+import { stat } from './stat.ts'
+import {
+  type HostPatch,
+  type Publication,
+  type Replica,
+  type SealProof,
+  type SealRecord,
+  SqlSync,
+  SyncFenced,
+} from './sync.ts'
+import { write } from './write.ts'
+
+const ENC = new TextEncoder()
+const DEC = new TextDecoder()
+const REPLICA: Replica = { machine: 'm-1', sandboxId: 'sbx-1', incarnation: 'a'.repeat(32) }
+const dirs: string[] = []
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+/** A file-backed SQLite driver; `hook` sees each batch before it runs and may change the database or fail it. */
+interface TestDriver extends SyncSqlDriver {
+  readonly db: DatabaseSync
+  readonly seen: string[]
+  hook: ((statements: readonly SqlStatement[]) => void) | null
+}
+
+function fileDriver(file?: string): TestDriver {
+  const path = file ?? join(mkdtempSync(join(tmpdir(), 'mirage-sql-sync-')), 'db.sqlite')
+  if (file === undefined) dirs.push(join(path, '..'))
+  const db = new DatabaseSync(path)
+  db.exec('PRAGMA journal_mode = WAL')
+  db.exec('PRAGMA synchronous = FULL')
+  const driver: TestDriver = {
+    db,
+    seen: [],
+    hook: null,
+    location: path,
+    dialect: SqlDialect.SQLITE,
+    exclusive: true,
+    query: (sql, params = []) => {
+      driver.seen.push(sql)
+      return Promise.resolve(db.prepare(sql).all(...(params as SQLInputValue[])) as SqlRow[])
+    },
+    batch: (statements) => {
+      for (const s of statements) driver.seen.push(s.sql)
+      try {
+        driver.hook?.(statements)
+      } catch (err) {
+        return Promise.reject(err instanceof Error ? err : new Error(String(err)))
+      }
+      db.exec('BEGIN')
+      try {
+        for (const s of statements) db.prepare(s.sql).run(...((s.params ?? []) as SQLInputValue[]))
+      } catch (err) {
+        db.exec('ROLLBACK')
+        return Promise.reject(err instanceof Error ? err : new Error(String(err)))
+      }
+      db.exec('COMMIT')
+      return Promise.resolve()
+    },
+    sync: () => {
+      db.exec('PRAGMA wal_checkpoint(FULL)')
+      return Promise.resolve()
+    },
+    close: () => {
+      db.close()
+      return Promise.resolve()
+    },
+  }
+  return driver
+}
+
+async function gathered(chunks: AsyncIterable<Uint8Array>): Promise<Uint8Array> {
+  const parts: Uint8Array[] = []
+  for await (const chunk of chunks) parts.push(chunk)
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.byteLength, 0))
+  let at = 0
+  for (const part of parts) {
+    out.set(part, at)
+    at += part.byteLength
+  }
+  return out
+}
+
+async function events(bytes: Uint8Array): Promise<ArchiveEvent[]> {
+  const out: ArchiveEvent[] = []
+  for await (const event of decodeArchive(bytes)) out.push(event)
+  return out
+}
+
+/** The host patch the replica needs, decoded. */
+async function patchOf(
+  sync: SqlSync,
+): Promise<{ base: number | null; target: number; events: ArchiveEvent[] }> {
+  const patch = await sync.hostPatch(REPLICA)
+  if (patch === null) throw new Error('no host patch')
+  return {
+    base: patch.base,
+    target: patch.target,
+    events: await events(await gathered(patch.archive)),
+  }
+}
+
+async function file(
+  path: string,
+  text: string,
+  mode = 0o644,
+  mtimeNs = 1_000_000_000n,
+): Promise<ArchiveRecord> {
+  const body = ENC.encode(text)
+  return {
+    entry: {
+      type: 'file',
+      path,
+      mode,
+      mtimeNs,
+      size: body.byteLength,
+      sha256: await sha256Hex(body),
+    },
+    body,
+  }
+}
+
+function directory(path: string, mode = 0o755, mtimeNs = 1_000_000_000n): ArchiveRecord {
+  return { entry: { type: 'directory', path, mode, mtimeNs } }
+}
+
+function at(path: string): PathSpec {
+  return PathSpec.fromStrPath(path)
+}
+
+async function opened(
+  driver: TestDriver = fileDriver(),
+  capacity: number | null = null,
+): Promise<SqlSync> {
+  const accessor = new SqlAccessor(driver)
+  const sync = new SqlSync(accessor, driver, capacity)
+  await sync.activate('root-1', 'command', '{"exclude":[],"include":[]}')
+  return sync
+}
+
+/** A synced database whose replica was hydrated at the head. */
+async function hydrated(
+  driver: TestDriver = fileDriver(),
+  capacity: number | null = null,
+): Promise<SqlSync> {
+  const sync = await opened(driver, capacity)
+  const hydrate = await sync.hydrateArchive(REPLICA)
+  await gathered(hydrate.archive)
+  await sync.hydrated(REPLICA, hydrate.target)
+  return sync
+}
+
+/** Arm run `run` and seal `records` as its capture, as the guest would. */
+async function sealed(
+  sync: SqlSync,
+  run: string,
+  records: readonly ArchiveRecord[],
+  proof: SealProof = 'empty',
+  image = false,
+  patch: HostPatch | null = null,
+): Promise<{ seal: SealRecord; bytes: Uint8Array }> {
+  const state = await sync.arm(REPLICA, run, patch)
+  const control: ArchiveControl = {
+    type: 'control',
+    purpose: image ? 'image' : 'capture',
+    root: state.rootId,
+    incarnation: REPLICA.incarnation,
+    epoch: state.epoch,
+    attempt: run,
+    base: state.headRev,
+    target: null,
+  }
+  const bytes = await gathered(encodeArchive(control, records))
+  return {
+    seal: {
+      attempt: run,
+      epoch: state.epoch,
+      base: state.headRev,
+      sha256: await sha256Hex(bytes),
+      exit: 0,
+      proof,
+      image,
+    },
+    bytes,
+  }
+}
+
+async function listing(sync: SqlSync): Promise<string[]> {
+  return [...((await tree(sync.accessor, at('/')))?.keys() ?? [])].sort()
+}
+
+function inodeCount(driver: TestDriver): number {
+  return Number((driver.db.prepare('SELECT COUNT(*) AS n FROM fs_inode').get() as SqlRow).n)
+}
+
+function receiptOf(publication: Publication): { revision: number; outcome: string } {
+  if (publication.outcome === 'refused') throw new Error(`refused: ${publication.code}`)
+  return publication.receipt
+}
+
+describe('SqlSync', () => {
+  it('activates once per root and refuses a database another root owns', async () => {
+    const driver = fileDriver()
+    const sync = await opened(driver)
+    const again = await sync.activate('root-1', 'command', '{"exclude":[],"include":[]}')
+    expect([again.phase, again.headRev, again.epoch]).toEqual(['clean', 0, 0])
+    await expect(sync.activate('root-2', 'command', '{}')).rejects.toThrow('belongs to root root-1')
+    expect(sync.accessor.synced()).toBe(true)
+  })
+
+  it('publishes a delta and moves the lease to clean after an empty group', async () => {
+    const sync = await hydrated()
+    const { seal, bytes } = await sealed(sync, 'r1', [
+      directory('src'),
+      await file('src/a.txt', 'alpha'),
+    ])
+    const receipt = receiptOf(await sync.publish(seal, bytes))
+    expect(receipt).toMatchObject({ revision: 1, outcome: 'published' })
+    const state = await sync.state()
+    expect([state.phase, state.headRev, state.attempt, state.baseRev]).toEqual([
+      'clean',
+      1,
+      null,
+      null,
+    ])
+    expect(await listing(sync)).toEqual(['src', 'src/a.txt'])
+    expect(DEC.decode(await read(sync.accessor, at('/src/a.txt')))).toBe('alpha')
+  })
+
+  it('moves the lease to dirty in the next epoch after a frozen group', async () => {
+    const sync = await hydrated()
+    const { seal, bytes } = await sealed(sync, 'r1', [await file('a', 'x')], 'frozen')
+    receiptOf(await sync.publish(seal, bytes))
+    const state = await sync.state()
+    expect([state.phase, state.epoch, state.baseRev, state.attempt]).toEqual(['dirty', 2, 1, null])
+    const next = await sealed(sync, 'r2', [await file('b', 'y')])
+    expect(next.seal.epoch).toBe(2)
+    receiptOf(await sync.publish(next.seal, next.bytes))
+    expect((await sync.state()).phase).toBe('clean')
+  })
+
+  it('records a no-op receipt without taking a revision', async () => {
+    const sync = await hydrated()
+    const { seal, bytes } = await sealed(sync, 'r1', [])
+    expect(receiptOf(await sync.publish(seal, bytes))).toMatchObject({
+      revision: 0,
+      outcome: 'noop',
+    })
+    const state = await sync.state()
+    expect([state.headRev, state.phase, state.lastReceipt?.attempt]).toEqual([0, 'clean', 'r1'])
+  })
+
+  it('returns the confirmed receipt when a publication is replayed', async () => {
+    const sync = await hydrated()
+    const { seal, bytes } = await sealed(sync, 'r1', [await file('a', 'x')])
+    const first = await sync.publish(seal, bytes)
+    const second = await sync.publish(seal, bytes)
+    expect(second).toEqual(first)
+    expect((await sync.state()).headRev).toBe(1)
+    await expect(sync.publish({ ...seal, sha256: '0'.repeat(64) }, bytes)).rejects.toThrow(
+      'another archive',
+    )
+  })
+
+  it('fences a batch whose lease moved after it was read, changing nothing', async () => {
+    const driver = fileDriver()
+    const sync = await hydrated(driver)
+    const { seal, bytes } = await sealed(sync, 'r1', [await file('a', 'x')])
+    driver.hook = (statements) => {
+      if (statements.some((s) => s.sql.includes('last_receipt = ?'))) {
+        driver.hook = null
+        driver.db.exec('UPDATE sync_state SET epoch = epoch + 1')
+      }
+    }
+    await expect(sync.publish(seal, bytes)).rejects.toBeInstanceOf(SyncFenced)
+    expect(await listing(sync)).toEqual([])
+    expect((await sync.state()).headRev).toBe(0)
+  })
+
+  it('recovers a crash between stage and splice by reclaiming the stage and publishing again', async () => {
+    const driver = fileDriver()
+    const sync = await hydrated(driver)
+    const before = inodeCount(driver)
+    const { seal, bytes } = await sealed(sync, 'r1', [await file('a', 'x'), await file('b', 'y')])
+    driver.hook = (statements) => {
+      if (statements.some((s) => s.sql.includes('last_receipt = ?')))
+        throw new Error('process killed')
+    }
+    await expect(sync.publish(seal, bytes)).rejects.toThrow('process killed')
+    expect(inodeCount(driver)).toBe(before + 2)
+    driver.hook = null
+    const reopened = new SqlSync(new SqlAccessor(driver), driver)
+    const state = await reopened.activate('root-1', 'command', '{"exclude":[],"include":[]}')
+    expect(inodeCount(driver)).toBe(before)
+    expect([state.phase, state.attempt]).toEqual(['dirty', 'r1'])
+    expect(receiptOf(await reopened.publish(seal, bytes)).revision).toBe(1)
+    expect(await listing(reopened)).toEqual(['a', 'b'])
+  })
+
+  it('replaces the whole tree with a full image and reclaims what it unnamed', async () => {
+    const driver = fileDriver()
+    const sync = await hydrated(driver)
+    const first = await sealed(sync, 'r1', [
+      await file('keep', '2'),
+      directory('old'),
+      await file('old/x', '1'),
+    ])
+    receiptOf(await sync.publish(first.seal, first.bytes))
+    const image = await sealed(
+      sync,
+      'r2',
+      [await file('keep', 'new'), directory('new'), await file('new/y', '3')],
+      'empty',
+      true,
+    )
+    expect(receiptOf(await sync.publish(image.seal, image.bytes))).toMatchObject({
+      revision: 2,
+      outcome: 'published',
+    })
+    expect(await listing(sync)).toEqual(['keep', 'new', 'new/y'])
+    expect(DEC.decode(await read(sync.accessor, at('/keep')))).toBe('new')
+    expect(inodeCount(driver)).toBe(4)
+  })
+
+  it('refuses a tree past the capacity and releases its run with the seal to discard', async () => {
+    const driver = fileDriver()
+    const sync = await hydrated(driver, 8)
+    const before = inodeCount(driver)
+    const { seal, bytes } = await sealed(sync, 'r1', [await file('big', '0123456789')])
+    expect(await sync.publish(seal, bytes)).toEqual({ outcome: 'refused', code: 'quota' })
+    const state = await sync.state()
+    expect([state.phase, state.attempt, state.unpublished, state.discard]).toEqual([
+      'dirty',
+      null,
+      1,
+      { attempt: 'r1', sha256: seal.sha256 },
+    ])
+    expect(inodeCount(driver)).toBe(before)
+    expect(await listing(sync)).toEqual([])
+  })
+
+  it('refuses a tree whose hydrate headers would pass the archive limit', async () => {
+    const sync = await hydrated()
+    const deep = Array.from({ length: 15 }, (_, i) => String(i).padEnd(250, 'd'))
+    const dirs = deep.map((_, i) => directory(deep.slice(0, i + 1).join('/')))
+    const files = async (from: number): Promise<ArchiveRecord[]> =>
+      Promise.all(
+        Array.from({ length: 1100 }, (_, i) =>
+          file(`${deep.join('/')}/f${String(from + i).padStart(5, '0')}`, ''),
+        ),
+      )
+    const first = await sealed(sync, 'r1', [...dirs, ...(await files(0))])
+    receiptOf(await sync.publish(first.seal, first.bytes))
+    const second = await sealed(sync, 'r2', await files(1100))
+    expect(await sync.publish(second.seal, second.bytes)).toEqual({
+      outcome: 'refused',
+      code: 'limit',
+    })
+    expect((await listing(sync)).length).toBe(15 + 1100)
+  })
+
+  it('refuses a tree past the entry limit once host writes made it so', async () => {
+    const driver = fileDriver()
+    const sync = await hydrated(driver)
+    await sync.markHostWrite()
+    driver.db.exec('BEGIN')
+    const inode = driver.db.prepare('INSERT INTO fs_inode (mode, size, mtime) VALUES (32768, 0, 0)')
+    const entry = driver.db.prepare(
+      'INSERT INTO fs_dentry (name, parent_ino, ino) VALUES (?, 1, last_insert_rowid())',
+    )
+    for (let i = 0; i < ARCHIVE_ENTRY_LIMIT; i += 1) {
+      inode.run()
+      entry.run(`f${String(i)}`)
+    }
+    driver.db.exec('COMMIT')
+    const patch = { base: 0, target: 1, sha256: '1'.repeat(64) }
+    const { seal, bytes } = await sealed(
+      sync,
+      'r1',
+      [await file('one-more', 'x')],
+      'empty',
+      false,
+      patch,
+    )
+    expect(await sync.publish(seal, bytes)).toEqual({ outcome: 'refused', code: 'limit' })
+  })
+
+  it('undoes an arm to the phase it replaced, keeping the generation it took', async () => {
+    const sync = await hydrated()
+    const before = await sync.state()
+    const armed = await sync.arm(REPLICA, 'r1', null)
+    expect([armed.phase, armed.epoch, armed.attempt, armed.generation]).toEqual([
+      'dirty',
+      1,
+      'r1',
+      before.generation + 1,
+    ])
+    const undone = await sync.undoArm('r1')
+    expect([undone.phase, undone.epoch, undone.attempt, undone.baseRev]).toEqual([
+      'clean',
+      0,
+      null,
+      null,
+    ])
+    expect(undone.generation).toBe(before.generation + 1)
+    expect(await sync.nextGeneration()).toBe(before.generation + 2)
+  })
+
+  it('refuses to arm a replica the lease does not name, or with host changes unsent', async () => {
+    const sync = await hydrated()
+    await expect(
+      sync.arm({ ...REPLICA, incarnation: 'b'.repeat(32) }, 'r1', null),
+    ).rejects.toBeInstanceOf(SyncFenced)
+    await sync.markHostWrite()
+    await expect(sync.arm(REPLICA, 'r1', null)).rejects.toThrow('needs a patch')
+  })
+
+  it('sends host changes as a patch from the token baseline, moving the baseline when the run releases', async () => {
+    const sync = await hydrated()
+    const first = await sealed(sync, 'r1', [
+      directory('gone'),
+      await file('gone/x', '1'),
+      await file('kept', 'k'),
+    ])
+    receiptOf(await sync.publish(first.seal, first.bytes))
+    await sync.markHostWrite()
+    await mkdir(sync.accessor, at('/new'))
+    await write(sync.accessor, at('/new/n.txt'), ENC.encode('host'))
+    const { rmR } = await import('./rm.ts')
+    await rmR(sync.accessor, at('/gone'))
+    const patch = await patchOf(sync)
+    expect([patch.base, patch.target]).toEqual([1, 2])
+    const decoded = patch.events
+    expect(decoded[0]).toMatchObject({ type: 'control', purpose: 'apply', base: 1, target: 2 })
+    expect(
+      decoded
+        .filter((e) => e.type !== 'control' && e.type !== 'end')
+        .map((e) => ('path' in e ? `${e.type}:${e.path}` : e.type)),
+    ).toEqual(['remove:gone', 'directory:new', 'file:new/n.txt', 'body'])
+    await sync.arm(REPLICA, 'r2', { base: 1, target: 2, sha256: '1'.repeat(64) })
+    await sync.releaseRun('r2', null)
+    const state = await sync.state()
+    expect([state.tokenRev, state.hostDirty, state.phase, state.unpublished]).toEqual([
+      2,
+      false,
+      'dirty',
+      1,
+    ])
+    expect(await sync.hostPatch(REPLICA)).toBeNull()
+  })
+
+  it('sends a file whose mtime was set back by hand (touch -r) in the next patch', async () => {
+    const sync = await hydrated()
+    const first = await sealed(sync, 'r1', [await file('f', 'aaaa', 0o644, 5_000_000_000n)])
+    receiptOf(await sync.publish(first.seal, first.bytes))
+    await sync.markHostWrite()
+    await write(sync.accessor, at('/f'), ENC.encode('bbbb'))
+    await setAttrs(sync.accessor, at('/f'), { mtime: '1970-01-01T00:00:05Z' })
+    const statted = await stat(sync.accessor, at('/f'))
+    expect([statted.modified, statted.size]).toEqual(['1970-01-01T00:00:05Z', 4])
+    const paths = (await patchOf(sync)).events.flatMap((e) => (e.type === 'file' ? [e.path] : []))
+    expect(paths).toEqual(['f'])
+  })
+
+  it('keeps permission bits and links that a capture brings, and a chmod on a synced database', async () => {
+    const sync = await hydrated()
+    const { seal, bytes } = await sealed(sync, 'r1', [
+      await file('run.sh', '#!/bin/sh', 0o755),
+      { entry: { type: 'symlink', path: 'to-run', target: 'run.sh' } },
+    ])
+    receiptOf(await sync.publish(seal, bytes))
+    const script = await stat(sync.accessor, at('/run.sh'))
+    expect([script.type, script.mode]).toEqual([FileType.FILE, 0o755])
+    const link = await stat(sync.accessor, at('/to-run'))
+    expect([link.type, link.extra[LINK_TARGET_KEY], link.size]).toEqual([
+      FileType.SYMLINK,
+      'run.sh',
+      6,
+    ])
+    const listed = await readdir(sync.accessor, at('/'))
+    expect(listed.map((s) => [s.name, s.type])).toEqual([
+      ['run.sh', FileType.FILE],
+      ['to-run', FileType.SYMLINK],
+    ])
+    const rest = await setAttrs(sync.accessor, at('/run.sh'), { mode: 0o700 })
+    expect(rest).toEqual({})
+    expect((await stat(sync.accessor, at('/run.sh'))).mode).toBe(0o700)
+  })
+
+  it('leaves an unsynced database without sync tables or queries naming them', async () => {
+    const driver = fileDriver()
+    const accessor = new SqlAccessor(driver)
+    await write(accessor, at('/a'), ENC.encode('x'))
+    await stat(accessor, at('/a'))
+    await readdir(accessor, at('/'))
+    expect(
+      await setAttrs(accessor, at('/a'), { mode: 0o600, mtime: '2024-01-01T00:00:00Z' }),
+    ).toEqual({ mode: 0o600 })
+    expect(driver.seen.filter((sql) => sql.includes('sync_'))).toEqual([])
+  })
+})

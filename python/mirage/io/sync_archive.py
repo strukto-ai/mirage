@@ -23,6 +23,11 @@ from mirage.io.types import ByteSource
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.stream import run_stream
 
+# The most entries one archive may hold.
+ARCHIVE_ENTRY_LIMIT = 50_000
+# The most header bytes one archive may hold, its end record's included.
+ARCHIVE_HEADER_BYTES = 8 * 1024 * 1024
+
 ArchivePurpose = Literal["hydrate", "apply", "capture", "image"]
 
 

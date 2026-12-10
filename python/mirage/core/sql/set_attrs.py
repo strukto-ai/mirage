@@ -17,6 +17,7 @@ from mirage.core.sql.inode import by_ino, stamp_of, touched
 from mirage.core.sql.path import found, walk
 from mirage.observe.context import record, start_op
 from mirage.types import PathSpec, VFSName
+from mirage.vfs.sql.types import SqlStatement
 
 
 async def set_attrs(
@@ -31,7 +32,9 @@ async def set_attrs(
 ) -> dict[str, int | str]:
     """Set an entry's mtime in its inode, to the nanosecond the time
     gives, and hand back every other field, which the store keeps no
-    column for. Mirrors TypeScript's ``setAttrs``.
+    column for. A synced database also keeps the permission bits, and
+    counts each mtime set by hand, so a time set back to an earlier one
+    still reads as a change. Mirrors TypeScript's ``setAttrs``.
 
     Args:
         accessor (SqlAccessor): the mount's database.
@@ -48,11 +51,32 @@ async def set_attrs(
     timer = start_op()
     w = await walk(accessor, path)
     node = found(w, path)
+    synced = accessor.synced()
+    statements: list[SqlStatement] = []
     if mtime is not None:
-        await accessor.batch([touched(by_ino(node.ino), stamp_of(mtime))])
+        statements.append(touched(by_ino(node.ino), stamp_of(mtime)))
+        if synced:
+            statements.append(
+                SqlStatement(
+                    "INSERT INTO sync_attr (ino, mtime_generation) VALUES (?, 1)"
+                    " ON CONFLICT(ino) DO UPDATE SET"
+                    " mtime_generation = mtime_generation + 1",
+                    (node.ino,),
+                )
+            )
+    if mode is not None and synced:
+        statements.append(
+            SqlStatement(
+                "INSERT INTO sync_attr (ino, perm) VALUES (?, ?)"
+                " ON CONFLICT(ino) DO UPDATE SET perm = excluded.perm",
+                (node.ino, mode & 0o7777),
+            )
+        )
+    if statements:
+        await accessor.batch(statements)
     record("setattr", path.virtual, VFSName.SQL, 0, timer)
     asked: dict[str, int | str | None] = {
-        "mode": mode,
+        "mode": None if synced else mode,
         "uid": uid,
         "gid": gid,
         "atime": atime,

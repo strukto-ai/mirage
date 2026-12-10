@@ -17,7 +17,15 @@ import { memoryRoom } from '../../io/memory.ts'
 import type { FileStat, PathSpec } from '../../types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { SQL, TREE_ENTRY_BYTES, childrenOf } from './constants.ts'
-import { inodeOf, inodeStat, isDir, subdirCounts, type Inode } from './inode.ts'
+import {
+  inodeOf,
+  inodeStat,
+  isDir,
+  subdirCounts,
+  syncAttrs,
+  type Inode,
+  type SyncAttr,
+} from './inode.ts'
 import { notListable, target, walk } from './path.ts'
 
 function under(p: string): string {
@@ -36,19 +44,22 @@ export async function readdir(accessor: SqlAccessor, path: PathSpec): Promise<Fi
     if (child !== null) entries.push([String(row.name), child])
   }
   entries.sort(([a], [b]) => compareCodePoints(a, b))
-  const counts = await subdirCounts(
-    accessor,
-    entries.map(([, child]) => child),
-  )
+  const nodes = entries.map(([, child]) => child)
+  const counts = await subdirCounts(accessor, nodes)
+  const attrs = await syncAttrs(accessor, nodes)
   return entries.map(([name, child]) =>
-    inodeStat(under(w.p) + name, child, counts.get(child.ino) ?? 0),
+    inodeStat(under(w.p) + name, child, counts.get(child.ino) ?? 0, attrs.get(child.ino) ?? null),
   )
 }
 
 /** A whole subtree's rows by relative path, each folder's link count read
  * off the folders the rows hold under it. `prefix` is the subtree's mount
- * path, ending in a slash. */
-function treeStats(prefix: string, entries: [string, Inode][]): Map<string, FileStat> {
+ * path, ending in a slash; `attrs` are a synced database's attributes. */
+function treeStats(
+  prefix: string,
+  entries: [string, Inode][],
+  attrs: ReadonlyMap<number, SyncAttr>,
+): Map<string, FileStat> {
   const subdirs = new Map<string, number>()
   for (const [rel, child] of entries) {
     if (!isDir(child)) continue
@@ -57,7 +68,10 @@ function treeStats(prefix: string, entries: [string, Inode][]): Map<string, File
   }
   entries.sort(([a], [b]) => compareCodePoints(a, b))
   return new Map(
-    entries.map(([rel, child]) => [rel, inodeStat(prefix + rel, child, subdirs.get(rel) ?? 0)]),
+    entries.map(([rel, child]) => [
+      rel,
+      inodeStat(prefix + rel, child, subdirs.get(rel) ?? 0, attrs.get(child.ino) ?? null),
+    ]),
   )
 }
 
@@ -86,7 +100,11 @@ export async function tree(
     const child = inodeOf(row)
     if (child !== null) entries.push([String(row.rel), child])
   }
-  return treeStats(under(w.p), entries)
+  const attrs = await syncAttrs(
+    accessor,
+    entries.map(([, child]) => child),
+  )
+  return treeStats(under(w.p), entries, attrs)
 }
 
 async function boundedTree(
@@ -120,5 +138,9 @@ async function boundedTree(
       if (isDir(child)) pending.push([child.ino, rel])
     }
   }
-  return treeStats(prefix, entries)
+  const attrs = await syncAttrs(
+    accessor,
+    entries.map(([, child]) => child),
+  )
+  return treeStats(prefix, entries, attrs)
 }

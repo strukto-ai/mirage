@@ -46,6 +46,9 @@ STRUCTURE: "weakref.WeakKeyDictionary[SqlDriver, int]" = (
 STAMPS: "weakref.WeakKeyDictionary[SqlDriver, int]" = (
     weakref.WeakKeyDictionary()
 )
+# The drivers whose database a sync engine activated: their entries carry
+# permission bits, links and mtime generations in ``sync_attr``.
+SYNCED: "weakref.WeakSet[SqlDriver]" = weakref.WeakSet()
 # A statement that removes or moves an entry or an inode.
 RESHAPES = re.compile(r"DELETE FROM fs_(?:inode|dentry)|UPDATE fs_dentry")
 
@@ -181,6 +184,17 @@ class SqlAccessor(Accessor):
     def reshaped(self) -> None:
         """Mark the tree as having lost or moved an entry."""
         STRUCTURE[self.driver] = self.structure() + 1
+
+    def synced(self) -> bool:
+        """Whether a sync engine activated the database: its ``sync_attr``
+        table then holds the permission bits, links and mtime generations
+        the ops read and write. An unsynced or Postgres database has no such
+        table."""
+        return self.driver in SYNCED
+
+    def mark_synced(self) -> None:
+        """Mark the database as synced, once its sync tables are there."""
+        SYNCED.add(self.driver)
 
     def stamped(self, floor: int = 0) -> int:
         """The time a write lands at, in nanoseconds: now, past every time

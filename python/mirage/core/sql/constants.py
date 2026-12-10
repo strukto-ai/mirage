@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from stat import S_IFDIR, S_IFREG
+from stat import S_IFDIR, S_IFLNK, S_IFREG
 
 from mirage.vfs.sql.types import SqlDialect
 
@@ -27,6 +27,9 @@ DEFAULT_CHUNK_SIZE = 4096
 # What ``fs_inode.mode`` holds: the type bits alone.
 DIR = S_IFDIR
 FILE = S_IFREG
+# A synced database's link row: its target is in ``sync_attr``, and it has
+# no bytes.
+LINK = S_IFLNK
 
 # The most parameters one statement binds: D1 and Durable Objects stop
 # at 100.

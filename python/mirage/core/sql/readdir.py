@@ -18,10 +18,12 @@ from mirage.accessor.sql import SqlAccessor
 from mirage.core.sql.constants import SQL, TREE_ENTRY_BYTES, children_of
 from mirage.core.sql.inode import (
     Inode,
+    SyncAttr,
     inode_of,
     inode_stat,
     is_dir,
     subdir_counts,
+    sync_attrs,
 )
 from mirage.core.sql.path import not_listable, target, walk
 from mirage.io.memory import memory_room
@@ -45,15 +47,22 @@ async def readdir(accessor: SqlAccessor, path: PathSpec) -> list[FileStat]:
         if child is not None:
             entries.append((str(row["name"]), child))
     entries.sort(key=lambda e: e[0])
-    counts = await subdir_counts(accessor, [child for _, child in entries])
+    nodes = [child for _, child in entries]
+    counts = await subdir_counts(accessor, nodes)
+    attrs = await sync_attrs(accessor, nodes)
     return [
-        inode_stat(_under(w.p) + name, child, counts.get(child.ino, 0))
+        inode_stat(
+            _under(w.p) + name,
+            child,
+            counts.get(child.ino, 0),
+            attrs.get(child.ino),
+        )
         for name, child in entries
     ]
 
 
 def _tree_stats(
-    prefix: str, entries: list[tuple[str, Inode]]
+    prefix: str, entries: list[tuple[str, Inode]], attrs: dict[int, SyncAttr]
 ) -> dict[str, FileStat]:
     """A whole subtree's rows by relative path, each folder's link count
     read off the folders the rows hold under it.
@@ -62,6 +71,7 @@ def _tree_stats(
         prefix (str): the subtree's mount path, ending in a slash.
         entries (list[tuple[str, Inode]]): every entry under it, by
             relative path.
+        attrs (dict[int, SyncAttr]): a synced database's attributes.
     """
     subdirs: dict[str, int] = {}
     for rel, child in entries:
@@ -69,7 +79,9 @@ def _tree_stats(
             up = rel.rpartition("/")[0]
             subdirs[up] = subdirs.get(up, 0) + 1
     return {
-        rel: inode_stat(prefix + rel, child, subdirs.get(rel, 0))
+        rel: inode_stat(
+            prefix + rel, child, subdirs.get(rel, 0), attrs.get(child.ino)
+        )
         for rel, child in sorted(entries, key=lambda entry: entry[0])
     }
 
@@ -99,7 +111,8 @@ async def tree(
         child = inode_of(row)
         if child is not None:
             entries.append((str(row["rel"]), child))
-    return _tree_stats(_under(w.p), entries)
+    attrs = await sync_attrs(accessor, [child for _, child in entries])
+    return _tree_stats(_under(w.p), entries, attrs)
 
 
 async def _bounded_tree(
@@ -135,4 +148,5 @@ async def _bounded_tree(
             entries.append((rel, child))
             if is_dir(child):
                 pending.append((child.ino, rel))
-    return _tree_stats(prefix, entries)
+    attrs = await sync_attrs(accessor, [child for _, child in entries])
+    return _tree_stats(prefix, entries, attrs)
