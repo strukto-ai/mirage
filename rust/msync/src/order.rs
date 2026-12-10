@@ -4,8 +4,9 @@
 use std::cmp::Ordering;
 
 use crate::header::{Entry, Purpose};
+use crate::limits::{ENTRY_LIMIT, MAX_INT};
 use crate::path::{self, compare_paths};
-use crate::{ENTRY_LIMIT, MAX_INT, Reason};
+use crate::reason::Reason;
 
 /// What one archive's entries so far require of the next.
 pub(crate) struct Order {

@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 
-use crate::{PATH_BYTES, Reason};
+use crate::limits::PATH_BYTES;
+use crate::reason::Reason;
 
 /// The archive's order of two root-relative paths: component by component,
 /// each compared as UTF-8 bytes, a path before its descendants. So `a/b`

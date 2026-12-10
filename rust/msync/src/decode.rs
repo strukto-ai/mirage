@@ -1,8 +1,9 @@
 use sha2::{Digest as _, Sha256};
 
 use crate::header::{self, Control, Digest, End, Entry, Header};
+use crate::limits::{FRAME_BYTES, HEADER_BYTES, MAGIC};
 use crate::order::Order;
-use crate::{FRAME_BYTES, HEADER_BYTES, MAGIC, Reason};
+use crate::reason::Reason;
 
 /// What the decoder found next in the archive.
 #[derive(Debug, Eq, PartialEq)]

@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::json::{self, Json, Writer};
-use crate::{MAX_INT, MAX_MTIME, Reason};
+use crate::limits::{MAX_INT, MAX_MTIME};
+use crate::reason::Reason;
 
 /// The most permission bits a mode may hold.
 const MODE_BITS: u64 = 0o7777;

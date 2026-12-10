@@ -10,7 +10,7 @@ use std::fmt;
 
 use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 
-use crate::Reason;
+use crate::reason::Reason;
 
 /// A parsed JSON value. Numbers keep the form the parser gave them, so a
 /// float or a negative never passes for a count.

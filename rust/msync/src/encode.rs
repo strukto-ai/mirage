@@ -1,8 +1,9 @@
 use sha2::{Digest as _, Sha256};
 
 use crate::header::{Canonical, Control, Digest, End, Entry};
+use crate::limits::{FRAME_BYTES, HEADER_BYTES, MAGIC};
 use crate::order::Order;
-use crate::{FRAME_BYTES, HEADER_BYTES, MAGIC, Reason};
+use crate::reason::Reason;
 
 /// Writes an archive record by record into buffers its caller owns.
 ///
@@ -127,8 +128,9 @@ impl Encoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::decode::Decoder;
     use crate::header::{Directory, File, Purpose, Remove, Symlink};
-    use crate::{Decoder, ENTRY_LIMIT};
+    use crate::limits::ENTRY_LIMIT;
 
     fn control(purpose: Purpose) -> Control {
         let (epoch, attempt, base, target) = match purpose {
