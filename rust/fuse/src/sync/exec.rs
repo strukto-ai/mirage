@@ -103,7 +103,7 @@ impl Request {
         if fields.u64("v") != CONTROL_VERSION {
             return Err(Failure::new("version", "Unsupported control version"));
         }
-        let cwd = PathBuf::from(fields.str("cwd"));
+        let cwd = PathBuf::from(fields.str("cwd")?);
         if !cwd.is_absolute() {
             return Err(bad("cwd must be absolute"));
         }
@@ -169,13 +169,13 @@ impl Request {
             ),
         };
         Ok(Self {
-            root: fields.str("root").to_owned(),
-            incarnation: fields.str("incarnation").to_owned(),
-            run: fields.str("run").to_owned(),
+            root: fields.str("root")?.to_owned(),
+            incarnation: fields.str("incarnation")?.to_owned(),
+            run: fields.str("run")?.to_owned(),
             generation: fields.u64("generation"),
             epoch: fields.u64("epoch"),
             head: fields.u64("head"),
-            nonce: fields.str("nonce").to_owned(),
+            nonce: fields.str("nonce")?.to_owned(),
             cwd,
             scratch,
             ack,

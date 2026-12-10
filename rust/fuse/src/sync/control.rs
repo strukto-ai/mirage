@@ -191,8 +191,12 @@ impl Fields {
         Ok(Self(request.clone()))
     }
 
-    pub fn str(&self, key: &str) -> &str {
-        self.0.get(key).and_then(Value::as_str).unwrap_or("")
+    /// The string at `key`, which `check` required and validated.
+    pub fn str(&self, key: &str) -> Result<&str> {
+        self.0
+            .get(key)
+            .and_then(Value::as_str)
+            .ok_or_else(|| Failure::new("bad_request", format!("Invalid {key}")))
     }
 
     pub fn u64(&self, key: &str) -> u64 {
@@ -230,41 +234,41 @@ fn dispatch(guest: &Guest, request: &Map<String, Value>) -> Result<Value> {
         "freeze" => guest.freeze(fields.opt_u64("timeout_ms").unwrap_or(5_000)),
         "thaw" => guest.thaw(),
         "hydrate" => guest.hydrate(
-            fields.str("root"),
-            fields.str("path"),
-            fields.str("incarnation"),
+            fields.str("root")?,
+            fields.str("path")?,
+            fields.str("incarnation")?,
             fields.u64("revision"),
             &fields.xfer("archive")?,
         ),
         "apply" => guest.apply(
-            fields.str("root"),
-            fields.str("incarnation"),
+            fields.str("root")?,
+            fields.str("incarnation")?,
             fields.u64("base"),
             fields.u64("revision"),
             &fields.xfer("archive")?,
         ),
         "capture" => guest.capture(
-            fields.str("root"),
-            fields.str("incarnation"),
+            fields.str("root")?,
+            fields.str("incarnation")?,
             fields.u64("epoch"),
-            fields.str("attempt"),
+            fields.str("attempt")?,
             fields.u64("base"),
             fields.value("scratch").unwrap_or(&Value::Null),
         ),
         "ack" => guest.ack(
-            fields.str("root"),
-            fields.str("incarnation"),
-            fields.str("attempt"),
-            fields.str("sha256"),
+            fields.str("root")?,
+            fields.str("incarnation")?,
+            fields.str("attempt")?,
+            fields.str("sha256")?,
             fields.u64("revision"),
         ),
         "discard_attempt" => guest.discard_attempt(
-            fields.str("root"),
-            fields.str("incarnation"),
-            fields.str("attempt"),
-            fields.str("sha256"),
+            fields.str("root")?,
+            fields.str("incarnation")?,
+            fields.str("attempt")?,
+            fields.str("sha256")?,
         ),
-        _ => guest.drop_transfer(fields.str("id")),
+        _ => guest.drop_transfer(fields.str("id")?),
     }
 }
 
