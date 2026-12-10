@@ -296,15 +296,7 @@ impl Guest {
     }
 
     pub fn admission(&self) -> Result<(bool, u64)> {
-        let text = fs::read_to_string(&self.admission_file)?;
-        let invalid = || Failure::new("io", "Invalid stored admission record");
-        let (state, generation) = text.trim().split_once(' ').ok_or_else(invalid)?;
-        let generation: u64 = generation.parse().ok().ok_or_else(invalid)?;
-        match state {
-            "open" => Ok((true, generation)),
-            "closed" => Ok((false, generation)),
-            _ => Err(invalid()),
-        }
+        read_admission(&self.admission_file)
     }
 
     fn admission_json(&self) -> Result<Value> {
@@ -1213,6 +1205,20 @@ impl Guest {
 
 pub fn unsealed_run(run: &str) -> Failure {
     Failure::new("unsealed_run", "A run was armed and never sealed").with("run", run.to_owned())
+}
+
+/// The admission file's state, `(open, generation)`: `open <g>` or
+/// `closed <g>`.
+pub fn read_admission(path: &Path) -> Result<(bool, u64)> {
+    let text = fs::read_to_string(path)?;
+    let invalid = || Failure::new("io", "Invalid stored admission record");
+    let (state, generation) = text.trim().split_once(' ').ok_or_else(invalid)?;
+    let generation: u64 = generation.parse().ok().ok_or_else(invalid)?;
+    match state {
+        "open" => Ok((true, generation)),
+        "closed" => Ok((false, generation)),
+        _ => Err(invalid()),
+    }
 }
 
 fn purpose_name(purpose: msync::Purpose) -> &'static str {

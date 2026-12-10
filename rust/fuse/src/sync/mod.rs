@@ -12,6 +12,7 @@ mod baseline;
 mod cgroup;
 mod control;
 mod durable;
+mod enroll;
 mod exec;
 mod fail;
 mod failure;
@@ -45,6 +46,8 @@ pub fn main(args: Vec<OsString>) -> ExitCode {
             Ok((paths, idle, _, _)) => control::run(&paths, mode == "once", idle),
             Err(message) => usage(&message),
         },
+        // The run's child, which the supervisor starts (`enroll`).
+        Some("enroll") => enroll::run(&args[1..]),
         Some("exec") => match parse_options(&args[1..], true) {
             Ok((paths, _, Some(request), argv)) => exec::run(&paths, &request, argv),
             Ok(_) => usage("exec needs --request and a program after --"),

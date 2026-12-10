@@ -217,6 +217,7 @@ fn parse_outcome(output: std::process::Output) -> Outcome {
 struct Guest {
     home: PathBuf,
     cgroup: PathBuf,
+    cgroup_root: PathBuf,
     replica: PathBuf,
     generation: u64,
     head: u64,
@@ -238,6 +239,7 @@ impl Guest {
         fs::write(cgroup.join("cgroup.freeze"), "0\n").unwrap();
         Self {
             home: base.join("home"),
+            cgroup_root: cgroup.clone(),
             cgroup,
             replica: base.join("replica"),
             generation: 0,
@@ -257,7 +259,7 @@ impl Guest {
             "--cgroup-home".into(),
             path(&self.cgroup),
             "--cgroup-root".into(),
-            path(&self.cgroup),
+            path(&self.cgroup_root),
         ]
     }
 
@@ -506,6 +508,123 @@ fn reports_a_signal_and_a_missing_working_folder() {
     assert!(lost.started());
     assert_eq!(lost.status, 126);
     assert_eq!(lost.frame["sealed"]["noop"], true);
+}
+
+#[test]
+fn enrolls_the_program_before_it_runs() {
+    let mut guest = Guest::new("enroll");
+    guest.hydrate(&[]);
+    let outcome = guest.exec(
+        "r1",
+        json!({"umask": "027"}),
+        "echo $$ > pid; umask > mask; echo said >&2",
+    );
+    let stderr = String::from_utf8_lossy(&outcome.stderr).into_owned();
+    assert_eq!(outcome.status, 0, "{stderr}");
+    let after = stderr
+        .strip_prefix("\x1emirage-pid ")
+        .unwrap_or_else(|| panic!("the pid mark comes first: {stderr:?}"));
+    let (pid, start) = after.lines().next().unwrap().split_once(' ').unwrap();
+    let program = fs::read_to_string(guest.replica.join("pid")).unwrap();
+    assert_eq!(pid, program.trim(), "the mark names the program itself");
+    assert!(
+        !start.is_empty() && start.bytes().all(|b| b.is_ascii_digit()),
+        "{start:?}"
+    );
+    let mask = fs::read_to_string(guest.replica.join("mask")).unwrap();
+    assert_eq!(mask.trim(), "0027");
+    assert!(after.contains("said\n"));
+}
+
+#[test]
+fn does_not_run_a_program_it_could_not_enroll() {
+    let mut guest = Guest::new("unenrolled");
+    guest.hydrate(&[]);
+    // A folder under the fake cgroup home has no `cgroup.procs` to join.
+    let group = guest.cgroup.join("t1/r1");
+    let outcome = guest.exec("r1", json!({"group": group.to_string_lossy()}), "touch ran");
+    assert!(outcome.started(), "{}", outcome.frame);
+    assert_eq!(outcome.status, 126);
+    assert_eq!(outcome.frame["sealed"]["exit"], 126);
+    assert_eq!(outcome.frame["sealed"]["noop"], true);
+    assert!(!guest.replica.join("ran").exists());
+    assert!(!String::from_utf8_lossy(&outcome.stderr).contains("\x1emirage-pid"));
+    assert!(
+        !guest.cgroup.join("t1").exists(),
+        "the empty group is removed"
+    );
+
+    let outside = guest.home.join("group");
+    let refused = guest.exec(
+        "r2",
+        json!({"group": outside.to_string_lossy()}),
+        "touch ran",
+    );
+    assert!(!refused.started(), "{}", refused.frame);
+    assert_eq!(refused.status, 126);
+    assert_eq!(refused.error(), "bad_request");
+    assert!(!guest.replica.join("ran").exists());
+}
+
+#[test]
+fn checks_admission_before_the_program_runs() {
+    let guest = Guest::new("admission");
+    fs::create_dir_all(&guest.replica).unwrap();
+    let admission = guest.cgroup.join("admission");
+    let enroll = |state: &str| {
+        fs::write(&admission, state).unwrap();
+        let _ = fs::remove_file(guest.replica.join("ran"));
+        let output = Command::new(BIN)
+            .args(["sync", "enroll", "--admission"])
+            .arg(&admission)
+            .args(["--generation", "3", "--cgroup-root"])
+            .arg(&guest.cgroup)
+            .arg("--cwd")
+            .arg(&guest.replica)
+            .args(["--", "/bin/sh", "-c", "touch ran"])
+            .output()
+            .unwrap();
+        let marked = String::from_utf8_lossy(&output.stderr).contains("\x1emirage-pid");
+        (
+            output.status.code(),
+            guest.replica.join("ran").exists(),
+            marked,
+        )
+    };
+    assert_eq!(enroll("open 3\n"), (Some(0), true, true));
+    assert_eq!(
+        enroll("closed 3\n"),
+        (Some(126), false, false),
+        "admission closed after the run opened it"
+    );
+    assert_eq!(
+        enroll("open 4\n"),
+        (Some(126), false, false),
+        "a later run holds admission"
+    );
+}
+
+#[test]
+fn seals_a_run_whose_child_ended_before_its_pid_mark() {
+    let mut guest = Guest::new("cancelled");
+    guest.hydrate(&[]);
+    guest
+        .env
+        .push(("MIRAGE_SYNC_FAIL".into(), "enrolling".into()));
+    let outcome = guest.exec("r1", json!({}), "touch ran");
+    guest.env.clear();
+    assert!(outcome.started(), "{}", outcome.frame);
+    assert_eq!(outcome.status, 128 + 6, "the child aborted");
+    assert_eq!(outcome.frame["sealed"]["exit"], 128 + 6);
+    assert!(!guest.replica.join("ran").exists());
+    assert!(!String::from_utf8_lossy(&outcome.stderr).contains("\x1emirage-pid"));
+    assert!(
+        !String::from_utf8_lossy(&outcome.stdout).contains("mirage-done"),
+        "a signal prints no done mark"
+    );
+    let next = guest.exec("r2", json!({}), "touch ran");
+    assert_eq!(next.status, 0);
+    assert_eq!(paths(&next.entries()), ["ran"]);
 }
 
 #[test]
@@ -1295,12 +1414,10 @@ fn freezes_a_background_writer_and_reads_its_shared_mapping() {
     };
     let mut guest = Guest::new("freezer");
     guest.cgroup = PathBuf::from(home);
+    guest.cgroup_root = PathBuf::from("/sys/fs/cgroup");
     let run_group = guest.cgroup.join("tag1/run1");
-    fs::create_dir_all(&run_group).unwrap();
     guest.hydrate(&[("m.bin", Node::File(vec![b'0'; 4096]))]);
-    let join = format!("echo $$ > {}/cgroup.procs", run_group.display());
-    let script = format!(
-        "{join}; python3 -c \"
+    let script = "python3 -c \"
 import mmap, os, time
 pid = os.fork()
 if pid == 0:
@@ -1311,10 +1428,14 @@ if pid == 0:
         m[0:8] = b'%08d' % i; i += 1
         with open('bg', 'a') as log: log.write('x')
         time.sleep(0.01)
-\" </dev/null >/dev/null 2>&1; sleep 0.3"
-    );
-    let first = guest.exec("r1", json!({}), &script);
+\" </dev/null >/dev/null 2>&1; sleep 0.3";
+    let first = guest.exec("r1", json!({"group": run_group.to_string_lossy()}), script);
     assert!(first.started(), "{}", first.frame);
+    assert!(
+        String::from_utf8_lossy(&first.stderr).starts_with("\x1emirage-pid "),
+        "the child joined its group: {}",
+        String::from_utf8_lossy(&first.stderr)
+    );
     assert_eq!(first.frame["sealed"]["proof"], "frozen", "{}", first.frame);
     assert!(
         !first.frame["sealed"]["blockers"]

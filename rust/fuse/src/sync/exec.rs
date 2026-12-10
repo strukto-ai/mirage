@@ -1,7 +1,8 @@
 //! `exec`: one command as one sync boundary. The supervisor holds the
 //! run's lock from start to exit. `pre` fences the generation, claims the
 //! run, settles the last seal, applies the host's patch and opens
-//! admission; the program then runs in `cwd`; `post` closes admission,
+//! admission; a child then enrolls in the run's group and becomes the
+//! program in `cwd` (`enroll`); `post` closes admission,
 //! proves the run groups empty or freezes them, then seals the run, or
 //! records why it could not. The outcome goes to stderr as a sync frame
 //! while writers are still held, then the supervisor thaws and prints the
@@ -12,13 +13,14 @@ use std::fs;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::process::ExitStatusExt;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
 use super::control::{Fields, parse_object};
+use super::enroll::{Enrollment, NOT_RUN, parse_umask};
 use super::fail;
 use super::failure::{Failure, Result};
 use super::guest::{Armed, Claim, Guest, Manifest, Paths, Proof, unsealed_run};
@@ -59,6 +61,11 @@ pub struct Request {
     /// Variables for the program only, such as the run tag, which must
     /// never reach the supervisor.
     pub env: Vec<(String, String)>,
+    /// The run's cgroup under the cgroup home, which the child joins;
+    /// `None` where runs join none.
+    pub group: Option<PathBuf>,
+    /// The session's umask for the program.
+    pub umask: Option<rustix::fs::RawMode>,
 }
 
 fn bad(message: &str) -> Failure {
@@ -82,7 +89,15 @@ impl Request {
                 "cwd",
                 "scratch",
             ],
-            &["ack", "discard_attempt", "patch", "freeze_ms", "env"],
+            &[
+                "ack",
+                "discard_attempt",
+                "patch",
+                "freeze_ms",
+                "env",
+                "group",
+                "umask",
+            ],
             &[],
         )?;
         if fields.u64("v") != CONTROL_VERSION {
@@ -134,6 +149,25 @@ impl Request {
             None => Vec::new(),
             Some(value) => parse_env(value)?,
         };
+        let group = match fields.value("group") {
+            None => None,
+            Some(value) => Some(
+                value
+                    .as_str()
+                    .map(PathBuf::from)
+                    .filter(|path| is_plain_absolute(path))
+                    .ok_or_else(|| bad("group must be an absolute path"))?,
+            ),
+        };
+        let umask = match fields.value("umask") {
+            None => None,
+            Some(value) => Some(
+                value
+                    .as_str()
+                    .and_then(parse_umask)
+                    .ok_or_else(|| bad("umask must be octal, at most 0777"))?,
+            ),
+        };
         Ok(Self {
             root: fields.str("root").to_owned(),
             incarnation: fields.str("incarnation").to_owned(),
@@ -149,8 +183,17 @@ impl Request {
             patch,
             freeze_ms: fields.opt_u64("freeze_ms").unwrap_or(DEFAULT_FREEZE_MS),
             env,
+            group,
+            umask,
         })
     }
+}
+
+/// An absolute path with no `.` or `..`.
+fn is_plain_absolute(path: &Path) -> bool {
+    let mut components = path.components();
+    components.next() == Some(Component::RootDir)
+        && components.all(|component| matches!(component, Component::Normal(_)))
 }
 
 /// `{"base", "archive": transfer}`: host patches always arrive uploaded.
@@ -508,26 +551,45 @@ fn header(request: &Request, started: bool) -> Map<String, Value> {
 /// Runs the program in the request's `cwd` and reports its exit status as
 /// a shell does: the code, or 128 plus the signal that ended it. A `cwd`
 /// it cannot enter is 126, as the run wrapper's `cd` reports it.
-fn run_program(request: &Request, carry: PathBuf, argv: &[OsString]) -> i32 {
-    if let Err(error) = std::env::set_current_dir(&request.cwd) {
-        report(&format!("cannot enter {}: {error}", request.cwd.display()));
-        return 126;
+/// Runs the program as an enrolled child (`enroll`) and waits for it,
+/// then removes its group if nothing it started is left there, as the
+/// host's run wrapper does.
+fn run_program(guest: &Guest, request: &Request, argv: &[OsString]) -> i32 {
+    let status = run_enrolled(guest, request, argv);
+    if let Some(group) = &request.group {
+        let _ = fs::remove_dir(group);
+        if let Some(tag) = group.parent().filter(|tag| *tag != guest.cgroups.home) {
+            let _ = fs::remove_dir(tag);
+        }
     }
-    let spawned = Command::new(&argv[0])
-        .args(&argv[1..])
-        .envs(request.env.iter().map(|(k, v)| (k, v)))
-        .env(CARRY_VARIABLE, carry)
-        .spawn();
-    let _ = std::env::set_current_dir("/");
+    status
+}
+
+fn run_enrolled(guest: &Guest, request: &Request, argv: &[OsString]) -> i32 {
+    let enrollment = Enrollment {
+        admission: guest.admission_file.clone(),
+        generation: request.generation,
+        cgroup_root: guest.cgroups.root.clone(),
+        group: request.group.clone(),
+        umask: request.umask,
+        cwd: request.cwd.clone(),
+    };
+    let spawned = std::env::current_exe().and_then(|exe| {
+        Command::new(exe)
+            .arg("sync")
+            .arg("enroll")
+            .args(enrollment.args())
+            .arg("--")
+            .args(argv)
+            .envs(request.env.iter().map(|(k, v)| (k, v)))
+            .env(CARRY_VARIABLE, guest.run_dir(&request.run).join("carry"))
+            .spawn()
+    });
     let mut child = match spawned {
         Ok(child) => child,
         Err(error) => {
-            report(&format!("cannot run {:?}: {error}", argv[0]));
-            return if error.kind() == io::ErrorKind::NotFound {
-                127
-            } else {
-                126
-            };
+            report(&format!("cannot start the run's child: {error}"));
+            return i32::from(NOT_RUN);
         }
     };
     loop {
@@ -568,6 +630,11 @@ pub fn run(paths: &Paths, raw: &str, argv: Vec<OsString>) -> ExitCode {
         line.insert("error".into(), failure.to_json());
         line
     };
+    if let Some(group) = &request.group
+        && !group.starts_with(&guest.cgroups.home)
+    {
+        return refuse(refusal(bad("group must be a folder under the cgroup home")));
+    }
     let _exec_lock = match guest.hold_exec(&request.run) {
         Ok(file) => file,
         Err(failure) => return refuse(refusal(failure)),
@@ -586,7 +653,7 @@ pub fn run(paths: &Paths, raw: &str, argv: Vec<OsString>) -> ExitCode {
         }
         Err(failure) => return refuse(refusal(failure)),
     }
-    let status = run_program(&request, guest.run_dir(&request.run).join("carry"), &argv);
+    let status = run_program(&guest, &request, &argv);
     let mut line = header(&request, true);
     line.insert("exit".into(), status.into());
     let ended = guest.lock().and_then(|_lock| {
