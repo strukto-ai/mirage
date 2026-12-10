@@ -642,7 +642,7 @@ fn reports_a_live_supervisor_and_refuses_a_second_one() {
     guest.hydrate(&[]);
     let request = guest.request("r1", json!({}));
     let mut running = guest
-        .exec_command(&request, "touch started; sleep 1")
+        .exec_command(&request, "touch started; sleep 3")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -723,6 +723,56 @@ fn records_a_scan_failure_and_runs_the_cleanup_command() {
     let cleanup = guest.exec("r2", json!({}), "rm pipe");
     assert!(cleanup.started(), "{}", cleanup.frame);
     assert_eq!(paths(&cleanup.entries()), ["a", "-pipe"]);
+    assert_eq!(guest.durable(), guest.model);
+}
+
+fn count_in(dir: &Path) -> usize {
+    fs::read_dir(dir)
+        .map(|entries| entries.count())
+        .unwrap_or(0)
+}
+
+#[test]
+fn records_an_archive_limit_failure_and_runs_the_cleanup_command() {
+    let mut guest = Guest::new("archive-limit");
+    guest.hydrate(&[]);
+    let transfers = count_in(&guest.home.join("transfers"));
+    // 50,001 entries: over the entry cap, as a delta and as an image.
+    let many = guest.exec(
+        "r1",
+        json!({}),
+        "python3 -c \"import os
+os.mkdir('d')
+for i in range(50000): open('d/f%d' % i, 'w').close()\"",
+    );
+    // 3,000 paths of 3,000 bytes: past 8 MiB of headers, as a delta and
+    // as an image. Built one folder at a time to stay under PATH_MAX.
+    let long = guest.exec(
+        "r2",
+        json!({}),
+        "rm -rf d && python3 -c \"import os
+os.mkdir('l'); os.chdir('l')
+for _ in range(12): os.mkdir('x' * 250); os.chdir('x' * 250)
+for i in range(3000): open('f%d' % i, 'w').close()\"",
+    );
+    for (outcome, run, message) in [
+        (&many, "r1", "Capture entry limit exceeded"),
+        (&long, "r2", "Archive limit exceeded"),
+    ] {
+        assert!(outcome.started(), "{run}");
+        assert_eq!(outcome.status, 0, "{run}");
+        assert_eq!(outcome.failed(), "limit", "{run}: {}", outcome.frame);
+        assert_eq!(outcome.frame["failed"]["message"], message, "{run}");
+    }
+    let state = guest.root_state();
+    assert_eq!(state["armed"], Value::Null);
+    assert_eq!(state["sealed"], Value::Null);
+    assert!(files_left(&guest.home.join("state"), "capture-").is_empty());
+    assert_eq!(count_in(&guest.home.join("transfers")), transfers);
+
+    let cleanup = guest.exec("r3", json!({}), "rm -rf l && echo k > k");
+    assert!(cleanup.started(), "{}", cleanup.frame);
+    assert_eq!(paths(&cleanup.entries()), ["k"]);
     assert_eq!(guest.durable(), guest.model);
 }
 

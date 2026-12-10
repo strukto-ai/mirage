@@ -382,8 +382,10 @@ fn post(guest: &Guest, request: &Request, status: i32) -> Result<Post> {
 }
 
 /// The sync frame's payload: one JSON line, then the archive and the
-/// carry-back bytes the line counts as inline. The whole envelope stays
-/// within [`INLINE_BYTES`]; what does not fit stays a transfer reference.
+/// carry-back bytes the line counts as inline. The inline bytes fit in
+/// what [`INLINE_BYTES`] leaves after the line; what does not fit stays a
+/// transfer reference. The line itself is not cut: its blockers are capped
+/// where they are read, and its scratch set only by the walk limit.
 fn frame(guest: &Guest, mut line: Map<String, Value>) -> Vec<u8> {
     let mut tail = Vec::new();
     let mut inline = Map::new();
@@ -464,6 +466,17 @@ fn write_frame(nonce: &str, payload: &[u8]) -> bool {
     )
 }
 
+/// A supervisor message on stderr, which the run's processes share: it is
+/// dropped rather than wait on a reader that never comes.
+fn report(message: &str) {
+    let line = format!("mirage-fuse sync: {message}\n");
+    write_bounded(
+        io::stderr().as_fd(),
+        line.as_bytes(),
+        Instant::now() + WRITE_DEADLINE,
+    );
+}
+
 /// The done mark on stdout (unless a signal ended the program) and the
 /// exit mark on stderr, then the run's own status.
 fn finish(nonce: &str, status: i32) -> ExitCode {
@@ -497,10 +510,7 @@ fn header(request: &Request, started: bool) -> Map<String, Value> {
 /// it cannot enter is 126, as the run wrapper's `cd` reports it.
 fn run_program(request: &Request, carry: PathBuf, argv: &[OsString]) -> i32 {
     if let Err(error) = std::env::set_current_dir(&request.cwd) {
-        eprintln!(
-            "mirage-fuse sync: cannot enter {}: {error}",
-            request.cwd.display()
-        );
+        report(&format!("cannot enter {}: {error}", request.cwd.display()));
         return 126;
     }
     let spawned = Command::new(&argv[0])
@@ -512,7 +522,7 @@ fn run_program(request: &Request, carry: PathBuf, argv: &[OsString]) -> i32 {
     let mut child = match spawned {
         Ok(child) => child,
         Err(error) => {
-            eprintln!("mirage-fuse sync: cannot run {:?}: {error}", argv[0]);
+            report(&format!("cannot run {:?}: {error}", argv[0]));
             return if error.kind() == io::ErrorKind::NotFound {
                 127
             } else {
@@ -530,7 +540,7 @@ fn run_program(request: &Request, carry: PathBuf, argv: &[OsString]) -> i32 {
             }
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(error) => {
-                eprintln!("mirage-fuse sync: waiting for the program failed: {error}");
+                report(&format!("waiting for the program failed: {error}"));
                 return 1;
             }
         }
@@ -600,10 +610,10 @@ pub fn run(paths: &Paths, raw: &str, argv: Vec<OsString>) -> ExitCode {
     if let Err(failure) = ended {
         if line.contains_key("sealed") || line.contains_key("failed") || line.contains_key("error")
         {
-            eprintln!(
-                "mirage-fuse sync: thaw after the capture failed: {}",
+            report(&format!(
+                "thaw after the capture failed: {}",
                 failure.message
-            );
+            ));
         } else {
             line.insert("error".into(), failure.to_json());
             write_frame(&request.nonce, &frame(&guest, line));
