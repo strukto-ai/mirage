@@ -14,7 +14,7 @@
 
 import { spawnSync } from 'node:child_process'
 import { readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const GENERATED = fileURLToPath(
@@ -33,6 +33,10 @@ const FLAGS = [
   '--trace-wasm-compilation-times',
 ]
 const TRACE = /#(\d+) using TurboFan, took .+? and (\d+) \/ \d+ max\/total bytes; bodysize (\d+)/g
+const WORKLOAD = fileURLToPath(new URL('wasm_tier_up_workload.ts', import.meta.url))
+const WORKLOADS = ['echo hi | wc -l', 'ast-grep on Markdown']
+// The issue's repro: RSS a few runs in, once V8 has tiered the hot functions up.
+const GROWTH_BUDGET = 128 * MB
 
 interface Compile {
   index: number
@@ -40,17 +44,26 @@ interface Compile {
   body: number
 }
 
+/** Run a fresh Node with `args` and return its stdout. */
+function node(args: string[], what: string): string {
+  const run = spawnSync(process.execPath, args, {
+    cwd: dirname(WORKLOAD),
+    encoding: 'utf8',
+    maxBuffer: 256 * MB,
+  })
+  if (run.status !== 0) {
+    throw new Error(`${what} failed: ${run.error ?? run.signal}\n${run.stderr}`)
+  }
+  return run.stdout
+}
+
 /** Compile `path` with TurboFan in a fresh Node and return each function's peak compile memory. */
 function compile(path: string): Compile[] {
-  const run = spawnSync(
-    process.execPath,
+  const out = node(
     [...FLAGS, '-e', 'new WebAssembly.Module(require("fs").readFileSync(process.argv[1]))', path],
-    { encoding: 'utf8', maxBuffer: 256 * MB },
+    `compiling ${path}`,
   )
-  if (run.status !== 0) {
-    throw new Error(`compiling ${path} failed: ${run.error ?? run.signal}\n${run.stderr}`)
-  }
-  return [...run.stdout.matchAll(TRACE)].map((m) => ({
+  return [...out.matchAll(TRACE)].map((m) => ({
     index: Number(m[1]),
     peak: Number(m[2]),
     body: Number(m[3]),
@@ -88,4 +101,26 @@ for (const name of readdirSync(GENERATED)
 if (seen === 0) {
   console.error(`FAIL no TurboFan compile traced under ${GENERATED}`)
   process.exitCode = 1
+}
+
+for (const name of WORKLOADS) {
+  const out = node(
+    ['--expose-gc', '--single-threaded', '--trace-wasm-compilation-times', WORKLOAD, name],
+    name,
+  )
+  const { base, peak } = JSON.parse(/^rss (.*)$/m.exec(out)?.[1] ?? '') as {
+    base: number
+    peak: number
+  }
+  const tierUps = out.match(/ using TurboFan, /g)?.length ?? 0
+  const line = `${name}: RSS grew ${mb(peak - base)} after the first run (${tierUps} TurboFan compiles), budget ${mb(GROWTH_BUDGET)}`
+  if (tierUps === 0) {
+    console.error(`FAIL ${name}: no function tiered up to TurboFan`)
+    process.exitCode = 1
+  } else if (peak - base > GROWTH_BUDGET) {
+    console.error(`FAIL ${line}`)
+    process.exitCode = 1
+  } else {
+    console.log(`ok   ${line}`)
+  }
 }
