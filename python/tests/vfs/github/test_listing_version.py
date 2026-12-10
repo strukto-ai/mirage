@@ -494,6 +494,11 @@ async def test_an_unreachable_backend_keeps_the_listing(repo, caplog):
         kept = await mount.index_store.list_dir("/gh/d1")
         assert kept.entries == stored.entries
         assert "listing check failed" in caplog.text
+        assert {
+            r.levelno
+            for r in caplog.records
+            if "listing check failed" in r.getMessage()
+        } == {logging.DEBUG}
     finally:
         await ws.close()
 

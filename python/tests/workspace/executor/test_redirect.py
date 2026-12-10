@@ -900,6 +900,14 @@ async def test_write_target_unwritable_keeps_rest_of_line(monkeypatch, caplog):
                         await io.stderr_str(),
                     ) == (0, "rc=1\nnext\n", "")
                 assert "redirect error reporting failed" in caplog.text
+                assert {
+                    r.levelno
+                    for r in caplog.records
+                    if "redirect error reporting failed" in r.getMessage()
+                } == {logging.DEBUG}
+                assert not [
+                    r for r in caplog.records if r.levelno >= logging.ERROR
+                ]
                 caplog.clear()
                 io = await ws.shell("echo hi > /data/out; echo next")
                 assert (
