@@ -45,6 +45,8 @@ import type {
   WorkerResult,
 } from './types.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 async function createPort(): Promise<WorkerPort | null> {
   const node = (globalThis as { process?: { versions?: { node?: string } } }).process?.versions
     ?.node
@@ -336,7 +338,7 @@ export class PyodideWorkerClient {
         try {
           await files.close(fh)
         } catch (error) {
-          console.debug(`pyodide: landing an open file failed: ${String(error)}`)
+          logger.debug?.(`pyodide: landing an open file failed: ${String(error)}`)
         }
       }
     }
@@ -353,7 +355,7 @@ export class PyodideWorkerClient {
       return watchMemory(memory, (await memory()) + room, stop)
     } catch (err) {
       // The worker is gone or going; whatever stopped it reports why.
-      console.debug(`pyodide memory read failed: ${String(err)}`)
+      logger.debug?.(`pyodide memory read failed: ${String(err)}`)
       return null
     }
   }

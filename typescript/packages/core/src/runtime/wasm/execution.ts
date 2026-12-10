@@ -29,6 +29,8 @@ import {
 import { capMemory, KEPT_COMPILATIONS, pagesFor, startRefusal } from './limit.ts'
 import type { WasmView } from './view.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /** One run the host hands a worker: the module and what the guest starts with. */
 export interface GuestRun {
   module: WebAssembly.Module
@@ -233,7 +235,7 @@ export class GuestHost {
         } catch (error) {
           if (this.halt.aborted) throw error
           // A reader that went away fails the guest's write with EPIPE.
-          console.debug(`${this.trapPrefix}: the reader went away: ${String(error)}`)
+          logger.debug?.(`${this.trapPrefix}: the reader went away: ${String(error)}`)
           return false
         }
       }
@@ -268,7 +270,7 @@ export class GuestHost {
       try {
         await file.close()
       } catch (error) {
-        console.debug(`${this.trapPrefix}: landing an open file failed: ${String(error)}`)
+        logger.debug?.(`${this.trapPrefix}: landing an open file failed: ${String(error)}`)
       }
     }
     this.open.clear()
@@ -544,7 +546,7 @@ export class WasmExecution {
             port.terminate()
           },
           (failure: unknown) => {
-            console.debug(`${this.trapPrefix}: a stopped run's worker failed: ${String(failure)}`)
+            logger.debug?.(`${this.trapPrefix}: a stopped run's worker failed: ${String(failure)}`)
           },
         )
       throw error

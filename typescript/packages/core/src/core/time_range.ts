@@ -10,6 +10,8 @@ import { jsonlBytes } from './render/json.ts'
 import { concat } from '../utils/bytes.ts'
 import { compareCodePoints } from '../utils/sort.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/
 
 export function parseTime(value: string): number {
@@ -240,7 +242,7 @@ export async function readDays<M>(
       channelId = dayChannelId(path, handed[i]?.entry ?? null, handed[i]?.parent ?? null)
     } catch (err) {
       if ((err as { code?: string }).code !== 'ENOENT') throw err
-      console.debug(`readDays leaves out ${path.virtual}: ${String(err)}`)
+      logger.debug?.(`readDays leaves out ${path.virtual}: ${String(err)}`)
       continue
     }
     const named = days.get(channelId) ?? new Map<string, string>()
@@ -298,7 +300,7 @@ async function readRun<M>(
       size += line.byteLength
     }
     if (size > budget) {
-      console.debug(`readDays leaves out ${channelId} from ${first}: past ${String(budget)} bytes`)
+      logger.debug?.(`readDays leaves out ${channelId} from ${first}: past ${String(budget)} bytes`)
       return answers
     }
   }

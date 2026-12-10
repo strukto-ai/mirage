@@ -24,6 +24,8 @@ import { lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, parse, resolve, sep } from 'node:path'
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 // Each `:memory:` database is its own, so each driver on one gets a location
 // of its own.
 let memories = 0
@@ -87,7 +89,7 @@ function canonicalLocation(path: string): string {
       continue
     } catch (err: unknown) {
       // Missing target or dangling symlink: expand symlink if present.
-      console.debug('sqlite: canonical path realpath fallback', err)
+      logger.debug?.(`sqlite: canonical path realpath fallback ${String(err)}`)
     }
     try {
       if (lstatSync(next).isSymbolicLink() && hops < 40) {
@@ -102,7 +104,7 @@ function canonicalLocation(path: string): string {
       }
     } catch (err: unknown) {
       // Component does not exist yet; keep lexical remainder.
-      console.debug('sqlite: canonical path lstat fallback', err)
+      logger.debug?.(`sqlite: canonical path lstat fallback ${String(err)}`)
     }
     resolved = next
   }
@@ -206,7 +208,7 @@ function safeRollback(db: DatabaseSync): void {
   try {
     db.exec('ROLLBACK')
   } catch (rollbackErr: unknown) {
-    console.debug('sqlite: rollback failed after batch error', rollbackErr)
+    logger.debug?.(`sqlite: rollback failed after batch error ${String(rollbackErr)}`)
   }
 }
 
@@ -397,7 +399,7 @@ export class SqliteDriver implements SyncSqlDriver {
           try {
             db.close()
           } catch (closeErr: unknown) {
-            console.debug('sqlite: close failed after open error', closeErr)
+            logger.debug?.(`sqlite: close failed after open error ${String(closeErr)}`)
           }
           throw err
         }
@@ -463,7 +465,7 @@ export class SqliteDriver implements SyncSqlDriver {
     try {
       db = await pending
     } catch (err: unknown) {
-      console.debug('sqlite: ignoring failed open during close', err)
+      logger.debug?.(`sqlite: ignoring failed open during close ${String(err)}`)
       return
     }
     db.close()

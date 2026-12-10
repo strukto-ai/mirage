@@ -29,6 +29,8 @@ import { bucketZone, calendarIndex, normalize, readdir, scopedBucket } from './r
 import { detectScope } from './scope.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 // The bucket directories under `scope`; null for a scope inside a bucket or a
 // calendar's file.
 async function buckets(accessor: GCalAccessor, scope: PathSpec): Promise<PathSpec[] | null> {
@@ -138,7 +140,7 @@ export async function filesContaining(
       err instanceof SyntaxError ||
       (err instanceof Error && err.message === PAGE_LIMIT)
     if (!failed) throw err
-    console.debug(`calendar search failed (${String(err)}); reading every file`)
+    logger.debug?.(`calendar search failed (${String(err)}); reading every file`)
     return null
   }
   return found.length > 0 ? found : null

@@ -36,6 +36,8 @@ import { BoxdConfig } from './config.ts'
 import { MACHINE_GONE } from './constants.ts'
 import { loadSdk, type BoxdSdk } from './sdk.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 const ENC = new TextEncoder()
 
 /** Every chunk of one of an exec stream's outputs, each handed to `sink`. */
@@ -181,7 +183,7 @@ export class BoxdMachine extends MachineHandle<BoxdConfig> {
       exitCode = code
       state.exited = true
       feeding.catch((error: unknown) => {
-        console.debug(`boxd input after the command ended: ${String(error)}`)
+        logger.debug?.(`boxd input after the command ended: ${String(error)}`)
       })
       // The input may still wait on a source that stays open: closing it
       // lets its writer go, and is not waited for behind that read.

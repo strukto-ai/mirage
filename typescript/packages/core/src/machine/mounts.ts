@@ -1409,7 +1409,9 @@ export class MachineMounts {
             if (logText) reason = logText + (diagnostic ? `; helper said: ${diagnostic}` : '')
           } catch (error) {
             signal?.throwIfAborted()
-            console.debug(`${this.provider}: reading the ${this.program} log failed`, error)
+            logger.debug?.(
+              `${this.provider}: reading the ${this.program} log failed ${String(error)}`,
+            )
             if (!reason) reason = `cannot read the ${this.program} log: ${String(error)}`
           }
           reason ||= `no word from ${this.program}`
@@ -1494,9 +1496,10 @@ export class MachineMounts {
   private async dropLog(log: string): Promise<void> {
     try {
       const removed = await this.run(`rm -f -- ${log}`)
-      if (removed.exitCode !== 0) console.debug('could not remove sshfs log:', said(removed.stderr))
+      if (removed.exitCode !== 0)
+        logger.debug?.(`could not remove sshfs log: ${said(removed.stderr)}`)
     } catch (err) {
-      console.debug('could not remove sshfs log:', err)
+      logger.debug?.(`could not remove sshfs log: ${String(err)}`)
     }
   }
 

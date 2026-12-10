@@ -37,6 +37,8 @@ import { posixNormpath } from '../../../../utils/path.ts'
 import type { RepoLocation } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
 const LOOSE = /\/objects\/([0-9a-f]{2})\/([0-9a-f]{38})$/
@@ -672,7 +674,7 @@ export function gitFs(
         // cannot see, so an unreadable packed object would come out as a
         // missing one. Bytes that do not inflate fail it as a corrupt loose
         // object does.
-        console.debug('packed object unreadable:', failure)
+        logger.debug?.(`packed object unreadable: ${String(failure)}`)
         return encoding === undefined ? UNREADABLE : ''
       }
       if (packed === null) throw err

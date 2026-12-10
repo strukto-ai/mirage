@@ -18,6 +18,8 @@ import { checksum as posixChecksum } from '@struktoai/mirage-core/core/posix/che
 import { joinRoot } from '@struktoai/mirage-core/core/posix/utils'
 import type { SSHAccessor } from '../../accessor/ssh.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * A file's digest, by the matching coreutils sum on the server, so the bytes
  * never cross the connection.
@@ -36,7 +38,7 @@ export async function checksum(
   try {
     return await posixChecksum((command) => accessor.run(command), remote, algorithm)
   } catch (error) {
-    console.debug(`ssh checksum left to the read: ${String(error)}`)
+    logger.debug?.(`ssh checksum left to the read: ${String(error)}`)
     return null
   }
 }

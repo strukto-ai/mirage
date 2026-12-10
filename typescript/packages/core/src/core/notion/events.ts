@@ -20,6 +20,8 @@ import { NotionAPIError, type NotionTransport } from './client.ts'
 import { dataSourceSegmentName, databaseSegmentName, pageSegmentName } from './normalize.ts'
 import { getDataSource, getDatabase, getPage } from './pages.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 const GONE: ReadonlySet<string> = new Set([
   'page.deleted',
   'database.deleted',
@@ -118,7 +120,7 @@ export class NotionEventHook {
       return (await get(this.accessor.transport, objectId)) as JsonValue
     } catch (err) {
       if (!(err instanceof NotionAPIError) || err.status !== 404) throw err
-      console.debug(`notion events: ${objectId} is not readable: ${err.message}`)
+      logger.debug?.(`notion events: ${objectId} is not readable: ${err.message}`)
       return null
     }
   }

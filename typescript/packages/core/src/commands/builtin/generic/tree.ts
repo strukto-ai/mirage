@@ -50,6 +50,8 @@ import { isoTimestamp } from '../../../utils/dates.ts'
 import { contentSize, posixMode } from '../../../utils/stat_view.ts'
 import { rstripChars } from '../../../utils/text.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 const UNOPENABLE_MARK = '  [error opening dir]'
 const RECURSIVE_MARK = '  [recursive, not followed]'
 const UNKNOWN_INODE = '?'
@@ -324,7 +326,7 @@ async function mountRow(
     return (await crossStat(spec)).with({ name, type: FileType.DIRECTORY })
   } catch (err) {
     if (!isWalkError(err)) throw err
-    console.debug(`tree: no row for mount ${spec.virtual}: ${String(err)}`)
+    logger.debug?.(`tree: no row for mount ${spec.virtual}: ${String(err)}`)
     return row
   }
 }
@@ -591,7 +593,7 @@ async function gitignore(
     text = DEC.decode(await materialize(read(path)))
   } catch (err) {
     if (!isWalkError(err)) throw err
-    console.debug(`tree: cannot read ${virtual}: ${String(err)}`)
+    logger.debug?.(`tree: cannot read ${virtual}: ${String(err)}`)
     return []
   }
   return gitignoreLines(text, directory.virtual)
@@ -740,7 +742,7 @@ async function openDir(
       // dangling one is (tree 2.2.1).
       leads = await treeOpts.targetStat(childPath).catch((err: unknown) => {
         if (!isWalkError(err)) throw err
-        console.debug(`tree: cannot stat through ${childPath}: ${String(err)}`)
+        logger.debug?.(`tree: cannot stat through ${childPath}: ${String(err)}`)
         return null
       })
       isDir = leads !== null && leads.type === FileType.DIRECTORY

@@ -18,6 +18,8 @@ import { type ByteSource, IOResult, materialize } from '../../../io/types.ts'
 import { type Limit, OnExceed } from '../../../types.ts'
 import { CommandTimeoutError } from '../../../errors/types.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 const ENC = new TextEncoder()
 
 const TIMED_OUT = Symbol('timed-out')
@@ -69,7 +71,7 @@ export async function runWithTimeout<T>(
         }
       },
       (err: unknown) => {
-        console.debug(`${name}: a timed-out call failed after its deadline: ${String(err)}`)
+        logger.debug?.(`${name}: a timed-out call failed after its deadline: ${String(err)}`)
       },
     )
     throw new CommandTimeoutError(name || '?', seconds)

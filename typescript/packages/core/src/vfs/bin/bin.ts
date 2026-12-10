@@ -26,6 +26,8 @@ import { stripSlash } from '../../utils/slash.ts'
 import { BaseVFS } from '../base.ts'
 import { type VFSStateBase } from '../types.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * Read-only view VFS backing the /usr/bin mount. Lists one executable
  * file per program Mirage runs, rendered from the workspace's command
@@ -94,7 +96,7 @@ export class BinViewVFS extends BaseVFS {
         return await vfs.readdir(spec)
       } catch (err) {
         if (!isEnoent(err)) throw err
-        console.debug(`${path.virtual}: none beneath`)
+        logger.debug?.(`${path.virtual}: none beneath`)
       }
     }
     const mine = await binReaddir(this.accessor, path)
@@ -105,7 +107,7 @@ export class BinViewVFS extends BaseVFS {
       listed = await vfs.readdir(spec)
     } catch (err) {
       if (!isMissError(err)) throw err
-      console.debug(`nothing beneath ${path.virtual}: ${String(err)}`)
+      logger.debug?.(`nothing beneath ${path.virtual}: ${String(err)}`)
       return mine
     }
     const theirs = listed instanceof DirListing ? listed.entries : listed
@@ -127,7 +129,7 @@ export class BinViewVFS extends BaseVFS {
         await vfs.stat(spec)
       } catch (err) {
         if (!isEnoent(err)) throw err
-        console.debug(`${path.virtual}: none beneath`)
+        logger.debug?.(`${path.virtual}: none beneath`)
         there = false
       }
       if (there) return vfs.read(spec)
@@ -143,7 +145,7 @@ export class BinViewVFS extends BaseVFS {
         return await vfs.stat(spec)
       } catch (err) {
         if (!isEnoent(err)) throw err
-        console.debug(`${path.virtual}: none beneath`)
+        logger.debug?.(`${path.virtual}: none beneath`)
       }
     }
     return binStat(this.accessor, path)

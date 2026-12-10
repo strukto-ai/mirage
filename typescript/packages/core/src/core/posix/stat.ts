@@ -16,6 +16,8 @@ import { singleQuote } from '../../utils/quote.ts'
 import { FIND, ENTRY_FORMAT } from './constants.ts'
 import type { PosixEntry } from './types.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * The find that lists `scope` and what is below it, links followed, one
  * `ENTRY_FORMAT` record per entry.
@@ -65,7 +67,7 @@ export function parseEntries(out: Uint8Array, askedNs?: bigint): PosixEntry[] | 
     try {
       fields = decoder.decode(out.subarray(start, end)).split(' ')
     } catch (error) {
-      console.debug(`find record unread: ${String(error)}`)
+      logger.debug?.(`find record unread: ${String(error)}`)
       return null
     }
     start = end + 1

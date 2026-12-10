@@ -48,6 +48,8 @@ import {
 } from './constants.ts'
 import { cannot, checkDirectories, type Exclusion, planCreate } from './create.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 function makePathSpec(virtual: string, prefix: string, operand?: PathSpec): PathSpec {
   return new PathSpec({
     virtual,
@@ -358,7 +360,7 @@ async function listedNames(
       data = await whole(source, stream, stdin)
     } catch (err) {
       if ((err as { code?: unknown }).code === 'EISDIR') {
-        console.debug(`tar: -T ${source.rawPath}: ${String(err)}`)
+        logger.debug?.(`tar: -T ${source.rawPath}: ${String(err)}`)
         finals.push(recursive)
         continue
       }
@@ -484,7 +486,7 @@ async function makeArchive(dispatch: DispatchFn, archive: PathSpec): Promise<voi
     await dispatch('write', archive, [new Uint8Array()])
   } catch (err) {
     if (!isFsError(err)) throw err
-    console.debug(`archive ${archive.virtual} not opened before the walk: ${String(err)}`)
+    logger.debug?.(`archive ${archive.virtual} not opened before the walk: ${String(err)}`)
   }
 }
 

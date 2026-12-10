@@ -47,6 +47,8 @@ import {
 } from './client.ts'
 import { SCOPE_ERROR, TRASH_PREFIX } from './constants.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /** Match the file at `stem` plus everything beneath it. */
 function subtreeQuery(stem: string): Record<string, unknown> {
   if (stem === '') return prefixQuery('')
@@ -166,7 +168,7 @@ async function upload(
     try {
       await stream.abort()
     } catch (cleanup) {
-      console.debug('Could not abort GridFS upload', cleanup)
+      logger.debug?.(`Could not abort GridFS upload ${String(cleanup)}`)
     }
     throw error
   }

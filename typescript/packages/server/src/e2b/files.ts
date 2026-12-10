@@ -9,6 +9,8 @@ import { type Files, readerOf } from '@struktoai/mirage-core/workspace/files'
 import * as constants from './constants.ts'
 import { FileError } from './errors.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 interface WriteInfo {
   name: string
   type: 'file'
@@ -103,7 +105,7 @@ export class SandboxFiles {
       await this.files.rmdir(spec)
     } catch (error) {
       if (classify(error) !== 'ENOENT') throw error
-      console.debug('sandbox file already absent during removal:', error)
+      logger.debug?.(`sandbox file already absent during removal: ${String(error)}`)
     }
   }
 
@@ -146,7 +148,7 @@ export class SandboxFiles {
         info = await this.files.stat(child, undefined, { nofollow: true })
       } catch (error) {
         if (classify(error) !== 'ENOENT') throw error
-        console.debug('sandbox file disappeared during listing:', error)
+        logger.debug?.(`sandbox file disappeared during listing: ${String(error)}`)
         continue
       }
       entries.push(await this.entry(child, info))

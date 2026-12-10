@@ -20,6 +20,8 @@ import { serveCodexSocket } from '../ssh/codex.ts'
 import type { SSHEndpoint } from '../ssh/types.ts'
 import { SSH_FIX } from '../constants.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 const decoder = new TextDecoder()
 
 interface SshParams {
@@ -110,7 +112,7 @@ export function router(
         return
       }
       socket.on('error', (err: Error) => {
-        console.debug(`codex: socket error on ${entry.id}`, err)
+        logger.debug?.(`codex: socket error on ${entry.id} ${String(err)}`)
       })
       void serveCodexSocket(deps.registry, entry, {
         onMessage: (listener) =>
@@ -121,7 +123,8 @@ export function router(
         send: (text) =>
           new Promise<void>((resolve) => {
             socket.send(text, (err) => {
-              if (err !== undefined) console.debug('codex: socket closed before a message', err)
+              if (err !== undefined)
+                logger.debug?.(`codex: socket closed before a message ${String(err)}`)
               resolve()
             })
           }),

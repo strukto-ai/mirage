@@ -75,6 +75,8 @@ import type { SessionState } from '../session/session.ts'
 import { envSnapshot } from '../session/state.ts'
 import { zoneFromEnv, type Zone } from '../../utils/timezone.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * The shell line one `-exec` run becomes. GNU execs the words directly, so
  * every match must reach the command as exactly one argv word: the line is
@@ -218,7 +220,7 @@ export async function okAnswer(stdin: SharedStdin | null, kept: Uint8Array[]): P
       step = await stdin.next()
     } catch (err) {
       if (!isEbadf(err)) throw err
-      console.debug(`find -ok cannot read its input: ${String(err)}`)
+      logger.debug?.(`find -ok cannot read its input: ${String(err)}`)
       break
     }
     if (step.done === true) break
@@ -689,7 +691,7 @@ async function writeFiles(
         await dispatch('stat', spec)
       } catch (err) {
         if (!isFsError(err)) throw err
-        console.debug(`find: ${file} is gone, rows dropped: ${String(err)}`)
+        logger.debug?.(`find: ${file} is gone, rows dropped: ${String(err)}`)
         continue
       }
     }

@@ -15,6 +15,8 @@
 import { RETRIED_ANSWERS } from './constants.ts'
 import { ApiError } from './errors.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * A name beside `name` that no other writer picks. Drawn from the process
  * rather than the workspace's id source: the name lives in the service, where
@@ -45,7 +47,7 @@ async function quietly(step: () => Promise<unknown>, what: string): Promise<void
   try {
     await step()
   } catch (err) {
-    console.debug(`could not ${what}: ${String(err)}`)
+    logger.debug?.(`could not ${what}: ${String(err)}`)
   }
 }
 
@@ -55,7 +57,7 @@ async function asked<V>(check: () => Promise<V>, what: string): Promise<V | null
   try {
     return await check()
   } catch (err) {
-    console.debug(`could not tell whether ${what}: ${String(err)}`)
+    logger.debug?.(`could not tell whether ${what}: ${String(err)}`)
     return null
   }
 }
@@ -140,7 +142,7 @@ export async function landThenRetire<T>(
   } catch (err) {
     const found = await landingFailed(err, restore, arrived)
     if (found === null) throw err
-    console.debug(`the landing went through after all: ${String(err)}`)
+    logger.debug?.(`the landing went through after all: ${String(err)}`)
     landed = found
   }
   try {

@@ -22,6 +22,8 @@ import { fieldValue } from './payload.ts'
 import { renderJson, renderText } from './render.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * A ranked point's path below its collection, and its body: the source text
  * when the point has one, its `.json` otherwise.
@@ -73,7 +75,7 @@ export async function filesContaining(
         (err.name.startsWith('QdrantClient') ||
           typeof (err as { status?: unknown }).status === 'number'))
     if (!failed) throw err
-    console.debug(`qdrant listing failed (${String(err)}); reading every file`)
+    logger.debug?.(`qdrant listing failed (${String(err)}); reading every file`)
     return null
   }
 }

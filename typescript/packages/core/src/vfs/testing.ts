@@ -14,6 +14,8 @@ import type { ByteSource } from '../io/types.ts'
 import { concat } from '../utils/bytes.ts'
 import { lstripSlash, rstripSlash, stripSlash } from '../utils/slash.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /** A known file, its parent and absent sibling, and an optional chunk bound. */
 export interface ReadFixture {
   file: PathSpec
@@ -368,7 +370,7 @@ class Checker {
         await this.call('unlink', path)
       } catch (error) {
         if (isEnoent(error)) continue
-        console.debug(`cleanup of ${path.virtual} failed: ${String(error)}`)
+        logger.debug?.(`cleanup of ${path.virtual} failed: ${String(error)}`)
         first ??= { error }
       }
     }

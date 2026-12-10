@@ -17,6 +17,8 @@ import { decodeText, encodeText } from '../shell/bytes.ts'
 import type { Heredoc, ShellNode } from '../shell/types.ts'
 import { compileSync } from './stream.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 export interface Exports {
   readonly memory: WebAssembly.Memory
   mirage_rs_args(len: number): number
@@ -777,7 +779,7 @@ function drawId(source: number): number {
   try {
     return (idSources.get(source)?.() ?? 0) >>> 0
   } catch (error) {
-    console.debug('id source failed, seeding from 0:', error)
+    logger.debug?.(`id source failed, seeding from 0: ${String(error)}`)
     return 0
   }
 }

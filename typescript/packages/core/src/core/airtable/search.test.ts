@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
 import { serve } from '../../../tests/fixtures/kit_fake.ts'
@@ -128,15 +128,10 @@ describe('airtable linesContaining', () => {
     ['one', `${TABLE}/table.json`],
     ['one', `${TABLE}/views/Nope__viwNope000000000001.jsonl`],
   ])('reads the file for %j at %s', async (text, virtual) => {
-    const warn = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
-    try {
-      // A view no listing names is handed no row.
-      const row = virtual.includes('Nope') ? null : ROW
-      const out = await linesContaining(account.accessor(), spec(virtual), text, row)
-      expect(out).toBeNull()
-    } finally {
-      warn.mockRestore()
-    }
+    // A view no listing names is handed no row.
+    const row = virtual.includes('Nope') ? null : ROW
+    const out = await linesContaining(account.accessor(), spec(virtual), text, row)
+    expect(out).toBeNull()
   })
 
   // A formula Airtable refuses proves nothing, so the file is read; one it
@@ -148,12 +143,7 @@ describe('airtable linesContaining', () => {
         message: 'The formula for filtering records is invalid',
       },
     })
-    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
-    try {
-      expect(await linesContaining(account.accessor(), spec(RECORDS), 'zzz', ROW)).toBeNull()
-    } finally {
-      debug.mockRestore()
-    }
+    expect(await linesContaining(account.accessor(), spec(RECORDS), 'zzz', ROW)).toBeNull()
   })
 
   it('lists nothing for a text no record holds', async () => {
@@ -165,13 +155,8 @@ describe('airtable linesContaining', () => {
   // attempt finds its connection closed.
   it('reads the file when the listing fails to connect', async () => {
     await account.run.answerNext('GET', RECORDS_ROUTE, null, undefined, 50)
-    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
-    try {
-      const out = await linesContaining(account.accessor(), spec(RECORDS), 'one', ROW)
-      expect(out).toBeNull()
-    } finally {
-      debug.mockRestore()
-    }
+    const out = await linesContaining(account.accessor(), spec(RECORDS), 'one', ROW)
+    expect(out).toBeNull()
   })
 
   it('reads the file when more records match than the cap', async () => {

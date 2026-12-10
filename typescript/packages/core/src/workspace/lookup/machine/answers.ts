@@ -35,6 +35,8 @@ import { Consumer, MachineAnswer, ProgramLookup } from '../types.ts'
 import { machineHoldingAll } from './mounts.ts'
 import { searchedMachine } from './search.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * The machine a lookup of `name` asks: the one that would run it as a
  * program on this line; null when Mirage answers for it, or no machine would
@@ -100,7 +102,7 @@ export function binProgram(
     target = links.follow(resolvePath(path, session.cwd))
   } catch (err) {
     if (!(err instanceof CycleError)) throw err
-    console.debug(`${path}: a link loop names no program`)
+    logger.debug?.(`${path}: a link loop names no program`)
     return null
   }
   const entry = registry.tryMountFor(target)

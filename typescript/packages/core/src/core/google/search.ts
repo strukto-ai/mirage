@@ -22,6 +22,8 @@ import { GoogleApiError } from './client.ts'
 import { RENDERED_WORDS, TOP_LEVEL_DIRS } from './constants.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * The whole words Drive is asked for `text` over an app mount's JSON, or null
  * when its index cannot stand in for grep: the `recordQueries` of the text,
@@ -100,7 +102,7 @@ export async function filesContaining<A extends GoogleApiAccessor>(
       err instanceof TypeError ||
       err instanceof DOMException
     if (!failed) throw err
-    console.debug(`drive search failed (${String(err)}); reading every file`)
+    logger.debug?.(`drive search failed (${String(err)}); reading every file`)
     return null
   }
   return found.length > 0 ? found : null

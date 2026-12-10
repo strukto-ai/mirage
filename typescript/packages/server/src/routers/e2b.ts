@@ -49,6 +49,8 @@ export type {
   LifecycleBackend,
   SandboxRecord,
 } from '../e2b/sandbox.ts'
+
+export const logger: { debug?: (message: string) => void } = {}
 export { Sandbox }
 
 export function isLifecycleRequest(method: string, path: string): boolean {
@@ -701,7 +703,7 @@ function downloadOf(
     })
     void running.catch(reject)
     void running.catch((error: unknown) => {
-      if (answered) console.debug('sandbox download ended with an error:', error)
+      if (answered) logger.debug?.(`sandbox download ended with an error: ${String(error)}`)
     })
   })
 }

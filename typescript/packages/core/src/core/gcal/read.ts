@@ -23,6 +23,8 @@ import { dayBounds } from './day.ts'
 import { bucketZone, calendarIndex, calendarPayload, scopedBucket } from './readdir.ts'
 import { detectScope } from './scope.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 async function readCalendarJson(
   accessor: GCalAccessor,
   match: ScopeMatch,
@@ -114,7 +116,7 @@ export async function batchRead(
     try {
       named = eventOf(accessor, calendars, match, path)
     } catch (err) {
-      console.debug(`batchRead leaves out ${path.virtual}: ${String(err)}`)
+      logger.debug?.(`batchRead leaves out ${path.virtual}: ${String(err)}`)
       continue
     }
     const [calId, day, eventId] = named

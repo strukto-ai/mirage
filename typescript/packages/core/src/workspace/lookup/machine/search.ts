@@ -30,6 +30,8 @@ import { lookup, lookupAll, programHead } from '../lookup.ts'
 import { Consumer } from '../types.ts'
 import { folderMachines, mountMachines, pathOnMount } from './mounts.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * The machines a program no name captures is searched for on, in the order
  * `machines:` lists them. Mirrors Python's `searched_machines`.
@@ -114,7 +116,7 @@ function unasked(failure: unknown, what: string): void {
     (failure instanceof Error && failure.name === 'AbortError')
   )
     throw failure
-  console.debug(`${what}: not asked, so it decides nothing: ${String(failure)}`)
+  logger.debug?.(`${what}: not asked, so it decides nothing: ${String(failure)}`)
 }
 
 /**

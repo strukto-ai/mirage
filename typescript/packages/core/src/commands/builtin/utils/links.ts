@@ -38,6 +38,8 @@ import { type Files, operandsOf, readerOf } from '../../../workspace/files.ts'
 import { resolvePathStat } from './paths.ts'
 import { stdinTarget } from './stream.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * Where a name stands as lstat reaches it: every link above its final name
  * followed, the name itself kept.
@@ -221,7 +223,7 @@ export function linkView(files: Files | undefined): LinkView | undefined {
           null
         )
       } catch (err) {
-        console.debug(`link probe at ${path} failed: ${String(err)}`)
+        logger.debug?.(`link probe at ${path} failed: ${String(err)}`)
         return false
       }
     },
@@ -231,7 +233,7 @@ export function linkView(files: Files | undefined): LinkView | undefined {
         return await files.stat(posixNormpath(seen.follow(path)))
       } catch (err) {
         if (!(err instanceof CycleError) && !isEnoent(err) && !isEnotdir(err)) throw err
-        console.debug(`link target of ${path} has no row: ${String(err)}`)
+        logger.debug?.(`link target of ${path} has no row: ${String(err)}`)
         return null
       }
     },

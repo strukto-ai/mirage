@@ -19,6 +19,8 @@ import { eventAt, field, textField } from '../../events/payload.ts'
 import { TrelloApiError, getBoard, getCard, getList, listWorkspaces } from './client.ts'
 import { boardDirname, cardDirname, listDirname, workspaceDirname } from './pathing.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 const CARD_FILES = ['card.json', 'comments.jsonl'] as const
 
 const CARD_MADE: ReadonlySet<string> = new Set([
@@ -165,7 +167,7 @@ export class TrelloEventHook {
       return this.cardDir(boardDir, found, lst)
     } catch (err) {
       if (!(err instanceof TrelloApiError) || err.status !== 404) throw err
-      console.debug(`trello events: card ${cardId} is gone: ${err.message}`)
+      logger.debug?.(`trello events: card ${cardId} is gone: ${err.message}`)
       return null
     }
   }

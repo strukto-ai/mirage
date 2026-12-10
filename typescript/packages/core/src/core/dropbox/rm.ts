@@ -25,6 +25,8 @@ import { liveOf } from './fingerprint.ts'
 import { checkPath, dropboxPathOf } from './paths.ts'
 import { deleteResolved } from './unlink.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * Delete a folder file by file, each held to the version read or listed. A file
  * that changed stays, with the folders above it; a folder goes once a listing
@@ -58,7 +60,7 @@ async function deleteTree(
     } catch (err) {
       if (!(err instanceof DropboxApiError)) throw err
       if (GONE_SUMMARIES.some((s) => err.summary.startsWith(s))) {
-        console.debug(`${spec.virtual} already gone: ${String(err)}`)
+        logger.debug?.(`${spec.virtual} already gone: ${String(err)}`)
         continue
       }
       if (!LOST_SUMMARIES.some((s) => err.summary.startsWith(s))) throw err

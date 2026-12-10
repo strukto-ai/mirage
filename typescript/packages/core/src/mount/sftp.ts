@@ -26,6 +26,11 @@ import { MountCore } from './core.ts'
 import { messageCondition, SFTPStatusError } from './errors.ts'
 import type { MountAttrs } from './types.ts'
 
+export const logger: {
+  debug?: (message: string) => void
+  info?: (message: string) => void
+} = {}
+
 /** An entry's SFTP attributes, as ssh2 reads and writes them. */
 export interface Attributes {
   mode: number
@@ -149,7 +154,9 @@ async function setAttrs(core: MountCore, path: string, attrs: Partial<Attributes
 function statusOf(err: unknown): [number, string] {
   if (err instanceof SFTPStatusError) return [err.status, err.message]
   if (err instanceof PolicyDenied && err.decision !== null) {
-    console.info(`policy ${err.decision.policy} refused ${err.virtualPath}: ${err.decision.reason}`)
+    logger.info?.(
+      `policy ${err.decision.policy} refused ${err.virtualPath}: ${err.decision.reason}`,
+    )
   }
   const condition = classify(err) ?? messageCondition(err)
   const message = err instanceof Error ? err.message : String(err)

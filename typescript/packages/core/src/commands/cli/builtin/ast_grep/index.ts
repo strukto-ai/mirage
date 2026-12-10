@@ -60,6 +60,8 @@ import {
 } from './engine.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 // A fixed token a mount's search is asked for: printable ASCII on one line.
 const PLAIN = /^[\x20-\x7e]+$/
 const LANGUAGES = new Map([
@@ -474,7 +476,7 @@ export function walkOf(off: ReadonlySet<string>, vfs: Files, maxMemory: number):
           return (await vfs.isFile(file)) ? await read(vfs, file, maxMemory) : null
         } catch (error) {
           if (!isFsError(error)) throw error
-          console.debug(`ast-grep: cannot read ${path}: ${String(error)}`)
+          logger.debug?.(`ast-grep: cannot read ${path}: ${String(error)}`)
           return null
         }
       },
@@ -489,7 +491,7 @@ export function walkOf(off: ReadonlySet<string>, vfs: Files, maxMemory: number):
           )
         } catch (error) {
           if (!isFsError(error)) throw error
-          console.debug(`ast-grep: cannot list ${dir}: ${String(error)}`)
+          logger.debug?.(`ast-grep: cannot list ${dir}: ${String(error)}`)
           return null
         }
       },
@@ -535,7 +537,7 @@ async function* files(
       stat = path === root ? top : await walk.lstat(path, true)
     } catch (error) {
       if (!isFsError(error) || report === null) throw error
-      console.debug(`ast-grep: ${path.virtual} is gone: ${String(error)}`)
+      logger.debug?.(`ast-grep: ${path.virtual} is gone: ${String(error)}`)
       continue
     }
     const isDir = stat.type === FileType.DIRECTORY
@@ -639,7 +641,7 @@ async function fileText(
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(data)
   } catch (error) {
-    console.debug(`ast-grep: ${path.virtual} is not UTF-8: ${String(error)}`)
+    logger.debug?.(`ast-grep: ${path.virtual} is not UTF-8: ${String(error)}`)
     throw refusal(context, name, [UNREADABLE])
   }
 }
@@ -674,7 +676,7 @@ async function project(
   } catch (error) {
     if (!(error instanceof EngineError)) throw error
     if (error.unsupported) {
-      console.debug(`ast-grep: ${file.virtual}: ${error.message}`)
+      logger.debug?.(`ast-grep: ${file.virtual}: ${error.message}`)
       return { config: file, ruleDirs: null }
     }
     throw refusal(PARSE_CONFIGURATION, '', error.lines)
@@ -1077,7 +1079,7 @@ async function execute(
         if (!(error instanceof EngineError)) throw error
         // A pattern this language cannot parse rules nothing out: each file
         // of it is skipped as ast-grep skips it.
-        console.debug(`ast-grep: no literal for ${lang}: ${error.message}`)
+        logger.debug?.(`ast-grep: no literal for ${lang}: ${error.message}`)
         ruled.set(lang, null)
         return false
       }
@@ -1137,7 +1139,7 @@ async function execute(
       }
       if (error.part !== 'source' && error.part !== 'pattern' && error.part !== 'selector')
         throw new UsageError(`ast-grep: ${error.message}`)
-      console.debug(`ast-grep: ${shown} skipped: ${error.message}`)
+      logger.debug?.(`ast-grep: ${shown} skipped: ${error.message}`)
       return
     }
     matched += result.count
@@ -1165,7 +1167,7 @@ async function execute(
       try {
         new TextDecoder('utf-8', { fatal: true }).decode(data)
       } catch (error) {
-        console.debug(`ast-grep: standard input is not UTF-8: ${String(error)}`)
+        logger.debug?.(`ast-grep: standard input is not UTF-8: ${String(error)}`)
         throw new UsageError(`Error: ${UNREADABLE}`, 1)
       }
     }
@@ -1202,7 +1204,7 @@ async function execute(
           data = await read(vfs, path, maxMemory)
         } catch (error) {
           if (!isFsError(error)) throw error
-          console.debug(`ast-grep: cannot read ${display}: ${String(error)}`)
+          logger.debug?.(`ast-grep: cannot read ${display}: ${String(error)}`)
           if (verb === 'outline')
             warn(
               `ERROR: Cannot extract outline from ${display}: Cannot read file ${display}: ${osErrorText(error)}\n`,

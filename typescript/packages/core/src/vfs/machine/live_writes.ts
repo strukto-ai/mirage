@@ -19,6 +19,8 @@ import { unlink as machineUnlink } from '../../core/machine/unlink.ts'
 import { isMissingPath } from '../../errors/fs.ts'
 import type { PathSpec } from '../../types.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * The key a removal of a name on a machine is under while it runs. Mirrors
  * Python's `_removal_slot`.
@@ -47,7 +49,7 @@ async function unlinkOlder(
     await machineUnlink(accessor, machine, path)
   } catch (err) {
     if (!isMissingPath(err)) throw err
-    console.debug(`${path.virtual} already gone from ${machine}:`, err)
+    logger.debug?.(`${path.virtual} already gone from ${machine}: ${String(err)}`)
   }
 }
 
@@ -163,7 +165,7 @@ export class LiveWrites {
       await this.settle(path)
     } catch (err) {
       if (landed) throw err
-      console.debug(`older copies of ${key} kept:`, err)
+      logger.debug?.(`older copies of ${key} kept: ${String(err)}`)
     }
   }
 

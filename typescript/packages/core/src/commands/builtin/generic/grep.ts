@@ -54,6 +54,8 @@ import { scanned } from '../../../rs/scan.ts'
 import { GREP_STDIN_LABEL } from '../utils/constants.ts'
 import { linksOf, mountsOf, mountRoot, ownOutput } from '../utils/links.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 const ENC = new TextEncoder()
 // GNU grep with no pattern prints its synopsis and the help hint, exit 2
 // (grep 3.11; the same two lines follow `option requires an argument`).
@@ -129,7 +131,7 @@ export function recurses(fl: FlagView): boolean {
     return scanValues(fl).directories === 'recurse'
   } catch (err) {
     if (!(err instanceof UsageError)) throw err
-    console.debug(`grep walks nothing past a refused option: ${err.message}`)
+    logger.debug?.(`grep walks nothing past a refused option: ${err.message}`)
     return false
   }
 }

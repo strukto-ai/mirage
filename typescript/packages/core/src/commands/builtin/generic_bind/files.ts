@@ -44,6 +44,8 @@ import { isImplicitDir } from '../utils/paths.ts'
 import type { ReadTree } from '../utils/tree.ts'
 import { callerStream } from './dispatch.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * A command's files, path-first, every call sent to the dispatcher through
  * the session's files (`ctx.vfs`).
@@ -614,7 +616,7 @@ async function warm(
     const [batch] = await dispatch('batch_read', first, [], { paths: rest, stats, hold })
     return batch instanceof ReadBatch ? batch : new ReadBatch({ kept: true })
   } catch (err) {
-    console.debug(`read-ahead from ${first.virtual} failed: ${String(err)}`)
+    logger.debug?.(`read-ahead from ${first.virtual} failed: ${String(err)}`)
     return new ReadBatch({ kept: true })
   }
 }
@@ -669,7 +671,7 @@ export function dispatchedReadTree(
       at = landing === null ? path.virtual : landing(path.virtual)
     } catch (err) {
       if (!(err instanceof CycleError)) throw err
-      console.debug(`following the links above ${path.virtual} failed: ${String(err)}`)
+      logger.debug?.(`following the links above ${path.virtual} failed: ${String(err)}`)
       return null
     }
     if (
@@ -719,7 +721,7 @@ async function dispatchedExists(dispatch: DispatchFn, path: PathSpec): Promise<b
     await dispatchedStat(dispatch, path)
   } catch (err) {
     if (!isEnoent(err)) throw err
-    console.debug(`nothing at ${path.virtual}: ${String(err)}`)
+    logger.debug?.(`nothing at ${path.virtual}: ${String(err)}`)
     return false
   }
   return true
@@ -803,7 +805,7 @@ export function statSize(files: CommandFiles): (p: PathSpec) => Promise<number |
       return st.type === FileType.FILE ? st.size : null
     } catch (err) {
       if (!isFsError(err)) throw err
-      console.debug(`${p.virtual}: no size for a width: ${String(err)}`)
+      logger.debug?.(`${p.virtual}: no size for a width: ${String(err)}`)
       return null
     }
   }
@@ -1081,7 +1083,7 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
         })) as PathSpec[] | null
       } catch (err) {
         if (!opts.prune || (err as Partial<WalkDeclinedError>).declined !== true) throw err
-        console.debug('grep candidate search declined:', err)
+        logger.debug?.(`grep candidate search declined: ${String(err)}`)
         declined = {
           path: path.virtual,
           text,

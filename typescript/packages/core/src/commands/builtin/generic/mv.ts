@@ -87,6 +87,8 @@ import { posixPhrase } from '../../../errors/posix.ts'
 import { MoveError } from '../../../errors/types.ts'
 import type { FsCondition } from '../../../errors/types.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 const ENC = new TextEncoder()
 
 // Bound on the --exchange staging-name probe.
@@ -781,7 +783,7 @@ async function targetIsFifo(stat: StatFn, target: PathSpec): Promise<boolean> {
     return isFifo(await stat(target))
   } catch (err) {
     if (!isFsError(err)) throw err
-    console.debug(`mv: target ${target.virtual} gave no stat: ${String(err)}`)
+    logger.debug?.(`mv: target ${target.virtual} gave no stat: ${String(err)}`)
     return false
   }
 }

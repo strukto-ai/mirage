@@ -20,6 +20,8 @@ import { loginSession } from './login.ts'
 import { servePipe } from './pipe.ts'
 import type { Login } from './types.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * Carry one forward to `port` on the loopback of the machine the login's
  * lines run on. The forward opens a session as a channel does
@@ -39,7 +41,7 @@ export async function serveForward(
     opened = await loginSession(registry, login, {}, 'forward')
   } catch (err) {
     if (!(err instanceof LoginRefusedError)) throw err
-    console.debug(`ssh: forward to port ${String(port)} refused: ${err.message}`)
+    logger.debug?.(`ssh: forward to port ${String(port)} refused: ${err.message}`)
     channel.end()
     return
   }

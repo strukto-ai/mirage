@@ -348,14 +348,9 @@ describe('qdrant filesContaining', () => {
 
   // A listing that fails leaves every file to a read.
   it('reads every file when a listing fails', async () => {
-    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
-    try {
-      const found = await listedThen((_, accessor) => {
-        vi.spyOn(accessor, 'client').mockRejectedValue(new TypeError('fetch failed'))
-      })
-      expect(found).toBeNull()
-    } finally {
-      debug.mockRestore()
-    }
+    const found = await listedThen((_, accessor) => {
+      vi.spyOn(accessor, 'client').mockRejectedValue(new TypeError('fetch failed'))
+    })
+    expect(found).toBeNull()
   })
 })

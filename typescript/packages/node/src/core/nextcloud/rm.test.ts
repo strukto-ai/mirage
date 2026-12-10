@@ -142,7 +142,6 @@ describe('nextcloud fenced removal', () => {
         throw new TypeError('fetch failed')
       })
     })
-    vi.spyOn(console, 'debug').mockImplementation(() => undefined)
     await expect(removing(folder)).rejects.toMatchObject({ code: 'EBUSY' })
   })
 

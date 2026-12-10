@@ -16,6 +16,8 @@ import type { RedisAccessor } from '../../accessor/redis.ts'
 import { CapacityState, type CapacityResult, type PathSpec } from '../../types.ts'
 import { norm } from '../../utils/path.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * The server's memory, for df, from `INFO memory`: its `maxmemory` limit as
  * the total and `used_memory` as used, the rest available.
@@ -30,7 +32,7 @@ export async function capacity(accessor: RedisAccessor): Promise<CapacityResult>
   try {
     text = await accessor.store.infoMemory()
   } catch (err) {
-    console.debug(`redis INFO memory unanswered: ${String(err)}`)
+    logger.debug?.(`redis INFO memory unanswered: ${String(err)}`)
     return { state: CapacityState.UNKNOWN }
   }
   const fields = new Map<string, string>()

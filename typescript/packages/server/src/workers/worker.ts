@@ -20,6 +20,8 @@ import { ENV_FORWARDED_ALLOW_IPS, ENV_WORKER_SOCKET, ENV_WORKERS } from '../env.
 import { EXIT_SECONDS, READY_SECONDS } from './constants.ts'
 import type { WorkerOptions } from './types.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * One worker: the whole server, on a socket of its own. A worker that
  * exits stays gone, and so do its workspaces. Mirrors Python's `Worker`.
@@ -167,7 +169,7 @@ function answers(socket: string, host: string): Promise<boolean> {
     )
     probe.once('error', (error) => {
       // A worker still starting refuses its socket; the caller retries.
-      console.debug('mirage: a worker did not answer its health check:', error)
+      logger.debug?.(`mirage: a worker did not answer its health check: ${String(error)}`)
       resolve(false)
     })
     probe.end()

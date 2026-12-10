@@ -40,6 +40,8 @@ import {
 import { errorOf, hasStatus, TiDBFilesystemApiError } from './errors.ts'
 import type { Entry } from './types.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 const ListedEntry = z.object({
   name: z.string(),
   size: z.number().int().nonnegative().default(0),
@@ -273,7 +275,7 @@ async function abort(
     const signal = AbortSignal.timeout(Math.ceil(seconds * 1000))
     await request(accessor, method, target, { read: 'none', signal })
   } catch (err) {
-    console.debug(`tidb_filesystem: abort ${target} failed:`, err)
+    logger.debug?.(`tidb_filesystem: abort ${target} failed: ${String(err)}`)
   }
 }
 
@@ -372,7 +374,7 @@ export async function appendTo(
     })
   } catch (err) {
     if (!(hasStatus(err, 400) || hasStatus(err, 404))) throw err
-    console.debug('tidb_filesystem: no native append:', err)
+    logger.debug?.(`tidb_filesystem: no native append: ${String(err)}`)
     return false
   }
   const plan = AppendPlan.parse(raw)
@@ -447,7 +449,7 @@ export async function shrinkTo(
     })
   } catch (err) {
     if (!(hasStatus(err, 400) || hasStatus(err, 404))) throw err
-    console.debug('tidb_filesystem: no native shrink:', err)
+    logger.debug?.(`tidb_filesystem: no native shrink: ${String(err)}`)
     return false
   }
   const plan = PatchPlan.parse(raw)

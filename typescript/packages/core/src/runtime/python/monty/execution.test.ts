@@ -23,7 +23,7 @@ import type { RuntimeFiles } from '../../files.ts'
 import type { Context } from '../../../commands/config.ts'
 import { runWithDeadline } from '../../../utils/abort.ts'
 import { POOL_WORKERS, SHARED_THREAD_SECONDS } from './constants.ts'
-import { MontyExecution, compileError } from './execution.ts'
+import { MontyExecution, compileError, logger } from './execution.ts'
 import type * as loader from './loader.ts'
 
 const fake = vi.hoisted(() => ({ module: null as unknown, shared: false }))
@@ -79,7 +79,6 @@ describe('MontyExecution.close', () => {
     const loadPool = vi
       .spyOn(hooks, 'loadPool')
       .mockImplementation(() => Promise.reject(new Error('monty is not installed')))
-    vi.spyOn(console, 'debug').mockImplementation(() => undefined)
     await expect(hooks.ensurePool()).rejects.toThrow('not installed')
     await expect(hooks.ensurePool()).rejects.toThrow('not installed')
     await expect(execution.close()).resolves.toBeUndefined()
@@ -95,7 +94,6 @@ describe('MontyExecution.close', () => {
         fail = reject
       }),
     )
-    vi.spyOn(console, 'debug').mockImplementation(() => undefined)
     const opening = hooks.ensurePool()
     const closing = execution.close()
     fail(new Error('monty is not installed'))
@@ -202,7 +200,8 @@ describe('MontyExecution.run', () => {
       checkout: () => checkout,
       close: () => Promise.resolve(),
     })
-    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
+    const debug = vi.fn()
+    logger.debug = debug
     try {
       const result = await runOf(
         execution,
@@ -213,10 +212,11 @@ describe('MontyExecution.run', () => {
       expect(result.exitCode).toBe(1)
       refuse(new Error('denied:\r\nBearer s3cret'))
       await vi.waitFor(() => {
-        expect(debug).toHaveBeenCalledWith(expect.any(String), 'denied: Bearer <redacted>')
+        expect(debug).toHaveBeenCalledWith(expect.stringContaining('denied: Bearer <redacted>'))
       })
+      expect(debug.mock.calls.flat().join('\n')).not.toContain('s3cret')
     } finally {
-      debug.mockRestore()
+      delete logger.debug
       await execution.close()
     }
   })

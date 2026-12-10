@@ -62,6 +62,8 @@ import { linksOf, dispatchOf } from '../utils/links.ts'
 import { vfsStatPath } from '../utils/paths.ts'
 import { systemDate } from '../../../utils/clock.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 const ENC = new TextEncoder()
 const DEC = new TextDecoder('utf-8', { fatal: false })
 
@@ -666,7 +668,7 @@ async function sizesDiffer(
       size = await sizeOf(path)
     } catch (err) {
       if (!isFsError(err)) throw err
-      console.debug(`diff: no size for ${path.virtual}: ${String(err)}`)
+      logger.debug?.(`diff: no size for ${path.virtual}: ${String(err)}`)
       return false
     }
     if (size === null) return false

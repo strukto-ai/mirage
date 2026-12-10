@@ -33,6 +33,8 @@ import {
 import { detectScope } from './scope.ts'
 import { parseTime } from '../time_range.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /** Each event's files and `updated` stamp, by event id. */
 type Known = Map<string, [string[], string | null]>
 
@@ -66,7 +68,7 @@ export function eventPaths(
       inScope = scopedBucket(accessor, bucket, tz, base)
     } catch (err) {
       if ((err as { code?: string }).code !== 'ENOENT') throw err
-      console.debug(`gcal events skip ${base}/${bucket}: ${String(err)}`)
+      logger.debug?.(`gcal events skip ${base}/${bucket}: ${String(err)}`)
       continue
     }
     const [lo, hi] = dayBounds(inScope[0] ?? day, tz, inScope.length)
@@ -170,7 +172,7 @@ export class GCalDeltaHook implements DeltaHook {
       ;[events, next] = await calendar.syncEvents(calId, token, tz)
     } catch (err) {
       if ((err as { status?: unknown }).status !== 410) throw err
-      console.debug(`gcal sync token for ${calId} expired: ${String(err)}`)
+      logger.debug?.(`gcal sync token for ${calId} expired: ${String(err)}`)
       whole = true
       ;[events, next] = await calendar.syncEvents(calId, null, tz)
     }

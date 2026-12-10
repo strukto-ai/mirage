@@ -24,6 +24,7 @@ import { LineId } from '../../execution/types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { MountMode, VFSName } from '../../types.ts'
 import type { Action, CommandContext, Policy } from '../../policy/index.ts'
+import { logger } from './failure.ts'
 import {
   cachingRamWorkspace,
   captureMarks,
@@ -41,7 +42,8 @@ const open: Workspace[] = []
 
 it('logs an unexpected execution failure and keeps the shell result', async () => {
   const error = new TypeError('broken routing invariant')
-  const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
+  const debug = vi.fn()
+  logger.debug = debug
   const ws = new Workspace(
     { '/ram': new RAMVFS() },
     {
@@ -55,8 +57,9 @@ it('logs an unexpected execution failure and keeps the shell result', async () =
   expect(result.exitCode).toBe(1)
   expect(result.stderrText).toBe('broken routing invariant\n')
   expect(result.stdoutText).toBe('')
-  expect(debug).toHaveBeenCalledWith('workspace execution failed:', error)
+  expect(debug).toHaveBeenCalledWith(`workspace execution failed: ${String(error)}`)
   expect(ws.getSession(ws.defaultSessionId).lastExitCode).toBe(1)
+  delete logger.debug
 })
 
 it('links a pipeline CLI and operation history to the admitted execution', async () => {

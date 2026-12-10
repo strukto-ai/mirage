@@ -56,6 +56,8 @@ import { concat, findBytes } from '../utils/bytes.ts'
 import { isMacosMetadata } from './platform/macos.ts'
 import type { MountAttrs, Handle, WriteBuf } from './types.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 export interface MountCoreOptions {
   rootPrefix?: string
   /**
@@ -343,7 +345,9 @@ export class MountCore {
           return data
         }
       } catch (err) {
-        console.debug(`fuse: hydration read of ${path} failed, deferring to read(): ${String(err)}`)
+        logger.debug?.(
+          `fuse: hydration read of ${path} failed, deferring to read(): ${String(err)}`,
+        )
         return undefined
       } finally {
         this.hydrations.delete(key)
@@ -633,7 +637,7 @@ export class MountCore {
       s = await this.op(() => this.files.stat(this.resolve('/')))
     } catch (err) {
       if (classify(err) !== 'ENOENT') throw err
-      console.debug(`fuse: the mount root has no row of its own: ${String(err)}`)
+      logger.debug?.(`fuse: the mount root has no row of its own: ${String(err)}`)
       s = await this.statCached('/', new FileStat({ name: '/', type: FileType.DIRECTORY }))
     }
     return this.attrs(s)
@@ -685,7 +689,7 @@ export class MountCore {
             if (!refused.failed) Object.assign(refused, { error: err, failed: true })
             return
           }
-          console.debug(`${child} vanished while listing: ${String(err)}`)
+          logger.debug?.(`${child} vanished while listing: ${String(err)}`)
         } finally {
           release()
         }
@@ -985,7 +989,7 @@ export class MountCore {
     } catch (err) {
       // The entry exists: a policy that refuses the stat or the chmod leaves
       // the mode it was made with rather than failing a create that landed.
-      console.debug(`mount: keeping the mode of ${path} failed: ${String(err)}`)
+      logger.debug?.(`mount: keeping the mode of ${path} failed: ${String(err)}`)
     }
   }
 
@@ -1431,7 +1435,7 @@ export class MountCore {
       const code = classify(err)
       if (code === 'ENOENT') return true
       if (code !== 'EACCES') throw err
-      console.debug(`fuse: ${path} lands as a pwrite, unsized: ${String(err)}`)
+      logger.debug?.(`fuse: ${path} lands as a pwrite, unsized: ${String(err)}`)
       return false
     }
     return row.size !== null && row.size <= end

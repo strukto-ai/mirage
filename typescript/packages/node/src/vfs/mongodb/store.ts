@@ -24,6 +24,8 @@ import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import { DEFAULT_TIMEOUT } from '@struktoai/mirage-core/core/api/constants'
 import { VERSION } from '../../version.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 const DRIVER_INFO = { name: 'Mirage', version: VERSION }
 
 interface MongoCollectionLike {
@@ -191,7 +193,7 @@ export class MongoDBStore implements MongoDriver {
       })
     } catch (err) {
       if ((err as { code?: unknown }).code !== NOT_A_REPLICA_SET) throw err
-      console.debug(`no snapshot read on ${database}: ${String(err)}`)
+      logger.debug?.(`no snapshot read on ${database}: ${String(err)}`)
       return null
     }
     let cursor = reply.cursor as SnapshotCursor<T>
@@ -212,7 +214,7 @@ export class MongoDBStore implements MongoDriver {
         await db
           .command({ killCursors: collection, cursors: [wire(cursor.id)] })
           .catch((err: unknown) => {
-            console.debug(`killCursors failed on ${collection}: ${String(err)}`)
+            logger.debug?.(`killCursors failed on ${collection}: ${String(err)}`)
           })
       }
     }

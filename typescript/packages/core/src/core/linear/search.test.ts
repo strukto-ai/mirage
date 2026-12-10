@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { LinearAccessor } from '../../accessor/linear.ts'
 import { PathSpec } from '../../types.ts'
@@ -191,12 +191,7 @@ describe('linear filesContaining', () => {
     [{ searchIssues: { nodes: [{ title: 'Fix the login page' }] } }],
     [new SyntaxError('Unexpected token < in JSON')],
   ])('reads every issue for the garbled reply %#', async (reply) => {
-    const warn = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
-    try {
-      const [out] = await ask('Blocked', [], scope(ISSUES_DIR), reply)
-      expect(issues(out)).toEqual(ALL_ISSUES)
-    } finally {
-      warn.mockRestore()
-    }
+    const [out] = await ask('Blocked', [], scope(ISSUES_DIR), reply)
+    expect(issues(out)).toEqual(ALL_ISSUES)
   })
 })

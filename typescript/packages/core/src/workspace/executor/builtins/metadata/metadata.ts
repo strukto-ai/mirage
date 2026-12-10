@@ -56,6 +56,8 @@ import type { Namespace } from '../../../mount/namespace/namespace.ts'
 import type { SessionState } from '../../../session/session.ts'
 import { expandOperands, result } from '../shared.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * Parse a chown OWNER[:GROUP] argument against the user database. A name the
  * database holds is its id, and any number is an id; a leading `+` forces a
@@ -299,7 +301,7 @@ export async function beforeRecursiveChange(
       await beforeFullWalk(dispatch, PathSpec.fromStrPath(virtual), cmd)
     } catch (err) {
       if (!isEacces(err)) throw err
-      console.debug(`walk guard skipped at ${virtual}: ${String(err)}`)
+      logger.debug?.(`walk guard skipped at ${virtual}: ${String(err)}`)
     }
   }
 }

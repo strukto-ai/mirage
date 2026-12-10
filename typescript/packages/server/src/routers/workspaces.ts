@@ -79,6 +79,11 @@ import { NO_WORKSPACE_ID, requireOneAccount, storeRefusal } from './templates.ts
 import * as e2b from '../e2b/constants.ts'
 import { queryFlag, requireEntry } from './vfs.ts'
 
+export const logger: {
+  debug?: (message: string) => void
+  info?: (message: string) => void
+} = {}
+
 export interface WorkspaceRoutesDeps {
   registry: WorkspaceRegistry
   host: ServerHost
@@ -244,7 +249,7 @@ function refusedBuild(err: unknown, fixed: string): unknown {
   }
   const code = (err as { code?: unknown } | null)?.code
   if (typeof code === 'string' && (/^E[A-Z]+$/.test(code) || code === 'ERR_MODULE_NOT_FOUND')) {
-    console.info(`mirage: ${fixed}: ${(err as Error).message}`)
+    logger.info?.(`mirage: ${fixed}: ${(err as Error).message}`)
     return new HttpError('invalid_request', fixed, { cause: err })
   }
   if (err instanceof Error && err.constructor === Error) return loaderError(err)
@@ -310,7 +315,7 @@ function storeOf(
   try {
     return deps.host.stateStore(checkConfig(config))
   } catch (e) {
-    console.debug(`mirage: a saved config's store did not open: ${(e as Error).message}`)
+    logger.debug?.(`mirage: a saved config's store did not open: ${(e as Error).message}`)
     return deps.host.stateStore()
   }
 }
@@ -726,7 +731,7 @@ export async function createSandboxWorkspace(
     } catch (error) {
       if (!(error instanceof ResourceError)) throw error
       if (error.code !== 'not_found') throw storeRefusal(error)
-      console.debug('using the built-in E2B base:', error.message)
+      logger.debug?.(`using the built-in E2B base: ${error.message}`)
     }
   }
   const entry = await createEphemeralWorkspace(deps, owner, config)

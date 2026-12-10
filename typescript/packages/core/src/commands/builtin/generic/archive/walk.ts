@@ -32,6 +32,8 @@ import { linkLocation } from '../../utils/links.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { posixPhrase } from '../../../../errors/posix.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 // A mount boundary is a filesystem boundary, so both archivers stop at
 // one and say so in GNU tar's --one-file-system wording. Descending
 // would archive by accident exactly what the mount-root refusal forbids
@@ -318,7 +320,7 @@ export async function recordedStamp(
     row = await stat(path)
   } catch (err) {
     if (!isFsError(err)) throw err
-    console.debug(`no stamp for ${path.virtual}: ${String(err)}`)
+    logger.debug?.(`no stamp for ${path.virtual}: ${String(err)}`)
     return [null, null, null]
   }
   return [statEpoch(row.modified), posixMode(row) & 0o7777, row.size]

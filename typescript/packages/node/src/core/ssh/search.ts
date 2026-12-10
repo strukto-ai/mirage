@@ -16,6 +16,8 @@ import type { PathSpec } from '@struktoai/mirage-core/types'
 import { filesContaining as posixFilesContaining } from '@struktoai/mirage-core/core/posix/search'
 import type { SSHAccessor } from '../../accessor/ssh.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * The files under `under` whose bytes hold `text`, as grep on the server
  * finds them.
@@ -43,7 +45,7 @@ export async function filesContaining(
       ignoreCase,
     )
   } catch (error) {
-    console.debug(`ssh search left to the scan: ${String(error)}`)
+    logger.debug?.(`ssh search left to the scan: ${String(error)}`)
     return null
   }
 }

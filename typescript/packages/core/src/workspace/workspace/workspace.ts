@@ -256,6 +256,8 @@ import type {
 } from './types.ts'
 import { forkForCall } from './utils.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 export { ExecuteResult } from './types.ts'
 export type { ExecuteOptions, MountSpec, SessionExecuteOptions, WorkspaceOptions } from './types.ts'
 
@@ -3227,7 +3229,7 @@ export class Workspace {
       await ws.installFingerprints(state, options.driftPolicy ?? DriftPolicy.STRICT)
     } catch (err) {
       await ws.close().catch((closeError: unknown) => {
-        console.debug('restore not closed:', closeError)
+        logger.debug?.(`restore not closed: ${String(closeError)}`)
       })
       throw err
     }
@@ -3330,7 +3332,7 @@ export class Workspace {
       // A refused restore closes what it started, a profile program's
       // runtime among them, and lets go of the clocks.
       await ws.close().catch((closeError: unknown) => {
-        console.debug('restore not closed:', closeError)
+        logger.debug?.(`restore not closed: ${String(closeError)}`)
       })
       throw err
     }

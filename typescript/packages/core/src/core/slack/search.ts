@@ -26,6 +26,8 @@ import { cursorPages } from './paginate.ts'
 import { readdir } from './readdir.ts'
 import { detectScope } from './scope.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 export const PAGE_SIZE = 100
 export const MAX_PAGES = 10
 // The conversations a search token's user may be in: channels and DMs.
@@ -576,7 +578,7 @@ export async function filesContaining(
     ) {
       throw err
     }
-    console.debug(`slack search failed (${String(err)}); reading every file`)
+    logger.debug?.(`slack search failed (${String(err)}); reading every file`)
     return null
   }
 }

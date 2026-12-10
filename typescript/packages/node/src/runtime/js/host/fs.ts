@@ -50,6 +50,8 @@ import { Descriptors, openFlags } from './descriptors.ts'
 import { dirent, openedDir } from './list.ts'
 import { stats } from './stat.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 type FsObject = Record<string, unknown>
 type Fn = (...args: unknown[]) => unknown
 type Callback = (err: unknown, value?: unknown) => void
@@ -554,7 +556,7 @@ class HostFs implements Record<
       return this.nativeCall('access', path).then(
         () => true,
         (err: unknown) => {
-          console.debug(`exists: ${String(err)}`)
+          logger.debug?.(`exists: ${String(err)}`)
           return false
         },
       )
@@ -563,7 +565,7 @@ class HostFs implements Record<
     try {
       return (await this.files.statOrNull(path)) !== null
     } catch (err) {
-      console.debug(`exists: ${path}: ${String(err)}`)
+      logger.debug?.(`exists: ${path}: ${String(err)}`)
       return false
     }
   }
@@ -631,7 +633,7 @@ class HostFs implements Record<
     } catch (err) {
       const condition = classify(err)
       if (condition !== 'EACCES' && condition !== 'EPERM') throw err
-      console.debug(`mkdir: ${path} keeps the mode it was made with: ${String(err)}`)
+      logger.debug?.(`mkdir: ${path} keeps the mode it was made with: ${String(err)}`)
       return
     }
     const narrow = (own & ~0o777) | (own & mode & 0o777)
@@ -1056,7 +1058,7 @@ class HostFs implements Record<
       st = await this.files.stat(path, true)
     } catch (err) {
       if (!force || !isMissingPath(err)) throw err
-      console.debug(`rm: ${path} is already gone: ${String(err)}`)
+      logger.debug?.(`rm: ${path} is already gone: ${String(err)}`)
       return
     }
     if (!st.isDir) {
@@ -1075,7 +1077,7 @@ class HostFs implements Record<
         else await this.removeFile(name)
       } catch (err) {
         if (!isMissingPath(err) || name === path) throw err
-        console.debug(`rm: ${name} went before its turn: ${String(err)}`)
+        logger.debug?.(`rm: ${name} went before its turn: ${String(err)}`)
       }
     }
   }
@@ -1099,7 +1101,7 @@ class HostFs implements Record<
         rows = await this.files.readdir(path)
       } catch (err) {
         if (!isMissingPath(err) || path === top) throw err
-        console.debug(`rm: ${path} went while the tree was planned: ${String(err)}`)
+        logger.debug?.(`rm: ${path} went while the tree was planned: ${String(err)}`)
         return
       }
       for (const row of rows) {

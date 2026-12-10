@@ -147,6 +147,8 @@ import {
 import { coerceReadPolicy } from './read_policy.ts'
 import { coerceWritePolicy, createConditions, writeConditions } from './write_policy.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 type CmdKey = string
 
 /**
@@ -1559,7 +1561,7 @@ export class MountEntry {
       return row
     } catch (err) {
       if (!isEnoent(err)) throw err
-      console.debug(`nothing unlisted at ${scope.virtual}: ${String(err)}`)
+      logger.debug?.(`nothing unlisted at ${scope.virtual}: ${String(err)}`)
       return null
     }
   }
@@ -1697,7 +1699,9 @@ export class MountEntry {
         (name === 'stat' && handed.entry == null)
       )
         throw err
-      console.debug(`${name} ${scope.virtual} missed its handed rows, asking again: ${String(err)}`)
+      logger.debug?.(
+        `${name} ${scope.virtual} missed its handed rows, asking again: ${String(err)}`,
+      )
     }
     await this.forget(scope, dst, index)
     const again = await this.handedFor(name, scope, dst, index)
@@ -2097,7 +2101,7 @@ export class MountEntry {
       await this.searchHandlers(cmdName, [path], flags, ctx)
     } catch (err) {
       if (!isWalkError(err)) throw err
-      console.debug(`Search metadata probe for ${path.rawPath}: ${String(err)}`)
+      logger.debug?.(`Search metadata probe for ${path.rawPath}: ${String(err)}`)
     }
   }
 
@@ -2783,7 +2787,7 @@ export class MountEntry {
           }
           if (whole) read.set(scope.virtual, concat(parts))
         } catch (err) {
-          console.debug(`batch read leaves ${scope.virtual} to its own read: ${String(err)}`)
+          logger.debug?.(`batch read leaves ${scope.virtual} to its own read: ${String(err)}`)
         } finally {
           if (!read.has(scope.virtual)) drop()
           if (source !== null) await closeQuietly(source)

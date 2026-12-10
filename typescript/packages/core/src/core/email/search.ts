@@ -23,6 +23,8 @@ import { listFolders } from './folders.ts'
 import { dateBucket, msgFilename } from './readdir.ts'
 import { detectScope, NATIVE_KINDS } from './scope.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 // What a mounted .email.json holds besides the headers and body IMAP
 // searches: its key names, JSON literals, the system flags and the name an
 // unnamed attachment is given.
@@ -157,7 +159,7 @@ export async function filesContaining(
     try {
       folders = await listFolders(accessor)
     } catch (err) {
-      console.debug(`imap search failed (${String(err)}); reading every file`)
+      logger.debug?.(`imap search failed (${String(err)}); reading every file`)
       return null
     }
     for (const name of folders) scopes.push(mountedPath(scope, `/${name}`))
@@ -179,7 +181,7 @@ export async function filesContaining(
       const ordered = [...uids].sort((a, b) => Number(a) - Number(b))
       named = await fetchHeaders(accessor, folder, ordered, true)
     } catch (err) {
-      console.debug(`imap search failed (${String(err)}); reading every file`)
+      logger.debug?.(`imap search failed (${String(err)}); reading every file`)
       return null
     }
     for (const msg of named) found.push(mountedPath(scope, `/${buildVfsPath('', segment, msg)}`))

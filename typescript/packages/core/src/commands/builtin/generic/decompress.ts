@@ -51,6 +51,8 @@ import { stdinStream } from '../utils/stream.ts'
 import { beforeFullWalk } from '../utils/tree.ts'
 import { rstripChars } from '../../../utils/text.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 export type SetAttrsFn = (path: PathSpec, fields: SetAttrFields) => Promise<unknown>
 
 function asciiLower(text: string): string {
@@ -338,7 +340,7 @@ export async function inputInfo(
     return await stat(path)
   } catch (err) {
     if (!isFsError(err)) throw err
-    console.debug(`gzip: no stat for ${path.virtual}: ${String(err)}`)
+    logger.debug?.(`gzip: no stat for ${path.virtual}: ${String(err)}`)
     return null
   }
 }
@@ -365,7 +367,7 @@ export async function keepAttributes(
     await setAttrs(out, fields)
   } catch (err) {
     if (!isFsError(err)) throw err
-    console.debug(`gzip: attributes not kept on ${out.virtual}: ${String(err)}`)
+    logger.debug?.(`gzip: attributes not kept on ${out.virtual}: ${String(err)}`)
   }
 }
 
@@ -377,7 +379,7 @@ async function isDirectory(stat: StatFn, readdir: ReaddirFn, path: PathSpec): Pr
   } catch (err) {
     if (!isFsError(err)) throw err
     if (!isEnoent(err)) {
-      console.debug(`gzip: no stat for ${path.virtual}: ${String(err)}`)
+      logger.debug?.(`gzip: no stat for ${path.virtual}: ${String(err)}`)
       return false
     }
   }
@@ -385,7 +387,7 @@ async function isDirectory(stat: StatFn, readdir: ReaddirFn, path: PathSpec): Pr
     return await isImplicitDir(readdir, path)
   } catch (err) {
     if (!isFsError(err)) throw err
-    console.debug(`gzip: no listing for ${path.virtual}: ${String(err)}`)
+    logger.debug?.(`gzip: no listing for ${path.virtual}: ${String(err)}`)
     return false
   }
 }

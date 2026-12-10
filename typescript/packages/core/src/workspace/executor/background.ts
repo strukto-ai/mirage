@@ -835,7 +835,7 @@ export async function handleBackground(
             AbortSignal.any([killed, AbortSignal.timeout(STOP_WAIT_SECONDS * 1000)]),
           )
         } catch (err) {
-          console.debug('job: its timeout notice found no reader', err)
+          logger.debug?.(`job: its timeout notice found no reader ${String(err)}`)
         }
         result = [
           new IOResult({ exitCode: TIMEOUT_STATUS }),

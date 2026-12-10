@@ -31,6 +31,8 @@ import { SystemClock } from '../../utils/clock.ts'
 import { KILLED_EXIT_CODE, WATCH_RETRY_SECONDS } from './constants.ts'
 import type { Job, JobState } from './types.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 export type JobResult = [IOResult, ExecutionNode]
 
 /** Produces a job's output and its result. */
@@ -238,7 +240,7 @@ export class JobHandle {
     try {
       ended(this.record)
     } catch (err) {
-      console.debug('job ended hook failed:', err)
+      logger.debug?.(`job ended hook failed: ${String(err)}`)
     }
   }
 
@@ -368,7 +370,7 @@ export class JobHandle {
         if (!signal.aborted) await this.adoptEnding()
         return
       } catch (err) {
-        console.debug('job watch failed:', err)
+        logger.debug?.(`job watch failed: ${String(err)}`)
       }
       await sleep(WATCH_RETRY_SECONDS * 1000, signal)
     }

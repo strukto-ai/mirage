@@ -44,6 +44,8 @@ import { BaseVFS } from '../base.ts'
 import type { S3Config } from './config.ts'
 import type { Handed } from '../types.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * The endpoint a mount declares, for its write-condition row: the config's,
  * else AWS_ENDPOINT_URL_S3 or AWS_ENDPOINT_URL unless
@@ -65,7 +67,7 @@ function awsEndpoint(endpoint: string): boolean {
   try {
     host = new URL(endpoint).hostname
   } catch (error) {
-    console.debug(`endpoint not parsed: ${endpoint}: ${String(error)}`)
+    logger.debug?.(`endpoint not parsed: ${endpoint}: ${String(error)}`)
     return false
   }
   return AWS_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`))

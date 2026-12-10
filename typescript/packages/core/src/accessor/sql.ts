@@ -22,6 +22,8 @@ import { stripSlash } from '../utils/slash.ts'
 import type { SqlDriver, SqlRow, SqlStatement, SqlValue } from '../vfs/sql/types.ts'
 import { Accessor } from './base.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 // How many times each driver's tree lost or moved an entry, through any
 // mount on it.
 const STRUCTURE = new WeakMap<SqlDriver, number>()
@@ -108,7 +110,7 @@ export class SqlAccessor extends Accessor {
           ])
         } catch (err) {
           if ((await entry())[0] === undefined) throw err
-          console.debug(`sql: ${this.root} was made by another writer first`, err)
+          logger.debug?.(`sql: ${this.root} was made by another writer first ${String(err)}`)
         }
         row = (await entry())[0]
       }

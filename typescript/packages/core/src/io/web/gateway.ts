@@ -19,6 +19,8 @@ import type { NetworkContext, NetworkEnd } from '../../policy/types.ts'
 import type { Limit } from '../../types.ts'
 import { REACHING, portOf, routed, targetOf, watchNetwork } from './network.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 let watching = false
 
 // One live egress that let a request through: what to tell as it ends.
@@ -68,7 +70,7 @@ async function through(
   try {
     input = routed(input)
   } catch (err) {
-    console.debug('gateway:', err)
+    logger.debug?.(`gateway: ${String(err)}`)
     throw new TypeError('Failed to fetch')
   }
   const target = targetOf(input)
@@ -101,7 +103,7 @@ async function through(
         },
         passed,
       ).catch((err: unknown) => {
-        console.debug('gateway: postNetwork failed:', err)
+        logger.debug?.(`gateway: postNetwork failed: ${String(err)}`)
       })
     }
   }
@@ -113,7 +115,7 @@ async function through(
     try {
       answer = await preNetworkGate(policies, ctx)
     } catch (err) {
-      console.debug('gateway: preNetwork failed:', err)
+      logger.debug?.(`gateway: preNetwork failed: ${String(err)}`)
       await ended('refused', 0, 0)
       throw new TypeError('Failed to fetch')
     }
@@ -188,7 +190,7 @@ async function through(
         stop.abort()
         if (timer !== null) clearTimeout(timer)
         await reader.cancel().catch((err: unknown) => {
-          console.debug('gateway: body cancel failed:', err)
+          logger.debug?.(`gateway: body cancel failed: ${String(err)}`)
         })
         await ended('limit', sent ?? 0, received)
         controller.error(new TypeError('network error'))

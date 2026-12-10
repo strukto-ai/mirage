@@ -302,7 +302,7 @@ export async function followDirectoryLinks(
           if (!isFsError(err)) throw err
           // A stat refused other than by absence is GNU's to report for that
           // operand, and ls stats the target itself.
-          console.debug(`ls: ${item.virtual} leads to a refusal: ${String(err)}`)
+          logger.debug?.(`ls: ${item.virtual} leads to a refusal: ${String(err)}`)
           out.push(followed)
           continue
         }

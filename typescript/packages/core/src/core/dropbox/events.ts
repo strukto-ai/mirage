@@ -24,6 +24,8 @@ import { continueFolder, latestCursor, type DropboxEntry } from './api.ts'
 import { DropboxApiError } from './client.ts'
 import { dropboxPathOf } from './paths.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 function isReset(err: unknown): boolean {
   return err instanceof DropboxApiError && err.status === 409 && err.summary.startsWith('reset')
 }
@@ -107,7 +109,7 @@ export class DropboxDeltaHook implements DeltaHook {
       })
     } catch (err) {
       if (!(err instanceof DropboxApiError) || err.status !== 409) throw err
-      console.debug(`dropbox event root has no cursor: ${err.message}`)
+      logger.debug?.(`dropbox event root has no cursor: ${err.message}`)
       return ''
     }
   }
@@ -130,7 +132,7 @@ export class DropboxDeltaHook implements DeltaHook {
       ;({ entries: rows, cursor } = await continueFolder(this.accessor.tokenManager, cursor))
     } catch (err) {
       if (!isReset(err)) throw err
-      console.debug(`dropbox cursor reset: ${String(err)}`)
+      logger.debug?.(`dropbox cursor reset: ${String(err)}`)
       const fresh = await this.latest(root)
       return new Delta({
         changes: changesUnder(root, lost, observed),

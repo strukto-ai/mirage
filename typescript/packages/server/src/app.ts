@@ -101,6 +101,8 @@ import {
   ROUTES as E2B_ROUTES,
 } from './routers/e2b.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 export interface BuildAppOptions {
   idleGraceSeconds?: number
   onIdleExit?: () => void
@@ -216,7 +218,7 @@ export async function removePidFile(p: string): Promise<void> {
   try {
     await rm(p, { force: true })
   } catch (err) {
-    console.debug(`could not remove pid file ${p}`, err)
+    logger.debug?.(`could not remove pid file ${p} ${String(err)}`)
   }
 }
 
@@ -311,7 +313,7 @@ function listenTogether(app: FastifyInstance, e2b: FastifyInstance, port: number
       try {
         await app.close()
       } catch (cleanup) {
-        console.debug('could not close server after listen failure:', cleanup)
+        logger.debug?.(`could not close server after listen failure: ${String(cleanup)}`)
       }
       throw error
     }

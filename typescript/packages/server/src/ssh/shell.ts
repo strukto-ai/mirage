@@ -33,6 +33,8 @@ import {
 } from './stream.ts'
 import type { ChannelRequest } from './types.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 const FALLBACK_PROMPT = 'mirage$ '
 
 const encoder = new TextEncoder()
@@ -106,7 +108,7 @@ export class ShellChannel {
     if (this.hung || !this.live()) return
     this.hung = true
     this.entry.runner.ws.hangup(this.sessionId).catch((err: unknown) => {
-      console.debug('ssh: hangup failed', err)
+      logger.debug?.(`ssh: hangup failed ${String(err)}`)
     })
   }
 

@@ -9,6 +9,8 @@ import { mtimePatch } from './set_attrs.ts'
 import { parser, records } from './search/response.ts'
 import type { XmlElement } from './search/types.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /** The error for a status that ends a removal. Mirrors Python's `failure`. */
 export function failure(path: PathSpec, status: number): Error {
   if (status === 404) return enoent(path)
@@ -150,7 +152,7 @@ export async function remove(
       try {
         await retime(accessor, path, backdated.stamp, backdated.original)
       } catch (restore) {
-        console.debug(`Could not restore Nextcloud mtime ${path.virtual}`, restore)
+        logger.debug?.(`Could not restore Nextcloud mtime ${path.virtual} ${String(restore)}`)
       }
     }
     throw error

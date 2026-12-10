@@ -18,6 +18,8 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { ENV_HOME } from './env.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 export function mirageHome(env: Record<string, string | undefined> = process.env): string {
   const override = env[ENV_HOME]
   return override !== undefined && override !== '' ? resolve(override) : join(homedir(), '.mirage')
@@ -72,7 +74,7 @@ export async function loadDaemonId(stateRoot: string): Promise<string> {
     await link(draft, path)
   } catch (err) {
     if ((err as { code?: unknown }).code !== 'EEXIST') throw err
-    console.debug(`daemon id already written at ${path}`)
+    logger.debug?.(`daemon id already written at ${path}`)
   } finally {
     await unlink(draft)
   }

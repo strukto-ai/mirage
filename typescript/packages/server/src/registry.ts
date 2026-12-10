@@ -52,6 +52,8 @@ import {
 import { RequestTable } from './requests.ts'
 import { mirageHome } from './paths.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 // Under the daemon's state root: one record per workspace id naming the
 // account that owns it.
 export const OWNERS_PREFIX = 'owners'
@@ -891,7 +893,7 @@ async function settle(entry: WorkspaceEntry, seconds: number): Promise<void> {
     .quiesced(() => Promise.resolve(true), seconds)
     .catch((err: unknown) => {
       if ((err as { code?: unknown }).code !== 'EBUSY') throw err
-      console.debug(`drain: cancelling ${entry.id}'s lines:`, err)
+      logger.debug?.(`drain: cancelling ${entry.id}'s lines: ${String(err)}`)
       return false
     })
   try {

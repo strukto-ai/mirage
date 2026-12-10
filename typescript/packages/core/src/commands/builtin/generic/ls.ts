@@ -81,6 +81,8 @@ import { loopRefused, scan, scanned } from '../../../rs/scan.ts'
 import { decodeText, encodeText, textView } from '../../../shell/bytes.ts'
 import { engineConfig } from './sort.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 export const LS_OK = 0
 export const LS_MINOR_PROBLEM = 1
 export const LS_FAILURE = 2
@@ -915,7 +917,7 @@ async function probeOperand(
       row = await fileEntry(ownStat, path)
     } catch (err) {
       if (!isLsError(err)) throw err
-      console.debug(`ls: ${path.virtual} listed empty, its stat refused: ${String(err)}`)
+      logger.debug?.(`ls: ${path.virtual} listed empty, its stat refused: ${String(err)}`)
     }
     if (row !== null) return { path, row, groups: [] }
   }

@@ -41,6 +41,8 @@ import { currentCaller, withCaller } from '../../../../context/session_context.t
 import { CycleError } from '../../../../utils/path.ts'
 import type { NamespaceReader } from '../../../../workspace/dispatcher/reader.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 // Run one native single-mount command per operand, in operand order. Each
 // operand executes on its owning mount through `runSingle` (which also
 // expands the operand's glob natively). Output is materialized and the lazy
@@ -60,7 +62,7 @@ export function parentFollowed(reader: NamespaceReader, virtual: string): string
     return reader.followParent(virtual)
   } catch (err) {
     if (!(err instanceof CycleError)) throw err
-    console.debug(`a link loop stands above ${virtual}: ${String(err)}`)
+    logger.debug?.(`a link loop stands above ${virtual}: ${String(err)}`)
     return virtual
   }
 }

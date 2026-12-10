@@ -22,6 +22,8 @@ import { chosen, kernelViewMachine } from './place.ts'
 import { entries, holderStat } from './stat.ts'
 import { Holder } from './types.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * Every machine's entries below one directory as one listing, each name
  * once: the copy every look at the name goes to (`chosen`). A kernel's view
@@ -142,7 +144,9 @@ export async function tree(
   for (const result of found) {
     if (result.status === 'rejected') {
       if (!(result.reason instanceof Error) || !('code' in result.reason)) throw result.reason
-      console.debug(`${path.virtual}: one find failed; walking it instead:`, result.reason)
+      logger.debug?.(
+        `${path.virtual}: one find failed; walking it instead: ${String(result.reason)}`,
+      )
       return null
     }
     const [top, ...below] = result.value

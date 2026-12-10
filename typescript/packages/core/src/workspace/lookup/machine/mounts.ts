@@ -27,6 +27,8 @@ import type { SessionState } from '../../session/session.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * The machine mount showing `path` at the same path on its machines, with no
  * other mount and no link of Mirage's own under the path; null for any other
@@ -59,7 +61,7 @@ export function machineMount(
       return null
   } catch (err) {
     if (!(err instanceof CycleError)) throw err
-    console.debug(`${path}: a link loop keeps it here: ${String(err)}`)
+    logger.debug?.(`${path}: a link loop keeps it here: ${String(err)}`)
     return null
   }
   return entry

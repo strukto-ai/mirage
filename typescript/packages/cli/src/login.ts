@@ -52,6 +52,8 @@ import {
 import { emit, fail, formatTable } from './output.ts'
 import { defaultLocalUrl, header, isLocalUrl, loadDaemonSettings, localUrl } from './settings.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 const CALLBACK_PATH = '/callback'
 const CALLBACK_TIMEOUT_SECONDS = 300
 const SCOPE = 'profile email offline_access'
@@ -286,7 +288,7 @@ async function teamOf(url: string, token: string): Promise<string | null> {
       signal: AbortSignal.timeout(30_000),
     })
   } catch (err) {
-    console.debug(`${url}/v1/me is out of reach: ${String(err)}`)
+    logger.debug?.(`${url}/v1/me is out of reach: ${String(err)}`)
     return null
   }
   const team = reply.ok ? (await jsonBody(reply)).team_id : undefined

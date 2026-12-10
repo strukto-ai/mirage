@@ -32,6 +32,8 @@ import { feedCheckpoint, feedState } from '../google/events.ts'
 import { itemsNaming, listedNames, uniqueSharedDriveName, vfsName } from './readdir.ts'
 import { rootContext } from './resolve.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * Whether a changed item is a folder the hook places by name; a shared drive's
  * root is named by the root listing instead. Mirrors Python's `_is_folder`.
@@ -139,7 +141,7 @@ class Places {
       item = await this.drive.getFile(folderId)
     } catch (err) {
       if (!(err instanceof GoogleApiError) || err.status !== 404) throw err
-      console.debug(`drive folder ${folderId} is gone: ${err.message}`)
+      logger.debug?.(`drive folder ${folderId} is gone: ${err.message}`)
       return null
     }
     const parents = item.parents ?? []

@@ -85,6 +85,8 @@ import type { ConfigState, Handed } from '../types.ts'
 import { MachineVFSConfig } from './config.ts'
 import { LiveWrites } from './live_writes.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * A machine's own files at a prefix, reached through the exec the workspace
  * already holds for the machine: what its programs read and write, without
@@ -326,7 +328,7 @@ export class MachineVFS extends BaseVFS {
       )
     } catch (err) {
       if (!noCreate || !isMissingPath(err)) throw err
-      console.debug(`${path.virtual} left missing:`, err)
+      logger.debug?.(`${path.virtual} left missing: ${String(err)}`)
     }
   }
 

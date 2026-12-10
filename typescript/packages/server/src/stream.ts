@@ -6,6 +6,8 @@ import type { LineRequest, RequestTable } from './requests.ts'
 import { streamOf, type RouteReply } from './routes.ts'
 import { UploadStdin } from './stdin.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 export const PAYLOAD_SIZE = CHUNK_SIZE / 2
 
 /**
@@ -72,7 +74,9 @@ export function shellResponse(
   void failed.then((error) => {
     uploadError = error
     if (error !== undefined) {
-      console.debug('streamed shell upload failed', error)
+      logger.debug?.(
+        `streamed shell upload failed ${error instanceof Error ? error.message : String(error as unknown)}`,
+      )
       disconnected()
     }
   })
@@ -88,7 +92,7 @@ export function shellResponse(
         } catch (error) {
           // The line failed or was stopped: its status says so in the
           // final record.
-          console.debug('streamed shell output ended', error)
+          logger.debug?.(`streamed shell output ended ${String(error)}`)
         }
       }
       const result = await completed

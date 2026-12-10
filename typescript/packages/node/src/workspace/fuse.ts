@@ -16,6 +16,8 @@ import { rmdirSync } from 'node:fs'
 import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { forceUnmount, mount, type FuseHandle, type MountOptions } from '../fuse/mount.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 export interface CleanupEntry {
   mountpoint: string
   // Cleanup owns only generated temp directories, never explicit mountpoints.
@@ -36,7 +38,7 @@ export function removeMountpointIfOwned(entry: {
   } catch (err) {
     // The mountpoint may still be busy, non-empty, or already gone; the
     // caller can retry.
-    console.debug(`fuse: removing mountpoint ${entry.mountpoint} failed: ${String(err)}`)
+    logger.debug?.(`fuse: removing mountpoint ${entry.mountpoint} failed: ${String(err)}`)
   }
 }
 

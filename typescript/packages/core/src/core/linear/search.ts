@@ -25,6 +25,8 @@ import { readdir } from './readdir.ts'
 import { detectScope } from './scope.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 // The most issues one search answers; a full page may have left some out.
 export const SEARCH_LIMIT = 250
 
@@ -116,7 +118,7 @@ async function named(
       err instanceof DOMException ||
       err instanceof SyntaxError
     if (!failed) throw err
-    console.debug(`linear search failed (${String(err)}); reading every issue`)
+    logger.debug?.(`linear search failed (${String(err)}); reading every issue`)
     return null
   }
   return [asked, found]
@@ -202,7 +204,7 @@ export async function filesContaining(
       err instanceof DOMException ||
       err instanceof SyntaxError
     if (!failed) throw err
-    console.debug(`linear listing failed (${String(err)}); reading every file`)
+    logger.debug?.(`linear listing failed (${String(err)}); reading every file`)
     return null
   }
 }

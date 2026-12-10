@@ -28,6 +28,8 @@ import { isDirRow, isRegularRow, statResult } from './stat.ts'
 import { boundSystemClock, type Clock } from '../../../utils/clock.ts'
 import { zoneFromEnv } from '../../../utils/timezone.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 function payloadBytes(data: unknown): Uint8Array {
   if (data instanceof Uint8Array) return data
   return new TextEncoder().encode(typeof data === 'string' ? data : '')
@@ -350,7 +352,7 @@ export class MontyFs {
         rows = await files.readdir(normDir(directory))
       } catch (err) {
         if (depth === 0 || isAborting(err)) throw err
-        console.debug(`monty scan: ${directory} did not list: ${String(err)}`)
+        logger.debug?.(`monty scan: ${directory} did not list: ${String(err)}`)
         continue
       }
       for (const row of rows) {
@@ -401,7 +403,7 @@ export class MontyFs {
       return reached === null ? [false, false] : [isDirRow(reached), isRegularRow(reached)]
     } catch (err) {
       if (isAborting(err)) throw err
-      console.debug(`monty scan: ${path} did not stat: ${String(err)}`)
+      logger.debug?.(`monty scan: ${path} did not stat: ${String(err)}`)
       return [false, false]
     }
   }
@@ -430,7 +432,7 @@ export class MontyFs {
    */
   private async readWhole(path: string, files: RuntimeFiles): Promise<Uint8Array> {
     const row = await files.viewStat(path).catch((err: unknown) => {
-      console.debug(`monty read: ${path} did not stat: ${String(err)}`)
+      logger.debug?.(`monty read: ${path} did not stat: ${String(err)}`)
       return null
     })
     checkMemory(row?.size ?? 0)

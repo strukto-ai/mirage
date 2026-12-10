@@ -21,6 +21,8 @@ import {
 } from '@struktoai/mirage-core/vfs/sql/types'
 import { missingPeer } from '@struktoai/mirage-core/utils/optional_peer'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 interface PgClientLike {
   query(sql: string, params?: readonly unknown[]): Promise<{ rows: Record<string, unknown>[] }>
   release(): void
@@ -80,7 +82,7 @@ export class PostgresSqlDriver implements SqlDriver {
       // An idle connection the server dropped is already discarded; the
       // listener keeps Node from ending the process over it.
       pool.on('error', (err: unknown) => {
-        console.debug(`postgres: idle connection to ${this.location} dropped`, err)
+        logger.debug?.(`postgres: idle connection to ${this.location} dropped ${String(err)}`)
       })
       return pool
     })()

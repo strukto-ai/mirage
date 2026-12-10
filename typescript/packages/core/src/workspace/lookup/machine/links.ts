@@ -25,6 +25,8 @@ import { compareCodePoints } from '../../../utils/sort.ts'
 import { Consumer, type ExternalTarget } from '../types.ts'
 import { machineMounts, onlyMachine, pathOnMount } from './mounts.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * The machine an `ln` runs on whole, when one machine can make every link
  * (`linkingMachine`): the machine makes the link, so its programs follow it,
@@ -147,7 +149,7 @@ async function linkingMachine(
         machine = await newNameMachine(folder.vfs.accessor, spec)
       } catch (error) {
         if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOTDIR') throw error
-        console.debug(`${link}: its folder is a file:`, error)
+        logger.debug?.(`${link}: its folder is a file: ${String(error)}`)
         return null
       }
     } else {

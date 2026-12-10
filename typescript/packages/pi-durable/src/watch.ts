@@ -20,6 +20,8 @@ import { gnuDirname } from '@struktoai/mirage-core/utils/path'
 import { toFileError } from './errors.ts'
 import type { EnvFiles } from './world.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /** A watch target with its path resolved and its exclusions read once. */
 export interface ResolvedTarget {
   path: string
@@ -167,7 +169,7 @@ export class PollingWatcher implements FileWatcher {
     try {
       this.onChange(change)
     } catch (error) {
-      console.debug(`watch listener failed: ${String(error)}`)
+      logger.debug?.(`watch listener failed: ${String(error)}`)
     }
   }
 

@@ -25,6 +25,8 @@ import type { SessionState } from '../../session/session.ts'
 import { isPiped, machineMounts, onlyMachine, pathOnMount } from './mounts.ts'
 import { nearestMachine } from './search.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * The machine a program named by its path runs on, when the file is one
  * machine's own at that path: the `venv/bin/python` a machine's `python -m
@@ -65,7 +67,7 @@ export async function programMachine(
     await dispatch('stat', spec)
   } catch (err) {
     if (!isFsError(err)) throw err
-    console.debug(`${path}: not run on its machine: ${String(err)}`)
+    logger.debug?.(`${path}: not run on its machine: ${String(err)}`)
     return null
   }
   if (await registry.policies.wantsFor('preVfs', session.sessionId)) return null

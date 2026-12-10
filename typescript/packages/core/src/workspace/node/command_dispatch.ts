@@ -171,6 +171,8 @@ import { programLines, runsFunction, type Word, wordLiteral, wordValue } from '.
 import { argvFrame, claimantFor, evaluatedFrom, wholeOccurrence } from './occurrence.ts'
 import type { ExpandedWords } from './types.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * Await an expansion of the command's own words; an `ExitSignal` it raises
  * names the command, whose redirects bash had not applied. Mirrors Python's
@@ -1681,7 +1683,7 @@ async function landFailed(registry: MountRegistry, stage: Stage, unit: Caller): 
     await registry.writeOut(stage, unit)
   } catch (err) {
     if (!isFsError(err)) throw err
-    console.debug(`a failed command's held writes did not land: ${String(err)}`)
+    logger.debug?.(`a failed command's held writes did not land: ${String(err)}`)
   }
 }
 

@@ -18,6 +18,11 @@ import { messageCondition } from '@struktoai/mirage-core/mount/errors'
 import { PolicyDenied } from '@struktoai/mirage-core/policy/errors'
 import { constants as osConstants } from 'node:os'
 
+export const logger: {
+  debug?: (message: string) => void
+  info?: (message: string) => void
+} = {}
+
 // The kernel reads host errno numbers. Only this boundary needs the
 // platform-specific mapping; FUSE callbacks negate its positive result.
 const CONDITION_ERRNO: Record<FsCondition, number> = {
@@ -62,7 +67,9 @@ const CONDITION_ERRNO: Record<FsCondition, number> = {
  */
 export function classifyErrno(err: unknown): number {
   if (err instanceof PolicyDenied && err.decision !== null) {
-    console.info(`policy ${err.decision.policy} refused ${err.virtualPath}: ${err.decision.reason}`)
+    logger.info?.(
+      `policy ${err.decision.policy} refused ${err.virtualPath}: ${err.decision.reason}`,
+    )
   }
   const condition = classify(err)
   if (condition !== null) return CONDITION_ERRNO[condition]

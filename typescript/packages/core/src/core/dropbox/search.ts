@@ -20,6 +20,8 @@ import { searchFiles } from './api.ts'
 import { DropboxApiError } from './client.ts'
 import { checkPath, dropboxPathOf } from './paths.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * The files under `under` Dropbox search returns. Hits are
  * kept inside each scope on `path_lower` (Dropbox paths are case-insensitive)
@@ -51,7 +53,7 @@ export async function filesContaining(
       results = out.paths
     } catch (err) {
       if (!(err instanceof DropboxApiError)) throw err
-      console.debug(`dropbox search failed (${String(err)}); reading every file`)
+      logger.debug?.(`dropbox search failed (${String(err)}); reading every file`)
       return null
     }
     const scopeLower = scopeApi.toLowerCase()

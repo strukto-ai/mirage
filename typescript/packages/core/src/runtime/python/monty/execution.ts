@@ -41,6 +41,8 @@ import {
   type MontySessionLike,
 } from './loader.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 const INTERRUPTED = Symbol('interrupted')
 const ENC = new TextEncoder()
 
@@ -90,7 +92,7 @@ function holdWorker(pid: number | undefined): () => void {
     try {
       proc.kill?.(pid, held ? 'SIGSTOP' : 'SIGCONT')
     } catch (error) {
-      console.debug('monty worker already exited', error)
+      logger.debug?.(`monty worker already exited ${String(error)}`)
     }
   })
 }
@@ -134,7 +136,7 @@ class SharedPool {
     try {
       pool = await opened
     } catch (err) {
-      console.debug('monty: the pool being opened at close failed', err)
+      logger.debug?.(`monty: the pool being opened at close failed ${String(err)}`)
       return
     }
     await pool.close()
@@ -278,9 +280,8 @@ export class MontyExecution {
         void checkout
           .then((late) => late.close())
           .catch((err: unknown) => {
-            console.debug(
-              'monty: a checkout that arrived after its run stopped failed',
-              this.errorMessage(err),
+            logger.debug?.(
+              `monty: a checkout that arrived after its run stopped failed ${this.errorMessage(err)}`,
             )
           })
         return this.interrupted(interruption, ctx)
@@ -412,7 +413,7 @@ export class MontyExecution {
       try {
         this.pool = await this.poolPromise
       } catch (err) {
-        console.debug('monty: the pool being opened at close failed', this.errorMessage(err))
+        logger.debug?.(`monty: the pool being opened at close failed ${this.errorMessage(err)}`)
       }
     }
     this.poolPromise = null

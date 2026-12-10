@@ -11,6 +11,8 @@ import { asyncContextIsolatesTasks } from '../../utils/async_context.ts'
 import { systemNow } from '../../utils/clock.ts'
 import { SignalStop } from '../../utils/abort.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * Deliver a signal to one runner of a group: one that ignores it hands it to
  * the program it runs right now, any other stops with it. Mirrors Python's
@@ -224,7 +226,7 @@ export class ProcessTable {
         try {
           this.ended?.(handle.record)
         } catch (err) {
-          console.debug('process ended hook failed:', err)
+          logger.debug?.(`process ended hook failed: ${String(err)}`)
         }
       },
       (signal) => {
@@ -397,7 +399,7 @@ export class ProcessTable {
       .filter((sending) => sending !== null)
     for (const sent of await Promise.allSettled(sends))
       if (sent.status === 'rejected')
-        console.debug(`signal ${String(signal)} not sent:`, sent.reason)
+        logger.debug?.(`signal ${String(signal)} not sent: ${String(sent.reason)}`)
   }
 
   /**

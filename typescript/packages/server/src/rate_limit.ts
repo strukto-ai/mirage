@@ -22,6 +22,8 @@ import { refused } from './metrics.ts'
 import { mirageHome } from './paths.ts'
 import { errorResponse, HttpError } from './errors.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 const PER: Readonly<Record<string, number>> = { second: 1, minute: 60, hour: 3600, day: 86400 }
 const KEYS: ReadonlySet<string> = new Set(['ip', 'account', 'workspace'])
 const HEADER = 'header:'
@@ -140,7 +142,7 @@ function value(key: RateLimit['key'], request: FastifyRequest): string | null {
     try {
       return decodeURIComponent(id)
     } catch (err) {
-      console.debug('rate limit: workspace id is not percent-encoded:', err)
+      logger.debug?.(`rate limit: workspace id is not percent-encoded: ${String(err)}`)
       return id
     }
   }

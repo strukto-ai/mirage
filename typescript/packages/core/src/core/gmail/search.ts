@@ -22,6 +22,8 @@ import { readdir } from './readdir.ts'
 import { detectScope } from './scope.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 // The directories above a message, walked down to its files.
 const WALKED: ReadonlySet<string> = new Set([ROOT, 'label', 'day'])
 
@@ -118,7 +120,7 @@ export async function filesContaining(
     ) {
       throw err
     }
-    console.debug(`gmail listing failed (${String(err)}); reading every file`)
+    logger.debug?.(`gmail listing failed (${String(err)}); reading every file`)
     return null
   }
   return found

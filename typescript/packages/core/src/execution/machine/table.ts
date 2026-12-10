@@ -25,6 +25,8 @@ import { ProcessId, type MachineName, type MachinePid, type MachineResources } f
 import type { RecordFields } from '../../workspace/record/types.ts'
 import type { Machine, MachineFinding, MachineProcess, MachineState } from './types.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /** Scans the host programs' process groups, given each program's pid and tag. */
 export type HostStatus = (
   groups: ReadonlyMap<number, readonly [string, number]>,
@@ -233,7 +235,7 @@ export class MachineTable {
       return Promise.resolve()
     const run = this.scanning.then(() => this.scanMachines(processes, workspace, machine))
     this.scanning = run.catch((error: unknown) => {
-      console.debug('scan failed:', error)
+      logger.debug?.(`scan failed: ${String(error)}`)
     })
     return run
   }
@@ -299,7 +301,7 @@ export class MachineTable {
       const machine = scans[at]?.[0]
       if (machine === undefined) return
       if (rows.status === 'rejected') {
-        console.debug(`${machine.toString()}: scan failed:`, rows.reason)
+        logger.debug?.(`${machine.toString()}: scan failed: ${String(rows.reason)}`)
         return
       }
       scanned.add(machine.toString())
@@ -355,7 +357,7 @@ export class MachineTable {
     try {
       sent = await this.signalOn(machine, target, signum)
     } catch (error) {
-      console.debug(`${machine.toString()}: signal ${String(signum)} not sent:`, error)
+      logger.debug?.(`${machine.toString()}: signal ${String(signum)} not sent: ${String(error)}`)
       if (!handle.record.program) return false
       sent = false
     }
@@ -420,7 +422,7 @@ export class MachineTable {
       sent.then(
         () => undefined,
         (error: unknown) => {
-          console.debug(`${key}: signal ${String(signum)} failed:`, error)
+          logger.debug?.(`${key}: signal ${String(signum)} failed: ${String(error)}`)
         },
       ),
     )
@@ -517,7 +519,7 @@ export class MachineTable {
         (p) => p.record.sessionId === session && !p.record.program && p.record.machinePid !== null,
       ).length
     if (placed >= MAX_PROCESSES) {
-      console.debug(
+      logger.debug?.(
         `${machine.toString()}: process ${String(row.pid)} not placed: session ${session} holds ${String(placed)} found`,
       )
       return null
@@ -545,7 +547,9 @@ export class MachineTable {
         machine: owner.machine,
       })
     } catch (error) {
-      console.debug(`${machine.toString()}: process ${String(row.pid)} not placed:`, error)
+      logger.debug?.(
+        `${machine.toString()}: process ${String(row.pid)} not placed: ${String(error)}`,
+      )
       return null
     }
     handle.setMachinePid(target)
@@ -558,7 +562,9 @@ export class MachineTable {
     try {
       await this.signalOn(machine, target, signum)
     } catch (error) {
-      console.debug(`${machine.toString()}: process ${String(target.pid)} not stopped:`, error)
+      logger.debug?.(
+        `${machine.toString()}: process ${String(target.pid)} not stopped: ${String(error)}`,
+      )
     }
   }
 
@@ -689,7 +695,7 @@ async function check(handle: MachineHandle, now: () => number): Promise<Machine>
   try {
     state = (await handle.check()) ? 'managed' : 'reachable'
   } catch (caught) {
-    console.debug(`${handle.machine.toString()}: check failed:`, caught)
+    logger.debug?.(`${handle.machine.toString()}: check failed: ${String(caught)}`)
     state = 'unreachable'
   }
   return { name: handle.machine, state, checkedAt: now() }

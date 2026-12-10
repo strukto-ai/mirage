@@ -26,7 +26,7 @@ import { parseFlags as parseLineFlags } from '../../../workspace/executor/comman
 import { SeededIdSource } from '../../../utils/ids.ts'
 import { sha256Hex } from '../../../utils/hash.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
-import { emitCount, parseFlags, shufGeneric, type ShufFlags } from './shuf.ts'
+import { emitCount, logger, parseFlags, shufGeneric, type ShufFlags } from './shuf.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -753,7 +753,8 @@ it.each([
   const original = ByteSpool.prototype.close
   const first = new Error('first close failed')
   const later = new Error('later close failed')
-  const debug = vi.spyOn(console, 'debug').mockReturnValue(undefined)
+  const debug = vi.fn()
+  logger.debug = debug
   const close = vi.spyOn(ByteSpool.prototype, 'close').mockImplementation(async function (
     this: ByteSpool,
   ) {
@@ -778,10 +779,10 @@ it.each([
     await closeQuietly(result[0])
     expect(closed).toHaveLength(3)
     expect(closed.every((spool) => spool.closed)).toBe(true)
-    if (failedAt === 0) expect(debug).toHaveBeenCalledWith('shuf cleanup failed:', later)
+    if (failedAt === 0) expect(debug).toHaveBeenCalledWith(`shuf cleanup failed: ${String(later)}`)
   } finally {
     close.mockRestore()
-    debug.mockRestore()
+    delete logger.debug
   }
 })
 

@@ -17,6 +17,8 @@ import type { SSHAccessor } from '../../accessor/ssh.ts'
 import { joinRoot } from '@struktoai/mirage-core/core/posix/utils'
 import { sftpCall } from './utils.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * The space of the filesystem the mount's root sits on, for df, from the
  * server's statvfs, counted the way df counts a disk. A server without the
@@ -41,7 +43,7 @@ export async function capacity(accessor: SSHAccessor): Promise<CapacityResult> {
       sftp.ext_openssh_statvfs(remote, done)
     })
   } catch (error) {
-    console.debug(`ssh statvfs unanswered: ${String(error)}`)
+    logger.debug?.(`ssh statvfs unanswered: ${String(error)}`)
     return { state: CapacityState.UNKNOWN }
   }
   const frsize = Number(st.f_frsize) || Number(st.f_bsize)

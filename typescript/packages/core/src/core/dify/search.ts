@@ -25,6 +25,8 @@ import { difyPost } from './client.ts'
 import { segmentText } from './read.ts'
 import { DIFY_TREE, SLUG_NOUN } from './tree.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 export const METHODS: Record<string, string> = {
   semantic: 'semantic_search',
   fulltext: 'full_text_search',
@@ -165,7 +167,7 @@ function recordPath(
   try {
     normalized = normalizeSlug(rawPath, SLUG_NOUN)
   } catch (err) {
-    console.debug(`Skipping Dify record with invalid slug/name: ${rawPath}: ${String(err)}`)
+    logger.debug?.(`Skipping Dify record with invalid slug/name: ${rawPath}: ${String(err)}`)
     return null
   }
   const prefix = rstripSlash(mountPrefix)

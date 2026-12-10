@@ -3,6 +3,8 @@ import { RAW_BODIES } from '../constants.ts'
 import { HttpError } from '../errors.ts'
 import type { RouteRequest } from '../routes.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 export async function* bodyChunks(
   request: RouteRequest,
   signal: AbortSignal,
@@ -13,7 +15,7 @@ export async function* bodyChunks(
   const reader = (raw as ReadableStream<Uint8Array>).getReader()
   const cancel = (): void => {
     reader.cancel(signal.reason).catch((error: unknown) => {
-      console.debug('sandbox request body cancel failed', error)
+      logger.debug?.(`sandbox request body cancel failed ${String(error)}`)
     })
   }
   signal.addEventListener('abort', cancel, { once: true })

@@ -10,6 +10,8 @@ import { MAX_UPLOAD_CHUNKS, UPLOAD_CHUNK_SIZE } from './constants.ts'
 import { davRequest, davUrl, uploadsUrl } from './dav.ts'
 import { isNotFound, nextcloudKey } from './util.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * Refuse a chunked upload's failed step as the file error a single PUT gives,
  * any other failure as its HTTP error. Mirrors Python's `_refused`.
@@ -57,7 +59,7 @@ async function chunked(
     try {
       await davRequest(accessor, 'DELETE', folder)
     } catch (cleanup) {
-      console.debug(`Could not delete Nextcloud upload ${folder}`, cleanup)
+      logger.debug?.(`Could not delete Nextcloud upload ${folder} ${String(cleanup)}`)
     }
     throw error
   }

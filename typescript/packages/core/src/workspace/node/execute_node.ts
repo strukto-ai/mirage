@@ -138,6 +138,8 @@ import type { ExpandedWords } from './types.ts'
 import { checkEnv, entryBytes } from '../session/budget.ts'
 import { siteLines } from '../session/functions.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 const STREAMING_KINDS: ReadonlySet<NodeKind> = new Set([
   NodeKind.PROGRAM,
   NodeKind.COMPOUND,
@@ -1442,7 +1444,7 @@ async function executeNodeBody(
         if (!(error instanceof PipeClosed)) throw error
         // Its stderr is the closed pipe too (`{ echo; } 2>&1`): the message
         // is lost, as bash's is.
-        console.debug(`${expanded.words[0] ?? ''}: its stderr is the closed pipe`)
+        logger.debug?.(`${expanded.words[0] ?? ''}: its stderr is the closed pipe`)
         return [null, new IOResult({ exitCode: status }), failed[2]]
       }
     }

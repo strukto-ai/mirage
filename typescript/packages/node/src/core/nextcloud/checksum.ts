@@ -21,6 +21,8 @@ import { davRequest, davUrl } from './dav.ts'
 import { parser, records, successfulStatus } from './search/response.ts'
 import type { XmlElement } from './search/types.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * The digest Nextcloud keeps for a file, from `oc:checksums`.
  *
@@ -50,7 +52,7 @@ export async function checksum(
     CHECKSUM_PROPFIND,
   )
   if (response.status !== 207) {
-    console.debug(
+    logger.debug?.(
       `nextcloud checksum of ${path.virtual} left to the read: HTTP ${String(response.status)}`,
     )
     return null

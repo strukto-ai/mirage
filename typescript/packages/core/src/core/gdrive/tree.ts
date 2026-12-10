@@ -20,6 +20,8 @@ import { FOLDER_MIME } from '../google/drive.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { listedNames, listedRows, readdir, vfsName } from './readdir.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 export const PARENTS_PER_QUERY = 40
 
 // Walk the subtree of the folder `folderId` (in shared drive `driveId`) at
@@ -135,7 +137,7 @@ export async function tree(
       const failed =
         err instanceof GoogleApiError || err instanceof TypeError || err instanceof DOMException
       if (!failed) throw err
-      console.debug(`drive tree of ${path.virtual} left to the walk: ${String(err)}`)
+      logger.debug?.(`drive tree of ${path.virtual} left to the walk: ${String(err)}`)
       return null
     }
     if (

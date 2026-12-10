@@ -45,6 +45,8 @@ import { placeNamed, shownEntries } from './seen.ts'
 import { resolveTree, treeEntries, type TreeEntry } from './tree.ts'
 import { checkSwitches, splitMarked, startPoint, verbUsage, requireVfs } from './util.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 type LineMatcher = (line: string, signal?: AbortSignal) => Promise<boolean>
 
 /** A compiled search and presentation, independent of content source. */
@@ -285,7 +287,7 @@ export async function grep(
       const relative = repoRelative(repo.location, start, word)
       if (!/[*?[]/.test(word) && !(await exists(repo.vfs, repo.location.worktree.join(relative))))
         throw new AmbiguousArgumentError(word)
-      console.debug('Git grep operand is a pathspec:', word)
+      logger.debug?.(`Git grep operand is a pathspec: ${word}`)
       paths = [...words.slice(index), ...paths]
       break
     }

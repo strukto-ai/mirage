@@ -39,6 +39,8 @@ import {
   SIGPIPE_STATUS,
 } from '../../../shell/constants.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * A runtime run as a command's output, handed over as it runs.
  *
@@ -145,7 +147,7 @@ export function runOutput(
       if (task !== undefined) {
         await runCancellable(task, stop.signal, grace).catch((error: unknown) => {
           if (stopped || error instanceof PipeClosed) return
-          console.debug(`runtime output ended: ${String(error)}`)
+          logger.debug?.(`runtime output ended: ${String(error)}`)
         })
       }
       if (stopped) {
@@ -158,7 +160,7 @@ export function runOutput(
             if (!(error instanceof PipeClosed)) throw error
             // Its stderr is the closed pipe too: the message is lost, as the
             // program's is.
-            console.debug('runtime output: its stderr is closed')
+            logger.debug?.('runtime output: its stderr is closed')
           }
         }
       }

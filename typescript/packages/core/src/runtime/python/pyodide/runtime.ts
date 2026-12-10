@@ -54,6 +54,8 @@ import type { HostStdio, ProgramIds } from './worker/types.ts'
 import { CANNOT_EXECUTE_STATUS } from '../../../shell/constants.ts'
 import { boundSystemClock, systemNow } from '../../../utils/clock.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * The run's streams on the main thread: its input taken as the guest
  * reads it, as from a pipe, and its output handed to the sinks as it is
@@ -79,7 +81,7 @@ function hostStdio(stdin: ByteSource | null, output: OutputFn, errors: OutputFn)
       } catch (error) {
         if (isAborting(error)) return true
         // A reader that went away fails the guest's write with EPIPE.
-        console.debug(`pyodide: the reader went away: ${String(error)}`)
+        logger.debug?.(`pyodide: the reader went away: ${String(error)}`)
         return false
       }
     },

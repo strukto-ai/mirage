@@ -45,6 +45,8 @@ import type { Answer, Peeked } from './types.ts'
 import type { Worker } from './worker.ts'
 import { SERVER_FULL_FIX } from '../constants.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 export interface WorkerProxyOptions {
   pool: WorkerPool
   /** The most workspaces the workers hold together; null for no cap. */
@@ -495,11 +497,11 @@ export class WorkerProxy {
       socket.pipe(upstream)
     })
     upstream.on('error', (error) => {
-      console.debug(`mirage: worker ${String(worker.index)}'s WebSocket failed:`, error)
+      logger.debug?.(`mirage: worker ${String(worker.index)}'s WebSocket failed: ${String(error)}`)
       socket.destroy()
     })
     socket.on('error', (error) => {
-      console.debug("mirage: a client's WebSocket failed:", error)
+      logger.debug?.(`mirage: a client's WebSocket failed: ${String(error)}`)
       upstream.destroy()
     })
     socket.once('close', () => upstream.destroy())
@@ -541,7 +543,7 @@ function stoppedIn(body: Buffer): boolean {
   try {
     return (JSON.parse(body.toString()) as { status?: unknown }).status === 'stopped'
   } catch (error) {
-    console.debug('mirage: a worker answered a workspace with no JSON:', error)
+    logger.debug?.(`mirage: a worker answered a workspace with no JSON: ${String(error)}`)
     return false
   }
 }

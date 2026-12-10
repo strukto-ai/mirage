@@ -14,6 +14,8 @@
 
 import { Channel, type JobConsole, JobOutput, type OwnedStream } from '../../shell/console/index.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * What a child holds open of a capture: what its descriptors that lead into
  * the capture named as it started (`&1`, `&2`, a copy), until its shell
@@ -101,7 +103,7 @@ export class JobWaits {
       // fails after is no longer the capture's.
       void hold.released.then(() =>
         finished.catch((error: unknown) => {
-          console.debug('waiting for a child that let go failed', error)
+          logger.debug?.(`waiting for a child that let go failed ${String(error)}`)
         }),
       )
       return Promise.race([finished, hold.released])

@@ -23,6 +23,8 @@ import type { GitHubTransport } from './client.ts'
 import { SCOPE_WARN, SEARCH_PAGE_SIZE } from './constants.ts'
 import { countScopeFiles, searchSafe, unsearchableKeys } from './pushdown.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 export interface SearchResult {
   path: string
   sha: string
@@ -97,7 +99,7 @@ export async function narrowPaths(
         pathFilter === '' ? undefined : pathFilter,
       )
     } catch (err) {
-      console.debug(`github code search failed (${String(err)}); falling back to per-file scan`)
+      logger.debug?.(`github code search failed (${String(err)}); falling back to per-file scan`)
       return null
     }
     if (answer.truncated) return null

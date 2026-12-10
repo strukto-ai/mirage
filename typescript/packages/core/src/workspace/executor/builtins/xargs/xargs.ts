@@ -1209,7 +1209,9 @@ async function* runLines(
     for (const error of await Promise.all(active.keys())) {
       if (error === undefined || error instanceof PipeClosed) continue
       if (!(error instanceof DOMException && error.name === 'AbortError'))
-        console.debug('xargs command raised at teardown:', error)
+        logger.debug?.(
+          `xargs command raised at teardown: ${error instanceof Error ? error.message : String(error as unknown)}`,
+        )
     }
     for (const [io] of active.values()) opts.torn.push(io)
   }

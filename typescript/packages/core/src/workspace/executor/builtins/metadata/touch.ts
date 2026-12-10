@@ -44,6 +44,8 @@ import {
   setattrVia,
 } from './metadata.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 // GNU touch's --time words, aliases of one value together. Mirrors
 // Python's TIME_GROUPS.
 const TIME_GROUPS = [
@@ -224,7 +226,7 @@ export async function handleTouch(
         // that saw the new file) never fails it. Here the time set goes by
         // name, after the write, and finds nothing there.
         if (!created || !isEnoent(err)) throw err
-        console.debug(`touch: ${target.rawPath} went before its times were set`, err)
+        logger.debug?.(`touch: ${target.rawPath} went before its times were set ${String(err)}`)
       }
     } catch (err) {
       if (isRefusal(err)) {

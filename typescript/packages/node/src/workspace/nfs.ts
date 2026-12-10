@@ -26,6 +26,8 @@ import { OWNER } from '../mount/constants.ts'
 import { MirageNFSServer, mountNfs, unmountArgs, unmountNfs } from '../mount/nfs.ts'
 import { CLEANUP, type CleanupEntry, removeMountpointIfOwned } from './fuse.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * Mounts one workspace subtree through the operating system's own NFS
  * client: a `MirageNFSServer` on this process's event loop, and the system
@@ -101,7 +103,7 @@ export class NFSManager {
     try {
       execFileSync(forced[0] ?? '', forced.slice(1), { stdio: 'ignore' })
     } catch (err) {
-      console.debug(`nfs: force unmount of ${mountpoint} failed: ${String(err)}`)
+      logger.debug?.(`nfs: force unmount of ${mountpoint} failed: ${String(err)}`)
     }
   }
 }

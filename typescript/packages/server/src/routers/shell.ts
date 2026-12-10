@@ -34,6 +34,8 @@ import { UploadStdin } from '../stdin.ts'
 import { shellResponse } from '../stream.ts'
 import { failure, queryFlag, requireEntry, sessionOf } from './vfs.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 const ShellRequest = z
   .object({
     command: z.string(),
@@ -185,7 +187,10 @@ async function readShellBody(req: RouteRequest, capacity: number): Promise<Shell
           await stdin.discard()
           const error = await failed
           if (error instanceof HttpError) throw error
-          if (error !== undefined) console.debug('shell upload ended early', error)
+          if (error !== undefined)
+            logger.debug?.(
+              `shell upload ended early ${error instanceof Error ? error.message : String(error as unknown)}`,
+            )
         },
       }
     }

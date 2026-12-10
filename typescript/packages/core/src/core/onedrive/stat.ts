@@ -26,6 +26,8 @@ import {
 } from '../msgraph/drive.ts'
 import { driveBase, driveLoc } from './client.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 export async function stat(accessor: OneDriveAccessor, path: PathSpec): Promise<FileStat> {
   if (path.vfsPath === '') {
     // The mount root is a real Graph item (`/drive/root` or the keyPrefix
@@ -89,7 +91,7 @@ async function driveType(accessor: OneDriveAccessor): Promise<string> {
       })
     } catch (err) {
       if (!(err instanceof GraphError)) throw err
-      console.debug(`onedrive drive type unanswered: ${err.message}`)
+      logger.debug?.(`onedrive drive type unanswered: ${err.message}`)
       return ''
     }
     accessor.driveType = typeof drive.driveType === 'string' ? drive.driveType : ''

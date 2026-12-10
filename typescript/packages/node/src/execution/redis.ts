@@ -32,6 +32,8 @@ import { RedisConnection } from '../optional_peer.ts'
 import { RedisConsoleStore } from '../shell/console/redis/index.ts'
 import { CAS_SCRIPT } from '../workspace/mount/namespace/redis.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 export const LEASE_SCRIPT = readFileSync(new URL('./lease.lua', import.meta.url), 'utf8')
 export const PID_SCRIPT = readFileSync(new URL('./pid.lua', import.meta.url), 'utf8')
 export const HISTORY_SCRIPT = readFileSync(new URL('./history.lua', import.meta.url), 'utf8')
@@ -174,7 +176,7 @@ export class RedisExecutionStore extends ExecutionStore {
         }
         await pipe.exec()
       } catch (err) {
-        console.debug('execution records not written:', err)
+        logger.debug?.(`execution records not written: ${String(err)}`)
       } finally {
         this.inflight = new Map()
       }

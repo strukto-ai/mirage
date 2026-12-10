@@ -29,6 +29,8 @@ import { enoent } from '@struktoai/mirage-core/errors/fs'
 import { lstripSlash } from '@struktoai/mirage-core/utils/slash'
 import { diskError } from './errors.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 async function nativeRealpath(file: string): Promise<string> {
   return realpath(file)
 }
@@ -40,7 +42,8 @@ async function nativeRealpath(file: string): Promise<string> {
 function settles<T>(pending: Promise<T>): Promise<T> {
   pending.catch((err: unknown) => {
     const code = (err as NodeJS.ErrnoException).code
-    if (code !== 'ENOENT' && code !== 'ENOTDIR') console.debug('Disk probe failed:', code)
+    if (code !== 'ENOENT' && code !== 'ENOTDIR')
+      logger.debug?.(`Disk probe failed: ${String(code)}`)
   })
   return pending
 }
@@ -108,7 +111,7 @@ export async function exactName(
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code
       if (code !== 'ENOENT' && code !== 'ENOTDIR') {
-        console.debug('Disk spelling probe unavailable:', code)
+        logger.debug?.(`Disk spelling probe unavailable: ${String(code)}`)
         return (await readdir(parent)).includes(part)
       }
     }
@@ -128,7 +131,7 @@ export async function exactName(
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code
       if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES')
-        console.debug('Native disk spelling proof unavailable:', code)
+        logger.debug?.(`Native disk spelling proof unavailable: ${String(code)}`)
     }
   }
   return (await readdir(parent)).includes(part)
@@ -250,7 +253,7 @@ export async function shownTarget(root: string, link: string): Promise<string | 
       await readlink(link, { encoding: 'buffer' }),
     )
   } catch (err) {
-    console.debug(`${link}: link not read: ${String(err)}`)
+    logger.debug?.(`${link}: link not read: ${String(err)}`)
     return null
   }
   if (path.isAbsolute(target)) return null

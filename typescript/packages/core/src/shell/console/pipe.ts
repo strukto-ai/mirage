@@ -19,6 +19,8 @@ import type { ByteSource } from '../../io/types.ts'
 import { JobConsole } from './job_console.ts'
 import { Channel } from './types.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 const READERS = new WeakMap<object, BytePipe>()
 
 /**
@@ -70,7 +72,7 @@ export class PipeConsole extends JobConsole {
     } else if (!this.muted) {
       await this.pipe.write(data).catch((error: unknown) => {
         if (!this.muted) throw error
-        console.debug(`console pipe: a muted write is dropped: ${String(error)}`)
+        logger.debug?.(`console pipe: a muted write is dropped: ${String(error)}`)
       })
     }
   }

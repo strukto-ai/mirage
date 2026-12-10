@@ -860,13 +860,13 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
         signal,
       )
       if (done.exitCode !== 0 && done.exitCode !== NOT_RUNNING_STATUS) {
-        console.debug(
+        logger.debug?.(
           `${this.machine.toString()}: run ${tag} not stopped: exit ${String(done.exitCode)}`,
         )
       }
       return done.exitCode === 0
     } catch (error) {
-      console.debug(`${this.machine.toString()}: run ${tag} not stopped: ${String(error)}`)
+      logger.debug?.(`${this.machine.toString()}: run ${tag} not stopped: ${String(error)}`)
       return false
     }
   }
@@ -1396,7 +1396,7 @@ function parsePid(text: string): RunStatus | null {
 function parseFacts(text: string): ScanFacts | null {
   const fields = text.trim().split(/\s+/)
   if (fields.length !== 4 || fields.some((field) => !/^[0-9.]+$/.test(field))) {
-    console.debug('scan facts unread:', text)
+    logger.debug?.(`scan facts unread: ${text}`)
     return null
   }
   const [up, ticks, page, memory] = fields.map(Number) as [number, number, number, number]

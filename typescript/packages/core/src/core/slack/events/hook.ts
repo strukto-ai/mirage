@@ -29,6 +29,8 @@ import {
 import { affectedTs, channelIdOf, dayOf, itemChannel, subject } from './payload.ts'
 import type { ConversationDir } from './types.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * Map one Slack Events API delivery onto mount paths.
  *
@@ -205,7 +207,7 @@ export class SlackEventHook {
       // the conversation leaves the transcript's own update to go out. Any
       // other failure throws, for the consumer to deliver the event again.
       if (!(err instanceof SlackApiError) || !UNKNOWN_THREAD.has(err.slackError)) throw err
-      console.debug(`slack names no thread for ${ts}: ${String(err)}`)
+      logger.debug?.(`slack names no thread for ${ts}: ${String(err)}`)
       return null
     }
   }

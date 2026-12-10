@@ -45,6 +45,8 @@ import { GitError } from './errors.ts'
 import type { RefObject, RepoLocation, TreeItem } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 // A v2 pack index is a 8-byte header then 256 fanout entries; the last one is
 // the object count, so the total is four bytes at a fixed offset. A v1 index
 // has no header and starts with the fanout, its entries an offset and a name
@@ -205,7 +207,7 @@ export async function rawObject(repo: Repo, oid: string): Promise<RefObject> {
   try {
     found = repo.packs === null ? null : await packedObject(repo.packs, oid)
   } catch (err) {
-    console.debug('packed object unreadable:', err)
+    logger.debug?.(`packed object unreadable: ${String(err)}`)
   }
   if (found !== null) return { oid, type: found.type, raw: found.content }
   // Deprecated upstream for being general, but the general answer is what the

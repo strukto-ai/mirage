@@ -58,6 +58,8 @@ import {
   SCOPE_ERROR,
 } from './constants.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 const DELETE_BATCH = 1000
 
 interface Listing {
@@ -409,7 +411,7 @@ async function putStream(
       try {
         await conn.send(new conn.mod.AbortMultipartUploadCommand({ ...args, UploadId: upload }))
       } catch (error) {
-        console.debug('aborting multipart upload failed:', key, error)
+        logger.debug?.(`aborting multipart upload failed: ${key} ${String(error)}`)
       }
     }
   }
@@ -460,12 +462,12 @@ async function copyIf(
         lost = (await head(conn, srcKey)) !== null
       } catch (probeErr) {
         probeFailed = true
-        console.debug(`source probe failed for ${srcKey}: ${String(probeErr)}`)
+        logger.debug?.(`source probe failed for ${srcKey}: ${String(probeErr)}`)
       }
     }
     if (lost) throw new ConditionLostError([dstKey], { gone: !isConditionLost(err) })
     if (probeFailed || !isNotFound(err) || isMissingBucket(err)) throw err
-    console.debug(`copy source ${srcKey} is missing: ${String(err)}`)
+    logger.debug?.(`copy source ${srcKey} is missing: ${String(err)}`)
     return false
   }
   return true
@@ -509,7 +511,7 @@ async function copyLoser(
     if ((await head(conn, srcKey)) === null) return [srcKey, OwnRead.ABSENT]
   } catch (err) {
     // Unknown which end changed: the source is named, and both keep their versions.
-    console.debug(`copy loser lookup failed for ${dstKey}: ${String(err)}`)
+    logger.debug?.(`copy loser lookup failed for ${dstKey}: ${String(err)}`)
   }
   return [srcKey, quoted(source)]
 }
@@ -559,7 +561,7 @@ async function recoverCopy(
     await joinMove(cleanup, callerSignal() ?? currentCaller().stop?.signal)
   } catch (err) {
     if (isNotFound(err) && !isMissingBucket(err)) return [true, null, null]
-    console.debug('recovering a failed move copy failed:', err)
+    logger.debug?.(`recovering a failed move copy failed: ${String(err)}`)
     return [false, err, 'conditional cleanup failed']
   } finally {
     controller.abort()
@@ -599,7 +601,7 @@ async function moveFileIf(
       if ((await head(conn, dstKey)) === null) destination = ABSENT_WRITE
     } catch (err) {
       if ((err as { code?: string }).code !== 'EACCES') throw err
-      console.debug('move destination inspection refused; recovery needs a version ID')
+      logger.debug?.('move destination inspection refused; recovery needs a version ID')
     }
   }
   let receipt: CopyReceipt
@@ -612,7 +614,7 @@ async function moveFileIf(
       try {
         observed = await head(conn, dstKey)
       } catch (probeError) {
-        console.debug('copy destination probe failed:', probeError)
+        logger.debug?.(`copy destination probe failed: ${String(probeError)}`)
       }
       if (observed !== null) throw new ConditionLostError([dstKey])
     }
@@ -890,7 +892,7 @@ async function copyFile(conn: S3Conn, srcKey: string, dstKey: string): Promise<b
     await copyObject(conn, srcKey, dstKey)
   } catch (err) {
     if (!isNotFound(err) || isMissingBucket(err)) throw err
-    console.debug(`copy source ${srcKey} is missing: ${String(err)}`)
+    logger.debug?.(`copy source ${srcKey} is missing: ${String(err)}`)
     return false
   }
   return true

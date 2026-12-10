@@ -27,6 +27,8 @@ import type { SSHAccessor } from '../../accessor/ssh.ts'
 import { tokenOf } from './fingerprint.ts'
 import { isNoSuchFile, isPermissionDenied, sftpCall } from './utils.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 const FIND_TYPES: Readonly<Record<string, number>> = { d: S_IFDIR, f: S_IFREG }
 
 export interface SshAttrs {
@@ -135,7 +137,7 @@ export async function tree(
   try {
     ;[status, out, err] = await accessor.run(treeCommand(scope))
   } catch (error) {
-    console.debug(`ssh tree left to the walk: ${String(error)}`)
+    logger.debug?.(`ssh tree left to the walk: ${String(error)}`)
     return null
   }
   const found = status === 0 && err.length === 0 ? parseEntries(out) : null

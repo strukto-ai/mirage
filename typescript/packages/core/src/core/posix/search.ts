@@ -20,6 +20,8 @@ import type { RunFn } from './types.ts'
 import { joinRoot } from './utils.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * The grep that lists the files under `scopes` holding `text`.
  *
@@ -72,7 +74,7 @@ export async function filesContaining(
     try {
       name = decoder.decode(out.subarray(start, end))
     } catch (error) {
-      console.debug(`grep names unread: ${String(error)}`)
+      logger.debug?.(`grep names unread: ${String(error)}`)
       return null
     }
     if (!name.startsWith(`${base}/`)) return null

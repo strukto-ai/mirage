@@ -34,6 +34,8 @@ import { UNMOUNT_POLL_MS, UNMOUNT_TIMEOUT_MS } from './constants.ts'
 import { MirageFS } from './fs.ts'
 import { serve, unserve } from '../machine/program.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 export interface FuseHandle {
   mountpoint: string
   /** Whether Mirage created this mountpoint directory and may remove it later. */
@@ -279,7 +281,7 @@ export function forceUnmount(mountpoint: string): void {
     }
   } catch (err) {
     // Best effort: the caller already tried the clean path.
-    console.debug(`fuse: force unmount of ${mountpoint} failed: ${String(err)}`)
+    logger.debug?.(`fuse: force unmount of ${mountpoint} failed: ${String(err)}`)
   }
 }
 

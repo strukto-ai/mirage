@@ -26,6 +26,8 @@ import { wallNs } from '@struktoai/mirage-core/utils/dates'
 import { tokenOf } from './fingerprint.ts'
 import { resolveInside, shownTarget } from './utils.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 // Linux counts a folder's links as itself, its "." and each subfolder's
 // "..", and its blocks as ext4 allocates them. Other hosts count otherwise
 // (APFS counts every entry and gives a folder no blocks), so there the
@@ -40,7 +42,7 @@ async function folderLinks(full: string): Promise<number | null> {
     const entries = await fsReaddir(full, { withFileTypes: true })
     return 2 + entries.filter((entry) => entry.isDirectory()).length
   } catch (err) {
-    console.debug(`${full}: links not counted: ${String(err)}`)
+    logger.debug?.(`${full}: links not counted: ${String(err)}`)
     return null
   }
 }

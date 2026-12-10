@@ -19,6 +19,8 @@ import { GraphError, graphList } from './client.ts'
 import type { resolveMsGraphConfig } from './config.ts'
 import { type DriveLoc, iterTree } from './drive.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * The files under each scope Graph search names. Each scope is walked and
  * searched from its folder; a hit counts when its id is a walked file. Null
@@ -61,7 +63,7 @@ export async function filesContaining(
       err instanceof TypeError ||
       err instanceof DOMException
     if (!failed) throw err
-    console.debug(`graph search failed (${String(err)}); reading every file`)
+    logger.debug?.(`graph search failed (${String(err)}); reading every file`)
     return null
   }
   return found.length > 0 ? found : null

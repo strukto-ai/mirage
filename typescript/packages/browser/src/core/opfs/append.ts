@@ -20,6 +20,8 @@ import type { PathSpec } from '@struktoai/mirage-core/types'
 import type { OPFSAccessor } from '../../accessor/opfs.ts'
 import { openError, resolveFileHandle, toWritableChunk } from './utils.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 export async function append(
   accessor: OPFSAccessor,
   p: PathSpec,
@@ -58,7 +60,7 @@ export async function append(
     await source.return?.()
     if (writable !== null)
       await writable.abort().catch((cleanup: unknown) => {
-        console.debug('Could not abort OPFS append', cleanup)
+        logger.debug?.(`Could not abort OPFS append ${String(cleanup)}`)
       })
   }
   record('append', p.virtual, VFSName.OPFS, size, timer)

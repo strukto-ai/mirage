@@ -35,6 +35,8 @@ import { feed } from '@struktoai/mirage-core/io/stream'
 import type { ByteSource } from '@struktoai/mirage-core/io/types'
 import type { Client, ClientChannel } from 'ssh2'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * A machine reached over SSH as a whole-line runtime.
  *
@@ -245,7 +247,7 @@ export class SSHMachine extends MachineHandle<SSHMachineConfig> implements PipeT
         }
         stream.stderr.resume()
         const exited = once(stream, 'close').catch((err: unknown) => {
-          console.debug('ssh helper closed', err)
+          logger.debug?.(`ssh helper closed ${String(err)}`)
         })
         resolve({
           reader: Readable.toWeb(stream) as ReadableStream<Uint8Array>,

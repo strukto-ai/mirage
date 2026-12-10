@@ -34,6 +34,8 @@ import {
 } from '../mixin.ts'
 import type { OutputFn, RunAnswer, RunResult } from '../types.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * Stream a process substitution into the named pipe on the machine that
  * stands for it, while the pipe is still there. Mirrors Python's `_feed`.
@@ -73,7 +75,7 @@ async function unfeed(
       try {
         await handle.execLine(`exec 3<>${quoted}; exec 3>&-; rm -f ${quoted}`, null, env, '/')
       } catch (err) {
-        console.debug(`${fifo}: not removed`, err)
+        logger.debug?.(`${fifo}: not removed ${String(err)}`)
       }
     }
     if (feeds.length > 0) {
@@ -259,7 +261,7 @@ export class RemoteRuntime
         )
         const fifo = new TextDecoder().decode(made.stdout)
         if (made.exitCode !== 0 || fifo === '') {
-          console.debug(
+          logger.debug?.(
             `${handle.machine.toString()}: named pipe not made: exit ${String(made.exitCode)}`,
           )
           continue
@@ -270,7 +272,7 @@ export class RemoteRuntime
           feed(handle, ctx.vfs, text, fifo, env, stop.signal).then(
             () => undefined,
             (err: unknown) => {
-              if (!stop.signal.aborted) console.debug(`${fifo}: feed failed`, err)
+              if (!stop.signal.aborted) logger.debug?.(`${fifo}: feed failed ${String(err)}`)
             },
           ),
         ])

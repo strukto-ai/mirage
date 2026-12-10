@@ -19,6 +19,8 @@ import { searchContent, type BoxSearchItem } from './api.ts'
 import { BoxApiError } from './client.ts'
 import { mountRelativeKey, pathParts } from './resolve.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * The files under `under` Box content search returns. The scope is searched
  * with its folder id as `ancestor_folder_ids` and each hit keyed from its
@@ -52,7 +54,7 @@ export async function filesContaining(
     results = out.items
   } catch (err) {
     if (!(err instanceof BoxApiError)) throw err
-    console.debug(`box search failed (${String(err)}); reading every file`)
+    logger.debug?.(`box search failed (${String(err)}); reading every file`)
     return null
   }
   const found: PathSpec[] = []

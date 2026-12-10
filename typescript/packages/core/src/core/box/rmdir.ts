@@ -26,6 +26,8 @@ import { liveOf } from './fingerprint.ts'
 import { liveItemOf, pathParts } from './resolve.ts'
 import { deleteResolved } from './unlink.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 export async function rmdir(
   accessor: BoxAccessor,
   path: PathSpec,
@@ -60,7 +62,7 @@ async function deleteLink(tm: BoxTokenManager, linkId: string, path: PathSpec): 
     await deleteWebLink(tm, linkId)
   } catch (err) {
     if (!(err instanceof BoxApiError) || err.status !== GONE_STATUS) throw err
-    console.debug(`${path.virtual} already gone: ${String(err)}`)
+    logger.debug?.(`${path.virtual} already gone: ${String(err)}`)
   }
 }
 
@@ -101,7 +103,7 @@ async function deleteTree(
     } catch (err) {
       if (!(err instanceof BoxApiError)) throw err
       if (err.status === GONE_STATUS) {
-        console.debug(`${spec.virtual} already gone: ${String(err)}`)
+        logger.debug?.(`${spec.virtual} already gone: ${String(err)}`)
         continue
       }
       if (err.status !== LOST_STATUS) throw err

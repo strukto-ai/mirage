@@ -57,6 +57,8 @@ import {
   type TreeJSON,
 } from './serialize.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 // The file-creation mask a fresh shell starts with, as bash's.
 const FRESH_UMASK = 0o022
 
@@ -436,7 +438,7 @@ async function settle(child: Substitution): Promise<void> {
   try {
     await runCancellable(child.task, child.signal)
   } catch (error) {
-    console.debug('a kept process substitution was stopped', error)
+    logger.debug?.(`a kept process substitution was stopped ${String(error)}`)
     child.abort.abort()
   }
   await closeReaders(child.endpoint)
@@ -1348,7 +1350,7 @@ export class SessionState {
           try {
             await runCancellable(child.task, child.signal)
           } catch (error) {
-            console.debug('a kept process substitution was stopped', error)
+            logger.debug?.(`a kept process substitution was stopped ${String(error)}`)
             child.abort.abort()
           }
         }),

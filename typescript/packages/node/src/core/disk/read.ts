@@ -25,6 +25,8 @@ import { norm } from '@struktoai/mirage-core/utils/path'
 import { diskError } from './errors.ts'
 import { exactName, insidePath, probeName, resolveInside } from './utils.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 const CHUNK = 1 << 20
 
 // How a batch opens a file it checks: never through a link, and never waiting
@@ -133,7 +135,7 @@ export async function batchRead(
     try {
       data = await readChecked(...proven, name, most, opened)
     } catch (err) {
-      console.debug(`batch read leaves ${spec.virtual} to its own read: ${String(err)}`)
+      logger.debug?.(`batch read leaves ${spec.virtual} to its own read: ${String(err)}`)
       continue
     }
     if (data === null) continue
@@ -173,7 +175,7 @@ async function folderInside(
     await resolveInside(root, spec, folder, opened)
     return [host, info]
   } catch (err) {
-    console.debug(`batch read leaves ${folder} to its own read: ${String(err)}`)
+    logger.debug?.(`batch read leaves ${folder} to its own read: ${String(err)}`)
     return null
   }
 }

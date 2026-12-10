@@ -31,6 +31,8 @@ import type { Process } from './process/types.ts'
 import { lineFromFields, lineToFields, processFromFields, processToFields } from './serde.ts'
 import { type LineId, ProcessId } from './types.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /** Every statement the sql execution store runs, by name. Mirrors Python's `EXECUTION_SQL`. */
 export const EXECUTION_SQL = Object.freeze({
   get: 'SELECT fields, generation, ended FROM mirage_execution WHERE scope = ? AND kind = ? AND name = ?',
@@ -166,7 +168,7 @@ export class SqlExecutionStore extends ExecutionStore {
     this.ready ??= this.driver
       .batch(statements)
       .catch((err: unknown) => {
-        console.debug('execution tables made elsewhere first:', err)
+        logger.debug?.(`execution tables made elsewhere first: ${String(err)}`)
         return this.driver.batch(statements)
       })
       .catch((err: unknown) => {
@@ -374,7 +376,7 @@ export class SqlExecutionStore extends ExecutionStore {
       try {
         await this.batch(statements)
       } catch (err) {
-        console.debug('execution records not written:', err)
+        logger.debug?.(`execution records not written: ${String(err)}`)
       } finally {
         this.inflight = new Map()
       }

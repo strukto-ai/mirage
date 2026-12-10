@@ -21,6 +21,8 @@ import type { DropboxTokenManager } from './client.ts'
 import { replaceOnto } from './copy.ts'
 import { checkPath, dropboxPathOf } from './paths.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * Move what landed at `landed` back to `back` while it is still what landed:
  * the entry by id, a file at the rev its move answered. Dropbox moves on no
@@ -35,7 +37,7 @@ async function moveBack(
 ): Promise<void> {
   const there = await lookup(tm, landed)
   if (there === null || there.id !== made.id || there.rev !== made.rev) {
-    console.debug(`${landed} changed since it landed; it stays`)
+    logger.debug?.(`${landed} changed since it landed; it stays`)
     return
   }
   await movePath(tm, landed, back)
