@@ -239,12 +239,12 @@ stdout and never carries a secret.
 - One message, one level, in both languages. Python logs through
   `logging.getLogger(__name__)`; TypeScript through
   `const logger = getLogger('mirage.<module>')` from `utils/log`, named
-  after the Python twin's module, and calls `logger.debug?.(message,
-  error)`, so a level that is off builds no message. Both drop debug and
-  info and print warnings and errors until the host calls
-  `configure_logging` or `configureLogging` (level, per-name levels, and a
-  handler or sink); `docs/home/infrastructure/logging.mdx` shows the
-  surface.
+  after the Python twin's module, and calls
+  `logger.debug?.(message, error)`, so a level that is off builds no
+  message. Both drop debug and info and print warnings and errors until
+  the host calls `configure_logging` or `configureLogging` (level,
+  per-name levels, and a handler or sink);
+  `docs/home/infrastructure/logging.mdx` shows the surface.
 - Library code never calls `console` itself: Node prints `console.debug`,
   `console.info` and `console.log` to stdout every time, and a direct call
   skips the host's level and sink. Only a message written for a person
@@ -262,9 +262,10 @@ stdout and never carries a secret.
   KB to spare; Rust wasm and core JS growth spend it. Import `zod` as a
   namespace (`import * as z`); eslint refuses the named form.
 - A test that pins a diagnostic asserts its level on both hosts: `caplog`
-  with `levelno` in Python, and `captureLogs()` or `onLog(name, level,
-  fn)` from core's `test-utils` in TypeScript, plus the secret's absence
-  where the line quotes a failure that could carry one.
+  with `levelno` in Python, and `captureLogs()` or
+  `onLog(name, level, fn)` from core's `test-utils` in TypeScript, plus
+  the secret's absence where the line quotes a failure that could carry
+  one.
 
 ### Docs
 
