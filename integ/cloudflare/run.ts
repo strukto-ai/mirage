@@ -43,7 +43,7 @@ import {
 // `wrangler dev`) over the server API, its mounts and CLIs built from a
 // config the way the node adapters build their instances. A case that needs
 // more of a workspace than its shell (sessions, policy checks, faults, stat
-// checks) is skipped and counted.
+// checks, a node process's RSS) is skipped and counted.
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '..')
@@ -495,7 +495,8 @@ function needsMore(c: Case): boolean {
     c.faults !== undefined ||
     c.read !== undefined ||
     c.mount_capacity !== undefined ||
-    c.scenario !== undefined
+    c.scenario !== undefined ||
+    c.expect.rss !== undefined
   )
 }
 
