@@ -226,8 +226,9 @@ same PR.
 ### Production
 
 Mirage runs inside someone else's process (AWS Lambda, a Worker, a stdio
-MCP server), where the log level drives alerting and stdout may carry a
-protocol. A diagnostic never pages anyone and never lands on stdout.
+MCP server, a browser tab), where the log level drives alerting and stdout
+may carry a protocol. A diagnostic never pages anyone, never lands on
+stdout and never carries a secret.
 
 - Pick the level by who has to act. An outcome the shell already reports
   to the agent, or a fallback the command recovers from (a missing file, a
@@ -236,18 +237,33 @@ protocol. A diagnostic never pages anyone and never lands on stdout.
   reclaimed). Error is for a failure of the host process itself (a policy
   that raised, a server route that broke).
 - One message, one level, in both languages. Python logs through
-  `logging.getLogger(__name__)`, which drops debug until the host sets up
-  logging.
-- TypeScript core has no such default, and Node prints `console.debug`
-  and `console.log` to stdout every time. Debug goes through the module's
-  silent hook, called as `logger.debug?.(...)` and declared as
-  `export const logger: { debug?: (message: string) => void } = {}`;
-  warning and error use `console.warn` and `console.error`. Never point a
-  debug helper at `console.error` or `console.warn`, and add no new
-  `console.debug`.
+  `logging.getLogger(__name__)`, which drops debug and info until the host
+  sets up logging.
+- TypeScript has no such default, and Node prints `console.debug`,
+  `console.info` and `console.log` to stdout every time. Debug and info go
+  through the module's silent hook, called as `logger.debug?.(...)` and
+  declared as
+  `export const logger: { debug?: (message: string) => void } = {}` (with
+  an `info?` member where Python logs at info); warning and error use
+  `console.warn` and `console.error`. Never call `console.debug`,
+  `console.info` or `console.log`, and never point a debug helper at
+  `console.error` or `console.warn`.
+- A secret never reaches a log line, an error or an API answer. Mask what
+  a config fetched with `maskValues` (`mask_values`), and replace a key a
+  backend may echo before quoting its words (Monty's `<redacted>`).
+- On Cloudflare Workers a promise another request resolves wakes its
+  waiter inside that request, where the waiter's I/O fails. A waiter that
+  a later request must wake polls on its own timer (`BytePipe` with
+  `polled`); test such a flow on workerd
+  (`packages/cloudflare/tests/api.test.ts`), since Node passes either way.
+- The Worker bundle stays under the 64 MiB upload limit
+  (`packages/cloudflare/tests/bundle.test.ts`), sometimes with only a few
+  KB to spare; Rust wasm and core JS growth spend it. Import `zod` as a
+  namespace (`import * as z`); eslint refuses the named form.
 - A test that pins a diagnostic asserts its level on both hosts: `caplog`
-  with `levelno` in Python, a spy on the hook or the `console` method in
-  TypeScript.
+  with `levelno` in Python, a `vi.fn()` on the module's hook in
+  TypeScript (`delete logger.debug` after), plus the secret's absence
+  where the line quotes a failure that could carry one.
 
 ### Docs
 
