@@ -233,7 +233,12 @@ async function runCapacityCase(
     }
     const bound = bindMount(c, target.mounts[0].path)
     const runOn = loaded !== null ? (loaded as unknown as typeof ws) : ws
-    const { exitCode, out, err, elapsed, checkOut, notes } = await runCase(runOn, bound, [], faults)
+    const { exitCode, out, err, elapsed, rss, checkOut, notes } = await runCase(
+      runOn,
+      bound,
+      [],
+      faults,
+    )
     emit?.push({
       target: target.id,
       id: bound.id,
@@ -245,7 +250,7 @@ async function runCapacityCase(
     report?.record(
       target.id,
       bound.id,
-      compare(bound, exitCode, out, err, elapsed, checkOut, notes),
+      compare(bound, exitCode, out, err, elapsed, checkOut, notes, rss),
     )
   } finally {
     await loaded?.close()
@@ -342,7 +347,7 @@ export async function runTarget(
       if (!c.targets.includes(target.id)) continue
       if (c.read !== undefined || c.mount_capacity !== undefined) continue
       const bound = bindMount(c, target.mounts[0].path)
-      const { exitCode, out, err, elapsed, checkOut, notes } = await runCase(
+      const { exitCode, out, err, elapsed, rss, checkOut, notes } = await runCase(
         ws,
         bound,
         reasons,
@@ -362,7 +367,7 @@ export async function runTarget(
         report.record(
           target.id,
           bound.id,
-          compare(bound, exitCode, out, err, elapsed, checkOut, notes),
+          compare(bound, exitCode, out, err, elapsed, checkOut, notes, rss),
         )
       }
     }

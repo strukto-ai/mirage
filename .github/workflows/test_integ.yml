@@ -3236,11 +3236,16 @@ jobs:
         working-directory: integ
         run: pnpm run wandb:conformance
 
-      # On the platform the budgets were set on: Linux x64, Node 24.
-      - name: Wasm TurboFan compile memory
+      # V8 flags are per process, so each turbofan facet runs in its own, on the
+      # platform its rss budgets were set on: Linux x64, Node 24.
+      - name: Run the turbofan facets (typescript host)
         if: ${{ !cancelled() }}
         working-directory: integ
-        run: pnpm run wasm:tier-up
+        run: |
+          failed=""
+          pnpm exec tsx --expose-gc --wasm-sync-tier-up runners/typescript/main.ts --facet turbofan --strict || failed="$failed turbofan"
+          pnpm exec tsx --expose-gc --no-liftoff --no-wasm-lazy-compilation --single-threaded runners/typescript/main.ts --facet turbofan-eager --strict || failed="$failed turbofan-eager"
+          if [ -n "$failed" ]; then echo "failed facets:$failed"; exit 1; fi
 
   integ-shell-coverage:
     needs: [changes, typescript-build]

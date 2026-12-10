@@ -12,6 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { readFileSync, writeFileSync } from 'node:fs'
+
 import { Outcome, Scope } from '@struktoai/mirage-core/policy/index'
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
@@ -28,6 +30,8 @@ export interface Expect {
   // rather than in place of it.
   check?: string
   elapsed?: { min: number; max: number }
+  // MiB the process's peak RSS rises over the command, which runs only on Linux under --expose-gc.
+  rss?: { min: number; max: number }
 }
 
 export interface StatCheck {
@@ -468,6 +472,7 @@ export async function runCase(
   out: string
   err: string
   elapsed: number
+  rss: number | null
   checkOut: string | null
   notes: string[]
 }> {
@@ -511,6 +516,7 @@ export async function runCase(
   let unspent: string[] = []
   let result: ExecResult
   let elapsed: number
+  const base = c.expect.rss === undefined ? null : rssBaseline(c.id)
   try {
     result = await ws.shell(c.command, c.session === undefined ? {} : { sessionId: c.session })
     elapsed = (performance.now() - start) / 1000
@@ -535,6 +541,7 @@ export async function runCase(
     out,
     err,
     elapsed,
+    rss: base === null ? null : (rssPeak(c.id) - base) / MIB,
     checkOut,
     notes: [
       ...undecodable({ stdout: result.stdout, stderr: result.stderr }),
@@ -552,6 +559,7 @@ export function compare(
   elapsed: number,
   checkOut: string | null = null,
   notes: readonly string[] = [],
+  rss: number | null = null,
 ): string[] {
   const diffs: string[] = [...notes]
   if (exitCode !== c.expect.exit) diffs.push(`exit: expected ${c.expect.exit}, got ${exitCode}`)
@@ -566,5 +574,28 @@ export function compare(
     diffs.push(
       `elapsed: expected [${String(bounds.min)}, ${String(bounds.max)}], got ${elapsed.toFixed(3)}`,
     )
+  const mib = c.expect.rss
+  if (mib !== undefined && (rss === null || rss < mib.min || rss > mib.max))
+    diffs.push(
+      `rss: expected [${String(mib.min)}, ${String(mib.max)}] MiB, got ${rss === null ? 'none' : rss.toFixed(1)}`,
+    )
   return diffs
+}
+
+const MIB = 2 ** 20
+
+/** Collect garbage, take the resident set, and reset Linux's peak-RSS mark to it. */
+function rssBaseline(id: string): number {
+  if (globalThis.gc === undefined) throw new Error(`case ${id}: rss needs node --expose-gc`)
+  globalThis.gc()
+  const base = process.memoryUsage.rss()
+  writeFileSync('/proc/self/clear_refs', '5')
+  return base
+}
+
+/** The peak resident set since the last reset, from Linux's VmHWM. */
+function rssPeak(id: string): number {
+  const kib = /^VmHWM:\s+(\d+) kB$/m.exec(readFileSync('/proc/self/status', 'utf8'))?.[1]
+  if (kib === undefined) throw new Error(`case ${id}: no VmHWM in /proc/self/status`)
+  return Number(kib) * 1024
 }

@@ -22,8 +22,6 @@
     "events/cache/**/*.ts",
     "wandb/**/*.ts",
     "linear_conformance.ts",
-    "wasm_tier_up.ts",
-    "wasm_tier_up_workload.ts",
     "slack_atlas.ts",
     "airtable_atlas.ts",
     "scripts/capture_airtable_atlas.ts"

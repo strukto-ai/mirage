@@ -1,0 +1,49 @@
+{
+  "targets": [
+    "turbofan-eager"
+  ],
+  "cases": [
+    {
+      "id": "turbofan_eager_rs",
+      "seq": 120000110,
+      "command": "echo hi | wc -l",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n",
+        "stderr": "",
+        "rss": {
+          "min": 8,
+          "max": 112
+        }
+      }
+    },
+    {
+      "id": "turbofan_eager_ast_grep",
+      "seq": 120000120,
+      "command": "cd /repo && printf '# a\\n' > a.md && ast-grep outline a.md",
+      "expect": {
+        "exit": 0,
+        "stdout": "a.md\n1: # a\n",
+        "stderr": "",
+        "rss": {
+          "min": 8,
+          "max": 112
+        }
+      }
+    },
+    {
+      "id": "turbofan_eager_pdf",
+      "seq": 120000130,
+      "command": "printf 'not a pdf\\n' > /repo/x.pdf && pdftotext /repo/x.pdf -",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "Syntax Warning: May not be a PDF file (continuing anyway)\nSyntax Error: Couldn't find trailer dictionary\nSyntax Error: Couldn't find trailer dictionary\nSyntax Error: Couldn't read xref table\n",
+        "rss": {
+          "min": 8,
+          "max": 112
+        }
+      }
+    }
+  ]
+}

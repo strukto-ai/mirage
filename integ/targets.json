@@ -4625,6 +4625,41 @@
       }
     },
     {
+      "id": "turbofan",
+      "facet": "turbofan",
+      "hosts": [
+        "typescript-node"
+      ],
+      "clis": [
+        "ast-grep"
+      ],
+      "mounts": [
+        {
+          "path": "/repo",
+          "vfs": "ram",
+          "backend": "memory"
+        }
+      ]
+    },
+    {
+      "id": "turbofan-eager",
+      "facet": "turbofan-eager",
+      "hosts": [
+        "typescript-node"
+      ],
+      "clis": [
+        "ast-grep",
+        "pdftotext"
+      ],
+      "mounts": [
+        {
+          "path": "/repo",
+          "vfs": "ram",
+          "backend": "memory"
+        }
+      ]
+    },
+    {
       "id": "ram-scripted-pyodide",
       "hosts": [
         "typescript-node"

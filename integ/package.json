@@ -62,7 +62,6 @@
     "wandb:integ": "tsx wandb/run.ts",
     "wandb:conformance": "tsx wandb/conformance.ts",
     "wandb:schema": "tsx wandb/schema.ts",
-    "wasm:tier-up": "tsx wasm_tier_up.ts",
     "linear:conformance": "tsx linear_conformance.ts"
   },
   "dependencies": {
