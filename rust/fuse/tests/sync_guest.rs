@@ -838,6 +838,25 @@ fn leaves_a_newer_admission_open_when_an_older_run_ends() {
 }
 
 #[test]
+fn publishes_a_large_capture_in_parts() {
+    let mut guest = Guest::new("parts");
+    guest.hydrate(&[]);
+    let outcome = guest.exec("r1", json!({}), "head -c 4194305 /dev/zero > big");
+    assert!(outcome.started(), "{}", outcome.frame);
+    let xfer = &outcome.frame["sealed"]["archive"];
+    assert_eq!(xfer["parts"], 2, "{xfer}");
+    let bytes = guest.transfer(xfer);
+    assert_eq!(xfer["size"], bytes.len());
+    assert_eq!(xfer["sha256"], hex(&Sha256::digest(&bytes)));
+    let (_, entries) = decode(&bytes);
+    let big = entries
+        .iter()
+        .find(|(entry, _)| entry.path() == "big")
+        .unwrap();
+    assert_eq!(big.1.len(), 4_194_305);
+}
+
+#[test]
 fn reports_a_live_supervisor_and_refuses_a_second_one() {
     let mut guest = Guest::new("live");
     guest.hydrate(&[]);
