@@ -115,15 +115,29 @@ pub fn read(transfers: &Path, xfer: &Xfer, out: &mut impl Write) -> Result<()> {
     Ok(())
 }
 
-/// Publishes `bytes` as transfer `id`, replacing any transfer of that id.
-pub fn publish(transfers: &Path, id: &str, bytes: &[u8]) -> Result<Xfer> {
+/// Publishes what `input` holds as transfer `id`, replacing any transfer
+/// of that id. Only one part is in memory at a time.
+pub fn publish(transfers: &Path, id: &str, input: &mut impl Read) -> Result<Xfer> {
     let staging = transfers.join(format!(".stage-{}-{}", std::process::id(), now_ns()));
     fs::create_dir(&staging)?;
     let published = (|| {
-        let mut parts = 0u64;
-        for chunk in bytes.chunks(SYNC_PART_BYTES as usize) {
+        let mut digest = Sha256::new();
+        let mut size = 0;
+        let mut parts = 0;
+        let mut chunk = Vec::new();
+        loop {
+            chunk.clear();
+            input
+                .by_ref()
+                .take(SYNC_PART_BYTES)
+                .read_to_end(&mut chunk)?;
+            if chunk.is_empty() {
+                break;
+            }
+            digest.update(&chunk);
+            size += chunk.len() as u64;
             let mut part = File::create(staging.join(parts.to_string()))?;
-            part.write_all(chunk)?;
+            part.write_all(&chunk)?;
             part.sync_all()?;
             parts += 1;
         }
@@ -131,21 +145,17 @@ pub fn publish(transfers: &Path, id: &str, bytes: &[u8]) -> Result<Xfer> {
         remove(transfers, id)?;
         fs::rename(&staging, transfers.join(id))?;
         sync_dir(transfers)?;
-        Ok::<_, Failure>(parts)
+        Ok::<_, Failure>(Xfer {
+            id: id.to_owned(),
+            parts,
+            size,
+            sha256: hex(&digest.finalize()),
+        })
     })();
-    let parts = match published {
-        Ok(parts) => parts,
-        Err(failure) => {
-            let _ = fs::remove_dir_all(&staging);
-            return Err(failure);
-        }
-    };
-    Ok(Xfer {
-        id: id.to_owned(),
-        parts,
-        size: bytes.len() as u64,
-        sha256: hex(&Sha256::digest(bytes)),
-    })
+    if published.is_err() {
+        let _ = fs::remove_dir_all(&staging);
+    }
+    published
 }
 
 /// Removes transfer `id`; a missing one is already removed.

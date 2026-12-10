@@ -945,7 +945,6 @@ impl Guest {
                 }
                 Err(failure) => return Err(failure),
             };
-            let bytes = fs::read(&archive_path)?;
             let id = hex(&Sha256::digest(json_bytes(&json!([
                 "capture",
                 control.root,
@@ -954,12 +953,12 @@ impl Guest {
                 attempt,
                 base
             ]))));
-            let archive = transfer::publish(&self.transfers, &id, &bytes)?;
+            let archive = transfer::publish(&self.transfers, &id, &mut File::open(&archive_path)?)?;
             let carry_file = self.run_dir(attempt).join("carry");
             let carry = match fs::read(&carry_file) {
                 Ok(raw) if !raw.is_empty() => {
                     let id = hex(&Sha256::digest(format!("carry {attempt}").as_bytes()));
-                    Some(transfer::publish(&self.transfers, &id, &raw)?.to_json())
+                    Some(transfer::publish(&self.transfers, &id, &mut raw.as_slice())?.to_json())
                 }
                 Ok(_) => None,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => None,
