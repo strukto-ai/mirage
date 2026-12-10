@@ -9,6 +9,9 @@ import type { NextcloudAccessor } from '../../accessor/nextcloud.ts'
 import { MAX_UPLOAD_CHUNKS, UPLOAD_CHUNK_SIZE } from './constants.ts'
 import { davRequest, davUrl, uploadsUrl } from './dav.ts'
 import { isNotFound, nextcloudKey } from './util.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.core.nextcloud.write')
 
 /**
  * Refuse a chunked upload's failed step as the file error a single PUT gives,
@@ -57,7 +60,7 @@ async function chunked(
     try {
       await davRequest(accessor, 'DELETE', folder)
     } catch (cleanup) {
-      console.debug(`Could not delete Nextcloud upload ${folder}`, cleanup)
+      logger.debug?.(`Could not delete Nextcloud upload ${folder} ${String(cleanup)}`)
     }
     throw error
   }

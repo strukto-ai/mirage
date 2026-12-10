@@ -56,6 +56,9 @@ import {
   type ScriptJSON,
   type TreeJSON,
 } from './serialize.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.workspace.session.session')
 
 // The file-creation mask a fresh shell starts with, as bash's.
 const FRESH_UMASK = 0o022
@@ -436,7 +439,7 @@ async function settle(child: Substitution): Promise<void> {
   try {
     await runCancellable(child.task, child.signal)
   } catch (error) {
-    console.debug('a kept process substitution was stopped', error)
+    logger.debug?.(`a kept process substitution was stopped ${String(error)}`)
     child.abort.abort()
   }
   await closeReaders(child.endpoint)
@@ -1348,7 +1351,7 @@ export class SessionState {
           try {
             await runCancellable(child.task, child.signal)
           } catch (error) {
-            console.debug('a kept process substitution was stopped', error)
+            logger.debug?.(`a kept process substitution was stopped ${String(error)}`)
             child.abort.abort()
           }
         }),
@@ -1597,7 +1600,7 @@ export class SessionState {
     const older = data.command_trees == null && data.commands != null
     const commands = commandsFromDict(data.command_trees ?? undefined, data.commands ?? undefined)
     if (older) {
-      console.warn(
+      logger.warn?.(
         `session ${data.session_id}: its command rules were saved in an older format, so it is ` +
           "closed and its approvals are dropped; recreate it to run its profile's rules",
       )

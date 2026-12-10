@@ -24,6 +24,9 @@ import { searchScope, targetEntries, validateQuery } from '../slug_tree/search.t
 import { difyPost } from './client.ts'
 import { segmentText } from './read.ts'
 import { DIFY_TREE, SLUG_NOUN } from './tree.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.dify.search')
 
 export const METHODS: Record<string, string> = {
   semantic: 'semantic_search',
@@ -165,7 +168,7 @@ function recordPath(
   try {
     normalized = normalizeSlug(rawPath, SLUG_NOUN)
   } catch (err) {
-    console.debug(`Skipping Dify record with invalid slug/name: ${rawPath}: ${String(err)}`)
+    logger.debug?.(`Skipping Dify record with invalid slug/name: ${rawPath}: ${String(err)}`)
     return null
   }
   const prefix = rstripSlash(mountPrefix)

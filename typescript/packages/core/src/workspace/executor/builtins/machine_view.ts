@@ -30,6 +30,9 @@ import { EXTERNAL_COMMANDS, WORKSPACE_PROVIDERS } from '../../../runtime/constan
 import { decodeText, encodeText } from '../../../shell/bytes.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { ExecutionNode } from '../../types.ts'
+import { getLogger } from '../../../utils/log.ts'
+
+const logger = getLogger('mirage.workspace.executor.builtins.machine_view')
 
 /** The header of the column that says which machine a row is about. */
 export const MACHINE_HEADER = 'MACHINE'
@@ -259,7 +262,7 @@ export async function readMachines(
       rows.push(answer.value)
       return
     }
-    console.debug(`${name}: ${scope.ids[at] ?? ''} not read:`, answer.reason)
+    logger.debug?.(`${name}: ${scope.ids[at] ?? ''} not read: ${String(answer.reason)}`)
     errors.push(`${name}: ${scope.ids[at] ?? ''}: machine did not answer\n`)
   })
   return [rows, errors.join('')]

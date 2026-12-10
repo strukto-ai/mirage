@@ -36,6 +36,9 @@ import { type ByteWindow } from '../../utils/ranges.ts'
 import type { JsonValue } from '../../types.ts'
 import { ApiError } from '../api/errors.ts'
 import type { DropboxConfig } from '../../vfs/dropbox/config.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.dropbox.client')
 
 // The Dropbox-API-Arg header carries JSON, and a header is a ByteString:
 // a path with a character past U+00FF makes fetch refuse the request.
@@ -238,7 +241,7 @@ export async function* dropboxDownloadStream(
     onResponse?.(loweredHeaders(r.headers))
   } catch (err) {
     await r.body?.cancel().catch((cancelErr: unknown) => {
-      console.debug(`Dropbox download ${path}: body cancel failed`, cancelErr)
+      logger.debug?.(`Dropbox download ${path}: body cancel failed ${String(cancelErr)}`)
     })
     throw err
   }

@@ -19,6 +19,9 @@ import { LoginRefusedError } from './errors.ts'
 import { loginSession } from './login.ts'
 import { servePipe } from './pipe.ts'
 import type { Login } from './types.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.server.ssh.forward')
 
 /**
  * Carry one forward to `port` on the loopback of the machine the login's
@@ -39,7 +42,7 @@ export async function serveForward(
     opened = await loginSession(registry, login, {}, 'forward')
   } catch (err) {
     if (!(err instanceof LoginRefusedError)) throw err
-    console.debug(`ssh: forward to port ${String(port)} refused: ${err.message}`)
+    logger.debug?.(`ssh: forward to port ${String(port)} refused: ${err.message}`)
     channel.end()
     return
   }

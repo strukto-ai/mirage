@@ -19,6 +19,9 @@ import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { searchFiles } from './api.ts'
 import { DropboxApiError } from './client.ts'
 import { checkPath, dropboxPathOf } from './paths.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.dropbox.search')
 
 /**
  * The files under `under` Dropbox search returns. Hits are
@@ -51,7 +54,7 @@ export async function filesContaining(
       results = out.paths
     } catch (err) {
       if (!(err instanceof DropboxApiError)) throw err
-      console.debug(`dropbox search failed (${String(err)}); reading every file`)
+      logger.debug?.(`dropbox search failed (${String(err)}); reading every file`)
       return null
     }
     const scopeLower = scopeApi.toLowerCase()

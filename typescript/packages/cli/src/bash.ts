@@ -16,12 +16,9 @@ import { statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { ENV_SESSION, ENV_WORKSPACE } from './env.ts'
 import { main as cliMain } from './main.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-/**
- * Opt in by assigning a debug sink, as Python's module logger is off until
- * configured: stdout carries the line's output.
- */
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.cli.bash')
 
 export const PROG = 'mirage-bash'
 

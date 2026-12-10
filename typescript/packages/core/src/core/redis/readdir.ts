@@ -21,6 +21,9 @@ import { rstripSlash } from '../../utils/slash.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import type { RedisAccessor } from '../../accessor/redis.ts'
 import { norm } from '../../utils/path.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.redis.readdir')
 
 export async function readdir(accessor: RedisAccessor, path: PathSpec): Promise<FileStat[]> {
   // A pattern spec addresses the directory whose entries the glob filters,
@@ -67,7 +70,7 @@ async function* scanPaths(
       const message = error instanceof Error ? error.message : ''
       if (!/\bsscan\b/i.test(message) || !/\b(?:noperm|unknown command)\b/i.test(message))
         throw error
-      console.debug('Redis directory scan unavailable:', error)
+      logger.debug?.(`Redis directory scan unavailable: ${String(error)}`)
     }
   } else {
     for (const key of await store.listFiles(base)) yield [key, false]

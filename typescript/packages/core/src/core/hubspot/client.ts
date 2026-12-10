@@ -18,6 +18,9 @@ import { isRecord } from '../../utils/records.ts'
 import { apiRequest, type RetryPolicy } from '../api/client.ts'
 import { MAX_BATCH, PAGE_SIZE } from './constants.ts'
 import { HubSpotApiError } from './errors.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.hubspot.client')
 
 export type Row = JsonObject
 
@@ -38,7 +41,7 @@ function errorOf(response: Response, text: string): Error {
     const body = JSON.parse(text) as unknown
     if (isRecord(body) && typeof body.message === 'string') said = body.message
   } catch (err) {
-    console.debug(`HubSpot error body has no message: ${String(err)}`)
+    logger.debug?.(`HubSpot error body has no message: ${String(err)}`)
   }
   return new HubSpotApiError(
     `HubSpot API error: ${String(response.status)} ${said}`,

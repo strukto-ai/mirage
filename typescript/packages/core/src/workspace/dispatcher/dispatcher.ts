@@ -197,6 +197,9 @@ import {
 import { type HeldFile, READ_AHEAD_BYTES, ReadBatch } from './read_batch.ts'
 import { sees } from './reader.ts'
 import { LentPayload, memoryAnswered, primed, served, withMemory } from './stream.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.workspace.dispatcher.dispatcher')
 
 /**
  * Whether a completed write op was an append of no bytes. That is an open for
@@ -234,7 +237,7 @@ async function isDirectory(mount: MountEntry, path: PathSpec): Promise<boolean> 
     return found?.type === FileType.DIRECTORY
   } catch (err) {
     if (!isMissingPath(err) && !isEnotdir(err)) throw err
-    console.debug(`walk guard at ${path.virtual}: ${String(err)}`)
+    logger.debug?.(`walk guard at ${path.virtual}: ${String(err)}`)
     return false
   }
 }
@@ -366,7 +369,7 @@ async function folderHeld(mount: MountEntry, path: string, name: string): Promis
   } catch (err) {
     if (isMissError(err)) return Checked.MISSING
     if (!isFsError(err)) throw err
-    console.debug(`${base}/${name} not checked: ${String(err)}`)
+    logger.debug?.(`${base}/${name} not checked: ${String(err)}`)
     return Checked.UNCHECKED
   }
 }
@@ -605,7 +608,7 @@ async function madeAbove(
         node = parent(node)
         continue
       }
-      console.debug(`mkdir -p walk stops at ${node}: ${String(err)}`)
+      logger.debug?.(`mkdir -p walk stops at ${node}: ${String(err)}`)
     }
     break
   }
@@ -1686,7 +1689,7 @@ export class Dispatcher {
       try {
         await this.dateMade(made, true)
       } catch (cleanup) {
-        console.debug(`timing after a failed ${name}: ${String(cleanup)}`)
+        logger.debug?.(`timing after a failed ${name}: ${String(cleanup)}`)
       }
       throw err
     }
@@ -2023,7 +2026,7 @@ export class Dispatcher {
         call = await this.walk('read', path, [], {}, null, undefined, issuer, caller)
         this.follow(call)
       } catch (err) {
-        console.debug(`read-ahead passes over ${path.virtual}: ${String(err)}`)
+        logger.debug?.(`read-ahead passes over ${path.virtual}: ${String(err)}`)
         continue
       }
       const mount = this.namespace.tryMountFor(call.path.virtual)
@@ -2103,7 +2106,7 @@ export class Dispatcher {
           settle = resolve
         })
         answers.catch((err: unknown) => {
-          console.debug(`read-ahead batch failed: ${String(err)}`)
+          logger.debug?.(`read-ahead batch failed: ${String(err)}`)
         })
         // Each fill takes its generation, and the place its records start,
         // before the one request goes out: a write landing while it runs
@@ -2134,7 +2137,7 @@ export class Dispatcher {
         }
         for (const outcome of await Promise.allSettled(fills)) {
           if (outcome.status === 'rejected') {
-            console.debug(`read-ahead dropped: ${String(outcome.reason)}`)
+            logger.debug?.(`read-ahead dropped: ${String(outcome.reason)}`)
           }
         }
       }
@@ -2192,7 +2195,7 @@ export class Dispatcher {
         room -= row.size
         admitted.push([path, call, boundary])
       } catch (err) {
-        console.debug(`read-ahead leaves ${path.virtual} to its read: ${String(err)}`)
+        logger.debug?.(`read-ahead leaves ${path.virtual} to its read: ${String(err)}`)
       }
     }
     if (admitted.length === 0) return held
@@ -2204,7 +2207,7 @@ export class Dispatcher {
         heldBytes,
       )
     } catch (err) {
-      console.debug(`read-ahead on ${mount.prefix} dropped: ${String(err)}`)
+      logger.debug?.(`read-ahead on ${mount.prefix} dropped: ${String(err)}`)
       return held
     }
     for (const [path, call, boundary] of admitted) {
@@ -2220,7 +2223,7 @@ export class Dispatcher {
           call.issuer,
         )
       } catch (err) {
-        console.debug(`read-ahead leaves ${path.virtual} to its read: ${String(err)}`)
+        logger.debug?.(`read-ahead leaves ${path.virtual} to its read: ${String(err)}`)
         continue
       }
       if (answer instanceof Uint8Array && answer.byteLength > 0) {
@@ -3043,7 +3046,7 @@ export class Dispatcher {
         )) as Map<string, FileStat> | null
       } catch (err) {
         if (!isFsError(err)) throw err
-        console.debug(`walk count of ${root} lists instead: ${String(err)}`)
+        logger.debug?.(`walk count of ${root} lists instead: ${String(err)}`)
         found = null
       }
       if (found !== null) {
@@ -3072,7 +3075,7 @@ export class Dispatcher {
         )) as string[]
       } catch (err) {
         if (directory === root || !isFsError(err)) throw err
-        console.debug(`walk count skips ${directory}: ${String(err)}`)
+        logger.debug?.(`walk count skips ${directory}: ${String(err)}`)
         continue
       }
       // Maybe cut: listed in full once what is below it is counted, if the
@@ -3090,7 +3093,7 @@ export class Dispatcher {
           row = (await mount.call('stat', child)) as FileStat
         } catch (err) {
           if (!isFsError(err)) throw err
-          console.debug(`walk count skips ${child}: ${String(err)}`)
+          logger.debug?.(`walk count skips ${child}: ${String(err)}`)
           continue
         }
         if (row.type === FileType.DIRECTORY) pending.push([child, false])
@@ -3705,7 +3708,7 @@ export class Dispatcher {
         )
         enter()
         await finished.catch((err: unknown) => {
-          if (turn.late) console.warn(`${label} failed after its timeout: ${String(err)}`)
+          if (turn.late) logger.warn?.(`${label} failed after its timeout: ${String(err)}`)
         })
       }
       void keys.reduceRight<(holds: readonly KeyHold[]) => Promise<void>>(
@@ -4345,7 +4348,7 @@ export class Dispatcher {
       )
       await memory.beginLanding(recorded)
     } catch (err) {
-      console.warn(`staged files land without a record a restart could finish: ${String(err)}`)
+      logger.warn?.(`staged files land without a record a restart could finish: ${String(err)}`)
       await this.dropKept(recorded)
       return null
     }
@@ -4364,7 +4367,7 @@ export class Dispatcher {
       try {
         await memory.endLanding(landing.unit)
       } catch (err) {
-        console.debug(`landing ${landing.unit} stays recorded: ${String(err)}`)
+        logger.debug?.(`landing ${landing.unit} stays recorded: ${String(err)}`)
       }
     }
     await this.dropKept(landing)
@@ -4380,7 +4383,7 @@ export class Dispatcher {
         landing.files.flatMap((file) => (file.kept === null ? [] : [this.cache.remove(file.kept)])),
       )
     } catch (err) {
-      console.debug(`landing ${landing.unit} keeps its bytes until they expire: ${String(err)}`)
+      logger.debug?.(`landing ${landing.unit} keeps its bytes until they expire: ${String(err)}`)
     }
   }
 
@@ -4646,7 +4649,7 @@ export class Dispatcher {
           await manager.keepVersion(spec, version)
         }
       } catch (err) {
-        console.debug(`evicting after a failed ${name}: ${String(err)}`)
+        logger.debug?.(`evicting after a failed ${name}: ${String(err)}`)
       }
     }
     if (lost === null) return
@@ -4659,7 +4662,7 @@ export class Dispatcher {
         if (mount === null || taken(target, mount)) continue
         await mount.cacheManager?.keepVersion(PathSpec.fromStrPath(key), version)
       } catch (err) {
-        console.debug(`keeping ${key} after a refusal: ${String(err)}`)
+        logger.debug?.(`keeping ${key} after a refusal: ${String(err)}`)
       }
     }
   }
@@ -5088,7 +5091,7 @@ export class Dispatcher {
       await mount.call('setattr', parent, [], { mtime: nowIso() }, this.access)
     } catch (err) {
       if (!isFsError(err)) throw err
-      console.debug(`${parent} keeps its time: ${String(err)}`)
+      logger.debug?.(`${parent} keeps its time: ${String(err)}`)
       return
     }
     await this.changed(parent, FileChangeKind.UPDATE, null, { times: false })
@@ -5551,7 +5554,7 @@ export class Dispatcher {
           if (row === null || row === undefined) return
         } catch (err) {
           if (!isFsError(err)) throw err
-          console.debug(`mkdir -p stopped at ${spec.virtual}: ${String(err)}`)
+          logger.debug?.(`mkdir -p stopped at ${spec.virtual}: ${String(err)}`)
           return
         }
       }

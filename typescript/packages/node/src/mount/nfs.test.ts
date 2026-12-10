@@ -26,6 +26,7 @@ import { Workspace } from '../workspace.ts'
 import type * as ConstantsModule from './constants.ts'
 import { MountCore } from '@struktoai/mirage-core/mount/core'
 import { MirageNFSServer, mountArgs, unmountArgs } from './nfs.ts'
+import { onLog } from '@struktoai/mirage-core/test-utils'
 
 vi.mock('./constants.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof ConstantsModule>()),
@@ -383,7 +384,6 @@ describe('MirageNFSServer handles and shutdown', () => {
         await real(fd)
       })
       vi.spyOn(core, 'open').mockRejectedValue(new Error('gone'))
-      vi.spyOn(console, 'debug').mockImplementation(() => undefined)
       const reply = client.call(NFS, 6, concat([opaque(handle), u64(0), u32(10)]))
       await new Promise((resolve) => setTimeout(resolve, 20))
       finish()
@@ -458,7 +458,6 @@ describe('MirageNFSServer handles and shutdown', () => {
     await ws.shell('mkdir -p /docs && echo hi > /docs/a.txt')
     const [server, core, socket, client] = await serve(ws)
     vi.spyOn(core, 'readlink').mockResolvedValue('bad\uDCFF')
-    vi.spyOn(console, 'debug').mockImplementation(() => undefined)
     try {
       const reply = await client.call(NFS, 5, opaque(await client.handle('docs', 'a.txt')))
       expect(reply.u32()).toBe(5)
@@ -497,7 +496,8 @@ describe('MirageNFSServer handles and shutdown', () => {
         throw new Error('gone')
       })
     })
-    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
+    const debug = vi.fn()
+    const stopLog = onLog('mirage.mount.nfs', 'debug', debug)
     void client.call(NFS, 1, opaque(root))
     await asked
     socket.destroy()
@@ -505,6 +505,7 @@ describe('MirageNFSServer handles and shutdown', () => {
     finish()
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(debug.mock.calls.flat().join('\n')).not.toContain('failed')
+    stopLog()
   })
 })
 

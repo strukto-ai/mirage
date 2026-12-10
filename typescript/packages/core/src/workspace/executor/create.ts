@@ -25,6 +25,9 @@ import { SyncModeNotImplementedError } from '../../machine/sync/errors.ts'
 import { closeQuietly, drain, OutputStream, sliceStream } from '../../io/stream.ts'
 import type { SessionState } from '../session/session.ts'
 import { hasAborted, makeAbortError } from '../../utils/abort.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.workspace.executor.create')
 
 /**
  * Write or append, giving a newly created file the umask's mode.
@@ -82,7 +85,7 @@ async function reachedPipe(dispatch: DispatchFn, path: string | null): Promise<P
     ;[stat] = await dispatch('stat', scope)
   } catch (err) {
     if (!isFsError(err)) throw err
-    console.debug(`written descriptor ${path} is gone: ${String(err)}`)
+    logger.debug?.(`written descriptor ${path} is gone: ${String(err)}`)
     return null
   }
   return stat instanceof FileStat && stat.type === FileType.FIFO ? scope : null
@@ -234,7 +237,7 @@ export async function soleStream<T>(
     await dispatch('stat', file.where, [], { admit_only: true }, report)
   } catch (err) {
     if (!isFsError(err)) throw err
-    console.debug(`write target ${file.scope.rawPath} has no store: ${String(err)}`)
+    logger.debug?.(`write target ${file.scope.rawPath} has no store: ${String(err)}`)
     return write(false)
   }
   const store = report.store ?? file.where.virtual
@@ -254,7 +257,7 @@ async function sizeOf(dispatch: DispatchFn, scope: PathSpec): Promise<number | n
     ;[stat] = await dispatch('stat', scope)
   } catch (err) {
     if (!isFsError(err)) throw err
-    console.debug(`write target ${scope.rawPath} has no stat: ${String(err)}`)
+    logger.debug?.(`write target ${scope.rawPath} has no stat: ${String(err)}`)
     return null
   }
   return stat instanceof FileStat ? stat.size : null
@@ -287,7 +290,7 @@ async function isDevice(dispatch: DispatchFn, scope: PathSpec): Promise<boolean>
     ;[stat] = await dispatch('stat', scope)
   } catch (err) {
     if (!isFsError(err)) throw err
-    console.debug(`read target ${scope.rawPath} has no stat: ${String(err)}`)
+    logger.debug?.(`read target ${scope.rawPath} has no stat: ${String(err)}`)
     return false
   }
   return stat instanceof FileStat && stat.type === FileType.CHAR_DEVICE
@@ -354,7 +357,7 @@ async function statOf(dispatch: DispatchFn, scope: PathSpec): Promise<FileStat |
     ;[stat] = await dispatch('stat', scope)
   } catch (err) {
     if (isAborting(err) || err instanceof SyncModeNotImplementedError) throw err
-    console.debug(`redirect fstat probe failed at ${scope.rawPath}: ${String(err)}`)
+    logger.debug?.(`redirect fstat probe failed at ${scope.rawPath}: ${String(err)}`)
     return null
   }
   return stat instanceof FileStat ? stat : null

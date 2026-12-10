@@ -27,6 +27,9 @@ import { TokenManager as OAuthTokenManager } from '../api/oauth.ts'
 import { BOX_API_BASE, BOX_TOKEN_URL, BOX_UPLOAD_BASE, TOKEN_BUFFER_SECONDS } from './constants.ts'
 import { ApiError } from '../api/errors.ts'
 import type { BoxConfig } from '../../vfs/box/config.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.box.client')
 
 function tokenUrlOf(config: BoxConfig): string {
   return config.endpoint !== undefined && config.endpoint !== ''
@@ -66,7 +69,7 @@ export function conflictOf(text: string): string | null {
   try {
     body = JSON.parse(text)
   } catch (err) {
-    console.debug(`Box error body is not JSON: ${String(err)}`)
+    logger.debug?.(`Box error body is not JSON: ${String(err)}`)
     return null
   }
   const info = (body as { context_info?: { conflicts?: unknown } } | null)?.context_info
@@ -430,7 +433,7 @@ export async function boxUploadSession(
       const signal = AbortSignal.timeout(Math.ceil((tm.timeout ?? DEFAULT_TIMEOUT) * 1000))
       await boxDelete(tm, endpoints.abort, undefined, {}, signal)
     } catch (cleanup) {
-      console.debug('Could not abort Box upload session', cleanup)
+      logger.debug?.(`Could not abort Box upload session ${String(cleanup)}`)
     }
     throw error
   } finally {

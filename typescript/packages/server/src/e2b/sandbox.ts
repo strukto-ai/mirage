@@ -6,6 +6,9 @@ import { HttpError } from '../errors.ts'
 import * as constants from './constants.ts'
 import { SandboxNotRunning } from './errors.ts'
 import type { StartCommand } from './connect.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.server.e2b.sandbox')
 
 /**
  * One sandbox as any host stores it. `sandboxId` is what the E2B SDK sends
@@ -147,7 +150,7 @@ export class Sandbox {
   async stop(): Promise<void> {
     if (!this.stopped.aborted) this.stopping.abort(new SandboxNotRunning())
     if (!(await settledWithin(Promise.allSettled(this.files), ABORT_JOIN_MS / 1000))) {
-      console.debug('sandbox still has file operations after cancellation')
+      logger.debug?.('sandbox still has file operations after cancellation')
     }
   }
 
@@ -165,7 +168,7 @@ export class Sandbox {
       })
       .catch((error: unknown) => {
         if (signal.aborted && error !== signal.reason) {
-          console.debug('sandbox file operation ended after cancellation:', error)
+          logger.debug?.(`sandbox file operation ended after cancellation: ${String(error)}`)
         }
       })
     try {

@@ -19,6 +19,9 @@ import { createRemoteJWKSet } from 'jose'
 import { AuthMode, PROTECTED_RESOURCE_PATH, type AuthConfig } from './config.ts'
 import { JWTVerificationError, verifyJwt } from './jwt.ts'
 import { errorResponse, HttpError } from '../errors.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.server.auth.middleware')
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -85,7 +88,7 @@ export function authenticator(
 }
 
 async function unauthorized(reply: FastifyReply, reason: string): Promise<void> {
-  console.warn(`rejecting request from ${reply.request.ip}: ${reason}`)
+  logger.warn?.(`rejecting request from ${reply.request.ip}: ${reason}`)
   await errorResponse(
     reply,
     new HttpError('unauthorized', 'unauthorized', { headers: { 'WWW-Authenticate': 'Bearer' } }),
@@ -99,7 +102,7 @@ export function registerAuth(
 ): void {
   app.decorateRequest('account', null)
   if (check === null) {
-    console.warn(
+    logger.warn?.(
       'daemon starting without bearer auth; anyone who can reach it can drive it. ' +
         'Set MIRAGE_AUTH_TOKEN or use a non-local MIRAGE_AUTH_MODE to enforce authentication.',
     )
@@ -134,7 +137,7 @@ export function registerE2BAuth(
         ? 'missing or unconfigured API key'
         : await check(`${BEARER_PREFIX}${key}`)
     if (typeof answer === 'string') {
-      console.warn(`rejecting request from ${req.ip}: ${answer}`)
+      logger.warn?.(`rejecting request from ${req.ip}: ${answer}`)
       void reply.code(401).send({ code: 401, message: 'unauthorized' })
       return
     }

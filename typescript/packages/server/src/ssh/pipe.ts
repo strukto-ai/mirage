@@ -16,6 +16,9 @@ import type { ServerChannel } from 'ssh2'
 import type { WorkspaceEntry, WorkspaceRegistry } from '../registry.ts'
 import { stillServed } from './login.ts'
 import { ChannelOutput, deliver } from './stream.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.server.ssh.pipe')
 
 const decoder = new TextDecoder()
 
@@ -44,7 +47,7 @@ export async function servePipe(
     if (hung || !stillServed(registry, entry)) return
     hung = true
     ws.hangup(sessionId).catch((err: unknown) => {
-      console.debug(`ssh: ${door} hangup failed`, err)
+      logger.debug?.(`ssh: ${door} hangup failed ${String(err)}`)
     })
   }
   channel.once('close', onClose)
@@ -60,18 +63,18 @@ export async function servePipe(
     try {
       const result = await deliver(execution, async (data, stderr) => {
         if (stderr) {
-          console.debug(`ssh: ${door}: ${decoder.decode(data)}`)
+          logger.debug?.(`ssh: ${door}: ${decoder.decode(data)}`)
           return
         }
         await output.write(data)
       })
-      console.debug(`ssh: ${door} ended: ${String(result.exitCode)}`)
+      logger.debug?.(`ssh: ${door} ended: ${String(result.exitCode)}`)
       return result.exitCode
     } finally {
       await execution.close()
     }
   } catch (err) {
-    console.debug(`ssh: ${door} ended`, err)
+    logger.debug?.(`ssh: ${door} ended ${String(err)}`)
     return 1
   } finally {
     channel.off('close', onClose)

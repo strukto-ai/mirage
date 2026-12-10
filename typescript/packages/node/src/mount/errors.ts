@@ -17,6 +17,9 @@ import { classify } from '@struktoai/mirage-core/errors/index'
 import { messageCondition } from '@struktoai/mirage-core/mount/errors'
 import { PolicyDenied } from '@struktoai/mirage-core/policy/errors'
 import { constants as osConstants } from 'node:os'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.mount.errors')
 
 // The kernel reads host errno numbers. Only this boundary needs the
 // platform-specific mapping; FUSE callbacks negate its positive result.
@@ -62,7 +65,9 @@ const CONDITION_ERRNO: Record<FsCondition, number> = {
  */
 export function classifyErrno(err: unknown): number {
   if (err instanceof PolicyDenied && err.decision !== null) {
-    console.info(`policy ${err.decision.policy} refused ${err.virtualPath}: ${err.decision.reason}`)
+    logger.info?.(
+      `policy ${err.decision.policy} refused ${err.virtualPath}: ${err.decision.reason}`,
+    )
   }
   const condition = classify(err)
   if (condition !== null) return CONDITION_ERRNO[condition]
@@ -75,7 +80,7 @@ export function classifyErrno(err: unknown): number {
   const named = messageCondition(err)
   if (named !== null) return CONDITION_ERRNO[named]
   // A bug in the core would otherwise read only as "I/O error".
-  if (code === undefined) console.warn(`unclassified mount error: ${String(err)}`)
+  if (code === undefined) logger.warn?.(`unclassified mount error: ${String(err)}`)
   return osConstants.errno.EIO
 }
 

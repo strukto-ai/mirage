@@ -12,6 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { getLogger } from '../../../utils/log.ts'
+
+const logger = getLogger('mirage.runtime.python.pyodide.watchdog')
+
 /** How often a run's memory is read while it is in flight. */
 export const WATCH_INTERVAL_MS = 50
 
@@ -49,7 +53,7 @@ export function watchMemory(
       used = await memory()
     } catch (err) {
       // The worker is gone or going; whatever stopped it reports why.
-      console.debug(`pyodide memory read failed: ${String(err)}`)
+      logger.debug?.(`pyodide memory read failed: ${String(err)}`)
       return
     }
     if (watch.stopped || used <= limit) return

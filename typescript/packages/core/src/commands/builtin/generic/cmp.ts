@@ -30,6 +30,9 @@ import { STDIN_OPERAND } from '../utils/constants.ts'
 import { isStdin, stdinStream } from '../utils/stream.ts'
 import { extraOperandError, missingOperandError } from '../../spec/usage.ts'
 import { CommandName, type FlagValue } from '../../spec/types.ts'
+import { getLogger } from '../../../utils/log.ts'
+
+const logger = getLogger('mirage.commands.builtin.generic.cmp')
 
 const ENC = new TextEncoder()
 
@@ -123,7 +126,7 @@ async function sizesDiffer(
       size = await sizeOf(p)
     } catch (err) {
       if (!isFsError(err)) throw err
-      console.debug(`cmp: no size for ${p.virtual}: ${String(err)}`)
+      logger.debug?.(`cmp: no size for ${p.virtual}: ${String(err)}`)
       return false
     }
     if (size === null) return false
@@ -300,7 +303,7 @@ export async function cmpGeneric(
             sizes[index] = await lengthOf(path)
           } catch (err) {
             if (!isFsError(err)) throw err
-            console.debug(`cmp: no size for ${path.virtual}: ${String(err)}`)
+            logger.debug?.(`cmp: no size for ${path.virtual}: ${String(err)}`)
           }
         }
       }

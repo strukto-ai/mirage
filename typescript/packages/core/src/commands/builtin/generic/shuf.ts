@@ -40,6 +40,9 @@ import {
 } from '../../../rs/stream.ts'
 import { YieldBudget } from '../../../io/yield_budget.ts'
 import { type IdSource, SystemIdSource } from '../../../utils/ids.ts'
+import { getLogger } from '../../../utils/log.ts'
+
+const logger = getLogger('mirage.commands.builtin.generic.shuf')
 
 const ENC = new TextEncoder()
 
@@ -211,7 +214,7 @@ class ShufHost {
     }
     this.spools.clear()
     if (failures.length > 0) {
-      for (const error of failures.slice(1)) console.debug('shuf cleanup failed:', error)
+      for (const error of failures.slice(1)) logger.debug?.(`shuf cleanup failed: ${String(error)}`)
       throw failures[0]
     }
   }

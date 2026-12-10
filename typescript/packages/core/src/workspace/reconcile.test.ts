@@ -36,7 +36,7 @@ const ENC = new TextEncoder()
 import { enotsup } from '../errors/fs.ts'
 import { Reconciler } from './reconcile.ts'
 import { commandScope } from '../cache/index/scope.ts'
-import { ops } from '../test-utils.ts'
+import { ops, onLog } from '../test-utils.ts'
 import { Workspace } from './workspace/workspace.ts'
 import { VersionedVFS, versionedWorkspace } from '../../tests/workspace/fixtures/versioned_vfs.ts'
 
@@ -876,15 +876,20 @@ describe('the listing version gate', () => {
     const vfs = new VersionedVFS('mount')
     if (outcome === 'enoent') vfs.rejects = enoent('/m')
     else vfs.remote = null
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-    await withVersioned(vfs, async ({ mount, rec }) => {
-      await store(mount, '/m/a', 'v1')
-      expect(await inCommand(rec, mount, '/m/a', 'v1')).toBe(false)
-      expect(vfs.stats).toEqual(['/m'])
-      expect((await mount.indexStore.listDir('/m/a')).version).toBe('v1')
-      const logged = warn.mock.calls.map((c) => String(c[0]))
-      expect(logged).toEqual([])
-    })
+    const debug = vi.fn()
+    const stopLog = onLog('mirage.workspace.reconcile', 'debug', debug)
+    try {
+      await withVersioned(vfs, async ({ mount, rec }) => {
+        await store(mount, '/m/a', 'v1')
+        expect(await inCommand(rec, mount, '/m/a', 'v1')).toBe(false)
+        expect(vfs.stats).toEqual(['/m'])
+        expect((await mount.indexStore.listDir('/m/a')).version).toBe('v1')
+        const logged = debug.mock.calls.map((c) => String(c[0]))
+        expect(logged).toEqual([])
+      })
+    } finally {
+      stopLog()
+    }
   })
 
   it.each([
@@ -902,13 +907,18 @@ describe('the listing version gate', () => {
   it('refuses silently without a stat op', async () => {
     const vfs = new VersionedVFS('mount')
     vfs.hasStat = false
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-    await withVersioned(vfs, async ({ mount, rec, asked }) => {
-      await store(mount, '/m/a', 'v1')
-      expect(await inCommand(rec, mount, '/m/a', 'v1')).toBe(false)
-      expect(asked).toEqual(['stat'])
-      expect(warn).not.toHaveBeenCalled()
-    })
+    const debug = vi.fn()
+    const stopLog = onLog('mirage.workspace.reconcile', 'debug', debug)
+    try {
+      await withVersioned(vfs, async ({ mount, rec, asked }) => {
+        await store(mount, '/m/a', 'v1')
+        expect(await inCommand(rec, mount, '/m/a', 'v1')).toBe(false)
+        expect(asked).toEqual(['stat'])
+        expect(debug).not.toHaveBeenCalled()
+      })
+    } finally {
+      stopLog()
+    }
   })
 
   it('never shares a check sent before the command began', async () => {
@@ -1006,7 +1016,6 @@ describe('the listing version gate', () => {
     const vfs = new VersionedVFS('mount')
     vfs.hold()
     vfs.rejects = new Error('backend down')
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     await withVersioned(vfs, async ({ mount, rec }) => {
       await store(mount, '/m/a', 'v1')
       let open = (): void => undefined

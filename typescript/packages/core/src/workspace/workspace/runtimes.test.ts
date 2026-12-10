@@ -20,8 +20,8 @@ import { PythonRuntime } from '../../runtime/python/base.ts'
 import type { OutputFn, Program, RunResult } from '../../runtime/types.ts'
 import { MountMode } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
-import { logger } from './runtimes.ts'
 import { Workspace } from './workspace.ts'
+import { onLog } from '../../test-utils.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -270,7 +270,9 @@ describe('addMachine', () => {
 describe('shadowed captures', () => {
   it('logs a capture that never wins', async () => {
     const said: string[] = []
-    logger.warn = (message) => said.push(message)
+    const stopLog = onLog('mirage.workspace.workspace.runtimes', 'warn', (message) =>
+      said.push(message),
+    )
     const ws = workspace(new Engine('a'), new Engine('b'))
     try {
       ws.addMachine('box', new Box('box', 'python3'))
@@ -282,14 +284,16 @@ describe('shadowed captures', () => {
         "machine 'b' runs 'python' only when a route names it: 'a', listed before it, takes it",
       ])
     } finally {
-      delete logger.warn
+      stopLog()
       await ws.close()
     }
   })
 
   it('logs a capture only while no route policy can reach it', async () => {
     const said: string[] = []
-    logger.warn = (message) => said.push(message)
+    const stopLog = onLog('mirage.workspace.workspace.runtimes', 'warn', (message) =>
+      said.push(message),
+    )
     const ws = new Workspace(
       { '/': new RAMVFS() },
       {
@@ -306,7 +310,7 @@ describe('shadowed captures', () => {
         "machine 'a' runs 'python' only when a route names it: 'box', listed before it, takes it",
       )
     } finally {
-      delete logger.warn
+      stopLog()
       await ws.close()
     }
   })

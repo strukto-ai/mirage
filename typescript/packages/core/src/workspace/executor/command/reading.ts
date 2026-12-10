@@ -29,6 +29,7 @@ import { SLASH_KEEPS_LAST } from '../../lookup/index.ts'
 import type { MountRegistry } from '../../mount/registry.ts'
 import { commandTree } from './routing.ts'
 import type { LineReading } from './types.ts'
+import { getLogger } from '../../../utils/log.ts'
 
 type WordGrammar = [WordKind, string | null, PathSpec | null]
 
@@ -53,7 +54,7 @@ function leafGrammar(
   ])
 }
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.executor.command.reading')
 
 // The find actions whose next word is a file the run writes.
 const FIND_WRITES: ReadonlySet<string> = new Set(['-fprint', '-fprint0', '-fprintf', '-fls'])

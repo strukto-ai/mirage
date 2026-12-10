@@ -38,6 +38,9 @@ import {
   timeTestsFailing,
 } from './find_eval.ts'
 import { type FindArgs, type FindEntry, type PrintfKind } from './types.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.generic.find')
 
 export interface WalkFindDeps {
   readdir: (spec: PathSpec, nofollow?: boolean, limit?: number) => Promise<string[]>
@@ -275,7 +278,7 @@ export async function* walkFind(
       if (isEnoent(err)) {
         // Only vanished dirs are skipped; API errors (rate limit, auth)
         // propagate.
-        console.debug(`find: ${p} vanished before its listing: ${String(err)}`)
+        logger.debug?.(`find: ${p} vanished before its listing: ${String(err)}`)
         return []
       }
       if (isEacces(err) && deps.unreadable !== undefined) {
@@ -455,7 +458,7 @@ async function otherSide(
   } catch (err) {
     // A link whose chain fails to resolve leads nowhere.
     if (!isEntryError(err)) throw err
-    console.debug(`find: link ${path} leads nowhere: ${String(err)}`)
+    logger.debug?.(`find: link ${path} leads nowhere: ${String(err)}`)
     return ['l', null]
   }
   return target !== null ? [printfKind(target), target] : ['l', null]

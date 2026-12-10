@@ -32,6 +32,9 @@ import type {
   PrintfKind,
   Regex,
 } from './types.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.generic.find_eval')
 
 const ACCESS_BITS = { r: 0o400, w: 0o200, x: 0o100 } as const
 const PERMISSION_BITS = 0o7777
@@ -167,7 +170,7 @@ function test(node: PredNode, entry: FindEntry): boolean | null {
         return node.real(entry.key).includes(node.path)
       } catch (err) {
         if (!(err instanceof CycleError)) throw err
-        console.debug(`find: ${entry.key} leads nowhere: ${String(err)}`)
+        logger.debug?.(`find: ${entry.key} leads nowhere: ${String(err)}`)
         return false
       }
     default:

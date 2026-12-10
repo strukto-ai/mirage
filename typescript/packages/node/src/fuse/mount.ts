@@ -33,6 +33,9 @@ import { checkMountpoint, FSKIT_MOUNT_ROOT, prepareBackend } from './backend.ts'
 import { UNMOUNT_POLL_MS, UNMOUNT_TIMEOUT_MS } from './constants.ts'
 import { MirageFS } from './fs.ts'
 import { serve, unserve } from '../machine/program.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.fuse.mount')
 
 export interface FuseHandle {
   mountpoint: string
@@ -279,7 +282,7 @@ export function forceUnmount(mountpoint: string): void {
     }
   } catch (err) {
     // Best effort: the caller already tried the clean path.
-    console.debug(`fuse: force unmount of ${mountpoint} failed: ${String(err)}`)
+    logger.debug?.(`fuse: force unmount of ${mountpoint} failed: ${String(err)}`)
   }
 }
 

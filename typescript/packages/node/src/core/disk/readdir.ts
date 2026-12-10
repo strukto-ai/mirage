@@ -24,6 +24,9 @@ import { wallNs } from '@struktoai/mirage-core/utils/dates'
 import { folderVersion } from './listing_version.ts'
 import { linkOf, statOf } from './stat.ts'
 import { readEntries, resolveInside, shownTarget } from './utils.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.core.disk.readdir')
 
 /**
  * An entry as `stat` answers it, null for one removed during the scan or a
@@ -44,7 +47,7 @@ async function rowOf(
     return target === null ? null : linkOf(entry.name, st, target)
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
-    console.debug(`${nodePath.join(full, entry.name)} left during the scan: ${String(err)}`)
+    logger.debug?.(`${nodePath.join(full, entry.name)} left during the scan: ${String(err)}`)
     return null
   }
 }

@@ -21,6 +21,9 @@ import type { WorkspaceEntry, WorkspaceRegistry } from '../registry.ts'
 import { ACCOUNT_OPTION, PROFILE_OPTION } from './constants.ts'
 import { LoginRefusedError } from './errors.ts'
 import type { ChannelRequest, Login } from './types.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.server.ssh.login')
 
 export function newSessionId(): string {
   return `ssh_${randomBytes(6).toString('hex')}`
@@ -87,7 +90,7 @@ export function loginEntry(
   try {
     name = keyAccount(account)
   } catch (err) {
-    console.warn(
+    logger.warn?.(
       `ssh: refusing ${workspaceId}: ${err instanceof Error ? err.message : String(err)}`,
     )
     return null
@@ -154,7 +157,7 @@ export async function loginSession(
     await openSession(entry.runner.ws, sessionId, env, keyProfile(login.profile), registry)
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
-    console.warn(`${door}: cannot open a session on ${login.username}: ${message}`)
+    logger.warn?.(`${door}: cannot open a session on ${login.username}: ${message}`)
     throw new LoginRefusedError(`cannot open a session: ${message}`)
   }
   return [entry, sessionId]

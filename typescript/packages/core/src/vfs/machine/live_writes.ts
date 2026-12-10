@@ -18,6 +18,9 @@ import type { Landing } from '../../core/machine/types.ts'
 import { unlink as machineUnlink } from '../../core/machine/unlink.ts'
 import { isMissingPath } from '../../errors/fs.ts'
 import type { PathSpec } from '../../types.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.vfs.machine.live_writes')
 
 /**
  * The key a removal of a name on a machine is under while it runs. Mirrors
@@ -47,7 +50,7 @@ async function unlinkOlder(
     await machineUnlink(accessor, machine, path)
   } catch (err) {
     if (!isMissingPath(err)) throw err
-    console.debug(`${path.virtual} already gone from ${machine}:`, err)
+    logger.debug?.(`${path.virtual} already gone from ${machine}: ${String(err)}`)
   }
 }
 
@@ -163,7 +166,7 @@ export class LiveWrites {
       await this.settle(path)
     } catch (err) {
       if (landed) throw err
-      console.debug(`older copies of ${key} kept:`, err)
+      logger.debug?.(`older copies of ${key} kept: ${String(err)}`)
     }
   }
 

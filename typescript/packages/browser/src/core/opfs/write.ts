@@ -19,6 +19,9 @@ import { VFSName } from '@struktoai/mirage-core/types'
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import type { OPFSAccessor } from '../../accessor/opfs.ts'
 import { openError, resolveFileHandle, toWritableChunk } from './utils.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.core.opfs.write')
 
 export async function write(
   accessor: OPFSAccessor,
@@ -45,7 +48,7 @@ export async function write(
     await writable.close()
   } catch (error) {
     await writable.abort().catch((cleanup: unknown) => {
-      console.debug('Could not abort OPFS write', cleanup)
+      logger.debug?.(`Could not abort OPFS write ${String(cleanup)}`)
     })
     throw error
   }

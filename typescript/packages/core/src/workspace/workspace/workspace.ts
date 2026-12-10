@@ -255,6 +255,9 @@ import type {
   WorkspaceOptions,
 } from './types.ts'
 import { forkForCall } from './utils.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.workspace.workspace.workspace')
 
 export { ExecuteResult } from './types.ts'
 export type { ExecuteOptions, MountSpec, SessionExecuteOptions, WorkspaceOptions } from './types.ts'
@@ -2147,7 +2150,7 @@ export class Workspace {
     try {
       landings = await this.meta.lapsedLandings()
     } catch (err) {
-      console.warn(`could not read the staged writes a crash cut off: ${String(err)}`)
+      logger.warn?.(`could not read the staged writes a crash cut off: ${String(err)}`)
       return
     }
     if (landings.length === 0) return
@@ -2159,7 +2162,7 @@ export class Workspace {
           try {
             await this.finishLanding(landing)
           } catch (err) {
-            console.warn(
+            logger.warn?.(
               `could not finish the staged writes a crash cut off; the next start tries again: ${String(err)}`,
             )
           }
@@ -2181,7 +2184,7 @@ export class Workspace {
       const hint = this.cache.outlivesProcess
         ? ''
         : ' (a Redis cache keeps staged writes, so a restart can finish them)'
-      console.warn(
+      logger.warn?.(
         `a crash cut off staged writes; these files may hold their old content or part of the new: ${unfinished.join(', ')}${hint}`,
       )
     }
@@ -3227,7 +3230,7 @@ export class Workspace {
       await ws.installFingerprints(state, options.driftPolicy ?? DriftPolicy.STRICT)
     } catch (err) {
       await ws.close().catch((closeError: unknown) => {
-        console.debug('restore not closed:', closeError)
+        logger.debug?.(`restore not closed: ${String(closeError)}`)
       })
       throw err
     }
@@ -3330,7 +3333,7 @@ export class Workspace {
       // A refused restore closes what it started, a profile program's
       // runtime among them, and lets go of the clocks.
       await ws.close().catch((closeError: unknown) => {
-        console.debug('restore not closed:', closeError)
+        logger.debug?.(`restore not closed: ${String(closeError)}`)
       })
       throw err
     }

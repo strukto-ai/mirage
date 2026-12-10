@@ -12,7 +12,6 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { logger } from '../handle.ts'
 import {
   NO_WEBSOCKET,
   RELAY_EXEC,
@@ -31,6 +30,9 @@ import type {
   RelaySocket,
 } from './types.ts'
 import { rstripSlash } from '../../utils/slash.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.machine.cloudflare_container.relay')
 
 /**
  * The object a text frame carries, or null for a frame that is not one. Its

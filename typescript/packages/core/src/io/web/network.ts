@@ -14,6 +14,9 @@
 
 import { type Egress, liveEgress } from '../gateway.ts'
 import { type NetworkSetting, networkBound, networkLets, networkRoute } from '../network.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.io.web.network')
 
 // The schemes that reach a host; data:, blob: and the like never leave the page.
 export const REACHING = new Set(['http:', 'https:', 'ws:', 'wss:'])
@@ -165,7 +168,7 @@ function judged(input: RequestInfo | URL): RequestInfo | URL {
   try {
     to = routed(input)
   } catch (err) {
-    console.debug('network:', err)
+    logger.debug?.(`network: ${String(err)}`)
     throw new TypeError('Failed to fetch')
   }
   if (!lets(to instanceof Request ? to.url : to)) throw new TypeError('Failed to fetch')

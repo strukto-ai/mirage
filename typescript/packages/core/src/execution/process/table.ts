@@ -10,6 +10,9 @@ import { SIGCHLD, SIGCONT, SIGHUP, SIGKILL, SIGSTOP } from '../../shell/constant
 import { asyncContextIsolatesTasks } from '../../utils/async_context.ts'
 import { systemNow } from '../../utils/clock.ts'
 import { SignalStop } from '../../utils/abort.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.execution.process.table')
 
 /**
  * Deliver a signal to one runner of a group: one that ignores it hands it to
@@ -224,7 +227,7 @@ export class ProcessTable {
         try {
           this.ended?.(handle.record)
         } catch (err) {
-          console.debug('process ended hook failed:', err)
+          logger.debug?.(`process ended hook failed: ${String(err)}`)
         }
       },
       (signal) => {
@@ -397,7 +400,7 @@ export class ProcessTable {
       .filter((sending) => sending !== null)
     for (const sent of await Promise.allSettled(sends))
       if (sent.status === 'rejected')
-        console.debug(`signal ${String(signal)} not sent:`, sent.reason)
+        logger.debug?.(`signal ${String(signal)} not sent: ${String(sent.reason)}`)
   }
 
   /**

@@ -46,6 +46,9 @@ import {
   trashed,
 } from './client.ts'
 import { SCOPE_ERROR, TRASH_PREFIX } from './constants.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.core.gridfs.driver')
 
 /** Match the file at `stem` plus everything beneath it. */
 function subtreeQuery(stem: string): Record<string, unknown> {
@@ -166,7 +169,7 @@ async function upload(
     try {
       await stream.abort()
     } catch (cleanup) {
-      console.debug('Could not abort GridFS upload', cleanup)
+      logger.debug?.(`Could not abort GridFS upload ${String(cleanup)}`)
     }
     throw error
   }

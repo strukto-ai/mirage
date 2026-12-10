@@ -25,6 +25,9 @@ import { makeAbortError, mergeSignals } from '../../../utils/abort.ts'
 import { HttpConnectError, HttpTimeoutError } from '../errors.ts'
 import { HTTP_TIMEOUT_SECONDS } from './constants.ts'
 import { type CookieJar, cookieValue, sameOrigin } from './cookie.ts'
+import { getLogger } from '../../../utils/log.ts'
+
+const logger = getLogger('mirage.commands.builtin.utils.http')
 
 const DEFAULT_PORTS: Record<string, number> = { 'http:': 80, 'https:': 443 }
 
@@ -172,7 +175,7 @@ async function* streamed(
   } finally {
     if (timer !== null) clearTimeout(timer)
     await reader?.cancel().catch((err: unknown) => {
-      console.debug('body cancel failed:', err)
+      logger.debug?.(`body cancel failed: ${String(err)}`)
     })
   }
 }
@@ -277,7 +280,7 @@ export async function httpRequest(
       }
       // No hop's body is ever shown, so it is let go unread.
       await resp.body?.cancel().catch((err: unknown) => {
-        console.debug('body cancel failed:', err)
+        logger.debug?.(`body cancel failed: ${String(err)}`)
       })
       if (history.length >= MAX_REDIRECTS) {
         const { host, port } = endpoint(current)

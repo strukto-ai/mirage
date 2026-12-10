@@ -34,6 +34,9 @@ import { lookupAll } from '../lookup.ts'
 import { Consumer, MachineAnswer, ProgramLookup } from '../types.ts'
 import { machineHoldingAll } from './mounts.ts'
 import { searchedMachine } from './search.ts'
+import { getLogger } from '../../../utils/log.ts'
+
+const logger = getLogger('mirage.workspace.lookup.machine.answers')
 
 /**
  * The machine a lookup of `name` asks: the one that would run it as a
@@ -100,7 +103,7 @@ export function binProgram(
     target = links.follow(resolvePath(path, session.cwd))
   } catch (err) {
     if (!(err instanceof CycleError)) throw err
-    console.debug(`${path}: a link loop names no program`)
+    logger.debug?.(`${path}: a link loop names no program`)
     return null
   }
   const entry = registry.tryMountFor(target)

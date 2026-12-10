@@ -27,11 +27,10 @@ import {
 } from '@struktoai/mirage-core/types'
 import { VFSConfigError } from '@struktoai/mirage-core/vfs/errors'
 import { SharedStorageError } from '@struktoai/mirage-core/workspace/mount/errors'
-import { ops } from '@struktoai/mirage-core/test-utils'
+import { ops, onLog } from '@struktoai/mirage-core/test-utils'
 import { MountCore } from '@struktoai/mirage-core/mount/core'
 import { S_IFLNK } from '@struktoai/mirage-core/utils/stat_view'
 import { copy as copyCore } from '../../core/disk/copy.ts'
-import { logger as capacityLogger } from '../../core/disk/capacity.ts'
 import { exists as existsCore } from '../../core/disk/exists.ts'
 import { stat as statCore } from '../../core/disk/stat.ts'
 import { rmR as rmRCore } from '../../core/disk/rm.ts'
@@ -677,9 +676,9 @@ describe('DiskVFS capacity', () => {
       await writeFile(join(locked, 'hidden'), 'x'.repeat(100))
       const data = new DiskVFS({ root, capacity: 4 })
       const ws = new Workspace({ '/d': [data, MountMode.WRITE] })
+      const debug = vi.fn()
+      const stopLog = onLog('mirage.core.disk.capacity', 'debug', debug)
       try {
-        const debug = vi.fn()
-        capacityLogger.debug = debug
         await chmod(locked, mode)
         const written = await ws.shell('printf hi > /d/a')
         const report = await ws.shell('df /d')
@@ -697,7 +696,7 @@ describe('DiskVFS capacity', () => {
         expect(unreadable.stderrText).not.toContain(root)
       } finally {
         await chmod(locked, 0o755)
-        delete capacityLogger.debug
+        stopLog()
         await ws.close()
       }
     },

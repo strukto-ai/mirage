@@ -78,6 +78,9 @@ import { makeBrief, makeDetail, makeStoppedBrief, makeStoppedDetail } from '../s
 import { NO_WORKSPACE_ID, requireOneAccount, storeRefusal } from './templates.ts'
 import * as e2b from '../e2b/constants.ts'
 import { queryFlag, requireEntry } from './vfs.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.server.routers.workspaces')
 
 export interface WorkspaceRoutesDeps {
   registry: WorkspaceRegistry
@@ -244,7 +247,7 @@ function refusedBuild(err: unknown, fixed: string): unknown {
   }
   const code = (err as { code?: unknown } | null)?.code
   if (typeof code === 'string' && (/^E[A-Z]+$/.test(code) || code === 'ERR_MODULE_NOT_FOUND')) {
-    console.info(`mirage: ${fixed}: ${(err as Error).message}`)
+    logger.info?.(`mirage: ${fixed}: ${(err as Error).message}`)
     return new HttpError('invalid_request', fixed, { cause: err })
   }
   if (err instanceof Error && err.constructor === Error) return loaderError(err)
@@ -310,7 +313,7 @@ function storeOf(
   try {
     return deps.host.stateStore(checkConfig(config))
   } catch (e) {
-    console.debug(`mirage: a saved config's store did not open: ${(e as Error).message}`)
+    logger.debug?.(`mirage: a saved config's store did not open: ${(e as Error).message}`)
     return deps.host.stateStore()
   }
 }
@@ -341,7 +344,7 @@ async function kept(
   try {
     meta = await store.loadMeta(id)
   } catch (e) {
-    console.warn(`mirage: workspace ${id}'s store could not be read: ${(e as Error).message}`)
+    logger.warn?.(`mirage: workspace ${id}'s store could not be read: ${(e as Error).message}`)
     meta = null
   } finally {
     await store.close()
@@ -726,7 +729,7 @@ export async function createSandboxWorkspace(
     } catch (error) {
       if (!(error instanceof ResourceError)) throw error
       if (error.code !== 'not_found') throw storeRefusal(error)
-      console.debug('using the built-in E2B base:', error.message)
+      logger.debug?.(`using the built-in E2B base: ${error.message}`)
     }
   }
   const entry = await createEphemeralWorkspace(deps, owner, config)
@@ -972,7 +975,7 @@ async function deleteWorkspace(
   try {
     await deps.registry.remove(id)
   } catch (err) {
-    console.error('mirage: workspace delete failed', err)
+    logger.error?.('mirage: workspace delete failed', err)
     throw new HttpError('internal', INTERNAL_MESSAGE, { cause: err })
   }
   return reply.status(204).send()

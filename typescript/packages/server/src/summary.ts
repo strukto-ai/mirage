@@ -28,6 +28,9 @@ import type {
   WorkspaceDetail,
   WorkspaceInternals,
 } from './schemas.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.server.summary')
 
 const AUTO_PREFIXES = new Set(['/dev/', normDir(HISTORY_PREFIX), normDir(BIN_PREFIX)])
 const DESCRIPTION_MAX = 120
@@ -137,7 +140,7 @@ function backendOf(value: JsonValue | undefined): MountBackend {
   if (typeof value !== 'string' || value === '') return MountBackend.WORKSPACE
   const known = Object.values(MountBackend) as string[]
   if (known.includes(value.toLowerCase())) return value.toLowerCase() as MountBackend
-  console.debug(`mirage: a saved config's backend did not parse: ${value}`)
+  logger.debug?.(`mirage: a saved config's backend did not parse: ${value}`)
   return MountBackend.WORKSPACE
 }
 
@@ -150,7 +153,7 @@ function modeOf(value: JsonValue | undefined, fallback: string): string {
   try {
     return parseMountMode(value.toLowerCase())
   } catch (e) {
-    console.debug(`mirage: a saved config's mount mode did not parse: ${(e as Error).message}`)
+    logger.debug?.(`mirage: a saved config's mount mode did not parse: ${(e as Error).message}`)
     return value.toLowerCase()
   }
 }

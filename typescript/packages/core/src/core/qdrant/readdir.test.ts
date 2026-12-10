@@ -27,6 +27,7 @@ import { renderJson, renderText } from './render.ts'
 import { filesContaining } from './search.ts'
 import { readdir } from './tree.ts'
 import type { QdrantPoint } from './types.ts'
+import { onLog } from '../../test-utils.ts'
 
 function names(listed: readonly FileStat[] | DirListing): string[] {
   return rowsOf(listed).map((row) => row.name)
@@ -124,13 +125,14 @@ describe('qdrant readdir sizes', () => {
   it('keeps listing when a blob value cannot be sized, and says why', async () => {
     // An undecodable blob must leave that one size unknown, not fail the
     // whole directory listing; the failure is logged rather than swallowed.
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const debug = vi.fn()
+    const stopLog = onLog('mirage.core.qdrant.readdir', 'debug', debug)
     const broken = { id: 1, payload: { ...CAT.payload, image_bytes: 42 } }
     const out = rowsOf(await readdir(accessorOf(ANIMALS, [broken]), spec('/animals/cat/big')))
     expect(out).toHaveLength(3)
     expect(out.find((r) => r.name === '1.png')?.size).toBeNull()
-    expect(warn).toHaveBeenCalledOnce()
-    warn.mockRestore()
+    expect(debug).toHaveBeenCalledOnce()
+    stopLog()
   })
 })
 
@@ -346,14 +348,9 @@ describe('qdrant filesContaining', () => {
 
   // A listing that fails leaves every file to a read.
   it('reads every file when a listing fails', async () => {
-    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
-    try {
-      const found = await listedThen((_, accessor) => {
-        vi.spyOn(accessor, 'client').mockRejectedValue(new TypeError('fetch failed'))
-      })
-      expect(found).toBeNull()
-    } finally {
-      debug.mockRestore()
-    }
+    const found = await listedThen((_, accessor) => {
+      vi.spyOn(accessor, 'client').mockRejectedValue(new TypeError('fetch failed'))
+    })
+    expect(found).toBeNull()
   })
 })

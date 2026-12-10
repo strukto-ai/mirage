@@ -32,6 +32,9 @@ import { callNames, declaredCalls } from '../vfs/call.ts'
 import { Effect, Target } from '../vfs/types.ts'
 import type { MountEntry } from './mount/mount.ts'
 import type { Namespace } from './mount/namespace/namespace.ts'
+import { getLogger } from '../utils/log.ts'
+
+const logger = getLogger('mirage.workspace.reconcile')
 
 const CALLS = declaredCalls(BaseVFS)
 
@@ -193,7 +196,7 @@ export class Reconciler {
       // a log line and a lifetime of cold reads.
       if (err instanceof TypeError || err instanceof ReferenceError) throw err
       await this.drop(mount, path)
-      console.warn(`probe failed for ${path}: ${String(err)}`)
+      logger.warn?.(`probe failed for ${path}: ${String(err)}`)
       return Verdict.UNKNOWN
     }
   }
@@ -279,7 +282,7 @@ export class Reconciler {
     } catch (err) {
       if (isEnoent(err) || isEnotdir(err) || isMissingOp(err, 'stat')) return false
       if (err instanceof TypeError || err instanceof ReferenceError) throw err
-      console.warn(`listing check failed for ${key}: ${String(err)}`)
+      logger.debug?.(`listing check failed for ${key}: ${String(err)}`)
       return false
     }
     return remote === version
@@ -312,7 +315,7 @@ export class Reconciler {
       await this.probeOrUnknown(mount, path)
     } catch (err) {
       await this.drop(mount, path)
-      console.warn(`reconcile probe failed for ${path}: ${String(err)}`)
+      logger.warn?.(`reconcile probe failed for ${path}: ${String(err)}`)
     }
   }
 

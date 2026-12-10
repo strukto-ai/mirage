@@ -32,6 +32,9 @@ import type { ProcessSubLine } from '../frame.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import { closeReaders, type SessionState } from '../session/session.ts'
 import type { Substitution } from './types.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.workspace.node.process_sub')
 
 class SubstitutionConsole extends JobConsole {
   constructor(
@@ -150,7 +153,7 @@ export class ProcessSubScope {
         if (signal.aborted && error instanceof Error && error.name === 'AbortError') return
         if (error instanceof PipeClosed && endpoint.pipe.closedReader) return
         child.failure = error instanceof Error ? error : new Error(String(error), { cause: error })
-        console.debug('process substitution failed', child.failure)
+        logger.debug?.(`process substitution failed ${String(child.failure)}`)
       })
       .finally(() => {
         child.done = true

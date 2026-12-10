@@ -80,6 +80,9 @@ import { ignoredSignals, ownAction } from '../../traps.ts'
 import type { BuiltinCall } from '../types.ts'
 import type { ExecuteFn } from '../../../expand/types.ts'
 import { FORK_FAILED, SELF_KILLING_SIGNALS, SIGNAL_ALIASES, TIMEOUT_NAMES } from './constants.ts'
+import { getLogger } from '../../../../utils/log.ts'
+
+const logger = getLogger('mirage.workspace.executor.builtins.timeout.timeout')
 
 const UNIT_SECONDS: Readonly<Record<string, number>> = Object.freeze({
   '': 1,
@@ -528,7 +531,7 @@ export async function handleTimeout(
     abort.abort()
     const ended = await runCancellable(watch, abort.signal, STOP_WAIT_SECONDS * 1000).catch(
       (err: unknown) => {
-        console.debug(`timeout: the run ended: ${String(err)}`)
+        logger.debug?.(`timeout: the run ended: ${String(err)}`)
         return null
       },
     )
@@ -677,7 +680,7 @@ async function supervise(
     try {
       await runCancellable(run, aborted, STOP_WAIT_SECONDS * 1000)
     } catch (err) {
-      console.debug(`timeout: the stopped run ended: ${String(err)}`)
+      logger.debug?.(`timeout: the stopped run ended: ${String(err)}`)
     }
     return await ended(sink, held, said, exitCode)
   }

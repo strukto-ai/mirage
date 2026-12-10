@@ -38,6 +38,9 @@ import { JobHandle, type JobRunner, markKilled } from './handle.ts'
 import type { Job, JobState } from './types.ts'
 import { SystemClock, type Clock } from '../../utils/clock.ts'
 import { generationOf, type RecordFields } from '../../workspace/record/types.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.execution.job.table')
 
 // One job's entry in its session's list: its record, but for its number,
 // which keys the entry, and its session, which keys the list, and the
@@ -325,7 +328,7 @@ export class JobTable {
       try {
         await this.taken()
       } catch (err) {
-        console.debug('lost records not ended:', err)
+        logger.debug?.(`lost records not ended: ${String(err)}`)
       }
     }
     if (Object.keys(earlier).length > 0 && !this.stopsEnded) {
@@ -420,7 +423,7 @@ export class JobTable {
           if (job.state !== 'running') return job.exitCode
           const watching = new AbortController()
           void job.watch(watching.signal).catch((err: unknown) => {
-            console.debug('job watch failed:', err)
+            logger.debug?.(`job watch failed: ${String(err)}`)
           })
           try {
             return await job.settle(init.run)
@@ -505,7 +508,7 @@ export class JobTable {
     try {
       this.plane.started?.(job.record)
     } catch (error) {
-      console.debug(`job ${String(job.id)}: started hook failed:`, error)
+      logger.debug?.(`job ${String(job.id)}: started hook failed: ${String(error)}`)
     }
     ready()
     const plane = this.plane
@@ -798,7 +801,7 @@ export class JobTable {
         await this.store.publish(this.daemon, { ...this.left }, this.processes.lastPid)
         await this.store.release(this.daemon)
       } catch (err) {
-        console.debug('workspace lease not released:', err)
+        logger.debug?.(`workspace lease not released: ${String(err)}`)
       }
     }
     const stopping = [...this.stopping.values()]
@@ -946,7 +949,7 @@ export class JobTable {
         if (this.substitutions.get(pid) === process && record.exit !== null)
           this.saveStatus(record.sessionId, pid, shownMachine(record), record.exit)
         await settled?.catch((err: unknown) => {
-          console.debug('process substitution settled with an error:', err)
+          logger.debug?.(`process substitution settled with an error: ${String(err)}`)
         })
         started?.delete(process)
         if (this.substitutions.get(pid) !== process) return
@@ -1203,7 +1206,7 @@ export class JobTable {
       await this.endStopping(job)
     })()
       .catch((err: unknown) => {
-        console.debug('ending a killed job failed:', err)
+        logger.debug?.(`ending a killed job failed: ${String(err)}`)
       })
       .finally(() => this.stopping.delete(job))
     this.stopping.set(job, { ending, cut })
@@ -1253,9 +1256,9 @@ export class JobTable {
         }
         if (await this.write(job.sessionId, fields, jobs, Number(fields.next ?? 1), held)) return
       }
-      console.debug('job ending kept conflicting:', job.id)
+      logger.debug?.(`job ending kept conflicting: ${String(job.id)}`)
     } catch (err) {
-      console.debug('job ending not kept:', err)
+      logger.debug?.(`job ending not kept: ${String(err)}`)
     }
   }
 
@@ -1284,7 +1287,7 @@ export class JobTable {
     const lease = this.store.leaseSeconds
     const finished = job.console.waitFinished(signal)
     finished.catch((err: unknown) => {
-      console.debug('job wait failed:', err)
+      logger.debug?.(`job wait failed: ${String(err)}`)
     })
     while (job.state === 'running' && signal?.aborted !== true) {
       if (lease === null) {
@@ -1416,7 +1419,7 @@ export class JobTable {
     const timer = setTimeout(() => {
       void this.checkLists()
         .catch((err: unknown) => {
-          console.debug('job list check failed:', err)
+          logger.debug?.(`job list check failed: ${String(err)}`)
         })
         .finally(() => {
           if (this.checking !== timer) return
@@ -1467,7 +1470,7 @@ export class JobTable {
             await this.stopRunner(job, job.process, 9)
         }
       } catch (err) {
-        console.debug('job list check failed:', err)
+        logger.debug?.(`job list check failed: ${String(err)}`)
       }
     }
   }
@@ -1545,11 +1548,11 @@ export class JobTable {
           try {
             await this.stopAsked(pid, signal)
           } catch (err) {
-            console.debug(`stop of ${String(pid)} not applied:`, err)
+            logger.debug?.(`stop of ${String(pid)} not applied: ${String(err)}`)
           }
         }
       } catch (err) {
-        console.debug('process publish failed:', err)
+        logger.debug?.(`process publish failed: ${String(err)}`)
       }
       if (this.closed || (published === '{}' && this.processes.live().length === 0)) {
         this.publishing = null
@@ -1625,7 +1628,7 @@ export class JobTable {
       }
       await this.remoteProcesses()
     } catch (err) {
-      console.debug('lapsed daemons not swept:', err)
+      logger.debug?.(`lapsed daemons not swept: ${String(err)}`)
     }
   }
 
@@ -1652,7 +1655,7 @@ export class JobTable {
       const kept = await this.stopProcesses(owner, records)
       if (!(await this.running(owner))) await this.store.publish(owner, kept)
     } catch (err) {
-      console.debug(`lapsed daemon ${owner} not stopped:`, err)
+      logger.debug?.(`lapsed daemon ${owner} not stopped: ${String(err)}`)
     }
   }
 
@@ -1665,7 +1668,7 @@ export class JobTable {
     try {
       this.left = await this.stopProcesses(this.daemon, records)
     } catch (err) {
-      console.debug('runs left before a restart not stopped:', err)
+      logger.debug?.(`runs left before a restart not stopped: ${String(err)}`)
       this.left = records
     }
     if (Object.keys(this.left).length > 0) this.processesChanged()
@@ -1725,11 +1728,11 @@ export class JobTable {
                 this.renewedAt = performance.now()
                 return
               }
-              console.debug('workspace lease taken by', holder)
+              logger.debug?.(`workspace lease taken by ${holder}`)
               this.lost()
             },
             (err: unknown) => {
-              console.debug('workspace lease renewal failed:', err)
+              logger.debug?.(`workspace lease renewal failed: ${String(err)}`)
               if (this.lapsed()) this.lost()
             },
           )

@@ -1,0 +1,115 @@
+---
+title: "Logging"
+sidebarTitle: "Logging"
+description: How Mirage logs its own diagnostics, and how a host sets their level and where they go, such as CloudWatch on AWS Lambda.
+icon: scroll
+---
+
+Mirage logs diagnostics about its own work, such as a probe that found
+nothing or a listing that could not be checked. They are separate from
+[command logs](/home/infrastructure/command-logs): an agent never sees them.
+Each line has a level and the name of the module that wrote it, such as
+`mirage.workspace.executor.redirect`. Python and TypeScript use the same
+names and the same level for each line.
+
+## Defaults
+
+With nothing configured, Mirage prints warnings and errors and nothing else.
+
+| Level | What it means | By default |
+| --- | --- | --- |
+| `debug` | An outcome the agent already sees, or a fallback Mirage recovered from | Off |
+| `info` | A detail worth keeping, such as a policy refusal a mount cannot report | Off |
+| `warn` | Harm nobody else sees, such as a stale cache left behind | `console.warn`, Python's stderr |
+| `error` | A failure of the host process, such as a policy that raised | `console.error`, Python's stderr |
+
+## Turning lines on
+
+<CodeGroup>
+
+```python Python
+from mirage import configure_logging
+
+configure_logging(level="debug")
+configure_logging(levels={"mirage.workspace": "debug"})
+```
+
+```ts TypeScript
+import { configureLogging } from '@struktoai/mirage-node'
+
+configureLogging({ level: 'debug' })
+configureLogging({ levels: { 'mirage.workspace': 'debug' } })
+```
+
+</CodeGroup>
+
+`levels` sets the level for a dotted name and every name under it, and the
+longest matching name wins. Python logs through the standard `logging`
+module, under the `mirage` logger, so a process that already set up logging
+gets Mirage's records without any of this. `configure_logging` with a level
+and no handler anywhere adds one on stderr.
+
+`@struktoai/mirage-browser` and `@struktoai/mirage-cloudflare` export the
+same `configureLogging`. It takes effect for the whole process, or the whole
+isolate on Workers, so a host calls it once at startup.
+
+## Sending lines to the host's logger
+
+A sink is where the lines go: any object with `debug`, `info`, `warn` and
+`error` methods that take a message and attributes. The attributes carry
+the logger name and, for a failure, the error. `console`, Powertools for AWS
+Lambda's `Logger` and winston fit as they are.
+
+```ts
+import { Logger } from '@aws-lambda-powertools/logger'
+import { configureLogging } from '@struktoai/mirage-node'
+
+configureLogging({ level: 'debug', sink: new Logger({ serviceName: 'agent' }) })
+```
+
+pino takes its fields before the message, so it needs a small wrapper:
+
+```ts
+import pino from 'pino'
+import { configureLogging, type LogSink } from '@struktoai/mirage-node'
+
+const log = pino()
+const sink: LogSink = {
+  debug: (message, { logger, error }) => log.debug({ logger, err: error }, message),
+  info: (message, { logger, error }) => log.info({ logger, err: error }, message),
+  warn: (message, { logger, error }) => log.warn({ logger, err: error }, message),
+  error: (message, { logger, error }) => log.error({ logger, err: error }, message),
+}
+configureLogging({ sink })
+```
+
+In Python a handler plays this part: `configure_logging(level="debug",
+handler=handler)`. Mirage's records then stop at that handler instead of
+also reaching the root logger, so no line is written twice.
+
+## AWS Lambda
+
+The Node.js runtime gives each `console` method a level: `console.debug` is
+`DEBUG`, `console.warn` is `WARN` and `console.error` is `ERROR`. With
+`configureLogging({ level: 'debug' })`, Mirage's debug lines reach CloudWatch
+as `DEBUG`, and the function's application log level still filters them. For
+structured JSON with the request ID, pass a Powertools `Logger` as the sink.
+
+On the Python runtime, Lambda's own handler already sends Mirage's records
+to CloudWatch with their level, and `configure_logging(level="debug")` turns
+debug on. Powertools can take over Mirage's loggers with
+`copy_config_to_registered_loggers(source_logger=logger, include={"mirage"})`.
+
+## Cloudflare Workers and browsers
+
+Lines on the default sink go to Workers Logs and `wrangler tail`, or to the
+browser's developer console, where `console.debug` shows under Verbose.
+Workers have no environment variable for this; the Worker's code calls
+`configureLogging`.
+
+## Standard output
+
+On the default sink, debug and info lines go through `console.debug` and
+`console.info`, which Node writes to stdout. A process whose stdout carries
+a protocol, such as a stdio MCP server, turns those levels on only with a
+sink that writes to stderr.

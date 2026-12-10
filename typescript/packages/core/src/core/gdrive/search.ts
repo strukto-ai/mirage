@@ -20,6 +20,9 @@ import { stripSlash } from '../../utils/slash.ts'
 import { GoogleApiError } from '../google/client.ts'
 import { rootContext } from './resolve.ts'
 import { PARENTS_PER_QUERY, iterTree } from './tree.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.gdrive.search')
 
 // Drive keeps an amount as one word, so 45 does not find 45.00, nor 250 1,250,
 // where grep -w does.
@@ -80,7 +83,7 @@ export async function filesContaining(
       err instanceof TypeError ||
       err instanceof DOMException
     if (!failed) throw err
-    console.debug(`drive search failed (${String(err)}); reading every file`)
+    logger.debug?.(`drive search failed (${String(err)}); reading every file`)
     return null
   }
   return found.length > 0 ? found : null

@@ -30,6 +30,9 @@ import { AirtableApiError } from './errors.ts'
 import { asRow, asRows } from './normalize.ts'
 import { baseDirname, tableDirname } from './pathing.ts'
 import { detectScope } from './scope.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.airtable.events')
 
 // The table changes a records.jsonl renders: its records, and its fields,
 // which key every record's cells.
@@ -182,7 +185,7 @@ export class AirtableDeltaHook implements DeltaHook {
         page = await webhookPayloads(this.accessor, baseId, hookId, cursor)
       } catch (err) {
         if (!(err instanceof AirtableApiError) || !err.notFound) throw err
-        console.debug(`airtable webhook ${hookId} is gone: ${err.message}`)
+        logger.debug?.(`airtable webhook ${hookId} is gone: ${err.message}`)
         return { found, cursor: null, lost: true }
       }
       const rows = asRows(page.payloads)

@@ -46,6 +46,9 @@ import type {
   RunResult,
   RuntimeReach,
 } from './types.ts'
+import { getLogger } from '../utils/log.ts'
+
+const logger = getLogger('mirage.runtime.base')
 
 /**
  * An engine the workspace can route commands or whole lines to.
@@ -474,7 +477,7 @@ export abstract class Runtime<E = unknown> {
     try {
       engine = await opening
     } catch (err) {
-      console.debug(`${this.name}: engine never opened`, err)
+      logger.debug?.(`${this.name}: engine never opened ${String(err)}`)
       return
     }
     await this.closeEngine(engine)

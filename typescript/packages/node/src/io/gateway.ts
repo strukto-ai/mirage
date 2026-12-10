@@ -29,6 +29,9 @@ import { AsyncResource } from 'node:async_hooks'
 import dns from 'node:dns/promises'
 import net from 'node:net'
 import { type ConnectOptions, relayAt, watchNetwork } from './network.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.io.gateway')
 
 // The loopback address the gateway listens on.
 const LOOPBACK = '127.0.0.1'
@@ -176,14 +179,14 @@ class Gateway {
 
   private async serve(client: net.Socket): Promise<void> {
     client.on('error', (err) => {
-      console.debug('gateway: program side failed:', err)
+      logger.debug?.(`gateway: program side failed: ${String(err)}`)
     })
     client.pause()
     const ticket = await this.claimed(client.remotePort ?? 0)
     try {
       await this.pass(ticket, client)
     } catch (err) {
-      console.debug('gateway: connection failed:', err)
+      logger.debug?.(`gateway: connection failed: ${String(err)}`)
       reset(client)
     }
   }
@@ -281,7 +284,7 @@ class Gateway {
           ),
         )
         .catch((err: unknown) => {
-          console.debug('gateway: postNetwork failed:', err)
+          logger.debug?.(`gateway: postNetwork failed: ${String(err)}`)
         })
     }
     return reached
@@ -305,7 +308,7 @@ class Gateway {
         passed = await ticket.run(() => preNetworkGate(policies, ctx))
       } catch (err) {
         if (!(err instanceof PolicyDenied)) throw err
-        console.debug(`gateway: ${address} refused:`, err.message)
+        logger.debug?.(`gateway: ${address} refused: ${err.message}`)
         continue
       }
       if (await this.attempt(ticket, policies, ctx, passed[0], passed[1], client)) return

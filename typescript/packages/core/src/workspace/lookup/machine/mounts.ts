@@ -26,6 +26,9 @@ import type { MountRegistry } from '../../mount/registry.ts'
 import type { SessionState } from '../../session/session.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
+import { getLogger } from '../../../utils/log.ts'
+
+const logger = getLogger('mirage.workspace.lookup.machine.mounts')
 
 /**
  * The machine mount showing `path` at the same path on its machines, with no
@@ -59,7 +62,7 @@ export function machineMount(
       return null
   } catch (err) {
     if (!(err instanceof CycleError)) throw err
-    console.debug(`${path}: a link loop keeps it here: ${String(err)}`)
+    logger.debug?.(`${path}: a link loop keeps it here: ${String(err)}`)
     return null
   }
   return entry

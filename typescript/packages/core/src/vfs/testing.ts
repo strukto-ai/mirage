@@ -13,6 +13,9 @@ import type { Handed } from './types.ts'
 import type { ByteSource } from '../io/types.ts'
 import { concat } from '../utils/bytes.ts'
 import { lstripSlash, rstripSlash, stripSlash } from '../utils/slash.ts'
+import { getLogger } from '../utils/log.ts'
+
+const logger = getLogger('mirage.vfs.testing')
 
 /** A known file, its parent and absent sibling, and an optional chunk bound. */
 export interface ReadFixture {
@@ -368,7 +371,7 @@ class Checker {
         await this.call('unlink', path)
       } catch (error) {
         if (isEnoent(error)) continue
-        console.debug(`cleanup of ${path.virtual} failed: ${String(error)}`)
+        logger.debug?.(`cleanup of ${path.virtual} failed: ${String(error)}`)
         first ??= { error }
       }
     }
@@ -471,7 +474,7 @@ class Checker {
         (support[kind] ?? []).includes(mode),
         `unenforced names ${kind} (${mode}), which the VFS does not declare`,
       )
-      console.warn(`mutation contract: ${kind} (${mode}) skipped as unenforced`)
+      logger.warn?.(`mutation contract: ${kind} (${mode}) skipped as unenforced`)
     }
     for (const kind of ['put', 'copy', 'delete'] as const) {
       for (const mode of ['absent', 'match'] as const) {

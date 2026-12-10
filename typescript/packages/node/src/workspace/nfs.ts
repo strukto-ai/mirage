@@ -25,6 +25,9 @@ import { MountCore } from '@struktoai/mirage-core/mount/core'
 import { OWNER } from '../mount/constants.ts'
 import { MirageNFSServer, mountNfs, unmountArgs, unmountNfs } from '../mount/nfs.ts'
 import { CLEANUP, type CleanupEntry, removeMountpointIfOwned } from './fuse.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.workspace.nfs')
 
 /**
  * Mounts one workspace subtree through the operating system's own NFS
@@ -101,7 +104,7 @@ export class NFSManager {
     try {
       execFileSync(forced[0] ?? '', forced.slice(1), { stdio: 'ignore' })
     } catch (err) {
-      console.debug(`nfs: force unmount of ${mountpoint} failed: ${String(err)}`)
+      logger.debug?.(`nfs: force unmount of ${mountpoint} failed: ${String(err)}`)
     }
   }
 }

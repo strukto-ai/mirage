@@ -13,8 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { MachineName } from '../../execution/types.ts'
-import { logger } from '../handle.ts'
 import { BUSY_REFRESH_SECONDS, BUSY_TIMEOUT_SECONDS, IDLE_MARGIN_SECONDS } from './constants.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.machine.e2b.timeout')
 
 /**
  * The E2B timeout of a sandbox Mirage started, which says when it pauses.

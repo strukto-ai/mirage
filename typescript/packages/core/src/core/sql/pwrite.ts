@@ -28,6 +28,9 @@ import {
   type Walk,
 } from './path.ts'
 import { landFresh } from './write.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.sql.pwrite')
 
 // Make the file `data` lands in and answer null, or answer the file another
 // writer made at its name after the walk read it, which the write then lands
@@ -51,7 +54,7 @@ async function made(
     const now = target(again)
     if (now === null) throw err
     checkWriteTarget(again, path)
-    console.debug(`${path.virtual} was made under a pwrite; landing on it: ${String(err)}`)
+    logger.debug?.(`${path.virtual} was made under a pwrite; landing on it: ${String(err)}`)
     return now
   }
 }

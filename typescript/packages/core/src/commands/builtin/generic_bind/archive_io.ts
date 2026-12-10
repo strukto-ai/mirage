@@ -24,6 +24,9 @@ import type { DirProbe, WalkFn } from '../generic/archive/walk.ts'
 import type { CommandFiles } from './files.ts'
 import { beforeFullWalk, treeWalk, type ReadTree, type WalkCall } from '../utils/tree.ts'
 import { callerSignal } from '../../../context/session_context.ts'
+import { getLogger } from '../../../utils/log.ts'
+
+const logger = getLogger('mirage.commands.builtin.generic_bind.archive_io')
 
 function walkWith(
   readdir: WalkFindDeps['readdir'],
@@ -86,13 +89,13 @@ function isDirWith(stat: StatFn, readdir: (p: PathSpec) => Promise<string[]>): D
       return (await stat(p)).type === FileType.DIRECTORY
     } catch (err) {
       if (!isMissingPath(err) && !isEnotdir(err)) throw err
-      console.debug(`archive: ${p.virtual} does not stat; asking readdir`)
+      logger.debug?.(`archive: ${p.virtual} does not stat; asking readdir`)
     }
     try {
       return (await readdir(p)).length > 0
     } catch (err) {
       if (!isMissingPath(err) && !isEnotdir(err)) throw err
-      console.debug(`archive: ${p.virtual} is not a directory on either channel: ${String(err)}`)
+      logger.debug?.(`archive: ${p.virtual} is not a directory on either channel: ${String(err)}`)
       return false
     }
   }

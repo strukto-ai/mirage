@@ -40,6 +40,9 @@ import { byteView, textView } from '../../../shell/bytes.ts'
 import { linkLocation, linksOf, mountRoot, nameLocation } from '../utils/links.ts'
 import { CycleError, resolvePath } from '../../../utils/path.ts'
 import type { LinkView } from '../../../view/types.ts'
+import { getLogger } from '../../../utils/log.ts'
+
+const logger = getLogger('mirage.commands.builtin.generic.patch')
 
 function companion(spec: PathSpec, suffix: string): PathSpec {
   return PathSpec.fromStrPath(spec.virtual + suffix, spec.vfsPath + suffix)
@@ -146,7 +149,7 @@ class PatchFiles {
       if (where !== null && spec.dotted !== null) where = linkLocation(this.links, spec.dotted)
     } catch (err) {
       if (!(err instanceof CycleError)) throw err
-      console.debug(`patch: no link ends ${spec.virtual}: ${String(err)}`)
+      logger.debug?.(`patch: no link ends ${spec.virtual}: ${String(err)}`)
       return null
     }
     return where !== null && this.links.statAt(where) !== null ? where : null
@@ -163,7 +166,7 @@ class PatchFiles {
       if (isEisdir(err)) return { kind: 'dir' }
       if (err instanceof CycleError || isEnoent(err) || classify(err) === 'ENOTDIR') {
         if (this.linked(this.spec(path)) !== null) return { kind: 'link' }
-        console.debug(`patch: nothing stands at ${path}: ${String(err)}`)
+        logger.debug?.(`patch: nothing stands at ${path}: ${String(err)}`)
         return {}
       }
       throw err

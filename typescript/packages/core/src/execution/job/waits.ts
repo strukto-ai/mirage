@@ -13,6 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { Channel, type JobConsole, JobOutput, type OwnedStream } from '../../shell/console/index.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.execution.job.waits')
 
 /**
  * What a child holds open of a capture: what its descriptors that lead into
@@ -101,7 +104,7 @@ export class JobWaits {
       // fails after is no longer the capture's.
       void hold.released.then(() =>
         finished.catch((error: unknown) => {
-          console.debug('waiting for a child that let go failed', error)
+          logger.debug?.(`waiting for a child that let go failed ${String(error)}`)
         }),
       )
       return Promise.race([finished, hold.released])

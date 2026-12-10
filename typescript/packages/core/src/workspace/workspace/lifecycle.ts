@@ -22,6 +22,9 @@ import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionManager } from '../session/manager.ts'
 import type { WorkspaceStateStore } from '../store/base.ts'
 import type { EventManager } from './events.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.workspace.workspace.lifecycle')
 
 export interface CloseDeps {
   events: EventManager
@@ -56,13 +59,13 @@ async function keepMachines(
   starts: Record<string, MachineStart>,
 ): Promise<void> {
   for (const [name, instance] of Object.entries(left)) {
-    console.warn(
+    logger.warn?.(
       `machine ${name}: ${instance} was not removed with its workspace, and is kept so a later delete removes it`,
     )
     await memory?.remember(name, instance)
   }
   for (const [name, start] of Object.entries(starts)) {
-    console.warn(
+    logger.warn?.(
       `machine ${name}: the start tagged ${start.tag} was not settled with its workspace, and is kept so a later delete finds what it made`,
     )
     await memory?.beginStart(name, start)

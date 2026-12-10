@@ -17,8 +17,9 @@ import path from 'node:path'
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import type { DiskAccessor } from '../../accessor/disk.ts'
 import { readEntries, resolveInside } from './utils.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.core.disk.capacity')
 
 /** The bytes of the regular files at or under `host`; 0 for none. */
 async function bytesUnder(host: string): Promise<number> {

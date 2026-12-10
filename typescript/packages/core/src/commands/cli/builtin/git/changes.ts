@@ -42,8 +42,9 @@ import { readerOf, type Files } from '../../../../workspace/files.ts'
 import { scan, UNTRACKED_NO, UNTRACKED_NORMAL } from './worktree.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
+import { getLogger } from '../../../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.cli.builtin.git.changes')
 
 const UNCHANGED = ' '
 // What git diff adds to the commit of a gitlink whose repository has changes

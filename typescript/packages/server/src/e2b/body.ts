@@ -2,6 +2,9 @@ import { concat } from '@struktoai/mirage-core/utils/bytes'
 import { RAW_BODIES } from '../constants.ts'
 import { HttpError } from '../errors.ts'
 import type { RouteRequest } from '../routes.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.server.e2b.body')
 
 export async function* bodyChunks(
   request: RouteRequest,
@@ -13,7 +16,7 @@ export async function* bodyChunks(
   const reader = (raw as ReadableStream<Uint8Array>).getReader()
   const cancel = (): void => {
     reader.cancel(signal.reason).catch((error: unknown) => {
-      console.debug('sandbox request body cancel failed', error)
+      logger.debug?.(`sandbox request body cancel failed ${String(error)}`)
     })
   }
   signal.addEventListener('abort', cancel, { once: true })

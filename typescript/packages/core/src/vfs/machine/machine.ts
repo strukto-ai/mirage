@@ -84,6 +84,9 @@ import type { RedactedSchema } from '../secrets.ts'
 import type { ConfigState, Handed } from '../types.ts'
 import { MachineVFSConfig } from './config.ts'
 import { LiveWrites } from './live_writes.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.vfs.machine.machine')
 
 /**
  * A machine's own files at a prefix, reached through the exec the workspace
@@ -326,7 +329,7 @@ export class MachineVFS extends BaseVFS {
       )
     } catch (err) {
       if (!noCreate || !isMissingPath(err)) throw err
-      console.debug(`${path.virtual} left missing:`, err)
+      logger.debug?.(`${path.virtual} left missing: ${String(err)}`)
     }
   }
 

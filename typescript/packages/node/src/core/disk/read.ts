@@ -24,6 +24,9 @@ import { enoent } from '@struktoai/mirage-core/errors/fs'
 import { norm } from '@struktoai/mirage-core/utils/path'
 import { diskError } from './errors.ts'
 import { exactName, insidePath, probeName, resolveInside } from './utils.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.core.disk.read')
 
 const CHUNK = 1 << 20
 
@@ -133,7 +136,7 @@ export async function batchRead(
     try {
       data = await readChecked(...proven, name, most, opened)
     } catch (err) {
-      console.debug(`batch read leaves ${spec.virtual} to its own read: ${String(err)}`)
+      logger.debug?.(`batch read leaves ${spec.virtual} to its own read: ${String(err)}`)
       continue
     }
     if (data === null) continue
@@ -173,7 +176,7 @@ async function folderInside(
     await resolveInside(root, spec, folder, opened)
     return [host, info]
   } catch (err) {
-    console.debug(`batch read leaves ${folder} to its own read: ${String(err)}`)
+    logger.debug?.(`batch read leaves ${folder} to its own read: ${String(err)}`)
     return null
   }
 }

@@ -43,6 +43,9 @@ import type { SessionAccess } from '../view/types.ts'
 import type { EvaluationContext } from '../workspace/evaluation.ts'
 import type { SessionState } from '../workspace/session/session.ts'
 import type { ExecutionNode } from '../workspace/types.ts'
+import { getLogger } from '../utils/log.ts'
+
+const logger = getLogger('mirage.context.session_context')
 
 /** Whoever binds sessions: one per workspace, compared by identity. */
 export abstract class SessionOwner {
@@ -379,7 +382,7 @@ function flushCloses(): void {
     if (callerConflict(caller) !== null) continue
     pendingCloses.delete(finish)
     void bindCaller(caller, finish).catch((error: unknown) => {
-      console.debug('deferred stream closer failed:', error)
+      logger.debug?.(`deferred stream closer failed: ${String(error)}`)
     })
   }
 }

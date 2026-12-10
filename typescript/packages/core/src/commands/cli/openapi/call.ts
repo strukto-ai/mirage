@@ -22,14 +22,14 @@ import type { Context } from '../../config.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { flagObject, jsonObject } from '../operand.ts'
 import type { FlagInput } from '../types.ts'
+import { getLogger } from '../../../utils/log.ts'
 
 const ENCODER = new TextEncoder()
 
 /** Charsets whose text a single 0x0a byte ends. */
 const UTF8_CHARSETS: ReadonlySet<string> = new Set(['utf-8', 'utf8', 'us-ascii', 'ascii'])
 
-/** Where an answer printed as it came, not being UTF-8, is reported; silent until a host sets `debug`. */
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.commands.cli.openapi.call')
 
 /**
  * Whether an answer is UTF-8 text, which ends with a newline: its content

@@ -32,8 +32,11 @@ import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
 import { envSnapshot, visibleEnv } from '../session/state.ts'
 import { BASH_BUILTINS, KEYWORDS } from './constants.ts'
-import { execs, logger, lookup, program } from './lookup.ts'
+import { execs, lookup, program } from './lookup.ts'
 import { Consumer, OffPath, type FoundFile } from './types.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.workspace.lookup.search')
 
 const EXECUTE_BITS = 0o111
 

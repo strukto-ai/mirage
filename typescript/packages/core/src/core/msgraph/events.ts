@@ -20,6 +20,9 @@ import { sortedJson } from '../../utils/sort.ts'
 import { encodedPath, GraphError, graphGet } from './client.ts'
 import type { resolveMsGraphConfig } from './config.ts'
 import { parentId } from './drive.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.msgraph.events')
 
 /** One drive a delta pull reads, and where its mount root sits. Mirrors Python `DeltaTarget`. */
 export interface DeltaTarget {
@@ -162,7 +165,7 @@ export class GraphDeltaHook implements DeltaHook {
       ;[items, kept.link] = await this.feed(kept.link)
     } catch (err) {
       if (!(err instanceof GraphError) || err.status !== 410) throw err
-      console.debug(`graph feed of ${drive} must resync: ${err.message}`)
+      logger.debug?.(`graph feed of ${drive} must resync: ${err.message}`)
       changes.push([FileChangeKind.UNKNOWN, virtual])
       kept.top = (await this.top(drive, folder)) ?? ''
       kept.link = await this.latest(drive)
@@ -255,7 +258,7 @@ export class GraphDeltaHook implements DeltaHook {
       return String(data.id)
     } catch (err) {
       if (!(err instanceof GraphError) || err.status !== 404) throw err
-      console.debug(`graph mount root ${path} is gone: ${err.message}`)
+      logger.debug?.(`graph mount root ${path} is gone: ${err.message}`)
       return null
     }
   }
@@ -272,7 +275,7 @@ export class GraphDeltaHook implements DeltaHook {
       })) as GraphItem
     } catch (err) {
       if (!(err instanceof GraphError) || err.status !== 404) throw err
-      console.debug(`graph folder ${folderId} is gone: ${err.message}`)
+      logger.debug?.(`graph folder ${folderId} is gone: ${err.message}`)
       return null
     }
     if (item.root !== undefined) return ['', '']

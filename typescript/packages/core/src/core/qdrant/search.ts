@@ -21,6 +21,9 @@ import { groupName, rowStem } from './naming.ts'
 import { fieldValue } from './payload.ts'
 import { renderJson, renderText } from './render.ts'
 import { rstripSlash } from '../../utils/slash.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.qdrant.search')
 
 /**
  * A ranked point's path below its collection, and its body: the source text
@@ -73,7 +76,7 @@ export async function filesContaining(
         (err.name.startsWith('QdrantClient') ||
           typeof (err as { status?: unknown }).status === 'number'))
     if (!failed) throw err
-    console.debug(`qdrant listing failed (${String(err)}); reading every file`)
+    logger.debug?.(`qdrant listing failed (${String(err)}); reading every file`)
     return null
   }
 }

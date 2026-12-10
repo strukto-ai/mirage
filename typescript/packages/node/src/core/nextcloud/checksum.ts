@@ -20,6 +20,9 @@ import { CHECKSUM_PROPFIND, CHECKSUM_TYPES } from './constants.ts'
 import { davRequest, davUrl } from './dav.ts'
 import { parser, records, successfulStatus } from './search/response.ts'
 import type { XmlElement } from './search/types.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.core.nextcloud.checksum')
 
 /**
  * The digest Nextcloud keeps for a file, from `oc:checksums`.
@@ -50,7 +53,7 @@ export async function checksum(
     CHECKSUM_PROPFIND,
   )
   if (response.status !== 207) {
-    console.debug(
+    logger.debug?.(
       `nextcloud checksum of ${path.virtual} left to the read: HTTP ${String(response.status)}`,
     )
     return null

@@ -19,6 +19,9 @@ import type { WorkspaceRegistry } from '../registry.ts'
 import { serveCodexSocket } from '../ssh/codex.ts'
 import type { SSHEndpoint } from '../ssh/types.ts'
 import { SSH_FIX } from '../constants.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.server.routers.ssh')
 
 const decoder = new TextDecoder()
 
@@ -88,7 +91,7 @@ export function router(
           ),
         )
         .catch((error: unknown) => {
-          console.warn('ssh: tunnel failed', error)
+          logger.warn?.('ssh: tunnel failed', error)
           stream.destroy()
         })
     },
@@ -110,7 +113,7 @@ export function router(
         return
       }
       socket.on('error', (err: Error) => {
-        console.debug(`codex: socket error on ${entry.id}`, err)
+        logger.debug?.(`codex: socket error on ${entry.id} ${String(err)}`)
       })
       void serveCodexSocket(deps.registry, entry, {
         onMessage: (listener) =>
@@ -121,7 +124,8 @@ export function router(
         send: (text) =>
           new Promise<void>((resolve) => {
             socket.send(text, (err) => {
-              if (err !== undefined) console.debug('codex: socket closed before a message', err)
+              if (err !== undefined)
+                logger.debug?.(`codex: socket closed before a message ${String(err)}`)
               resolve()
             })
           }),
@@ -129,7 +133,7 @@ export function router(
           socket.close(code, reason)
         },
       }).catch((error: unknown) => {
-        console.warn('codex: connection failed', error)
+        logger.warn?.('codex: connection failed', error)
         socket.terminate()
       })
     },

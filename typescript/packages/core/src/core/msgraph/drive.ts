@@ -51,6 +51,9 @@ import {
 import type { resolveMsGraphConfig } from './config.ts'
 import { BATCH_LIMIT } from './constants.ts'
 import { checkItem } from './paths.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.msgraph.drive')
 
 const SIMPLE_UPLOAD_MAX = 4 * 1024 * 1024
 const UPLOAD_CHUNK = 10 * 327680
@@ -491,7 +494,7 @@ async function uploadSessionWrite(
     try {
       await cancelUpload(config, uploadUrl)
     } catch (cleanup) {
-      console.debug('Could not cancel Graph upload session', cleanup)
+      logger.debug?.(`Could not cancel Graph upload session ${String(cleanup)}`)
     }
     throw error
   }
@@ -750,7 +753,7 @@ export async function deltaTree(
       (await graphGet(config, loc.item(), { $select: 'id,folder' }))
   } catch (err) {
     if (!(err instanceof GraphError) || err.status !== 404) throw err
-    console.debug(`graph tree of ${loc.path} left to the walk: ${err.message}`)
+    logger.debug?.(`graph tree of ${loc.path} left to the walk: ${err.message}`)
     return null
   }
   const topId = top.id
@@ -760,7 +763,7 @@ export async function deltaTree(
     rows = await graphList(config, loc.item('/delta'))
   } catch (err) {
     if (!(err instanceof GraphError)) throw err
-    console.debug(`graph feed of ${loc.path} left to the walk: ${err.message}`)
+    logger.debug?.(`graph feed of ${loc.path} left to the walk: ${err.message}`)
     return null
   }
   const items = new Map<string, Record<string, unknown>>()
@@ -849,7 +852,7 @@ export async function batchTree(
         const failed =
           err instanceof GraphError || err instanceof TypeError || err instanceof DOMException
         if (!failed) throw err
-        console.debug(`graph tree of ${loc.path} left to the walk: ${String(err)}`)
+        logger.debug?.(`graph tree of ${loc.path} left to the walk: ${String(err)}`)
         return null
       }
       for (const [i, [rel, folder]] of chunk.entries()) {

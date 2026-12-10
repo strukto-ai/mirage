@@ -98,6 +98,9 @@ import {
   TO_STDIN,
   TO_STDOUT,
 } from './constants.ts'
+import { getLogger } from '../../../../utils/log.ts'
+
+const logger = getLogger('mirage.workspace.executor.builtins.exec.exec')
 
 /**
  * The `exec` builtin without redirects. Bare `exec` is a no-op that
@@ -807,8 +810,7 @@ async function append(dispatch: DispatchFn, target: string, data: ByteSource): P
   } catch (err) {
     if (err instanceof PipeClosed || isAborting(err) || err instanceof SyncModeNotImplementedError)
       throw err
-    // Host diagnostics stay off stdout, which carries the shell's output.
-    console.error(`exec write failed for ${target}: ${String(err)}`)
+    logger.debug?.(`exec write failed for ${target}: ${String(err)}`)
   }
 }
 

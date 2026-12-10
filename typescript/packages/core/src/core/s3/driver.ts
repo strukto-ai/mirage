@@ -57,6 +57,9 @@ import {
   PART_SIZE,
   SCOPE_ERROR,
 } from './constants.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.s3.driver')
 
 const DELETE_BATCH = 1000
 
@@ -409,7 +412,7 @@ async function putStream(
       try {
         await conn.send(new conn.mod.AbortMultipartUploadCommand({ ...args, UploadId: upload }))
       } catch (error) {
-        console.debug('aborting multipart upload failed:', key, error)
+        logger.debug?.(`aborting multipart upload failed: ${key} ${String(error)}`)
       }
     }
   }
@@ -460,12 +463,12 @@ async function copyIf(
         lost = (await head(conn, srcKey)) !== null
       } catch (probeErr) {
         probeFailed = true
-        console.debug(`source probe failed for ${srcKey}: ${String(probeErr)}`)
+        logger.debug?.(`source probe failed for ${srcKey}: ${String(probeErr)}`)
       }
     }
     if (lost) throw new ConditionLostError([dstKey], { gone: !isConditionLost(err) })
     if (probeFailed || !isNotFound(err) || isMissingBucket(err)) throw err
-    console.debug(`copy source ${srcKey} is missing: ${String(err)}`)
+    logger.debug?.(`copy source ${srcKey} is missing: ${String(err)}`)
     return false
   }
   return true
@@ -509,7 +512,7 @@ async function copyLoser(
     if ((await head(conn, srcKey)) === null) return [srcKey, OwnRead.ABSENT]
   } catch (err) {
     // Unknown which end changed: the source is named, and both keep their versions.
-    console.debug(`copy loser lookup failed for ${dstKey}: ${String(err)}`)
+    logger.debug?.(`copy loser lookup failed for ${dstKey}: ${String(err)}`)
   }
   return [srcKey, quoted(source)]
 }
@@ -559,7 +562,7 @@ async function recoverCopy(
     await joinMove(cleanup, callerSignal() ?? currentCaller().stop?.signal)
   } catch (err) {
     if (isNotFound(err) && !isMissingBucket(err)) return [true, null, null]
-    console.debug('recovering a failed move copy failed:', err)
+    logger.debug?.(`recovering a failed move copy failed: ${String(err)}`)
     return [false, err, 'conditional cleanup failed']
   } finally {
     controller.abort()
@@ -575,7 +578,7 @@ async function recoverCancelledCopy(
   absent: boolean,
 ): Promise<void> {
   const [recovered] = await recoverCopy(conn, dstKey, receipt, absent)
-  if (!recovered) console.warn('S3 move cancelled; destination cleanup incomplete')
+  if (!recovered) logger.warn?.('S3 move cancelled; destination cleanup incomplete')
 }
 
 async function moveFileIf(
@@ -599,7 +602,7 @@ async function moveFileIf(
       if ((await head(conn, dstKey)) === null) destination = ABSENT_WRITE
     } catch (err) {
       if ((err as { code?: string }).code !== 'EACCES') throw err
-      console.debug('move destination inspection refused; recovery needs a version ID')
+      logger.debug?.('move destination inspection refused; recovery needs a version ID')
     }
   }
   let receipt: CopyReceipt
@@ -612,7 +615,7 @@ async function moveFileIf(
       try {
         observed = await head(conn, dstKey)
       } catch (probeError) {
-        console.debug('copy destination probe failed:', probeError)
+        logger.debug?.(`copy destination probe failed: ${String(probeError)}`)
       }
       if (observed !== null) throw new ConditionLostError([dstKey])
     }
@@ -639,7 +642,7 @@ async function moveFileIf(
       if (deleteRejected(err))
         await recoverCancelledCopy(conn, dstKey, receipt, destination.kind === 'absent')
       else if (!sourceRemoved)
-        console.warn('S3 move cancelled; source deletion outcome unknown, destination may remain')
+        logger.warn?.('S3 move cancelled; source deletion outcome unknown, destination may remain')
       throw makeAbortError(signal)
     }
     if (!lostCondition(err, true)) {
@@ -651,7 +654,7 @@ async function moveFileIf(
       ? await recoverCopy(conn, dstKey, receipt, destination.kind === 'absent')
       : ([false, null, 'source deletion outcome is unknown'] as const)
     if (hasAborted(signal)) {
-      if (!recovered) console.warn('S3 move cancelled; destination cleanup incomplete')
+      if (!recovered) logger.warn?.('S3 move cancelled; destination cleanup incomplete')
       throw makeAbortError(signal)
     }
     throw new ConditionLostError([srcKey], {
@@ -890,7 +893,7 @@ async function copyFile(conn: S3Conn, srcKey: string, dstKey: string): Promise<b
     await copyObject(conn, srcKey, dstKey)
   } catch (err) {
     if (!isNotFound(err) || isMissingBucket(err)) throw err
-    console.debug(`copy source ${srcKey} is missing: ${String(err)}`)
+    logger.debug?.(`copy source ${srcKey} is missing: ${String(err)}`)
     return false
   }
   return true

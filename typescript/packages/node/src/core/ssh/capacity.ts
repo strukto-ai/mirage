@@ -16,6 +16,9 @@ import { CapacityState, type CapacityResult } from '@struktoai/mirage-core/types
 import type { SSHAccessor } from '../../accessor/ssh.ts'
 import { joinRoot } from '@struktoai/mirage-core/core/posix/utils'
 import { sftpCall } from './utils.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.core.ssh.capacity')
 
 /**
  * The space of the filesystem the mount's root sits on, for df, from the
@@ -41,7 +44,7 @@ export async function capacity(accessor: SSHAccessor): Promise<CapacityResult> {
       sftp.ext_openssh_statvfs(remote, done)
     })
   } catch (error) {
-    console.debug(`ssh statvfs unanswered: ${String(error)}`)
+    logger.debug?.(`ssh statvfs unanswered: ${String(error)}`)
     return { state: CapacityState.UNKNOWN }
   }
   const frsize = Number(st.f_frsize) || Number(st.f_bsize)

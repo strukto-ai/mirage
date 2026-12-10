@@ -21,6 +21,9 @@ import type { PosixEntry } from '../posix/types.ts'
 import { chosen, kernelViewMachine } from './place.ts'
 import { entries, holderStat } from './stat.ts'
 import { Holder } from './types.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.machine.readdir')
 
 /**
  * Every machine's entries below one directory as one listing, each name
@@ -142,7 +145,9 @@ export async function tree(
   for (const result of found) {
     if (result.status === 'rejected') {
       if (!(result.reason instanceof Error) || !('code' in result.reason)) throw result.reason
-      console.debug(`${path.virtual}: one find failed; walking it instead:`, result.reason)
+      logger.debug?.(
+        `${path.virtual}: one find failed; walking it instead: ${String(result.reason)}`,
+      )
       return null
     }
     const [top, ...below] = result.value

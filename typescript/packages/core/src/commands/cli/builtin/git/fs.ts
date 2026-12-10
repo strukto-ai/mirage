@@ -36,6 +36,9 @@ import { entryName } from '../../../../utils/remnants.ts'
 import { posixNormpath } from '../../../../utils/path.ts'
 import type { RepoLocation } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
+import { getLogger } from '../../../../utils/log.ts'
+
+const logger = getLogger('mirage.commands.cli.builtin.git.fs')
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -672,7 +675,7 @@ export function gitFs(
         // cannot see, so an unreadable packed object would come out as a
         // missing one. Bytes that do not inflate fail it as a corrupt loose
         // object does.
-        console.debug('packed object unreadable:', failure)
+        logger.debug?.(`packed object unreadable: ${String(failure)}`)
         return encoding === undefined ? UNREADABLE : ''
       }
       if (packed === null) throw err

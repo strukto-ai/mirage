@@ -18,6 +18,7 @@ import { PolicyDenied } from '@struktoai/mirage-core/policy/errors'
 import { unnamedFsError } from '@struktoai/mirage-core/errors/fs'
 import { describe, expect, it, vi } from 'vitest'
 import { classifyErrno, classifyError } from './errors.ts'
+import { onLog } from '@struktoai/mirage-core/test-utils'
 
 describe('classifyErrno', () => {
   it.each([
@@ -119,7 +120,8 @@ describe('the shared vocabulary', () => {
   })
 
   it('logs a policy reason the kernel cannot carry', () => {
-    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined)
+    const info = vi.fn()
+    const stopLog = onLog('mirage.mount.errors', 'info', info)
     try {
       const refused = new PolicyDenied('Permission denied', '/data/x', {
         kind: 'deny',
@@ -130,7 +132,7 @@ describe('the shared vocabulary', () => {
       expect(classifyErrno(refused)).toBe(osConstants.errno.EACCES)
       expect(info).toHaveBeenCalledWith('policy RulePolicy refused /data/x: sealed')
     } finally {
-      info.mockRestore()
+      stopLog()
     }
   })
 })

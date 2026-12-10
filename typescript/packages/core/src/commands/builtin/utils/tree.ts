@@ -22,6 +22,9 @@ import { compareCodePoints } from '../../../utils/sort.ts'
 import type { MountView } from '../../../view/types.ts'
 import { UsageError } from '../../errors.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
+import { getLogger } from '../../../utils/log.ts'
+
+const logger = getLogger('mirage.commands.builtin.utils.tree')
 
 // The conditions under which a guard's path reaches no directory to walk.
 const REPORTED_BY_WALK: ReadonlySet<FsCondition> = new Set([
@@ -62,7 +65,7 @@ export async function beforeFullWalk(
   } catch (err) {
     const condition = classify(err)
     if (condition !== null && REPORTED_BY_WALK.has(condition)) {
-      console.debug(`walk guard at ${path.virtual}: ${String(err)}`)
+      logger.debug?.(`walk guard at ${path.virtual}: ${String(err)}`)
       return
     }
     if (err instanceof UsageError || isFsError(err) || !(err instanceof Error)) throw err
@@ -293,7 +296,7 @@ async function level(
   } catch (err) {
     if ((err as Partial<WalkDeclinedError>).declined === true || isEnotdir(err)) return null
     if ((err as { code?: unknown }).code !== 'ENOTSUP') throw err
-    console.debug(`no level read of ${path.virtual}: ${String(err)}`)
+    logger.debug?.(`no level read of ${path.virtual}: ${String(err)}`)
     return null
   }
   if (found === null) return null

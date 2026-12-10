@@ -100,6 +100,9 @@ import {
   lifecycleRoutes,
   ROUTES as E2B_ROUTES,
 } from './routers/e2b.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.server.app')
 
 export interface BuildAppOptions {
   idleGraceSeconds?: number
@@ -216,7 +219,7 @@ export async function removePidFile(p: string): Promise<void> {
   try {
     await rm(p, { force: true })
   } catch (err) {
-    console.debug(`could not remove pid file ${p}`, err)
+    logger.debug?.(`could not remove pid file ${p} ${String(err)}`)
   }
 }
 
@@ -311,7 +314,7 @@ function listenTogether(app: FastifyInstance, e2b: FastifyInstance, port: number
       try {
         await app.close()
       } catch (cleanup) {
-        console.debug('could not close server after listen failure:', cleanup)
+        logger.debug?.(`could not close server after listen failure: ${String(cleanup)}`)
       }
       throw error
     }
@@ -353,7 +356,7 @@ function requestGuards(
       done()
       return
     }
-    console.warn(refusalLine(request.ip, refused, host, origin, fetchSite, allowedHosts))
+    logger.warn?.(refusalLine(request.ip, refused, host, origin, fetchSite, allowedHosts))
     void replyError(reply, refused)
   })
 }

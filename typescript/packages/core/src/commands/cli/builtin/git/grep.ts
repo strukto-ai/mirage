@@ -44,6 +44,9 @@ import { resolveObject, unwrapped } from './revparse.ts'
 import { placeNamed, shownEntries } from './seen.ts'
 import { resolveTree, treeEntries, type TreeEntry } from './tree.ts'
 import { checkSwitches, splitMarked, startPoint, verbUsage, requireVfs } from './util.ts'
+import { getLogger } from '../../../../utils/log.ts'
+
+const logger = getLogger('mirage.commands.cli.builtin.git.grep')
 
 type LineMatcher = (line: string, signal?: AbortSignal) => Promise<boolean>
 
@@ -285,7 +288,7 @@ export async function grep(
       const relative = repoRelative(repo.location, start, word)
       if (!/[*?[]/.test(word) && !(await exists(repo.vfs, repo.location.worktree.join(relative))))
         throw new AmbiguousArgumentError(word)
-      console.debug('Git grep operand is a pathspec:', word)
+      logger.debug?.(`Git grep operand is a pathspec: ${word}`)
       paths = [...words.slice(index), ...paths]
       break
     }

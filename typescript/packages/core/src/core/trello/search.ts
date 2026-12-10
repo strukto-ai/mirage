@@ -24,6 +24,9 @@ import { TrelloApiError, searchCards } from './client.ts'
 import { readdir } from './readdir.ts'
 import { detectScope } from './scope.ts'
 import { rstripSlash } from '../../utils/slash.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.trello.search')
 
 // The most cards one search answers; a full page may have left some out.
 export const SEARCH_LIMIT = 1000
@@ -129,7 +132,7 @@ export async function filesContaining(
       err instanceof DOMException ||
       err instanceof SyntaxError
     if (!failed) throw err
-    console.debug(`trello search failed (${String(err)}); reading every file`)
+    logger.debug?.(`trello search failed (${String(err)}); reading every file`)
     return null
   }
   return found.length > 0 ? found : null

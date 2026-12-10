@@ -22,6 +22,9 @@ import { compactJsonBytes } from '../render/json.ts'
 import { dayBounds } from './day.ts'
 import { bucketZone, calendarIndex, calendarPayload, scopedBucket } from './readdir.ts'
 import { detectScope } from './scope.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.gcal.read')
 
 async function readCalendarJson(
   accessor: GCalAccessor,
@@ -114,7 +117,7 @@ export async function batchRead(
     try {
       named = eventOf(accessor, calendars, match, path)
     } catch (err) {
-      console.debug(`batchRead leaves out ${path.virtual}: ${String(err)}`)
+      logger.debug?.(`batchRead leaves out ${path.virtual}: ${String(err)}`)
       continue
     }
     const [calId, day, eventId] = named

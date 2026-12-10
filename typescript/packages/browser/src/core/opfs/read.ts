@@ -17,6 +17,9 @@ import { VFSName } from '@struktoai/mirage-core/types'
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import type { OPFSAccessor } from '../../accessor/opfs.ts'
 import { openError, resolveFileHandle, splitSegments } from './utils.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.core.opfs.read')
 
 /**
  * Read a file, optionally only a byte range of it.
@@ -95,7 +98,7 @@ export async function batchRead(
           : folderOf(segs.slice(0, -1))
               .then((parent) => (parent === null ? null : parent.getDirectoryHandle(name)))
               .catch((err: unknown) => {
-                console.debug(`batch read leaves ${key} to its own read: ${String(err)}`)
+                logger.debug?.(`batch read leaves ${key} to its own read: ${String(err)}`)
                 return null
               })
       folders.set(key, folder)
@@ -112,7 +115,7 @@ export async function batchRead(
         const dir = await folderOf(segs)
         return dir === null ? null : await (await dir.getFileHandle(name)).getFile()
       } catch (err) {
-        console.debug(`batch read leaves ${spec.virtual} to its own read: ${String(err)}`)
+        logger.debug?.(`batch read leaves ${spec.virtual} to its own read: ${String(err)}`)
         return null
       }
     }),
@@ -130,7 +133,7 @@ export async function batchRead(
       try {
         return new Uint8Array(await file.arrayBuffer())
       } catch (err) {
-        console.debug(`batch read leaves ${spec.virtual} to its own read: ${String(err)}`)
+        logger.debug?.(`batch read leaves ${spec.virtual} to its own read: ${String(err)}`)
         return null
       }
     }),

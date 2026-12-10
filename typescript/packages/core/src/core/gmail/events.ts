@@ -22,6 +22,9 @@ import type { GmailApi } from './api.ts'
 import type { GmailLabel } from './labels.ts'
 import { extractAttachments, extractHeader, type GmailMessageRaw } from './messages.ts'
 import { attachDirName, dateFromInternal, MSG_SUFFIX, msgFilename } from './readdir.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.gmail.events')
 
 /**
  * The paths a message is under `labelIds`: its file in each label's day
@@ -136,7 +139,7 @@ export class GmailDeltaHook implements DeltaHook {
       ;[records, latest] = await gmail.listHistory(start)
     } catch (err) {
       if ((err as { status?: unknown }).status !== 404) throw err
-      console.debug(`gmail history ${start} is gone: ${String(err)}`)
+      logger.debug?.(`gmail history ${start} is gone: ${String(err)}`)
       return new Delta({ changes: [lostAt(root, observed)], checkpoint: await baseline(gmail) })
     }
     const prefix = mountPrefixOf(root.virtual, root.vfsPath)
@@ -190,7 +193,7 @@ export class GmailDeltaHook implements DeltaHook {
         raw = await gmail.getMessageRaw(mid)
       } catch (err) {
         if ((err as { status?: unknown }).status !== 404) throw err
-        console.debug(`gmail message ${mid} is gone: ${String(err)}`)
+        logger.debug?.(`gmail message ${mid} is gone: ${String(err)}`)
         gone.push(mid)
         continue
       }

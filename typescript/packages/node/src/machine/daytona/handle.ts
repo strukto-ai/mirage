@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { ByteSource } from '@struktoai/mirage-core/io/types'
-import { MachineHandle, logger } from '@struktoai/mirage-core/machine/handle'
+import { MachineHandle } from '@struktoai/mirage-core/machine/handle'
 import { ON_PAUSE, PAUSED_STATE } from './constants.ts'
 import { checkOnPause, requireId } from '@struktoai/mirage-core/machine/config'
 import { decodeOutput, encodeOutput, wrapLine } from '@struktoai/mirage-core/machine/constants'
@@ -24,6 +24,9 @@ import { loadOptionalPeer } from '@struktoai/mirage-core/utils/optional_peer'
 import type { DaytonaSdk } from './sdk.ts'
 import { DaytonaConfig } from './config.ts'
 import type { Daytona, Sandbox } from '@daytonaio/sdk'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.machine.daytona.handle')
 
 /**
  * A Daytona sandbox the user runs as a whole-line runtime.

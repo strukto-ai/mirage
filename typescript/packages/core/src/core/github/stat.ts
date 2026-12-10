@@ -21,6 +21,9 @@ import { enoent } from '../../errors/fs.ts'
 import { stripSlash } from '../../utils/slash.ts'
 import { GitHubApiError } from './client.ts'
 import { fetchDirTree, fetchHead, pointRow, refreshTree, rowOf } from './tree.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.github.stat')
 
 /**
  * Every entry under a directory of the repository, each as its row, from one
@@ -138,7 +141,7 @@ async function rootVersion(
     // An answer that refuses the head is no answer about the version, the
     // way pointRow reads a refusal; anything else propagates.
     if (!(err instanceof GitHubApiError)) throw err
-    console.warn(`head of ${accessor.owner}/${accessor.repo} not answered: ${String(err)}`)
+    logger.debug?.(`head of ${accessor.owner}/${accessor.repo} not answered: ${String(err)}`)
     return null
   }
 }

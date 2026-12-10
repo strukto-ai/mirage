@@ -24,6 +24,9 @@ import type { SessionState } from '../../session/session.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { Consumer, type ExternalTarget } from '../types.ts'
 import { machineMounts, onlyMachine, pathOnMount } from './mounts.ts'
+import { getLogger } from '../../../utils/log.ts'
+
+const logger = getLogger('mirage.workspace.lookup.machine.links')
 
 /**
  * The machine an `ln` runs on whole, when one machine can make every link
@@ -147,7 +150,7 @@ async function linkingMachine(
         machine = await newNameMachine(folder.vfs.accessor, spec)
       } catch (error) {
         if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOTDIR') throw error
-        console.debug(`${link}: its folder is a file:`, error)
+        logger.debug?.(`${link}: its folder is a file: ${String(error)}`)
         return null
       }
     } else {

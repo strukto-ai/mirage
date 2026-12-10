@@ -44,6 +44,9 @@ import type {
   WorkerPort,
   WorkerResult,
 } from './types.ts'
+import { getLogger } from '../../../../utils/log.ts'
+
+const logger = getLogger('mirage.runtime.python.pyodide.worker.client')
 
 async function createPort(): Promise<WorkerPort | null> {
   const node = (globalThis as { process?: { versions?: { node?: string } } }).process?.versions
@@ -285,7 +288,7 @@ export class PyodideWorkerClient {
       for (;;) {
         const message = await this.nextMessage()
         if (message.kind === 'notice') {
-          console.warn(message.message)
+          logger.warn?.(message.message)
           continue
         }
         if (message.kind === 'vfs' && message.op === 'started') {
@@ -336,7 +339,7 @@ export class PyodideWorkerClient {
         try {
           await files.close(fh)
         } catch (error) {
-          console.debug(`pyodide: landing an open file failed: ${String(error)}`)
+          logger.debug?.(`pyodide: landing an open file failed: ${String(error)}`)
         }
       }
     }
@@ -353,7 +356,7 @@ export class PyodideWorkerClient {
       return watchMemory(memory, (await memory()) + room, stop)
     } catch (err) {
       // The worker is gone or going; whatever stopped it reports why.
-      console.debug(`pyodide memory read failed: ${String(err)}`)
+      logger.debug?.(`pyodide memory read failed: ${String(err)}`)
       return null
     }
   }

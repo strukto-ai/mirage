@@ -21,6 +21,9 @@ import { dirRows, dropCollisions, normalizeSlug, scalarString } from '../slug_tr
 import { SlugTree } from '../slug_tree/tree.ts'
 import type { DirRows } from '../slug_tree/types.ts'
 import { listAllDocuments } from './client.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.dify.tree')
 
 export const SLUG_NOUN = 'Dify document slug'
 
@@ -47,11 +50,11 @@ export function buildDirEntries(
       ;[slug, hasSlug] = extractSlug(document, slugMetadataName)
       path = normalizeSlug(slug, SLUG_NOUN)
     } catch (err) {
-      console.warn(`Skipping invalid Dify document ${documentId ?? '?'}: ${String(err)}`)
+      logger.warn?.(`Skipping invalid Dify document ${documentId ?? '?'}: ${String(err)}`)
       continue
     }
     if (files.has(path)) {
-      console.warn(
+      logger.warn?.(
         `Skipping duplicate Dify document slug '${stripSlash(path)}': documents ` +
           `${scalarString(files.get(path)?.id) ?? '?'} and ${documentId} share the same path.`,
       )
@@ -62,7 +65,7 @@ export function buildDirEntries(
     hasSlugs.set(path, hasSlug)
   }
   const kept = dropCollisions(files, (ancestor, path) => {
-    console.warn(
+    logger.warn?.(
       `Skipping Dify document path collision: document ${scalarString(files.get(ancestor)?.id) ?? '?'} ` +
         `uses file path '${stripSlash(ancestor)}' but document ${scalarString(files.get(path)?.id) ?? '?'} ` +
         `requires it as a directory prefix.`,

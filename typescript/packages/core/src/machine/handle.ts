@@ -77,8 +77,9 @@ import { ConnectionLostError, MachineUnreachableError } from './errors.ts'
 import { MachineIdle } from './idle.ts'
 import { isPipeTransport } from './mixin.ts'
 import { MachineMounts } from './mounts.ts'
+import { getLogger } from '../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.machine.handle')
 
 /**
  * One stream of a run with the pid line its wrapper writes ahead of the
@@ -450,7 +451,7 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
         if (opened && this.connecting !== null) await this.close()
       }
     } catch (error) {
-      console.warn(
+      logger.warn?.(
         `${String(this.machine)}: releasing the deleted workspace's mounts failed:`,
         error,
       )
@@ -500,7 +501,7 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
    * deadline stopped the program or its exit's landing) is logged.
    */
   async settle(): Promise<void> {
-    for (const lost of (await this.mounts?.sync()) ?? []) console.warn(lost)
+    for (const lost of (await this.mounts?.sync()) ?? []) logger.warn?.(lost)
   }
 
   /**
@@ -860,13 +861,13 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
         signal,
       )
       if (done.exitCode !== 0 && done.exitCode !== NOT_RUNNING_STATUS) {
-        console.debug(
+        logger.debug?.(
           `${this.machine.toString()}: run ${tag} not stopped: exit ${String(done.exitCode)}`,
         )
       }
       return done.exitCode === 0
     } catch (error) {
-      console.debug(`${this.machine.toString()}: run ${tag} not stopped: ${String(error)}`)
+      logger.debug?.(`${this.machine.toString()}: run ${tag} not stopped: ${String(error)}`)
       return false
     }
   }
@@ -1396,7 +1397,7 @@ function parsePid(text: string): RunStatus | null {
 function parseFacts(text: string): ScanFacts | null {
   const fields = text.trim().split(/\s+/)
   if (fields.length !== 4 || fields.some((field) => !/^[0-9.]+$/.test(field))) {
-    console.debug('scan facts unread:', text)
+    logger.debug?.(`scan facts unread: ${text}`)
     return null
   }
   const [up, ticks, page, memory] = fields.map(Number) as [number, number, number, number]

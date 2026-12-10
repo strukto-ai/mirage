@@ -15,6 +15,9 @@
 import type { LiveVersion } from '../../cache/types.ts'
 import type { DropboxEntry } from './api.ts'
 import { CONTENT_HASH, RESULT_HEADER, REV } from './constants.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.dropbox.fingerprint')
 
 /**
  * A file's content token: its content_hash, or null. stat, readdir and read
@@ -54,7 +57,7 @@ export function resultOf(raw: string | null | undefined): Record<string, unknown
     result = null
   }
   if (typeof result !== 'object' || result === null || Array.isArray(result)) {
-    console.warn(`unreadable ${RESULT_HEADER} header: ${raw}`)
+    logger.warn?.(`unreadable ${RESULT_HEADER} header: ${raw}`)
     return null
   }
   return result as Record<string, unknown>

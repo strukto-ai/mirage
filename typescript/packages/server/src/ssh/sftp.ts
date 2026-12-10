@@ -20,6 +20,9 @@ import { OWNER } from '@struktoai/mirage-node/mount/constants'
 import type { SFTPWrapper } from 'ssh2'
 import type { WorkspaceEntry, WorkspaceRegistry } from '../registry.ts'
 import { keyProfile, loginEntry, newSessionId, openSession, stillServed } from './login.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.server.ssh.sftp')
 
 /**
  * Serve SFTP (and so modern scp) for one channel onto its workspace, as a
@@ -63,6 +66,6 @@ export function serveSFTP(
     }
   }
   new MirageSFTPServer(sftp, makeCore, onExit).attach().catch((err: unknown) => {
-    console.warn(`ssh: ending the SFTP session on ${workspaceId} failed:`, err)
+    logger.warn?.(`ssh: ending the SFTP session on ${workspaceId} failed:`, err)
   })
 }

@@ -37,6 +37,7 @@ import { serve } from '../../../../core/tests/fixtures/kit_fake.ts'
 import { stat } from '@struktoai/mirage-core/core/hf_hub/stat'
 import { Workspace } from '../../workspace.ts'
 import { buildVfs } from '../registry.ts'
+import { onLog } from '@struktoai/mirage-core/test-utils'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -271,14 +272,15 @@ describe('hf_hub versions a listing by its head commit', () => {
       await out(w, 'ls /m')
       await repo.refuse('revision', status, code)
       await repo.run.recordRequests()
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      const debug = vi.fn()
+      const stopLog = onLog('mirage.core.hf_hub.stat', 'debug', debug)
       const found = await stat(accessorOf(vfs), ROOT, null, new ListingCheckStore())
       expect(found.fingerprint).toBeNull()
       expect([await repo.count('revision'), await repo.count('tree')]).toEqual([1, 0])
-      // Said on stderr, the way Python logs it.
-      expect(warn).toHaveBeenCalledTimes(1)
-      expect(String(warn.mock.calls[0]?.[0])).toMatch(/^head of \S+ not answered: /)
-      warn.mockRestore()
+      // Logged at debug, the way Python logs it.
+      expect(debug).toHaveBeenCalledTimes(1)
+      expect(String(debug.mock.calls[0]?.[0])).toMatch(/^head of \S+ not answered: /)
+      stopLog()
     },
   )
 
@@ -413,7 +415,7 @@ describe('hf_hub versions a listing by its head commit', () => {
   })
 
   // An hf outage is a transport failure, not a programming error: the gate
-  // answers EXPIRED, warned, and the listing stays stored for the re-list.
+  // answers EXPIRED, logged, and the listing stays stored for the re-list.
   it('keeps the listing when the Hub cannot be reached', async () => {
     const repo = await hubOf()
     const w = wsOf(await vfsOf(repo))
@@ -421,7 +423,8 @@ describe('hf_hub versions a listing by its head commit', () => {
     const mount = w.registry.mountFor('/m')
     const before = await mount.indexStore.listDir('/m/docs/sub')
     vi.stubGlobal('fetch', () => Promise.reject(new TypeError('fetch failed')))
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const debug = vi.fn()
+    const stopLog = onLog('mirage.workspace.reconcile', 'debug', debug)
     vi.useFakeTimers({ toFake: ['setTimeout'] })
     const rec = new Reconciler(w.cache, w.namespace)
     const verdict = commandScope(() =>
@@ -431,7 +434,8 @@ describe('hf_hub versions a listing by its head commit', () => {
     expect(await verdict).toBe(false)
     vi.useRealTimers()
     expect((await mount.indexStore.listDir('/m/docs/sub')).entries).toEqual(before.entries)
-    expect(warn).toHaveBeenCalled()
+    expect(debug).toHaveBeenCalledWith(expect.stringContaining('listing check failed for /m'))
+    stopLog()
   })
 
   // A FUSE or programmatic read belongs to no command: it trusts a listing

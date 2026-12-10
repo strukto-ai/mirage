@@ -19,6 +19,9 @@ import { underPath } from '../../utils/key_prefix.ts'
 import { NotionAPIError, type NotionTransport } from './client.ts'
 import { dataSourceSegmentName, databaseSegmentName, pageSegmentName } from './normalize.ts'
 import { getDataSource, getDatabase, getPage } from './pages.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.notion.events')
 
 const GONE: ReadonlySet<string> = new Set([
   'page.deleted',
@@ -118,7 +121,7 @@ export class NotionEventHook {
       return (await get(this.accessor.transport, objectId)) as JsonValue
     } catch (err) {
       if (!(err instanceof NotionAPIError) || err.status !== 404) throw err
-      console.debug(`notion events: ${objectId} is not readable: ${err.message}`)
+      logger.debug?.(`notion events: ${objectId} is not readable: ${err.message}`)
       return null
     }
   }

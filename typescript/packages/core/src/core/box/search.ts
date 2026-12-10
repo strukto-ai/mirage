@@ -18,6 +18,9 @@ import { mountedPath } from '../../utils/key_prefix.ts'
 import { searchContent, type BoxSearchItem } from './api.ts'
 import { BoxApiError } from './client.ts'
 import { mountRelativeKey, pathParts } from './resolve.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.box.search')
 
 /**
  * The files under `under` Box content search returns. The scope is searched
@@ -52,7 +55,7 @@ export async function filesContaining(
     results = out.items
   } catch (err) {
     if (!(err instanceof BoxApiError)) throw err
-    console.debug(`box search failed (${String(err)}); reading every file`)
+    logger.debug?.(`box search failed (${String(err)}); reading every file`)
     return null
   }
   const found: PathSpec[] = []

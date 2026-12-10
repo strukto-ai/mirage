@@ -53,6 +53,9 @@ import { usageHint } from '../../spec/usage.ts'
 import { scanned } from '../../../rs/scan.ts'
 import { GREP_STDIN_LABEL } from '../utils/constants.ts'
 import { linksOf, mountsOf, mountRoot, ownOutput } from '../utils/links.ts'
+import { getLogger } from '../../../utils/log.ts'
+
+const logger = getLogger('mirage.commands.builtin.generic.grep')
 
 const ENC = new TextEncoder()
 // GNU grep with no pattern prints its synopsis and the help hint, exit 2
@@ -129,7 +132,7 @@ export function recurses(fl: FlagView): boolean {
     return scanValues(fl).directories === 'recurse'
   } catch (err) {
     if (!(err instanceof UsageError)) throw err
-    console.debug(`grep walks nothing past a refused option: ${err.message}`)
+    logger.debug?.(`grep walks nothing past a refused option: ${err.message}`)
     return false
   }
 }

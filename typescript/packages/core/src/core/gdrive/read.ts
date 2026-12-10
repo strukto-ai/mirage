@@ -26,6 +26,9 @@ import { NATIVE_RESOURCE_TYPES, driveFingerprint } from './fingerprint.ts'
 import { Digest, md5HexAsync } from '../../utils/hash.ts'
 import { eisdir, enoent } from '../../errors/fs.ts'
 import { sliceWindow, windowFor } from '../../utils/ranges.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.gdrive.read')
 
 // Whether a read returned the whole object rather than a window. A token
 // describes the whole object, so a window stamped with one would read as
@@ -179,7 +182,7 @@ export async function* readStream(
     if (rec !== null) {
       capture = drive.captureFileMetadata(fileId)
       capture.catch((err: unknown) => {
-        console.debug(`drive metadata for ${path.virtual} not captured: ${String(err)}`)
+        logger.debug?.(`drive metadata for ${path.virtual} not captured: ${String(err)}`)
       })
     }
     chunks = drive.downloadFileStream(fileId)

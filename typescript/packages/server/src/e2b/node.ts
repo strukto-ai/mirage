@@ -23,6 +23,9 @@ import {
   sandboxIdOf,
   verifyAccess,
 } from './sandbox.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.server.e2b.node')
 
 /** The owner of the sandboxes a request with `account` creates and reaches. */
 export function sandboxOwner(account: string | null): string {
@@ -44,7 +47,7 @@ function sandboxAccess(
     return sandboxes?.requireAccess(headers) ?? null
   } catch (error) {
     if (!(error instanceof HttpError)) throw error
-    console.debug('sandbox access could not be verified:', error.message)
+    logger.debug?.(`sandbox access could not be verified: ${error.message}`)
     return null
   }
 }
@@ -211,7 +214,7 @@ export class MemoryLifecycleBackend implements LifecycleBackend {
 
   private expire(held: SandboxEntry): void {
     void this.remove(held).catch((error: unknown) => {
-      console.error(`removing sandbox ${held.workspaceEntry.id}:`, error)
+      logger.error?.(`removing sandbox ${held.workspaceEntry.id}:`, error)
     })
   }
 
@@ -267,20 +270,20 @@ function nodeStream(body: ReadableStream<Uint8Array>): Readable {
       reader.read().then(
         (next) => this.push(next.done ? null : next.value),
         (error: unknown) => {
-          console.debug('sandbox response body failed', error)
+          logger.debug?.(`sandbox response body failed ${String(error)}`)
           this.destroy()
         },
       )
     },
     destroy(_error, done) {
       reader.cancel().catch((error: unknown) => {
-        console.debug('sandbox response body cancel failed', error)
+        logger.debug?.(`sandbox response body cancel failed ${String(error)}`)
       })
       done(null)
     },
   })
   reader.closed.catch((error: unknown) => {
-    console.debug('sandbox response body closed', error)
+    logger.debug?.(`sandbox response body closed ${String(error)}`)
     stream.destroy()
   })
   return stream

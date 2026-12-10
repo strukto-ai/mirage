@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { spec, tmpRoot } from '../../../tests/test-utils.ts'
 import { gnuBasename as basename, norm, parent } from '@struktoai/mirage-core/utils/path'
 import { resolveInside, shownTarget } from './utils.ts'
+import { onLog } from '@struktoai/mirage-core/test-utils'
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof fs>()
@@ -145,14 +146,15 @@ describe('resolveInside', () => {
     await new Promise((settled) => setTimeout(settled, 20))
   })
   it('logs a failure of a probe the walk never awaits', async () => {
-    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
+    const debug = vi.fn()
+    const stopLog = onLog('mirage.core.disk.utils', 'debug', debug)
     vi.mocked(fs.open).mockRejectedValueOnce(Object.assign(new Error('denied'), { code: 'EACCES' }))
     await expect(resolveInside(root, spec('/lib64/a.txt'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
     await new Promise((settled) => setTimeout(settled, 20))
-    expect(debug).toHaveBeenCalledWith('Disk probe failed:', 'EACCES')
-    debug.mockRestore()
+    expect(debug).toHaveBeenCalledWith('Disk probe failed: EACCES')
+    stopLog()
   })
   it('opens each parent once for a batch of checks that share their opens', async () => {
     // Checks that share `opened` prove a parent readable once for all of
@@ -339,7 +341,6 @@ it.each(['canonical', 'preserved', 'wrong_leaf', 'different_path', 'symlink', 'i
     const native = vi.mocked(fs.realpath)
     const lookup = vi.mocked(fs.lstat)
     const listing = vi.mocked(fs.readdir)
-    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
     try {
       await writeFile(join(root, 'file.txt'), 'x')
       const info = await actual.lstat(join(root, 'file.txt'))
@@ -378,7 +379,6 @@ it.each(['canonical', 'preserved', 'wrong_leaf', 'different_path', 'symlink', 'i
       vi.unstubAllGlobals()
       lookup.mockReset().mockImplementation(actual.lstat)
       native.mockReset().mockImplementation(actual.realpath)
-      debug.mockRestore()
       cleanup()
     }
   },

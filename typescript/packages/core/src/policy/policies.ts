@@ -68,6 +68,7 @@ import {
   type VfsResultContext,
   type WorkspaceContext,
 } from './types.ts'
+import { getLogger } from '../utils/log.ts'
 
 type MethodContext =
   | CommandContext
@@ -102,11 +103,7 @@ export function renderDeny(subject: string, deny: Deny | Pending): [Uint8Array, 
   return [new TextEncoder().encode(`${subject}: Permission denied\n`), CANNOT_EXECUTE_STATUS]
 }
 
-/**
- * Opt in by assigning a debug sink, as Python's module logger is off until
- * configured.
- */
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.policy.policies')
 
 /**
  * `renderDeny` for a refused command whose context is at hand. A Deny about
@@ -878,7 +875,7 @@ export class Policies {
         if (hasAborted(signal)) throw makeAbortError(signal)
         if (policy === placement) throw error
         const detail = error instanceof Error ? error.message : String(error)
-        console.error(`${method} policy ${name} raised: ${detail}`)
+        logger.error?.(`${method} policy ${name} raised: ${detail}`)
         answered = { kind: 'deny', reason: `${name} failed`, policy: name, failed: true }
       }
       const items: unknown[] = Array.isArray(answered) ? answered : [answered]

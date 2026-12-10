@@ -25,6 +25,9 @@ import { diskError } from './errors.ts'
 import { wallNs } from '@struktoai/mirage-core/utils/dates'
 import { tokenOf } from './fingerprint.ts'
 import { resolveInside, shownTarget } from './utils.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.core.disk.stat')
 
 // Linux counts a folder's links as itself, its "." and each subfolder's
 // "..", and its blocks as ext4 allocates them. Other hosts count otherwise
@@ -40,7 +43,7 @@ async function folderLinks(full: string): Promise<number | null> {
     const entries = await fsReaddir(full, { withFileTypes: true })
     return 2 + entries.filter((entry) => entry.isDirectory()).length
   } catch (err) {
-    console.debug(`${full}: links not counted: ${String(err)}`)
+    logger.debug?.(`${full}: links not counted: ${String(err)}`)
     return null
   }
 }

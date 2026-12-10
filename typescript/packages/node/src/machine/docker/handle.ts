@@ -13,7 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { checkOnPause, requireId } from '@struktoai/mirage-core/machine/config'
-import { logger } from '@struktoai/mirage-core/machine/handle'
 import { registerMachine } from '@struktoai/mirage-core/machine/registry'
 import type { MachineFinding } from '@struktoai/mirage-core/execution/machine/types'
 import type { ConfigFields } from '@struktoai/mirage-core/runtime/config'
@@ -35,6 +34,9 @@ import {
 } from './constants.ts'
 import { reportedState } from '../program.ts'
 import { ProgramMachine } from '../transport.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.machine.docker.handle')
 
 /**
  * A container the user runs as a whole-line runtime.

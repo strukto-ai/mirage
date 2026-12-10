@@ -30,6 +30,7 @@ import { IOResult } from '../io/types.ts'
 import { CHUNK_SIZE } from '../io/cooperative.ts'
 import { PipeRecorder } from './executor/redirect.ts'
 import { Channel, JobConsole } from '../shell/console/index.ts'
+import { onLog } from '../test-utils.ts'
 
 class SignalProbeRuntime extends LanguageRuntime {
   readonly language = 'python'
@@ -240,7 +241,8 @@ describe('background job at the line limit', () => {
   it('output cleanup failure preserves the job timeout', async () => {
     const failure = Object.assign(new Error('spool lost a write'), { code: 'EIO' })
     const take = vi.spyOn(PipeRecorder.prototype, 'take').mockRejectedValueOnce(failure)
-    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
+    const debug = vi.fn()
+    const stopLog = onLog('mirage.workspace.executor.redirect', 'debug', debug)
     const ws = jobWs(0.05)
     try {
       expect((await ws.shell('sleep 5 > /data/g &')).exitCode).toBe(0)
@@ -254,7 +256,7 @@ describe('background job at the line limit', () => {
       expect(ws.processTable.live()).toHaveLength(0)
     } finally {
       take.mockRestore()
-      debug.mockRestore()
+      stopLog()
       await ws.close()
     }
   })

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { ApiError } from './errors.ts'
 import { asideName, landThenRetire, setAside } from './replace.ts'
 
@@ -158,7 +158,6 @@ describe('replace', () => {
   })
 
   it('keeps the error that called for a failed undo', async () => {
-    vi.spyOn(console, 'debug').mockImplementation(() => undefined)
     const refusal = new ApiError('denied', 403)
     const steps = new Steps({ retire: refusal, 'take back land': new ApiError('also', 403) })
     await expect(replaced(steps)).rejects.toBe(refusal)

@@ -30,8 +30,10 @@ import type {
   RelayRequest,
   RelaySocket,
 } from '@struktoai/mirage-core/machine/cloudflare_container/types'
-import { logger } from '@struktoai/mirage-core/machine/handle'
 import { concat } from '@struktoai/mirage-core/utils/bytes'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.cloudflare.machine.container.relay')
 
 const ENC = new TextEncoder()
 // How long an accepted socket has to send its request, and so its token.

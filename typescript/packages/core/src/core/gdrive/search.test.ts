@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { GDriveAccessor } from '../../accessor/gdrive.ts'
 import { PathSpec } from '../../types.ts'
 import { ManualClock } from '../../utils/clock.ts'
@@ -151,7 +151,6 @@ describe('gdrive filesContaining', () => {
         )
       }
     }
-    vi.spyOn(console, 'debug').mockImplementation(() => undefined)
     const accessor: GDriveAccessor = account.driveAccessor(new ManualClock(), {
       timeout: TIMEOUT,
     })

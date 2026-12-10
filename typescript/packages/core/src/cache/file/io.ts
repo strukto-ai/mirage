@@ -24,6 +24,9 @@ import type { CacheFacts } from '../../types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { KeyLock } from '../lock.ts'
 import type { FileCacheMixin } from './mixin.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.cache.file.io')
 
 const mutationLocks = new WeakMap<FileCacheMixin, KeyLock>()
 
@@ -110,7 +113,7 @@ export async function keepVersions(
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     const paths = Object.keys(versions).sort(compareCodePoints)
-    console.warn(
+    logger.warn?.(
       `versions not kept for ${String(paths.length)} paths, first ${paths[0] ?? ''}: ${msg}`,
     )
   }

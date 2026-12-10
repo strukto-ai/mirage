@@ -36,6 +36,9 @@ import { encodeText } from '../../../shell/bytes.ts'
 import { linksOf, mountRoot } from '../utils/links.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
 import { SIGPIPE_STATUS } from '../../../shell/constants.ts'
+import { getLogger } from '../../../utils/log.ts'
+
+const logger = getLogger('mirage.commands.builtin.generic.tee')
 
 /**
  * How tee answers a write into a pipe whose reader has gone: SIGPIPE without
@@ -196,7 +199,7 @@ async function rewritten(
     } catch (err) {
       // tee -a creates a missing file: append to empty.
       if (!isEnoent(err)) throw err
-      console.debug(`appending to a new file at ${path.virtual}: ${String(err)}`)
+      logger.debug?.(`appending to a new file at ${path.virtual}: ${String(err)}`)
     }
     async function* joined(): AsyncIterable<Uint8Array> {
       yield* spool.stream()
@@ -279,7 +282,7 @@ export async function writeOutput(
         refusal = await openRefusal(stat, path, paths.slice(0, index))
       } catch (err) {
         if (err instanceof SyncModeNotImplementedError) throw err
-        console.warn(`tee: probing ${path.virtual} failed: ${String(err)}`)
+        logger.debug?.(`tee: probing ${path.virtual} failed: ${String(err)}`)
         probed = false
       }
       if (probed && refusal === null) continue
@@ -324,7 +327,7 @@ export async function writeOutput(
         proved = refusal === null
       } catch (err) {
         if (err instanceof SyncModeNotImplementedError) throw err
-        console.warn(`tee: probing ${path.virtual} failed: ${String(err)}`)
+        logger.debug?.(`tee: probing ${path.virtual} failed: ${String(err)}`)
       }
     }
     if (refusal !== null && refusal.code !== 'ENOENT') {
@@ -473,7 +476,7 @@ async function* teeStream(
           if (next.done === true || !(await feed(next.value))) break
         }
       } catch (error) {
-        console.debug('tee: input failed after its reader left:', error)
+        logger.debug?.(`tee: input failed after its reader left: ${String(error)}`)
         interrupted = true
       }
     }

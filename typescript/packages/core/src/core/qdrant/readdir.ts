@@ -26,6 +26,9 @@ import { fieldValue } from './payload.ts'
 import { distinctValues, resolveGroup, rowsMatching, tableExists } from './query.ts'
 import { renderJson, renderText } from './render.ts'
 import type { QdrantRow } from './types.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.qdrant.readdir')
 
 function blobSize(value: unknown): number | null {
   // A payload whose blob column holds something undecodable must not take
@@ -34,7 +37,7 @@ function blobSize(value: unknown): number | null {
   try {
     return blobBytes(value).byteLength
   } catch (err) {
-    console.warn(`qdrant: unsizeable blob value (${String(err)}); size stays unknown`)
+    logger.debug?.(`qdrant: unsizeable blob value (${String(err)}); size stays unknown`)
     return null
   }
 }

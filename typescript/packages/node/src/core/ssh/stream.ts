@@ -23,6 +23,9 @@ import type { ReadStream } from 'ssh2'
 import type { SSHAccessor } from '../../accessor/ssh.ts'
 import { joinRoot } from '@struktoai/mirage-core/core/posix/utils'
 import { isNoSuchFile } from './utils.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.core.ssh.stream')
 
 export const FOLLOW =
   'test -f {path} && exec 3< {path} && command -v tail >/dev/null' +
@@ -97,7 +100,7 @@ export async function follow(
   try {
     first = await stream.next()
   } catch (error) {
-    console.debug(`ssh follow left to the poll: ${String(error)}`)
+    logger.debug?.(`ssh follow left to the poll: ${String(error)}`)
     await stream.return?.()
     return null
   }

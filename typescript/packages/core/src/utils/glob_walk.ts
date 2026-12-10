@@ -25,12 +25,9 @@ import { rekey } from './key_prefix.ts'
 import { rstripSlash } from './slash.ts'
 import { compareCodePoints } from './sort.ts'
 import { rstripChars } from './text.ts'
+import { getLogger } from '../utils/log.ts'
 
-/**
- * Opt in by assigning a debug sink, as Python's module logger is off until
- * configured: a glob that lists nothing is routine, and stdout may carry data.
- */
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.utils.glob_walk')
 
 export const GLOB_CHARS = ['*', '?', '[']
 

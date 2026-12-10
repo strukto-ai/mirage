@@ -16,11 +16,12 @@ import { mkdtempSync, mkdirSync, realpathSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { onLog } from '@struktoai/mirage-core/test-utils'
 
 const cliMain = vi.hoisted(() => vi.fn<(argv: string[]) => Promise<void>>())
 vi.mock('./main.ts', () => ({ main: cliMain }))
 
-const { PROG, logger, main, splitArgs, workingDirectory } = await import('./bash.ts')
+const { PROG, main, splitArgs, workingDirectory } = await import('./bash.ts')
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -79,7 +80,7 @@ describe('workingDirectory', () => {
 
   it('logs a $PWD it cannot stat', () => {
     const debug = vi.fn<(message: string) => void>()
-    logger.debug = debug
+    const stopLog = onLog('mirage.cli.bash', 'debug', debug)
     try {
       vi.spyOn(process, 'cwd').mockReturnValue(real)
       vi.stubEnv('PWD', join(root, 'missing'))
@@ -88,7 +89,7 @@ describe('workingDirectory', () => {
         expect.stringContaining(`PWD ${join(root, 'missing')} is not the working directory`),
       )
     } finally {
-      delete logger.debug
+      stopLog()
     }
   })
 })

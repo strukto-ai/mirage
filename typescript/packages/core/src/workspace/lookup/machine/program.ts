@@ -24,6 +24,9 @@ import type { MountRegistry } from '../../mount/registry.ts'
 import type { SessionState } from '../../session/session.ts'
 import { isPiped, machineMounts, onlyMachine, pathOnMount } from './mounts.ts'
 import { nearestMachine } from './search.ts'
+import { getLogger } from '../../../utils/log.ts'
+
+const logger = getLogger('mirage.workspace.lookup.machine.program')
 
 /**
  * The machine a program named by its path runs on, when the file is one
@@ -65,7 +68,7 @@ export async function programMachine(
     await dispatch('stat', spec)
   } catch (err) {
     if (!isFsError(err)) throw err
-    console.debug(`${path}: not run on its machine: ${String(err)}`)
+    logger.debug?.(`${path}: not run on its machine: ${String(err)}`)
     return null
   }
   if (await registry.policies.wantsFor('preVfs', session.sessionId)) return null

@@ -49,6 +49,9 @@ import { type FileStat, PathSpec, type SetAttrFields } from '../types.ts'
 import { concat } from '../utils/bytes.ts'
 import { entryName } from '../utils/remnants.ts'
 import type { VFSEntry, VFSStat } from './types.ts'
+import { getLogger } from '../utils/log.ts'
+
+const logger = getLogger('mirage.runtime.files')
 
 /**
  * One listing row before any stat: its slash mark and its link mark.
@@ -688,7 +691,7 @@ export class RuntimeFiles {
       }
     } catch (err) {
       if (!isMissingPath(err)) {
-        console.warn(`runtime files: readdir ${directory}: stat ${row.path}: ${String(err)}`)
+        logger.warn?.(`runtime files: readdir ${directory}: stat ${row.path}: ${String(err)}`)
       }
       return row
     }

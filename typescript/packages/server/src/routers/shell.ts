@@ -33,6 +33,9 @@ import type { WorkspaceEntry, WorkspaceRegistry } from '../registry.ts'
 import { UploadStdin } from '../stdin.ts'
 import { shellResponse } from '../stream.ts'
 import { failure, queryFlag, requireEntry, sessionOf } from './vfs.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.server.routers.shell')
 
 const ShellRequest = z
   .object({
@@ -185,7 +188,10 @@ async function readShellBody(req: RouteRequest, capacity: number): Promise<Shell
           await stdin.discard()
           const error = await failed
           if (error instanceof HttpError) throw error
-          if (error !== undefined) console.debug('shell upload ended early', error)
+          if (error !== undefined)
+            logger.debug?.(
+              `shell upload ended early ${error instanceof Error ? error.message : String(error as unknown)}`,
+            )
         },
       }
     }
@@ -433,7 +439,7 @@ async function shell(
     return errorResponse(reply, new HttpError('canceled', 'job canceled'))
   }
   if (job.error !== null) {
-    console.error(`mirage: line ${job.id.value} failed: ${job.error}`)
+    logger.error?.(`mirage: line ${job.id.value} failed: ${job.error}`)
     return errorResponse(reply, new HttpError('internal', INTERNAL_MESSAGE))
   }
   return job.result

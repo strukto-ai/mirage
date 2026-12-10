@@ -35,10 +35,9 @@ import type { FollowOperands, NamespaceLinks } from '../../../../view/types.ts'
 import { lineFacts, SLASH_KEEPS_LAST } from '../../../lookup/constants.ts'
 import { statOrNull } from '../../../mount/namespace/probe.ts'
 import { fail } from '../shared.ts'
+import { getLogger } from '../../../../utils/log.ts'
 
-// Opt in by assigning a debug sink, as Python's module logger is off until
-// configured.
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.executor.builtins.links.links')
 
 export function posixRelative(target: string, startDir: string): string {
   const t = target.split('/').filter(Boolean)
@@ -302,7 +301,7 @@ export async function followDirectoryLinks(
           if (!isFsError(err)) throw err
           // A stat refused other than by absence is GNU's to report for that
           // operand, and ls stats the target itself.
-          console.debug(`ls: ${item.virtual} leads to a refusal: ${String(err)}`)
+          logger.debug?.(`ls: ${item.virtual} leads to a refusal: ${String(err)}`)
           out.push(followed)
           continue
         }

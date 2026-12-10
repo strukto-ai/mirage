@@ -275,12 +275,7 @@ describe('filesContaining', () => {
     async (line, arrange, options) => {
       const full = await onSlack(line, -1)
       await arrange()
-      const warn = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
-      try {
-        expect((await onSlack(line, 1000, options)).slice(0, 3)).toEqual(full.slice(0, 3))
-      } finally {
-        warn.mockRestore()
-      }
+      expect((await onSlack(line, 1000, options)).slice(0, 3)).toEqual(full.slice(0, 3))
     },
   )
 

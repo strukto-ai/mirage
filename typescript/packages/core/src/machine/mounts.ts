@@ -68,8 +68,9 @@ import {
   mountField,
 } from './constants.ts'
 import { rstripChars } from '../utils/text.ts'
+import { getLogger } from '../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.machine.mounts')
 
 /**
  * A served prefix's file server, as `session`: `mount/sftp`'s PipeServer
@@ -1022,11 +1023,11 @@ export class MachineMounts {
       }
     } catch (error) {
       // The line hears of none of these, and no landing reports them again.
-      for (const said of lost) console.warn(said)
+      for (const said of lost) logger.warn?.(said)
       throw error
     }
     // A run its deadline stopped no longer waits for these.
-    if (signal?.aborted === true) for (const said of lost) console.warn(said)
+    if (signal?.aborted === true) for (const said of lost) logger.warn?.(said)
     return lost
   }
 
@@ -1409,7 +1410,9 @@ export class MachineMounts {
             if (logText) reason = logText + (diagnostic ? `; helper said: ${diagnostic}` : '')
           } catch (error) {
             signal?.throwIfAborted()
-            console.debug(`${this.provider}: reading the ${this.program} log failed`, error)
+            logger.debug?.(
+              `${this.provider}: reading the ${this.program} log failed ${String(error)}`,
+            )
             if (!reason) reason = `cannot read the ${this.program} log: ${String(error)}`
           }
           reason ||= `no word from ${this.program}`
@@ -1447,14 +1450,17 @@ export class MachineMounts {
       .then(
         (killed) => {
           if (killed.exitCode !== 0) {
-            console.warn(
+            logger.warn?.(
               `${this.provider}: killing the ${this.program} for ${prefix} failed: ${said(killed.stderr)}`,
             )
           }
         },
         (err: unknown) => {
           if (!kill.signal.aborted) {
-            console.warn(`${this.provider}: killing the ${this.program} for ${prefix} failed:`, err)
+            logger.warn?.(
+              `${this.provider}: killing the ${this.program} for ${prefix} failed:`,
+              err,
+            )
           }
         },
       )
@@ -1494,9 +1500,10 @@ export class MachineMounts {
   private async dropLog(log: string): Promise<void> {
     try {
       const removed = await this.run(`rm -f -- ${log}`)
-      if (removed.exitCode !== 0) console.debug('could not remove sshfs log:', said(removed.stderr))
+      if (removed.exitCode !== 0)
+        logger.debug?.(`could not remove sshfs log: ${said(removed.stderr)}`)
     } catch (err) {
-      console.debug('could not remove sshfs log:', err)
+      logger.debug?.(`could not remove sshfs log: ${String(err)}`)
     }
   }
 
@@ -1641,10 +1648,10 @@ export class MachineMounts {
     try {
       const killed = await abortable(this.run(this.killLine(source), deadline), deadline)
       if (killed.exitCode === 0) return true
-      console.warn(`${this.provider}: ${what} failed: ${said(killed.stderr)}`)
+      logger.warn?.(`${this.provider}: ${what} failed: ${said(killed.stderr)}`)
     } catch (err) {
       signal?.throwIfAborted()
-      console.warn(`${this.provider}: ${what} failed:`, err)
+      logger.warn?.(`${this.provider}: ${what} failed:`, err)
     }
     return false
   }
@@ -1680,10 +1687,10 @@ export class MachineMounts {
     try {
       const done = await abortable(this.run(line, deadline), deadline)
       if (done.exitCode === 0) return true
-      console.warn(`${this.provider}: ${what} failed: ${said(done.stderr)}`)
+      logger.warn?.(`${this.provider}: ${what} failed: ${said(done.stderr)}`)
     } catch (err) {
       signal?.throwIfAborted()
-      console.warn(`${this.provider}: ${what} failed:`, err)
+      logger.warn?.(`${this.provider}: ${what} failed:`, err)
     }
     return false
   }
@@ -1707,7 +1714,7 @@ export class MachineMounts {
       } catch (err) {
         const failed = `${this.provider}: ending the file server for ${prefix} failed:`
         if (quiet) logger.debug?.(`${failed} ${String(err)}`)
-        else console.warn(failed, err)
+        else logger.warn?.(failed, err)
       }
     })()
     return entry.ending
@@ -1728,7 +1735,7 @@ export class MachineMounts {
         const deadline = AbortSignal.timeout(UNMOUNT_WAIT_SECONDS * 1000)
         present = await abortable(this.table(deadline), deadline)
       } catch (err) {
-        console.warn(
+        logger.warn?.(
           `${this.provider}: reading the mount table to unmount failed; unmounting every served prefix:`,
           err,
         )

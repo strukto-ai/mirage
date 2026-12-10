@@ -32,6 +32,7 @@ import {
   stdoutStr,
 } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { Workspace } from './workspace.ts'
+import { onLog } from '../../test-utils.ts'
 
 const ENC = new TextEncoder()
 
@@ -41,7 +42,8 @@ const open: Workspace[] = []
 
 it('logs an unexpected execution failure and keeps the shell result', async () => {
   const error = new TypeError('broken routing invariant')
-  const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
+  const debug = vi.fn()
+  const stopLog = onLog('mirage.workspace.workspace.failure', 'debug', debug)
   const ws = new Workspace(
     { '/ram': new RAMVFS() },
     {
@@ -55,8 +57,10 @@ it('logs an unexpected execution failure and keeps the shell result', async () =
   expect(result.exitCode).toBe(1)
   expect(result.stderrText).toBe('broken routing invariant\n')
   expect(result.stdoutText).toBe('')
-  expect(debug).toHaveBeenCalledWith('workspace execution failed:', error)
+  expect(debug).toHaveBeenCalledWith(`workspace execution failed: ${String(error.stack)}`)
+  expect(String(error.stack)).toContain('broken routing invariant\n    at ')
   expect(ws.getSession(ws.defaultSessionId).lastExitCode).toBe(1)
+  stopLog()
 })
 
 it('links a pipeline CLI and operation history to the admitted execution', async () => {

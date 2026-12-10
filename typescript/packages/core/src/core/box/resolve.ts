@@ -25,6 +25,9 @@ import {
 } from './api.ts'
 import { BoxApiError } from './client.ts'
 import { ACTIVE, ALL_FILES_FOLDER_ID, SHA1, TRASH_FOLDER_ID } from './constants.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.box.resolve')
 
 export function pathParts(path: PathSpec): string[] {
   return path.vfsPath.split('/').filter((p) => p !== '')
@@ -182,7 +185,7 @@ export async function liveItem(
           : await getFileInfo(accessor.tokenManager, lead.id)
     } catch (err) {
       if (!(err instanceof BoxApiError) || (err.status !== 403 && err.status !== 404)) throw err
-      console.warn(`listed id for ${path.virtual} unusable: ${String(err)}`)
+      logger.debug?.(`listed id for ${path.virtual} unusable: ${String(err)}`)
     }
     if (item !== null && namesThisPath(accessor, item, path)) return item
   }

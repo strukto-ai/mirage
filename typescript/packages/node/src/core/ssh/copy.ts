@@ -24,6 +24,9 @@ import type { SSHAccessor } from '../../accessor/ssh.ts'
 import { exists } from './exists.ts'
 import { read } from './read.ts'
 import { write } from './write.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.core.ssh.copy')
 
 export async function copy(accessor: SSHAccessor, src: PathSpec, dst: PathSpec): Promise<void> {
   const data = await read(accessor, src)
@@ -47,7 +50,7 @@ export async function dirCopy(accessor: SSHAccessor, src: PathSpec, dst: PathSpe
   try {
     ;[status, out, err] = await accessor.run(command)
   } catch (error) {
-    console.debug(`ssh tree copy left to the walk: ${String(error)}`)
+    logger.debug?.(`ssh tree copy left to the walk: ${String(error)}`)
     throw enotsup(VFSName.SSH, 'dirCopy', dst)
   }
   if (status === 0 && new TextDecoder().decode(out) === COPIED) {
@@ -56,7 +59,7 @@ export async function dirCopy(accessor: SSHAccessor, src: PathSpec, dst: PathSpe
     return
   }
   if (!(await exists(accessor, dst))) {
-    console.debug(`ssh tree copy left to the walk: ${new TextDecoder().decode(err)}`)
+    logger.debug?.(`ssh tree copy left to the walk: ${new TextDecoder().decode(err)}`)
     throw enotsup(VFSName.SSH, 'dirCopy', dst)
   }
   throw refusal(dst, err)

@@ -29,6 +29,9 @@ import {
 } from './constants.ts'
 import { channelDirname, guildDirname, snowflakeToDate } from './entry.ts'
 import { fileBlobName, isListed } from './files.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.discord.events')
 
 /**
  * The UTC day a message id was minted on, or null.
@@ -93,7 +96,7 @@ export class DiscordEventHook {
         guild = await this.get(`/guilds/${guildId}`)
       } catch (err) {
         if (!(err instanceof DiscordApiError) || err.status !== 404) throw err
-        console.debug(`discord events: guild ${guildId} is gone: ${err.message}`)
+        logger.debug?.(`discord events: guild ${guildId} is gone: ${err.message}`)
         return null
       }
       cached = guildDirname({ ...guild, id: typeof guild.id === 'string' ? guild.id : guildId })
@@ -110,7 +113,7 @@ export class DiscordEventHook {
         channel = await this.get(`/channels/${channelId}`)
       } catch (err) {
         if (!(err instanceof DiscordApiError) || err.status !== 404) throw err
-        console.debug(`discord events: channel ${channelId} is gone: ${err.message}`)
+        logger.debug?.(`discord events: channel ${channelId} is gone: ${err.message}`)
         return null
       }
       cached = { ...channel, id: typeof channel.id === 'string' ? channel.id : channelId }

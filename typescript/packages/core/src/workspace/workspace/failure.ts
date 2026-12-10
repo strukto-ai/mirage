@@ -32,6 +32,9 @@ import {
   SIGPIPE_STATUS,
   TIMEOUT_STATUS,
 } from '../../shell/constants.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.workspace.workspace.failure')
 
 /**
  * Caller-visible failures that propagate through the shell execution boundary.
@@ -76,7 +79,9 @@ export function failureResult(
   }
   const msg = err instanceof Error ? err.message : String(err)
   if (!isControlFlowError(err) && !isFsError(err)) {
-    console.debug('workspace execution failed:', err)
+    logger.debug?.(
+      `workspace execution failed: ${err instanceof Error ? (err.stack ?? String(err)) : String(err)}`,
+    )
   }
   return { stderr: encodeText(`${msg}\n`), exitCode: 1 }
 }

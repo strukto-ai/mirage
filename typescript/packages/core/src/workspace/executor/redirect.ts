@@ -108,6 +108,9 @@ import { brokenPipe, writerWords } from './broken_pipe.ts'
 import { builtinError } from './builtins/shared.ts'
 import { writeErrorLine } from './statement.ts'
 import { ignoredSignals } from './traps.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.workspace.executor.redirect')
 
 // What these return streams into a redirect's file as it is read; a file one
 // reads or writes meanwhile (awk's `print > f`, sed's `w f`, tee's operands)
@@ -422,13 +425,6 @@ export class PipeRecorder extends Recorder {
   }
 }
 
-/** Host diagnostics stay separate from redirected shell output. */
-const logger = {
-  debug(message: string): void {
-    console.error(message)
-  },
-}
-
 const TO_STDOUT = Symbol('stdout')
 const TO_STDERR = Symbol('stderr')
 // Where `>&-` points a descriptor: bytes written there are dropped, and a
@@ -509,7 +505,7 @@ export class JobRoute extends JobOutput {
             for await (const data of byteChunks(source)) await this.write(key, data)
           } catch (error) {
             if (!isFsError(error)) throw error
-            logger.debug(`held job write failed: ${String(error)}`)
+            logger.debug?.(`held job write failed: ${String(error)}`)
           }
         }
         held = this.recorder
@@ -576,7 +572,7 @@ async function keepOutput(
       await writeDescription(dispatch, session, dest, data, false, true)
     } catch (error) {
       if (!isFsError(error)) throw error
-      console.debug(`kept output not written: ${String(error)}`)
+      logger.debug?.(`kept output not written: ${String(error)}`)
     }
   }
 }
@@ -929,7 +925,7 @@ class Opened {
           error instanceof SyncModeNotImplementedError
         )
           throw error
-        logger.debug(`redirect error reporting failed: ${String(error)}`)
+        logger.debug?.(`redirect error reporting failed: ${String(error)}`)
       }
     }
     return [stdout, io, node]
@@ -1442,7 +1438,7 @@ async function runRedirects(
             if (stderr.byteLength > 0) await recorder.emit(Channel.STDERR, stderr)
           } catch (failed) {
             if (!(failed instanceof PipeClosed)) throw failed
-            console.debug(`${name}: its stderr is the closed pipe`)
+            logger.debug?.(`${name}: its stderr is the closed pipe`)
           }
           io = new IOResult({ exitCode: status })
         } else if (forked) {
@@ -1491,7 +1487,7 @@ async function runRedirects(
         runLanding(() => keepOutput(recorder, outputs, dispatch, session)),
       )
     } catch (error) {
-      console.debug(`kept output not written: ${String(error)}`)
+      logger.debug?.(`kept output not written: ${String(error)}`)
     }
     throw cancelled
   }
@@ -1699,7 +1695,7 @@ async function statType(dispatch: DispatchFn, scope: PathSpec): Promise<FileType
     ;[stat] = await dispatch('stat', scope)
   } catch (err) {
     if (isAborting(err) || err instanceof SyncModeNotImplementedError) throw err
-    logger.debug(`redirect probe found nothing at ${scope.rawPath}: ${String(err)}`)
+    logger.debug?.(`redirect probe found nothing at ${scope.rawPath}: ${String(err)}`)
     return null
   }
   return stat instanceof FileStat ? stat.type : null

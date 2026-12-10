@@ -31,6 +31,9 @@ import type { Entry, MemberKind, Problem, Scan, Walked } from './types.ts'
 import { linkLocation } from '../../utils/links.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { posixPhrase } from '../../../../errors/posix.ts'
+import { getLogger } from '../../../../utils/log.ts'
+
+const logger = getLogger('mirage.commands.builtin.generic.archive.walk')
 
 // A mount boundary is a filesystem boundary, so both archivers stop at
 // one and say so in GNU tar's --one-file-system wording. Descending
@@ -318,7 +321,7 @@ export async function recordedStamp(
     row = await stat(path)
   } catch (err) {
     if (!isFsError(err)) throw err
-    console.debug(`no stamp for ${path.virtual}: ${String(err)}`)
+    logger.debug?.(`no stamp for ${path.virtual}: ${String(err)}`)
     return [null, null, null]
   }
   return [statEpoch(row.modified), posixMode(row) & 0o7777, row.size]

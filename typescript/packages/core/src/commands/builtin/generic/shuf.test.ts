@@ -27,6 +27,7 @@ import { SeededIdSource } from '../../../utils/ids.ts'
 import { sha256Hex } from '../../../utils/hash.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
 import { emitCount, parseFlags, shufGeneric, type ShufFlags } from './shuf.ts'
+import { onLog } from '../../../test-utils.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -753,7 +754,8 @@ it.each([
   const original = ByteSpool.prototype.close
   const first = new Error('first close failed')
   const later = new Error('later close failed')
-  const debug = vi.spyOn(console, 'debug').mockReturnValue(undefined)
+  const debug = vi.fn()
+  const stopLog = onLog('mirage.commands.builtin.generic.shuf', 'debug', debug)
   const close = vi.spyOn(ByteSpool.prototype, 'close').mockImplementation(async function (
     this: ByteSpool,
   ) {
@@ -778,10 +780,10 @@ it.each([
     await closeQuietly(result[0])
     expect(closed).toHaveLength(3)
     expect(closed.every((spool) => spool.closed)).toBe(true)
-    if (failedAt === 0) expect(debug).toHaveBeenCalledWith('shuf cleanup failed:', later)
+    if (failedAt === 0) expect(debug).toHaveBeenCalledWith(`shuf cleanup failed: ${String(later)}`)
   } finally {
     close.mockRestore()
-    debug.mockRestore()
+    stopLog()
   }
 })
 

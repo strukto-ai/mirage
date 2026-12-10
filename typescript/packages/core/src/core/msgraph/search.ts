@@ -18,6 +18,9 @@ import { mountedPath } from '../../utils/key_prefix.ts'
 import { GraphError, graphList } from './client.ts'
 import type { resolveMsGraphConfig } from './config.ts'
 import { type DriveLoc, iterTree } from './drive.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.msgraph.search')
 
 /**
  * The files under each scope Graph search names. Each scope is walked and
@@ -61,7 +64,7 @@ export async function filesContaining(
       err instanceof TypeError ||
       err instanceof DOMException
     if (!failed) throw err
-    console.debug(`graph search failed (${String(err)}); reading every file`)
+    logger.debug?.(`graph search failed (${String(err)}); reading every file`)
     return null
   }
   return found.length > 0 ? found : null

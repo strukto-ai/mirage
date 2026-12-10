@@ -21,6 +21,9 @@ import { AirtableApiError } from './errors.ts'
 import { recordsJsonl } from './normalize.ts'
 import { schemaTable } from './readdir.ts'
 import { detectScope } from './scope.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.airtable.search')
 
 // A line's keys besides its field names, and the JSON literals.
 export const LINE_KEYS: ReadonlySet<string> = new Set([
@@ -135,7 +138,7 @@ export async function linesContaining(
   } catch (err) {
     // fetch rejects with a TypeError when the connection fails
     if (!(err instanceof AirtableApiError || err instanceof TypeError)) throw err
-    console.debug(`airtable search failed (${String(err)}); reading the file`)
+    logger.debug?.(`airtable search failed (${String(err)}); reading the file`)
     return null
   }
   if (records.length > cap) return null

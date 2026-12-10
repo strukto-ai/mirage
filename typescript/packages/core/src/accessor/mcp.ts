@@ -31,9 +31,9 @@ import type { JsonValue } from '../types.ts'
 import { abortable } from '../utils/abort.ts'
 import { VERSION } from '../version.ts'
 import { Accessor } from './base.ts'
+import { getLogger } from '../utils/log.ts'
 
-/** Where a failed MCP session end or client close is reported; silent until a host sets `debug`. */
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.accessor.mcp')
 
 /**
  * Whether the server read the request and refused it, which says nothing

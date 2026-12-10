@@ -32,6 +32,9 @@ import {
   type WriteContext,
   type WriteKind,
 } from './types.ts'
+import { getLogger } from '../utils/log.ts'
+
+const logger = getLogger('mirage.cache.context')
 
 /**
  * Return the active cache manager for the current async context.
@@ -78,7 +81,7 @@ export async function settleAfter<T>(
   } catch (error) {
     await bindCaller({ ...currentCaller(), versionReads: false }, () => settle(undefined)).catch(
       (settleError: unknown) => {
-        console.warn(`settling after a failed op: ${String(settleError)}`)
+        logger.debug?.(`settling after a failed op: ${String(settleError)}`)
       },
     )
     throw error

@@ -44,6 +44,9 @@ import { compilePattern, patternArg } from '../grep_pattern.ts'
 import type { SearchTerms } from '../types.ts'
 import { crossesMounts, linksOf, mountRoot, mountsOf, mountView } from '../utils/links.ts'
 import { dispatchedCall, type CommandFiles } from './files.ts'
+import { getLogger } from '../../../utils/log.ts'
+
+const logger = getLogger('mirage.commands.builtin.generic_bind.search')
 
 /**
  * What a grep line asks the mount's search; null when it must read every
@@ -260,7 +263,7 @@ async function directories(files: CommandFiles, paths: readonly PathSpec[]): Pro
       info = await files.stat(path)
     } catch (err) {
       if (!isFsError(err)) throw err
-      console.debug(`search scope ${path.virtual}: ${String(err)}`)
+      logger.debug?.(`search scope ${path.virtual}: ${String(err)}`)
       continue
     }
     if (info.type === FileType.DIRECTORY) found.push(path)
@@ -279,7 +282,7 @@ function linked(links: LinkView | undefined, virtual: string): boolean {
     return links.resolve(virtual) !== virtual
   } catch (err) {
     if (!(err instanceof CycleError)) throw err
-    console.debug(`${virtual}: a link loop stands in it: ${String(err)}`)
+    logger.debug?.(`${virtual}: a link loop stands in it: ${String(err)}`)
     return true
   }
 }
@@ -307,7 +310,7 @@ export function cappedReads(
         limits.set(d.virtual, mounts.walkLimit(links?.resolve(d.virtual) ?? d.virtual))
       } catch (error) {
         if (!(error instanceof CycleError)) throw error
-        console.debug(`Search limit for ${d.virtual}: ${String(error)}`)
+        logger.debug?.(`Search limit for ${d.virtual}: ${String(error)}`)
       }
     }
   }
@@ -383,7 +386,7 @@ export async function matchingTree(
     }
   } catch (err) {
     if (!(err instanceof UsageError)) throw err
-    console.debug(`grep search left to the scan: ${err.message}`)
+    logger.debug?.(`grep search left to the scan: ${err.message}`)
     return null
   }
   const links = linksOf(ctx)
@@ -468,7 +471,7 @@ export async function ruledOut(
     )
   } catch (err) {
     if (!(err instanceof PolicyDenied)) throw err
-    console.debug('search refused, reading each file:', err)
+    logger.debug?.(`search refused, reading each file: ${String(err)}`)
     return null
   }
   const found = new Set<string>()
@@ -542,7 +545,7 @@ export async function searchReads(
       grep = parseGrepFlags(fl)
     } catch (err) {
       if (!(err instanceof UsageError)) throw err
-      console.debug(`grep search left to the scan: ${err.message}`)
+      logger.debug?.(`grep search left to the scan: ${err.message}`)
       return files.read
     }
   }
@@ -569,7 +572,7 @@ export async function searchReads(
     }
   } catch (err) {
     if (!(err instanceof Error)) throw err
-    console.debug(`${name} search left to the scan: ${err.message}`)
+    logger.debug?.(`${name} search left to the scan: ${err.message}`)
     return stream
   }
   const dirs = walked ? await directories(files, paths) : []

@@ -17,7 +17,6 @@ import type { ChildProcess } from 'node:child_process'
 import { accessSync, constants } from 'node:fs'
 import { access, stat } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
-import { debuglog } from 'node:util'
 import { fsStrerror } from '@struktoai/mirage-core/errors/fs'
 import { missingProgram } from '@struktoai/mirage-core/context/session_context'
 import { MachineName } from '@struktoai/mirage-core/execution/types'
@@ -45,6 +44,9 @@ import {
   systemTimeEnv,
 } from '../../../machine/program.ts'
 import { CANNOT_EXECUTE_STATUS, NOT_FOUND_STATUS } from '@struktoai/mirage-core/shell/constants'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.runtime.python.local.runtime')
 
 const LOCAL_HOME_ENV = 'MIRAGE_LOCAL_HOME'
 
@@ -61,10 +63,8 @@ async function isExecutable(program: string): Promise<boolean> {
     return true
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === undefined) throw err
-    debuglog('mirage')(
-      'local: %s is not executable: %s',
-      program,
-      (err as NodeJS.ErrnoException).code,
+    logger.debug?.(
+      `local: ${program} is not executable: ${String((err as NodeJS.ErrnoException).code)}`,
     )
     return false
   }
@@ -78,7 +78,7 @@ async function unrunnable(path: string): Promise<readonly [string, number] | nul
   const found = await stat(path).catch((err: unknown) => {
     const code = (err as NodeJS.ErrnoException).code
     if (code === undefined) throw err
-    debuglog('mirage')('local: cannot stat %s: %s', path, code)
+    logger.debug?.(`local: cannot stat ${path}: ${code}`)
     return null
   })
   if (found === null) return ['No such file or directory', NOT_FOUND_STATUS]
@@ -88,7 +88,7 @@ async function unrunnable(path: string): Promise<readonly [string, number] | nul
     (err: unknown) => {
       const code = (err as NodeJS.ErrnoException).code
       if (code === undefined) throw err
-      debuglog('mirage')('local: cannot execute %s: %s', path, code)
+      logger.debug?.(`local: cannot execute ${path}: ${code}`)
       return false
     },
   )

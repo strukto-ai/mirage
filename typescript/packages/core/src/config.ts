@@ -91,7 +91,10 @@ import type { WorkspaceOptions } from './workspace/workspace/workspace.ts'
 import type { BaseVFS } from './vfs/base.ts'
 import { HISTORY_PREFIX } from './vfs/history/history.ts'
 import { MACHINE_MARK } from './vfs/machine/constants.ts'
-import { DEV_PREFIX, logger as mountLogger } from './workspace/mount/registry.ts'
+import { DEV_PREFIX } from './workspace/mount/registry.ts'
+import { getLogger } from './utils/log.ts'
+
+const logger = getLogger('mirage.config')
 
 function coerceMountMode(value: string | undefined, fallback: MountMode): MountMode {
   if (value === undefined) return fallback
@@ -896,7 +899,7 @@ export async function configToWorkspaceArgs(
     const results = await Promise.allSettled(backends.map(async (vfs) => vfs.close()))
     for (const result of results) {
       if (result.status === 'rejected') {
-        mountLogger.debug?.(`closing a mount after config refusal: ${String(result.reason)}`)
+        logger.debug?.(`closing a mount after config refusal: ${String(result.reason)}`)
       }
     }
   }

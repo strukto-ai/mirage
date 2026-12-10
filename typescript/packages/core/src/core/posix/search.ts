@@ -19,6 +19,9 @@ import { GREP } from './constants.ts'
 import type { RunFn } from './types.ts'
 import { joinRoot } from './utils.ts'
 import { rstripSlash } from '../../utils/slash.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.posix.search')
 
 /**
  * The grep that lists the files under `scopes` holding `text`.
@@ -72,7 +75,7 @@ export async function filesContaining(
     try {
       name = decoder.decode(out.subarray(start, end))
     } catch (error) {
-      console.debug(`grep names unread: ${String(error)}`)
+      logger.debug?.(`grep names unread: ${String(error)}`)
       return null
     }
     if (!name.startsWith(`${base}/`)) return null

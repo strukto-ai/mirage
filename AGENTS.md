@@ -165,7 +165,7 @@ own module stays beside it.
   verb (`mcp`, `workspace create`), as the TypeScript CLI awaits it. That
   is the one exception to imports at the top;
   `scripts/check_cli_cold_start.py` gates both hosts.
-- Never swallow an exception. Log it with `logger.debug` or let it
+- Never swallow an exception. Log it at debug (see Production) or let it
   propagate.
 - Never annotate as `object`. Use `FlagValue`, `JsonValue`, `str | PathSpec`,
   `Accessor`, `IndexCacheStore | None`, `StatFn`, or a one-member `Enum` for a
@@ -222,6 +222,50 @@ same PR.
   through a spec-bound `FlagView`, never raw. Generics own flag
   interpretation and parse once into a frozen struct; backend wrappers are
   wiring only.
+
+### Production
+
+Mirage runs inside someone else's process (AWS Lambda, a Worker, a stdio
+MCP server, a browser tab), where the log level drives alerting and stdout
+may carry a protocol. A diagnostic never pages anyone, never lands on
+stdout and never carries a secret.
+
+- Pick the level by who has to act. An outcome the shell already reports
+  to the agent, or a fallback the command recovers from (a missing file, a
+  failed probe, a listing check that could not run), is debug. Warning is
+  for harm nobody else will see (a stale cache left behind, a lock
+  reclaimed). Error is for a failure of the host process itself (a policy
+  that raised, a server route that broke).
+- One message, one level, in both languages. Python logs through
+  `logging.getLogger(__name__)`; TypeScript through
+  `const logger = getLogger('mirage.<module>')` from `utils/log`, named
+  after the Python twin's module, and calls
+  `logger.debug?.(message, error)`, so a level that is off builds no
+  message. Both drop debug and info and print warnings and errors until
+  the host calls `configure_logging` or `configureLogging` (level,
+  per-name levels, and a handler or sink);
+  `docs/home/infrastructure/logging.mdx` shows the surface.
+- Library code never calls `console` itself: Node prints `console.debug`,
+  `console.info` and `console.log` to stdout every time, and a direct call
+  skips the host's level and sink. Only a message written for a person
+  (the CLI's own output) or a process entry point's fatal error does.
+- A secret never reaches a log line, an error or an API answer. Mask what
+  a config fetched with `maskValues` (`mask_values`), and replace a key a
+  backend may echo before quoting its words (Monty's `<redacted>`).
+- On Cloudflare Workers a promise another request resolves wakes its
+  waiter inside that request, where the waiter's I/O fails. A waiter that
+  a later request must wake polls on its own timer (`BytePipe` with
+  `polled`); test such a flow on workerd
+  (`packages/cloudflare/tests/api.test.ts`), since Node passes either way.
+- The Worker bundle stays under the 64 MiB upload limit
+  (`packages/cloudflare/tests/bundle.test.ts`), sometimes with only a few
+  KB to spare; Rust wasm and core JS growth spend it. Import `zod` as a
+  namespace (`import * as z`); eslint refuses the named form.
+- A test that pins a diagnostic asserts its level on both hosts: `caplog`
+  with `levelno` in Python, and `captureLogs()` or
+  `onLog(name, level, fn)` from core's `test-utils` in TypeScript, plus
+  the secret's absence where the line quotes a failure that could carry
+  one.
 
 ### Docs
 

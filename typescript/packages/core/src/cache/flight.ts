@@ -16,9 +16,9 @@ import type { OpRecord } from '../observe/record.ts'
 import { closeQuietly } from '../io/stream.ts'
 import { abortable, makeAbortError } from '../utils/abort.ts'
 import { concat } from '../utils/bytes.ts'
+import { getLogger } from '../utils/log.ts'
 
-/** Opt-in sink for the debug lines a shared stream logs. */
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.cache.flight')
 
 /**
  * A cold whole-file read in progress, which readers of its file share: the

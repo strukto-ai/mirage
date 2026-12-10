@@ -35,6 +35,9 @@ import type { Boxd, ExecStream } from '@boxd-sh/sdk'
 import { BoxdConfig } from './config.ts'
 import { MACHINE_GONE } from './constants.ts'
 import { loadSdk, type BoxdSdk } from './sdk.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.machine.boxd.handle')
 
 const ENC = new TextEncoder()
 
@@ -181,7 +184,7 @@ export class BoxdMachine extends MachineHandle<BoxdConfig> {
       exitCode = code
       state.exited = true
       feeding.catch((error: unknown) => {
-        console.debug(`boxd input after the command ended: ${String(error)}`)
+        logger.debug?.(`boxd input after the command ended: ${String(error)}`)
       })
       // The input may still wait on a source that stays open: closing it
       // lets its writer go, and is not waited for behind that read.

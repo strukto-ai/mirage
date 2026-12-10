@@ -46,6 +46,9 @@ import { concat } from '../../../utils/bytes.ts'
 import { formatRecords } from '../utils/output.ts'
 import { linksOf, mountsOf, stdinLink } from '../utils/links.ts'
 import { vfsStatPath } from '../utils/paths.ts'
+import { getLogger } from '../../../utils/log.ts'
+
+const logger = getLogger('mirage.commands.builtin.generic.file')
 
 const ENC = new TextEncoder()
 
@@ -207,7 +210,7 @@ async function tail(
     return await materialize(readRange(p, size - FILE_TAIL_BYTES, FILE_TAIL_BYTES))
   } catch (err) {
     if (!isFsError(err)) throw err
-    console.debug(`file: may not read the end of ${p.virtual}: ${String(err)}`)
+    logger.debug?.(`file: may not read the end of ${p.virtual}: ${String(err)}`)
     return null
   }
 }
@@ -329,7 +332,7 @@ export async function fileGeneric(
         said(p, NO_READ_PERMISSION, false)
         continue
       }
-      console.debug(`file: failed to read header for ${p.virtual}: ${String(err)}`)
+      logger.debug?.(`file: failed to read header for ${p.virtual}: ${String(err)}`)
       head = new Uint8Array(0)
     }
     if (head.byteLength === 0 && !flags.special) {

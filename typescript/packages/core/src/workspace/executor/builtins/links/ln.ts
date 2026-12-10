@@ -68,10 +68,9 @@ import {
 import type { SessionState } from '../../../session/session.ts'
 import { absPath, fail, result, standardAnswer } from '../shared.ts'
 import { posixRelative } from './links.ts'
+import { getLogger } from '../../../../utils/log.ts'
 
-// Opt in by assigning a debug sink, as Python's module logger is off until
-// configured.
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.executor.builtins.links.ln')
 
 const TARGET_DIR_LONG = '--target-directory'
 const SUFFIX_LONG = '--suffix'

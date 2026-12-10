@@ -13,6 +13,9 @@ import { encodeMessage, endStream, type StartCommand } from './connect.ts'
 import * as constants from './constants.ts'
 import { connectCode } from './errors.ts'
 import type { CommandEnd, DataHooks, EndCommand, LiveProcess, Sandbox } from './sandbox.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.server.e2b.stream')
 
 export function remainingSeconds(deadline: number | null): number | null {
   return deadline === null ? null : Math.max(0, deadline - performance.now()) / 1000
@@ -66,11 +69,11 @@ export function processResponse(
           (error: unknown) => {
             // An end that gave up on the admission signal refuses nothing.
             if (signal.aborted && error === signal.reason) {
-              console.debug('sandbox command end aborted:', error)
+              logger.debug?.(`sandbox command end aborted: ${String(error)}`)
               return undefined
             }
             if (error instanceof HttpError) return error
-            console.error('sandbox command end failed:', error)
+            logger.error?.('sandbox command end failed:', error)
             return new HttpError('internal', 'command failed')
           },
         )
@@ -158,7 +161,7 @@ export function processResponse(
             frames: [endStream(connectCode(error.status), error.message)],
           }
         } else {
-          console.error('sandbox command failed:', error)
+          logger.error?.('sandbox command failed:', error)
           last = { end: { kind: 'failed' }, frames: [endStream('internal', 'command failed')] }
         }
       } finally {
@@ -200,14 +203,16 @@ export function processResponse(
     if (!open) return
     open = false
     if (error !== undefined && !connection.aborted && !sandbox.stopped.aborted) {
-      console.debug('sandbox command transport closed', error)
+      logger.debug?.(
+        `sandbox command transport closed ${error instanceof Error ? error.message : String(error as unknown)}`,
+      )
     }
     clearTimeout(grace)
     sandbox.stopped.removeEventListener('abort', revoke)
     closed.removeEventListener('abort', disconnect)
     canceled.abort()
     void source.return(undefined).catch((cause: unknown) => {
-      console.debug('sandbox command events closed', cause)
+      logger.debug?.(`sandbox command events closed ${String(cause)}`)
     })
   }
   let stall = (): void => undefined

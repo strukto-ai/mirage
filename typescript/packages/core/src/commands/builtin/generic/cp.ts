@@ -89,6 +89,9 @@ import type { FsCondition, WalkDeclinedError } from '../../../errors/types.ts'
 import { classify } from '../../../errors/classify.ts'
 import { copying, DEFAULT_UMASK, sessionUmask } from '../../../context/session_context.ts'
 import { DEFAULT_DIR_MODE, DEFAULT_FILE_MODE } from '../../../utils/mode.ts'
+import { getLogger } from '../../../utils/log.ts'
+
+const logger = getLogger('mirage.commands.builtin.generic.cp')
 
 const ENC = new TextEncoder()
 
@@ -304,7 +307,7 @@ export class Keeper {
       if (mode === shown || (!made && (await pathExists(this.stat, dst)))) return
     } catch (err) {
       if (!isFsError(err)) throw err
-      console.debug(`cp: mode of ${src.virtual} not read: ${String(err)}`)
+      logger.debug?.(`cp: mode of ${src.virtual} not read: ${String(err)}`)
       return
     }
     this.fresh.set(dst.virtual, mode)
@@ -355,7 +358,7 @@ export class Keeper {
       }
     } catch (err) {
       if (!isFsError(err)) throw err
-      console.debug(`cp: attributes of ${src.virtual} not kept on ${dst.virtual}: ${String(err)}`)
+      logger.debug?.(`cp: attributes of ${src.virtual} not kept on ${dst.virtual}: ${String(err)}`)
     }
   }
 
@@ -1595,7 +1598,7 @@ async function holdsDirectory(stat: StatFn, path: PathSpec): Promise<boolean> {
     return await isDirectory(stat, path)
   } catch (err) {
     if (!isFsError(err)) throw err
-    console.debug(`cp: destination probe of ${path.virtual} failed: ${String(err)}`)
+    logger.debug?.(`cp: destination probe of ${path.virtual} failed: ${String(err)}`)
     return false
   }
 }
@@ -1910,7 +1913,7 @@ async function debugLine(
       if ((await stat(src)).size === 0) offload = 'unknown'
     } catch (err) {
       if (!isFsError(err)) throw err
-      console.debug(`cp: no size for ${src.virtual}: ${String(err)}`)
+      logger.debug?.(`cp: no size for ${src.virtual}: ${String(err)}`)
     }
   }
   return [`copy offload: ${offload}, reflink: unsupported, sparse detection: no`]

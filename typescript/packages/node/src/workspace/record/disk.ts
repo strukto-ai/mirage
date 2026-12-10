@@ -21,6 +21,9 @@ import {
   type RecordEntry,
   type RecordFields,
 } from '@struktoai/mirage-core/workspace/record/types'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.workspace.record.disk')
 
 // A .lock older than this is presumed abandoned by a crashed writer and
 // reclaimed (loudly). Live CAS critical sections are milliseconds.
@@ -95,7 +98,7 @@ export async function reclaimStaleLock(lockPath: string): Promise<boolean> {
   try {
     seen = await age()
     if (seen === null || seen <= LOCK_STALE_SECONDS) return seen === null
-    console.warn(`mirage: reclaiming stale lock ${lockPath} (age ${seen.toFixed(1)}s)`)
+    logger.warn?.(`mirage: reclaiming stale lock ${lockPath} (age ${seen.toFixed(1)}s)`)
     try {
       await unlink(lockPath)
     } catch (e) {
@@ -138,7 +141,7 @@ async function releaseLock(fh: FileHandle, lockPath: string): Promise<void> {
     }
   }
   // The lock vanished or changed hands before release; nothing to undo.
-  console.warn(`mirage: lock ${lockPath} was gone or taken before release`)
+  logger.warn?.(`mirage: lock ${lockPath} was gone or taken before release`)
 }
 
 /**

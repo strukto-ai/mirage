@@ -21,6 +21,9 @@ import { ROOT } from '../hierarchy/scope.ts'
 import { readdir } from './readdir.ts'
 import { detectScope } from './scope.ts'
 import { rstripSlash } from '../../utils/slash.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.gmail.search')
 
 // The directories above a message, walked down to its files.
 const WALKED: ReadonlySet<string> = new Set([ROOT, 'label', 'day'])
@@ -118,7 +121,7 @@ export async function filesContaining(
     ) {
       throw err
     }
-    console.debug(`gmail listing failed (${String(err)}); reading every file`)
+    logger.debug?.(`gmail listing failed (${String(err)}); reading every file`)
     return null
   }
   return found

@@ -24,6 +24,9 @@ import { GONE_SUMMARIES, LOST_SUMMARIES } from './constants.ts'
 import { liveOf } from './fingerprint.ts'
 import { checkPath, dropboxPathOf } from './paths.ts'
 import { deleteResolved } from './unlink.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.dropbox.rm')
 
 /**
  * Delete a folder file by file, each held to the version read or listed. A file
@@ -58,7 +61,7 @@ async function deleteTree(
     } catch (err) {
       if (!(err instanceof DropboxApiError)) throw err
       if (GONE_SUMMARIES.some((s) => err.summary.startsWith(s))) {
-        console.debug(`${spec.virtual} already gone: ${String(err)}`)
+        logger.debug?.(`${spec.virtual} already gone: ${String(err)}`)
         continue
       }
       if (!LOST_SUMMARIES.some((s) => err.summary.startsWith(s))) throw err

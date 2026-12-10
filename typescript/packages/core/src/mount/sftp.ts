@@ -25,6 +25,9 @@ import { OPEN, PIPE_PACKET_SIZE, POSIX_RENAME, STATUS } from './constants.ts'
 import { MountCore } from './core.ts'
 import { messageCondition, SFTPStatusError } from './errors.ts'
 import type { MountAttrs } from './types.ts'
+import { getLogger } from '../utils/log.ts'
+
+const logger = getLogger('mirage.mount.sftp')
 
 /** An entry's SFTP attributes, as ssh2 reads and writes them. */
 export interface Attributes {
@@ -149,7 +152,9 @@ async function setAttrs(core: MountCore, path: string, attrs: Partial<Attributes
 function statusOf(err: unknown): [number, string] {
   if (err instanceof SFTPStatusError) return [err.status, err.message]
   if (err instanceof PolicyDenied && err.decision !== null) {
-    console.info(`policy ${err.decision.policy} refused ${err.virtualPath}: ${err.decision.reason}`)
+    logger.info?.(
+      `policy ${err.decision.policy} refused ${err.virtualPath}: ${err.decision.reason}`,
+    )
   }
   const condition = classify(err) ?? messageCondition(err)
   const message = err instanceof Error ? err.message : String(err)
@@ -158,7 +163,7 @@ function statusOf(err: unknown): [number, string] {
     return [STATUS.PERMISSION_DENIED, message]
   }
   if (condition === null && (err as { code?: unknown } | null)?.code === undefined) {
-    console.warn(`unclassified mount error: ${String(err)}`)
+    logger.warn?.(`unclassified mount error: ${String(err)}`)
   }
   return [STATUS.FAILURE, message]
 }

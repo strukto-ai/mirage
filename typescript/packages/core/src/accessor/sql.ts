@@ -21,6 +21,9 @@ import { norm } from '../utils/path.ts'
 import { stripSlash } from '../utils/slash.ts'
 import type { SqlDriver, SqlRow, SqlStatement, SqlValue } from '../vfs/sql/types.ts'
 import { Accessor } from './base.ts'
+import { getLogger } from '../utils/log.ts'
+
+const logger = getLogger('mirage.accessor.sql')
 
 // How many times each driver's tree lost or moved an entry, through any
 // mount on it.
@@ -108,7 +111,7 @@ export class SqlAccessor extends Accessor {
           ])
         } catch (err) {
           if ((await entry())[0] === undefined) throw err
-          console.debug(`sql: ${this.root} was made by another writer first`, err)
+          logger.debug?.(`sql: ${this.root} was made by another writer first ${String(err)}`)
         }
         row = (await entry())[0]
       }

@@ -15,6 +15,9 @@
 import { type IncomingMessage } from 'node:http'
 import { MAX_REQUEST_PART, partEvents } from '../multipart.ts'
 import type { Peeked } from './types.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.server.workers.peek')
 
 /** The workspace id a create names: its `id`, else its config's `workspace_id`. */
 export function idOf(body: Buffer): string | undefined {
@@ -28,7 +31,7 @@ export function idOf(body: Buffer): string | undefined {
   } catch (error) {
     // The worker refuses a body that is not JSON; it names no id here. Only
     // the error's name is logged: its message quotes the body's secrets.
-    console.debug('mirage: a create body is not JSON:', (error as Error).name)
+    logger.debug?.(`mirage: a create body is not JSON: ${(error as Error).name}`)
     return undefined
   }
 }
@@ -124,7 +127,7 @@ export async function peek(req: IncomingMessage): Promise<Peeked> {
     }
   } catch (error) {
     // A malformed body goes on as it is, for the worker to refuse.
-    console.debug('mirage: a load body did not parse:', error)
+    logger.debug?.(`mirage: a load body did not parse: ${String(error)}`)
   }
   return {
     head: Buffer.concat(read),

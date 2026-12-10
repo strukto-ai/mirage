@@ -475,6 +475,7 @@
                   "home/infrastructure/namespace",
                   "home/infrastructure/sessions",
                   "home/infrastructure/command-logs",
+                  "home/infrastructure/logging",
                   "home/infrastructure/jobs",
                   "home/infrastructure/file-cache",
                   "home/infrastructure/file-index"

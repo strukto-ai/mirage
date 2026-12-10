@@ -34,6 +34,9 @@ import type { LinkResolver } from './utils/links.ts'
 import type { AsyncReaddirFn } from './utils/types.ts'
 import type { MountRoot } from '../../view/types.ts'
 import { rstripSlash } from '../../utils/slash.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.commands.builtin.rg_scan')
 
 /**
  * What ripgrep's walker keeps below a directory operand. The ignore crate's
@@ -390,7 +393,7 @@ class Walker {
     if (own === null) return stack
     const said = ignoreErrors(own, named, stack.sources.custom)
     if (said !== '' && this.notes !== null) this.notes.push(`rg: ${said}`)
-    else if (said !== '') console.debug(`ignore file lines left out: ${said}`)
+    else if (said !== '') logger.debug?.(`ignore file lines left out: ${said}`)
     return stack.within(own)
   }
 

@@ -60,6 +60,9 @@ import type { SessionState } from '../session/session.ts'
 import { ExecutionNode } from '../types.ts'
 import { commandsHeld } from './admission.ts'
 import { isControlFlowError } from '../workspace/failure.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.workspace.node.program')
 
 /** Forward ordinary output while retaining chunks needing descriptor routing. */
 export class StatementRecorder extends Recorder {
@@ -119,7 +122,7 @@ export async function recordedLaunch(
       landed = await landLate(recorder, leave, own, sink, allStdout, mergedIo)
     } catch (err) {
       if (!(err instanceof PipeClosed)) throw err
-      console.debug('job: its output found a closed pipe')
+      logger.debug?.('job: its output found a closed pipe')
       await recorder.close()
     }
     return [launched, landed]

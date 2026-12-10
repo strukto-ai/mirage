@@ -16,7 +16,7 @@ import { feed } from '../../io/stream.ts'
 import type { ByteSource } from '../../io/types.ts'
 import { abortable } from '../../utils/abort.ts'
 import { currentCaller } from '../../context/session_context.ts'
-import { MachineHandle, logger } from '../handle.ts'
+import { MachineHandle } from '../handle.ts'
 import { PIPE_TRANSPORT, type PipeTransport } from '../mixin.ts'
 import { registerMachine } from '../registry.ts'
 import type { MachinePipe, MachineStart } from '../types.ts'
@@ -57,6 +57,9 @@ import type { E2bSdk } from './sdk.ts'
 import { SandboxTimeout } from './timeout.ts'
 import { E2BConfig } from './config.ts'
 import type { CommandHandle, CommandResult, Sandbox } from 'e2b'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.machine.e2b.handle')
 
 const ENC = new TextEncoder()
 
@@ -705,7 +708,7 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
       // on input that stays open is left to stop at its next chunk.
       const feeding = feed(stdin, write, end, () => state.exited, closed)
       feeding.catch((error: unknown) => {
-        if (state.exited) console.debug(`e2b input after the command ended: ${String(error)}`)
+        if (state.exited) logger.debug?.(`e2b input after the command ended: ${String(error)}`)
       })
       const finished = abortable(handle.wait(), signal)
       try {
@@ -729,7 +732,7 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
           if ((env[PROCESS] === undefined && !isRun(argv)) || stopSignal(runner) === null)
             await handle.kill()
         } catch (cleanupError) {
-          console.warn('Failed to stop the E2B command', cleanupError)
+          logger.warn?.('Failed to stop the E2B command', cleanupError)
         }
         if (signal?.aborted) throw new DOMException('execute aborted', 'AbortError')
         // The kill stops only the encoding shell; the caller stops an abort.
@@ -825,7 +828,7 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
       failed = true
       feed?.error(err)
       await stop().catch((stopErr: unknown) => {
-        console.debug(`e2b: stopping the PTY for ${command} failed`, stopErr)
+        logger.debug?.(`e2b: stopping the PTY for ${command} failed ${String(stopErr)}`)
       })
     }
     const send = async (data: Uint8Array): Promise<void> => {
@@ -868,7 +871,7 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
           hold()
           return
         }
-        console.debug(`e2b: the PTY for ${command} ended`, err)
+        logger.debug?.(`e2b: the PTY for ${command} ended ${String(err)}`)
       }
       if (mine !== turn) return
       ended = true
@@ -908,7 +911,7 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
       await this.sandbox.pty.sendInput(handle.pid, ENC.encode(`${PTY_RAW}${command}\n`))
     } catch (err) {
       await stop().catch((stopErr: unknown) => {
-        console.debug(`e2b: stopping the PTY for ${command} failed`, stopErr)
+        logger.debug?.(`e2b: stopping the PTY for ${command} failed ${String(stopErr)}`)
       })
       throw this.lost(sdk, err) ?? err
     }

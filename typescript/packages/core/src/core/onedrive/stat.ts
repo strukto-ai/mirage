@@ -25,6 +25,9 @@ import {
   virtualKey,
 } from '../msgraph/drive.ts'
 import { driveBase, driveLoc } from './client.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.onedrive.stat')
 
 export async function stat(accessor: OneDriveAccessor, path: PathSpec): Promise<FileStat> {
   if (path.vfsPath === '') {
@@ -89,7 +92,7 @@ async function driveType(accessor: OneDriveAccessor): Promise<string> {
       })
     } catch (err) {
       if (!(err instanceof GraphError)) throw err
-      console.debug(`onedrive drive type unanswered: ${err.message}`)
+      logger.debug?.(`onedrive drive type unanswered: ${err.message}`)
       return ''
     }
     accessor.driveType = typeof drive.driveType === 'string' ? drive.driveType : ''

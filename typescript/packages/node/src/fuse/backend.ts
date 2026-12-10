@@ -16,6 +16,9 @@ import { posix } from 'node:path'
 import { KERNEL_BACKENDS, MountBackend, MountMode } from '@struktoai/mirage-core/types'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
 import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.fuse.backend')
 
 /**
  * FSKit mounts only under /Volumes. Anywhere else the mount fails with an
@@ -115,7 +118,7 @@ export function checkSizes(backend: MountBackend, ws: Workspace, rootPrefix = ''
   const offenders = unsizedMounts(ws, rootPrefix)
   if (offenders.length === 0) return
   const listed = offenders.map(([prefix, kind]) => `${prefix} (${kind})`).join(', ')
-  console.warn(
+  logger.warn?.(
     `mirage: the ${backend} mount backend cannot serve mounts whose file sizes are only known ` +
       `after a read; size-unknown files under these mounts will read as empty: ${listed}. ` +
       `Mount them with backend 'fuse', or scope the ${backend} mount to a byte-store VFS ` +
@@ -158,7 +161,7 @@ export function checkWrites(backend: MountBackend, ws: Workspace, rootPrefix = '
   )
   if (offenders.length === 0) return
   const listed = offenders.map(([prefix, kind]) => `${prefix} (${kind})`).join(', ')
-  console.warn(
+  logger.warn?.(
     'mirage: file data written through an fskit mount may be flushed by the macFUSE FSKit ' +
       `shim as zeroed pages (metadata ops are reliable; the writer sees no error): ${listed}. ` +
       "Mount them read-only, or use backend 'fuse' for writes.",

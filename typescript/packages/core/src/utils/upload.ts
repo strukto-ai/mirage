@@ -13,6 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { FileStat } from '../types.ts'
+import { getLogger } from '../utils/log.ts'
+
+const logger = getLogger('mirage.utils.upload')
 
 /**
  * The stat a write's reply names for the stored item, or null.
@@ -31,7 +34,7 @@ export function uploadStat<T extends object>(
   try {
     return statOf(item)
   } catch (err) {
-    console.warn(`unreadable upload reply for ${virtual}: ${String(err)}`)
+    logger.debug?.(`unreadable upload reply for ${virtual}: ${String(err)}`)
     return null
   }
 }

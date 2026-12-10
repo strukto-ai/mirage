@@ -29,6 +29,7 @@ import { Reconciler } from '../../workspace/reconcile.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 import { RAMVFS } from '../ram/ram.ts'
 import { GitHubVFS } from './github.ts'
+import { onLog } from '../../test-utils.ts'
 
 const DEC = new TextDecoder()
 const ROOT = new PathSpec({ vfsPath: '', virtual: '/gh', directory: '/gh' })
@@ -353,7 +354,7 @@ describe('github versions a listing by its head commit', () => {
     },
   )
 
-  // A backend that cannot be reached answers EXPIRED at the gate, warned,
+  // A backend that cannot be reached answers EXPIRED at the gate, logged,
   // and the listing stays stored for the re-list to diff. The network itself
   // refuses, so no request reaches the fake.
   it('keeps the listing when the backend cannot be reached', async () => {
@@ -362,13 +363,15 @@ describe('github versions a listing by its head commit', () => {
     const mount = w.registry.mountFor('/gh')
     const before = await mount.indexStore.listDir('/gh/d1')
     vi.stubGlobal('fetch', () => Promise.reject(new TypeError('fetch failed')))
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const debug = vi.fn()
+    const stopLog = onLog('mirage.workspace.reconcile', 'debug', debug)
     const rec = new Reconciler(w.cache, w.namespace)
     expect(
       await commandScope(() => rec.mayServeListing(mount, '/gh/d1', before.version ?? null)),
     ).toBe(false)
     expect((await mount.indexStore.listDir('/gh/d1')).entries).toEqual(before.entries)
-    expect(warn).toHaveBeenCalled()
+    expect(debug).toHaveBeenCalledWith(expect.stringContaining('listing check failed for /gh'))
+    stopLog()
     vi.unstubAllGlobals()
   })
 

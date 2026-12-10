@@ -23,6 +23,9 @@ import { readChunks } from './stream.ts'
 import { lineCount as posixLineCount } from '@struktoai/mirage-core/core/posix/read'
 import { joinRoot } from '@struktoai/mirage-core/core/posix/utils'
 import { isNoSuchFile } from './utils.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.core.ssh.read')
 
 /**
  * Read a file, optionally only a byte range of it.
@@ -82,7 +85,7 @@ export async function lineCount(accessor: SSHAccessor, p: PathSpec): Promise<num
   try {
     return await posixLineCount((command) => accessor.run(command), remote)
   } catch (error) {
-    console.debug(`ssh line count left to the read: ${String(error)}`)
+    logger.debug?.(`ssh line count left to the read: ${String(error)}`)
     return null
   }
 }

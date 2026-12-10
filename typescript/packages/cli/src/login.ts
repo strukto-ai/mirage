@@ -51,6 +51,9 @@ import {
 } from './credentials.ts'
 import { emit, fail, formatTable } from './output.ts'
 import { defaultLocalUrl, header, isLocalUrl, loadDaemonSettings, localUrl } from './settings.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.cli.login')
 
 const CALLBACK_PATH = '/callback'
 const CALLBACK_TIMEOUT_SECONDS = 300
@@ -286,7 +289,7 @@ async function teamOf(url: string, token: string): Promise<string | null> {
       signal: AbortSignal.timeout(30_000),
     })
   } catch (err) {
-    console.debug(`${url}/v1/me is out of reach: ${String(err)}`)
+    logger.debug?.(`${url}/v1/me is out of reach: ${String(err)}`)
     return null
   }
   const team = reply.ok ? (await jsonBody(reply)).team_id : undefined

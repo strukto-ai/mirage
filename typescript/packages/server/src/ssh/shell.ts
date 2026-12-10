@@ -32,6 +32,9 @@ import {
   prompt,
 } from './stream.ts'
 import type { ChannelRequest } from './types.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.server.ssh.shell')
 
 const FALLBACK_PROMPT = 'mirage$ '
 
@@ -106,7 +109,7 @@ export class ShellChannel {
     if (this.hung || !this.live()) return
     this.hung = true
     this.entry.runner.ws.hangup(this.sessionId).catch((err: unknown) => {
-      console.debug('ssh: hangup failed', err)
+      logger.debug?.(`ssh: hangup failed ${String(err)}`)
     })
   }
 
@@ -177,7 +180,7 @@ export class ShellChannel {
       }
       if (this.lost) return 1
       const message = err instanceof Error ? err.message : String(err)
-      console.warn(`ssh: line failed on ${this.entry.id}: ${message}`)
+      logger.warn?.(`ssh: line failed on ${this.entry.id}: ${message}`)
       await this.output.write(encoder.encode(`mirage: ${message}\n`), true)
       return 1
     } finally {

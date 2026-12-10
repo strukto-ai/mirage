@@ -24,6 +24,9 @@ import { NAME_MAX_BYTES, byteLength, truncateBytes } from '../../utils/sanitize.
 import { compareCodePoints } from '../../utils/sort.ts'
 import { enotdir, enoent } from '../../errors/fs.ts'
 import { stripSlash } from '../../utils/slash.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.gdrive.readdir')
 
 const RESOURCE_TYPES: Readonly<Record<string, string>> = {
   'application/vnd.google-apps.folder': 'gdrive/folder',
@@ -269,7 +272,7 @@ export async function liveRow(
   ) {
     return row
   }
-  console.debug(`listed row for ${path.virtual} moved; listing again`)
+  logger.debug?.(`listed row for ${path.virtual} moved; listing again`)
   const files = await drive.listFiles({ folderId: folder, driveId })
   return listedRows(files).find((one) => one.name === entry.name) ?? null
 }
@@ -320,7 +323,7 @@ export async function readdir(
       const failed =
         err instanceof GoogleApiError || err instanceof TypeError || err instanceof DOMException
       if (!failed) throw err
-      console.debug(`Unable to list Google Shared Drives: ${String(err)}`)
+      logger.debug?.(`Unable to list Google Shared Drives: ${String(err)}`)
       sharedDrives = []
       complete = false
     }

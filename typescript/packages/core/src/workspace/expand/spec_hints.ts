@@ -27,8 +27,9 @@ import type { MountEntry } from '../mount/mount.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionAccess } from '../../view/types.ts'
 import { classifyBarePath, classifyWord } from './classify/index.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.expand.spec_hints')
 
 export type CommandGrammar =
   | { kind: 'ordinary'; spec: CommandSpec | null }

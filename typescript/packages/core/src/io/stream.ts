@@ -16,6 +16,9 @@ import { KeyLock } from '../cache/lock.ts'
 import { concat } from '../utils/bytes.ts'
 import { SharedInput } from './async_line_iterator.ts'
 import type { ByteSource, IOResult } from './types.ts'
+import { getLogger } from '../utils/log.ts'
+
+const logger = getLogger('mirage.io.stream')
 
 /**
  * One lazy cursor shared by the commands inheriting an input descriptor
@@ -57,7 +60,7 @@ export async function closeQuietly<T>(
   try {
     await closer.call(stream)
   } catch (err) {
-    console.debug('stream closer failed:', err)
+    logger.debug?.(`stream closer failed: ${String(err)}`)
   }
 }
 
@@ -184,7 +187,7 @@ export async function feed(
     if (!stopped()) await delivered(end(), closed)
   } catch (error) {
     if (!stopped()) throw error
-    console.debug('a program ended before consuming its input:', error)
+    logger.debug?.(`a program ended before consuming its input: ${String(error)}`)
   }
 }
 
@@ -201,7 +204,7 @@ async function delivered(
     return true
   } catch (error) {
     if (!closed(error)) throw error
-    console.debug('a program closed its input:', error)
+    logger.debug?.(`a program closed its input: ${String(error)}`)
     return false
   }
 }

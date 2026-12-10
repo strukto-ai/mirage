@@ -18,8 +18,9 @@ import { ownsArgv } from '../../commands/cli/walk.ts'
 import type { Argument, CommandSpec } from '../../commands/spec/types.ts'
 import type { JsonValue } from '../../types.ts'
 import { isRecord } from '../../utils/records.ts'
+import { getLogger } from '../../utils/log.ts'
 
-export const logger: { debug?: (message: string) => void } = {}
+const logger = getLogger('mirage.workspace.documentation.entry')
 
 // The words a note may share with its flag and command and still say
 // nothing new.

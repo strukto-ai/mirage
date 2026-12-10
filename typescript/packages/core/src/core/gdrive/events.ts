@@ -31,6 +31,9 @@ import type { DriveApi } from './api.ts'
 import { feedCheckpoint, feedState } from '../google/events.ts'
 import { itemsNaming, listedNames, uniqueSharedDriveName, vfsName } from './readdir.ts'
 import { rootContext } from './resolve.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.gdrive.events')
 
 /**
  * Whether a changed item is a folder the hook places by name; a shared drive's
@@ -139,7 +142,7 @@ class Places {
       item = await this.drive.getFile(folderId)
     } catch (err) {
       if (!(err instanceof GoogleApiError) || err.status !== 404) throw err
-      console.debug(`drive folder ${folderId} is gone: ${err.message}`)
+      logger.debug?.(`drive folder ${folderId} is gone: ${err.message}`)
       return null
     }
     const parents = item.parents ?? []

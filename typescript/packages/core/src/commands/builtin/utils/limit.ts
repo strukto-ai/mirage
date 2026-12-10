@@ -17,6 +17,9 @@ import { closeQuietly, ensureStream } from '../../../io/stream.ts'
 import { type ByteSource, IOResult, materialize } from '../../../io/types.ts'
 import { type Limit, OnExceed } from '../../../types.ts'
 import { CommandTimeoutError } from '../../../errors/types.ts'
+import { getLogger } from '../../../utils/log.ts'
+
+const logger = getLogger('mirage.commands.builtin.utils.limit')
 
 const ENC = new TextEncoder()
 
@@ -69,7 +72,7 @@ export async function runWithTimeout<T>(
         }
       },
       (err: unknown) => {
-        console.debug(`${name}: a timed-out call failed after its deadline: ${String(err)}`)
+        logger.debug?.(`${name}: a timed-out call failed after its deadline: ${String(err)}`)
       },
     )
     throw new CommandTimeoutError(name || '?', seconds)

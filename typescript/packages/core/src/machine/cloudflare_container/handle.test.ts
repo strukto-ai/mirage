@@ -28,7 +28,7 @@ import {
   stopLine,
 } from '../constants.ts'
 import { ConnectionLostError } from '../errors.ts'
-import { logger } from '../handle.ts'
+import { getLogger } from '../../utils/log.ts'
 import { buildMachine } from '../registry.ts'
 import type { MachineMemory } from '../types.ts'
 import { OPEN } from '../../mount/constants.ts'
@@ -44,6 +44,8 @@ import { BOTH, NOT_ANSWERING, NO_CONTAINER, START_WAIT_SECONDS, STOPPED } from '
 import { ContainerMachine } from './handle.ts'
 import { RelayContainer } from './relay.ts'
 import type { Container, ExecOptions, ExecProcess } from './types.ts'
+
+const logger = getLogger('mirage.machine.cloudflare_container.handle')
 
 vi.setConfig({ testTimeout: 10_000 })
 

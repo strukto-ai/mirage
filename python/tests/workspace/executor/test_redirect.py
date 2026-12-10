@@ -739,6 +739,26 @@ async def test_stdin_missing_source_keeps_rest_of_line():
 
 
 @pytest.mark.asyncio
+async def test_stdin_missing_source_logs_the_probe_at_debug(caplog):
+    ws = await _workspace()
+    caplog.set_level(logging.DEBUG, logger="mirage")
+    io = await ws.shell("wc -l < /data/missing.txt")
+    assert (io.exit_code, await io.stdout_str(), await io.stderr_str()) == (
+        1,
+        "",
+        "bash: line 1: /data/missing.txt: No such file or directory\n",
+    )
+    probes = [
+        record.levelno
+        for record in caplog.records
+        if "redirect probe found nothing at /data/missing.txt"
+        in record.getMessage()
+    ]
+    assert probes == [logging.DEBUG]
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+@pytest.mark.asyncio
 async def test_stdin_missing_source_short_circuits_and():
     ws = await _workspace()
     io = await ws.shell("cat < /data/missing && echo YES")
@@ -880,6 +900,14 @@ async def test_write_target_unwritable_keeps_rest_of_line(monkeypatch, caplog):
                         await io.stderr_str(),
                     ) == (0, "rc=1\nnext\n", "")
                 assert "redirect error reporting failed" in caplog.text
+                assert {
+                    r.levelno
+                    for r in caplog.records
+                    if "redirect error reporting failed" in r.getMessage()
+                } == {logging.DEBUG}
+                assert not [
+                    r for r in caplog.records if r.levelno >= logging.ERROR
+                ]
                 caplog.clear()
                 io = await ws.shell("echo hi > /data/out; echo next")
                 assert (
@@ -1501,7 +1529,9 @@ async def test_a_store_refusing_the_noclobber_probe_fails_its_redirect():
 
 
 @pytest.mark.asyncio
-async def test_exec_whose_diagnostic_cannot_be_written_still_goes_on():
+async def test_exec_whose_diagnostic_cannot_be_written_still_goes_on(
+    caplog,
+):
     # bash 5.2 writes the diagnostic of `exec 2>e 3>bad` into e, then
     # goes on with the line; a store refusing that write loses only it.
     ws = Workspace(
@@ -1513,9 +1543,16 @@ async def test_exec_whose_diagnostic_cannot_be_written_still_goes_on():
         },
         mode=MountMode.WRITE,
     )
+    caplog.set_level(logging.DEBUG, logger="mirage")
     try:
         io = await ws.shell("exec 2>/data/e 3>/bad/r.txt; echo after")
         assert (io.exit_code, await io.stdout_str()) == (0, "after\n")
+        assert [
+            record.levelno
+            for record in caplog.records
+            if "exec write failed for /data/e" in record.getMessage()
+        ] == [logging.DEBUG]
+        assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
     finally:
         await ws.close()
 

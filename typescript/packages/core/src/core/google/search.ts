@@ -21,6 +21,9 @@ import { stripSlash } from '../../utils/slash.ts'
 import { GoogleApiError } from './client.ts'
 import { RENDERED_WORDS, TOP_LEVEL_DIRS } from './constants.ts'
 import { rstripSlash } from '../../utils/slash.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.google.search')
 
 /**
  * The whole words Drive is asked for `text` over an app mount's JSON, or null
@@ -100,7 +103,7 @@ export async function filesContaining<A extends GoogleApiAccessor>(
       err instanceof TypeError ||
       err instanceof DOMException
     if (!failed) throw err
-    console.debug(`drive search failed (${String(err)}); reading every file`)
+    logger.debug?.(`drive search failed (${String(err)}); reading every file`)
     return null
   }
   return found.length > 0 ? found : null

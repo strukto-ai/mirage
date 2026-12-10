@@ -23,6 +23,9 @@ import { OPEN_HANDLES, RESERVED_PORTS } from './constants.ts'
 import type { MountCore } from '@struktoai/mirage-core/mount/core'
 import { classifyErrno } from './errors.ts'
 import type { MountAttrs } from '@struktoai/mirage-core/mount/types'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.mount.nfs')
 
 export const HOST = '127.0.0.1'
 export const LINUX_OPTIONS =
@@ -95,10 +98,10 @@ export async function unmountNfs(mountpoint: string): Promise<void> {
       await promisify(execFile)(command, rest, { timeout: MOUNT_TIMEOUT * 1000 })
       return
     } catch (err) {
-      console.debug(`nfs: ${command} ${rest.join(' ')} failed: ${String(err)}`)
+      logger.debug?.(`nfs: ${command} ${rest.join(' ')} failed: ${String(err)}`)
     }
   }
-  console.warn(`nfs: ${mountpoint} is still mounted`)
+  logger.warn?.(`nfs: ${mountpoint} is still mounted`)
 }
 
 /** A time as NFS carries it: `[seconds, nanoseconds]`; before the epoch reads as the epoch. */
@@ -185,7 +188,7 @@ export class MirageNFSServer {
   private serve(socket: Socket): void {
     const port = socket.remotePort
     if (this.secure && (port === undefined || port >= RESERVED_PORTS)) {
-      console.warn(`nfs: refused a client on unreserved port ${String(port)}`)
+      logger.warn?.(`nfs: refused a client on unreserved port ${String(port)}`)
       socket.destroy()
       return
     }
@@ -201,7 +204,7 @@ export class MirageNFSServer {
       try {
         out = engine.feed(conn, data)
       } catch (err) {
-        console.debug(`nfs: connection ${String(conn)} refused: ${String(err)}`)
+        logger.debug?.(`nfs: connection ${String(conn)} refused: ${String(err)}`)
         socket.destroy()
         return
       }
@@ -209,7 +212,7 @@ export class MirageNFSServer {
       this.dispatch(engine)
     })
     socket.on('error', (err) => {
-      console.debug(`nfs: connection ${String(conn)} dropped: ${String(err)}`)
+      logger.debug?.(`nfs: connection ${String(conn)} dropped: ${String(err)}`)
     })
     socket.on('close', () => {
       this.sockets.delete(conn)
@@ -220,7 +223,7 @@ export class MirageNFSServer {
   private dispatch(engine: NFSEngine): void {
     for (const request of engine.requests()) {
       this.run(engine, request).catch((err: unknown) => {
-        console.debug(`nfs: request ${String(request.id)} failed: ${String(err)}`)
+        logger.debug?.(`nfs: request ${String(request.id)} failed: ${String(err)}`)
       })
     }
   }
@@ -232,7 +235,7 @@ export class MirageNFSServer {
     try {
       completed = engine.complete(request.id, reply, data)
     } catch (err) {
-      console.debug(`nfs: ${request.op} ${request.path}: ${String(err)}`)
+      logger.debug?.(`nfs: ${request.op} ${request.path}: ${String(err)}`)
       completed = engine.complete(request.id, { error: 'EIO' }, new Uint8Array())
     }
     const [conn, out] = completed
@@ -260,7 +263,7 @@ export class MirageNFSServer {
           return [{ target: await this.core.readlink(request.path) }, new Uint8Array()]
       }
     } catch (err) {
-      console.debug(`nfs: ${request.op} ${request.path}: ${String(err)}`)
+      logger.debug?.(`nfs: ${request.op} ${request.path}: ${String(err)}`)
       const code = classifyErrno(err)
       const name = Object.entries(osConstants.errno).find(([, errno]) => errno === code)?.[0]
       return [{ error: name ?? 'EIO' }, new Uint8Array()]
@@ -276,7 +279,7 @@ export class MirageNFSServer {
       .filter((name) => {
         if (name === '.' || name === '..') return false
         if (!/\p{Cs}/u.test(name)) return true
-        console.debug(`nfs: ${JSON.stringify(name)} left out, not UTF-8`)
+        logger.debug?.(`nfs: ${JSON.stringify(name)} left out, not UTF-8`)
         return false
       })
       .sort(compareCodePoints)
@@ -315,7 +318,7 @@ export class MirageNFSServer {
         if (opened === undefined) {
           opened = this.open(path, this.versions)
           opened.catch((err: unknown) => {
-            console.debug(`nfs: opening ${path} failed: ${String(err)}`)
+            logger.debug?.(`nfs: opening ${path} failed: ${String(err)}`)
           })
         }
         this.handles.delete(path)
@@ -356,7 +359,7 @@ export class MirageNFSServer {
     try {
       fd = await opened
     } catch (err) {
-      console.debug(`nfs: ${path} never opened: ${String(err)}`)
+      logger.debug?.(`nfs: ${path} never opened: ${String(err)}`)
       return
     } finally {
       if (!this.handles.has(path)) this.versions.delete(path)
@@ -373,7 +376,7 @@ export class MirageNFSServer {
       try {
         fd = await opened
       } catch (err) {
-        console.debug(`nfs: ${path} never opened: ${String(err)}`)
+        logger.debug?.(`nfs: ${path} never opened: ${String(err)}`)
         continue
       }
       await this.core.release(fd)

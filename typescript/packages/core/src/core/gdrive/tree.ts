@@ -19,6 +19,9 @@ import type { DriveFile } from '../google/drive.ts'
 import { FOLDER_MIME } from '../google/drive.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { listedNames, listedRows, readdir, vfsName } from './readdir.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.gdrive.tree')
 
 export const PARENTS_PER_QUERY = 40
 
@@ -135,7 +138,7 @@ export async function tree(
       const failed =
         err instanceof GoogleApiError || err instanceof TypeError || err instanceof DOMException
       if (!failed) throw err
-      console.debug(`drive tree of ${path.virtual} left to the walk: ${String(err)}`)
+      logger.debug?.(`drive tree of ${path.virtual} left to the walk: ${String(err)}`)
       return null
     }
     if (

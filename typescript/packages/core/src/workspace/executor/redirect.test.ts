@@ -38,7 +38,8 @@ import { JobRoute, PipeRecorder, handleRedirect } from './redirect.ts'
 import { soleStream } from './create.ts'
 import { Channel, JobConsole } from '../../shell/console/index.ts'
 import { FileDescription, Recorder } from '../../shell/descriptors.ts'
-import { FaultRAM } from '../../test-utils.ts'
+import { FaultRAM, onLog } from '../../test-utils.ts'
+import { configureLogging } from '../../utils/log.ts'
 
 function encode(s: string): Uint8Array {
   return new TextEncoder().encode(s)
@@ -847,6 +848,67 @@ describe('handleRedirect missing < source', () => {
     }
   })
 
+  // A host that never set up logging (AWS Lambda reports console.error as
+  // ERROR) sees nothing; one that turns debug on gets console.debug (Lambda's
+  // DEBUG) or its own sink, never an error.
+  const PROBE = 'redirect probe found nothing at /data/missing.txt'
+  const MISSING = [1, '', 'bash: line 1: /data/missing.txt: No such file or directory\n']
+
+  function spyConsole() {
+    return {
+      debug: vi.spyOn(console, 'debug').mockImplementation(() => undefined),
+      info: vi.spyOn(console, 'info').mockImplementation(() => undefined),
+      log: vi.spyOn(console, 'log').mockImplementation(() => undefined),
+      warn: vi.spyOn(console, 'warn').mockImplementation(() => undefined),
+      error: vi.spyOn(console, 'error').mockImplementation(() => undefined),
+    }
+  }
+
+  it('prints nothing about the probe with no logging set up', async () => {
+    const { ws } = makeIntegrationWS()
+    const printed = spyConsole()
+    try {
+      expect(await runResult(ws, 'wc -l < /data/missing.txt')).toEqual(MISSING)
+      for (const spy of Object.values(printed))
+        expect(spy).not.toHaveBeenCalledWith(expect.stringContaining('redirect probe'))
+      expect(printed.error).not.toHaveBeenCalled()
+    } finally {
+      vi.restoreAllMocks()
+      await ws.close()
+    }
+  })
+
+  it('logs the probe through console.debug once debug is on', async () => {
+    const { ws } = makeIntegrationWS()
+    const printed = spyConsole()
+    const previous = configureLogging({ level: 'debug' })
+    try {
+      expect(await runResult(ws, 'wc -l < /data/missing.txt')).toEqual(MISSING)
+      expect(printed.debug).toHaveBeenCalledWith(expect.stringContaining(PROBE))
+      expect(printed.error).not.toHaveBeenCalled()
+    } finally {
+      configureLogging(previous)
+      vi.restoreAllMocks()
+      await ws.close()
+    }
+  })
+
+  it("hands the probe to the host's sink with its logger name", async () => {
+    const { ws } = makeIntegrationWS()
+    const sink = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+    const previous = configureLogging({ level: 'debug', sink })
+    try {
+      expect(await runResult(ws, 'wc -l < /data/missing.txt')).toEqual(MISSING)
+      expect(sink.debug).toHaveBeenCalledWith(expect.stringContaining(PROBE), {
+        logger: 'mirage.workspace.executor.redirect',
+      })
+      expect(sink.error).not.toHaveBeenCalled()
+    } finally {
+      configureLogging(previous)
+      await ws.close()
+    }
+  })
+
   it('short-circuits && and runs ||', async () => {
     const { ws } = makeIntegrationWS()
     try {
@@ -949,7 +1011,8 @@ describe('handleRedirect unwritable > target', () => {
       expect(exit).toBe(0)
       expect(out).toBe('next\n')
       expect(err).toBe('bash: line 1: /nodir/f: No such file or directory\n')
-      const diagnostic = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      const diagnostic = vi.fn()
+      const stopLog = onLog('mirage.workspace.executor.redirect', 'debug', diagnostic)
       const originalWrite = data.write.bind(data)
       const originalPwrite = data.pwrite.bind(data)
       try {
@@ -1007,7 +1070,7 @@ describe('handleRedirect unwritable > target', () => {
           }
         }
       } finally {
-        diagnostic.mockRestore()
+        stopLog()
       }
     } finally {
       await ws.close()
@@ -1578,10 +1641,20 @@ describe('a redirect the store refuses', () => {
       },
       { mode: MountMode.WRITE },
     )
+    const debug = vi.fn()
+    const stopLog = onLog('mirage.workspace.executor.builtins.exec.exec', 'debug', debug)
+    const printed = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     try {
       const io = await ws.shell('exec 2>/data/e 3>/bad/r.txt; echo after')
       expect([io.exitCode, io.stdoutText]).toEqual([0, 'after\n'])
+      expect(debug).toHaveBeenCalledWith(expect.stringContaining('exec write failed for /data/e'))
+      expect(printed).not.toHaveBeenCalledWith(expect.stringContaining('exec write failed'))
+      expect(error).not.toHaveBeenCalled()
     } finally {
+      stopLog()
+      printed.mockRestore()
+      error.mockRestore()
       await ws.close()
     }
   })

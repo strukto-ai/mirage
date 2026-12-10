@@ -23,6 +23,9 @@ import { GraphError } from '../msgraph/client.ts'
 import { readdir } from './readdir.ts'
 import { detectScope } from './scope.ts'
 import { stat } from './stat.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.outlook.search')
 
 // The directories above a message, walked down to its files.
 const WALKED: ReadonlySet<string> = new Set([ROOT, 'folder', 'day'])
@@ -100,7 +103,7 @@ export async function filesContaining(
     ) {
       throw err
     }
-    console.debug(`outlook listing failed (${String(err)}); reading every file`)
+    logger.debug?.(`outlook listing failed (${String(err)}); reading every file`)
     return null
   }
   return found

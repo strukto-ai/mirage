@@ -232,8 +232,9 @@ async def test_a_root_stat_through_the_mount_index_names_no_version(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("refusal", [(404, "RevisionNotFound"), (401, "")])
 async def test_a_refused_head_names_no_version_and_walks_nothing(
-    repo, refusal
+    repo, refusal, caplog
 ):
+    caplog.set_level(logging.DEBUG, logger="mirage.core.hf_hub.stat")
     async with _open(_vfs(repo)) as ws:
         await _out(ws, "ls /m")
         await repo.refuse("revision", *refusal)
@@ -246,6 +247,12 @@ async def test_a_refused_head_names_no_version_and_walks_nothing(
             1,
             0,
         )
+        assert [
+            r.levelno
+            for r in caplog.records
+            if r.getMessage().startswith("head of ")
+            and "not answered" in r.getMessage()
+        ] == [logging.DEBUG]
 
 
 # A mount at an older commit's revision, over a store a `main` mount
@@ -510,6 +517,11 @@ async def test_an_unreachable_hub_keeps_the_listing(repo, caplog, monkeypatch):
         kept = await mount.index_store.list_dir("/m/docs/sub")
         assert kept.entries == stored.entries
         assert "listing check failed" in caplog.text
+        assert {
+            r.levelno
+            for r in caplog.records
+            if "listing check failed" in r.getMessage()
+        } == {logging.DEBUG}
     finally:
         await ws.close()
 

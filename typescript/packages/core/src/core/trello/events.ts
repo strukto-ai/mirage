@@ -18,6 +18,9 @@ import { movedBelow } from '../../events/delta.ts'
 import { eventAt, field, textField } from '../../events/payload.ts'
 import { TrelloApiError, getBoard, getCard, getList, listWorkspaces } from './client.ts'
 import { boardDirname, cardDirname, listDirname, workspaceDirname } from './pathing.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.trello.events')
 
 const CARD_FILES = ['card.json', 'comments.jsonl'] as const
 
@@ -165,7 +168,7 @@ export class TrelloEventHook {
       return this.cardDir(boardDir, found, lst)
     } catch (err) {
       if (!(err instanceof TrelloApiError) || err.status !== 404) throw err
-      console.debug(`trello events: card ${cardId} is gone: ${err.message}`)
+      logger.debug?.(`trello events: card ${cardId} is gone: ${err.message}`)
       return null
     }
   }

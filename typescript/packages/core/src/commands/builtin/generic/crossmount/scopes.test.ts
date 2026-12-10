@@ -19,11 +19,10 @@ import type { DispatchFn } from '../../../../runtime/types.ts'
 import { FileStat, FileType, MountMode, PathSpec } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
-import { logger as grammarLogger } from '../../../../workspace/expand/spec_hints.ts'
 import { eacces } from '../../../../errors/fs.ts'
-import { logger as scopeLogger, mountStarts, ownedScopes, reached } from './scopes.ts'
+import { mountStarts, ownedScopes, reached } from './scopes.ts'
 import type { OwnedScope } from './types.ts'
-import { readers } from '../../../../test-utils.ts'
+import { readers, onLog } from '../../../../test-utils.ts'
 import { mountView } from '../../utils/links.ts'
 import { WalkBudget } from '../../utils/tree.ts'
 
@@ -36,21 +35,23 @@ const ROOTS = ['/a', '/a/m']
 
 it('logs a cycle during search owner discovery', async () => {
   const ws = new Workspace({ '/a': new RAMVFS(), '/b': new RAMVFS() }, { mode: MountMode.WRITE })
-  grammarLogger.debug = vi.fn()
-  scopeLogger.debug = vi.fn()
+  const grammar = vi.fn()
+  const scope = vi.fn()
+  const stopGrammar = onLog('mirage.workspace.expand.spec_hints', 'debug', grammar)
+  const stopScope = onLog('mirage.commands.builtin.generic.crossmount.scopes', 'debug', scope)
   try {
     const setup = await ws.shell('mkdir /a/dir; echo hit > /b/ok; ln -s self /a/dir/self')
     expect(setup.exitCode).toBe(0)
     const result = await ws.shell('grep -R hit /a/dir/self /a/dir /b/ok')
     expect([result.exitCode, result.stdoutText]).toEqual([2, '/b/ok:hit\n'])
-    for (const logger of [grammarLogger, scopeLogger]) {
-      expect(logger.debug).toHaveBeenCalledWith(
+    for (const debug of [grammar, scope]) {
+      expect(debug).toHaveBeenCalledWith(
         expect.stringContaining('cannot determine search owner for /a/dir/self'),
       )
     }
   } finally {
-    delete scopeLogger.debug
-    delete grammarLogger.debug
+    stopGrammar()
+    stopScope()
     await ws.close()
   }
 })

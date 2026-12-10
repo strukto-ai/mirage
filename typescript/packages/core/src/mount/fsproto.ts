@@ -40,6 +40,9 @@ import { MountCore } from './core.ts'
 import { messageCondition } from './errors.ts'
 import type { MountAttrs, ServedPrefix } from './types.ts'
 import { rstripSlash } from '../utils/slash.ts'
+import { getLogger } from '../utils/log.ts'
+
+const logger = getLogger('mirage.mount.fsproto')
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -169,10 +172,12 @@ function whole(value: unknown, fallback: number): number {
 
 function condition(err: unknown): string {
   if (err instanceof PolicyDenied && err.decision !== null) {
-    console.info(`policy ${err.decision.policy} refused ${err.virtualPath}: ${err.decision.reason}`)
+    logger.info?.(
+      `policy ${err.decision.policy} refused ${err.virtualPath}: ${err.decision.reason}`,
+    )
   }
   const named = classify(err) ?? messageCondition(err)
-  if (named === null) console.warn(`unclassified mount error: ${String(err)}`)
+  if (named === null) logger.warn?.(`unclassified mount error: ${String(err)}`)
   return named ?? 'EIO'
 }
 
@@ -271,7 +276,7 @@ export class FsprotoServer {
       this.pending.clear()
       this.queue = this.queue
         .catch((err: unknown) => {
-          console.debug('fsproto: a request failed past its reply', err)
+          logger.debug?.(`fsproto: a request failed past its reply ${String(err)}`)
         })
         .then(() => Promise.allSettled([...this.answering]))
         .then(() => this.exit())
@@ -512,7 +517,7 @@ export class FsprotoServer {
       this.write(await this.framed(frame, id))
       if (this.writer !== null && !this.ended) await this.writer.drain()
     } catch (err) {
-      console.debug(`fsproto: answering ${String(id)} failed`, err)
+      logger.debug?.(`fsproto: answering ${String(id)} failed ${String(err)}`)
     }
   }
 
@@ -722,7 +727,7 @@ export class FsprotoServer {
             const data = await core.read(path, fd, 0, first)
             return [{ fh: fd, first: true, ...keep }, data]
           } catch (err) {
-            console.debug(`fsproto: reading ${path} at open`, err)
+            logger.debug?.(`fsproto: reading ${path} at open ${String(err)}`)
           }
         }
         return [{ fh: fd, ...keep }, EMPTY]

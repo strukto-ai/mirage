@@ -170,6 +170,9 @@ import { UNREADABLE_LINES } from './explain.ts'
 import { programLines, runsFunction, type Word, wordLiteral, wordValue } from './inner_lines.ts'
 import { argvFrame, claimantFor, evaluatedFrom, wholeOccurrence } from './occurrence.ts'
 import type { ExpandedWords } from './types.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.workspace.node.command_dispatch')
 
 /**
  * Await an expansion of the command's own words; an `ExitSignal` it raises
@@ -1681,7 +1684,7 @@ async function landFailed(registry: MountRegistry, stage: Stage, unit: Caller): 
     await registry.writeOut(stage, unit)
   } catch (err) {
     if (!isFsError(err)) throw err
-    console.debug(`a failed command's held writes did not land: ${String(err)}`)
+    logger.debug?.(`a failed command's held writes did not land: ${String(err)}`)
   }
 }
 

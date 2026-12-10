@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import contextlib
+import logging
 from dataclasses import replace
 
 import pytest
@@ -68,9 +69,10 @@ async def _op(error: type[Exception] | None) -> str:
     ],
 )
 async def test_settle_after_settles_and_keeps_the_ops_error(
-    op_error, settle_breaks, raised, seen
+    op_error, settle_breaks, raised, seen, caplog
 ):
     # The op's own error wins over a settle that fails after it.
+    caplog.set_level(logging.DEBUG, logger="mirage.cache.context")
     results = []
 
     async def settle(result: str | None) -> None:
@@ -81,6 +83,12 @@ async def test_settle_after_settles_and_keeps_the_ops_error(
     with pytest.raises(raised) if raised else contextlib.nullcontext():
         assert await settle_after(_op(op_error), settle) == "done"
     assert results == [seen]
+    logged = [
+        r.levelno
+        for r in caplog.records
+        if "settling after a failed op" in r.getMessage()
+    ]
+    assert logged == ([logging.DEBUG] if op_error and settle_breaks else [])
 
 
 @pytest.mark.asyncio

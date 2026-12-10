@@ -15,6 +15,9 @@
 import { judgeSocket } from '@struktoai/mirage-core/io/web/network'
 import { currentRequest, type IncomingRequest } from '@struktoai/mirage-core/io/web/request'
 import { concat } from '@struktoai/mirage-core/utils/bytes'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.cloudflare.vfs.redis.resp')
 
 /**
  * One TCP connection as a host hands it back: a byte stream each way.
@@ -273,7 +276,7 @@ export class RespClient {
     try {
       await conn.socket.close()
     } catch (closeErr) {
-      console.debug('redis: closing an ended connection', closeErr)
+      logger.debug?.(`redis: closing an ended connection ${String(closeErr)}`)
     }
   }
 
@@ -324,7 +327,7 @@ export class RespClient {
     } catch (err) {
       // The open already failed the call that started it; there is nothing
       // left to close.
-      console.debug('redis: closing a connection that never opened', err)
+      logger.debug?.(`redis: closing a connection that never opened ${String(err)}`)
       return
     }
     await this.fail(conn, new Error('redis: the client is closed'))

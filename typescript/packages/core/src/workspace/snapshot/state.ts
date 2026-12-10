@@ -120,6 +120,9 @@ import type {
   WorkspaceStateDict,
 } from './types.ts'
 import { FORMAT_VERSION } from './utils.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.workspace.snapshot.state')
 
 /**
  * Per-name overrides for restoring installed CLIs: a plain mapping is a
@@ -897,7 +900,7 @@ export async function applyStateDict(
     const mount = ws.registry.tryMountForPrefix(m.prefix)
     if (mount === null) {
       // Said out loud: a renamed or missing mount otherwise left no trace.
-      console.warn(
+      logger.warn?.(
         `Workspace.load: snapshot mount ${m.prefix} has no mount at that prefix in this ` +
           `workspace; its state was not restored`,
       )

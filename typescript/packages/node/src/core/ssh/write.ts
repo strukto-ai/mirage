@@ -23,6 +23,9 @@ import type { PathSpec } from '@struktoai/mirage-core/types'
 import type { SSHAccessor } from '../../accessor/ssh.ts'
 import { joinRoot } from '@struktoai/mirage-core/core/posix/utils'
 import { isNoSuchFile, openForWrite, sftpCall } from './utils.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
+
+const logger = getLogger('mirage.core.ssh.write')
 
 export async function write(
   accessor: SSHAccessor,
@@ -78,7 +81,7 @@ export async function write(
     if (staged)
       await new Promise<void>((resolve) => {
         sftp.unlink(target, (error) => {
-          if (error) console.debug(`Could not remove staged ${target}`, error)
+          if (error) logger.debug?.(`Could not remove staged ${target} ${String(error)}`)
           resolve()
         })
       })

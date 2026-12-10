@@ -78,6 +78,9 @@ import { rstripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { NOT_FOUND_STATUS } from '../../../shell/constants.ts'
 import type { Files } from '../../../workspace/files.ts'
+import { getLogger } from '../../../utils/log.ts'
+
+const logger = getLogger('mirage.commands.builtin.generic.rg')
 
 const ENC = new TextEncoder()
 // ripgrep's own words for a line with no pattern, exit 2 (14.1.1).
@@ -417,7 +420,7 @@ class DispatchReader implements IgnoreReader {
       return await materialize(data as ByteSource)
     } catch (err) {
       if (!isFsError(err)) throw err
-      console.debug(`rg: cannot read ignore file ${path}: ${String(err)}`)
+      logger.debug?.(`rg: cannot read ignore file ${path}: ${String(err)}`)
       return null
     }
   }
@@ -428,7 +431,7 @@ class DispatchReader implements IgnoreReader {
       return new Set((entries as string[]).map((entry) => gnuBasename(rstripSlash(entry) || entry)))
     } catch (err) {
       if (!isFsError(err)) throw err
-      console.debug(`rg: cannot list ${dir}: ${String(err)}`)
+      logger.debug?.(`rg: cannot list ${dir}: ${String(err)}`)
       return null
     }
   }

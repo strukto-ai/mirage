@@ -23,6 +23,9 @@ import { refusalsDenied } from './lookup.ts'
 import { headCommit, mountVersion } from './repo.ts'
 import { fetchPath, rowOf } from './tree.ts'
 import { stripSlash } from '../../utils/slash.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.hf_hub.stat')
 
 /**
  * Stat one path in the repository.
@@ -76,7 +79,7 @@ async function rootVersion(
     // A Hub that refuses the head gives no answer about the version; a
     // transport failure or anything else propagates.
     if (!(err instanceof HfHubError)) throw err
-    console.warn(`head of ${accessor.repoId} not answered: ${String(err)}`)
+    logger.debug?.(`head of ${accessor.repoId} not answered: ${String(err)}`)
     return null
   }
 }
