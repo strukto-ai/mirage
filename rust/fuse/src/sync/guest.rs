@@ -27,7 +27,8 @@ use super::failure::{Failure, Result};
 use super::patch;
 use super::pattern::Rules;
 use super::protocol::{
-    CONTROL_VERSION, MSYNC_REVISION, STATE_SCHEMA, SYNC_ADMISSION, SYNC_TRANSFERS, hex, json_bytes,
+    CONTROL_VERSION, FRAME_BYTES, MSYNC_REVISION, STATE_SCHEMA, SYNC_ADMISSION, SYNC_TRANSFERS,
+    hex, json_bytes,
 };
 use super::scan;
 use super::transfer::{self, Xfer};
@@ -92,11 +93,39 @@ pub struct Sealed {
     pub image: bool,
     pub baseline: String,
     pub carry: Option<Value>,
-    /// The top-most scratch entries the capture left out.
+    /// The top-most scratch entries the capture left out, as many as
+    /// [`SEAL_PATHS_BYTES`] holds.
     pub scratch_set: Vec<String>,
+    /// How many more scratch entries `scratch_set` leaves out.
+    #[serde(default)]
+    pub scratch_omitted: u64,
     /// The top-most stored paths the archive removes because the rules now
-    /// exclude them; they stay on the machine.
+    /// exclude them; they stay on the machine. As many as
+    /// [`SEAL_PATHS_BYTES`] holds.
     pub excluded: Vec<String>,
+    /// How many more such paths `excluded` leaves out.
+    #[serde(default)]
+    pub excluded_omitted: u64,
+}
+
+/// The most bytes one path list of a seal takes in its reply, so the reply
+/// fits the control frame beside blockers at their own cap.
+const SEAL_PATHS_BYTES: usize = FRAME_BYTES / 8;
+
+/// The leading `paths` that fit [`SEAL_PATHS_BYTES`] as JSON, and how many
+/// more there were.
+fn bounded_paths(mut paths: Vec<String>) -> (Vec<String>, u64) {
+    let mut bytes = 2;
+    let kept = paths
+        .iter()
+        .take_while(|path| {
+            bytes += json_bytes(&json!(path)).len() + 1;
+            bytes <= SEAL_PATHS_BYTES
+        })
+        .count();
+    let omitted = (paths.len() - kept) as u64;
+    paths.truncate(kept);
+    (paths, omitted)
 }
 
 impl Sealed {
@@ -124,7 +153,9 @@ impl Sealed {
         reply.insert("blockers".into(), Value::Array(self.blockers.clone()));
         reply.insert("carry".into(), json!(self.carry));
         reply.insert("scratch".into(), json!(self.scratch_set));
+        reply.insert("scratch_omitted".into(), self.scratch_omitted.into());
         reply.insert("excluded".into(), json!(self.excluded));
+        reply.insert("excluded_omitted".into(), self.excluded_omitted.into());
         reply
     }
 }
@@ -1010,6 +1041,8 @@ impl Guest {
             } else {
                 self.write_baseline(manifest, &captured.baseline)?
             };
+            let (scratch_set, scratch_omitted) = bounded_paths(captured.scratch);
+            let (excluded, excluded_omitted) = bounded_paths(captured.excluded);
             Ok(Sealed {
                 attempt: attempt.to_owned(),
                 epoch,
@@ -1024,8 +1057,10 @@ impl Guest {
                 image: purpose == msync::Purpose::Image,
                 baseline: proposed,
                 carry,
-                scratch_set: captured.scratch,
-                excluded: captured.excluded,
+                scratch_set,
+                scratch_omitted,
+                excluded,
+                excluded_omitted,
             })
         })();
         let _ = fs::remove_dir_all(&stage);

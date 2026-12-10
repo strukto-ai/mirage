@@ -1336,6 +1336,26 @@ fn replays_an_ack_after_a_crash() {
 }
 
 #[test]
+fn returns_a_seal_with_more_scratch_entries_than_a_frame_holds() {
+    let mut guest = Guest::new("many-scratch");
+    guest.hydrate(&[]);
+    let made = guest.exec(
+        "r1",
+        json!({}),
+        "for i in $(seq 4000); do mkdir -p package-$i/node_modules; done",
+    );
+    let sealed = &made.frame["sealed"];
+    let kept = sealed["scratch"].as_array().unwrap().len() as u64;
+    assert!(kept > 0, "{sealed}");
+    assert_eq!(kept + sealed["scratch_omitted"].as_u64().unwrap(), 4000);
+
+    let reply = guest.capture("r1", 1);
+    assert_eq!(reply["ok"], true, "{}", reply["error"]);
+    assert_eq!(reply["scratch"], sealed["scratch"]);
+    assert_eq!(reply["scratch_omitted"], sealed["scratch_omitted"]);
+}
+
+#[test]
 fn publishes_a_delete_for_a_file_moved_into_an_excluded_folder() {
     let mut guest = Guest::new("move");
     guest.hydrate(&[
