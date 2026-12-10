@@ -151,24 +151,32 @@ fn encode(decoded: &Decoded) -> Vec<u8> {
     out
 }
 
+/// Chunk sizes each case is fed in: every size up to the case's length for
+/// a small case; for a large one, sizes that straddle length prefixes and
+/// headers, a host's 96 KiB window, and an uneven mix.
+fn chunkings(len: usize) -> Vec<Vec<usize>> {
+    if len <= 8192 {
+        return (1..=len.max(1)).map(|size| vec![size]).collect();
+    }
+    vec![
+        vec![1],
+        vec![3],
+        vec![4],
+        vec![4096],
+        vec![96 * 1024],
+        vec![1, 7, 2, 600, 5, 65_543],
+    ]
+}
+
 #[test]
 fn every_case_decodes_as_its_reason_says() {
     let cases = cases();
-    assert!(cases.len() >= 52);
+    assert_eq!(cases.len(), 60);
     for case in &cases {
         let whole = decode(&case.bytes, &[case.bytes.len().max(1)]);
-        // Single bytes, sizes that straddle length prefixes and headers, a
-        // host's 96 KiB window, and an uneven mix.
-        for sizes in [
-            &[1][..],
-            &[3],
-            &[4],
-            &[4096],
-            &[96 * 1024],
-            &[1, 7, 2, 600, 5, 65_543],
-        ] {
+        for sizes in chunkings(case.bytes.len()) {
             assert_eq!(
-                decode(&case.bytes, sizes),
+                decode(&case.bytes, &sizes),
                 whole,
                 "{}: chunk sizes {sizes:?}",
                 case.name
