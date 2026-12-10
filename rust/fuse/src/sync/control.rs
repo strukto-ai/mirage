@@ -280,7 +280,7 @@ fn error_reply(id: &Value, failure: &Failure) -> Value {
 pub fn respond(guest: &Guest, frame: &[u8]) -> Vec<u8> {
     let mut id = Value::Null;
     let reply = (|| {
-        if frame.len() > FRAME_BYTES {
+        if frame.len() >= FRAME_BYTES {
             return Err(Failure::new(
                 "bad_request",
                 "Control frame exceeds 65536 bytes",
@@ -371,7 +371,7 @@ fn read_frame(reader: &mut BufReader<impl Read>, idle: Option<f64>) -> io::Resul
         };
         if !oversized {
             line.extend_from_slice(&chunk[..take]);
-            if line.len() > FRAME_BYTES + 1 {
+            if line.len() > FRAME_BYTES {
                 oversized = true;
                 line.clear();
             }

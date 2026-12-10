@@ -267,7 +267,7 @@ impl PatchTree {
             let fd = self.directory(&parent)?;
             for name in super::tree::names(fd.as_fd())? {
                 let Ok(name) = String::from_utf8(name) else {
-                    continue;
+                    return Err(archive("path"));
                 };
                 let info = match stat_at(fd.as_fd(), OsStr::new(&name)) {
                     Ok(info) => self.tree.check_device(info)?,
@@ -292,7 +292,6 @@ impl PatchTree {
 
 /// What the apply removes and which folders it makes or restores.
 pub fn plan(tree: &mut PatchTree, entries: &[msync::Entry]) -> Result<Plan> {
-    let undo = tree.undo.clone();
     let entry_paths: std::collections::HashSet<&str> = entries.iter().map(|e| e.path()).collect();
     let mut removals: HashMap<String, Kind> = HashMap::new();
     let mut directories: HashMap<String, Folder> = HashMap::new();
@@ -303,7 +302,8 @@ pub fn plan(tree: &mut PatchTree, entries: &[msync::Entry]) -> Result<Plan> {
         if !parent.is_empty() && !entry_paths.contains(parent) {
             match tree.info(parent)? {
                 Some(info) if info.kind() == Kind::Directory => {
-                    let restored = undo
+                    let restored = tree
+                        .undo
                         .get(parent)
                         .cloned()
                         .unwrap_or_else(|| folder(parent, &info));
@@ -391,17 +391,24 @@ fn install_metadata(fd: BorrowedFd<'_>, mode: u16, mtime_ns: i128) -> Result<()>
     Ok(())
 }
 
-fn restore_directories(tree: &mut PatchTree, folders: &BTreeMap<String, Folder>) -> Result<()> {
+/// Gives each folder its saved mode and mtime, deepest first, and returns
+/// what each one holds once restored.
+fn restore_directories(
+    tree: &mut PatchTree,
+    folders: &BTreeMap<String, Folder>,
+) -> Result<HashMap<String, Info>> {
     let mut paths: Vec<&String> = folders.keys().collect();
     paths.sort_by_key(|path| {
         std::cmp::Reverse(path.matches('/').count() + usize::from(!path.is_empty()))
     });
+    let mut restored = HashMap::new();
     for path in paths {
         let fd = tree.directory(path)?;
         let saved = &folders[path];
         install_metadata(fd.as_fd(), saved.mode, saved.mtime_ns)?;
+        restored.insert(path.clone(), stat_fd(fd.as_fd())?);
     }
-    Ok(())
+    Ok(restored)
 }
 
 fn unlink_if_exists(dir: BorrowedFd<'_>, name: &str) -> Result<()> {
@@ -459,20 +466,26 @@ fn install_entry(
     cleaned
 }
 
+/// Removes, makes and installs what `plan` and `entries` name, and returns
+/// the mode and mtime each touched folder must end with.
 fn apply_plan(
     tree: &mut PatchTree,
     stage: &Path,
     entries: &[msync::Entry],
     plan: &Plan,
-) -> Result<()> {
+) -> Result<BTreeMap<String, Folder>> {
     for (path, kind) in &plan.remove {
+        let (parent, name) = split(path);
         let Some(info) = tree.info(path)? else {
+            // A replay can find the entry gone before its removal was flushed.
+            if let Some(dir) = tree.try_directory(parent)? {
+                rustix::fs::fsync(&dir)?;
+            }
             continue;
         };
         if info.kind().as_str() != kind {
             continue;
         }
-        let (parent, name) = split(path);
         let dir = tree.directory(parent)?;
         let flags = if info.kind() == Kind::Directory {
             AtFlags::REMOVEDIR
@@ -506,8 +519,7 @@ fn apply_plan(
     for wanted in &plan.directories {
         final_folders.insert(wanted.path.clone(), wanted.clone());
     }
-    restore_directories(tree, &final_folders)?;
-    tree.tree.verify()
+    Ok(final_folders)
 }
 
 /// Plans the apply of `entries` and saves the plan in `stage`.
@@ -539,7 +551,21 @@ pub fn apply(
 ) -> Result<Baseline> {
     let mut tree = PatchTree::open(root, id, stage)?;
     tree.widen_root()?;
-    apply_plan(&mut tree, stage, entries, plan)?;
+    let final_folders = apply_plan(&mut tree, stage, entries, plan)?;
+    // Reaching an installed entry widens its folders, so read every one
+    // before the folders get their final modes.
+    let mut installed = HashMap::new();
+    for entry in entries {
+        if matches!(entry, msync::Entry::File(_) | msync::Entry::Symlink(_)) {
+            let path = entry.path();
+            let info = tree
+                .info(path)?
+                .ok_or_else(|| Failure::new("io", format!("Applied entry {path:?} is missing")))?;
+            installed.insert(path, info);
+        }
+    }
+    let restored = restore_directories(&mut tree, &final_folders)?;
+    tree.tree.verify()?;
     let overlay: HashMap<&str, &msync::Entry> = entries.iter().map(|e| (e.path(), e)).collect();
     let mut paths: Vec<&str> = current
         .records
@@ -570,10 +596,11 @@ pub fn apply(
         if matches!(entry, msync::Entry::Remove(_)) {
             continue;
         }
-        let info = tree
-            .info(path)?
+        let info = installed
+            .get(path)
+            .or_else(|| restored.get(path))
             .ok_or_else(|| Failure::new("io", format!("Applied entry {path:?} is missing")))?;
-        let mut record = Record::from_info(path.to_owned(), &info);
+        let mut record = Record::from_info(path.to_owned(), info);
         match entry {
             msync::Entry::File(file) => record.sha256 = file.sha256.0,
             msync::Entry::Symlink(link) => record.target = link.target.as_bytes().to_vec(),
@@ -601,5 +628,6 @@ pub fn saved_plan(stage: &Path) -> Result<Option<Plan>> {
 pub fn restore_undo(root: &Path, id: (u64, u64), stage: &Path) -> Result<()> {
     let mut tree = PatchTree::open(root, id, stage)?;
     let undo = tree.undo.clone();
-    restore_directories(&mut tree, &undo)
+    restore_directories(&mut tree, &undo)?;
+    Ok(())
 }

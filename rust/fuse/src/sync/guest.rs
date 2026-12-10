@@ -21,7 +21,7 @@ use sha2::{Digest as _, Sha256};
 
 use super::baseline::Baseline;
 use super::cgroup::Cgroups;
-use super::durable::{atomic_write, now_ns, sync_dir};
+use super::durable::{atomic_write, create_dir_durable, now_ns, sync_dir};
 use super::fail;
 use super::failure::{Failure, Result};
 use super::patch;
@@ -270,8 +270,8 @@ impl Guest {
 
     /// Makes the layout, takes the state lock, and checks the schema.
     pub fn lock(&self) -> Result<Locked> {
-        fs::create_dir_all(&self.roots)?;
-        fs::create_dir_all(&self.transfers)?;
+        create_dir_durable(&self.roots)?;
+        create_dir_durable(&self.transfers)?;
         let file = File::options()
             .create(true)
             .append(true)
@@ -414,9 +414,9 @@ impl Guest {
 
     pub fn manifests(&self) -> Result<Vec<Manifest>> {
         let mut out = Vec::new();
-        let mut names: Vec<_> = fs::read_dir(&self.roots)?
-            .filter_map(|entry| entry.ok().map(|e| e.file_name()))
-            .collect();
+        let mut names = fs::read_dir(&self.roots)?
+            .map(|entry| entry.map(|e| e.file_name()))
+            .collect::<io::Result<Vec<_>>>()?;
         names.sort();
         for name in names {
             if let Some(manifest) = self.load(&name.to_string_lossy())? {
@@ -445,7 +445,7 @@ impl Guest {
 
     pub fn write_root(&self, manifest: &Manifest) -> Result<Value> {
         let dir = self.root_dir(&manifest.root);
-        fs::create_dir_all(&dir)?;
+        create_dir_durable(&dir)?;
         let raw = serde_json::to_vec(manifest).map_err(|e| Failure::new("io", e.to_string()))?;
         atomic_write(&dir.join("manifest"), &raw)?;
         Ok(manifest.record())
@@ -632,6 +632,7 @@ impl Guest {
             }
             patch::preflight(&stage, &decoded.entries)?;
             sync_dir(&stage)?;
+            sync_dir(&self.state)?;
             Ok(decoded.entries)
         })();
         match staged {
@@ -770,12 +771,8 @@ impl Guest {
         }
         let (stage, _) = self.stage(&control, archive)?;
         let made = (|| {
-            match fs::create_dir_all(&path) {
-                Ok(()) => {
-                    if let Some(parent) = path.parent() {
-                        sync_dir(parent)?;
-                    }
-                }
+            match create_dir_durable(&path) {
+                Ok(()) => {}
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(Failure::from(error)),
             }

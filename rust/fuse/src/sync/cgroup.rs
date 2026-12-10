@@ -167,7 +167,10 @@ impl Cgroups {
                 &owned
             }
         };
-        if recorded.iter().any(|path| read_events(path).1.is_none()) {
+        if recorded
+            .iter()
+            .any(|path| !gone(path) && read_events(path).1.is_none())
+        {
             frozen = None;
         }
         let mut blocking = Vec::new();

@@ -18,6 +18,22 @@ pub fn sync_dir(path: &Path) -> io::Result<()> {
     File::open(path)?.sync_all()
 }
 
+/// Makes the folder `path` and its missing ancestors, then flushes the entry
+/// of each folder it made, so none of them can vanish in a crash.
+pub fn create_dir_durable(path: &Path) -> io::Result<()> {
+    let missing: Vec<&Path> = path
+        .ancestors()
+        .take_while(|folder| std::fs::symlink_metadata(folder).is_err())
+        .collect();
+    std::fs::create_dir_all(path)?;
+    for folder in missing.iter().rev() {
+        if let Some(parent) = folder.parent() {
+            sync_dir(parent)?;
+        }
+    }
+    Ok(())
+}
+
 /// Replaces `path` with `data`: a same-folder temporary, `fsync`,
 /// `rename`, then the folder's `fsync`.
 pub fn atomic_write(path: &Path, data: &[u8]) -> io::Result<()> {

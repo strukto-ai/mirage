@@ -10,7 +10,7 @@ use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
@@ -213,8 +213,10 @@ fn parse_outcome(output: std::process::Output) -> Outcome {
     }
 }
 
-/// One guest home, its fake cgroup home, and one replica.
+/// One guest home, its fake cgroup home, and one replica, all inside a
+/// workspace removed when the fixture drops.
 struct Guest {
+    base: PathBuf,
     home: PathBuf,
     cgroup: PathBuf,
     cgroup_root: PathBuf,
@@ -225,6 +227,12 @@ struct Guest {
     receipt: Option<Value>,
     model: Model,
     env: Vec<(String, String)>,
+}
+
+impl Drop for Guest {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.base);
+    }
 }
 
 impl Guest {
@@ -242,6 +250,7 @@ impl Guest {
             cgroup_root: cgroup.clone(),
             cgroup,
             replica: base.join("replica"),
+            base,
             generation: 0,
             head: 0,
             epoch: 1,
@@ -776,13 +785,24 @@ fn reports_a_live_supervisor_and_refuses_a_second_one() {
     let mut guest = Guest::new("live");
     guest.hydrate(&[]);
     let request = guest.request("r1", json!({}));
+    let release = guest.base.join("release");
+    let script = format!(
+        "touch started; for _ in $(seq 3000); do [ -e '{}' ] && break; sleep 0.01; done",
+        release.display()
+    );
     let mut running = guest
-        .exec_command(&request, "touch started; sleep 3")
+        .exec_command(&request, &script)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !guest.replica.join("started").exists() {
+        assert!(
+            running.try_wait().unwrap().is_none(),
+            "the supervisor exited before its program started"
+        );
+        assert!(Instant::now() < deadline, "the program did not start");
         std::thread::sleep(Duration::from_millis(10));
     }
     let state = guest.root_state();
@@ -793,6 +813,7 @@ fn reports_a_live_supervisor_and_refuses_a_second_one() {
     guest.ok(json!({"op": "close_admission", "generation": request["generation"]}));
     let early = guest.capture("r1", 1);
     assert_eq!(early["error"]["code"], "exec_active");
+    fs::write(&release, "").unwrap();
     assert!(running.wait().unwrap().success());
     assert!(!guest.replica.join("twin").exists());
     let state = guest.root_state();
@@ -817,6 +838,16 @@ fn thaws_a_hold_an_earlier_post_left() {
             .trim(),
         "0"
     );
+    assert!(!guest.home.join("state/freeze.json").exists());
+}
+
+#[test]
+fn thaws_when_a_recorded_group_is_gone() {
+    let mut guest = Guest::new("hold-gone");
+    guest.hydrate(&[]);
+    fs::write(guest.home.join("state/freeze.json"), "[\"tag1\"]").unwrap();
+    let outcome = guest.exec("r1", json!({}), "true");
+    assert!(outcome.started(), "{}", outcome.frame);
     assert!(!guest.home.join("state/freeze.json").exists());
 }
 
@@ -998,6 +1029,88 @@ fn files_left(dir: &Path, prefix: &str) -> Vec<String> {
         .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
         .filter(|name| name.starts_with(prefix))
         .collect()
+}
+
+fn mode_of(path: &Path) -> u32 {
+    fs::symlink_metadata(path).unwrap().permissions().mode() & 0o7777
+}
+
+#[test]
+fn keeps_a_folder_mode_when_a_patch_adds_two_files_to_it() {
+    let mut guest = Guest::new("parent-mode");
+    guest.hydrate(&[("d", Node::Directory)]);
+    let folder = guest.replica.join("d");
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o500)).unwrap();
+    let patch = guest.patch(&[
+        ("d/a", Node::File(b"a".to_vec())),
+        ("d/b", Node::File(b"b".to_vec())),
+    ]);
+    guest.head += 1;
+    let outcome = guest.exec("r1", json!({"patch": patch}), "true");
+    let mode = mode_of(&folder);
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(outcome.started(), "{}", outcome.frame);
+    assert_eq!(mode, 0o500);
+}
+
+#[test]
+fn hydrates_a_closed_folder_that_holds_a_file() {
+    let guest = Guest::new("closed-folder");
+    let control = guest.control_record(msync::Purpose::Hydrate, None, 1);
+    let mut bytes = Vec::new();
+    let mut encoder = msync::Encoder::new(&control, &mut bytes).unwrap();
+    let entries = [
+        msync::Entry::Directory(msync::Directory {
+            path: "d".into(),
+            mode: 0o000,
+            mtime_ns: 1_000_000_000,
+        }),
+        msync::Entry::File(msync::File {
+            path: "d/a".into(),
+            mode: 0o644,
+            mtime_ns: 1_000_000_000,
+            size: 1,
+            sha256: msync::Digest::of(b"a"),
+        }),
+    ];
+    for entry in &entries {
+        encoder.entry(entry, &mut bytes).unwrap();
+        if let msync::Entry::File(_) = entry {
+            encoder.body(b"a").unwrap();
+            bytes.extend_from_slice(b"a");
+        }
+    }
+    encoder.finish(&mut bytes).unwrap();
+    let xfer = guest.publish("hydrate1", &bytes);
+    guest.ok(json!({
+        "op": "hydrate", "root": "work", "path": guest.replica.to_string_lossy(),
+        "incarnation": INCARNATION, "revision": 1, "archive": xfer,
+    }));
+    let folder = guest.replica.join("d");
+    let mode = mode_of(&folder);
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(mode, 0o000);
+}
+
+/// Linux only: macOS refuses a name that is not UTF-8.
+#[test]
+#[cfg(target_os = "linux")]
+fn refuses_a_patch_that_must_remove_a_name_it_cannot_record() {
+    use std::os::unix::ffi::OsStrExt;
+    let mut guest = Guest::new("raw-name");
+    guest.hydrate(&[("d", Node::Directory)]);
+    let raw = guest
+        .replica
+        .join("d")
+        .join(std::ffi::OsStr::from_bytes(b"\xff"));
+    fs::write(&raw, "x").unwrap();
+    let patch = guest.patch(&[("d", Node::File(b"f".to_vec()))]);
+    guest.head += 1;
+    let outcome = guest.exec("r1", json!({"patch": patch}), "true");
+    assert!(!outcome.started(), "{}", outcome.frame);
+    assert_eq!(outcome.error(), "archive", "{}", outcome.frame);
+    assert_eq!(guest.root_state()["pending"], Value::Null);
+    assert!(raw.exists());
 }
 
 #[test]
@@ -1408,6 +1521,28 @@ fn answers_control_requests_and_refuses_bad_frames() {
     assert_eq!(reply["error"]["code"], "bad_request");
 }
 
+#[test]
+fn counts_the_newline_against_the_frame_limit() {
+    let guest = Guest::new("frame");
+    let send = |content: usize| -> Value {
+        let mut line = br#"{"v":1,"id":"a","op":"probe"}"#.to_vec();
+        line.resize(content, b' ');
+        line.push(b'\n');
+        let mut child = Command::new(BIN)
+            .arg("sync")
+            .arg("once")
+            .args(guest.args())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(&line).unwrap();
+        serde_json::from_slice(&child.wait_with_output().unwrap().stdout).unwrap()
+    };
+    assert_eq!(send(65_535)["ok"], true);
+    assert_eq!(send(65_536)["error"]["code"], "bad_request");
+}
+
 /// Needs cgroup v2 with a writable `MIRAGE_SYNC_CGROUP_TESTS` home, as in
 /// a privileged container: a background writer keeps the run group
 /// populated, so `post` freezes it, captures, frames, then thaws.
@@ -1417,8 +1552,10 @@ fn freezes_a_background_writer_and_reads_its_shared_mapping() {
     let Some(home) = std::env::var_os("MIRAGE_SYNC_CGROUP_TESTS") else {
         return;
     };
+    let owned =
+        OwnedCgroup::create(&PathBuf::from(home).join(format!("freezer-{}", std::process::id())));
     let mut guest = Guest::new("freezer");
-    guest.cgroup = PathBuf::from(home);
+    guest.cgroup = owned.0.clone();
     guest.cgroup_root = PathBuf::from("/sys/fs/cgroup");
     let run_group = guest.cgroup.join("tag1/run1");
     guest.hydrate(&[("m.bin", Node::File(vec![b'0'; 4096]))]);
@@ -1466,8 +1603,46 @@ if pid == 0:
         "a mapped file is read again: {captured:?}"
     );
     assert!(guest.durable().0.contains_key("bg"));
-    let pids = fs::read_to_string(run_group.join("cgroup.procs")).unwrap();
-    for pid in pids.split_whitespace() {
-        let _ = Command::new("kill").arg("-9").arg(pid).status();
+}
+
+/// A cgroup subtree this test made, whose processes are killed and whose
+/// folders are removed when it drops, pass or fail.
+#[cfg(target_os = "linux")]
+struct OwnedCgroup(PathBuf);
+
+#[cfg(target_os = "linux")]
+impl OwnedCgroup {
+    fn create(path: &Path) -> Self {
+        fs::create_dir(path).unwrap();
+        Self(path.to_owned())
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for OwnedCgroup {
+    fn drop(&mut self) {
+        let _ = fs::write(self.0.join("cgroup.kill"), "1");
+        for _ in 0..500 {
+            let events = fs::read_to_string(self.0.join("cgroup.events")).unwrap_or_default();
+            if events.lines().any(|line| line == "populated 0") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let mut folders = vec![self.0.clone()];
+        let mut at = 0;
+        while at < folders.len() {
+            if let Ok(entries) = fs::read_dir(&folders[at]) {
+                for entry in entries.flatten() {
+                    if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                        folders.push(entry.path());
+                    }
+                }
+            }
+            at += 1;
+        }
+        for folder in folders.iter().rev() {
+            let _ = fs::remove_dir(folder);
+        }
     }
 }

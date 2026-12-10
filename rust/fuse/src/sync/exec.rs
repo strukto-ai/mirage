@@ -374,8 +374,9 @@ fn post(guest: &Guest, request: &Request, status: i32) -> Result<Post> {
                         },
                     })?;
                 froze = true;
+                let emptied = held.populated == Some(false);
                 blockers = held.blocking;
-                Proof::Frozen
+                if emptied { Proof::Empty } else { Proof::Frozen }
             }
             None => {
                 return Err(Failure::new(
