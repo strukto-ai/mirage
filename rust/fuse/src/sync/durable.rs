@@ -19,19 +19,27 @@ pub fn sync_dir(path: &Path) -> io::Result<()> {
 }
 
 /// Makes the folder `path` and its missing ancestors, then flushes the entry
-/// of each folder it made, so none of them can vanish in a crash.
+/// of each folder it made, so none of them can vanish in a crash. On a
+/// failure it removes the folders it made, so a retry, which takes an
+/// existing folder as flushed, makes and flushes them again.
 pub fn create_dir_durable(path: &Path) -> io::Result<()> {
     let missing: Vec<&Path> = path
         .ancestors()
         .take_while(|folder| std::fs::symlink_metadata(folder).is_err())
         .collect();
-    std::fs::create_dir_all(path)?;
-    for folder in missing.iter().rev() {
-        if let Some(parent) = folder.parent() {
-            sync_dir(parent)?;
+    let made = std::fs::create_dir_all(path).and_then(|()| {
+        missing
+            .iter()
+            .rev()
+            .filter_map(|folder| folder.parent())
+            .try_for_each(sync_dir)
+    });
+    if made.is_err() {
+        for folder in &missing {
+            let _ = std::fs::remove_dir(folder);
         }
     }
-    Ok(())
+    made
 }
 
 /// Replaces `path` with `data`: a same-folder temporary, `fsync`,
