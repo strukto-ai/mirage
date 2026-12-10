@@ -31,7 +31,17 @@ import {
 
 // integ/runtime holds the runtime suite (its own schema and runners,
 // integ/runtime/run.{py,ts} + cli.sh), not battery cases; keep it out.
-const CASE_DIRS = ['unix', 'bash', 'crossmount', 'vfs', 'cli', 'session', 'console', 'secrets']
+const CASE_DIRS = [
+  'unix',
+  'bash',
+  'crossmount',
+  'vfs',
+  'cli',
+  'session',
+  'console',
+  'secrets',
+  'turbofan',
+]
 const ENC = new TextEncoder()
 const DEC = new TextDecoder('utf-8', { ignoreBOM: true })
 
@@ -135,6 +145,8 @@ export interface Target {
   docs?: string
   dataset?: string
   facet?: string
+  // V8 flags the target's node process needs; a run without them skips it.
+  node_flags?: string[]
   // Where background jobs live: { type: 'redis' } puts each session's
   // job list and each job's console on REDIS_URL. Only the ram opener
   // consults it; main.ts refuses it on any other VFS.
@@ -418,10 +430,12 @@ export function selectSuite(root: string, cases: Case[], name: string): Case[] {
  * without a `read` is routed as an ordinary case, where the selector is never
  * applied, and `faults` beside a `read` goes to the scenario runner, which
  * never arms them; so does a `mount_capacity`, and a `capacity_door` needs one
- * to open.
+ * to open. An `rss` expectation measures the TypeScript host's wasm, so a case
+ * carrying one names no target the Python host runs.
  */
 export function validateCases(root: string, cases: Case[]): void {
-  const known = new Set(loadTargets(root).keys())
+  const targets = loadTargets(root)
+  const known = new Set(targets.keys())
   const seen = new Map<string, string>()
   const duplicates: string[] = []
   const unknown: string[] = []
@@ -451,6 +465,12 @@ export function validateCases(root: string, cases: Case[]): void {
       throw new Error(
         `case ${c.id}: capacity_door is open or load, got '${String(c.capacity_door)}'`,
       )
+    }
+    if (
+      c.expect?.rss !== undefined &&
+      c.targets.some((t) => targets.get(t)?.hosts.includes('python') === true)
+    ) {
+      throw new Error(`case ${c.id}: rss measures the TypeScript host's wasm; drop the python host`)
     }
     if (c.mount_capacity !== undefined && c.read !== undefined) {
       throw new Error(

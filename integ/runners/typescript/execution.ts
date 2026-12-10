@@ -28,6 +28,14 @@ export interface Expect {
   // rather than in place of it.
   check?: string
   elapsed?: { min: number; max: number }
+  // MiB the process's peak RSS rises over the command, which runs only on Linux under --expose-gc.
+  rss?: { min: number; max: number }
+}
+
+/** Reads the process's RSS around a case: a baseline in bytes, then the peak since it. */
+export interface RssProbe {
+  baseline(id: string): number
+  peak(id: string): number
 }
 
 export interface StatCheck {
@@ -463,11 +471,13 @@ export async function runCase(
   c: Case,
   reasons: readonly string[] = [],
   faults?: string,
+  probe?: RssProbe,
 ): Promise<{
   exitCode: number
   out: string
   err: string
   elapsed: number
+  rss: number | null
   checkOut: string | null
   notes: string[]
 }> {
@@ -511,6 +521,9 @@ export async function runCase(
   let unspent: string[] = []
   let result: ExecResult
   let elapsed: number
+  if (c.expect.rss !== undefined && probe === undefined)
+    throw new Error(`case ${c.id}: rss needs the node runner's probe`)
+  const base = c.expect.rss === undefined ? null : (probe?.baseline(c.id) ?? null)
   try {
     result = await ws.shell(c.command, c.session === undefined ? {} : { sessionId: c.session })
     elapsed = (performance.now() - start) / 1000
@@ -535,6 +548,7 @@ export async function runCase(
     out,
     err,
     elapsed,
+    rss: base === null || probe === undefined ? null : (probe.peak(c.id) - base) / MIB,
     checkOut,
     notes: [
       ...undecodable({ stdout: result.stdout, stderr: result.stderr }),
@@ -552,6 +566,7 @@ export function compare(
   elapsed: number,
   checkOut: string | null = null,
   notes: readonly string[] = [],
+  rss: number | null = null,
 ): string[] {
   const diffs: string[] = [...notes]
   if (exitCode !== c.expect.exit) diffs.push(`exit: expected ${c.expect.exit}, got ${exitCode}`)
@@ -566,5 +581,12 @@ export function compare(
     diffs.push(
       `elapsed: expected [${String(bounds.min)}, ${String(bounds.max)}], got ${elapsed.toFixed(3)}`,
     )
+  const mib = c.expect.rss
+  if (mib !== undefined && (rss === null || rss < mib.min || rss > mib.max))
+    diffs.push(
+      `rss: expected [${String(mib.min)}, ${String(mib.max)}] MiB, got ${rss === null ? 'none' : rss.toFixed(1)}`,
+    )
   return diffs
 }
+
+const MIB = 2 ** 20

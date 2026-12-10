@@ -40,6 +40,7 @@ CASE_DIRS = (
     "session",
     "console",
     "secrets",
+    "turbofan",
 )
 
 # A service entry names the env vars each host needs, and may declare
@@ -330,13 +331,16 @@ def validate_cases(root: Path, cases: list[dict]) -> None:
     `mount_read` or a `write` without a `read` is routed as an ordinary
     case, where the selector is never applied, and ``faults`` beside a
     ``read`` goes to the scenario runner, which never arms them; so does
-    a ``mount_capacity``, and a ``capacity_door`` needs one to open.
+    a ``mount_capacity``, and a ``capacity_door`` needs one to open. An
+    ``rss`` expectation measures the TypeScript host's wasm, so a case
+    carrying one names no target this host runs.
 
     Args:
         root (Path): the integ directory.
         cases (list[dict]): every loaded case.
     """
-    known = set(load_targets(root))
+    targets_by_id = load_targets(root)
+    known = set(targets_by_id)
     seen: dict[str, str] = {}
     duplicates: list[str] = []
     unknown: list[str] = []
@@ -373,6 +377,14 @@ def validate_cases(root: Path, cases: list[dict]) -> None:
             raise ValueError(
                 f"case {case['id']}: capacity_door is open or load, "
                 f"got {case['capacity_door']!r}"
+            )
+        if "rss" in case.get("expect", {}) and any(
+            "python" in targets_by_id.get(t, {}).get("hosts", [])
+            for t in targets
+        ):
+            raise ValueError(
+                f"case {case['id']}: rss measures the TypeScript host's "
+                "wasm; drop the python host"
             )
         if "mount_capacity" in case and "read" in case:
             raise ValueError(

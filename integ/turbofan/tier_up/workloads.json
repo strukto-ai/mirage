@@ -1,0 +1,35 @@
+{
+  "targets": [
+    "turbofan"
+  ],
+  "cases": [
+    {
+      "id": "turbofan_wc_repeated",
+      "seq": 120000010,
+      "command": "for i in $(seq 15); do echo hi | wc -l; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n",
+        "stderr": "",
+        "rss": {
+          "min": 8,
+          "max": 128
+        }
+      }
+    },
+    {
+      "id": "turbofan_ast_grep_markdown_repeated",
+      "seq": 120000020,
+      "command": "cd /repo && for i in $(seq 0 399); do printf '# Section %s\\n\\nSome *text* with a [link](http://x/%s) and `code`.\\n\\n- item one\\n- item **two**\\n\\n> quote %s\\n\\n' $i $i $i; done > doc.md && for i in $(seq 20); do ast-grep outline doc.md > /dev/null && ast-grep run -l md -p '# $T' doc.md > /dev/null; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": "",
+        "rss": {
+          "min": 8,
+          "max": 200
+        }
+      }
+    }
+  ]
+}

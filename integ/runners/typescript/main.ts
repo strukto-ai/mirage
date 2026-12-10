@@ -21,6 +21,7 @@ import { ConcurrencyLimiter } from '@struktoai/mirage-core/concurrency/limiter'
 import { ADAPTERS, openConsistency } from './adapters/index.ts'
 import type { EmitRow, ServiceEnv, Target, TargetRunner } from './harness.ts'
 import { bindMount, compare, ruleReasons, runCase, type Case } from './execution.ts'
+import { RSS } from './rss.ts'
 import {
   Report,
   planRun,
@@ -233,7 +234,13 @@ async function runCapacityCase(
     }
     const bound = bindMount(c, target.mounts[0].path)
     const runOn = loaded !== null ? (loaded as unknown as typeof ws) : ws
-    const { exitCode, out, err, elapsed, checkOut, notes } = await runCase(runOn, bound, [], faults)
+    const { exitCode, out, err, elapsed, rss, checkOut, notes } = await runCase(
+      runOn,
+      bound,
+      [],
+      faults,
+      RSS,
+    )
     emit?.push({
       target: target.id,
       id: bound.id,
@@ -245,7 +252,7 @@ async function runCapacityCase(
     report?.record(
       target.id,
       bound.id,
-      compare(bound, exitCode, out, err, elapsed, checkOut, notes),
+      compare(bound, exitCode, out, err, elapsed, checkOut, notes, rss),
     )
   } finally {
     await loaded?.close()
@@ -342,11 +349,12 @@ export async function runTarget(
       if (!c.targets.includes(target.id)) continue
       if (c.read !== undefined || c.mount_capacity !== undefined) continue
       const bound = bindMount(c, target.mounts[0].path)
-      const { exitCode, out, err, elapsed, checkOut, notes } = await runCase(
+      const { exitCode, out, err, elapsed, rss, checkOut, notes } = await runCase(
         ws,
         bound,
         reasons,
         faults,
+        RSS,
       )
       if (emit !== null) {
         emit.push({
@@ -362,7 +370,7 @@ export async function runTarget(
         report.record(
           target.id,
           bound.id,
-          compare(bound, exitCode, out, err, elapsed, checkOut, notes),
+          compare(bound, exitCode, out, err, elapsed, checkOut, notes, rss),
         )
       }
     }
@@ -464,6 +472,7 @@ async function main(): Promise<void> {
   const allowed = parseAllowSkip(services, allowSkip)
   const envSkipped: string[] = []
   const unadapted: string[] = []
+  const unflagged: string[] = []
   const eligible: Target[] = []
   for (const id of ids) {
     const target = manifest.get(id)
@@ -480,6 +489,12 @@ async function main(): Promise<void> {
     if (!(target.mounts[0].vfs in ADAPTERS)) {
       process.stderr.write(`skip [${id}]: no typescript adapter\n`)
       unadapted.push(id)
+      continue
+    }
+    const flags = (target.node_flags ?? []).filter((f) => !process.execArgv.includes(f))
+    if (flags.length) {
+      process.stderr.write(`skip [${id}]: node runs without ${flags.join(' ')}\n`)
+      unflagged.push(id)
       continue
     }
     const missing = missingEnv(services, target, 'typescript')
@@ -521,6 +536,15 @@ async function main(): Promise<void> {
     process.stderr.write(
       `strict: ${String(envSkipped.length)} target(s) skipped for missing env: ` +
         `${envSkipped.join('; ')}\n`,
+    )
+    process.exit(2)
+  }
+
+  // A target whose node_flags this process lacks skips too, and --strict means the job forgot them.
+  if (strict && unflagged.length) {
+    process.stderr.write(
+      `strict: ${String(unflagged.length)} target(s) need node flags this run lacks: ` +
+        `${unflagged.join(', ')}\n`,
     )
     process.exit(2)
   }

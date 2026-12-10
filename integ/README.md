@@ -570,7 +570,7 @@ flowchart LR
     RT["python/** and typescript/**<br/>minus the runtime drop list<br/>integ/runtime, integ/fixtures/runtime,<br/>integ/server/monty_remote"] --> runtime
     ts --> J2["integ-ts"]
     battery --> J3["integ-shared-py (3) · integ-shared-ts (2)<br/>integ-shared-parity · integ-shell-coverage"]
-    battery & runtime --> SELF["integ-selftests and integ-facets with wandb<br/>one job: the self-tests, then the facets"]
+    battery & runtime --> SELF["integ-selftests and integ-facets with wandb<br/>one job: the self-tests, then the facets<br/>and the turbofan facets"]
     hosting & database --> HOST["integ-hosting<br/>interrupts: CPU · streams · disconnect · cancellation<br/>hosting: FastAPI · Fastify · Monty<br/>RAM · S3 · Redis · Slack<br/>python scenarios: metadata · lancedb · lifecycle · policy<br/>database: mongodb · postgres · chroma · qdrant on both hosts"]
     cloudflare --> CLOUDFLARE["integ-cloudflare<br/>two jobs, two workerd workers each:<br/>Drive with RAM · Drive folder with other targets"]
     NC["Nextcloud tuning and full workflow"] --> ts & battery
@@ -889,6 +889,32 @@ ContextVar isolation and carries the same access shape into command options.
 signals and defining per-command debug ordering require their own shell
 semantics and conformance cases. The existing `EXIT`, `ERR` and `RETURN` traps
 remain in the shared battery.
+
+## TurboFan memory
+
+`turbofan/` cases assert how far a shell line raises the TypeScript host's
+peak RSS. `expect.rss` is `{min, max}` in MiB, from the resident set after a
+full gc before the command to Linux's peak mark (`VmHWM`) after it; `min`
+keeps a case that compiles nothing from passing. Only the TypeScript host runs
+the wasm modules, so both runners refuse `rss` on a target the Python host
+runs. V8's flags and the peak mark are per process, so each facet is its own
+run with one target, on Linux with Node 24, where the budgets were set. A
+target lists its flags in `node_flags`; a run without them skips the target,
+and `--strict` fails it:
+
+```bash
+cd integ
+pnpm exec tsx --expose-gc --wasm-sync-tier-up runners/typescript/main.ts --facet turbofan
+pnpm exec tsx --expose-gc --no-liftoff --no-wasm-lazy-compilation --single-threaded \
+  runners/typescript/main.ts --facet turbofan-eager
+```
+
+- `turbofan` repeats the lines from #2677, `echo hi | wc -l` and ast-grep
+  over Markdown, with every tier-up compiled inline.
+- `turbofan-eager` has one case per module, which loads it and so compiles
+  every function with TurboFan. A case must be the first line of its target
+  to load its module, so the target seeds no fixture. `mirage_shell`
+  compiles when the workspace is built and has no case.
 
 ## Running locally
 

@@ -4625,6 +4625,51 @@
       }
     },
     {
+      "id": "turbofan",
+      "facet": "turbofan",
+      "node_flags": [
+        "--expose-gc",
+        "--wasm-sync-tier-up"
+      ],
+      "hosts": [
+        "typescript-node"
+      ],
+      "clis": [
+        "ast-grep"
+      ],
+      "mounts": [
+        {
+          "path": "/repo",
+          "vfs": "ram",
+          "backend": "memory"
+        }
+      ]
+    },
+    {
+      "id": "turbofan-eager",
+      "facet": "turbofan-eager",
+      "node_flags": [
+        "--expose-gc",
+        "--no-liftoff",
+        "--no-wasm-lazy-compilation",
+        "--single-threaded"
+      ],
+      "hosts": [
+        "typescript-node"
+      ],
+      "clis": [
+        "ast-grep",
+        "pdftotext"
+      ],
+      "mounts": [
+        {
+          "path": "/repo",
+          "vfs": "ram",
+          "backend": "memory"
+        }
+      ]
+    },
+    {
       "id": "ram-scripted-pyodide",
       "hosts": [
         "typescript-node"
