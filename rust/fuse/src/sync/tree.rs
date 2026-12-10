@@ -54,9 +54,6 @@ pub struct Info {
     pub size: u64,
     pub mtime_ns: i128,
     pub ctime_ns: i128,
-    /// Birth time as `(seconds, nanoseconds)`, `None` where the filesystem
-    /// keeps none.
-    pub btime: Option<(i64, u32)>,
 }
 
 impl Info {
@@ -89,10 +86,8 @@ fn info_at(dir: BorrowedFd<'_>, name: &OsStr, flags: AtFlags) -> rustix::io::Res
         dir,
         name,
         flags | AtFlags::SYMLINK_NOFOLLOW,
-        StatxFlags::BASIC_STATS | StatxFlags::BTIME,
+        StatxFlags::BASIC_STATS,
     )?;
-    let btime = (stat.stx_mask & StatxFlags::BTIME.bits() != 0)
-        .then_some((stat.stx_btime.tv_sec, stat.stx_btime.tv_nsec));
     Ok(Info {
         dev: makedev(stat.stx_dev_major, stat.stx_dev_minor),
         ino: stat.stx_ino,
@@ -100,7 +95,6 @@ fn info_at(dir: BorrowedFd<'_>, name: &OsStr, flags: AtFlags) -> rustix::io::Res
         size: stat.stx_size,
         mtime_ns: ns(stat.stx_mtime.tv_sec, stat.stx_mtime.tv_nsec as i64),
         ctime_ns: ns(stat.stx_ctime.tv_sec, stat.stx_ctime.tv_nsec as i64),
-        btime,
     })
 }
 
@@ -113,7 +107,6 @@ fn stat_info(stat: rustix::fs::Stat) -> Info {
         size: stat.st_size as u64,
         mtime_ns: ns(stat.st_mtime, stat.st_mtime_nsec),
         ctime_ns: ns(stat.st_ctime, stat.st_ctime_nsec),
-        btime: Some((stat.st_birthtime, stat.st_birthtime_nsec as u32)),
     }
 }
 

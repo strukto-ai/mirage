@@ -962,7 +962,6 @@ dependencies = [
 name = "mirage-fuse"
 version = "0.1.1"
 dependencies = [
- "base64",
  "fuser",
  "libc",
  "mirage-msync",

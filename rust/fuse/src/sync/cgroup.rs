@@ -1,11 +1,10 @@
 //! The run cgroups under the cgroup home (`<home>/<tag>/<run>`): whether
 //! any run still has a process, holding them all still with the cgroup v2
-//! freezer while the guest captures, and which files their processes map
-//! shared and writable.
+//! freezer while the guest captures.
 
 use std::collections::HashSet;
 use std::fs;
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -14,6 +13,9 @@ use serde_json::{Value, json};
 use super::durable::atomic_write;
 use super::failure::{Failure, Result};
 use super::protocol::{FRAME_BYTES, json_bytes};
+
+/// How the freezer intent names a hold on the cgroup home itself.
+const HOME_HOLD: &str = ".";
 
 /// `cgroup.events`: `(populated, frozen)`, each `None` when unreadable.
 pub fn read_events(path: &Path) -> (Option<bool>, Option<bool>) {
@@ -113,6 +115,9 @@ impl Cgroups {
         names
             .into_iter()
             .map(|name| {
+                if name == HOME_HOLD {
+                    return Ok(self.home.clone());
+                }
                 let valid = !name.is_empty()
                     && name.split('/').all(|part| !matches!(part, "" | "." | ".."))
                     && !name.contains('\0');
@@ -140,7 +145,10 @@ impl Cgroups {
                 let mut names: Vec<String> = paths
                     .iter()
                     .filter_map(|path| path.strip_prefix(&self.home).ok())
-                    .map(|path| path.to_string_lossy().into_owned())
+                    .map(|path| match path.to_string_lossy() {
+                        name if name.is_empty() => HOME_HOLD.to_owned(),
+                        name => name.into_owned(),
+                    })
                     .collect();
                 names.sort();
                 atomic_write(&self.intent, &json_bytes(&json!(names)))
@@ -423,20 +431,6 @@ impl Cgroups {
             "reason": reason,
         })
     }
-
-    /// Every process in every run group.
-    pub fn members(&self) -> Result<Vec<u32>> {
-        let mut out = Vec::new();
-        for tag in groups(&self.home)? {
-            for run in groups(&tag)? {
-                out.extend(pids(&run).unwrap_or_default());
-            }
-            out.extend(pids(&tag).unwrap_or_default());
-        }
-        out.sort_unstable();
-        out.dedup();
-        Ok(out)
-    }
 }
 
 fn thaw_io(_: io::Error) -> Failure {
@@ -447,81 +441,4 @@ fn name_of(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default()
-}
-
-/// The `(dev, ino)` of every file the processes `pids` map shared and
-/// writable (`VmFlags` with `ms` and `mw`), whatever the mapping's current
-/// permissions. `None` when any process's `smaps` cannot be read.
-pub fn shared_writable(pids: &[u32]) -> Option<HashSet<(u64, u64)>> {
-    let mut out = HashSet::new();
-    for pid in pids {
-        let file = match fs::File::open(format!("/proc/{pid}/smaps")) {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(_) => return None,
-        };
-        let mut current: Option<(u64, u64)> = None;
-        for line in BufReader::new(file).lines() {
-            let line = line.ok()?;
-            if let Some(flags) = line.strip_prefix("VmFlags:") {
-                let flags: Vec<&str> = flags.split_whitespace().collect();
-                if let Some(id) = current.take()
-                    && flags.contains(&"ms")
-                    && flags.contains(&"mw")
-                {
-                    out.insert(id);
-                }
-            } else if let Some(id) = mapping_identity(&line) {
-                current = id;
-            }
-        }
-    }
-    Some(out)
-}
-
-/// A mapping header line's file identity: `Some(Some(id))` for a file,
-/// `Some(None)` for an anonymous mapping, `None` for any other line.
-fn mapping_identity(line: &str) -> Option<Option<(u64, u64)>> {
-    let mut fields = line.split_whitespace();
-    let range = fields.next()?;
-    if !range.contains('-') || !range.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
-        return None;
-    }
-    let _perms = fields.next()?;
-    let _offset = fields.next()?;
-    let (major, minor) = fields.next()?.split_once(':')?;
-    let inode: u64 = fields.next()?.parse().ok()?;
-    if inode == 0 {
-        return Some(None);
-    }
-    let major = u32::from_str_radix(major, 16).ok()?;
-    let minor = u32::from_str_radix(minor, 16).ok()?;
-    Some(Some((device(major, minor), inode)))
-}
-
-#[cfg(target_os = "linux")]
-fn device(major: u32, minor: u32) -> u64 {
-    rustix::fs::makedev(major, minor)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn device(major: u32, minor: u32) -> u64 {
-    (u64::from(major) << 24) | u64::from(minor)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_file_identities_from_mapping_headers() {
-        let line = "7f1c2a000000-7f1c2a001000 rw-s 00000000 08:01 1234 /data/x";
-        assert_eq!(mapping_identity(line), Some(Some((device(8, 1), 1234))));
-        assert_eq!(
-            mapping_identity("7f00-7f01 rw-p 00000000 00:00 0 "),
-            Some(None)
-        );
-        assert_eq!(mapping_identity("Size:                  4 kB"), None);
-        assert_eq!(mapping_identity("VmFlags: rd wr sh mr mw me ms"), None);
-    }
 }

@@ -1484,7 +1484,6 @@ limitations under the License.
 ------------------------------------------------------------------------
 
 Apache License 2.0, used by:
-- base64 0.23.1 (https://github.com/marshallpierce/rust-base64)
 - bitflags 2.13.2 (https://github.com/bitflags/bitflags)
 - cfg-if 1.0.5 (https://github.com/rust-lang/cfg-if)
 - equivalent 1.0.3 (https://github.com/indexmap-rs/equivalent)

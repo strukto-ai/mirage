@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use super::baseline::{Baseline, Record};
-use super::durable::{atomic_write, now_ns};
+use super::durable::atomic_write;
 use super::failure::{Failure, Result};
 use super::protocol::hex;
 use super::tree::{Info, Kind, Tree, no_entry, split, stat_at, stat_fd};
@@ -540,7 +540,6 @@ pub fn apply(
     let mut tree = PatchTree::open(root, id, stage)?;
     tree.widen_root()?;
     apply_plan(&mut tree, stage, entries, plan)?;
-    let verified_at = now_ns();
     let overlay: HashMap<&str, &msync::Entry> = entries.iter().map(|e| (e.path(), e)).collect();
     let mut paths: Vec<&str> = current
         .records
@@ -574,12 +573,12 @@ pub fn apply(
         let info = tree
             .info(path)?
             .ok_or_else(|| Failure::new("io", format!("Applied entry {path:?} is missing")))?;
-        let mut record = Record::from_info(path.to_owned(), &info, verified_at);
+        let mut record = Record::from_info(path.to_owned(), &info);
         match entry {
             msync::Entry::File(file) => record.sha256 = file.sha256.0,
             msync::Entry::Symlink(link) => record.target = link.target.as_bytes().to_vec(),
             msync::Entry::Directory(_) => {
-                record.structural = current.get(path).is_some_and(|old| old.structural);
+                record.structural = current.get(path).is_none_or(|old| old.structural);
             }
             msync::Entry::Remove(_) => {}
         }

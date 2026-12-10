@@ -22,36 +22,27 @@ pub struct Record {
     pub kind: Kind,
     pub dev: u64,
     pub ino: u64,
-    pub btime: Option<(i64, u32)>,
     pub perm: u16,
     pub mtime_ns: i128,
-    pub ctime_ns: i128,
     pub size: u64,
     /// SHA-256 of a file's bytes; zero for other kinds.
     pub sha256: [u8; 32],
     /// A link's literal target; empty for other kinds.
     pub target: Vec<u8>,
-    /// A shared writable mapping held this file at the last capture.
-    pub mapped: bool,
     /// A folder emitted only as the ancestor of a durable entry; its new
     /// children still follow the scratch rules.
     pub structural: bool,
-    /// The realtime clock, in nanoseconds, at which the record's stamps
-    /// were last proven current.
-    pub verified_at: i128,
 }
 
 impl Record {
-    pub fn from_info(path: String, info: &Info, verified_at: i128) -> Self {
+    pub fn from_info(path: String, info: &Info) -> Self {
         Self {
             path,
             kind: info.kind(),
             dev: info.dev,
             ino: info.ino,
-            btime: info.btime,
             perm: info.perm(),
             mtime_ns: info.mtime_ns,
-            ctime_ns: info.ctime_ns,
             size: if info.kind() == Kind::File {
                 info.size
             } else {
@@ -59,9 +50,7 @@ impl Record {
             },
             sha256: [0; 32],
             target: Vec::new(),
-            mapped: false,
             structural: false,
-            verified_at,
         }
     }
 
@@ -150,23 +139,14 @@ impl Baseline {
                 Kind::Symlink => 2,
                 Kind::Special => 3,
             });
-            out.push(
-                u8::from(record.mapped)
-                    | u8::from(record.structural) << 1
-                    | u8::from(record.btime.is_some()) << 2,
-            );
+            out.push(u8::from(record.structural));
             out.extend_from_slice(&record.dev.to_be_bytes());
             out.extend_from_slice(&record.ino.to_be_bytes());
-            let (seconds, nanos) = record.btime.unwrap_or((0, 0));
-            out.extend_from_slice(&seconds.to_be_bytes());
-            out.extend_from_slice(&nanos.to_be_bytes());
             out.extend_from_slice(&record.perm.to_be_bytes());
             out.extend_from_slice(&record.mtime_ns.to_be_bytes());
-            out.extend_from_slice(&record.ctime_ns.to_be_bytes());
             out.extend_from_slice(&record.size.to_be_bytes());
             out.extend_from_slice(&record.sha256);
             put_bytes(&mut out, &record.target);
-            out.extend_from_slice(&record.verified_at.to_be_bytes());
         }
         let digest: [u8; 32] = Sha256::digest(&out).into();
         out.extend_from_slice(&digest);
@@ -240,26 +220,22 @@ impl Reader<'_> {
             2 => Kind::Symlink,
             _ => Kind::Special,
         };
-        let flags = self.take::<1>()?[0];
-        let dev = self.u64()?;
-        let ino = self.u64()?;
-        let seconds = i64::from_be_bytes(self.take()?);
-        let nanos = u32::from_be_bytes(self.take()?);
+        let structural = match self.take::<1>()?[0] {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
         Some(Record {
             path,
             kind,
-            dev,
-            ino,
-            btime: (flags & 4 != 0).then_some((seconds, nanos)),
+            dev: self.u64()?,
+            ino: self.u64()?,
             perm: u16::from_be_bytes(self.take()?),
             mtime_ns: i128::from_be_bytes(self.take()?),
-            ctime_ns: i128::from_be_bytes(self.take()?),
             size: self.u64()?,
             sha256: self.take()?,
             target: self.bytes()?,
-            mapped: flags & 1 != 0,
-            structural: flags & 2 != 0,
-            verified_at: i128::from_be_bytes(self.take()?),
+            structural,
         })
     }
 }
@@ -274,16 +250,12 @@ mod tests {
             kind,
             dev: 1,
             ino: 2,
-            btime: Some((3, 4)),
             perm: 0o644,
             mtime_ns: 5,
-            ctime_ns: 6,
             size: 7,
             sha256: [8; 32],
             target: b"t".to_vec(),
-            mapped: true,
             structural: false,
-            verified_at: 9,
         }
     }
 
@@ -296,7 +268,7 @@ mod tests {
             record("a/b", Kind::File),
             record("a", Kind::Directory),
             Record {
-                btime: None,
+                structural: true,
                 ..record("a-b", Kind::Symlink)
             },
         ]);

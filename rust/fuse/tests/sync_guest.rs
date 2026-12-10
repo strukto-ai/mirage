@@ -12,7 +12,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use base64::Engine as _;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
@@ -158,6 +157,10 @@ impl Outcome {
         self.frame["error"]["code"].as_str().unwrap_or("")
     }
 
+    fn failed(&self) -> &str {
+        self.frame["failed"]["code"].as_str().unwrap_or("")
+    }
+
     fn entries(&self) -> Vec<(msync::Entry, Vec<u8>)> {
         decode(self.archive.as_ref().expect("an inline archive")).1
     }
@@ -165,7 +168,7 @@ impl Outcome {
 
 fn parse_outcome(output: std::process::Output) -> Outcome {
     let stderr = output.stderr;
-    let mark = format!("\n\x1emirage-sync {NONCE} ");
+    let mark = format!("\x1emirage-sync {NONCE} ");
     let at = stderr
         .windows(mark.len())
         .position(|w| w == mark.as_bytes())
@@ -371,11 +374,11 @@ impl Guest {
         if sealed["noop"] != true {
             let bytes = match archive {
                 Some(bytes) => bytes.to_vec(),
-                None => {
-                    let id = sealed["archive"]["id"].as_str().unwrap();
-                    fs::read(self.home.join("transfers").join(id).join("0")).unwrap()
-                }
+                None => self.transfer(&sealed["archive"]),
             };
+            if sealed["image"] == true {
+                self.model = Model::default();
+            }
             self.model.apply(&decode(&bytes).1);
             self.head += 1;
         }
@@ -383,6 +386,57 @@ impl Guest {
             "attempt": run, "sha256": sealed["archive"]["sha256"], "revision": self.head,
         }));
         self.epoch += 1;
+    }
+
+    /// The bytes of a transfer the guest published.
+    fn transfer(&self, xfer: &Value) -> Vec<u8> {
+        let dir = self
+            .home
+            .join("transfers")
+            .join(xfer["id"].as_str().unwrap());
+        let mut bytes = Vec::new();
+        for part in 0..xfer["parts"].as_u64().unwrap() {
+            bytes.extend(fs::read(dir.join(part.to_string())).unwrap());
+        }
+        bytes
+    }
+
+    /// An uploaded host patch from the head to the next revision.
+    fn patch(&self, files: &[(&str, Node)]) -> Value {
+        let control = self.control_record(msync::Purpose::Apply, Some(self.head), self.head + 1);
+        let bytes = archive(&control, files);
+        let xfer = self.publish(&format!("patch{}", self.head), &bytes);
+        json!({"base": self.head, "archive": xfer})
+    }
+
+    fn capture(&self, attempt: &str, base: u64) -> Value {
+        self.control(json!({
+            "op": "capture", "root": "work", "incarnation": INCARNATION, "epoch": 1,
+            "attempt": attempt, "base": base, "scratch": {"exclude": [], "include": []},
+        }))
+    }
+
+    fn root_state(&self) -> Value {
+        self.ok(json!({"op": "state", "root": "work"}))["roots"][0].clone()
+    }
+
+    /// Sets what the fake run cgroup home reports.
+    fn set_group(&self, events: &str) {
+        fs::write(self.cgroup.join("cgroup.events"), events).unwrap();
+    }
+
+    fn exec_command(&self, request: &Value, script: &str) -> Command {
+        let mut command = Command::new(BIN);
+        command
+            .arg("sync")
+            .arg("exec")
+            .args(self.args())
+            .arg("--request")
+            .arg(request.to_string())
+            .arg("--")
+            .args(["/bin/sh", "-c", script])
+            .envs(self.env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+        command
     }
 
     fn durable(&self) -> Model {
@@ -394,13 +448,22 @@ impl Guest {
 fn runs_a_command_and_seals_what_it_changed() {
     let mut guest = Guest::new("runs");
     guest.hydrate(&[("a.txt", Node::File(b"a\n".to_vec()))]);
-    let outcome = guest.exec("r1", json!({}), "echo hi > b.txt; echo out; exit 3");
+    let outcome = guest.exec(
+        "r1",
+        json!({"env": {"RUN_TAG": "t1"}}),
+        "echo hi > b.txt; echo \"$RUN_TAG\" > tag; echo out; exit 3",
+    );
     assert_eq!(outcome.status, 3);
     assert!(outcome.started());
     assert_eq!(outcome.frame["exit"], 3);
     assert_eq!(outcome.frame["sealed"]["exit"], 3);
-    assert_eq!(outcome.frame["sealed"]["populated"], false);
-    assert_eq!(paths(&outcome.entries()), ["b.txt"]);
+    assert_eq!(outcome.frame["sealed"]["proof"], "empty");
+    assert_eq!(outcome.frame["sealed"]["image"], false);
+    assert_eq!(paths(&outcome.entries()), ["b.txt", "tag"]);
+    assert_eq!(
+        fs::read_to_string(guest.replica.join("tag")).unwrap(),
+        "t1\n"
+    );
     let stdout = String::from_utf8_lossy(&outcome.stdout);
     assert!(stdout.starts_with("out\n"), "{stdout}");
     assert!(
@@ -415,6 +478,26 @@ fn runs_a_command_and_seals_what_it_changed() {
 }
 
 #[test]
+fn reports_a_signal_and_a_missing_working_folder() {
+    let mut guest = Guest::new("status");
+    guest.hydrate(&[]);
+    let stopped = guest.exec("r1", json!({}), "echo x > x; kill -TERM $$");
+    assert_eq!(stopped.status, 143);
+    assert_eq!(stopped.frame["sealed"]["exit"], 143);
+    assert_eq!(paths(&stopped.entries()), ["x"]);
+    assert!(
+        !String::from_utf8_lossy(&stopped.stdout).contains("mirage-done"),
+        "a signal prints no done mark"
+    );
+
+    let missing = guest.replica.join("missing");
+    let lost = guest.exec("r2", json!({"cwd": missing.to_string_lossy()}), "touch ran");
+    assert!(lost.started());
+    assert_eq!(lost.status, 126);
+    assert_eq!(lost.frame["sealed"]["noop"], true);
+}
+
+#[test]
 fn replays_a_claimed_run_without_running_it() {
     let mut guest = Guest::new("claim");
     guest.hydrate(&[]);
@@ -423,9 +506,9 @@ fn replays_a_claimed_run_without_running_it() {
     let receipt = guest.receipt.take();
     let replay = guest.exec("r1", json!({}), "echo x >> log");
     assert!(!replay.started());
-    assert_eq!(replay.status, 125);
-    assert_eq!(replay.frame["claim"], "sealed");
-    assert_eq!(replay.frame["exit"], 0);
+    assert_eq!(replay.status, 126);
+    assert_eq!(replay.frame["claim"]["state"], "sealed");
+    assert_eq!(replay.frame["claim"]["sealed"]["exit"], 0);
     assert_eq!(
         fs::read_to_string(guest.replica.join("log")).unwrap(),
         "x\n"
@@ -436,7 +519,10 @@ fn replays_a_claimed_run_without_running_it() {
     let next = guest.exec("r2", json!({}), "true");
     assert!(next.started(), "{}", next.frame);
     let again = guest.exec("r1", json!({"ack": null}), "echo x >> log");
-    assert_eq!(again.frame["claim"], "acknowledged");
+    assert_eq!(
+        again.frame["claim"],
+        json!({"state": "acked", "revision": 2})
+    );
     assert_eq!(
         fs::read_to_string(guest.replica.join("log")).unwrap(),
         "x\n"
@@ -444,18 +530,36 @@ fn replays_a_claimed_run_without_running_it() {
 }
 
 #[test]
-fn refuses_a_generation_opened_before() {
+fn refuses_a_generation_at_or_below_the_mark() {
     let mut guest = Guest::new("generation");
     guest.hydrate(&[]);
     guest.exec("r1", json!({}), "true");
-    let stale = guest.request("r2", json!({}));
-    let mut stale = stale;
+    let mut stale = guest.request("r2", json!({}));
     stale["generation"] = json!(1);
     let outcome = guest.exec_request(&stale, &["/bin/sh", "-c", "touch ran"]);
     assert!(!outcome.started());
     assert_eq!(outcome.error(), "fence");
-    assert_eq!(outcome.status, 125);
+    assert_eq!(outcome.status, 126);
     assert!(!guest.replica.join("ran").exists());
+}
+
+#[test]
+fn never_starts_a_delayed_exec_after_its_generation_closed() {
+    let mut guest = Guest::new("delayed");
+    guest.hydrate(&[]);
+    guest.exec("r1", json!({}), "true");
+    let delayed = guest.request("r2", json!({}));
+    let generation = delayed["generation"].as_u64().unwrap();
+    guest.ok(json!({"op": "close_admission", "generation": generation}));
+    let late = guest.exec_request(&delayed, &["/bin/sh", "-c", "touch ran"]);
+    assert_eq!(late.error(), "fence");
+    assert!(!guest.replica.join("ran").exists());
+    let reopened = guest.control(json!({"op": "open_admission", "generation": generation}));
+    assert_eq!(reopened["error"]["code"], "fence");
+
+    let resent = guest.exec("r2", json!({}), "touch ran");
+    assert!(resent.started(), "{}", resent.frame);
+    assert!(guest.replica.join("ran").exists());
 }
 
 #[test]
@@ -468,15 +572,39 @@ fn holds_new_runs_until_the_seal_is_acknowledged_or_discarded() {
     guest.head = 1;
     let refused = guest.exec("r2", json!({}), "touch ran");
     assert_eq!(refused.error(), "sealed_pending");
+    let stale = json!({"attempt": "r0", "sha256": sha, "revision": 2});
+    let wrong = guest.exec("r2", json!({"ack": stale}), "touch ran");
+    assert_eq!(wrong.error(), "sealed_pending");
     assert!(!guest.replica.join("ran").exists());
 
+    let discard = json!({"attempt": "r1", "sha256": sha});
     let discarded = guest.exec(
         "r3",
-        json!({"discard_attempt": {"attempt": "r1", "sha256": sha}}),
+        json!({"discard_attempt": discard.clone()}),
         "echo two > two",
     );
     assert!(discarded.started(), "{}", discarded.frame);
     assert_eq!(paths(&discarded.entries()), ["one", "two"]);
+    let replayed = guest.capture("r1", 1);
+    assert_eq!(replayed["error"]["code"], "claimed");
+    assert_eq!(replayed["error"]["disposition"]["state"], "discarded");
+}
+
+#[test]
+fn takes_a_repeated_ack_as_already_applied() {
+    let mut guest = Guest::new("ack-twice");
+    guest.hydrate(&[]);
+    guest.exec("r1", json!({}), "echo a > a");
+    let receipt = guest.receipt.clone().unwrap();
+    let ack = json!({
+        "op": "ack", "root": "work", "incarnation": INCARNATION,
+        "attempt": receipt["attempt"], "sha256": receipt["sha256"], "revision": receipt["revision"],
+    });
+    guest.ok(ack.clone());
+    guest.ok(ack);
+    let next = guest.exec("r2", json!({}), "echo b > b");
+    assert!(next.started(), "{}", next.frame);
+    assert_eq!(paths(&next.entries()), ["b"]);
 }
 
 #[test]
@@ -484,34 +612,57 @@ fn refuses_a_run_armed_and_never_sealed_until_the_host_captures_it() {
     let mut guest = Guest::new("unsealed");
     guest.hydrate(&[]);
     let request = guest.request("r1", json!({}));
-    let output = Command::new(BIN)
-        .arg("sync")
-        .arg("exec")
-        .args(guest.args())
-        .arg("--request")
-        .arg(request.to_string())
-        .arg("--")
-        .args(["/bin/sh", "-c", "echo lost > lost; kill -9 $PPID"])
+    let output = guest
+        .exec_command(&request, "echo lost > lost; kill -9 $PPID")
         .output()
         .unwrap();
     assert_ne!(output.status.code(), Some(0));
     std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(guest.root_state()["exec_active"], false);
 
     let refused = guest.exec("r2", json!({}), "touch ran");
     assert_eq!(refused.error(), "unsealed_run");
     assert_eq!(refused.frame["error"]["run"], "r1");
 
     guest.ok(json!({"op": "close_admission", "generation": 1}));
-    let reply = guest.ok(json!({
-        "op": "capture", "root": "work", "incarnation": INCARNATION, "epoch": 1,
-        "attempt": "r1", "base": 1, "scratch": {"exclude": [], "include": []},
-    }));
+    let reply = guest.capture("r1", 1);
+    assert_eq!(reply["ok"], true, "{reply}");
     assert_eq!(reply["exit"], Value::Null);
+    assert_eq!(reply["proof"], "empty");
     guest.accept(&reply, None, "r1");
     let next = guest.exec("r3", json!({}), "true");
     assert!(next.started(), "{}", next.frame);
     assert_eq!(guest.durable(), guest.model);
     assert!(guest.model.0.contains_key("lost"));
+}
+
+#[test]
+fn reports_a_live_supervisor_and_refuses_a_second_one() {
+    let mut guest = Guest::new("live");
+    guest.hydrate(&[]);
+    let request = guest.request("r1", json!({}));
+    let mut running = guest
+        .exec_command(&request, "touch started; sleep 1")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    while !guest.replica.join("started").exists() {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let state = guest.root_state();
+    assert_eq!(state["armed"], "r1");
+    assert_eq!(state["exec_active"], true);
+    let twin = guest.exec_request(&request, &["/bin/sh", "-c", "touch twin"]);
+    assert_eq!(twin.error(), "exec_active");
+    guest.ok(json!({"op": "close_admission", "generation": request["generation"]}));
+    let early = guest.capture("r1", 1);
+    assert_eq!(early["error"]["code"], "exec_active");
+    assert!(running.wait().unwrap().success());
+    assert!(!guest.replica.join("twin").exists());
+    let state = guest.root_state();
+    assert_eq!(state["armed"], Value::Null);
+    assert_eq!(state["sealed"]["attempt"], "r1");
 }
 
 #[test]
@@ -534,27 +685,144 @@ fn thaws_a_hold_an_earlier_post_left() {
     assert!(!guest.home.join("state/freeze.json").exists());
 }
 
-fn inline_patch(guest: &Guest, files: &[(&str, Node)]) -> Value {
-    let control = guest.control_record(msync::Purpose::Apply, Some(guest.head), guest.head + 1);
-    let bytes = archive(&control, files);
-    json!({
-        "base": guest.head,
-        "inline": base64::engine::general_purpose::STANDARD.encode(&bytes),
-        "sha256": hex(&Sha256::digest(&bytes)),
-    })
+#[test]
+fn records_a_freeze_timeout_and_runs_the_next_command() {
+    let mut guest = Guest::new("busy");
+    guest.hydrate(&[]);
+    guest.set_group("populated 1\nfrozen 0\n");
+    let busy = guest.exec("r1", json!({"freeze_ms": 50}), "echo a > a");
+    assert!(busy.started());
+    assert_eq!(busy.status, 0);
+    assert_eq!(busy.failed(), "busy", "{}", busy.frame);
+    assert_eq!(
+        fs::read_to_string(guest.cgroup.join("cgroup.freeze"))
+            .unwrap()
+            .trim(),
+        "0",
+        "a failed freeze releases what it set"
+    );
+    let state = guest.root_state();
+    assert_eq!(state["armed"], Value::Null);
+
+    guest.set_group("populated 0\nfrozen 0\n");
+    let cleanup = guest.exec("r2", json!({}), "echo b > b");
+    assert!(cleanup.started(), "{}", cleanup.frame);
+    assert_eq!(paths(&cleanup.entries()), ["a", "b"]);
+    let replay = guest.exec("r1", json!({}), "touch ran");
+    assert_eq!(replay.frame["claim"]["state"], "failed");
+    assert_eq!(replay.frame["claim"]["code"], "busy");
+    assert!(!guest.replica.join("ran").exists());
+}
+
+#[test]
+fn records_a_scan_failure_and_runs_the_cleanup_command() {
+    let mut guest = Guest::new("scan-failure");
+    guest.hydrate(&[("pipe", Node::File(b"x".to_vec()))]);
+    let broken = guest.exec("r1", json!({}), "rm pipe && mkfifo pipe && echo a > a");
+    assert_eq!(broken.failed(), "special_replaced", "{}", broken.frame);
+    let cleanup = guest.exec("r2", json!({}), "rm pipe");
+    assert!(cleanup.started(), "{}", cleanup.frame);
+    assert_eq!(paths(&cleanup.entries()), ["a", "-pipe"]);
+    assert_eq!(guest.durable(), guest.model);
+}
+
+#[test]
+fn seals_a_delta_past_the_archive_limits_as_a_full_image() {
+    let mut guest = Guest::new("image");
+    guest.hydrate(&[]);
+    let made = guest.exec(
+        "r1",
+        json!({}),
+        "python3 -c \"import os
+os.mkdir('d')
+for i in range(25001): open('d/f%d' % i, 'w').close()\"",
+    );
+    assert_eq!(made.frame["sealed"]["image"], false, "{}", made.frame);
+    let renamed = guest.exec(
+        "r2",
+        json!({}),
+        "python3 -c \"import os
+for name in os.listdir('d'): os.rename('d/' + name, 'd/g' + name)\"",
+    );
+    assert_eq!(renamed.frame["sealed"]["image"], true, "{}", renamed.frame);
+    assert_eq!(renamed.frame["sealed"]["entries"], 25_002);
+    assert_eq!(guest.model.0.len(), 25_002);
+    assert!(guest.model.0.contains_key("d/gf25000"));
+    assert_eq!(guest.durable(), guest.model);
+}
+
+#[test]
+fn keeps_the_frozen_proof_when_the_frame_is_lost() {
+    let mut guest = Guest::new("lost-frame");
+    guest.hydrate(&[]);
+    guest.set_group("populated 1\nfrozen 1\n");
+    let request = guest.request("r1", json!({}));
+    let output = guest
+        .exec_command(&request, "echo a > a")
+        .env("MIRAGE_SYNC_FAIL", "framed")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    guest.set_group("populated 0\nfrozen 0\n");
+    let reply = guest.capture("r1", 1);
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(reply["proof"], "frozen");
+    assert_eq!(reply["exit"], 0);
+    guest.accept(&reply, None, "r1");
+    let next = guest.exec("r2", json!({}), "true");
+    assert!(next.started(), "{}", next.frame);
+    assert!(!guest.home.join("state/freeze.json").exists());
+    assert_eq!(guest.durable(), guest.model);
+}
+
+#[test]
+fn abandons_a_frame_nobody_reads_and_keeps_the_seal() {
+    let mut guest = Guest::new("blocked");
+    guest.hydrate(&[]);
+    let request = guest.request("r1", json!({}));
+    let mut child = guest
+        .exec_command(
+            &request,
+            "echo a > a; head -c 1000000 /dev/zero >&2 & sleep 0.2",
+        )
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let started = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "the supervisor waited on its frame"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(status.success());
+    drop(child.stderr.take());
+    let reply = guest.capture("r1", 1);
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(reply["exit"], 0);
+}
+
+fn files_left(dir: &Path, prefix: &str) -> Vec<String> {
+    fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
+        .filter(|name| name.starts_with(prefix))
+        .collect()
 }
 
 #[test]
 fn applies_a_patch_that_creates_the_working_folder() {
     let mut guest = Guest::new("patch");
     guest.hydrate(&[]);
-    let patch = inline_patch(
-        &guest,
-        &[
-            ("sub", Node::Directory),
-            ("sub/f", Node::File(b"patched\n".to_vec())),
-        ],
-    );
+    let patch = guest.patch(&[
+        ("sub", Node::Directory),
+        ("sub/f", Node::File(b"patched\n".to_vec())),
+    ]);
     guest.head += 1;
     let cwd = guest.replica.join("sub");
     let outcome = guest.exec(
@@ -572,14 +840,6 @@ fn applies_a_patch_that_creates_the_working_folder() {
     assert_eq!(outcome.frame["sealed"]["noop"], true);
 }
 
-fn files_left(dir: &Path, prefix: &str) -> Vec<String> {
-    fs::read_dir(dir)
-        .unwrap()
-        .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
-        .filter(|name| name.starts_with(prefix))
-        .collect()
-}
-
 #[test]
 fn replays_a_patch_after_a_crash_at_each_step() {
     for point in [
@@ -591,41 +851,26 @@ fn replays_a_patch_after_a_crash_at_each_step() {
     ] {
         let mut guest = Guest::new(&format!("crash-apply-{point}"));
         guest.hydrate(&[("old", Node::File(b"old".to_vec()))]);
-        let patch = inline_patch(
-            &guest,
-            &[
-                ("dir", Node::Directory),
-                ("dir/new", Node::File(b"new".to_vec())),
-            ],
-        );
+        let patch = guest.patch(&[
+            ("dir", Node::Directory),
+            ("dir/new", Node::File(b"new".to_vec())),
+        ]);
         guest.head += 1;
-        guest.env = vec![("MIRAGE_SYNC_FAIL".into(), point.into())];
         let request = guest.request("r1", json!({"patch": patch}));
-        let crashed = Command::new(BIN)
-            .arg("sync")
-            .arg("exec")
-            .args(guest.args())
-            .arg("--request")
-            .arg(request.to_string())
-            .arg("--")
-            .args(["/bin/sh", "-c", "touch ran"])
+        let crashed = guest
+            .exec_command(&request, "touch ran")
             .env("MIRAGE_SYNC_FAIL", point)
             .output()
             .unwrap();
         assert!(!crashed.status.success(), "{point}");
         assert!(!guest.replica.join("ran").exists(), "{point}");
-        guest.env.clear();
 
         let replay = if point == "armed" {
-            guest.ok(json!({
-                "op": "capture", "root": "work", "incarnation": INCARNATION, "epoch": 1,
-                "attempt": "r1", "base": 2, "scratch": {"exclude": [], "include": []},
-            }));
-            let state = guest.ok(json!({"op": "state", "root": "work"}));
-            let sealed = &state["roots"][0]["sealed"];
+            let sealed = guest.capture("r1", 2);
+            assert_eq!(sealed["ok"], true, "{point}: {sealed}");
             guest.exec(
                 "r2",
-                json!({"ack": {"attempt": "r1", "sha256": sealed["sha256"], "revision": 2}}),
+                json!({"ack": {"attempt": "r1", "sha256": sealed["archive"]["sha256"], "revision": 2}}),
                 "cat dir/new",
             )
         } else {
@@ -650,27 +895,17 @@ fn recovers_a_seal_after_a_crash_at_each_step() {
     for point in ["closed", "before_seal", "sealed", "framed"] {
         let mut guest = Guest::new(&format!("crash-seal-{point}"));
         guest.hydrate(&[]);
-        guest.env = vec![("MIRAGE_SYNC_FAIL".into(), point.into())];
         let request = guest.request("r1", json!({}));
-        let output = Command::new(BIN)
-            .arg("sync")
-            .arg("exec")
-            .args(guest.args())
-            .arg("--request")
-            .arg(request.to_string())
-            .arg("--")
-            .args(["/bin/sh", "-c", "echo kept > kept"])
+        let output = guest
+            .exec_command(&request, "echo kept > kept")
             .env("MIRAGE_SYNC_FAIL", point)
             .output()
             .unwrap();
         assert!(!output.status.success(), "{point}");
-        guest.env.clear();
 
         guest.ok(json!({"op": "close_admission", "generation": 1}));
-        let reply = guest.ok(json!({
-            "op": "capture", "root": "work", "incarnation": INCARNATION, "epoch": 1,
-            "attempt": "r1", "base": 1, "scratch": {"exclude": [], "include": []},
-        }));
+        let reply = guest.capture("r1", 1);
+        assert_eq!(reply["ok"], true, "{point}: {reply}");
         let expected_exit = if matches!(point, "sealed" | "framed") {
             json!(0)
         } else {
@@ -682,6 +917,10 @@ fn recovers_a_seal_after_a_crash_at_each_step() {
         assert!(next.started(), "{point}: {}", next.frame);
         assert!(guest.model.0.contains_key("kept"), "{point}");
         assert_eq!(guest.durable(), guest.model, "{point}");
+        assert!(
+            files_left(&guest.home.join("state"), "run-r1").is_empty(),
+            "{point}"
+        );
     }
 }
 
@@ -690,21 +929,13 @@ fn replays_an_ack_after_a_crash() {
     let mut guest = Guest::new("crash-ack");
     guest.hydrate(&[]);
     guest.exec("r1", json!({}), "echo a > a");
-    guest.env = vec![("MIRAGE_SYNC_FAIL".into(), "acked".into())];
     let request = guest.request("r2", json!({}));
-    let crashed = Command::new(BIN)
-        .arg("sync")
-        .arg("exec")
-        .args(guest.args())
-        .arg("--request")
-        .arg(request.to_string())
-        .arg("--")
-        .args(["/bin/sh", "-c", "touch ran"])
+    let crashed = guest
+        .exec_command(&request, "touch ran")
         .env("MIRAGE_SYNC_FAIL", "acked")
         .output()
         .unwrap();
     assert!(!crashed.status.success());
-    guest.env.clear();
     let replay = guest.exec("r2", json!({}), "echo b > b");
     assert!(replay.started(), "{}", replay.frame);
     assert_eq!(paths(&replay.entries()), ["b"]);
@@ -740,6 +971,27 @@ fn keeps_a_durable_file_moved_into_scratch_durable() {
     assert!(fresh.replica.join("node_modules/a.py").exists());
     assert!(!fresh.replica.join("node_modules/b.py").exists());
     assert_eq!(fresh.durable(), guest.model);
+    let later = fresh.exec("r1", json!({}), "echo y > node_modules/c.py");
+    assert_eq!(paths(&later.entries()), ["node_modules"]);
+    assert!(!fresh.model.0.contains_key("node_modules/c.py"));
+}
+
+#[test]
+fn takes_a_moved_and_edited_file_as_new_content() {
+    let mut guest = Guest::new("move-edit");
+    guest.hydrate(&[
+        ("src", Node::Directory),
+        ("src/a.py", Node::File(b"print(1)\n".to_vec())),
+    ]);
+    let moved = guest.exec(
+        "r1",
+        json!({}),
+        "mkdir node_modules && mv src/a.py node_modules/a.py \
+         && echo 'print(2)' >> node_modules/a.py",
+    );
+    assert_eq!(paths(&moved.entries()), ["src", "-src/a.py"]);
+    assert_eq!(moved.frame["sealed"]["scratch"], json!(["node_modules"]));
+    assert_eq!(guest.durable(), guest.model);
 }
 
 #[test]
@@ -748,9 +1000,9 @@ fn leaves_new_scratch_out_and_reports_it() {
     guest.hydrate(&[]);
     let outcome = guest.exec(
         "r1",
-        json!({"scratch": {"exclude": ["build"], "include": ["build/report.html"]}}),
+        json!({"scratch": {"exclude": ["build", "*.log"], "include": ["b*/report.html"]}}),
         "mkdir -p node_modules/x build && touch node_modules/x/i.js build/out.o build/report.html \
-         && mkdir -p .venv && touch .venv/pyvenv.cfg && echo k > keep",
+         && mkdir -p .venv && touch .venv/pyvenv.cfg app.log && echo k > keep",
     );
     assert_eq!(
         paths(&outcome.entries()),
@@ -758,25 +1010,21 @@ fn leaves_new_scratch_out_and_reports_it() {
     );
     assert_eq!(
         outcome.frame["sealed"]["scratch"],
-        json!([".venv", "build", "node_modules"])
+        json!([".venv", "app.log", "build", "node_modules"])
     );
 }
 
 #[test]
 fn reads_a_same_size_rewrite_whose_mtime_was_put_back() {
     let mut guest = Guest::new("touch-r");
-    guest.env = vec![("MIRAGE_SYNC_SHORTCUT".into(), "1".into())];
     guest.hydrate(&[]);
     guest.exec("r1", json!({}), "echo aaaa > a.txt && touch -r a.txt ref");
-    std::thread::sleep(Duration::from_millis(1_100));
-    guest.exec("r2", json!({}), "true");
-    std::thread::sleep(Duration::from_millis(1_100));
-    let rewritten = guest.exec("r3", json!({}), "echo bbbb > a.txt && touch -r ref a.txt");
+    let rewritten = guest.exec("r2", json!({}), "echo bbbb > a.txt && touch -r ref a.txt");
     assert_eq!(paths(&rewritten.entries()), ["a.txt"]);
     assert_eq!(guest.durable(), guest.model);
 }
 
-/// A small deterministic generator for the differential test.
+/// A small deterministic generator for the randomized edit test.
 struct Lcg(u64);
 
 impl Lcg {
@@ -800,8 +1048,8 @@ fn mutate(root: &Path, rng: &mut Lcg) {
                 let before = fs::metadata(&path).unwrap();
                 let len = before.len() as usize;
                 fs::write(&path, vec![b'z'; len]).unwrap();
-                let mtime = filetime(&before);
-                set_mtime(&path, mtime);
+                let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+                file.set_modified(before.modified().unwrap()).unwrap();
             }
             2 if path.exists() => {
                 let mut perms = fs::metadata(&path).unwrap().permissions();
@@ -830,61 +1078,46 @@ fn mutate(root: &Path, rng: &mut Lcg) {
     }
 }
 
-fn filetime(meta: &fs::Metadata) -> std::time::SystemTime {
-    meta.modified().unwrap()
-}
-
-fn set_mtime(path: &Path, time: std::time::SystemTime) {
-    let file = fs::OpenOptions::new().write(true).open(path).unwrap();
-    file.set_modified(time).unwrap();
-}
-
 #[test]
-fn shortcut_matches_a_full_hash() {
-    let mut guest = Guest::new("differential");
+fn captures_random_edits_exactly() {
+    let mut guest = Guest::new("random");
     guest.hydrate(&[]);
     let mut rng = Lcg(7);
-    let scratch = json!({"exclude": [], "include": []});
-    let mut trusted = 0;
-    for round in 0..6u64 {
+    for round in 0..8u64 {
         mutate(&guest.replica, &mut rng);
-        if round % 2 == 0 {
-            std::thread::sleep(Duration::from_millis(1_100));
-        }
-        let capture = |guest: &Guest, attempt: &str| {
-            guest.ok(json!({
-                "op": "capture", "root": "work", "incarnation": INCARNATION,
-                "epoch": guest.epoch, "attempt": attempt, "base": guest.head, "scratch": scratch,
-            }))
-        };
-        let read = |guest: &Guest, reply: &Value| {
-            let id = reply["archive"]["id"].as_str().unwrap();
-            decode(&fs::read(guest.home.join("transfers").join(id).join("0")).unwrap()).1
-        };
-        guest.env = vec![("MIRAGE_SYNC_SHORTCUT".into(), "1".into())];
-        let fast_attempt = format!("s{round}");
-        let fast = capture(&guest, &fast_attempt);
-        let fast_entries = read(&guest, &fast);
-        guest.ok(json!({
-            "op": "discard_attempt", "root": "work", "incarnation": INCARNATION,
-            "attempt": fast_attempt, "sha256": fast["archive"]["sha256"],
+        let attempt = format!("c{round}");
+        let reply = guest.control(json!({
+            "op": "capture", "root": "work", "incarnation": INCARNATION,
+            "epoch": guest.epoch, "attempt": attempt, "base": guest.head,
+            "scratch": {"exclude": [], "include": []},
         }));
-        guest.env.clear();
-        let full_attempt = format!("f{round}");
-        let full = capture(&guest, &full_attempt);
-        let full_entries = read(&guest, &full);
-        assert_eq!(fast_entries, full_entries, "round {round}");
-        trusted += full["hashed"].as_u64().unwrap() - fast["hashed"].as_u64().unwrap();
-        guest.accept(&full, None, &full_attempt);
+        assert_eq!(reply["ok"], true, "round {round}: {reply}");
+        guest.accept(&reply, None, &attempt);
         let receipt = guest.receipt.take().unwrap();
         guest.ok(json!({
             "op": "ack", "root": "work", "incarnation": INCARNATION,
             "attempt": receipt["attempt"], "sha256": receipt["sha256"], "revision": receipt["revision"],
         }));
+        let mut on_disk = Vec::new();
+        let mut stack = vec![String::new()];
+        while let Some(dir) = stack.pop() {
+            for entry in fs::read_dir(guest.replica.join(&dir)).unwrap() {
+                let entry = entry.unwrap();
+                let path = if dir.is_empty() {
+                    entry.file_name().to_string_lossy().into_owned()
+                } else {
+                    format!("{dir}/{}", entry.file_name().to_string_lossy())
+                };
+                if entry.file_type().unwrap().is_dir() {
+                    stack.push(path.clone());
+                }
+                on_disk.push(path);
+            }
+        }
+        on_disk.sort();
+        let modeled: Vec<String> = guest.model.0.keys().cloned().collect();
+        assert_eq!(on_disk, modeled, "round {round}");
         assert_eq!(guest.durable(), guest.model, "round {round}");
-    }
-    if cfg!(target_os = "linux") {
-        assert!(trusted > 0, "the shortcut never trusted a file");
     }
 }
 
@@ -895,12 +1128,22 @@ fn answers_control_requests_and_refuses_bad_frames() {
     assert_eq!(probe["msync"], 1);
     assert_eq!(
         probe["admission"],
-        json!({"state": "closed", "generation": 1})
+        json!({"state": "closed", "generation": 0})
     );
     let bad = guest.control(json!({"op": "probe", "extra": 1}));
     assert_eq!(bad["error"]["code"], "bad_request");
     let opened = guest.ok(json!({"op": "open_admission", "generation": 2}));
     assert_eq!(opened["admission"]["state"], "open");
+    let again = guest.ok(json!({"op": "open_admission", "generation": 2}));
+    assert_eq!(again["admission"], opened["admission"]);
+    let stale = guest.control(json!({"op": "close_admission", "generation": 1}));
+    assert_eq!(stale["error"]["code"], "fence");
+    guest.ok(json!({"op": "close_admission", "generation": 2}));
+    let closed = guest.ok(json!({"op": "close_admission", "generation": 1}));
+    assert_eq!(
+        closed["admission"],
+        json!({"state": "closed", "generation": 2})
+    );
     let mut child = Command::new(BIN)
         .arg("sync")
         .arg("once")
@@ -932,7 +1175,6 @@ fn freezes_a_background_writer_and_reads_its_shared_mapping() {
     guest.cgroup = PathBuf::from(home);
     let run_group = guest.cgroup.join("tag1/run1");
     fs::create_dir_all(&run_group).unwrap();
-    guest.env = vec![("MIRAGE_SYNC_SHORTCUT".into(), "1".into())];
     guest.hydrate(&[("m.bin", Node::File(vec![b'0'; 4096]))]);
     let join = format!("echo $$ > {}/cgroup.procs", run_group.display());
     let script = format!(
@@ -947,20 +1189,27 @@ if pid == 0:
         m[0:8] = b'%08d' % i; i += 1
         with open('bg', 'a') as log: log.write('x')
         time.sleep(0.01)
-\"; sleep 0.3"
+\" </dev/null >/dev/null 2>&1; sleep 0.3"
     );
     let first = guest.exec("r1", json!({}), &script);
     assert!(first.started(), "{}", first.frame);
-    assert_eq!(first.frame["sealed"]["populated"], true, "{}", first.frame);
-    assert!(!first.frame["sealed"]["blocking"].as_array().unwrap().is_empty());
+    assert_eq!(first.frame["sealed"]["proof"], "frozen", "{}", first.frame);
+    assert!(
+        !first.frame["sealed"]["blockers"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
     let captured: Vec<String> = paths(&first.entries());
     assert!(captured.contains(&"bg".to_owned()), "{captured:?}");
     assert!(captured.contains(&"m.bin".to_owned()), "{captured:?}");
-    std::thread::sleep(Duration::from_millis(1_200));
     let second = guest.exec("r2", json!({}), "true");
-    assert_eq!(second.frame["sealed"]["populated"], true);
+    assert_eq!(second.frame["sealed"]["proof"], "frozen");
     let captured: Vec<String> = paths(&second.entries());
-    assert!(captured.contains(&"m.bin".to_owned()), "a mapped file is read again: {captured:?}");
+    assert!(
+        captured.contains(&"m.bin".to_owned()),
+        "a mapped file is read again: {captured:?}"
+    );
     assert!(guest.durable().0.contains_key("bg"));
     let pids = fs::read_to_string(run_group.join("cgroup.procs")).unwrap();
     for pid in pids.split_whitespace() {

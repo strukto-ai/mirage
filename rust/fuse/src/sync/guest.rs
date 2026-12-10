@@ -1,12 +1,14 @@
 //! The guest's state and every operation on it, each under one file lock.
 //!
-//! `<home>/state/` holds the admission file, the highest generation ever
-//! opened, the freezer intent, and per root a manifest and immutable
-//! baseline files. Every root change is one manifest replacement:
-//! `post` writes a proposed baseline and then the manifest naming it,
-//! `ack` makes it current, and `apply` writes the baseline after the
-//! patch with the manifest that names it.
+//! `<home>/state/` holds the admission file (its state and the generation
+//! mark, the highest generation ever opened or closed), the freezer hold
+//! intent, one folder per run, and per root a manifest and immutable
+//! baseline files. Every root change is one manifest replacement: a seal
+//! writes the archive and a proposed baseline and then the manifest naming
+//! them, an ACK makes the proposed baseline current, and an apply writes
+//! the baseline after the patch with the manifest that names it.
 
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::os::fd::AsFd;
@@ -18,7 +20,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
 
 use super::baseline::Baseline;
-use super::cgroup::{Cgroups, shared_writable};
+use super::cgroup::Cgroups;
 use super::durable::{atomic_write, now_ns, sync_dir};
 use super::fail;
 use super::failure::{Failure, Result};
@@ -27,7 +29,7 @@ use super::pattern::Rules;
 use super::protocol::{
     CONTROL_VERSION, MSYNC_REVISION, STATE_SCHEMA, SYNC_ADMISSION, SYNC_TRANSFERS, hex, json_bytes,
 };
-use super::scan::{self, Options};
+use super::scan;
 use super::transfer::{self, Xfer};
 use super::tree::Tree;
 
@@ -49,6 +51,10 @@ pub struct Pending {
     pub stage: String,
 }
 
+/// How many finished runs a root remembers, so a replay of one launches
+/// nothing.
+const RECENT_RUNS: usize = 64;
+
 /// A run `pre` claimed and armed, not yet sealed.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Armed {
@@ -59,6 +65,15 @@ pub struct Armed {
     pub scratch: Value,
 }
 
+/// Why a seal may stand as the run's boundary: the run groups held no
+/// process, or every process was frozen while the scan read.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Proof {
+    Empty,
+    Frozen,
+}
+
 /// A sealed capture awaiting ACK or `discard_attempt`.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Sealed {
@@ -67,15 +82,17 @@ pub struct Sealed {
     pub base: u64,
     pub scratch: Value,
     pub exit: Option<i32>,
+    pub proof: Proof,
+    /// The processes the freeze held, when the proof is `frozen`.
+    pub blockers: Vec<Value>,
     pub archive: Value,
     pub entries: u64,
     pub noop: bool,
+    /// The archive is the whole resulting tree, not a delta.
+    pub image: bool,
     pub baseline: String,
     pub carry: Option<Value>,
     pub scratch_set: Vec<String>,
-    pub populated: bool,
-    /// How many files the capture read rather than trusted.
-    pub hashed: u64,
 }
 
 impl Sealed {
@@ -88,11 +105,12 @@ impl Sealed {
         reply.insert("archive".into(), self.archive.clone());
         reply.insert("entries".into(), self.entries.into());
         reply.insert("noop".into(), self.noop.into());
+        reply.insert("image".into(), self.image.into());
         reply.insert("exit".into(), json!(self.exit));
+        reply.insert("proof".into(), json!(self.proof));
+        reply.insert("blockers".into(), Value::Array(self.blockers.clone()));
         reply.insert("carry".into(), json!(self.carry));
         reply.insert("scratch".into(), json!(self.scratch_set));
-        reply.insert("populated".into(), self.populated.into());
-        reply.insert("hashed".into(), self.hashed.into());
         reply
     }
 }
@@ -102,6 +120,31 @@ pub struct Ack {
     pub attempt: String,
     pub sha256: String,
     pub revision: u64,
+}
+
+/// How a finished run ended.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Outcome {
+    /// Its seal was published at `revision` and acknowledged.
+    Acked { revision: u64 },
+    /// Its seal was dropped; the next capture covers its changes.
+    Discarded,
+    /// `post` could not seal it. The baseline stayed, so the next capture
+    /// covers its changes.
+    Failed {
+        code: String,
+        message: String,
+        exit: Option<i32>,
+        blockers: Vec<Value>,
+    },
+}
+
+/// What the guest knows of one run.
+pub enum Claim<'a> {
+    Armed,
+    Sealed(&'a Sealed),
+    Finished(&'a Outcome),
 }
 
 /// Everything the guest knows about one root.
@@ -118,12 +161,12 @@ pub struct Manifest {
     pub hydrated: Option<(u64, String)>,
     pub last_apply: Option<(u64, u64, String)>,
     pub pending: Option<Pending>,
-    pub sealed: Option<Sealed>,
     pub armed: Option<Armed>,
+    pub sealed: Option<Sealed>,
+    /// The last ACK, which a repeat of it finds already applied.
     pub ack: Option<Ack>,
-    pub discarded: Option<String>,
-    pub boot_id: Option<String>,
-    pub captured_at: Option<i64>,
+    /// The most recent finished runs, oldest first.
+    pub finished: Vec<(String, Outcome)>,
 }
 
 impl Manifest {
@@ -138,19 +181,27 @@ impl Manifest {
             "armed": self.armed.as_ref().map(|a| a.run.clone()),
         })
     }
-}
 
-/// A patch the host sends: its archive in a transfer or inline.
-pub enum Source {
-    Transfer(Xfer),
-    Inline(Vec<u8>, String),
-}
+    /// What the guest knows of `run`, if it ever armed it.
+    pub fn claim(&self, run: &str) -> Option<Claim<'_>> {
+        if self.armed.as_ref().is_some_and(|armed| armed.run == run) {
+            return Some(Claim::Armed);
+        }
+        if let Some(sealed) = self.sealed.as_ref().filter(|s| s.attempt == run) {
+            return Some(Claim::Sealed(sealed));
+        }
+        self.finished
+            .iter()
+            .rev()
+            .find(|(name, _)| name == run)
+            .map(|(_, outcome)| Claim::Finished(outcome))
+    }
 
-impl Source {
-    pub fn digest(&self) -> &str {
-        match self {
-            Self::Transfer(xfer) => &xfer.sha256,
-            Self::Inline(_, digest) => digest,
+    fn finish_run(&mut self, run: &str, outcome: Outcome) {
+        self.finished.retain(|(name, _)| name != run);
+        self.finished.push((run.to_owned(), outcome));
+        if self.finished.len() > RECENT_RUNS {
+            self.finished.remove(0);
         }
     }
 }
@@ -178,20 +229,11 @@ fn sealed_pending(sealed: &Sealed) -> Failure {
         .with("attempt", sealed.attempt.clone())
 }
 
-/// Whether stamps from the last capture still compare with `now`: the
-/// same boot, and the realtime clock not behind that capture's start.
-pub fn clock_sound(boot: Option<&str>, manifest: &Manifest, now: i128) -> bool {
-    boot.is_some()
-        && boot == manifest.boot_id.as_deref()
-        && manifest.captured_at.is_some_and(|at| now >= i128::from(at))
-}
-
-/// The kernel's boot id, `None` where there is none to read.
-pub fn boot_id() -> Option<String> {
-    fs::read_to_string("/proc/sys/kernel/random/boot_id")
-        .ok()
-        .map(|text| text.trim().to_owned())
-        .filter(|text| !text.is_empty())
+/// A refusal for a run that already finished.
+pub fn finished_run(run: &str, outcome: &Outcome) -> Failure {
+    Failure::new("claimed", "The run already finished")
+        .with("run", run.to_owned())
+        .with("disposition", json!(outcome))
 }
 
 impl Guest {
@@ -243,7 +285,7 @@ impl Guest {
             Err(error) => return Err(error.into()),
         }
         if !self.admission_file.exists() {
-            atomic_write(&self.admission_file, b"closed 1\n")?;
+            atomic_write(&self.admission_file, b"closed 0\n")?;
         }
         Ok(Locked { _file: file })
     }
@@ -252,11 +294,7 @@ impl Guest {
         let text = fs::read_to_string(&self.admission_file)?;
         let invalid = || Failure::new("io", "Invalid stored admission record");
         let (state, generation) = text.trim().split_once(' ').ok_or_else(invalid)?;
-        let generation: u64 = generation
-            .parse()
-            .ok()
-            .filter(|g| *g >= 1)
-            .ok_or_else(invalid)?;
+        let generation: u64 = generation.parse().ok().ok_or_else(invalid)?;
         match state {
             "open" => Ok((true, generation)),
             "closed" => Ok((false, generation)),
@@ -278,61 +316,86 @@ impl Guest {
         Ok(json!({"state": state, "generation": generation}))
     }
 
-    fn opened(&self) -> Result<u64> {
-        match fs::read(self.state.join("opened")) {
-            Ok(raw) => serde_json::from_slice(&raw)
-                .map_err(|_| Failure::new("io", "Invalid opened record")),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),
-            Err(error) => Err(error.into()),
+    /// Refuses `generation` unless it is above the generation mark, the
+    /// highest generation ever opened or closed.
+    pub fn require_fresh(&self, generation: u64) -> Result<()> {
+        let (_, mark) = self.admission()?;
+        if generation <= mark {
+            return Err(fence("Generation is at or below the generation mark").with("mark", mark));
         }
+        Ok(())
     }
 
-    fn set_opened(&self, generation: u64) -> Result<()> {
-        Ok(atomic_write(
-            &self.state.join("opened"),
-            generation.to_string().as_bytes(),
-        )?)
-    }
-
-    /// The highest generation ever opened, the open one included.
-    pub fn highest_opened(&self) -> Result<u64> {
-        let (open, generation) = self.admission()?;
-        let opened = self.opened()?;
-        Ok(if open { opened.max(generation) } else { opened })
-    }
-
-    /// Opens admission at `generation`, which `exec`'s `pre` alone does in
-    /// command mode.
+    /// Opens admission at `generation`, which `pre` has fenced.
     pub fn open_generation(&self, generation: u64) -> Result<()> {
         self.set_admission(true, generation)?;
         Ok(())
     }
 
-    /// Where one run keeps what its shell carries back.
+    /// Closes admission and raises the generation mark to at least
+    /// `generation`, so no exec carrying it can start afterwards.
+    pub fn close_through(&self, generation: u64) -> Result<Value> {
+        let (_, mark) = self.admission()?;
+        self.set_admission(false, mark.max(generation))
+    }
+
+    /// Where one run keeps its supervisor lock and what its shell carries
+    /// back.
     pub fn run_dir(&self, run: &str) -> PathBuf {
         self.state.join(format!("run-{run}"))
     }
 
+    /// Takes run `run`'s supervisor lock, held until the returned file
+    /// closes, which the kernel does when the supervisor dies.
+    pub fn hold_exec(&self, run: &str) -> Result<File> {
+        let dir = self.run_dir(run);
+        fs::create_dir_all(&dir)?;
+        let file = File::options()
+            .create(true)
+            .append(true)
+            .open(dir.join("exec.lock"))?;
+        match rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => Ok(file),
+            Err(rustix::io::Errno::WOULDBLOCK) => Err(Failure::new(
+                "exec_active",
+                "Another supervisor holds this run",
+            )
+            .with("run", run.to_owned())),
+            Err(errno) => Err(errno.into()),
+        }
+    }
+
+    /// Whether a live supervisor holds run `run`'s lock.
+    pub fn exec_active(&self, run: &str) -> Result<bool> {
+        let file = match File::open(self.run_dir(run).join("exec.lock")) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        match rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => Ok(false),
+            Err(rustix::io::Errno::WOULDBLOCK) => Ok(true),
+            Err(errno) => Err(errno.into()),
+        }
+    }
+
     pub fn close_admission(&self, generation: u64) -> Result<Value> {
-        let (open, current) = self.admission()?;
-        if generation < current {
+        let (open, mark) = self.admission()?;
+        if open && generation < mark {
             return Err(fence("Admission generation has advanced"));
         }
-        if open {
-            self.set_opened(self.opened()?.max(current))?;
-        }
-        Ok(json!({"admission": self.set_admission(false, generation)?}))
+        Ok(json!({"admission": self.close_through(generation)?}))
     }
 
     pub fn open_admission(&self, generation: u64) -> Result<Value> {
         if self.manifests()?.iter().any(|m| m.pending.is_some()) {
             return Err(Failure::new("pending_apply", "A replica apply is pending"));
         }
-        let (open, current) = self.admission()?;
-        if open && current == generation {
+        let (open, mark) = self.admission()?;
+        if open && mark == generation {
             return Ok(json!({"admission": self.admission_json()?}));
         }
-        if generation <= self.highest_opened()? || generation < current {
+        if generation <= mark {
             return Err(fence("Admission generation has advanced"));
         }
         Ok(json!({"admission": self.set_admission(true, generation)?}))
@@ -410,7 +473,8 @@ impl Guest {
         Ok(name)
     }
 
-    /// Deletes staging and baseline files no manifest names.
+    /// Deletes staging, baseline files and run folders nothing names or
+    /// holds.
     pub fn reclaim(&self) -> Result<()> {
         let manifests = self.manifests()?;
         let staged: Vec<&str> = manifests
@@ -422,6 +486,25 @@ impl Guest {
             let name = entry.file_name().to_string_lossy().into_owned();
             if (name.starts_with("patch-") || name.starts_with("capture-"))
                 && !staged.contains(&name.as_str())
+            {
+                fs::remove_dir_all(entry.path())?;
+            }
+        }
+        let live: HashSet<&str> = manifests
+            .iter()
+            .flat_map(|m| {
+                m.armed
+                    .iter()
+                    .map(|a| a.run.as_str())
+                    .chain(m.sealed.iter().map(|s| s.attempt.as_str()))
+            })
+            .collect();
+        for entry in fs::read_dir(&self.state)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if let Some(run) = name.strip_prefix("run-")
+                && !live.contains(run)
+                && !self.exec_active(run)?
             {
                 fs::remove_dir_all(entry.path())?;
             }
@@ -445,12 +528,19 @@ impl Guest {
     }
 
     pub fn state_op(&self, root: Option<&str>) -> Result<Value> {
-        let roots: Vec<Value> = self
-            .manifests()?
-            .iter()
-            .filter(|m| root.is_none_or(|r| r == m.root))
-            .map(Manifest::record)
-            .collect();
+        let mut roots = Vec::new();
+        for manifest in self.manifests()? {
+            if root.is_some_and(|r| r != manifest.root) {
+                continue;
+            }
+            let mut record = manifest.record();
+            let active = match &manifest.armed {
+                Some(armed) => self.exec_active(&armed.run)?,
+                None => false,
+            };
+            record["exec_active"] = active.into();
+            roots.push(record);
+        }
         Ok(json!({
             "admission": self.admission_json()?,
             "group": self.cgroups.state(None)?.to_json(),
@@ -524,7 +614,7 @@ impl Guest {
     fn stage(
         &self,
         expected: &msync::Control,
-        source: &Source,
+        source: &Xfer,
     ) -> Result<(PathBuf, Vec<msync::Entry>)> {
         let stage = self
             .state
@@ -534,15 +624,7 @@ impl Guest {
             let archive = stage.join("archive");
             {
                 let mut out = BufWriter::new(File::create(&archive)?);
-                match source {
-                    Source::Transfer(xfer) => transfer::read(&self.transfers, xfer, &mut out)?,
-                    Source::Inline(bytes, digest) => {
-                        if hex(&Sha256::digest(bytes)) != *digest {
-                            return Err(Failure::new("transfer", "Inline patch digest differs"));
-                        }
-                        out.write_all(bytes)?;
-                    }
-                }
+                transfer::read(&self.transfers, source, &mut out)?;
                 out.into_inner()
                     .map_err(|e| Failure::from(e.into_error()))?
                     .sync_all()?;
@@ -689,7 +771,7 @@ impl Guest {
                 return Err(fence("Replica overlaps another replica"));
             }
         }
-        let (stage, _) = self.stage(&control, &Source::Transfer(archive.clone()))?;
+        let (stage, _) = self.stage(&control, archive)?;
         let made = (|| {
             match fs::create_dir_all(&path) {
                 Ok(()) => {
@@ -725,25 +807,25 @@ impl Guest {
             hydrated: None,
             last_apply: None,
             pending: None,
-            sealed: None,
             armed: None,
+            sealed: None,
             ack: None,
-            discarded: None,
-            boot_id: None,
-            captured_at: None,
+            finished: Vec::new(),
         };
         self.record_pending(&mut manifest, &control, &archive.sha256, &stage)?;
         self.resume(&mut manifest, &control, &archive.sha256)
     }
 
-    /// Applies `source` from `base` to `revision`; the caller has checked
-    /// admission and the group.
+    /// Brings the replica from `base` to `revision` with `source`:
+    /// resumes the pending apply it names, finds it already applied, or
+    /// applies it to an idle replica at `base`. The caller has checked
+    /// admission.
     pub fn apply_patch(
         &self,
         manifest: &mut Manifest,
         base: u64,
         revision: u64,
-        source: &Source,
+        source: &Xfer,
     ) -> Result<Value> {
         let control = msync::Control {
             purpose: msync::Purpose::Apply,
@@ -755,23 +837,25 @@ impl Guest {
             target: Some(revision),
         };
         if manifest.pending.is_some() {
-            return self.resume(manifest, &control, source.digest());
+            self.cgroups.require(false)?;
+            return self.resume(manifest, &control, &source.sha256);
         }
         if let Some(sealed) = &manifest.sealed {
             return Err(sealed_pending(sealed));
         }
         Tree::open(Path::new(&manifest.path), Some(manifest.identity))?;
         if manifest.cursor == Some(revision)
-            && manifest.last_apply == Some((base, revision, source.digest().to_owned()))
+            && manifest.last_apply == Some((base, revision, source.sha256.clone()))
         {
             return Ok(manifest.record());
         }
         if manifest.cursor != Some(base) || revision < base {
             return Err(fence("Apply base does not match the replica cursor"));
         }
+        self.cgroups.require(false)?;
         let (stage, _) = self.stage(&control, source)?;
-        self.record_pending(manifest, &control, source.digest(), &stage)?;
-        self.resume(manifest, &control, source.digest())
+        self.record_pending(manifest, &control, &source.sha256, &stage)?;
+        self.resume(manifest, &control, &source.sha256)
     }
 
     pub fn apply(
@@ -783,20 +867,16 @@ impl Guest {
         archive: &Xfer,
     ) -> Result<Value> {
         self.require_closed()?;
-        self.cgroups.require(false)?;
         let mut manifest = self.get_root(root, incarnation)?;
         if let Some(armed) = &manifest.armed {
             return Err(unsealed_run(&armed.run));
         }
-        self.apply_patch(
-            &mut manifest,
-            base,
-            revision,
-            &Source::Transfer(archive.clone()),
-        )
+        self.apply_patch(&mut manifest, base, revision, archive)
     }
 
-    /// Captures the root under empty or frozen proof and seals `attempt`.
+    /// Captures the root under `proof` and seals `attempt`: the archive, a
+    /// delta or, past the archive limits, the whole tree; the proposed
+    /// baseline; then the manifest naming both.
     #[allow(clippy::too_many_arguments)]
     pub fn seal(
         &self,
@@ -806,7 +886,8 @@ impl Guest {
         base: u64,
         scratch: &Value,
         exit: Option<i32>,
-        populated: bool,
+        proof: Proof,
+        blockers: Vec<Value>,
     ) -> Result<()> {
         let rules = Rules::parse(scratch)?;
         let control = msync::Control {
@@ -818,19 +899,6 @@ impl Guest {
             base: Some(base),
             target: None,
         };
-        let started_at = now_ns();
-        let boot = boot_id();
-        let clock_sound = clock_sound(boot.as_deref(), manifest, started_at);
-        let mapped = if populated {
-            shared_writable(&self.cgroups.members()?)
-        } else {
-            Some(Default::default())
-        };
-        let options = Options {
-            shortcut: scan::shortcut_enabled() && clock_sound && mapped.is_some(),
-            mapped: mapped.unwrap_or_default(),
-            started_at,
-        };
         let current = self.baseline(manifest)?;
         let stage = self
             .state
@@ -838,18 +906,28 @@ impl Guest {
         fs::create_dir(&stage)?;
         let sealed = (|| -> Result<Sealed> {
             let tree = Tree::open(Path::new(&manifest.path), Some(manifest.identity))?;
+            let captured =
+                scan::capture(&tree, &current, &rules).map_err(|failure| match failure.code {
+                    "io" if failure.message.contains("ermission") => {
+                        Failure::new("io", "Cannot read replica entries during capture")
+                    }
+                    _ => failure,
+                })?;
             let archive_path = stage.join("archive");
-            let captured = {
+            let write = |image: bool| -> Result<u64> {
                 let mut out = BufWriter::new(File::create(&archive_path)?);
-                let captured = scan::capture(&tree, &current, &rules, &control, &options, &mut out)
-                    .map_err(|failure| match failure.code {
-                        "io" if failure.message.contains("ermission") => {
-                            Failure::new("io", "Cannot read replica entries during capture")
-                        }
-                        _ => failure,
-                    })?;
+                let entries = if image {
+                    captured.write_image(&tree, &control, &mut out)?
+                } else {
+                    captured.write_delta(&tree, &control, &mut out)?
+                };
                 out.flush()?;
-                captured
+                Ok(entries)
+            };
+            let (entries, image) = match write(false) {
+                Ok(entries) => (entries, false),
+                Err(failure) if failure.code == "limit" => (write(true)?, true),
+                Err(failure) => return Err(failure),
             };
             let bytes = fs::read(&archive_path)?;
             let id = hex(&Sha256::digest(json_bytes(&json!([
@@ -882,14 +960,15 @@ impl Guest {
                 base,
                 scratch: scratch.clone(),
                 exit,
+                proof,
+                blockers,
                 archive: archive.to_json(),
-                entries: captured.entries,
-                noop: captured.entries == 0,
+                entries,
+                noop: entries == 0 && !image,
+                image,
                 baseline: proposed,
                 carry,
                 scratch_set: captured.scratch,
-                populated,
-                hashed: captured.hashed,
             })
         })();
         let _ = fs::remove_dir_all(&stage);
@@ -897,14 +976,38 @@ impl Guest {
         fail::point("before_seal");
         manifest.sealed = Some(sealed);
         manifest.armed = None;
-        manifest.boot_id = boot;
-        manifest.captured_at = i64::try_from(started_at).ok();
         self.write_root(manifest)?;
         fail::point("sealed");
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// Records that `post` could not seal `run`, and disarms it: the
+    /// baseline stays, so the next capture covers the run's changes.
+    pub fn fail_run(
+        &self,
+        manifest: &mut Manifest,
+        run: &str,
+        failure: &Failure,
+        exit: Option<i32>,
+        blockers: Vec<Value>,
+    ) -> Result<()> {
+        manifest.finish_run(
+            run,
+            Outcome::Failed {
+                code: failure.code.to_owned(),
+                message: failure.message.clone(),
+                exit,
+                blockers,
+            },
+        );
+        manifest.armed = None;
+        self.write_root(manifest)?;
+        Ok(())
+    }
+
+    /// The seal for `attempt`, made now if there is none yet. An existing
+    /// seal comes back before any admission or quiescence check, so a lost
+    /// frame never costs the proof it recorded.
     pub fn capture(
         &self,
         root: &str,
@@ -914,39 +1017,46 @@ impl Guest {
         base: u64,
         scratch: &Value,
     ) -> Result<Value> {
+        let mut manifest = self.get_root(root, incarnation)?;
+        match manifest.claim(attempt) {
+            Some(Claim::Sealed(sealed)) => {
+                if sealed.epoch != epoch || sealed.base != base || sealed.scratch != *scratch {
+                    return Err(fence(
+                        "Capture attempt fields differ from the sealed request",
+                    ));
+                }
+                return Ok(Value::Object(sealed.reply()));
+            }
+            Some(Claim::Finished(outcome)) => return Err(finished_run(attempt, outcome)),
+            Some(Claim::Armed) | None => {}
+        }
+        if let Some(sealed) = &manifest.sealed {
+            return Err(sealed_pending(sealed));
+        }
         self.require_closed()?;
         let group = self.cgroups.require(true)?;
-        let mut manifest = self.get_root(root, incarnation)?;
         if manifest.pending.is_some() {
             return Err(Failure::new("pending_apply", "A replica apply is pending"));
         }
-        if let Some(sealed) = &manifest.sealed {
-            if sealed.attempt != attempt {
-                return Err(sealed_pending(sealed));
+        if let Some(armed) = &manifest.armed {
+            if armed.run != attempt || armed.epoch != epoch || armed.base != base {
+                return Err(unsealed_run(&armed.run));
             }
-            if sealed.epoch != epoch || sealed.base != base || sealed.scratch != *scratch {
-                return Err(fence(
-                    "Capture attempt fields differ from the sealed request",
-                ));
+            if self.exec_active(attempt)? {
+                return Err(
+                    Failure::new("exec_active", "The run's supervisor is still running")
+                        .with("run", attempt.to_owned()),
+                );
             }
-            return Ok(Value::Object(sealed.reply()));
         }
-        if let Some(armed) = &manifest.armed
-            && (armed.run != attempt || armed.epoch != epoch || armed.base != base)
-        {
-            return Err(unsealed_run(&armed.run));
+        if manifest.cursor != Some(base) {
+            return Err(fence("Capture base does not match the replica cursor"));
         }
-        if manifest.cursor != Some(base)
-            || manifest
-                .ack
-                .as_ref()
-                .is_some_and(|ack| ack.attempt == attempt)
-            || manifest.discarded.as_deref() == Some(attempt)
-        {
-            return Err(fence(
-                "Capture base or attempt does not match the replica cursor",
-            ));
-        }
+        let proof = if group.populated == Some(true) {
+            Proof::Frozen
+        } else {
+            Proof::Empty
+        };
         self.seal(
             &mut manifest,
             attempt,
@@ -954,7 +1064,8 @@ impl Guest {
             base,
             scratch,
             None,
-            group.populated == Some(true),
+            proof,
+            group.blocking,
         )?;
         let sealed = manifest
             .sealed
@@ -1003,6 +1114,7 @@ impl Guest {
         manifest.cursor = Some(revision);
         manifest.sealed = None;
         manifest.ack = Some(receipt);
+        manifest.finish_run(attempt, Outcome::Acked { revision });
         let reply = self.write_root(manifest)?;
         fail::point("acked");
         if previous.as_deref().is_some_and(|p| p != sealed.baseline) {
@@ -1035,7 +1147,12 @@ impl Guest {
         attempt: &str,
         sha256: &str,
     ) -> Result<Value> {
-        if manifest.sealed.is_none() && manifest.discarded.as_deref() == Some(attempt) {
+        if manifest.sealed.is_none()
+            && matches!(
+                manifest.claim(attempt),
+                Some(Claim::Finished(Outcome::Discarded))
+            )
+        {
             return Ok(manifest.record());
         }
         let Some(sealed) = manifest.sealed.clone() else {
@@ -1045,7 +1162,7 @@ impl Guest {
             return Err(fence("Discard does not match the sealed capture"));
         }
         manifest.sealed = None;
-        manifest.discarded = Some(attempt.to_owned());
+        manifest.finish_run(attempt, Outcome::Discarded);
         let reply = self.write_root(manifest)?;
         if manifest.baseline.as_deref() != Some(sealed.baseline.as_str()) {
             let _ = fs::remove_file(self.root_dir(&manifest.root).join(&sealed.baseline));
@@ -1111,53 +1228,5 @@ fn resolve_missing_tail(path: &Path) -> PathBuf {
             }
             _ => return path.to_path_buf(),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn manifest(boot: Option<&str>, captured_at: Option<i64>) -> Manifest {
-        Manifest {
-            schema: STATE_SCHEMA,
-            root: "work".into(),
-            path: "/work".into(),
-            identity: (1, 2),
-            incarnation: "0".repeat(32),
-            cursor: Some(1),
-            baseline: None,
-            next_baseline: 1,
-            hydrated: None,
-            last_apply: None,
-            pending: None,
-            sealed: None,
-            armed: None,
-            ack: None,
-            discarded: None,
-            boot_id: boot.map(str::to_owned),
-            captured_at,
-        }
-    }
-
-    #[test]
-    fn trusts_stamps_only_on_the_same_boot_with_the_clock_not_behind() {
-        let last = manifest(Some("boot-a"), Some(1_000));
-        assert!(clock_sound(Some("boot-a"), &last, 1_000));
-        assert!(clock_sound(Some("boot-a"), &last, 5_000));
-        assert!(
-            !clock_sound(Some("boot-a"), &last, 999),
-            "the clock stepped back"
-        );
-        assert!(!clock_sound(Some("boot-b"), &last, 5_000), "another boot");
-        assert!(
-            !clock_sound(None, &manifest(None, Some(1_000)), 5_000),
-            "no boot id"
-        );
-        assert!(!clock_sound(
-            Some("boot-a"),
-            &manifest(Some("boot-a"), None),
-            5_000
-        ));
     }
 }

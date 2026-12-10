@@ -169,16 +169,16 @@ impl Pattern {
     }
 
     /// Whether this anchored pattern can match a path below the folder
-    /// `path` because the folder's components are the pattern's leading
-    /// literal components. An unanchored pattern, or one whose prefix holds
-    /// `**`, never reaches into a pruned folder.
+    /// `path` because the folder's components match the pattern's leading
+    /// components one for one. An unanchored pattern, or one whose prefix
+    /// holds `**`, never reaches into a pruned folder.
     pub fn reaches_into(&self, path: &[&str]) -> bool {
         self.anchored()
             && self.parts.len() > path.len()
             && self.parts[..path.len()]
                 .iter()
                 .zip(path)
-                .all(|(part, name)| part != "**" && part == name)
+                .all(|(part, name)| part != "**" && component(name, part))
     }
 }
 
@@ -285,7 +285,7 @@ mod tests {
     }
 
     #[test]
-    fn reaches_only_through_an_anchored_literal_prefix() {
+    fn reaches_only_through_an_anchored_prefix_without_double_star() {
         let rules = Rules {
             include: vec![Pattern::new("build/report.html"), Pattern::new("*.whl")],
             exclude: vec![Pattern::new("build")],
@@ -293,6 +293,10 @@ mod tests {
         assert!(rules.reaches_into(&["build"]));
         assert!(!rules.reaches_into(&["dist"]));
         assert!(!Pattern::new("**/report.html").reaches_into(&["build"]));
-        assert!(!Pattern::new("b*/report.html").reaches_into(&["build"]));
+        assert!(Pattern::new("b*/report.html").reaches_into(&["build"]));
+        let nested = Pattern::new("packages/*/dist/manifest.json");
+        assert!(nested.reaches_into(&["packages", "core", "dist"]));
+        assert!(!nested.reaches_into(&["packages", "core", "build"]));
+        assert!(!nested.reaches_into(&["packages", "core", "dist", "manifest.json"]));
     }
 }

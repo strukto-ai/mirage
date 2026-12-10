@@ -5,10 +5,11 @@
 //! Precedence, first match wins: `.git` and paths durable in the
 //! baseline; `include`; then `exclude` and automatic scratch. The walk
 //! prunes a scratch folder and enters it again only for a durable
-//! descendant or an anchored `include` whose literal prefix names it.
+//! descendant or an anchored `include` whose leading components match it.
 //! A durable path that vanished while its inode appears in scratch moved
-//! there when the birth times match (or, with no birth time, when the
-//! content does), and stays durable.
+//! there when its kind, size, mtime and content match, and stays durable.
+//!
+//! Every durable file is read and hashed on every capture.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
@@ -27,40 +28,23 @@ use super::tree::{Info, Kind, Tree, join, no_entry, read_flags, split, stat_at, 
 
 /// The most entries one capture may walk, the move search included.
 pub const WALK_LIMIT: u64 = 1_000_000;
-/// How far a file's stamps must trail the time its record was verified
-/// before an unchanged stat is trusted: past any filesystem clock tick.
-pub const RACY_NS: i128 = 1_000_000_000;
-/// Whether a capture may use the stat shortcut at all. It ships off;
-/// `MIRAGE_SYNC_SHORTCUT=1` turns it on for the differential test and the
-/// benchmark until that test has found no mismatch against a full hash.
-pub fn shortcut_enabled() -> bool {
-    std::env::var_os("MIRAGE_SYNC_SHORTCUT").is_some_and(|value| value == "1")
-}
 const READ_BYTES: usize = 256 * 1024;
 const CACHE_SIGNATURE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
 
-/// How a capture may trust what it already knows.
-#[derive(Clone, Debug, Default)]
-pub struct Options {
-    /// Skip reading a file whose identity and stamps match its record
-    /// (the stat shortcut). The caller turns it off when the clock is
-    /// not sound.
-    pub shortcut: bool,
-    /// Files a run's process maps shared and writable right now.
-    pub mapped: HashSet<(u64, u64)>,
-    /// The realtime clock at the scan's start, which a file read in this
-    /// scan records as its `verified_at`.
-    pub started_at: i128,
-}
-
-/// What a capture produced.
+/// What a capture found: the resulting tree's records, the delta from the
+/// old baseline, and the scratch set.
 pub struct Captured {
     pub baseline: Baseline,
-    pub entries: u64,
-    /// How many files the scan read to hash, not trusting their stat.
-    pub hashed: u64,
-    /// The top-level folders the walk pruned as scratch.
+    changes: Vec<Change>,
+    /// The top-most excluded entries: folders the walk pruned or entered
+    /// only for durable paths, and excluded files.
     pub scratch: Vec<String>,
+}
+
+/// One delta record, in archive order.
+enum Change {
+    Remove(String),
+    Put(String),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -255,8 +239,12 @@ impl<'a> Walk<'a> {
                         boundary == Boundary::Exclude && structural,
                     )?;
                 }
+                let top_excluded = boundary == Boundary::Exclude && inherited != Boundary::Exclude;
+                if top_excluded && kind != Kind::Directory && !retained {
+                    self.scratch.push(path.clone());
+                }
                 if kind == Kind::Directory {
-                    if boundary == Boundary::Exclude && inherited != Boundary::Exclude {
+                    if top_excluded {
                         self.scratch.push(path.clone());
                     }
                     if boundary != Boundary::Exclude
@@ -370,14 +358,11 @@ impl<'a> Walk<'a> {
 }
 
 /// Whether the candidate at `path` is the object `record` names, not a
-/// new one on a reused inode: the same birth time, or where the
-/// filesystem keeps none, the same kind, size, mtime and content.
+/// new one on a reused inode: the same kind and mtime and, for a file,
+/// the same size and content.
 fn same_object(tree: &Tree, record: &Record, path: &str, info: &Info) -> Result<bool> {
     if record.kind != info.kind() {
         return Ok(false);
-    }
-    if let (Some(before), Some(now)) = (record.btime, info.btime) {
-        return Ok(before == now);
     }
     if record.kind == Kind::File {
         if record.size != info.size || record.mtime_ns != info.mtime_ns {
@@ -435,24 +420,6 @@ fn read_file(
     Ok((size, digest.finalize().into()))
 }
 
-/// Whether `old` still describes the file `info` without reading it: the
-/// same identity, size, stamps and permission bits, stamps older than the
-/// racy margin before the record was verified, and no shared writable
-/// mapping now or at the last capture.
-fn unchanged(old: &Record, info: &Info, options: &Options) -> bool {
-    options.shortcut
-        && old.kind == Kind::File
-        && old.id() == info.id()
-        && old.size == info.size
-        && old.mtime_ns == info.mtime_ns
-        && old.ctime_ns == info.ctime_ns
-        && old.perm == info.perm()
-        && old.mtime_ns < old.verified_at - RACY_NS
-        && old.ctime_ns < old.verified_at - RACY_NS
-        && !old.mapped
-        && !options.mapped.contains(&info.id())
-}
-
 fn readlink(tree: &Tree, path: &str) -> Result<Vec<u8>> {
     let (parent, name) = split(path);
     let dir = tree.directory(parent)?;
@@ -463,16 +430,9 @@ fn readlink(tree: &Tree, path: &str) -> Result<Vec<u8>> {
     }
 }
 
-/// Captures `tree` against `baseline` and writes the delta, an `MSYNC1`
-/// archive under `control`, to `out`.
-pub fn capture(
-    tree: &Tree,
-    baseline: &Baseline,
-    rules: &Rules,
-    control: &msync::Control,
-    options: &Options,
-    out: &mut impl Write,
-) -> Result<Captured> {
+/// Walks `tree`, hashes every durable file, and compares the result with
+/// `baseline`.
+pub fn capture(tree: &Tree, baseline: &Baseline, rules: &Rules) -> Result<Captured> {
     let mut walk = Walk::new(tree, baseline, rules);
     walk.scan_visible()?;
     walk.find_moves()?;
@@ -489,11 +449,8 @@ pub fn capture(
         .collect();
     paths.sort_by(|a, b| msync::compare_paths(a, b));
     paths.dedup();
-    let mut buffer = Vec::new();
-    let mut encoder = msync::Encoder::new(control, &mut buffer)?;
     let mut records = Vec::with_capacity(visible.len());
-    let mut entries = 0u64;
-    let mut hashed = 0u64;
+    let mut changes = Vec::new();
     let mut omitted: Option<String> = None;
     for path in paths {
         if omitted
@@ -504,18 +461,13 @@ pub fn capture(
         }
         let old = baseline.get(path);
         let Some(seen) = visible.get(path) else {
-            let entry = msync::Entry::Remove(msync::Remove {
-                path: path.to_owned(),
-            });
-            encoder.entry(&entry, &mut buffer)?;
-            entries += 1;
+            changes.push(Change::Remove(path.to_owned()));
             omitted = Some(format!("{path}/"));
             continue;
         };
         let info = seen.info;
-        let mut record = Record::from_info(path.to_owned(), &info, options.started_at);
+        let mut record = Record::from_info(path.to_owned(), &info);
         record.structural = seen.structural;
-        record.mapped = options.mapped.contains(&info.id());
         match info.kind() {
             Kind::Symlink => {
                 record.target = readlink(tree, path)?;
@@ -525,54 +477,138 @@ pub fn capture(
                     );
                 }
             }
-            Kind::File => match old {
-                Some(old) if unchanged(old, &info, options) => {
-                    record.sha256 = old.sha256;
-                    record.verified_at = old.verified_at;
-                }
-                _ => {
-                    let (size, digest) = read_file(tree, path, &info, &mut io::sink())?;
-                    record.size = size;
-                    record.sha256 = digest;
-                    hashed += 1;
-                }
-            },
+            Kind::File => {
+                let (size, digest) = read_file(tree, path, &info, &mut io::sink())?;
+                record.size = size;
+                record.sha256 = digest;
+            }
             _ => {}
         }
         if old.is_none_or(|old| !old.same_entry(&record)) {
-            encoder.entry(&record.entry(), &mut buffer)?;
-            out.write_all(&buffer)?;
-            buffer.clear();
-            if record.kind == Kind::File && record.size > 0 {
-                let mut body = Body {
-                    encoder: &mut encoder,
-                    out: &mut *out,
-                };
-                read_file(tree, path, &info, &mut body).map_err(|failure| {
-                    if failure.code == "io" && failure.message.contains("digest") {
-                        ambiguous(path, "File changed during capture")
-                    } else {
-                        failure
-                    }
-                })?;
-            }
-            entries += 1;
+            changes.push(Change::Put(path.to_owned()));
         }
         if record.kind != Kind::Directory {
             omitted = Some(format!("{path}/"));
         }
         records.push(record);
     }
-    encoder.finish(&mut buffer)?;
-    out.write_all(&buffer)?;
-    tree.verify()?;
     scratch.sort();
     Ok(Captured {
         baseline: Baseline::new(records),
-        entries,
-        hashed,
+        changes,
         scratch,
     })
+}
+
+impl Captured {
+    /// Writes the delta as an `MSYNC1` archive under `control`; how many
+    /// entries it holds.
+    pub fn write_delta(
+        &self,
+        tree: &Tree,
+        control: &msync::Control,
+        out: &mut impl Write,
+    ) -> Result<u64> {
+        let mut archive = Archive::new(tree, control, out)?;
+        for change in &self.changes {
+            match change {
+                Change::Remove(path) => archive.remove(path)?,
+                Change::Put(path) => {
+                    let record = self
+                        .baseline
+                        .get(path)
+                        .ok_or_else(|| ambiguous(path, "Captured entry vanished"))?;
+                    archive.put(record)?;
+                }
+            }
+        }
+        archive.finish()
+    }
+
+    /// Writes the whole resulting tree as an `MSYNC1` archive under
+    /// `control`, for a delta past the archive limits.
+    pub fn write_image(
+        &self,
+        tree: &Tree,
+        control: &msync::Control,
+        out: &mut impl Write,
+    ) -> Result<u64> {
+        let mut archive = Archive::new(tree, control, out)?;
+        for record in &self.baseline.records {
+            archive.put(record)?;
+        }
+        archive.finish()
+    }
+}
+
+/// An archive being written: headers through the encoder, file bodies read
+/// again from the tree and held to their recorded size and digest.
+struct Archive<'a, W: Write> {
+    tree: &'a Tree,
+    encoder: msync::Encoder,
+    buffer: Vec<u8>,
+    out: &'a mut W,
+    entries: u64,
+}
+
+impl<'a, W: Write> Archive<'a, W> {
+    fn new(tree: &'a Tree, control: &msync::Control, out: &'a mut W) -> Result<Self> {
+        let mut buffer = Vec::new();
+        let encoder = msync::Encoder::new(control, &mut buffer)?;
+        Ok(Self {
+            tree,
+            encoder,
+            buffer,
+            out,
+            entries: 0,
+        })
+    }
+
+    fn header(&mut self, entry: &msync::Entry) -> Result<()> {
+        self.encoder.entry(entry, &mut self.buffer)?;
+        self.out.write_all(&self.buffer)?;
+        self.buffer.clear();
+        self.entries += 1;
+        Ok(())
+    }
+
+    fn remove(&mut self, path: &str) -> Result<()> {
+        self.header(&msync::Entry::Remove(msync::Remove {
+            path: path.to_owned(),
+        }))
+    }
+
+    fn put(&mut self, record: &Record) -> Result<()> {
+        self.header(&record.entry())?;
+        if record.kind != Kind::File || record.size == 0 {
+            return Ok(());
+        }
+        let path = record.path.as_str();
+        let info = self
+            .tree
+            .info(path)?
+            .filter(|info| info.id() == record.id())
+            .ok_or_else(|| ambiguous(path, "File changed during capture"))?;
+        let mut body = Body {
+            encoder: &mut self.encoder,
+            out: &mut *self.out,
+        };
+        read_file(self.tree, path, &info, &mut body).map_err(|failure| {
+            if failure.code == "io" && failure.message.contains("digest") {
+                ambiguous(path, "File changed during capture")
+            } else {
+                failure
+            }
+        })?;
+        Ok(())
+    }
+
+    fn finish(mut self) -> Result<u64> {
+        self.encoder.finish(&mut self.buffer)?;
+        self.out.write_all(&self.buffer)?;
+        self.tree.verify()?;
+        Ok(self.entries)
+    }
 }
 
 /// Streams a file body into the archive: the encoder holds it to the
@@ -600,84 +636,6 @@ impl<W: Write> Write for Body<'_, W> {
 mod tests {
     use super::*;
 
-    const SECOND: i128 = 1_000_000_000;
-
-    fn info(ino: u64, mtime: i128, ctime: i128, btime: Option<(i64, u32)>) -> Info {
-        Info {
-            dev: 1,
-            ino,
-            mode: 0o100644,
-            size: 4,
-            mtime_ns: mtime,
-            ctime_ns: ctime,
-            btime,
-        }
-    }
-
-    fn record(now: &Info, verified_at: i128) -> Record {
-        Record::from_info("a".into(), now, verified_at)
-    }
-
-    fn shortcut() -> Options {
-        Options {
-            shortcut: true,
-            ..Options::default()
-        }
-    }
-
-    #[test]
-    fn trusts_a_file_whose_stat_settled_before_it_was_verified() {
-        let now = info(7, 100 * SECOND, 100 * SECOND, None);
-        assert!(unchanged(&record(&now, 102 * SECOND), &now, &shortcut()));
-        assert!(!unchanged(
-            &record(&now, 102 * SECOND),
-            &now,
-            &Options::default()
-        ));
-    }
-
-    #[test]
-    fn reads_a_file_rewritten_in_the_tick_it_was_verified() {
-        let now = info(7, 100 * SECOND, 100 * SECOND, None);
-        let same_tick = record(&now, 100 * SECOND + SECOND / 2);
-        assert!(!unchanged(&same_tick, &now, &shortcut()));
-        let edge = record(&now, 101 * SECOND);
-        assert!(!unchanged(&edge, &now, &shortcut()));
-    }
-
-    #[test]
-    fn reads_a_file_whose_ctime_moved_after_touch_r() {
-        let before = info(7, 100 * SECOND, 100 * SECOND, None);
-        let touched = info(7, 100 * SECOND, 300 * SECOND, None);
-        assert!(!unchanged(
-            &record(&before, 200 * SECOND),
-            &touched,
-            &shortcut()
-        ));
-    }
-
-    #[test]
-    fn reads_a_file_mapped_shared_writable_now_or_at_the_last_capture() {
-        let now = info(7, 100 * SECOND, 100 * SECOND, None);
-        let mut mapped_now = shortcut();
-        mapped_now.mapped.insert(now.id());
-        assert!(!unchanged(&record(&now, 200 * SECOND), &now, &mapped_now));
-        let mut mapped_before = record(&now, 200 * SECOND);
-        mapped_before.mapped = true;
-        assert!(!unchanged(&mapped_before, &now, &shortcut()));
-    }
-
-    #[test]
-    fn reads_a_new_file_on_a_reused_inode() {
-        let old = info(7, 100 * SECOND, 100 * SECOND, None);
-        let reused = info(8, 100 * SECOND, 100 * SECOND, None);
-        assert!(!unchanged(
-            &record(&old, 200 * SECOND),
-            &reused,
-            &shortcut()
-        ));
-    }
-
     fn temp_tree(name: &str, content: &[u8]) -> (std::path::PathBuf, Tree) {
         let dir = std::env::temp_dir().join(format!("mirage-scan-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -688,30 +646,15 @@ mod tests {
     }
 
     #[test]
-    fn takes_a_reused_inode_for_the_same_object_only_when_birth_times_match() {
-        let (dir, tree) = temp_tree("btime", b"same");
+    fn takes_a_reused_inode_for_the_same_object_only_by_content() {
+        let (dir, tree) = temp_tree("content", b"same");
         let now = tree.info("f").unwrap().unwrap();
-        let mut old = record(&now, 0);
-        old.btime = Some((1, 0));
-        let mut candidate = now;
-        candidate.btime = Some((2, 0));
-        assert!(!same_object(&tree, &old, "f", &candidate).unwrap());
-        candidate.btime = Some((1, 0));
-        assert!(same_object(&tree, &old, "f", &candidate).unwrap());
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn takes_a_reused_inode_without_birth_times_for_the_same_object_only_by_content() {
-        let (dir, tree) = temp_tree("nobtime", b"same");
-        let mut now = tree.info("f").unwrap().unwrap();
-        now.btime = None;
-        let mut old = record(&now, 0);
+        let mut old = Record::from_info("f".into(), &now);
         old.sha256 = Sha256::digest(b"same").into();
         assert!(same_object(&tree, &old, "f", &now).unwrap());
         old.sha256 = Sha256::digest(b"diff").into();
         assert!(!same_object(&tree, &old, "f", &now).unwrap());
-        let mut older = record(&now, 0);
+        let mut older = Record::from_info("f".into(), &now);
         older.mtime_ns -= 1;
         assert!(!same_object(&tree, &older, "f", &now).unwrap());
         let _ = std::fs::remove_dir_all(dir);

@@ -1,37 +1,45 @@
-//! `exec`: one command as one sync boundary. `pre` claims the run, settles
-//! the last seal, applies the host's patch and opens admission; the
-//! program then runs in `cwd`; `post` closes admission, proves the run
-//! groups empty or freezes them, captures and seals the run. The sealed
-//! capture goes to stderr as a sync frame while writers are still held,
-//! then the supervisor thaws and prints the run's done and exit marks.
+//! `exec`: one command as one sync boundary. The supervisor holds the
+//! run's lock from start to exit. `pre` fences the generation, claims the
+//! run, settles the last seal, applies the host's patch and opens
+//! admission; the program then runs in `cwd`; `post` closes admission,
+//! proves the run groups empty or freezes them, then seals the run, or
+//! records why it could not. The outcome goes to stderr as a sync frame
+//! while writers are still held, then the supervisor thaws and prints the
+//! run's done and exit marks.
 
 use std::ffi::OsString;
 use std::fs;
-use std::io::{self, Write};
+use std::io;
+use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use base64::Engine as _;
 use serde_json::{Map, Value, json};
 
-use super::cgroup::Group;
 use super::control::{Fields, parse_object};
 use super::fail;
 use super::failure::{Failure, Result};
-use super::guest::Paths;
-use super::guest::{Armed, Guest, Manifest, Source, unsealed_run};
+use super::guest::{Armed, Claim, Guest, Manifest, Paths, Proof, unsealed_run};
 use super::pattern::Rules;
 use super::protocol::{CONTROL_VERSION, INLINE_BYTES, SYNC_MARK, is_identifier, json_bytes};
 use super::transfer::{self, Xfer, is_digest};
 
 /// The status a run reports when `pre` refused it and nothing started.
-pub const NOT_STARTED: i32 = 125;
+pub const NOT_STARTED: i32 = 126;
 /// The variable naming the file the program's shell leaves its `cwd` and
 /// environment in, for the seal to carry back.
 pub const CARRY_VARIABLE: &str = "MIRAGE_SYNC_CARRY";
 const DEFAULT_FREEZE_MS: u64 = 5_000;
+/// How long one frame or mark may wait for a reader before it is abandoned.
+const WRITE_DEADLINE: Duration = Duration::from_secs(2);
+/// The most one write puts in a pipe that `poll` reports writable, so the
+/// write cannot block: the space `poll` promises (`PIPE_BUF`).
+#[cfg(target_os = "linux")]
+const WRITE_CHUNK: usize = 4096;
+#[cfg(target_os = "macos")]
+const WRITE_CHUNK: usize = 512;
 
 /// One command's request, as the host renders it into `--request`.
 pub struct Request {
@@ -46,8 +54,11 @@ pub struct Request {
     pub scratch: Value,
     pub ack: Option<(String, String, u64)>,
     pub discard: Option<(String, String)>,
-    pub patch: Option<(u64, Source)>,
+    pub patch: Option<(u64, Xfer)>,
     pub freeze_ms: u64,
+    /// Variables for the program only, such as the run tag, which must
+    /// never reach the supervisor.
+    pub env: Vec<(String, String)>,
 }
 
 fn bad(message: &str) -> Failure {
@@ -71,7 +82,7 @@ impl Request {
                 "cwd",
                 "scratch",
             ],
-            &["ack", "discard_attempt", "patch", "freeze_ms"],
+            &["ack", "discard_attempt", "patch", "freeze_ms", "env"],
             &[],
         )?;
         if fields.u64("v") != CONTROL_VERSION {
@@ -119,6 +130,10 @@ impl Request {
             None => None,
             Some(value) => Some(parse_patch(value)?),
         };
+        let env = match fields.value("env") {
+            None => Vec::new(),
+            Some(value) => parse_env(value)?,
+        };
         Ok(Self {
             root: fields.str("root").to_owned(),
             incarnation: fields.str("incarnation").to_owned(),
@@ -133,82 +148,59 @@ impl Request {
             discard,
             patch,
             freeze_ms: fields.opt_u64("freeze_ms").unwrap_or(DEFAULT_FREEZE_MS),
+            env,
         })
     }
 }
 
-/// `{"base", "archive": transfer}` or `{"base", "inline": base64, "sha256"}`.
-fn parse_patch(value: &Value) -> Result<(u64, Source)> {
+/// `{"base", "archive": transfer}`: host patches always arrive uploaded.
+fn parse_patch(value: &Value) -> Result<(u64, Xfer)> {
     let object = value.as_object().ok_or_else(|| bad("Invalid patch"))?;
     let base = object
         .get("base")
         .and_then(Value::as_u64)
         .filter(|b| *b <= msync::MAX_INT)
         .ok_or_else(|| bad("Invalid patch base"))?;
-    match (
-        object.get("archive"),
-        object.get("inline"),
-        object.get("sha256"),
-    ) {
-        (Some(archive), None, None) if object.len() == 2 => {
-            Ok((base, Source::Transfer(Xfer::parse(archive)?)))
-        }
-        (None, Some(Value::String(text)), Some(Value::String(digest)))
-            if object.len() == 3 && is_digest(digest) =>
-        {
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(text)
-                .map_err(|_| bad("Invalid inline patch"))?;
-            Ok((base, Source::Inline(bytes, digest.clone())))
-        }
+    match object.get("archive") {
+        Some(archive) if object.len() == 2 => Ok((base, Xfer::parse(archive)?)),
         _ => Err(bad("Invalid patch")),
     }
+}
+
+/// `{"NAME": "value", ...}`, names without `=` or NUL and values without
+/// NUL.
+fn parse_env(value: &Value) -> Result<Vec<(String, String)>> {
+    let object = value.as_object().ok_or_else(|| bad("Invalid env"))?;
+    object
+        .iter()
+        .map(|(name, value)| {
+            let value = value.as_str().ok_or_else(|| bad("Invalid env"))?;
+            if name.is_empty() || name.contains(['=', '\0']) || value.contains('\0') {
+                return Err(bad("Invalid env"));
+            }
+            Ok((name.clone(), value.to_owned()))
+        })
+        .collect()
 }
 
 /// What `pre` decided.
 enum Pre {
     /// The run is armed; the program may start.
     Started,
-    /// The run was claimed before: its disposition, and nothing runs.
-    Claimed(Map<String, Value>),
+    /// The run was claimed before: what the guest knows of it, and nothing
+    /// runs.
+    Claimed(Value),
 }
 
 /// `pre`, under the state lock, from `/`.
 fn pre(guest: &Guest, request: &Request) -> Result<Pre> {
     let mut manifest = guest.get_root(&request.root, &request.incarnation)?;
     let run = request.run.as_str();
+    guest.require_fresh(request.generation)?;
     if let Some(claim) = claimed(&manifest, run) {
         return Ok(Pre::Claimed(claim));
     }
-    let highest = guest.highest_opened()?;
-    if request.generation <= highest {
-        return Err(Failure::new("fence", "Generation was opened before").with("highest", highest));
-    }
-    if manifest.sealed.is_some() {
-        match (&request.ack, &request.discard) {
-            (Some((attempt, sha256, revision)), _) => {
-                guest.ack_root(&mut manifest, attempt, sha256, *revision)?;
-            }
-            (_, Some((attempt, sha256))) => {
-                guest.discard_root(&mut manifest, attempt, sha256)?;
-            }
-            _ => {
-                let sealed = manifest
-                    .sealed
-                    .as_ref()
-                    .map(|s| s.attempt.clone())
-                    .unwrap_or_default();
-                return Err(
-                    Failure::new("sealed_pending", "A capture is awaiting acknowledgment")
-                        .with("attempt", sealed),
-                );
-            }
-        }
-    } else if let Some((attempt, sha256, revision)) = &request.ack {
-        guest.ack_root(&mut manifest, attempt, sha256, *revision)?;
-    } else if let Some((attempt, sha256)) = &request.discard {
-        guest.discard_root(&mut manifest, attempt, sha256)?;
-    }
+    resolve_predecessor(guest, &mut manifest, request)?;
     if let Some(armed) = &manifest.armed {
         return Err(unsealed_run(&armed.run));
     }
@@ -222,9 +214,8 @@ fn pre(guest: &Guest, request: &Request) -> Result<Pre> {
         guest.cgroups.thaw()?;
     }
     match &request.patch {
-        Some((base, source)) => {
-            guest.cgroups.require(false)?;
-            guest.apply_patch(&mut manifest, *base, request.head, source)?;
+        Some((base, xfer)) => {
+            guest.apply_patch(&mut manifest, *base, request.head, xfer)?;
         }
         None if manifest.pending.is_some() => {
             return Err(Failure::new("pending_apply", "A replica apply is pending"));
@@ -237,9 +228,11 @@ fn pre(guest: &Guest, request: &Request) -> Result<Pre> {
         }
         None => {}
     }
-    let run_dir = guest.run_dir(run);
-    let _ = fs::remove_dir_all(&run_dir);
-    fs::create_dir_all(&run_dir)?;
+    match fs::remove_file(guest.run_dir(run).join("carry")) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
     manifest.armed = Some(Armed {
         run: run.to_owned(),
         generation: request.generation,
@@ -253,33 +246,51 @@ fn pre(guest: &Guest, request: &Request) -> Result<Pre> {
     Ok(Pre::Started)
 }
 
-/// The disposition of a run the manifest already knows.
-fn claimed(manifest: &Manifest, run: &str) -> Option<Map<String, Value>> {
-    let mut claim = Map::new();
-    if manifest.armed.as_ref().is_some_and(|a| a.run == run) {
-        claim.insert("claim".into(), "armed".into());
-    } else if let Some(sealed) = manifest.sealed.as_ref().filter(|s| s.attempt == run) {
-        claim.insert("claim".into(), "sealed".into());
-        claim.insert("exit".into(), json!(sealed.exit));
-        claim.insert("sealed".into(), Value::Object(sealed.reply()));
-    } else if let Some(ack) = manifest.ack.as_ref().filter(|a| a.attempt == run) {
-        claim.insert("claim".into(), "acknowledged".into());
-        claim.insert("revision".into(), ack.revision.into());
-    } else if manifest.discarded.as_deref() == Some(run) {
-        claim.insert("claim".into(), "discarded".into());
-    } else {
-        return None;
+/// Settles the last seal as the request says. A seal must be named, with
+/// its digest, by the request's ACK or discard. With no seal, a repeat of
+/// the last ACK or discard changes nothing.
+fn resolve_predecessor(guest: &Guest, manifest: &mut Manifest, request: &Request) -> Result<()> {
+    if let Some(sealed) = &manifest.sealed {
+        let named = match (&request.ack, &request.discard) {
+            (Some((attempt, sha256, _)), _) | (_, Some((attempt, sha256))) => {
+                *attempt == sealed.attempt && sha256 == sealed.sha256()
+            }
+            (None, None) => false,
+        };
+        if !named {
+            return Err(
+                Failure::new("sealed_pending", "A capture is awaiting acknowledgment")
+                    .with("attempt", sealed.attempt.clone()),
+            );
+        }
     }
-    Some(claim)
+    if let Some((attempt, sha256, revision)) = &request.ack {
+        guest.ack_root(manifest, attempt, sha256, *revision)?;
+    } else if let Some((attempt, sha256)) = &request.discard {
+        guest.discard_root(manifest, attempt, sha256)?;
+    }
+    Ok(())
 }
 
-/// What `post` sealed, and whether it left the groups frozen.
+/// What the manifest already knows of `run`, as the frame reports it.
+fn claimed(manifest: &Manifest, run: &str) -> Option<Value> {
+    Some(match manifest.claim(run)? {
+        Claim::Armed => json!({"state": "armed"}),
+        Claim::Sealed(sealed) => json!({"state": "sealed", "sealed": sealed.reply()}),
+        Claim::Finished(outcome) => json!(outcome),
+    })
+}
+
+/// What `post` leaves for the frame, and whether it left the groups frozen.
 struct Post {
-    reply: Map<String, Value>,
+    key: &'static str,
+    value: Value,
     froze: bool,
 }
 
-/// `post`, under the state lock, after the program exited.
+/// `post`, under the state lock, after the program exited. A failure after
+/// the run's admission closes is recorded as the run's outcome, so the
+/// next command still runs.
 fn post(guest: &Guest, request: &Request, status: i32) -> Result<Post> {
     let mut manifest = guest.get_root(&request.root, &request.incarnation)?;
     let armed = manifest
@@ -287,65 +298,97 @@ fn post(guest: &Guest, request: &Request, status: i32) -> Result<Post> {
         .clone()
         .filter(|a| a.run == request.run && a.generation == request.generation)
         .ok_or_else(|| Failure::new("fence", "The run is no longer armed"))?;
-    guest.close_admission(armed.generation)?;
+    guest.close_through(armed.generation)?;
     fail::point("closed");
-    let group = guest.cgroups.state(None)?;
-    let (group, froze): (Group, bool) = match group.populated {
-        Some(false) => (group, false),
-        Some(true) => {
-            let held = guest
-                .cgroups
-                .freeze(Duration::from_millis(request.freeze_ms))
-                .map_err(|failure| match failure.code {
-                    "freeze_timeout" => Failure {
-                        code: "busy",
-                        ..failure
-                    },
-                    "busy" | "limit" => failure,
-                    _ => Failure {
-                        code: "freezer_unavailable",
-                        ..failure
-                    },
-                })?;
-            (held, true)
+    let mut froze = false;
+    let mut blockers = Vec::new();
+    let sealed = (|| {
+        let group = guest.cgroups.state(None)?;
+        blockers = group.blocking;
+        let proof = match group.populated {
+            Some(false) => Proof::Empty,
+            Some(true) => {
+                let held = guest
+                    .cgroups
+                    .freeze(Duration::from_millis(request.freeze_ms))
+                    .map_err(|failure| match failure.code {
+                        "freeze_timeout" => Failure {
+                            code: "busy",
+                            ..failure
+                        },
+                        "busy" | "limit" => failure,
+                        _ => Failure {
+                            code: "freezer_unavailable",
+                            ..failure
+                        },
+                    })?;
+                froze = true;
+                blockers = held.blocking;
+                Proof::Frozen
+            }
+            None => {
+                return Err(Failure::new(
+                    "freezer_unavailable",
+                    "Cannot read cgroup population",
+                ));
+            }
+        };
+        guest.seal(
+            &mut manifest,
+            &armed.run,
+            armed.epoch,
+            armed.base,
+            &armed.scratch,
+            Some(status),
+            proof,
+            blockers.clone(),
+        )
+    })();
+    match sealed {
+        Ok(()) => {
+            let sealed = manifest
+                .sealed
+                .as_ref()
+                .ok_or_else(|| Failure::new("fence", "The run did not seal"))?;
+            Ok(Post {
+                key: "sealed",
+                value: Value::Object(sealed.reply()),
+                froze,
+            })
         }
-        None => {
-            return Err(Failure::new(
-                "freezer_unavailable",
-                "Cannot read cgroup population",
-            ));
+        Err(failure) => {
+            let recorded = guest.fail_run(
+                &mut manifest,
+                &armed.run,
+                &failure,
+                Some(status),
+                blockers.clone(),
+            );
+            if let Err(error) = recorded {
+                if froze {
+                    let _ = guest.cgroups.thaw();
+                }
+                return Err(error);
+            }
+            let mut value = failure.to_json();
+            value["blockers"] = Value::Array(blockers);
+            Ok(Post {
+                key: "failed",
+                value,
+                froze,
+            })
         }
-    };
-    let populated = group.populated == Some(true);
-    let sealed = guest.seal(
-        &mut manifest,
-        &armed.run,
-        armed.epoch,
-        armed.base,
-        &armed.scratch,
-        Some(status),
-        populated,
-    );
-    if let Err(failure) = sealed {
-        if froze {
-            let _ = guest.cgroups.thaw();
-        }
-        return Err(failure);
     }
-    let sealed = manifest
-        .sealed
-        .as_ref()
-        .ok_or_else(|| Failure::new("fence", "The run did not seal"))?;
-    let mut reply = sealed.reply();
-    reply.insert("blocking".into(), Value::Array(group.blocking));
-    Ok(Post { reply, froze })
 }
 
 /// The sync frame's payload: one JSON line, then the archive and the
-/// carry-back bytes the line counts as inline.
+/// carry-back bytes the line counts as inline. The whole envelope stays
+/// within [`INLINE_BYTES`]; what does not fit stays a transfer reference.
 fn frame(guest: &Guest, mut line: Map<String, Value>) -> Vec<u8> {
     let mut tail = Vec::new();
     let mut inline = Map::new();
+    let mut budget =
+        INLINE_BYTES.saturating_sub(json_bytes(&Value::Object(line.clone())).len() as u64 + 64);
     if let Some(Value::Object(sealed)) = line.get("sealed") {
         for key in ["archive", "carry"] {
             let Some(xfer) = sealed
@@ -356,9 +399,8 @@ fn frame(guest: &Guest, mut line: Map<String, Value>) -> Vec<u8> {
                 continue;
             };
             let mut bytes = Vec::new();
-            if xfer.size <= INLINE_BYTES
-                && transfer::read(&guest.transfers, &xfer, &mut bytes).is_ok()
-            {
+            if xfer.size <= budget && transfer::read(&guest.transfers, &xfer, &mut bytes).is_ok() {
+                budget -= xfer.size;
                 inline.insert(key.into(), bytes.len().into());
                 tail.extend_from_slice(&bytes);
             }
@@ -371,27 +413,74 @@ fn frame(guest: &Guest, mut line: Map<String, Value>) -> Vec<u8> {
     out
 }
 
-fn write_frame(nonce: &str, payload: &[u8]) {
-    let mut stderr = io::stderr().lock();
-    let mut head = b"\n".to_vec();
-    head.extend_from_slice(SYNC_MARK);
-    head.extend_from_slice(format!("{nonce} {}\n", payload.len()).as_bytes());
-    let _ = stderr.write_all(&head);
-    let _ = stderr.write_all(payload);
-    let _ = stderr.flush();
+/// Writes `bytes` to `fd` unless no reader takes them by `deadline`. It
+/// waits with `poll` and writes at most [`WRITE_CHUNK`] at a time, so it
+/// never blocks and never changes the descriptor's flags, which the run's
+/// processes share.
+fn write_bounded(fd: BorrowedFd<'_>, mut bytes: &[u8], deadline: Instant) -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    while !bytes.is_empty() {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return false;
+        }
+        let mut fds = [PollFd::new(&fd, PollFlags::OUT)];
+        let timeout = Timespec {
+            tv_sec: left.as_secs() as i64,
+            tv_nsec: i64::from(left.subsec_nanos()),
+        };
+        match poll(&mut fds, Some(&timeout)) {
+            Ok(0) => return false,
+            Ok(_) => {}
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(_) => return false,
+        }
+        if fds[0]
+            .revents()
+            .intersects(PollFlags::ERR | PollFlags::HUP | PollFlags::NVAL)
+        {
+            return false;
+        }
+        let chunk = &bytes[..bytes.len().min(WRITE_CHUNK)];
+        match rustix::io::write(fd, chunk) {
+            Ok(count) => bytes = &bytes[count..],
+            Err(rustix::io::Errno::INTR | rustix::io::Errno::AGAIN) => continue,
+            Err(_) => return false,
+        }
+    }
+    true
+}
+
+/// Writes the sync frame to stderr: the mark, the nonce and the length on
+/// one line, then the payload. Whether a reader took all of it in time.
+fn write_frame(nonce: &str, payload: &[u8]) -> bool {
+    let mut bytes = SYNC_MARK.to_vec();
+    bytes.extend_from_slice(format!("{nonce} {}\n", payload.len()).as_bytes());
+    bytes.extend_from_slice(payload);
+    write_bounded(
+        io::stderr().as_fd(),
+        &bytes,
+        Instant::now() + WRITE_DEADLINE,
+    )
 }
 
 /// The done mark on stdout (unless a signal ended the program) and the
 /// exit mark on stderr, then the run's own status.
 fn finish(nonce: &str, status: i32) -> ExitCode {
     if status <= 128 {
-        let mut stdout = io::stdout().lock();
-        let _ = writeln!(stdout, "\x1emirage-done {nonce} {status}");
-        let _ = stdout.flush();
+        let mark = format!("\x1emirage-done {nonce} {status}\n");
+        write_bounded(
+            io::stdout().as_fd(),
+            mark.as_bytes(),
+            Instant::now() + WRITE_DEADLINE,
+        );
     }
-    let mut stderr = io::stderr().lock();
-    let _ = writeln!(stderr, "\x1emirage-exit {nonce} {status}");
-    let _ = stderr.flush();
+    let mark = format!("\x1emirage-exit {nonce} {status}\n");
+    write_bounded(
+        io::stderr().as_fd(),
+        mark.as_bytes(),
+        Instant::now() + WRITE_DEADLINE,
+    );
     ExitCode::from(status.clamp(0, 255) as u8)
 }
 
@@ -403,20 +492,23 @@ fn header(request: &Request, started: bool) -> Map<String, Value> {
     line
 }
 
-/// Runs the program and reports its exit status as a shell does: the
-/// code, or 128 plus the signal that ended it.
+/// Runs the program in the request's `cwd` and reports its exit status as
+/// a shell does: the code, or 128 plus the signal that ended it. A `cwd`
+/// it cannot enter is 126, as the run wrapper's `cd` reports it.
 fn run_program(request: &Request, carry: PathBuf, argv: &[OsString]) -> i32 {
     if let Err(error) = std::env::set_current_dir(&request.cwd) {
         eprintln!(
             "mirage-fuse sync: cannot enter {}: {error}",
             request.cwd.display()
         );
-        return 1;
+        return 126;
     }
     let spawned = Command::new(&argv[0])
         .args(&argv[1..])
+        .envs(request.env.iter().map(|(k, v)| (k, v)))
         .env(CARRY_VARIABLE, carry)
         .spawn();
+    let _ = std::env::set_current_dir("/");
     let mut child = match spawned {
         Ok(child) => child,
         Err(error) => {
@@ -461,6 +553,15 @@ pub fn run(paths: &Paths, raw: &str, argv: Vec<OsString>) -> ExitCode {
         write_frame(&request.nonce, &frame(&guest, line));
         finish(&request.nonce, NOT_STARTED)
     };
+    let refusal = |failure: Failure| {
+        let mut line = header(&request, false);
+        line.insert("error".into(), failure.to_json());
+        line
+    };
+    let _exec_lock = match guest.hold_exec(&request.run) {
+        Ok(file) => file,
+        Err(failure) => return refuse(refusal(failure)),
+    };
     let decided = (|| {
         let _lock = guest.lock()?;
         guest.reclaim()?;
@@ -470,46 +571,40 @@ pub fn run(paths: &Paths, raw: &str, argv: Vec<OsString>) -> ExitCode {
         Ok(Pre::Started) => {}
         Ok(Pre::Claimed(claim)) => {
             let mut line = header(&request, false);
-            line.extend(claim);
+            line.insert("claim".into(), claim);
             return refuse(line);
         }
-        Err(failure) => {
-            let mut line = header(&request, false);
-            line.insert("error".into(), failure.to_json());
-            return refuse(line);
-        }
+        Err(failure) => return refuse(refusal(failure)),
     }
     let status = run_program(&request, guest.run_dir(&request.run).join("carry"), &argv);
-    let _ = std::env::set_current_dir("/");
     let mut line = header(&request, true);
     line.insert("exit".into(), status.into());
-    let lock = guest.lock();
-    match lock.and_then(|_lock| {
-        let sealed = post(&guest, &request, status);
-        let froze = sealed.as_ref().is_ok_and(|p| p.froze);
-        match sealed {
-            Ok(Post { reply, .. }) => {
-                line.insert("sealed".into(), Value::Object(reply));
+    let ended = guest.lock().and_then(|_lock| {
+        let froze = match post(&guest, &request, status) {
+            Ok(Post { key, value, froze }) => {
+                line.insert(key.into(), value);
+                froze
             }
             Err(failure) => {
                 line.insert("error".into(), failure.to_json());
+                false
             }
-        }
+        };
         write_frame(&request.nonce, &frame(&guest, line.clone()));
         fail::point("framed");
         if froze {
             guest.cgroups.thaw()?;
         }
         Ok(())
-    }) {
-        Ok(()) => {}
-        Err(failure) if line.contains_key("sealed") || line.contains_key("error") => {
+    });
+    if let Err(failure) = ended {
+        if line.contains_key("sealed") || line.contains_key("failed") || line.contains_key("error")
+        {
             eprintln!(
                 "mirage-fuse sync: thaw after the capture failed: {}",
                 failure.message
             );
-        }
-        Err(failure) => {
+        } else {
             line.insert("error".into(), failure.to_json());
             write_frame(&request.nonce, &frame(&guest, line));
         }
