@@ -237,17 +237,18 @@ stdout and never carries a secret.
   reclaimed). Error is for a failure of the host process itself (a policy
   that raised, a server route that broke).
 - One message, one level, in both languages. Python logs through
-  `logging.getLogger(__name__)`, which drops debug and info until the host
-  sets up logging.
-- TypeScript has no such default, and Node prints `console.debug`,
-  `console.info` and `console.log` to stdout every time. Debug and info go
-  through the module's silent hook, called as `logger.debug?.(...)` and
-  declared as
-  `export const logger: { debug?: (message: string) => void } = {}` (with
-  an `info?` member where Python logs at info); warning and error use
-  `console.warn` and `console.error`. Never call `console.debug`,
-  `console.info` or `console.log`, and never point a debug helper at
-  `console.error` or `console.warn`.
+  `logging.getLogger(__name__)`; TypeScript through
+  `const logger = getLogger('mirage.<module>')` from `utils/log`, named
+  after the Python twin's module, and calls `logger.debug?.(message,
+  error)`, so a level that is off builds no message. Both drop debug and
+  info and print warnings and errors until the host calls
+  `configure_logging` or `configureLogging` (level, per-name levels, and a
+  handler or sink); `docs/home/infrastructure/logging.mdx` shows the
+  surface.
+- Library code never calls `console` itself: Node prints `console.debug`,
+  `console.info` and `console.log` to stdout every time, and a direct call
+  skips the host's level and sink. Only a message written for a person
+  (the CLI's own output) or a process entry point's fatal error does.
 - A secret never reaches a log line, an error or an API answer. Mask what
   a config fetched with `maskValues` (`mask_values`), and replace a key a
   backend may echo before quoting its words (Monty's `<redacted>`).
@@ -261,8 +262,8 @@ stdout and never carries a secret.
   KB to spare; Rust wasm and core JS growth spend it. Import `zod` as a
   namespace (`import * as z`); eslint refuses the named form.
 - A test that pins a diagnostic asserts its level on both hosts: `caplog`
-  with `levelno` in Python, a `vi.fn()` on the module's hook in
-  TypeScript (`delete logger.debug` after), plus the secret's absence
+  with `levelno` in Python, and `captureLogs()` or `onLog(name, level,
+  fn)` from core's `test-utils` in TypeScript, plus the secret's absence
   where the line quotes a failure that could carry one.
 
 ### Docs
