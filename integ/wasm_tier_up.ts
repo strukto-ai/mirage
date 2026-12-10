@@ -35,7 +35,7 @@ const FLAGS = [
 const TRACE = /#(\d+) using TurboFan, took .+? and (\d+) \/ \d+ max\/total bytes; bodysize (\d+)/g
 const WORKLOAD = fileURLToPath(new URL('wasm_tier_up_workload.ts', import.meta.url))
 const WORKLOADS = ['echo hi | wc -l', 'ast-grep on Markdown']
-// The issue's repro: RSS a few runs in, once V8 has tiered the hot functions up.
+// The issue's repro: peak RSS over the runs, with each TurboFan compile run synchronously inside them.
 const GROWTH_BUDGET = 128 * MB
 
 interface Compile {
@@ -105,7 +105,7 @@ if (seen === 0) {
 
 for (const name of WORKLOADS) {
   const out = node(
-    ['--expose-gc', '--single-threaded', '--trace-wasm-compilation-times', WORKLOAD, name],
+    ['--expose-gc', '--wasm-sync-tier-up', '--trace-wasm-compilation-times', WORKLOAD, name],
     name,
   )
   const { base, peak } = JSON.parse(/^rss (.*)$/m.exec(out)?.[1] ?? '') as {
@@ -113,7 +113,7 @@ for (const name of WORKLOADS) {
     peak: number
   }
   const tierUps = out.match(/ using TurboFan, /g)?.length ?? 0
-  const line = `${name}: RSS grew ${mb(peak - base)} after the first run (${tierUps} TurboFan compiles), budget ${mb(GROWTH_BUDGET)}`
+  const line = `${name}: RSS grew ${mb(peak - base)} over the runs (${tierUps} TurboFan compiles), budget ${mb(GROWTH_BUDGET)}`
   if (tierUps === 0) {
     console.error(`FAIL ${name}: no function tiered up to TurboFan`)
     process.exitCode = 1

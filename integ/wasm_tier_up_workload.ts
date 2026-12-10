@@ -12,16 +12,20 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+
 import { MountMode, RAMVFS, Workspace } from '@struktoai/mirage-core'
 import { AST_GREP } from '@struktoai/mirage-core/clis/ast_grep'
 
 const section = (i: number): string =>
   `# Section ${i}\n\nSome *text* with a [link](http://x/${i}) and \`code\`.\n\n- item one\n- item **two**\n\n> quote ${i}\n\n`
 
+const DOC = Array.from({ length: 400 }, (_, i) => section(i)).join('')
+
 const WORKLOADS: Record<string, { setup: string; line: string; runs: number }> = {
   'echo hi | wc -l': { setup: 'true', line: 'echo hi | wc -l', runs: 15 },
   'ast-grep on Markdown': {
-    setup: `cat > /doc.md <<'EOF'\n${Array.from({ length: 400 }, (_, i) => section(i)).join('')}EOF`,
+    setup: `cat > /doc.md <<'EOF'\n${DOC}EOF`,
     line: "ast-grep outline /doc.md > /dev/null && ast-grep run -l md -p '# $T' /doc.md > /dev/null",
     runs: 20,
   },
@@ -32,13 +36,20 @@ const workload = WORKLOADS[name]
 if (workload === undefined) throw new Error(`unknown workload ${name}`)
 const ws = new Workspace({ '/': [new RAMVFS(), MountMode.WRITE] })
 ws.registerCli('ast-grep', AST_GREP)
-await ws.shell(workload.setup)
-let base = 0
-for (let i = 1; i <= workload.runs; i++) {
-  const io = await ws.shell(workload.line)
-  if (io.exitCode !== 0) throw new Error(`${name}: run ${i} exited ${io.exitCode}`)
+const run = async (line: string): Promise<void> => {
+  const io = await ws.shell(line)
+  if (io.exitCode !== 0) throw new Error(`${name}: ${line} exited ${io.exitCode}`)
   globalThis.gc?.()
-  if (i === 1) base = process.memoryUsage.rss()
 }
+await run(workload.setup)
+// The baseline comes before the first run, where a hot lexer already tiers up; on Linux a write of
+// 5 to clear_refs resets the peak-RSS mark, so the peak covers the runs alone.
+const HWM = '/proc/self/clear_refs'
+const base = process.memoryUsage.rss()
+if (existsSync(HWM)) writeFileSync(HWM, '5')
+for (let i = 0; i < workload.runs; i++) await run(workload.line)
+const peak = existsSync(HWM)
+  ? Number(/^VmHWM:\s+(\d+) kB$/m.exec(readFileSync('/proc/self/status', 'utf8'))?.[1]) * 1024
+  : process.resourceUsage().maxRSS * 1024
 await ws.close()
-console.log(`rss ${JSON.stringify({ base, peak: process.resourceUsage().maxRSS * 1024 })}`)
+console.log(`rss ${JSON.stringify({ base, peak })}`)
