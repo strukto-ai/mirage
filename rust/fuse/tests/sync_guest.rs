@@ -1275,7 +1275,12 @@ fn recovers_a_seal_after_a_crash_at_each_step() {
 fn replays_an_ack_after_a_crash() {
     let mut guest = Guest::new("crash-ack");
     guest.hydrate(&[]);
-    guest.exec("r1", json!({}), "echo a > a");
+    let first = guest.exec("r1", json!({}), "echo a > a");
+    let archive = guest
+        .home
+        .join("transfers")
+        .join(first.frame["sealed"]["archive"]["id"].as_str().unwrap());
+    assert!(archive.exists());
     let request = guest.request("r2", json!({}));
     let crashed = guest
         .exec_command(&request, "touch ran")
@@ -1283,9 +1288,11 @@ fn replays_an_ack_after_a_crash() {
         .output()
         .unwrap();
     assert!(!crashed.status.success());
+    assert!(archive.exists(), "the crash left the settled archive");
     let replay = guest.exec("r2", json!({}), "echo b > b");
     assert!(replay.started(), "{}", replay.frame);
     assert_eq!(paths(&replay.entries()), ["b"]);
+    assert!(!archive.exists(), "the replay removed the settled archive");
 }
 
 #[test]

@@ -100,6 +100,15 @@ pub struct Sealed {
 }
 
 impl Sealed {
+    /// The transfers the guest published for this seal.
+    fn transfer_ids(&self) -> Vec<String> {
+        [Some(&self.archive), self.carry.as_ref()]
+            .into_iter()
+            .flatten()
+            .filter_map(|xfer| xfer["id"].as_str().map(str::to_owned))
+            .collect()
+    }
+
     pub fn sha256(&self) -> &str {
         self.archive["sha256"].as_str().unwrap_or("")
     }
@@ -172,6 +181,11 @@ pub struct Manifest {
     pub ack: Option<Ack>,
     /// The most recent finished runs, oldest first.
     pub finished: Vec<(String, Outcome)>,
+    /// The transfers of the last settled seal. The write that settles a
+    /// seal names them, so a crash before they are gone leaves them for a
+    /// retry or `reclaim` to remove.
+    #[serde(default)]
+    pub settled: Vec<String>,
 }
 
 impl Manifest {
@@ -511,6 +525,7 @@ impl Guest {
             }
         }
         for manifest in &manifests {
+            self.drop_settled(manifest)?;
             let keep: Vec<&str> = manifest
                 .baseline
                 .iter()
@@ -809,6 +824,7 @@ impl Guest {
             sealed: None,
             ack: None,
             finished: Vec::new(),
+            settled: Vec::new(),
         };
         self.record_pending(&mut manifest, &control, &archive.sha256, &stage)?;
         self.resume(&mut manifest, &control, &archive.sha256)
@@ -1089,14 +1105,17 @@ impl Guest {
         Ok(Value::Object(sealed.reply()))
     }
 
-    fn drop_seal_transfers(&self, sealed: &Sealed) -> Result<()> {
-        if let Some(id) = sealed.archive["id"].as_str() {
+    /// Removes the transfers of `manifest`'s last settled seal, except any
+    /// its current seal still names.
+    fn drop_settled(&self, manifest: &Manifest) -> Result<()> {
+        let named = manifest
+            .sealed
+            .as_ref()
+            .map(Sealed::transfer_ids)
+            .unwrap_or_default();
+        for id in manifest.settled.iter().filter(|id| !named.contains(id)) {
             transfer::remove(&self.transfers, id)?;
         }
-        if let Some(id) = sealed.carry.as_ref().and_then(|c| c["id"].as_str()) {
-            transfer::remove(&self.transfers, id)?;
-        }
-        let _ = fs::remove_dir_all(self.run_dir(&sealed.attempt));
         Ok(())
     }
 
@@ -1114,6 +1133,7 @@ impl Guest {
             revision,
         };
         if manifest.ack.as_ref() == Some(&receipt) && manifest.sealed.is_none() {
+            self.drop_settled(manifest)?;
             return Ok(manifest.record());
         }
         let Some(sealed) = manifest.sealed.clone() else {
@@ -1130,6 +1150,7 @@ impl Guest {
         manifest.sealed = None;
         manifest.ack = Some(receipt);
         manifest.finish_run(attempt, Outcome::Acked { revision });
+        manifest.settled = sealed.transfer_ids();
         let reply = self.write_root(manifest)?;
         fail::point("acked");
         if previous.as_deref().is_some_and(|p| p != sealed.baseline) {
@@ -1138,7 +1159,8 @@ impl Guest {
                     .join(previous.unwrap_or_default()),
             );
         }
-        self.drop_seal_transfers(&sealed)?;
+        self.drop_settled(manifest)?;
+        let _ = fs::remove_dir_all(self.run_dir(&sealed.attempt));
         Ok(reply)
     }
 
@@ -1168,6 +1190,7 @@ impl Guest {
                 Some(Claim::Finished(Outcome::Discarded))
             )
         {
+            self.drop_settled(manifest)?;
             return Ok(manifest.record());
         }
         let Some(sealed) = manifest.sealed.clone() else {
@@ -1178,11 +1201,13 @@ impl Guest {
         }
         manifest.sealed = None;
         manifest.finish_run(attempt, Outcome::Discarded);
+        manifest.settled = sealed.transfer_ids();
         let reply = self.write_root(manifest)?;
         if manifest.baseline.as_deref() != Some(sealed.baseline.as_str()) {
             let _ = fs::remove_file(self.root_dir(&manifest.root).join(&sealed.baseline));
         }
-        self.drop_seal_transfers(&sealed)?;
+        self.drop_settled(manifest)?;
+        let _ = fs::remove_dir_all(self.run_dir(&sealed.attempt));
         Ok(reply)
     }
 
