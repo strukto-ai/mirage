@@ -57,7 +57,8 @@ it('logs an unexpected execution failure and keeps the shell result', async () =
   expect(result.exitCode).toBe(1)
   expect(result.stderrText).toBe('broken routing invariant\n')
   expect(result.stdoutText).toBe('')
-  expect(debug).toHaveBeenCalledWith(`workspace execution failed: ${String(error)}`)
+  expect(debug).toHaveBeenCalledWith(`workspace execution failed: ${String(error.stack)}`)
+  expect(String(error.stack)).toContain('broken routing invariant\n    at ')
   expect(ws.getSession(ws.defaultSessionId).lastExitCode).toBe(1)
   delete logger.debug
 })
