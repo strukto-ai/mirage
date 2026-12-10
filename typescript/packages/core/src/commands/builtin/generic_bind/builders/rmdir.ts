@@ -29,6 +29,8 @@ import type { GenericCommand } from '../adapter.ts'
 import { commandFiles } from '../files.ts'
 import { posixPhrase } from '../../../../errors/posix.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 // `virtual` with its parent resolved through the namespace's links: rmdir(2)
 // follows every component but the last, which stays as named, so a link
 // there is refused rather than followed. Mirrors Python's followed_parent.
@@ -38,7 +40,7 @@ function followedParent(virtual: string, links: LinkView | null): string {
     return linkLocation(links, virtual)
   } catch (err) {
     if (!(err instanceof CycleError)) throw err
-    console.debug(`rmdir: following ${virtual} failed: ${String(err)}`)
+    logger.debug?.(`rmdir: following ${virtual} failed: ${String(err)}`)
     return virtual
   }
 }

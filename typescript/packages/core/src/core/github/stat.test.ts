@@ -19,7 +19,7 @@ import { ContentType, type FileStat, FileType, PathSpec } from '../../types.ts'
 import { entryAt } from '../../../tests/workspace/fixtures/handed.ts'
 import { serve } from '../../../tests/fixtures/kit_fake.ts'
 import { readdir } from './readdir.ts'
-import { stat, tree } from './stat.ts'
+import { logger, stat, tree } from './stat.ts'
 import { GitHubRepo, TREES, blobSha } from '../../../tests/core/github/repo.ts'
 
 const ROOT = new PathSpec({ vfsPath: '', virtual: '/gh', directory: '/gh' })
@@ -174,7 +174,8 @@ describe('the root stat names the head commit', () => {
   it.each([404, 500])('names no version when the head answers %i', async (status) => {
     await repo.create(THREE)
     await repo.refuse('dir', status, 'refused')
-    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
+    const debug = vi.fn()
+    logger.debug = debug
     const accessor = repo.accessor()
     const found = await stat(accessor, ROOT, null, new ListingCheckStore())
     expect(found.fingerprint).toBeNull()
@@ -182,7 +183,7 @@ describe('the root stat names the head commit', () => {
     expect(accessor.tree).toEqual({})
     expect(debug).toHaveBeenCalledTimes(1)
     expect(String(debug.mock.calls[0]?.[0])).toMatch(/^head of [^/]+\/[^ ]+ not answered: /)
-    debug.mockRestore()
+    delete logger.debug
   })
 })
 

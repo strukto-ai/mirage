@@ -27,6 +27,8 @@ import { distinctValues, resolveGroup, rowsMatching, tableExists } from './query
 import { renderJson, renderText } from './render.ts'
 import type { QdrantRow } from './types.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 function blobSize(value: unknown): number | null {
   // A payload whose blob column holds something undecodable must not take
   // the whole listing down with it: leave the size unknown and let read()
@@ -34,7 +36,7 @@ function blobSize(value: unknown): number | null {
   try {
     return blobBytes(value).byteLength
   } catch (err) {
-    console.debug(`qdrant: unsizeable blob value (${String(err)}); size stays unknown`)
+    logger.debug?.(`qdrant: unsizeable blob value (${String(err)}); size stays unknown`)
     return null
   }
 }

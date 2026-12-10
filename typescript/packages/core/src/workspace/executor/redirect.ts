@@ -109,6 +109,8 @@ import { builtinError } from './builtins/shared.ts'
 import { writeErrorLine } from './statement.ts'
 import { ignoredSignals } from './traps.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 // What these return streams into a redirect's file as it is read; a file one
 // reads or writes meanwhile (awk's `print > f`, sed's `w f`, tee's operands)
 // first takes what streamed (`PipeRecorder.hold`). What any other command
@@ -502,7 +504,7 @@ export class JobRoute extends JobOutput {
             for await (const data of byteChunks(source)) await this.write(key, data)
           } catch (error) {
             if (!isFsError(error)) throw error
-            console.debug(`held job write failed: ${String(error)}`)
+            logger.debug?.(`held job write failed: ${String(error)}`)
           }
         }
         held = this.recorder
@@ -569,7 +571,7 @@ async function keepOutput(
       await writeDescription(dispatch, session, dest, data, false, true)
     } catch (error) {
       if (!isFsError(error)) throw error
-      console.debug(`kept output not written: ${String(error)}`)
+      logger.debug?.(`kept output not written: ${String(error)}`)
     }
   }
 }
@@ -922,7 +924,7 @@ class Opened {
           error instanceof SyncModeNotImplementedError
         )
           throw error
-        console.debug(`redirect error reporting failed: ${String(error)}`)
+        logger.debug?.(`redirect error reporting failed: ${String(error)}`)
       }
     }
     return [stdout, io, node]
@@ -1435,7 +1437,7 @@ async function runRedirects(
             if (stderr.byteLength > 0) await recorder.emit(Channel.STDERR, stderr)
           } catch (failed) {
             if (!(failed instanceof PipeClosed)) throw failed
-            console.debug(`${name}: its stderr is the closed pipe`)
+            logger.debug?.(`${name}: its stderr is the closed pipe`)
           }
           io = new IOResult({ exitCode: status })
         } else if (forked) {
@@ -1484,7 +1486,7 @@ async function runRedirects(
         runLanding(() => keepOutput(recorder, outputs, dispatch, session)),
       )
     } catch (error) {
-      console.debug(`kept output not written: ${String(error)}`)
+      logger.debug?.(`kept output not written: ${String(error)}`)
     }
     throw cancelled
   }
@@ -1692,7 +1694,7 @@ async function statType(dispatch: DispatchFn, scope: PathSpec): Promise<FileType
     ;[stat] = await dispatch('stat', scope)
   } catch (err) {
     if (isAborting(err) || err instanceof SyncModeNotImplementedError) throw err
-    console.debug(`redirect probe found nothing at ${scope.rawPath}: ${String(err)}`)
+    logger.debug?.(`redirect probe found nothing at ${scope.rawPath}: ${String(err)}`)
     return null
   }
   return stat instanceof FileStat ? stat.type : null

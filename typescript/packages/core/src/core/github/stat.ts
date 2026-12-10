@@ -22,6 +22,8 @@ import { stripSlash } from '../../utils/slash.ts'
 import { GitHubApiError } from './client.ts'
 import { fetchDirTree, fetchHead, pointRow, refreshTree, rowOf } from './tree.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * Every entry under a directory of the repository, each as its row, from one
  * recursive tree. Null when GitHub truncates that tree, which then names only
@@ -138,7 +140,7 @@ async function rootVersion(
     // An answer that refuses the head is no answer about the version, the
     // way pointRow reads a refusal; anything else propagates.
     if (!(err instanceof GitHubApiError)) throw err
-    console.debug(`head of ${accessor.owner}/${accessor.repo} not answered: ${String(err)}`)
+    logger.debug?.(`head of ${accessor.owner}/${accessor.repo} not answered: ${String(err)}`)
     return null
   }
 }

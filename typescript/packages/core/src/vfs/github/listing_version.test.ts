@@ -25,7 +25,7 @@ import { GitHubRepo, TOKEN, TREES } from '../../../tests/core/github/repo.ts'
 import { stat } from '../../core/github/stat.ts'
 import { ListingVersion, MountMode, PathSpec, ReadPolicy } from '../../types.ts'
 import { Mount } from '../../workspace/mount/spec.ts'
-import { Reconciler } from '../../workspace/reconcile.ts'
+import { Reconciler, logger } from '../../workspace/reconcile.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 import { RAMVFS } from '../ram/ram.ts'
 import { GitHubVFS } from './github.ts'
@@ -362,13 +362,15 @@ describe('github versions a listing by its head commit', () => {
     const mount = w.registry.mountFor('/gh')
     const before = await mount.indexStore.listDir('/gh/d1')
     vi.stubGlobal('fetch', () => Promise.reject(new TypeError('fetch failed')))
-    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
+    const debug = vi.fn()
+    logger.debug = debug
     const rec = new Reconciler(w.cache, w.namespace)
     expect(
       await commandScope(() => rec.mayServeListing(mount, '/gh/d1', before.version ?? null)),
     ).toBe(false)
     expect((await mount.indexStore.listDir('/gh/d1')).entries).toEqual(before.entries)
     expect(debug).toHaveBeenCalledWith(expect.stringContaining('listing check failed for /gh'))
+    delete logger.debug
     vi.unstubAllGlobals()
   })
 

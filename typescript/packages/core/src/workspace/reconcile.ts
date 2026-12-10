@@ -33,6 +33,8 @@ import { Effect, Target } from '../vfs/types.ts'
 import type { MountEntry } from './mount/mount.ts'
 import type { Namespace } from './mount/namespace/namespace.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 const CALLS = declaredCalls(BaseVFS)
 
 // What a FRESH read policy revalidates: a file's content and a stat.
@@ -279,7 +281,7 @@ export class Reconciler {
     } catch (err) {
       if (isEnoent(err) || isEnotdir(err) || isMissingOp(err, 'stat')) return false
       if (err instanceof TypeError || err instanceof ReferenceError) throw err
-      console.debug(`listing check failed for ${key}: ${String(err)}`)
+      logger.debug?.(`listing check failed for ${key}: ${String(err)}`)
       return false
     }
     return remote === version

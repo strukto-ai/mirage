@@ -34,7 +34,8 @@ import type { ExecuteNodeFn } from './command/types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { CommandTimeoutError } from '../../errors/types.ts'
 import { Workspace } from '../workspace/workspace.ts'
-import { JobRoute, PipeRecorder, handleRedirect } from './redirect.ts'
+import { logger as execLogger } from './builtins/exec/exec.ts'
+import { JobRoute, PipeRecorder, handleRedirect, logger } from './redirect.ts'
 import { soleStream } from './create.ts'
 import { Channel, JobConsole } from '../../shell/console/index.ts'
 import { FileDescription, Recorder } from '../../shell/descriptors.ts'
@@ -847,9 +848,11 @@ describe('handleRedirect missing < source', () => {
     }
   })
 
-  it('logs the probe at debug, never at error', async () => {
+  it('logs the probe to its debug hook, never to the console', async () => {
     const { ws } = makeIntegrationWS()
-    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
+    const debug = vi.fn()
+    logger.debug = debug
+    const printed = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     try {
       const [exit, out, err] = await runResult(ws, 'wc -l < /data/missing.txt')
@@ -861,9 +864,11 @@ describe('handleRedirect missing < source', () => {
       expect(debug).toHaveBeenCalledWith(
         expect.stringContaining('redirect probe found nothing at /data/missing.txt'),
       )
+      expect(printed).not.toHaveBeenCalledWith(expect.stringContaining('redirect probe'))
       expect(error).not.toHaveBeenCalled()
     } finally {
-      debug.mockRestore()
+      delete logger.debug
+      printed.mockRestore()
       error.mockRestore()
       await ws.close()
     }
@@ -971,7 +976,8 @@ describe('handleRedirect unwritable > target', () => {
       expect(exit).toBe(0)
       expect(out).toBe('next\n')
       expect(err).toBe('bash: line 1: /nodir/f: No such file or directory\n')
-      const diagnostic = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
+      const diagnostic = vi.fn()
+      logger.debug = diagnostic
       const originalWrite = data.write.bind(data)
       const originalPwrite = data.pwrite.bind(data)
       try {
@@ -1029,7 +1035,7 @@ describe('handleRedirect unwritable > target', () => {
           }
         }
       } finally {
-        diagnostic.mockRestore()
+        delete logger.debug
       }
     } finally {
       await ws.close()
@@ -1600,15 +1606,19 @@ describe('a redirect the store refuses', () => {
       },
       { mode: MountMode.WRITE },
     )
-    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
+    const debug = vi.fn()
+    execLogger.debug = debug
+    const printed = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     try {
       const io = await ws.shell('exec 2>/data/e 3>/bad/r.txt; echo after')
       expect([io.exitCode, io.stdoutText]).toEqual([0, 'after\n'])
       expect(debug).toHaveBeenCalledWith(expect.stringContaining('exec write failed for /data/e'))
+      expect(printed).not.toHaveBeenCalledWith(expect.stringContaining('exec write failed'))
       expect(error).not.toHaveBeenCalled()
     } finally {
-      debug.mockRestore()
+      delete execLogger.debug
+      printed.mockRestore()
       error.mockRestore()
       await ws.close()
     }

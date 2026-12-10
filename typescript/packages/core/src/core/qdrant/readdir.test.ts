@@ -25,6 +25,7 @@ import { fieldValue } from './payload.ts'
 import { pointToRow } from './query.ts'
 import { renderJson, renderText } from './render.ts'
 import { filesContaining } from './search.ts'
+import { logger } from './readdir.ts'
 import { readdir } from './tree.ts'
 import type { QdrantPoint } from './types.ts'
 
@@ -124,13 +125,14 @@ describe('qdrant readdir sizes', () => {
   it('keeps listing when a blob value cannot be sized, and says why', async () => {
     // An undecodable blob must leave that one size unknown, not fail the
     // whole directory listing; the failure is logged rather than swallowed.
-    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
+    const debug = vi.fn()
+    logger.debug = debug
     const broken = { id: 1, payload: { ...CAT.payload, image_bytes: 42 } }
     const out = rowsOf(await readdir(accessorOf(ANIMALS, [broken]), spec('/animals/cat/big')))
     expect(out).toHaveLength(3)
     expect(out.find((r) => r.name === '1.png')?.size).toBeNull()
     expect(debug).toHaveBeenCalledOnce()
-    debug.mockRestore()
+    delete logger.debug
   })
 })
 

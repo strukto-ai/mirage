@@ -14,6 +14,8 @@
 
 import type { FileStat } from '../types.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * The stat a write's reply names for the stored item, or null.
  *
@@ -31,7 +33,7 @@ export function uploadStat<T extends object>(
   try {
     return statOf(item)
   } catch (err) {
-    console.debug(`unreadable upload reply for ${virtual}: ${String(err)}`)
+    logger.debug?.(`unreadable upload reply for ${virtual}: ${String(err)}`)
     return null
   }
 }

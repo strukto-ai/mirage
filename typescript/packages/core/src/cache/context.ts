@@ -33,6 +33,8 @@ import {
   type WriteKind,
 } from './types.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * Return the active cache manager for the current async context.
  *
@@ -78,7 +80,7 @@ export async function settleAfter<T>(
   } catch (error) {
     await bindCaller({ ...currentCaller(), versionReads: false }, () => settle(undefined)).catch(
       (settleError: unknown) => {
-        console.debug(`settling after a failed op: ${String(settleError)}`)
+        logger.debug?.(`settling after a failed op: ${String(settleError)}`)
       },
     )
     throw error

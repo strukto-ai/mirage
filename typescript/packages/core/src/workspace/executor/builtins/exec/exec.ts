@@ -99,6 +99,8 @@ import {
   TO_STDOUT,
 } from './constants.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * The `exec` builtin without redirects. Bare `exec` is a no-op that
  * succeeds. `exec CMD ...` runs CMD as a program and ends the shell with its
@@ -807,7 +809,7 @@ async function append(dispatch: DispatchFn, target: string, data: ByteSource): P
   } catch (err) {
     if (err instanceof PipeClosed || isAborting(err) || err instanceof SyncModeNotImplementedError)
       throw err
-    console.debug(`exec write failed for ${target}: ${String(err)}`)
+    logger.debug?.(`exec write failed for ${target}: ${String(err)}`)
   }
 }
 

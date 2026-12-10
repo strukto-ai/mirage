@@ -20,6 +20,7 @@ import {
   activeCacheManager,
   captureRead,
   deleteCondition,
+  logger,
   publishRead,
   nativeCondition,
   runWithWriteContext,
@@ -84,7 +85,8 @@ describe('settleAfter', () => {
     [OpFailed, true, OpFailed, undefined],
     [null, true, SettleFailed, 'done'],
   ] as const)('op error %o, settle breaks %s: raises %o', async (opError, breaks, raised, seen) => {
-    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
+    const debug = vi.fn()
+    logger.debug = debug
     const results: (string | undefined)[] = []
     const run = settleAfter(
       () => (opError === null ? Promise.resolve('done') : Promise.reject(new opError())),
@@ -97,7 +99,7 @@ describe('settleAfter', () => {
     else await expect(run).rejects.toBeInstanceOf(raised)
     expect(results).toEqual([seen])
     expect(debug).toHaveBeenCalledTimes(opError !== null && breaks ? 1 : 0)
-    debug.mockRestore()
+    delete logger.debug
   })
 })
 

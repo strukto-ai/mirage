@@ -250,7 +250,7 @@ export async function reached(
         await dispatch('readdir', PathSpec.fromStrPath(virtual))
         known = true
       } catch (err) {
-        console.debug(`cannot list ${virtual}: ${String(err)}`)
+        logger.debug?.(`cannot list ${virtual}: ${String(err)}`)
         known = false
       }
       listed.set(virtual, known)

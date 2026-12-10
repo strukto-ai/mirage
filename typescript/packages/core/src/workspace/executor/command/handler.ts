@@ -38,6 +38,8 @@ import { concat } from '../../../utils/bytes.ts'
 import { readerOf, type Files } from '../../files.ts'
 import { CANNOT_EXECUTE_STATUS } from '../../../shell/constants.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * What a voice says for one failure: the bytes the handler printed before
  * it, the diagnostic line and the exit code.
@@ -206,7 +208,7 @@ function abandon(body: Promise<CommandFnResult>, err: unknown, name: string): vo
     },
     (late: unknown) => {
       if (late !== err && !aborted(late))
-        console.debug(`${name}: failed after its caller left: ${String(late)}`)
+        logger.debug?.(`${name}: failed after its caller left: ${String(late)}`)
     },
   )
 }

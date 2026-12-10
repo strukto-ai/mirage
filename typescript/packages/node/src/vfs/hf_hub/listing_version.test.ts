@@ -24,7 +24,7 @@ import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
 import { ManualClock } from '@struktoai/mirage-core/utils/clock'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
-import { Reconciler } from '@struktoai/mirage-core/workspace/reconcile'
+import { Reconciler, logger as reconcileLogger } from '@struktoai/mirage-core/workspace/reconcile'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { HfHubAccessor } from '@struktoai/mirage-core/accessor/hf_hub'
 import {
@@ -34,7 +34,7 @@ import {
   madeRepo,
 } from '../../../../core/tests/fixtures/hub_repo.ts'
 import { serve } from '../../../../core/tests/fixtures/kit_fake.ts'
-import { stat } from '@struktoai/mirage-core/core/hf_hub/stat'
+import { logger as statLogger, stat } from '@struktoai/mirage-core/core/hf_hub/stat'
 import { Workspace } from '../../workspace.ts'
 import { buildVfs } from '../registry.ts'
 
@@ -271,14 +271,15 @@ describe('hf_hub versions a listing by its head commit', () => {
       await out(w, 'ls /m')
       await repo.refuse('revision', status, code)
       await repo.run.recordRequests()
-      const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
+      const debug = vi.fn()
+      statLogger.debug = debug
       const found = await stat(accessorOf(vfs), ROOT, null, new ListingCheckStore())
       expect(found.fingerprint).toBeNull()
       expect([await repo.count('revision'), await repo.count('tree')]).toEqual([1, 0])
       // Logged at debug, the way Python logs it.
       expect(debug).toHaveBeenCalledTimes(1)
       expect(String(debug.mock.calls[0]?.[0])).toMatch(/^head of \S+ not answered: /)
-      debug.mockRestore()
+      delete statLogger.debug
     },
   )
 
@@ -421,7 +422,8 @@ describe('hf_hub versions a listing by its head commit', () => {
     const mount = w.registry.mountFor('/m')
     const before = await mount.indexStore.listDir('/m/docs/sub')
     vi.stubGlobal('fetch', () => Promise.reject(new TypeError('fetch failed')))
-    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
+    const debug = vi.fn()
+    reconcileLogger.debug = debug
     vi.useFakeTimers({ toFake: ['setTimeout'] })
     const rec = new Reconciler(w.cache, w.namespace)
     const verdict = commandScope(() =>
@@ -432,6 +434,7 @@ describe('hf_hub versions a listing by its head commit', () => {
     vi.useRealTimers()
     expect((await mount.indexStore.listDir('/m/docs/sub')).entries).toEqual(before.entries)
     expect(debug).toHaveBeenCalledWith(expect.stringContaining('listing check failed for /m'))
+    delete reconcileLogger.debug
   })
 
   // A FUSE or programmatic read belongs to no command: it trusts a listing

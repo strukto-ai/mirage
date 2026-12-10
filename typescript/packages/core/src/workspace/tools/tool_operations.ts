@@ -33,6 +33,8 @@ import { FileVersionTracker } from './file_version.ts'
 import { decode, errorText, ioToStr, replaceText } from './io_text.ts'
 import { mediaOf, type WorkspaceMediaRead } from './read_file.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 export interface ToolResult {
   [key: string]: unknown
   content: { type: 'text'; text: string }[]
@@ -145,7 +147,7 @@ async function missing(vfs: Files, path: string): Promise<boolean> {
     // A policy refusal is routine (the policy that refused the read refuses
     // the probe too); any other failure, a backend EACCES included, is logged.
     if (!(err instanceof PolicyDenied)) {
-      console.debug(`exists probe failed for ${path}: ${String(err)}`)
+      logger.debug?.(`exists probe failed for ${path}: ${String(err)}`)
     }
     return false
   }
