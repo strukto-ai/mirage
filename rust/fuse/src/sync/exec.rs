@@ -11,10 +11,12 @@
 use std::ffi::OsString;
 use std::fs;
 use std::io;
-use std::os::fd::{AsFd, BorrowedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, RawFd};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode};
+use std::sync::{Mutex, mpsc};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
@@ -36,8 +38,8 @@ pub const CARRY_VARIABLE: &str = "MIRAGE_SYNC_CARRY";
 const DEFAULT_FREEZE_MS: u64 = 5_000;
 /// How long one frame or mark may wait for a reader before it is abandoned.
 const WRITE_DEADLINE: Duration = Duration::from_secs(2);
-/// The most one write puts in a pipe that `poll` reports writable, so the
-/// write cannot block: the space `poll` promises (`PIPE_BUF`).
+/// The most one write puts in a pipe: `PIPE_BUF`, so the run's own writers
+/// on the same pipe can land only between chunks.
 #[cfg(target_os = "linux")]
 const WRITE_CHUNK: usize = 4096;
 #[cfg(target_os = "macos")]
@@ -468,38 +470,55 @@ fn frame(guest: &Guest, mut line: Map<String, Value>) -> Vec<u8> {
     out
 }
 
-/// Writes `bytes` to `fd` unless no reader takes them by `deadline`. It
-/// waits with `poll` and writes at most [`WRITE_CHUNK`] at a time, so it
-/// never blocks and never changes the descriptor's flags, which the run's
-/// processes share.
-fn write_bounded(fd: BorrowedFd<'_>, mut bytes: &[u8], deadline: Instant) -> bool {
-    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+/// Writes `bytes` to `fd` unless no reader takes them by `deadline`. A
+/// helper thread writes, so a write that blocks, because the run's other
+/// writers share the descriptor and filled it, cannot hold the supervisor
+/// past the deadline; the thread ends with the process. A descriptor that
+/// missed a deadline takes no more writes, which would land inside the
+/// unfinished one.
+fn write_bounded(fd: BorrowedFd<'_>, bytes: &[u8], deadline: Instant) -> bool {
+    static STALLED: Mutex<Vec<RawFd>> = Mutex::new(Vec::new());
+    let stalled = || STALLED.lock().unwrap_or_else(|e| e.into_inner());
+    if stalled().contains(&fd.as_raw_fd()) {
+        return false;
+    }
+    let Ok(owned) = fd.try_clone_to_owned() else {
+        return false;
+    };
+    let bytes = bytes.to_vec();
+    let (done, wait) = mpsc::channel();
+    let writer = thread::Builder::new().spawn(move || {
+        let _ = done.send(write_all(owned.as_fd(), &bytes));
+    });
+    if writer.is_err() {
+        return false;
+    }
+    match wait.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        Ok(written) => written,
+        Err(_) => {
+            stalled().push(fd.as_raw_fd());
+            false
+        }
+    }
+}
+
+/// Writes all of `bytes` to `fd` in chunks of at most [`WRITE_CHUNK`],
+/// waiting with `poll` when the descriptor is non-blocking and full. It
+/// never changes the descriptor's flags, which the run's processes share.
+fn write_all(fd: BorrowedFd<'_>, mut bytes: &[u8]) -> bool {
+    use rustix::event::{PollFd, PollFlags, poll};
     while !bytes.is_empty() {
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return false;
-        }
-        let mut fds = [PollFd::new(&fd, PollFlags::OUT)];
-        let timeout = Timespec {
-            tv_sec: left.as_secs() as i64,
-            tv_nsec: i64::from(left.subsec_nanos()),
-        };
-        match poll(&mut fds, Some(&timeout)) {
-            Ok(0) => return false,
-            Ok(_) => {}
-            Err(rustix::io::Errno::INTR) => continue,
-            Err(_) => return false,
-        }
-        if fds[0]
-            .revents()
-            .intersects(PollFlags::ERR | PollFlags::HUP | PollFlags::NVAL)
-        {
-            return false;
-        }
         let chunk = &bytes[..bytes.len().min(WRITE_CHUNK)];
         match rustix::io::write(fd, chunk) {
             Ok(count) => bytes = &bytes[count..],
-            Err(rustix::io::Errno::INTR | rustix::io::Errno::AGAIN) => continue,
+            Err(rustix::io::Errno::INTR) => {}
+            Err(rustix::io::Errno::AGAIN) => {
+                let mut fds = [PollFd::new(&fd, PollFlags::OUT)];
+                match poll(&mut fds, None) {
+                    Ok(_) | Err(rustix::io::Errno::INTR) => {}
+                    Err(_) => return false,
+                }
+            }
             Err(_) => return false,
         }
     }
@@ -703,4 +722,33 @@ pub fn run(paths: &Paths, raw: &str, argv: Vec<OsString>) -> ExitCode {
         }
     }
     finish(&request.nonce, status)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gives_up_on_a_blocked_write_at_its_deadline_and_takes_no_more() {
+        use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+        let (reader, writer) = io::pipe().unwrap();
+        let flags = fcntl_getfl(&writer).unwrap();
+        fcntl_setfl(&writer, flags | OFlags::NONBLOCK).unwrap();
+        while rustix::io::write(&writer, &[0; 4096]).is_ok() {}
+        fcntl_setfl(&writer, flags).unwrap();
+
+        let started = Instant::now();
+        let deadline = started + Duration::from_millis(200);
+        assert!(!write_bounded(writer.as_fd(), b"frame", deadline));
+        assert!(started.elapsed() < Duration::from_secs(2));
+
+        let again = Instant::now();
+        assert!(!write_bounded(
+            writer.as_fd(),
+            b"mark",
+            again + Duration::from_secs(5)
+        ));
+        assert!(again.elapsed() < Duration::from_millis(100));
+        drop(reader);
+    }
 }
