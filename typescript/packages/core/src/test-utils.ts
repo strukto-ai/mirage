@@ -47,6 +47,7 @@ import {
 } from './policy/types.ts'
 import { readLine } from './workspace/executor/command/reading.ts'
 import { lineFacts } from './workspace/lookup/constants.ts'
+import { configureLogging, type LogAttributes, type LogLevel } from './utils/log.ts'
 import { MountRegistry } from './workspace/mount/registry.ts'
 import { BUILTIN_GRAMMARS, normalizeTree } from './workspace/session/validate.ts'
 
@@ -680,4 +681,70 @@ export class FaultRAM extends RAMVFS {
 
 function faultKey(path: PathSpec): string {
   return `/${stripSlash(path.vfsPath)}`
+}
+
+/** One line a module logged while `captureLogs` listened. */
+export interface CapturedLog {
+  readonly name: string
+  readonly level: LogLevel
+  readonly message: string
+  readonly error?: unknown
+}
+
+type LogListener = (record: CapturedLog) => void
+
+const listeners = new Set<LogListener>()
+let replaced: ReturnType<typeof configureLogging> | null = null
+
+function listen(listener: LogListener): () => void {
+  if (listeners.size === 0) {
+    const take =
+      (level: LogLevel) =>
+      (message: string, { logger, error }: LogAttributes): void => {
+        const record: CapturedLog =
+          error === undefined
+            ? { name: logger, level, message }
+            : { name: logger, level, message, error }
+        for (const each of [...listeners]) each(record)
+      }
+    replaced = configureLogging({
+      level: 'debug',
+      levels: {},
+      sink: { debug: take('debug'), info: take('info'), warn: take('warn'), error: take('error') },
+    })
+  }
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+    if (listeners.size === 0 && replaced !== null) {
+      configureLogging(replaced)
+      replaced = null
+    }
+  }
+}
+
+/**
+ * Collect every line Mirage logs, debug included, until `restore`: the
+ * TypeScript counterpart of pytest's `caplog`.
+ */
+export function captureLogs(): { readonly records: CapturedLog[]; restore(): void } {
+  const records: CapturedLog[] = []
+  const restore = listen((record) => records.push(record))
+  return { records, restore }
+}
+
+/**
+ * Hand `fn` each line the logger `name` writes at `level`, as the message
+ * (and the error, when one came with it), until the returned stop is called.
+ */
+export function onLog(
+  name: string,
+  level: LogLevel,
+  fn: (message: string, error?: unknown) => unknown,
+): () => void {
+  return listen((record) => {
+    if (record.name !== name || record.level !== level) return
+    if (record.error === undefined) fn(record.message)
+    else fn(record.message, record.error)
+  })
 }

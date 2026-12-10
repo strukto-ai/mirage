@@ -14,6 +14,7 @@
 
 export { inRequest } from '@struktoai/mirage-core/io/web/request'
 export { MountMode } from '@struktoai/mirage-core/types'
+export { configureLogging, type LogSink } from '@struktoai/mirage-core/utils/log'
 export { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 export { SqlVFS, type SqlVFSOptions } from '@struktoai/mirage-core/vfs/sql/sql'
 export { SqlRecordClient } from '@struktoai/mirage-core/workspace/record/sql'

@@ -103,6 +103,7 @@ if TYPE_CHECKING:
     )
     from mirage.utils.glob_walk import make_resolve_glob
     from mirage.utils.ids import new_session_id, new_workspace_id, uuid7
+    from mirage.utils.log import configure_logging
     from mirage.vfs.base import BaseVFS
     from mirage.vfs.disk import DiskVFS
     from mirage.vfs.ram import RAMVFS
@@ -227,6 +228,7 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
     ),
     "mirage.secrets.registry": ("known_sources", "register_secrets"),
     "mirage.utils.glob_walk": ("make_resolve_glob",),
+    "mirage.utils.log": ("configure_logging",),
 }
 
 __all__ = [
@@ -327,6 +329,7 @@ __all__ = [
     "known_sources",
     "generic",
     "make_resolve_glob",
+    "configure_logging",
     "register_vfs",
     "register_runtime",
     "register_secrets",

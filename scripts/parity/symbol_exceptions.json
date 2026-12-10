@@ -2131,6 +2131,22 @@
    "typescript_only": {
     "Opening": "A cold stream being opened, held in the map so a reader arriving during the open joins it. Python's fill_stream opens synchronously and registers the flight itself."
    }
+  },
+  "utils/log": {
+   "typescript_only": {
+    "CONSOLE_SINK": "The default sink, printing to console. Python's standard logging module provides this: with no handler, logging's last-resort handler prints to stderr.",
+    "LogAttributes": "What a sink gets besides the message. Python's standard logging module provides this: a LogRecord carries the logger name and exc_info.",
+    "LogFn": "The call a logger level answers with. Python's standard logging module provides this: Logger.debug and the rest are methods.",
+    "LogSink": "Where lines go. Python's standard logging module provides this: a host passes a logging.Handler instead.",
+    "Logger": "A module's logger. Python's standard logging module provides this: logging.Logger.",
+    "LoggingOptions": "The argument of configureLogging. Python takes the same three settings as keyword arguments of configure_logging.",
+    "NamedLogger": "The class behind getLogger. Python's standard logging module provides this: logging.Logger.",
+    "floorFor": "Finds a name's level from the longest matching dotted name. Python's standard logging module provides this: the logger tree's effective level.",
+    "generation": "Tells loggers their cached level went stale after configureLogging. Python's standard logging module provides this: logging resets its own level cache.",
+    "getLogger": "Hands out one logger per name. Python's standard logging module provides this: logging.getLogger.",
+    "loggers": "The loggers handed out, one per name. Python's standard logging module provides this: logging's manager keeps them.",
+    "settings": "The level, per-name levels and sink in force. Python's standard logging module provides this: they live on the loggers and their handlers."
+   }
   }
  }
 }
