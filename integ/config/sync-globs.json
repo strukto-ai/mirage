@@ -1,5 +1,5 @@
 {
-  "description": "Shared exclude/include glob grammar and matching cases for the sync config on every host and the guest.",
+  "description": "Shared exclude/include glob grammar, matching cases, default exclude list, config refusals and path statuses for the sync config on every host and the guest.",
   "grammar": [
     {
       "pattern": "build",
@@ -225,6 +225,448 @@
       "pattern": "*",
       "path": ".hidden",
       "matches": true
+    }
+  ],
+  "default_exclude": [
+    "node_modules",
+    "__pycache__",
+    ".venv"
+  ],
+  "configs": [
+    {
+      "sync": {
+        "mode": "command"
+      },
+      "exclude": [
+        "node_modules",
+        "__pycache__",
+        ".venv"
+      ],
+      "error": null
+    },
+    {
+      "sync": {
+        "mode": "lifecycle"
+      },
+      "exclude": [
+        "node_modules",
+        "__pycache__",
+        ".venv"
+      ],
+      "error": null
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": []
+      },
+      "exclude": [],
+      "error": null
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": [
+          "build"
+        ]
+      },
+      "exclude": [
+        "build"
+      ],
+      "error": null
+    },
+    {
+      "sync": {
+        "mode": "never"
+      },
+      "exclude": [],
+      "error": null
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": [
+          "build/*"
+        ]
+      },
+      "exclude": [
+        "build/*"
+      ],
+      "error": null
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": [
+          ".*"
+        ],
+        "include": [
+          ".git"
+        ]
+      },
+      "exclude": [
+        ".*"
+      ],
+      "error": null
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": [
+          "**"
+        ],
+        "include": [
+          ".git"
+        ]
+      },
+      "exclude": [
+        "**"
+      ],
+      "error": null
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": [
+          ".git"
+        ]
+      },
+      "exclude": null,
+      "error": "git"
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": [
+          ".*"
+        ]
+      },
+      "exclude": null,
+      "error": "git"
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": [
+          "*"
+        ]
+      },
+      "exclude": null,
+      "error": "git"
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": [
+          "**"
+        ]
+      },
+      "exclude": null,
+      "error": "git"
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": [
+          "**/.git"
+        ]
+      },
+      "exclude": null,
+      "error": "git"
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": [
+          ".g[i]t"
+        ]
+      },
+      "exclude": null,
+      "error": "git"
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": [
+          ".git/**"
+        ]
+      },
+      "exclude": null,
+      "error": "git"
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": [
+          "*"
+        ],
+        "include": [
+          ".env"
+        ]
+      },
+      "exclude": null,
+      "error": "git"
+    }
+  ],
+  "status": [
+    {
+      "sync": {
+        "mode": "command"
+      },
+      "path": "src/__pycache__/a.pyc",
+      "status": "scratch"
+    },
+    {
+      "sync": {
+        "mode": "command"
+      },
+      "path": ".venv/bin/python",
+      "status": "scratch"
+    },
+    {
+      "sync": {
+        "mode": "command"
+      },
+      "path": "web/node_modules/x/index.js",
+      "status": "scratch"
+    },
+    {
+      "sync": {
+        "mode": "command"
+      },
+      "path": "env/bin/python",
+      "status": "durable"
+    },
+    {
+      "sync": {
+        "mode": "command"
+      },
+      "path": ".git/HEAD",
+      "status": "durable"
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": []
+      },
+      "path": "node_modules/x",
+      "status": "durable"
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": [
+          "build"
+        ]
+      },
+      "path": "build/out.o",
+      "status": "scratch"
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": [
+          "build"
+        ]
+      },
+      "path": "pkg/build/x",
+      "status": "scratch"
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": [
+          "data/raw"
+        ]
+      },
+      "path": "data/raw/x",
+      "status": "scratch"
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": [
+          "data/raw"
+        ]
+      },
+      "path": "lib/data/raw/x",
+      "status": "durable"
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": [
+          "build"
+        ],
+        "include": [
+          "build/report.html"
+        ]
+      },
+      "path": "build/report.html",
+      "status": "scratch"
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": [
+          "build/*"
+        ],
+        "include": [
+          "build/report.html"
+        ]
+      },
+      "path": "build/report.html",
+      "status": "durable"
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": [
+          "build/*"
+        ],
+        "include": [
+          "build/report.html"
+        ]
+      },
+      "path": "build/out.o",
+      "status": "scratch"
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": [
+          "*.log"
+        ],
+        "include": [
+          "keep.log"
+        ]
+      },
+      "path": "keep.log",
+      "status": "durable"
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": [
+          "*.log"
+        ],
+        "include": [
+          "keep.log"
+        ]
+      },
+      "path": "a.log",
+      "status": "scratch"
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": [
+          "*.log"
+        ],
+        "include": [
+          "keep.log"
+        ]
+      },
+      "path": "logs/b.log",
+      "status": "scratch"
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": [
+          "node_modules"
+        ],
+        "include": [
+          "vendor/node_modules"
+        ]
+      },
+      "path": "vendor/node_modules/x",
+      "status": "durable"
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": [
+          "node_modules"
+        ],
+        "include": [
+          "vendor/node_modules"
+        ]
+      },
+      "path": "web/node_modules/x",
+      "status": "scratch"
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": [
+          ".*"
+        ],
+        "include": [
+          ".git"
+        ]
+      },
+      "path": ".env",
+      "status": "scratch"
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": [
+          ".*"
+        ],
+        "include": [
+          ".git"
+        ]
+      },
+      "path": ".git/HEAD",
+      "status": "durable"
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": [
+          "**"
+        ],
+        "include": [
+          ".git"
+        ]
+      },
+      "path": "src/a.py",
+      "status": "scratch"
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": [
+          "**"
+        ],
+        "include": [
+          ".git"
+        ]
+      },
+      "path": ".git/objects/ab",
+      "status": "durable"
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": [
+          "cache/**"
+        ]
+      },
+      "path": "cache",
+      "status": "scratch"
+    },
+    {
+      "sync": {
+        "mode": "command",
+        "exclude": [
+          "cache/**"
+        ]
+      },
+      "path": "cache/x/y",
+      "status": "scratch"
     }
   ]
 }

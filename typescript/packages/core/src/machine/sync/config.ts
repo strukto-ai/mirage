@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import * as z from 'zod'
+import { fnmatchcase } from '../../utils/fnmatch.ts'
 import { isPlainObject } from '../../utils/records.ts'
 import { MOUNT_SYNC_MODES, type MountSyncConfig } from './types.ts'
 
@@ -31,6 +32,27 @@ export function globError(pattern: string): string | undefined {
   return undefined
 }
 
+/** What a synced mount excludes when its config names no `exclude`. */
+export const DEFAULT_EXCLUDE: readonly string[] = Object.freeze([
+  'node_modules',
+  '__pycache__',
+  '.venv',
+])
+
+// A pattern matches the one-component path `.git` when its parts other than
+// `**` are at most one component that matches `.git`.
+function matchesRootGit(patterns: readonly string[]): boolean {
+  return patterns.some((pattern) => {
+    const parts = pattern.split('/').filter((part) => part !== '**')
+    return parts.length === 0 || (parts.length === 1 && fnmatchcase('.git', parts[0] ?? ''))
+  })
+}
+
+/** Whether these rules would make the replica's own `.git` scratch. */
+export function excludesGit(exclude: readonly string[], include: readonly string[]): boolean {
+  return matchesRootGit(exclude) && !matchesRootGit(include)
+}
+
 const globs = z.array(
   z.string().superRefine((glob, context) => {
     const message = globError(glob)
@@ -39,9 +61,11 @@ const globs = z.array(
 )
 const SCHEMA = z.strictObject({
   mode: z.enum(MOUNT_SYNC_MODES),
-  exclude: globs.default([]),
+  exclude: globs.optional(),
   include: globs.default([]),
-}) satisfies z.ZodType<MountSyncConfig>
+}) satisfies z.ZodType<
+  Omit<MountSyncConfig, 'exclude'> & { readonly exclude?: readonly string[] | undefined }
+>
 
 export function checkMountSync(value: unknown, where = 'sync'): MountSyncConfig {
   if (value === false) throw new Error(`${where}: false is invalid; use sync: never`)
@@ -56,9 +80,13 @@ export function checkMountSync(value: unknown, where = 'sync'): MountSyncConfig 
       .join(', ')
     throw new Error(`${where}: ${detail}`)
   }
-  const { mode, exclude, include } = parsed.data
+  const { mode, include } = parsed.data
+  const exclude = parsed.data.exclude ?? (mode === 'never' ? [] : [...DEFAULT_EXCLUDE])
   if (mode === 'never' && (exclude.length > 0 || include.length > 0)) {
     throw new Error(`${where}: never does not accept non-empty exclude or include`)
+  }
+  if (excludesGit(exclude, include)) {
+    throw new Error(`${where}: exclude must not exclude .git unless include keeps it`)
   }
   return Object.freeze({
     mode,

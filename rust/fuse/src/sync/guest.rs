@@ -92,7 +92,11 @@ pub struct Sealed {
     pub image: bool,
     pub baseline: String,
     pub carry: Option<Value>,
+    /// The top-most scratch entries the capture left out.
     pub scratch_set: Vec<String>,
+    /// The top-most stored paths the archive removes because the rules now
+    /// exclude them; they stay on the machine.
+    pub excluded: Vec<String>,
 }
 
 impl Sealed {
@@ -111,6 +115,7 @@ impl Sealed {
         reply.insert("blockers".into(), Value::Array(self.blockers.clone()));
         reply.insert("carry".into(), json!(self.carry));
         reply.insert("scratch".into(), json!(self.scratch_set));
+        reply.insert("excluded".into(), json!(self.excluded));
         reply
     }
 }
@@ -969,6 +974,7 @@ impl Guest {
                 baseline: proposed,
                 carry,
                 scratch_set: captured.scratch,
+                excluded: captured.excluded,
             })
         })();
         let _ = fs::remove_dir_all(&stage);

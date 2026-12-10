@@ -167,19 +167,6 @@ impl Pattern {
         expand_stars(&self.parts, &mut states);
         states.contains(&self.parts.len())
     }
-
-    /// Whether this anchored pattern can match a path below the folder
-    /// `path` because the folder's components match the pattern's leading
-    /// components one for one. An unanchored pattern, or one whose prefix
-    /// holds `**`, never reaches into a pruned folder.
-    pub fn reaches_into(&self, path: &[&str]) -> bool {
-        self.anchored()
-            && self.parts.len() > path.len()
-            && self.parts[..path.len()]
-                .iter()
-                .zip(path)
-                .all(|(part, name)| part != "**" && component(name, part))
-    }
 }
 
 fn expand_stars(parts: &[String], states: &mut Vec<usize>) {
@@ -193,15 +180,29 @@ fn expand_stars(parts: &[String], states: &mut Vec<usize>) {
     }
 }
 
-/// The scratch rules one capture applies: `include` before `exclude`.
+/// The scratch rules one capture applies. A path under an included folder
+/// or matching `include` is durable; otherwise one matching `exclude` is
+/// scratch, with everything under it; any other path is durable.
 #[derive(Clone, Debug, Default)]
 pub struct Rules {
     pub include: Vec<Pattern>,
     pub exclude: Vec<Pattern>,
 }
 
+/// What the rules make of one path whose parent folder is durable.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Status {
+    /// Durable; `included` when an `include` covers it, and so everything
+    /// under it.
+    Durable {
+        included: bool,
+    },
+    Scratch,
+}
+
 impl Rules {
-    /// Parses the wire's `{"exclude": [...], "include": [...]}`.
+    /// Parses the wire's `{"exclude": [...], "include": [...]}`, refusing
+    /// rules under which the replica's own `.git` would be scratch.
     pub fn parse(value: &serde_json::Value) -> Result<Self> {
         let bad = || Failure::new("bad_request", "Invalid scratch rules");
         let object = value.as_object().ok_or_else(bad)?;
@@ -222,25 +223,29 @@ impl Rules {
                 })
                 .collect()
         };
-        Ok(Self {
+        let rules = Self {
             include: list("include")?,
             exclude: list("exclude")?,
-        })
+        };
+        if rules.status(&[".git"], false) == Status::Scratch {
+            return Err(Failure::new(
+                "bad_request",
+                "Scratch rules must not exclude .git",
+            ));
+        }
+        Ok(rules)
     }
 
-    pub fn included(&self, path: &[&str]) -> bool {
-        self.include.iter().any(|pattern| pattern.matches(path))
-    }
-
-    pub fn excluded(&self, path: &[&str]) -> bool {
-        self.exclude.iter().any(|pattern| pattern.matches(path))
-    }
-
-    /// Whether an anchored `include` names a path below the folder `path`.
-    pub fn reaches_into(&self, path: &[&str]) -> bool {
-        self.include
-            .iter()
-            .any(|pattern| pattern.reaches_into(path))
+    /// The status of `path` (its components), whose parent folder is
+    /// durable and `in_included` when an `include` covers that folder.
+    pub fn status(&self, path: &[&str], in_included: bool) -> Status {
+        if in_included || self.include.iter().any(|p| p.matches(path)) {
+            Status::Durable { included: true }
+        } else if self.exclude.iter().any(|p| p.matches(path)) {
+            Status::Scratch
+        } else {
+            Status::Durable { included: false }
+        }
     }
 }
 
@@ -284,19 +289,50 @@ mod tests {
         assert!(component("", "*"));
     }
 
+    /// The rules a table case's `sync` block gives the guest: an omitted
+    /// `exclude` is the shared default, as the hosts resolve it.
+    fn rules_of(table: &Value, sync: &Value) -> Result<Rules> {
+        let exclude = sync
+            .get("exclude")
+            .unwrap_or(&table["default_exclude"])
+            .clone();
+        let include = sync.get("include").cloned().unwrap_or(Value::Array(vec![]));
+        Rules::parse(&serde_json::json!({"exclude": exclude, "include": include}))
+    }
+
+    /// Whether `path` is durable, as the walk decides it: neither it nor
+    /// any folder above it is scratch.
+    fn durable(rules: &Rules, path: &[&str]) -> bool {
+        let mut in_included = false;
+        for end in 1..=path.len() {
+            match rules.status(&path[..end], in_included) {
+                Status::Scratch => return false,
+                Status::Durable { included } => in_included = included,
+            }
+        }
+        true
+    }
+
     #[test]
-    fn reaches_only_through_an_anchored_prefix_without_double_star() {
-        let rules = Rules {
-            include: vec![Pattern::new("build/report.html"), Pattern::new("*.whl")],
-            exclude: vec![Pattern::new("build")],
-        };
-        assert!(rules.reaches_into(&["build"]));
-        assert!(!rules.reaches_into(&["dist"]));
-        assert!(!Pattern::new("**/report.html").reaches_into(&["build"]));
-        assert!(Pattern::new("b*/report.html").reaches_into(&["build"]));
-        let nested = Pattern::new("packages/*/dist/manifest.json");
-        assert!(nested.reaches_into(&["packages", "core", "dist"]));
-        assert!(!nested.reaches_into(&["packages", "core", "build"]));
-        assert!(!nested.reaches_into(&["packages", "core", "dist", "manifest.json"]));
+    fn gives_each_path_the_shared_status() {
+        let table = cases();
+        for case in table["status"].as_array().unwrap() {
+            let rules = rules_of(&table, &case["sync"]).unwrap();
+            let path: Vec<&str> = case["path"].as_str().unwrap().split('/').collect();
+            let expected = case["status"] == "durable";
+            assert_eq!(durable(&rules, &path), expected, "{case}");
+        }
+    }
+
+    #[test]
+    fn refuses_rules_that_exclude_git() {
+        let table = cases();
+        for case in table["configs"].as_array().unwrap() {
+            if case["sync"]["mode"] == "never" {
+                continue;
+            }
+            let parsed = rules_of(&table, &case["sync"]);
+            assert_eq!(parsed.is_err(), case["error"] == "git", "{case}");
+        }
     }
 }

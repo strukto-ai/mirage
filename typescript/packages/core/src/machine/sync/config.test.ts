@@ -14,26 +14,47 @@
 
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { checkMountSync, dumpMountSync } from './config.ts'
+import { checkMountSync, DEFAULT_EXCLUDE, dumpMountSync } from './config.ts'
 
 interface GlobCase {
   pattern: string
   error: string | null
 }
 
-const GLOB_CASES = (
-  JSON.parse(
-    readFileSync(
-      new URL('../../../../../../integ/config/sync-globs.json', import.meta.url),
-      'utf8',
-    ),
-  ) as { grammar: GlobCase[] }
-).grammar
+interface ConfigCase {
+  sync: Record<string, unknown>
+  exclude: string[] | null
+  error: string | null
+}
+
+const SYNC_GLOBS = JSON.parse(
+  readFileSync(new URL('../../../../../../integ/config/sync-globs.json', import.meta.url), 'utf8'),
+) as { grammar: GlobCase[]; default_exclude: string[]; configs: ConfigCase[] }
+const GLOB_CASES = SYNC_GLOBS.grammar
 
 describe('checkMountSync', () => {
-  it.each(['lifecycle', 'command', 'never'])('fills the glob defaults for %s', (mode) => {
-    expect(checkMountSync(mode)).toEqual({ mode, exclude: [], include: [] })
+  it.each(['lifecycle', 'command'])('fills the glob defaults for %s', (mode) => {
+    expect(checkMountSync(mode)).toEqual({ mode, exclude: [...DEFAULT_EXCLUDE], include: [] })
   })
+
+  it('fills empty globs for never', () => {
+    expect(checkMountSync('never')).toEqual({ mode: 'never', exclude: [], include: [] })
+  })
+
+  it('uses the shared default exclude list', () => {
+    expect([...DEFAULT_EXCLUDE]).toEqual(SYNC_GLOBS.default_exclude)
+  })
+
+  it.each(SYNC_GLOBS.configs.map((c) => [JSON.stringify(c.sync), c] as const))(
+    'follows the shared config case %s',
+    (_, c) => {
+      if (c.error === null) {
+        expect(checkMountSync(c.sync).exclude).toEqual(c.exclude)
+      } else {
+        expect(() => checkMountSync(c.sync)).toThrow(/must not exclude \.git/)
+      }
+    },
+  )
 
   it.each([
     [null, /must be lifecycle/],
@@ -75,7 +96,12 @@ describe('checkMountSync', () => {
 
   describe.each(['exclude', 'include'])('%s follows the guest glob grammar', (field) => {
     it.each(GLOB_CASES.map((c) => [JSON.stringify(c.pattern), c] as const))('%s', (_, c) => {
-      const value = { mode: 'command', [field]: [c.pattern] }
+      // Keep .git so a glob that matches it tests the grammar alone.
+      const value = {
+        mode: 'command',
+        ...(field === 'exclude' ? { include: ['.git'] } : {}),
+        [field]: [c.pattern],
+      }
       if (c.error === null) {
         expect(checkMountSync(value)[field as 'exclude' | 'include']).toEqual([c.pattern])
       } else {

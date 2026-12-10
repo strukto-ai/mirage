@@ -2,20 +2,19 @@
 //! against the acknowledged baseline, and write what changed as an
 //! `MSYNC1` delta.
 //!
-//! Precedence, first match wins: `.git` and paths durable in the
-//! baseline; `include`; then `exclude` and automatic scratch. The walk
-//! prunes a scratch folder and enters it again only for a durable
-//! descendant or an anchored `include` whose leading components match it.
-//! A durable path that vanished while its inode appears in scratch moved
-//! there when its kind, size, mtime and content match, and stays durable.
+//! A path's status follows the path and the rules alone: a path under an
+//! included folder or matching `include` is durable, one matching
+//! `exclude` is scratch, and any other is durable. The walk never enters
+//! a scratch folder. Moves are not tracked: a durable file that moved
+//! into scratch is removed, and one renamed in durable space is new.
 //!
 //! Every durable file is read and hashed on every capture.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Read, Write};
-use std::os::fd::{AsFd, BorrowedFd};
+use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStrExt;
 
 use rustix::fs::Mode;
@@ -23,55 +22,30 @@ use sha2::{Digest as _, Sha256};
 
 use super::baseline::{Baseline, Record};
 use super::failure::{Failure, Result};
-use super::pattern::Rules;
+use super::pattern::{Rules, Status};
 use super::tree::{Info, Kind, Tree, join, no_entry, read_flags, split, stat_at, stat_fd};
 
-/// The most entries one capture may walk, the move search included.
+/// The most entries one capture may walk.
 pub const WALK_LIMIT: u64 = 1_000_000;
 const READ_BYTES: usize = 256 * 1024;
-const CACHE_SIGNATURE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
 
 /// What a capture found: the resulting tree's records, the delta from the
-/// old baseline, and the scratch set.
+/// old baseline, and what the rules left out.
 pub struct Captured {
     pub baseline: Baseline,
     changes: Vec<Change>,
-    /// The top-most excluded entries: folders the walk pruned or entered
-    /// only for durable paths, and excluded files.
+    /// The top-most scratch entries: excluded folders, which the walk
+    /// never enters, and excluded files.
     pub scratch: Vec<String>,
+    /// The top-most stored paths the delta removes although they are still
+    /// on the machine, because the rules now exclude them.
+    pub excluded: Vec<String>,
 }
 
 /// One delta record, in archive order.
 enum Change {
     Remove(String),
     Put(String),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Boundary {
-    None,
-    Include,
-    Exclude,
-}
-
-struct Visible {
-    info: Info,
-    structural: bool,
-}
-
-struct Walk<'a> {
-    tree: &'a Tree,
-    baseline: &'a Baseline,
-    rules: &'a Rules,
-    ancestors: HashSet<&'a str>,
-    durable_ids: HashSet<(u64, u64)>,
-    visible: HashMap<String, Visible>,
-    candidates: HashMap<(u64, u64), Vec<(String, Info)>>,
-    pruned: Vec<String>,
-    /// The top-most excluded folders, pruned or entered for a durable
-    /// descendant or an anchored `include`.
-    scratch: Vec<String>,
-    walked: u64,
 }
 
 fn limit(message: &str) -> Failure {
@@ -82,104 +56,49 @@ fn ambiguous(path: &str, message: &str) -> Failure {
     Failure::new("capture_ambiguous", message.to_owned()).with("path", path)
 }
 
-fn kind_of(fd: BorrowedFd<'_>, name: &str) -> Result<Option<Kind>> {
-    match stat_at(fd, OsStr::new(name)) {
-        Ok(info) => Ok(Some(info.kind())),
-        Err(errno) if no_entry(errno) => Ok(None),
-        Err(errno) => Err(errno.into()),
-    }
+fn invalid_path() -> Failure {
+    Failure::new("archive", "Invalid MSYNC1 archive").with("reason", "path")
 }
 
-/// Whether the folder open at `fd`, named `name`, is automatic scratch.
-fn auto_scratch(name: &[u8], fd: BorrowedFd<'_>) -> Result<bool> {
-    if name == b"node_modules" || name == b"__pycache__" {
-        return Ok(true);
-    }
-    if kind_of(fd, "pyvenv.cfg")? == Some(Kind::File)
-        || kind_of(fd, "conda-meta")? == Some(Kind::Directory)
-    {
-        return Ok(true);
-    }
-    if kind_of(fd, "CACHEDIR.TAG")? != Some(Kind::File) {
-        return Ok(false);
-    }
-    let marker = match rustix::fs::openat(fd, "CACHEDIR.TAG", read_flags(), Mode::empty()) {
-        Ok(marker) => marker,
-        Err(errno) if no_entry(errno) => return Ok(false),
-        Err(errno) => return Err(errno.into()),
-    };
-    let mut head = Vec::with_capacity(CACHE_SIGNATURE.len());
-    File::from(marker)
-        .take(CACHE_SIGNATURE.len() as u64)
-        .read_to_end(&mut head)?;
-    Ok(head == CACHE_SIGNATURE)
+/// The durable entries of the tree and its top-most scratch entries.
+struct Walk {
+    durable: HashMap<String, Info>,
+    scratch: Vec<String>,
+    walked: u64,
 }
 
-impl<'a> Walk<'a> {
-    fn new(tree: &'a Tree, baseline: &'a Baseline, rules: &'a Rules) -> Self {
-        let mut ancestors = HashSet::new();
-        for record in &baseline.records {
-            let mut path = record.path.as_str();
-            while let Some((parent, _)) = path.rsplit_once('/') {
-                ancestors.insert(parent);
-                path = parent;
-            }
-        }
-        Self {
-            tree,
-            baseline,
-            rules,
-            ancestors,
-            durable_ids: baseline.records.iter().map(Record::id).collect(),
-            visible: HashMap::new(),
-            candidates: HashMap::new(),
-            pruned: Vec::new(),
+impl Walk {
+    fn run(tree: &Tree, baseline: &Baseline, rules: &Rules) -> Result<Self> {
+        let mut walk = Self {
+            durable: HashMap::new(),
             scratch: Vec::new(),
             walked: 0,
-        }
-    }
-
-    fn count(&mut self) -> Result<()> {
-        self.walked += 1;
-        if self.walked > WALK_LIMIT {
-            return Err(limit("Capture walk limit exceeded"));
-        }
-        Ok(())
-    }
-
-    fn add(&mut self, path: String, info: Info, structural: bool) -> Result<()> {
-        if path.len() > msync::PATH_BYTES {
-            return Err(Failure::new("archive", "Invalid MSYNC1 archive").with("reason", "path"));
-        }
-        if info.kind() != Kind::Symlink && !(0..=msync::MAX_MTIME as i128).contains(&info.mtime_ns)
-        {
-            return Err(limit("Replica mtime exceeds the archive range"));
-        }
-        let structural = structural && info.kind() == Kind::Directory;
-        self.visible.insert(path, Visible { info, structural });
-        if self.visible.len() as u64 > msync::ENTRY_LIMIT {
-            return Err(limit("Capture entry limit exceeded"));
-        }
-        Ok(())
-    }
-
-    fn scan_visible(&mut self) -> Result<()> {
-        let mut stack = vec![(String::new(), Boundary::None)];
-        while let Some((parent, inherited)) = stack.pop() {
-            let fd = self.tree.directory(&parent)?;
+        };
+        // Each folder to read, and whether it sits in an included folder.
+        let mut stack = vec![(String::new(), false)];
+        while let Some((parent, in_included)) = stack.pop() {
+            let fd = tree.directory(&parent)?;
             for name in super::tree::names(fd.as_fd())? {
-                self.count()?;
+                walk.walked += 1;
+                if walk.walked > WALK_LIMIT {
+                    return Err(limit("Capture walk limit exceeded"));
+                }
                 let info = match stat_at(fd.as_fd(), OsStr::from_bytes(&name)) {
-                    Ok(info) => self.tree.check_device(info)?,
+                    Ok(info) => tree.check_device(info)?,
                     Err(errno) if no_entry(errno) => continue,
                     Err(errno) => return Err(errno.into()),
                 };
                 let text = String::from_utf8_lossy(&name).into_owned();
                 let path = join(&parent, &text);
-                let old = self.baseline.get(&path);
-                let kind = info.kind();
-                if kind == Kind::Special {
-                    if old.is_some() {
+                let parts: Vec<&str> = path.split('/').collect();
+                let Status::Durable { included } = rules.status(&parts, in_included) else {
+                    if std::str::from_utf8(&name).is_ok() {
+                        walk.scratch.push(path);
+                    }
+                    continue;
+                };
+                if info.kind() == Kind::Special {
+                    if baseline.get(&path).is_some() {
                         return Err(Failure::new(
                             "special_replaced",
                             "Special file replaces a durable entry",
@@ -188,190 +107,26 @@ impl<'a> Walk<'a> {
                     }
                     continue;
                 }
-                if self.durable_ids.contains(&info.id()) && old.map(Record::id) != Some(info.id()) {
-                    self.candidates
-                        .entry(info.id())
-                        .or_default()
-                        .push((path.clone(), info));
+                if std::str::from_utf8(&name).is_err() || path.len() > msync::PATH_BYTES {
+                    return Err(invalid_path());
                 }
-                let parts: Vec<&str> = path.split('/').collect();
-                let mut boundary = inherited;
-                if boundary == Boundary::Include || name == b".git" || self.rules.included(&parts) {
-                    boundary = Boundary::Include;
-                } else if boundary == Boundary::Exclude || self.rules.excluded(&parts) {
-                    boundary = Boundary::Exclude;
-                }
-                let structural = kind == Kind::Directory
-                    && old.is_none_or(|old| old.structural || old.kind != Kind::Directory);
-                let child = if kind == Kind::Directory {
-                    match rustix::fs::openat(
-                        &fd,
-                        OsStr::from_bytes(&name),
-                        super::tree::dir_flags(),
-                        Mode::empty(),
-                    ) {
-                        Ok(child) => Some(child),
-                        Err(errno) if no_entry(errno) => continue,
-                        Err(errno) => return Err(errno.into()),
-                    }
-                } else {
-                    None
-                };
-                if boundary == Boundary::None
-                    && structural
-                    && let Some(child) = &child
-                    && auto_scratch(&name, child.as_fd())?
+                if info.kind() != Kind::Symlink
+                    && !(0..=msync::MAX_MTIME as i128).contains(&info.mtime_ns)
                 {
-                    boundary = Boundary::Exclude;
+                    return Err(limit("Replica mtime exceeds the archive range"));
                 }
-                let retained = boundary != Boundary::Exclude || old.is_some();
-                if std::str::from_utf8(&name).is_err() {
-                    if retained {
-                        return Err(Failure::new("archive", "Invalid MSYNC1 archive")
-                            .with("reason", "path"));
-                    }
-                    continue;
+                if info.kind() == Kind::Directory {
+                    stack.push((path.clone(), included));
                 }
-                if retained {
-                    self.add(
-                        path.clone(),
-                        info,
-                        boundary == Boundary::Exclude && structural,
-                    )?;
-                }
-                let top_excluded = boundary == Boundary::Exclude && inherited != Boundary::Exclude;
-                if top_excluded && kind != Kind::Directory && !retained {
-                    self.scratch.push(path.clone());
-                }
-                if kind == Kind::Directory {
-                    if top_excluded {
-                        self.scratch.push(path.clone());
-                    }
-                    if boundary != Boundary::Exclude
-                        || self.ancestors.contains(path.as_str())
-                        || self.rules.reaches_into(&parts)
-                    {
-                        stack.push((path, boundary));
-                    } else {
-                        self.pruned.push(path);
-                    }
+                walk.durable.insert(path, info);
+                if walk.durable.len() as u64 > msync::ENTRY_LIMIT {
+                    return Err(limit("Capture entry limit exceeded"));
                 }
             }
         }
-        Ok(())
+        walk.scratch.sort();
+        Ok(walk)
     }
-
-    /// Finds where each durable path that vanished went, searching pruned
-    /// folders only while one is unaccounted for.
-    fn find_moves(&mut self) -> Result<()> {
-        let mut wanted: HashMap<(u64, u64), Vec<&Record>> = HashMap::new();
-        for record in &self.baseline.records {
-            if self.visible.get(&record.path).map(|v| v.info.id()) != Some(record.id()) {
-                wanted.entry(record.id()).or_default().push(record);
-            }
-        }
-        if wanted.is_empty() {
-            return Ok(());
-        }
-        let first_wanted = || {
-            wanted
-                .values()
-                .flatten()
-                .map(|record| record.path.as_str())
-                .min()
-                .unwrap_or("")
-                .to_owned()
-        };
-        let pruned = std::mem::take(&mut self.pruned);
-        let mut found: Vec<(String, Info)> = Vec::new();
-        let mut walked = self.walked;
-        for branch in &pruned {
-            let searched = self.tree.descendants(branch, |path, info| {
-                walked += 1;
-                if walked > WALK_LIMIT {
-                    return Err(limit("Move search limit exceeded"));
-                }
-                if wanted.contains_key(&info.id()) {
-                    found.push((path.to_owned(), info));
-                }
-                Ok(())
-            });
-            if let Err(failure) = searched {
-                if failure.code == "limit" || failure.code == "io" {
-                    return Err(ambiguous(
-                        &first_wanted(),
-                        "Cannot establish where a durable entry moved",
-                    ));
-                }
-                return Err(failure);
-            }
-        }
-        self.walked = walked;
-        self.pruned = pruned;
-        for (path, info) in found {
-            self.candidates
-                .entry(info.id())
-                .or_default()
-                .push((path, info));
-        }
-        for (id, rows) in &wanted {
-            let mut moves = Vec::new();
-            for (path, info) in self.candidates.get(id).into_iter().flatten() {
-                if rows
-                    .iter()
-                    .any(|record| same_object(self.tree, record, path, info).unwrap_or(false))
-                {
-                    moves.push((path.clone(), *info));
-                }
-            }
-            if moves.len() > 1 || (!moves.is_empty() && rows.len() > 1) {
-                let path = rows.iter().map(|r| r.path.as_str()).min().unwrap_or("");
-                return Err(ambiguous(path, "Durable inode has several possible paths"));
-            }
-            for (path, info) in moves {
-                if !self.visible.contains_key(&path) {
-                    self.add(path, info, true)?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn add_ancestors(&mut self) -> Result<()> {
-        let paths: Vec<String> = self.visible.keys().cloned().collect();
-        for path in paths {
-            let mut current = path.as_str();
-            while let Some((parent, _)) = current.rsplit_once('/') {
-                if self.visible.contains_key(parent) {
-                    break;
-                }
-                let info = self
-                    .tree
-                    .info(parent)?
-                    .ok_or_else(|| ambiguous(parent, "Folder vanished during capture"))?;
-                self.add(parent.to_owned(), info, true)?;
-                current = parent;
-            }
-        }
-        Ok(())
-    }
-}
-
-/// Whether the candidate at `path` is the object `record` names, not a
-/// new one on a reused inode: the same kind and mtime and, for a file,
-/// the same size and content.
-fn same_object(tree: &Tree, record: &Record, path: &str, info: &Info) -> Result<bool> {
-    if record.kind != info.kind() {
-        return Ok(false);
-    }
-    if record.kind == Kind::File {
-        if record.size != info.size || record.mtime_ns != info.mtime_ns {
-            return Ok(false);
-        }
-        let (_, digest) = read_file(tree, path, info, &mut io::sink())?;
-        return Ok(digest == record.sha256);
-    }
-    Ok(record.mtime_ns == info.mtime_ns)
 }
 
 /// Reads the file at `path` into `sink`, refusing one that is not the
@@ -433,24 +188,19 @@ fn readlink(tree: &Tree, path: &str) -> Result<Vec<u8>> {
 /// Walks `tree`, hashes every durable file, and compares the result with
 /// `baseline`.
 pub fn capture(tree: &Tree, baseline: &Baseline, rules: &Rules) -> Result<Captured> {
-    let mut walk = Walk::new(tree, baseline, rules);
-    walk.scan_visible()?;
-    walk.find_moves()?;
-    walk.add_ancestors()?;
     let Walk {
-        visible,
-        mut scratch,
-        ..
-    } = walk;
-    let mut paths: Vec<&str> = visible
+        durable, scratch, ..
+    } = Walk::run(tree, baseline, rules)?;
+    let mut paths: Vec<&str> = durable
         .keys()
         .map(String::as_str)
         .chain(baseline.records.iter().map(|r| r.path.as_str()))
         .collect();
     paths.sort_by(|a, b| msync::compare_paths(a, b));
     paths.dedup();
-    let mut records = Vec::with_capacity(visible.len());
+    let mut records = Vec::with_capacity(durable.len());
     let mut changes = Vec::new();
+    let mut excluded = Vec::new();
     let mut omitted: Option<String> = None;
     for path in paths {
         if omitted
@@ -460,14 +210,15 @@ pub fn capture(tree: &Tree, baseline: &Baseline, rules: &Rules) -> Result<Captur
             continue;
         }
         let old = baseline.get(path);
-        let Some(seen) = visible.get(path) else {
+        let Some(&info) = durable.get(path) else {
+            if tree.info(path)?.is_some() {
+                excluded.push(path.to_owned());
+            }
             changes.push(Change::Remove(path.to_owned()));
             omitted = Some(format!("{path}/"));
             continue;
         };
-        let info = seen.info;
         let mut record = Record::from_info(path.to_owned(), &info);
-        record.structural = seen.structural;
         match info.kind() {
             Kind::Symlink => {
                 record.target = readlink(tree, path)?;
@@ -492,11 +243,11 @@ pub fn capture(tree: &Tree, baseline: &Baseline, rules: &Rules) -> Result<Captur
         }
         records.push(record);
     }
-    scratch.sort();
     Ok(Captured {
         baseline: Baseline::new(records),
         changes,
         scratch,
+        excluded,
     })
 }
 
@@ -587,7 +338,7 @@ impl<'a, W: Write> Archive<'a, W> {
         let info = self
             .tree
             .info(path)?
-            .filter(|info| info.id() == record.id())
+            .filter(|info| info.kind() == Kind::File)
             .ok_or_else(|| ambiguous(path, "File changed during capture"))?;
         let mut body = Body {
             encoder: &mut self.encoder,
@@ -629,34 +380,5 @@ impl<W: Write> Write for Body<'_, W> {
 
     fn flush(&mut self) -> io::Result<()> {
         self.out.flush()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn temp_tree(name: &str, content: &[u8]) -> (std::path::PathBuf, Tree) {
-        let dir = std::env::temp_dir().join(format!("mirage-scan-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("f"), content).unwrap();
-        let tree = Tree::open(&dir, None).unwrap();
-        (dir, tree)
-    }
-
-    #[test]
-    fn takes_a_reused_inode_for_the_same_object_only_by_content() {
-        let (dir, tree) = temp_tree("content", b"same");
-        let now = tree.info("f").unwrap().unwrap();
-        let mut old = Record::from_info("f".into(), &now);
-        old.sha256 = Sha256::digest(b"same").into();
-        assert!(same_object(&tree, &old, "f", &now).unwrap());
-        old.sha256 = Sha256::digest(b"diff").into();
-        assert!(!same_object(&tree, &old, "f", &now).unwrap());
-        let mut older = Record::from_info("f".into(), &now);
-        older.mtime_ns -= 1;
-        assert!(!same_object(&tree, &older, "f", &now).unwrap());
-        let _ = std::fs::remove_dir_all(dir);
     }
 }

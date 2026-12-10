@@ -20,8 +20,6 @@ const MAGIC: &[u8; 8] = b"MSYNCBL1";
 pub struct Record {
     pub path: String,
     pub kind: Kind,
-    pub dev: u64,
-    pub ino: u64,
     pub perm: u16,
     pub mtime_ns: i128,
     pub size: u64,
@@ -29,9 +27,6 @@ pub struct Record {
     pub sha256: [u8; 32],
     /// A link's literal target; empty for other kinds.
     pub target: Vec<u8>,
-    /// A folder emitted only as the ancestor of a durable entry; its new
-    /// children still follow the scratch rules.
-    pub structural: bool,
 }
 
 impl Record {
@@ -39,8 +34,6 @@ impl Record {
         Self {
             path,
             kind: info.kind(),
-            dev: info.dev,
-            ino: info.ino,
             perm: info.perm(),
             mtime_ns: info.mtime_ns,
             size: if info.kind() == Kind::File {
@@ -50,12 +43,7 @@ impl Record {
             },
             sha256: [0; 32],
             target: Vec::new(),
-            structural: false,
         }
-    }
-
-    pub fn id(&self) -> (u64, u64) {
-        (self.dev, self.ino)
     }
 
     /// The `MSYNC1` entry this record publishes.
@@ -139,9 +127,6 @@ impl Baseline {
                 Kind::Symlink => 2,
                 Kind::Special => 3,
             });
-            out.push(u8::from(record.structural));
-            out.extend_from_slice(&record.dev.to_be_bytes());
-            out.extend_from_slice(&record.ino.to_be_bytes());
             out.extend_from_slice(&record.perm.to_be_bytes());
             out.extend_from_slice(&record.mtime_ns.to_be_bytes());
             out.extend_from_slice(&record.size.to_be_bytes());
@@ -220,22 +205,14 @@ impl Reader<'_> {
             2 => Kind::Symlink,
             _ => Kind::Special,
         };
-        let structural = match self.take::<1>()?[0] {
-            0 => false,
-            1 => true,
-            _ => return None,
-        };
         Some(Record {
             path,
             kind,
-            dev: self.u64()?,
-            ino: self.u64()?,
             perm: u16::from_be_bytes(self.take()?),
             mtime_ns: i128::from_be_bytes(self.take()?),
             size: self.u64()?,
             sha256: self.take()?,
             target: self.bytes()?,
-            structural,
         })
     }
 }
@@ -248,14 +225,11 @@ mod tests {
         Record {
             path: path.into(),
             kind,
-            dev: 1,
-            ino: 2,
             perm: 0o644,
             mtime_ns: 5,
             size: 7,
             sha256: [8; 32],
             target: b"t".to_vec(),
-            structural: false,
         }
     }
 
@@ -267,10 +241,7 @@ mod tests {
         let baseline = Baseline::new(vec![
             record("a/b", Kind::File),
             record("a", Kind::Directory),
-            Record {
-                structural: true,
-                ..record("a-b", Kind::Symlink)
-            },
+            record("a-b", Kind::Symlink),
         ]);
         let path = dir.join("baseline-1");
         baseline.write(&path).unwrap();

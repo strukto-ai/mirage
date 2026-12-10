@@ -577,10 +577,7 @@ pub fn apply(
         match entry {
             msync::Entry::File(file) => record.sha256 = file.sha256.0,
             msync::Entry::Symlink(link) => record.target = link.target.as_bytes().to_vec(),
-            msync::Entry::Directory(_) => {
-                record.structural = current.get(path).is_none_or(|old| old.structural);
-            }
-            msync::Entry::Remove(_) => {}
+            msync::Entry::Directory(_) | msync::Entry::Remove(_) => {}
         }
         records.push(record);
     }

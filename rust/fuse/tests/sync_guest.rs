@@ -20,6 +20,14 @@ const INCARNATION: &str = "0123456789abcdef0123456789abcdef";
 const NONCE: &str = "n0nce";
 const PART_BYTES: usize = 4_194_304;
 
+/// The scratch rules a host sends for a config that names no `exclude`:
+/// the shared default list.
+fn default_scratch() -> Value {
+    let table: Value =
+        serde_json::from_str(include_str!("../../../integ/config/sync-globs.json")).unwrap();
+    json!({"exclude": table["default_exclude"], "include": []})
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -325,7 +333,7 @@ impl Guest {
             "v": 1, "root": "work", "incarnation": INCARNATION, "run": run,
             "generation": self.generation, "epoch": self.epoch, "head": self.head,
             "nonce": NONCE, "cwd": self.replica.to_string_lossy(),
-            "scratch": {"exclude": [], "include": []},
+            "scratch": default_scratch(),
         });
         if let Some(receipt) = self.receipt.clone() {
             request["ack"] = receipt;
@@ -412,7 +420,7 @@ impl Guest {
     fn capture(&self, attempt: &str, base: u64) -> Value {
         self.control(json!({
             "op": "capture", "root": "work", "incarnation": INCARNATION, "epoch": 1,
-            "attempt": attempt, "base": base, "scratch": {"exclude": [], "include": []},
+            "attempt": attempt, "base": base, "scratch": default_scratch(),
         }))
     }
 
@@ -992,7 +1000,7 @@ fn replays_an_ack_after_a_crash() {
 }
 
 #[test]
-fn keeps_a_durable_file_moved_into_scratch_durable() {
+fn publishes_a_delete_for_a_file_moved_into_an_excluded_folder() {
     let mut guest = Guest::new("move");
     guest.hydrate(&[
         ("src", Node::Directory),
@@ -1003,65 +1011,126 @@ fn keeps_a_durable_file_moved_into_scratch_durable() {
         json!({}),
         "mkdir node_modules && mv src/a.py node_modules/a.py",
     );
-    assert_eq!(
-        paths(&moved.entries()),
-        ["node_modules", "node_modules/a.py", "src", "-src/a.py"]
-    );
+    assert_eq!(paths(&moved.entries()), ["src", "-src/a.py"]);
+    assert_eq!(moved.frame["sealed"]["scratch"], json!(["node_modules"]));
+    assert_eq!(moved.frame["sealed"]["excluded"], json!([]));
     let edited = guest.exec("r2", json!({}), "echo 'print(2)' >> node_modules/a.py");
-    assert_eq!(paths(&edited.entries()), ["node_modules/a.py"]);
-    let sibling = guest.exec("r3", json!({}), "echo x > node_modules/b.py");
-    assert_eq!(paths(&sibling.entries()), ["node_modules"]);
-    assert_eq!(sibling.frame["sealed"]["scratch"], json!(["node_modules"]));
+    assert_eq!(edited.frame["sealed"]["noop"], true);
+    let renamed = guest.exec("r3", json!({}), "mv node_modules/a.py src/b.py");
+    assert_eq!(paths(&renamed.entries()), ["src", "src/b.py"]);
     assert_eq!(guest.durable(), guest.model);
 
     let mut fresh = Guest::new("move-hydrate");
     let files: Vec<(String, Node)> = guest.model.0.clone().into_iter().collect();
     let borrowed: Vec<(&str, Node)> = files.iter().map(|(p, n)| (p.as_str(), n.clone())).collect();
     fresh.hydrate(&borrowed);
-    assert!(fresh.replica.join("node_modules/a.py").exists());
-    assert!(!fresh.replica.join("node_modules/b.py").exists());
+    assert!(!fresh.replica.join("node_modules").exists());
     assert_eq!(fresh.durable(), guest.model);
-    let later = fresh.exec("r1", json!({}), "echo y > node_modules/c.py");
-    assert_eq!(paths(&later.entries()), ["node_modules"]);
-    assert!(!fresh.model.0.contains_key("node_modules/c.py"));
 }
 
 #[test]
-fn takes_a_moved_and_edited_file_as_new_content() {
-    let mut guest = Guest::new("move-edit");
+fn deletes_and_lists_a_stored_path_the_rules_now_exclude() {
+    let mut guest = Guest::new("now-excluded");
     guest.hydrate(&[
-        ("src", Node::Directory),
-        ("src/a.py", Node::File(b"print(1)\n".to_vec())),
+        ("vendor", Node::Directory),
+        ("vendor/node_modules", Node::Directory),
+        ("vendor/node_modules/x.js", Node::File(b"x\n".to_vec())),
+        ("app.log", Node::File(b"log\n".to_vec())),
+        ("keep.py", Node::File(b"k\n".to_vec())),
     ]);
-    let moved = guest.exec(
-        "r1",
-        json!({}),
-        "mkdir node_modules && mv src/a.py node_modules/a.py \
-         && echo 'print(2)' >> node_modules/a.py",
+    let kept =
+        json!({"scratch": {"exclude": ["node_modules"], "include": ["vendor/node_modules"]}});
+    let quiet = guest.exec("r1", kept.clone(), "true");
+    assert_eq!(quiet.frame["sealed"]["noop"], true, "{}", quiet.frame);
+
+    let dropped = guest.exec("r2", json!({}), "true");
+    assert_eq!(paths(&dropped.entries()), ["-vendor/node_modules"]);
+    assert_eq!(
+        dropped.frame["sealed"]["excluded"],
+        json!(["vendor/node_modules"])
     );
-    assert_eq!(paths(&moved.entries()), ["src", "-src/a.py"]);
-    assert_eq!(moved.frame["sealed"]["scratch"], json!(["node_modules"]));
+    assert!(guest.replica.join("vendor/node_modules/x.js").exists());
+    assert_eq!(guest.durable(), guest.model);
+
+    let logs = guest.exec(
+        "r3",
+        json!({"scratch": {"exclude": ["*.log"], "include": []}}),
+        "true",
+    );
+    assert_eq!(
+        paths(&logs.entries()),
+        [
+            "-app.log",
+            "vendor/node_modules",
+            "vendor/node_modules/x.js"
+        ]
+    );
+    assert_eq!(logs.frame["sealed"]["excluded"], json!(["app.log"]));
     assert_eq!(guest.durable(), guest.model);
 }
 
 #[test]
-fn leaves_new_scratch_out_and_reports_it() {
+fn follows_the_path_rules_and_reports_scratch() {
     let mut guest = Guest::new("scratch");
     guest.hydrate(&[]);
     let outcome = guest.exec(
         "r1",
-        json!({"scratch": {"exclude": ["build", "*.log"], "include": ["b*/report.html"]}}),
-        "mkdir -p node_modules/x build && touch node_modules/x/i.js build/out.o build/report.html \
-         && mkdir -p .venv && touch .venv/pyvenv.cfg app.log && echo k > keep",
+        json!({"scratch": {
+            "exclude": ["node_modules", "__pycache__", ".venv", "build/*", "*.log"],
+            "include": ["build/report.html", "keep.log"],
+        }}),
+        "mkdir -p node_modules/x build src/__pycache__ .venv env && touch node_modules/x/i.js \
+         build/out.o build/report.html src/__pycache__/a.pyc .venv/pyvenv.cfg env/pyvenv.cfg \
+         app.log keep.log",
     );
     assert_eq!(
         paths(&outcome.entries()),
-        ["build", "build/report.html", "keep"]
+        [
+            "build",
+            "build/report.html",
+            "env",
+            "env/pyvenv.cfg",
+            "keep.log",
+            "src",
+        ]
     );
     assert_eq!(
         outcome.frame["sealed"]["scratch"],
-        json!([".venv", "app.log", "build", "node_modules"])
+        json!([
+            ".venv",
+            "app.log",
+            "build/out.o",
+            "node_modules",
+            "src/__pycache__"
+        ])
     );
+    assert_eq!(outcome.frame["sealed"]["excluded"], json!([]));
+}
+
+#[test]
+fn refuses_rules_that_exclude_git() {
+    let mut guest = Guest::new("git");
+    guest.hydrate(&[]);
+    let reply = guest.control(json!({
+        "op": "capture", "root": "work", "incarnation": INCARNATION, "epoch": 1,
+        "attempt": "c1", "base": 1, "scratch": {"exclude": [".*"], "include": []},
+    }));
+    assert_eq!(reply["error"]["code"], "bad_request", "{reply}");
+    let request = guest.request(
+        "r1",
+        json!({"scratch": {"exclude": [".git"], "include": []}}),
+    );
+    let refused = guest.exec_command(&request, "touch ran").output().unwrap();
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("must not exclude .git"));
+    assert!(!guest.replica.join("ran").exists());
+    let kept = guest.exec(
+        "r2",
+        json!({"scratch": {"exclude": [".*"], "include": [".git"]}}),
+        "mkdir .git && echo ref > .git/HEAD && echo s > .env",
+    );
+    assert_eq!(paths(&kept.entries()), [".git", ".git/HEAD"]);
+    assert_eq!(kept.frame["sealed"]["scratch"], json!([".env"]));
 }
 
 #[test]

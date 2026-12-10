@@ -4,7 +4,6 @@
 
 use std::ffi::OsStr;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags};
@@ -277,33 +276,5 @@ impl Tree {
             Err(errno) if no_entry(errno) => Ok(None),
             Err(errno) => Err(errno.into()),
         }
-    }
-
-    /// Every entry below the folder at `path`, depth first, with its info.
-    pub fn descendants(
-        &self,
-        path: &str,
-        mut visit: impl FnMut(&str, Info) -> Result<()>,
-    ) -> Result<()> {
-        let mut stack = vec![path.to_owned()];
-        while let Some(parent) = stack.pop() {
-            let fd = self.directory(&parent)?;
-            for name in names(fd.as_fd())? {
-                let Ok(text) = std::str::from_utf8(&name) else {
-                    continue;
-                };
-                let info = match stat_at(fd.as_fd(), OsStr::from_bytes(&name)) {
-                    Ok(info) => self.check_device(info)?,
-                    Err(errno) if no_entry(errno) => continue,
-                    Err(errno) => return Err(errno.into()),
-                };
-                let child = join(&parent, text);
-                if info.kind() == Kind::Directory {
-                    stack.push(child.clone());
-                }
-                visit(&child, info)?;
-            }
-        }
-        Ok(())
     }
 }
