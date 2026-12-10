@@ -1,0 +1,202 @@
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+import { SyncArchiveError } from './errors.ts'
+import {
+  type ArchiveControl,
+  type ArchiveEvent,
+  type ArchiveRecord,
+  decodeArchive,
+  encodeArchive,
+} from './sync_archive.ts'
+
+interface Part {
+  readonly hex?: string
+  readonly repeat?: string
+  readonly count?: number
+  readonly width?: number
+  readonly frame?: string
+}
+
+interface Case {
+  readonly name: string
+  readonly reason?: string
+  readonly sha256: string
+  readonly parts: readonly (string | Part)[]
+}
+
+const CORPUS = JSON.parse(
+  readFileSync(new URL('../../../../../rust/msync/tests/corpus.json', import.meta.url), 'utf8'),
+) as Case[]
+
+const enc = new TextEncoder()
+
+function hex(text: string): Uint8Array {
+  return Uint8Array.from(text.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16))
+}
+
+function frame(text: string): Uint8Array {
+  const body = enc.encode(text)
+  const out = new Uint8Array(4 + body.byteLength)
+  new DataView(out.buffer).setUint32(0, body.byteLength)
+  out.set(body, 4)
+  return out
+}
+
+function bytesOf(c: Case): Uint8Array {
+  const pieces: Uint8Array[] = []
+  for (const part of c.parts) {
+    if (typeof part === 'string') pieces.push(enc.encode(part))
+    else if (part.hex !== undefined) pieces.push(hex(part.hex))
+    else if (part.repeat !== undefined) {
+      const unit = hex(part.repeat)
+      for (let i = 0; i < (part.count ?? 0); i += 1) pieces.push(unit)
+    } else if (part.count !== undefined) {
+      for (let i = 0; i < part.count; i += 1) {
+        const index = String(i).padStart(part.width ?? 0, '0')
+        pieces.push(frame((part.frame ?? '').replaceAll('{index}', index)))
+      }
+    } else pieces.push(frame(part.frame ?? ''))
+  }
+  const out = new Uint8Array(pieces.reduce((n, p) => n + p.byteLength, 0))
+  let at = 0
+  for (const piece of pieces) {
+    out.set(piece, at)
+    at += piece.byteLength
+  }
+  return out
+}
+
+// eslint-disable-next-line @typescript-eslint/require-await -- The decoder reads an async source.
+async function* chunked(bytes: Uint8Array, size: number): AsyncGenerator<Uint8Array> {
+  for (let at = 0; at < bytes.byteLength; at += size) yield bytes.slice(at, at + size)
+}
+
+async function collect<T>(source: AsyncIterable<T>): Promise<T[]> {
+  const out: T[] = []
+  for await (const item of source) out.push(item)
+  return out
+}
+
+function join(chunks: readonly Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(chunks.reduce((n, c) => n + c.byteLength, 0))
+  let at = 0
+  for (const chunk of chunks) {
+    out.set(chunk, at)
+    at += chunk.byteLength
+  }
+  return out
+}
+
+/** The control record and the entries, with their bodies, of decoded events. */
+function recordsOf(events: readonly ArchiveEvent[]): [ArchiveControl, ArchiveRecord[]] {
+  const control = events[0] as ArchiveControl
+  const records: { entry: ArchiveRecord['entry']; body: Uint8Array[] }[] = []
+  for (const event of events.slice(1)) {
+    if (event.type === 'body') records[records.length - 1]?.body.push(event.data)
+    else if (event.type !== 'end' && event.type !== 'control')
+      records.push({ entry: event, body: [] })
+  }
+  return [control, records.map((r) => ({ entry: r.entry, body: join(r.body) }))]
+}
+
+describe('sync archive corpus', () => {
+  it('holds the 64 cases at their digests', () => {
+    expect(CORPUS).toHaveLength(64)
+    for (const c of CORPUS) {
+      expect(createHash('sha256').update(bytesOf(c)).digest('hex'), c.name).toBe(c.sha256)
+    }
+  })
+
+  it('decodes each case as its reason says, whatever the chunking', async () => {
+    for (const c of CORPUS) {
+      const bytes = bytesOf(c)
+      for (const size of [1, 7, 4096, Math.max(bytes.byteLength, 1)]) {
+        const decoded = collect(decodeArchive(chunked(bytes, size)))
+        if (c.reason !== undefined) {
+          await expect(decoded, `${c.name} by ${String(size)}`).rejects.toEqual(
+            new SyncArchiveError(c.reason),
+          )
+          continue
+        }
+        const [control, records] = recordsOf(await decoded)
+        const again = join(await collect(encodeArchive(control, records)))
+        expect(again, `${c.name} by ${String(size)}`).toEqual(bytes)
+      }
+    }
+  })
+})
+
+describe('encodeArchive', () => {
+  const control: ArchiveControl = {
+    type: 'control',
+    purpose: 'apply',
+    root: 'main',
+    incarnation: '0123456789abcdef0123456789abcdef',
+    epoch: null,
+    attempt: null,
+    base: 3,
+    target: 4,
+  }
+
+  it('writes what decodeArchive reads back', async () => {
+    const body = enc.encode('hello\n')
+    const sha256 = createHash('sha256').update(body).digest('hex')
+    const records: ArchiveRecord[] = [
+      { entry: { type: 'directory', path: 'a', mode: 0o755, mtimeNs: 10n ** 18n } },
+      {
+        entry: { type: 'file', path: 'a/f', mode: 0o644, mtimeNs: 2n, size: 6, sha256 },
+        body: chunked(body, 2),
+      },
+      { entry: { type: 'symlink', path: 'b', target: '../x' } },
+      { entry: { type: 'remove', path: 'c' } },
+    ]
+    const archive = join(await collect(encodeArchive(control, records)))
+    const events = await collect(decodeArchive(archive))
+    expect(events.map((e) => e.type)).toEqual([
+      'control',
+      'directory',
+      'file',
+      'body',
+      'symlink',
+      'remove',
+      'end',
+    ])
+    expect(events[0]).toEqual(control)
+    expect(events[1]).toEqual(records[0]?.entry)
+    expect(events[3]).toEqual({ type: 'body', data: body })
+  })
+
+  it('refuses a body that does not match its digest', async () => {
+    const records: ArchiveRecord[] = [
+      {
+        entry: {
+          type: 'file',
+          path: 'f',
+          mode: 0o644,
+          mtimeNs: 1n,
+          size: 1,
+          sha256: '0'.repeat(64),
+        },
+        body: enc.encode('x'),
+      },
+    ]
+    await expect(collect(encodeArchive(control, records))).rejects.toEqual(
+      new SyncArchiveError('digest'),
+    )
+  })
+})

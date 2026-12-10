@@ -27,7 +27,7 @@ use commands::cli::builtin::ntn::json_validate;
 use commands::spec::scan;
 use core::email::mime;
 use core::lancedb::lance_query;
-use io::network;
+use io::{network, sync_archive};
 use policy::document;
 use utils::{compress, glob, quote, regex, sanitize, width};
 use workspace::executor::builtins::printf;
@@ -164,6 +164,8 @@ pub fn open(kind: &str, config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         "jq" => jq::open_main(config),
         "look" => look::open(config),
         "mime" => mime::open(config),
+        "msync_decode" => sync_archive::open_decode(config),
+        "msync_encode" => sync_archive::open_encode(config),
         "network" => network::open(config),
         "cat" => cat::open(config),
         "nl" => nl::open(config),

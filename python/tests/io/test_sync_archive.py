@@ -1,0 +1,161 @@
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+
+from mirage.io.errors import SyncArchiveError
+from mirage.io.sync_archive import (
+    ArchiveBody,
+    ArchiveControl,
+    ArchiveDirectory,
+    ArchiveEnd,
+    ArchiveFile,
+    ArchiveRecord,
+    ArchiveRemove,
+    ArchiveSymlink,
+    decode_archive,
+    encode_archive,
+)
+
+CORPUS = json.loads(
+    (
+        Path(__file__).resolve().parents[3]
+        / "rust"
+        / "msync"
+        / "tests"
+        / "corpus.json"
+    ).read_text()
+)
+
+
+def _frame(text: str) -> bytes:
+    body = text.encode()
+    return len(body).to_bytes(4, "big") + body
+
+
+def _bytes_of(case: dict) -> bytes:
+    out = bytearray()
+    for part in case["parts"]:
+        if isinstance(part, str):
+            out += part.encode()
+        elif "hex" in part:
+            out += bytes.fromhex(part["hex"])
+        elif "repeat" in part:
+            out += bytes.fromhex(part["repeat"]) * part["count"]
+        elif "count" in part:
+            for index in range(part["count"]):
+                out += _frame(
+                    part["frame"].replace(
+                        "{index}", str(index).zfill(part["width"])
+                    )
+                )
+        else:
+            out += _frame(part["frame"])
+    return bytes(out)
+
+
+async def _chunked(data: bytes, size: int):
+    for at in range(0, len(data), size):
+        yield data[at : at + size]
+
+
+async def _collect(source) -> list:
+    return [item async for item in source]
+
+
+def _records_of(events: list) -> tuple[ArchiveControl, list[ArchiveRecord]]:
+    control = events[0]
+    entries: list[tuple[object, bytearray]] = []
+    for event in events[1:]:
+        if isinstance(event, ArchiveBody):
+            entries[-1][1].extend(event.data)
+        elif not isinstance(event, ArchiveEnd):
+            entries.append((event, bytearray()))
+    return control, [
+        ArchiveRecord(entry=entry, body=bytes(body)) for entry, body in entries
+    ]
+
+
+def test_corpus_holds_its_cases_at_their_digests():
+    assert len(CORPUS) == 64
+    for case in CORPUS:
+        assert hashlib.sha256(_bytes_of(case)).hexdigest() == case["sha256"], (
+            case["name"]
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [1, 7, 4096, None])
+async def test_each_case_decodes_as_its_reason_says(size):
+    for case in CORPUS:
+        data = _bytes_of(case)
+        chunks = _chunked(data, size or max(len(data), 1))
+        if "reason" in case:
+            with pytest.raises(SyncArchiveError) as refused:
+                await _collect(decode_archive(chunks))
+            assert refused.value.reason == case["reason"], case["name"]
+            continue
+        control, records = _records_of(await _collect(decode_archive(chunks)))
+        again = b"".join(await _collect(encode_archive(control, records)))
+        assert again == data, case["name"]
+
+
+CONTROL = ArchiveControl(
+    purpose="apply",
+    root="main",
+    incarnation="0123456789abcdef0123456789abcdef",
+    base=3,
+    target=4,
+)
+
+
+@pytest.mark.asyncio
+async def test_encode_writes_what_decode_reads_back():
+    body = b"hello\n"
+    records = [
+        ArchiveRecord(
+            entry=ArchiveDirectory(path="a", mode=0o755, mtime_ns=10**18)
+        ),
+        ArchiveRecord(
+            entry=ArchiveFile(
+                path="a/f",
+                mode=0o644,
+                mtime_ns=2,
+                size=6,
+                sha256=hashlib.sha256(body).hexdigest(),
+            ),
+            body=_chunked(body, 2),
+        ),
+        ArchiveRecord(entry=ArchiveSymlink(path="b", target="../x")),
+        ArchiveRecord(entry=ArchiveRemove(path="c")),
+    ]
+    archive = b"".join(await _collect(encode_archive(CONTROL, records)))
+    events = await _collect(decode_archive(archive))
+    assert [event.type for event in events] == [
+        "control",
+        "directory",
+        "file",
+        "body",
+        "symlink",
+        "remove",
+        "end",
+    ]
+    assert events[0] == CONTROL
+    assert events[1] == records[0].entry
+    assert events[3] == ArchiveBody(body)
+
+
+@pytest.mark.asyncio
+async def test_encode_refuses_a_body_that_does_not_match_its_digest():
+    records = [
+        ArchiveRecord(
+            entry=ArchiveFile(
+                path="f", mode=0o644, mtime_ns=1, size=1, sha256="0" * 64
+            ),
+            body=b"x",
+        )
+    ]
+    with pytest.raises(SyncArchiveError) as refused:
+        await _collect(encode_archive(CONTROL, records))
+    assert refused.value.reason == "digest"
