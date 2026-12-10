@@ -202,8 +202,8 @@ impl Tree {
 
     /// Confirms the root path still names the folder held open.
     pub fn verify(&self) -> Result<()> {
-        match rustix::fs::statat(CWD, &self.path, AtFlags::SYMLINK_NOFOLLOW) {
-            Ok(stat) if (stat.st_dev as u64, { stat.st_ino }) == self.id() => Ok(()),
+        match stat_at(CWD, self.path.as_os_str()) {
+            Ok(info) if info.id() == self.id() => Ok(()),
             Ok(_) => Err(Failure::new(
                 "swapped_root",
                 "Replica root identity changed",
