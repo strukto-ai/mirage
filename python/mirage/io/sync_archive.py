@@ -13,12 +13,19 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
-from collections.abc import AsyncIterable, AsyncIterator, Iterable
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterable,
+    AsyncIterator,
+    Generator,
+    Iterable,
+)
 from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Any, Literal
 
 from mirage.io.errors import SyncArchiveError
+from mirage.io.stream import close_quietly
 from mirage.io.types import ByteSource
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.stream import run_stream
@@ -270,16 +277,27 @@ async def _framing(
         }
     )
     if isinstance(records, AsyncIterable):
-        async for record in records:
-            async for chunk in _record_bytes(record):
-                yield chunk
+        async_records = aiter(records)
+        try:
+            async for record in async_records:
+                async with aclosing(_record_bytes(record)) as chunks:
+                    async for chunk in chunks:
+                        yield chunk
+        finally:
+            await close_quietly(async_records)
     else:
-        for record in records:
-            async for chunk in _record_bytes(record):
-                yield chunk
+        sync_records = iter(records)
+        try:
+            for record in sync_records:
+                async with aclosing(_record_bytes(record)) as chunks:
+                    async for chunk in chunks:
+                        yield chunk
+        finally:
+            if isinstance(sync_records, Generator):
+                sync_records.close()
 
 
-async def _record_bytes(record: ArchiveRecord) -> AsyncIterator[bytes]:
+async def _record_bytes(record: ArchiveRecord) -> AsyncGenerator[bytes, None]:
     yield _framed(_header_of(record.entry))
     remaining = (
         record.entry.size if isinstance(record.entry, ArchiveFile) else 0
@@ -292,12 +310,16 @@ async def _record_bytes(record: ArchiveRecord) -> AsyncIterator[bytes]:
             yield body
         return
     if body is not None:
-        async for chunk in body:
-            remaining -= len(chunk)
-            if remaining < 0:
-                raise SyncArchiveError("size")
-            if chunk:
-                yield chunk
+        body_chunks = aiter(body)
+        try:
+            async for chunk in body_chunks:
+                remaining -= len(chunk)
+                if remaining < 0:
+                    raise SyncArchiveError("size")
+                if chunk:
+                    yield chunk
+        finally:
+            await close_quietly(body_chunks)
     if remaining != 0:
         raise SyncArchiveError("size")
 

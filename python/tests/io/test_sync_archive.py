@@ -203,3 +203,37 @@ async def test_encode_refuses_a_short_body_before_pulling_the_next_record():
     with pytest.raises(SyncArchiveError) as refused:
         await _collect(encode_archive(CONTROL, records()))
     assert refused.value.reason == "size"
+
+
+@pytest.mark.asyncio
+async def test_encode_closes_active_producers_when_closed():
+    closed = []
+
+    async def body():
+        try:
+            yield b"x"
+            yield b"y"
+        finally:
+            closed.append("body")
+
+    chunks = body()
+
+    async def records():
+        try:
+            digest = hashlib.sha256(b"xy").hexdigest()
+            yield ArchiveRecord(ArchiveFile("f", 0o644, 1, 2, digest), chunks)
+        finally:
+            closed.append("records")
+
+    source = records()
+    archive = encode_archive(CONTROL, source)
+    try:
+        await anext(archive)
+        await anext(archive)
+        assert await anext(archive) == b"x"
+        await archive.aclose()
+        assert closed == ["body", "records"]
+    finally:
+        await archive.aclose()
+        await chunks.aclose()
+        await source.aclose()

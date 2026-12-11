@@ -250,4 +250,45 @@ describe('encodeArchive', () => {
       new SyncArchiveError('size'),
     )
   })
+
+  it('closes active producers when closed', async () => {
+    const closed: string[] = []
+    const data = enc.encode('xy')
+    const sha256 = createHash('sha256').update(data).digest('hex')
+
+    async function* body(): AsyncGenerator<Uint8Array> {
+      try {
+        yield* chunked(data, 1)
+      } finally {
+        closed.push('body')
+      }
+    }
+
+    const chunks = body()
+
+    function* records(): Generator<ArchiveRecord> {
+      try {
+        yield {
+          entry: { type: 'file', path: 'f', mode: 0o644, mtimeNs: 1n, size: 2, sha256 },
+          body: chunks,
+        }
+      } finally {
+        closed.push('records')
+      }
+    }
+
+    const source = records()
+    const archive = encodeArchive(control, source)
+    try {
+      await archive.next()
+      await archive.next()
+      expect((await archive.next()).value).toEqual(enc.encode('x'))
+      await archive.return(undefined)
+      expect(closed).toEqual(['body', 'records'])
+    } finally {
+      await archive.return(undefined)
+      await chunks.return(undefined)
+      source.return(undefined)
+    }
+  })
 })
