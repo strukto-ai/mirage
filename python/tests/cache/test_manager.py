@@ -16,7 +16,6 @@ import asyncio
 import gc
 from collections.abc import AsyncIterator
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -98,7 +97,8 @@ def test_write_evicts_file_and_parent_listing():
 async def test_a_created_row_lives_no_longer_than_the_read_limit():
     # A store whose own lifetime is a day must not keep the listing a
     # create starts past the mount's read limit.
-    index = RAMIndexCacheStore(ttl=86400)
+    clock = ManualClock(start=1000.0)
+    index = RAMIndexCacheStore(ttl=86400, clock=clock)
     manager = CacheManager(RAMFileCacheStore(), index, "/data/", True)
     row = FileStat(name="new.txt", type=FileType.FILE, size=1)
     await manager.invalidate(
@@ -106,8 +106,8 @@ async def test_a_created_row_lives_no_longer_than_the_read_limit():
     )
     listing = await index.list_dir("/data")
     assert listing.partial_entries == ["/data/new.txt"]
-    lifetime = index._expiry["/data"] - datetime.now(timezone.utc)
-    assert lifetime <= timedelta(seconds=DEFAULT_READ_TTL)
+    clock.advance(DEFAULT_READ_TTL)
+    assert (await index.list_dir("/data")).status == LookupStatus.EXPIRED
 
 
 @pytest.mark.asyncio

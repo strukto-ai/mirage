@@ -396,8 +396,32 @@ describe('a lock-held view', () => {
   })
 })
 
-it('filters batch paths before and after the read', async () => {
+// Ownership a callback decides key by key is asked of it for each key; only
+// a view told its prefix and nested mounts say it all reads in one call.
+it('never reads a key the callback refuses', async () => {
   const store = new RAMIndexCacheStore()
+  await store.setDir('/data', [
+    ['open', ROW.with({ name: 'open' })],
+    ['private', ROW.with({ name: 'private' })],
+  ])
+  const view = new IndexView(
+    store,
+    new RAMFileCacheStore(),
+    '/data',
+    (key) => key !== '/data/private',
+  )
+  expect(await view.storedStat('/data/private')).toBeNull()
+  expect(await view.storedTree('/data')).toBeNull()
+  expect([...(await view.getMany(['/data/open', '/data/private'])).keys()]).toEqual(['/data/open'])
+})
+
+// An awaiting store read is a window a mount can retire in; the RAM store
+// reads in one call, so a store that awaits stands for every other kind.
+it('filters batch paths before and after the read', async () => {
+  const store = new RedisIndexCacheStore({
+    ttl: 600,
+    keyPrefix: `view-batch:${crypto.randomUUID()}:`,
+  })
   const owned = new Set(['/data/a', '/data/retired', '/data/unrequested'])
   let enter = (): void => undefined
   let release = (): void => undefined

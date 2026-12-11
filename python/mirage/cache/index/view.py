@@ -15,6 +15,7 @@
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, nullcontext
 from datetime import datetime, timedelta, timezone
+from typing import cast
 
 from mirage.cache.file.io import mutation_lock
 from mirage.cache.file.mixin import FileCacheMixin
@@ -25,7 +26,9 @@ from mirage.cache.index.config import (
     LookupResult,
     LookupStatus,
 )
+from mirage.cache.index.ram import RAMIndexCacheStore, stat_row
 from mirage.cache.index.store import IndexCacheStore
+from mirage.rs.ram_index import Served, Stored, StoredRow, Terms
 from mirage.types import FileStat
 
 
@@ -52,6 +55,7 @@ class IndexView(IndexCacheStore):
         note_written: Callable[[str], None] | None = None,
         listed_this_command: Callable[[str], bool] | None = None,
         excluded_prefixes: Callable[[], tuple[str, ...]] = tuple,
+        owns_by_prefix: bool = False,
     ) -> None:
         """Args:
         store (IndexCacheStore): the VFS's own index.
@@ -75,6 +79,10 @@ class IndexView(IndexCacheStore):
             running command fetched a folder's listing; None answers False.
         excluded_prefixes (Callable[[], tuple[str, ...]]): live nested
             mount roots protected from recursive deletion.
+        owns_by_prefix (bool): ``owns`` owns exactly the keys under
+            ``prefix`` and outside ``excluded_prefixes``, so a RAM store
+            reads in one call and checks ownership itself; otherwise each
+            key is asked of ``owns``.
         """
         super().__init__(store.clock)
         self._unverified = False
@@ -89,6 +97,7 @@ class IndexView(IndexCacheStore):
         self._note_written = note_written
         self._command_listed = listed_this_command
         self._excluded_prefixes = excluded_prefixes
+        self._owns_by_prefix = owns_by_prefix
 
     @property
     def store(self) -> IndexCacheStore:
@@ -146,6 +155,13 @@ class IndexView(IndexCacheStore):
             )
 
     async def get_many(self, vfs_paths: Sequence[str]) -> dict[str, FileStat]:
+        store = self._ram()
+        if store is not None:
+            async with self._fence():
+                prefix, owned, nested, _, _ = self._terms()
+                return store.rs.get_many(
+                    list(dict.fromkeys(vfs_paths)), prefix, owned, nested
+                )
         async with self._fence():
             paths = [
                 path for path in dict.fromkeys(vfs_paths) if self._owns(path)
@@ -207,6 +223,85 @@ class IndexView(IndexCacheStore):
                     else kept(result.partial_entries),
                 }
             )
+
+    def _ram(self) -> RAMIndexCacheStore | None:
+        """The RAM store this view reads in one call, None where each key's
+        ownership is asked of ``owns`` or the store is another kind."""
+        store = self._store
+        if self._owns_by_prefix and isinstance(store, RAMIndexCacheStore):
+            return store
+        return None
+
+    def _terms(self) -> Terms:
+        """This view's terms on reading a RAM store: its prefix, whether
+        the mount still owns it, the nested mounts, whether the store is
+        unverified, and whether a listing gate is asked."""
+        return (
+            self._prefix,
+            self._owns(self._prefix),
+            self._excluded_prefixes(),
+            self._unverified,
+            self._may_serve_listing is not None,
+        )
+
+    async def _read(
+        self, read: Callable[[Terms, Served, float], StoredRow]
+    ) -> StoredRow:
+        """Read a RAM store under this view's terms, in one call behind
+        the write fence, asking the listing gate of each listing the read
+        would serve and reading again with its answer.
+
+        Args:
+            read (Callable[[Terms, Served, float], StoredRow]): the read,
+                given the terms, the gate's answers so far and the time.
+        """
+        served: Served = []
+        while True:
+            async with self._fence():
+                answer = read(self._terms(), served, self.clock.now())
+            tag, asked = answer
+            gate = self._may_serve_listing
+            if tag != Stored.ASK or gate is None:
+                return answer
+            folder, version, stamp = asked
+            served.append((folder, stamp, await gate(folder, version)))
+
+    async def stored_listing(
+        self, key: str, glob: bool = False
+    ) -> list[str] | None:
+        store = self._ram()
+        if store is None:
+            return await super().stored_listing(key, glob)
+
+        def read(terms: Terms, served: Served, now: float) -> StoredRow:
+            return store.rs.stored_listing(key, glob, *terms, served, now)
+
+        return cast("list[str] | None", (await self._read(read))[1])
+
+    async def stored_stat(
+        self, key: str, proves: Callable[[str], bool] | None = None
+    ) -> FileStat | None:
+        store = self._ram()
+        if store is None:
+            return await super().stored_stat(key, proves)
+
+        def read(terms: Terms, served: Served, now: float) -> StoredRow:
+            return store.rs.stored_stat(key, *terms, served, now)
+
+        tag, row = await self._read(read)
+        return stat_row(tag, row, key, proves)
+
+    async def stored_tree(self, key: str) -> dict[str, FileStat] | None:
+        # A gated tree asks the gate of each folder as the walk reaches it,
+        # which the host's walk does once a folder.
+        store = self._ram()
+        if store is None or self._may_serve_listing is not None:
+            return await super().stored_tree(key)
+
+        def read(terms: Terms, served: Served, now: float) -> StoredRow:
+            return store.rs.stored_tree(key, *terms, served, now)
+
+        return cast("dict[str, FileStat] | None", (await self._read(read))[1])
 
     async def put(self, vfs_path: str, entry: FileStat) -> None:
         async with self._fence():

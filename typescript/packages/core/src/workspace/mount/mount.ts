@@ -139,9 +139,6 @@ import {
   indexKey,
   keepListing,
   keepTree,
-  storedListing,
-  storedStat,
-  storedTree,
   unprovenMiss,
 } from './listing.ts'
 import { coerceReadPolicy } from './read_policy.ts'
@@ -1463,7 +1460,7 @@ export class MountEntry {
    * Mirrors Python's `_stored_row`.
    */
   private async storedRow(index: IndexCacheStore, key: string): Promise<FileStat | null> {
-    return this.whole(await storedStat(index, key, (folder) => this.proves(index, folder)))
+    return this.whole(await index.storedStat(key, (folder) => this.proves(index, folder)))
   }
 
   /**
@@ -1580,10 +1577,10 @@ export class MountEntry {
   ): Promise<string[]> {
     const key = indexKey(this.prefix, path)
     const glob = path.pattern !== null
-    const stored = await storedListing(index, key, glob)
+    const stored = await index.storedListing(key, glob)
     if (stored !== null) return stored
     const handed = await this.handedFor('readdir', path, null, index)
-    const seeded = await storedListing(index, key, glob)
+    const seeded = await index.storedListing(key, glob)
     if (seeded !== null) return seeded
     const refill = await index.refillToken()
     currentCaller().fileSignal?.throwIfAborted()
@@ -1731,8 +1728,8 @@ export class MountEntry {
    */
   private async stored(name: string, scope: PathSpec, index: IndexCacheStore): Promise<unknown> {
     const key = indexKey(this.prefix, scope)
-    if (name === 'readdir') return storedListing(index, key, scope.pattern !== null)
-    if (name === 'read_tree') return this.namesOnly ? null : storedTree(index, key)
+    if (name === 'readdir') return index.storedListing(key, scope.pattern !== null)
+    if (name === 'read_tree') return this.namesOnly ? null : index.storedTree(key)
     if (key === this.rootKey) return null
     const row = await this.storedRow(index, key)
     if (row === null || !this.namesOnly) return row

@@ -14,9 +14,9 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ManualClock } from '../../utils/clock.ts'
-import { LookupStatus } from '../../cache/index/config.ts'
 import { LISTING_TRUST_WINDOW } from '../../cache/index/constants.ts'
 import { RAMIndexCacheStore } from '../../cache/index/ram.ts'
+import { Stored } from '../../rs/ram_index.ts'
 import { RedisIndexCacheStore } from '../../cache/index/redis.ts'
 import type { IndexCacheStore } from '../../cache/index/store.ts'
 import { commandScope } from '../../cache/index/scope.ts'
@@ -133,12 +133,26 @@ function countListDirs(store: IndexCacheStore): string[] {
   return reads
 }
 
-// Keep one row missing however often it is refilled.
+// Keep one row missing from the Rust store however often it is refilled.
 function rowStaysMissing(store: RAMIndexCacheStore, key: string): void {
-  const get = store.get.bind(store)
-  vi.spyOn(store, 'get').mockImplementation(async (path: string) =>
-    path === key ? { status: LookupStatus.NOT_FOUND } : get(path),
-  )
+  const rs = store.rs
+  const get = rs.get.bind(rs)
+  vi.spyOn(rs, 'get').mockImplementation((path) => (path === key ? undefined : get(path)))
+  const storedStat = rs.storedStat.bind(rs)
+  vi.spyOn(rs, 'storedStat').mockImplementation((path, terms, served, now) => {
+    const answer = storedStat(path, terms, served, now)
+    return path === key && answer[0] === Stored.ROW ? [Stored.PASS, null] : answer
+  })
+  const storedTree = rs.storedTree.bind(rs)
+  vi.spyOn(rs, 'storedTree').mockImplementation((path, terms, served, now) => {
+    const answer = storedTree(path, terms, served, now)
+    const stem = path === '/' ? '' : path
+    const hidden =
+      answer[0] === Stored.ROW &&
+      key.startsWith(`${stem}/`) &&
+      answer[1].has(key.slice(stem.length + 1))
+    return hidden ? [Stored.PASS, null] : answer
+  })
 }
 
 async function stored(w: Workspace, key = '/gh'): Promise<string | null> {
@@ -456,9 +470,10 @@ describe('github versions a listing by its head commit', () => {
     }
   })
 
-  // A warm tree walk reads the root listing once: the version the liveness
-  // probe read is the one the in-memory tree is matched against, and the root
-  // stat find and du make reads nothing.
+  // A warm tree walk reads the root listing once, inside the store's own
+  // subtree read: no listing read beside it, the version the liveness probe
+  // read is the one the in-memory tree is matched against, and the root stat
+  // find and du make reads nothing.
   it.each(['find /gh', 'du -a /gh'])('reads the root listing once for a warm %s', async (line) => {
     const w = wsOf(await vfsOf(), ReadPolicy.BOUNDED)
     await out(w, 'ls -R /gh')
@@ -466,7 +481,7 @@ describe('github versions a listing by its head commit', () => {
     const reads = countListDirs(w.registry.mountFor('/gh').indexStore)
     await repo.run.recordRequests()
     await out(w, line)
-    expect(reads.filter((path) => path === '/gh')).toHaveLength(1)
+    expect(reads.filter((path) => path === '/gh')).toHaveLength(0)
     expect(await repo.counts()).toEqual([0, 0, 0])
   })
 

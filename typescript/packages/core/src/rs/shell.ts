@@ -56,6 +56,12 @@ export interface Exports {
   mirage_rs_namespace_walk(handle: number, later: number, len: number): number
   mirage_rs_namespace_stat(handle: number, len: number): number
   mirage_rs_namespace_tree(handle: number, count: number, len: number): number
+  mirage_rs_ram_index_reply(): number
+  mirage_rs_ram_index_get(handle: number, len: number): number
+  mirage_rs_ram_index_stat(handle: number, len: number): number
+  mirage_rs_ram_index_listing(handle: number, len: number): number
+  mirage_rs_ram_index_list(handle: number, len: number): number
+  mirage_rs_ram_index_rows(handle: number, len: number): number
 }
 
 /** The `u32`s one node takes in a parse's table: kind | field << 16 | flags << 24, then spans and links. */
@@ -738,7 +744,7 @@ const closing: number[] = []
 
 /** Run one engine request: its target, operation and arguments; its reply. */
 export function engine(
-  target: 'shell' | 'task' | 'namespace',
+  target: 'shell' | 'task' | 'namespace' | 'ram_index',
   op: string,
   args: readonly Item[],
 ): Item {

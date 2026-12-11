@@ -151,6 +151,9 @@ export class MountRegistry {
   // Moves with every mount and unmount, so a copy of the mount list knows
   // when to take it again.
   private listVersion = 0
+  // Each mount's nested prefixes, by prefix, at the list version they were
+  // read (`excludedPrefixes`).
+  private readonly excluded = new Map<string, readonly [number, readonly string[]]>()
   // `mountRows`, built once per change to the mount list.
   private rowCache: MountRow[] | null = null
   readonly retiringMounts = new Map<BaseVFS, Promise<void>>()
@@ -431,10 +434,30 @@ export class MountRegistry {
             this.descendantMounts(m.prefix).map((entry) => entry.prefix.replace(/\/$/, '')),
           )
       },
-      (folder, version) => this.mayServeListing(m, folder, version),
-      () => this.descendantMounts(m.prefix).map((entry) => entry.prefix.replace(/\/$/, '')),
+      m.read.policy === ReadPolicy.FRESH
+        ? (folder, version) => this.mayServeListing(m, folder, version)
+        : undefined,
+      () => this.excludedPrefixes(m),
       keepsVersions(m.write),
+      true,
     )
+  }
+
+  /**
+   * The prefixes, without their trailing slash, of the mounts under `m` the
+   * current session sees: each owns every key below it, so `m`'s index leaves
+   * them alone. Kept until the list changes while no mount is a view a
+   * callback shows per session. Mirrors Python's `excluded_prefixes`.
+   */
+  excludedPrefixes(m: MountEntry): readonly string[] {
+    const read = (): readonly string[] =>
+      this.descendantMounts(m.prefix).map((entry) => entry.prefix.replace(/\/$/, ''))
+    if (this.mountList.some((entry) => entry.visible !== null)) return read()
+    const held = this.excluded.get(m.prefix)
+    if (held?.[0] === this.listVersion) return held[1]
+    const prefixes = read()
+    this.excluded.set(m.prefix, [this.listVersion, prefixes])
+    return prefixes
   }
 
   constructor(

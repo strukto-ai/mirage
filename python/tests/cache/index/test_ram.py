@@ -29,26 +29,31 @@ def store():
 
 
 @pytest.mark.asyncio
-async def test_entries_stored_in_dict(store):
+async def test_a_put_row_is_the_same_object_back(store):
     entry = FileStat(name="f", type=FileType.FILE, fingerprint="1")
     await store.put("/f.txt", entry)
-    assert "/f.txt" in store._entries
+    assert (await store.get("/f.txt")).entry is entry
+    assert await store.entries() == {"/f.txt": entry}
 
 
 @pytest.mark.asyncio
-async def test_children_stored_in_dict(store):
+async def test_a_listing_names_its_children_by_key(store):
     entry = FileStat(name="f", type=FileType.FILE, fingerprint="1")
     await store.set_dir("/dir", [("f.txt", entry)])
-    assert "/dir" in store._children
-    assert store._children["/dir"] == ["/dir/f.txt"]
+    assert (await store.list_dir("/dir")).entries == ["/dir/f.txt"]
+    assert await store.holds_subtree("/dir")
 
 
 @pytest.mark.asyncio
-async def test_expiry_stored_in_dict(store):
+async def test_a_listing_expires_after_the_store_ttl():
+    clock = ManualClock(start=1000.0)
+    store = RAMIndexCacheStore(ttl=60, clock=clock)
     entry = FileStat(name="f", type=FileType.FILE, fingerprint="1")
     await store.set_dir("/dir", [("f.txt", entry)])
-    assert "/dir" in store._expiry
-    assert isinstance(store._expiry["/dir"], datetime)
+    clock.advance(59)
+    assert (await store.list_dir("/dir")).entries == ["/dir/f.txt"]
+    clock.advance(1)
+    assert (await store.list_dir("/dir")).status == LookupStatus.EXPIRED
 
 
 @pytest.mark.asyncio
@@ -58,8 +63,8 @@ async def test_invalidate_dir_evicts_child_entries(store):
     assert (await store.get("/dir/f.txt")).entry is not None
     await store.invalidate_dir("/dir")
     assert (await store.get("/dir/f.txt")).entry is None
-    assert "/dir" not in store._children
-    assert "/dir" not in store._expiry
+    assert (await store.list_dir("/dir")).status == LookupStatus.NOT_FOUND
+    assert not await store.holds_subtree("/dir")
 
 
 # The distinction the whole github invalidation rests on: `clear` leaves a
@@ -73,7 +78,8 @@ async def test_invalidate_expires_without_discarding(store):
     await store.set_dir("/dir", [("f.txt", entry)])
     await store.invalidate()
     assert (await store.list_dir("/dir")).status == LookupStatus.EXPIRED
-    assert store._children["/dir"] == ["/dir/f.txt"]
+    assert await store.holds_subtree("/dir")
+    assert (await store.get("/dir/f.txt")).entry == entry
     await store.clear()
     assert (await store.list_dir("/dir")).status == LookupStatus.NOT_FOUND
 
@@ -97,23 +103,14 @@ async def test_invalidate_leaves_an_unlisted_directory_absent(store):
 
 
 @pytest.mark.asyncio
-async def test_clear_empties_all_dicts(store):
+async def test_clear_leaves_an_empty_store(store):
     entry = FileStat(name="f", type=FileType.FILE, fingerprint="1")
     await store.put("/f.txt", entry)
     await store.set_dir("/dir", [("f.txt", entry)])
     await store.clear()
-    assert len(store._entries) == 0
-    assert len(store._children) == 0
-    assert len(store._expiry) == 0
-
-
-@pytest.mark.asyncio
-async def test_locks_cleaned_after_clear(store):
-    entry = FileStat(name="f", type=FileType.FILE, fingerprint="1")
-    await store.put("/a", entry)
-    await store.put("/b", entry)
-    await store.clear()
-    assert len(store._key_locks) == 0
+    assert await store.entries() == {}
+    assert (await store.list_dir("/dir")).status == LookupStatus.NOT_FOUND
+    assert not await store.holds_subtree("/")
 
 
 @pytest.mark.asyncio
@@ -122,9 +119,8 @@ async def test_invalidate_prefix_drops_nested_listings(store):
     await store.set_dir("/chan/2026-08-15", [("chat.jsonl", entry)])
     await store.set_dir("/chan/2026-08-15/files", [("a.png", entry)])
     await store.invalidate_prefix("/chan/2026-08-15")
-    assert "/chan/2026-08-15" not in store._children
-    assert "/chan/2026-08-15/files" not in store._children
-    assert "/chan/2026-08-15/files/a.png" not in store._entries
+    assert not await store.holds_subtree("/chan/2026-08-15")
+    assert (await store.get("/chan/2026-08-15/files/a.png")).entry is None
 
 
 @pytest.mark.asyncio
@@ -133,7 +129,9 @@ async def test_invalidate_dir_leaves_nested_listing(store):
     await store.set_dir("/chan/2026-08-15", [("chat.jsonl", entry)])
     await store.set_dir("/chan/2026-08-15/files", [("a.png", entry)])
     await store.invalidate_dir("/chan/2026-08-15")
-    assert "/chan/2026-08-15/files" in store._children
+    assert (await store.list_dir("/chan/2026-08-15/files")).entries == [
+        "/chan/2026-08-15/files/a.png"
+    ]
 
 
 @pytest.mark.asyncio
@@ -142,9 +140,11 @@ async def test_invalidate_prefix_respects_path_boundary(store):
     await store.set_dir("/chan/day", [("a", entry)])
     await store.set_dir("/chan/daytime", [("b", entry)])
     await store.invalidate_prefix("/chan/day")
-    assert "/chan/day" not in store._children
-    assert "/chan/daytime" in store._children
-    assert "/chan/daytime/b" in store._entries
+    assert (await store.list_dir("/chan/day")).status == LookupStatus.NOT_FOUND
+    assert (await store.list_dir("/chan/daytime")).entries == [
+        "/chan/daytime/b"
+    ]
+    assert (await store.get("/chan/daytime/b")).entry == entry
 
 
 def _row(name: str = "c.txt") -> FileStat:
@@ -183,22 +183,30 @@ def test_hints_outside_a_freshness_check_are_refused():
 async def test_an_expired_row_still_hints():
     # The id is confirmed by the backend before anything trusts it, so an
     # expired listing is still a usable address.
-    src = RAMIndexCacheStore(ttl=60)
+    clock = ManualClock(start=1000.0)
+    src = RAMIndexCacheStore(ttl=60, clock=clock)
     await src.set_dir("/m/a", [("c.txt", _row())])
-    src._expiry["/m/a"] = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    clock.advance(61)
+    assert (await src.list_dir("/m/a")).status == LookupStatus.EXPIRED
     scratch = ListingCheckStore(hints=src)
     assert await scratch.hint("/m/a/c.txt") is not None
 
 
 @pytest.mark.asyncio
 async def test_narrow_invalidation_preserves_exact_deadline():
-    store = RAMIndexCacheStore()
-    deadline = datetime.now(timezone.utc) + timedelta(seconds=3600)
+    clock = ManualClock(start=1000.0)
+    store = RAMIndexCacheStore(clock=clock)
+    deadline = datetime.fromtimestamp(1000.0, timezone.utc) + timedelta(
+        seconds=3600
+    )
     await store.set_dir(
         "/repo", [("a", FileStat(name="a", type=FileType.FILE))], deadline
     )
     await store.invalidate_entry("/repo/a")
-    assert store._expiry["/repo"] == deadline
+    clock.advance(3599)
+    assert (await store.list_dir("/repo")).partial_entries == []
+    clock.advance(1)
+    assert (await store.list_dir("/repo")).status == LookupStatus.EXPIRED
 
 
 @pytest.mark.asyncio
@@ -233,36 +241,24 @@ async def test_an_invalidation_after_a_bury_remembers_what_changed(store):
     ]
 
 
+# What each write buries is pinned by the store's own tests in mirage-rs
+# (cache/index/ram.rs); here, the listing the writes leave.
 @pytest.mark.asyncio
-async def test_writes_into_a_large_folder_bury_only_what_they_change(
-    store, monkeypatch
-):
+async def test_writes_into_a_large_folder_leave_the_rest_listed(store):
     rows = [
         (f"f{i}", FileStat(name=f"f{i}", type=FileType.FILE))
         for i in range(200)
     ]
     await store.set_dir("/d", rows)
-    await store.invalidate_entry("/d/f0")
-    sizes = []
-    bury = store._bury
-
-    def counted(folder, paths):
-        sizes.append(len(paths))
-        bury(folder, paths)
-
-    monkeypatch.setattr(store, "_bury", counted)
-    listed = store._children["/d"]
-    for i in range(1, 100):
+    for i in range(100):
         await store.invalidate_entry(f"/d/f{i}")
-    assert max(sizes) <= 1
-    assert store._children["/d"] is listed
     assert (await store.list_dir("/d")).partial_entries == [
         f"/d/f{i}" for i in range(100, 200)
     ]
 
 
 @pytest.mark.asyncio
-async def test_a_folder_refreshed_again_is_queued_once(store):
+async def test_a_folder_refreshed_again_is_buried_once(store):
     sub = FileStat(name="sub", type=FileType.DIRECTORY)
     await store.set_dir(
         "/d", [("a", FileStat(name="a", type=FileType.FILE)), ("sub", sub)]
@@ -270,4 +266,8 @@ async def test_a_folder_refreshed_again_is_queued_once(store):
     await store.invalidate_entry("/d/a")
     for _ in range(50):
         await store.put("/d/sub", sub)
-    assert store._fresh["/d"] == {"/d/sub": None}
+    await store.invalidate_entry("/d/x")
+    assert await store.set_dir("/d", []) == [
+        Evicted("/d/sub", folder=True),
+        Evicted("/d/a", folder=False),
+    ]

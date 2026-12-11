@@ -123,14 +123,15 @@ describe('CacheManager', () => {
   it('keeps a created row no longer than the read limit', async () => {
     // A store whose own lifetime is a day must not keep the listing a create
     // starts past the mount's read limit.
-    const index = new RAMIndexCacheStore({ ttl: 86400 })
+    const clock = new ManualClock(1000)
+    const index = new RAMIndexCacheStore({ ttl: 86400, clock })
     const manager = new CacheManager(new RAMFileCacheStore(), index, '/data/', true)
     const row = new FileStat({ name: 'new.txt', type: FileType.FILE, size: 1 })
     await manager.invalidate('/new.txt', FileChangeKind.CREATE, row)
     const listing = await index.listDir('/data')
     expect(listing.partialEntries).toEqual(['/data/new.txt'])
-    const expiry = (index as unknown as { expiry: Map<string, number> }).expiry.get('/data') ?? 0
-    expect(expiry - Date.now()).toBeLessThanOrEqual(DEFAULT_READ_TTL * 1000)
+    clock.advance(DEFAULT_READ_TTL)
+    expect((await index.listDir('/data')).status).toBe(LookupStatus.EXPIRED)
   })
 
   it('lists the parent again for a created row naming another file', async () => {

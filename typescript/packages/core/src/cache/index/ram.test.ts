@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { FileStat, FileType } from '../../types.ts'
 import { ManualClock } from '../../utils/clock.ts'
 import { LookupStatus } from './config.ts'
@@ -192,7 +192,9 @@ describe('RAMIndexCacheStore', () => {
     ])
   })
 
-  it('writes into a large folder bury only what they change', async () => {
+  // What each write buries is pinned by the store's own tests in mirage-rs
+  // (cache/index/ram.rs); here, the listing the writes leave.
+  it('writes into a large folder leave the rest listed', async () => {
     const store = new RAMIndexCacheStore({ ttl: 60 })
     await store.setDir(
       '/d',
@@ -201,22 +203,13 @@ describe('RAMIndexCacheStore', () => {
         mkEntry(String(i), `f${String(i)}`),
       ]),
     )
-    await store.invalidateEntry('/d/f0')
-    const bury = vi.spyOn(
-      store as unknown as { bury: (folder: string, paths: readonly string[]) => void },
-      'bury',
-    )
-    const children = (store as unknown as { children: Map<string, string[]> }).children
-    const listed = children.get('/d')
-    for (let i = 1; i < 100; i++) await store.invalidateEntry(`/d/f${String(i)}`)
-    expect(Math.max(...bury.mock.calls.map(([, paths]) => paths.length))).toBeLessThanOrEqual(1)
-    expect(children.get('/d')).toBe(listed)
+    for (let i = 0; i < 100; i++) await store.invalidateEntry(`/d/f${String(i)}`)
     expect((await store.listDir('/d')).partialEntries).toEqual(
       Array.from({ length: 100 }, (_, i) => `/d/f${String(i + 100)}`),
     )
   })
 
-  it('a folder refreshed again is queued once', async () => {
+  it('a folder refreshed again is buried once', async () => {
     const store = new RAMIndexCacheStore({ ttl: 60 })
     const sub = new FileStat({ name: 'sub', type: FileType.DIRECTORY })
     await store.setDir('/d', [
@@ -225,7 +218,10 @@ describe('RAMIndexCacheStore', () => {
     ])
     await store.invalidateEntry('/d/a')
     for (let i = 0; i < 50; i++) await store.put('/d/sub', sub)
-    const fresh = (store as unknown as { fresh: Map<string, Set<string>> }).fresh
-    expect([...(fresh.get('/d') ?? [])]).toEqual(['/d/sub'])
+    await store.invalidateEntry('/d/x')
+    expect(await store.setDir('/d', [])).toEqual([
+      { path: '/d/sub', folder: true },
+      { path: '/d/a', folder: false },
+    ])
   })
 })

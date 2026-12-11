@@ -12,12 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { FileStat } from '../../types.ts'
-import { FileType } from '../../types.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
+import { enoent } from '../../errors/fs.ts'
+import { FileStat, FileType } from '../../types.ts'
 import type { Clock } from '../../utils/clock.ts'
-import { underPath } from '../../utils/key_prefix.ts'
-import { KeyLock } from '../lock.ts'
+import { RAMIndex, RAW, Stored, type StoredRow } from '../../rs/ram_index.ts'
 import {
   LookupStatus,
   rowJson,
@@ -26,36 +24,50 @@ import {
   type LookupResult,
 } from './config.ts'
 import { IndexCacheStore } from './store.ts'
-import { rstripSlash } from '../../utils/slash.ts'
 
 /**
- * A folder's tombstones map each child its last full knowledge named to
- * whether it was a folder. Once an invalidation has buried every child of a
- * folder, the folder is in `fresh` with the children added or turned folder
- * since, so the next invalidation buries only those, as burying every child
- * again would have changed nothing else. A child an invalidation removes
- * waits in `dropped` until its folder's list is next read (`listed`), and
- * membership is the folder's flags: a write into a large folder costs what
- * it changes, not its size.
+ * The row a stored stat answers with, null for one the backend must;
+ * rejects with ENOENT where a complete, live listing of the parent leaves
+ * the path out and `proves` says its listing proves it absent.
+ */
+export function statRow(
+  answer: StoredRow<FileStat>,
+  key: string,
+  proves: ((folder: string) => boolean) | null,
+): FileStat | null {
+  if (answer[0] === Stored.ROW) return answer[1] instanceof FileStat ? answer[1] : null
+  if (answer[0] === Stored.ABSENT) {
+    const folder = key.slice(0, key.lastIndexOf('/')) || '/'
+    if (proves === null || proves(folder)) throw enoent(key)
+  }
+  return null
+}
+
+function stamp(at: Date | null | undefined): number | null {
+  return at === null || at === undefined ? null : at.getTime() / 1000
+}
+
+function rowsOf(entries: readonly (readonly [string, FileStat])[]): [string, FileStat, boolean][] {
+  return entries.map(([name, row]) => [name, row, row.type === FileType.DIRECTORY])
+}
+
+/**
+ * In-memory index cache, kept by mirage-rs (`rs`). Each path's row, each
+ * folder's listing and the tombstones a complete re-list diffs against live
+ * in the Rust store; the rows are this host's own objects. An invalidation in
+ * a large folder buries what changed since the last one, not every child,
+ * and a stored stat, listing or subtree read is one call.
  */
 export class RAMIndexCacheStore extends IndexCacheStore {
-  readonly ttl: number
-  private readonly entryMap = new Map<string, FileStat>()
-  private readonly children = new Map<string, string[]>()
-  private readonly folderFlags = new Map<string, Map<string, boolean>>()
-  private readonly expiry = new Map<string, number>()
-  private readonly partial = new Set<string>()
-  private readonly windowed = new Set<string>()
-  private readonly tombstones = new Map<string, Map<string, boolean>>()
-  private readonly fresh = new Map<string, Set<string>>()
-  private readonly dropped = new Map<string, Set<string>>()
-  private readonly versions = new Map<string, string>()
-  private observation = 0
-  private readonly lock = new KeyLock()
+  readonly rs: RAMIndex<FileStat>
 
   constructor(options: { ttl?: number; clock?: Clock } = {}) {
     super(options.clock)
-    this.ttl = options.ttl ?? 600
+    this.rs = new RAMIndex<FileStat>(options.ttl ?? 600)
+  }
+
+  get ttl(): number {
+    return this.rs.ttl
   }
 
   seed(
@@ -64,105 +76,37 @@ export class RAMIndexCacheStore extends IndexCacheStore {
     expiresAt: Date,
     version: string | null = null,
   ): void {
-    for (const [path, entry] of entries) {
-      this.entryMap.set(path, entry)
-      if (entry.type === FileType.DIRECTORY) this.touch(path)
-    }
-    for (const [path, keys] of children) {
-      this.children.set(path, [...keys])
-      this.fresh.delete(path)
-      this.dropped.delete(path)
-      this.expiry.set(path, expiresAt.getTime())
-      this.partial.delete(path)
-      this.windowed.delete(path)
-      this.stamp(path, version)
-    }
-    for (const [path, keys] of children) {
-      this.folderFlags.set(
-        path,
-        new Map(
-          keys.map((child) => [
-            child,
-            this.children.has(child) || this.entryMap.get(child)?.type === FileType.DIRECTORY,
-          ]),
-        ),
-      )
-    }
-    for (const path of children.keys()) {
-      this.rememberDirectory(path)
-    }
-  }
-
-  private stamp(vfsPath: string, version: string | null): void {
-    if (version === null) this.versions.delete(vfsPath)
-    else this.versions.set(vfsPath, version)
+    this.rs.seed(rowsOf([...entries]), [...children], expiresAt.getTime() / 1000, version)
   }
 
   entries(): Promise<Map<string, FileStat>> {
-    return Promise.resolve(new Map(this.entryMap))
+    return Promise.resolve(this.rs.entries())
   }
 
   get(vfsPath: string): Promise<LookupResult> {
-    const entry = this.entryMap.get(vfsPath)
+    const entry = this.rs.get(vfsPath)
     if (entry === undefined) return Promise.resolve({ status: LookupStatus.NOT_FOUND })
-    return Promise.resolve({ entry: entry })
+    return Promise.resolve({ entry })
+  }
+
+  override getMany(vfsPaths: readonly string[]): Promise<Map<string, FileStat>> {
+    return Promise.resolve(this.rs.getMany([...new Set(vfsPaths)], null, true, []))
   }
 
   put(vfsPath: string, entry: FileStat): Promise<void> {
-    const folder = vfsPath.slice(0, vfsPath.lastIndexOf('/')) || '/'
-    return this.lock.withLock(folder, () => {
-      if (
-        this.entryMap.get(vfsPath)?.type === FileType.DIRECTORY &&
-        entry.type !== FileType.DIRECTORY
-      )
-        this.bury(folder, [vfsPath])
-      this.entryMap.set(vfsPath, entry)
-      if (entry.type === FileType.DIRECTORY) this.touch(vfsPath)
-      return Promise.resolve()
-    })
+    this.rs.put(vfsPath, entry, entry.type === FileType.DIRECTORY)
+    return Promise.resolve()
   }
 
   override addEntry(vfsPath: string, entry: FileStat, expiredAt?: Date | null): Promise<void> {
-    const folder = vfsPath.slice(0, vfsPath.lastIndexOf('/')) || '/'
-    return this.lock.withLock(folder, () => {
-      const now = this.clock.now() * 1000
-      const children = this.listed(folder) ?? []
-      const exp = this.expiry.get(folder)
-      const wasFolder =
-        this.entryMap.get(vfsPath)?.type === FileType.DIRECTORY ||
-        this.folderFlags.get(folder)?.get(vfsPath) === true
-      const stale = !this.children.has(folder) || exp === undefined || now >= exp
-      if (stale) this.bury(folder, children)
-      if (wasFolder && entry.type !== FileType.DIRECTORY) {
-        this.bury(folder, [vfsPath])
-        this.partial.add(folder)
-        this.windowed.delete(folder)
-        this.versions.delete(folder)
-      }
-      this.entryMap.set(vfsPath, entry)
-      if (stale) {
-        const lifetime = now + this.ttl * 1000
-        this.children.set(folder, [vfsPath])
-        this.fresh.delete(folder)
-        this.dropped.delete(folder)
-        this.touch(folder)
-        this.folderFlags.set(folder, new Map())
-        this.expiry.set(
-          folder,
-          expiredAt == null ? lifetime : Math.min(lifetime, expiredAt.getTime()),
-        )
-        this.partial.add(folder)
-        this.windowed.delete(folder)
-        this.versions.delete(folder)
-      } else if (this.folderFlags.get(folder)?.has(vfsPath) !== true) {
-        const at = children.findIndex((child) => compareCodePoints(child, vfsPath) > 0)
-        children.splice(at === -1 ? children.length : at, 0, vfsPath)
-        this.fresh.get(folder)?.add(vfsPath)
-      }
-      this.folderFlags.get(folder)?.set(vfsPath, entry.type === FileType.DIRECTORY)
-      if (entry.type === FileType.DIRECTORY) this.touch(vfsPath)
-      return Promise.resolve()
-    })
+    this.rs.addEntry(
+      vfsPath,
+      entry,
+      entry.type === FileType.DIRECTORY,
+      stamp(expiredAt),
+      this.clock.now(),
+    )
+    return Promise.resolve()
   }
 
   override replaceIfUnchanged(
@@ -170,29 +114,21 @@ export class RAMIndexCacheStore extends IndexCacheStore {
     predecessor: string,
     entry: FileStat,
   ): Promise<boolean> {
-    return this.lock.withLock(path, () => {
-      const current = this.entryMap.get(path)
-      if (current === undefined || rowJson(current) !== predecessor) return Promise.resolve(false)
-      this.entryMap.set(path, entry)
-      if (entry.type === FileType.DIRECTORY) this.touch(path)
-      return Promise.resolve(true)
-    })
+    const current = this.rs.get(path)
+    if (current === undefined || rowJson(current) !== predecessor) return Promise.resolve(false)
+    return Promise.resolve(this.rs.replace(path, entry, entry.type === FileType.DIRECTORY))
   }
 
   listDir(vfsPath: string, child?: string): Promise<ListResult> {
-    const exp = this.expiry.get(vfsPath)
-    if (exp === undefined) return Promise.resolve({ status: LookupStatus.NOT_FOUND })
-    if (this.clock.now() * 1000 >= exp) return Promise.resolve({ status: LookupStatus.EXPIRED })
-    // A folder's flags name exactly the children its listing holds.
-    const children =
-      child === undefined
-        ? (this.listed(vfsPath) ?? [])
-        : this.folderFlags.get(vfsPath)?.has(child) === true
-          ? [child]
-          : []
-    const version = this.versions.get(vfsPath) ?? null
-    if (this.partial.has(vfsPath)) return Promise.resolve({ partialEntries: children, version })
-    return Promise.resolve({ entries: children, version, window: this.windowed.has(vfsPath) })
+    const [status, children, version, partial, window] = this.rs.listDir(
+      vfsPath,
+      child ?? null,
+      this.clock.now(),
+    )
+    if (status === 0) return Promise.resolve({ status: LookupStatus.NOT_FOUND })
+    if (status === 1) return Promise.resolve({ status: LookupStatus.EXPIRED })
+    if (partial) return Promise.resolve({ partialEntries: children ?? [], version })
+    return Promise.resolve({ entries: children ?? [], version, window })
   }
 
   override setPartialDir(
@@ -213,288 +149,82 @@ export class RAMIndexCacheStore extends IndexCacheStore {
     version: string | null = null,
     refill: string | null = null,
   ): Promise<Evicted[] | null> {
-    return this.lock.withLock(vfsPath, async () => {
-      if (refill !== null && refill !== String(this.observation)) return null
-      const now = this.clock.now() * 1000
-      const exp = expiredAt ? expiredAt.getTime() : now + this.ttl * 1000
-      const prefix = vfsPath === '/' ? '/' : `${vfsPath}/`
-      const rows = new Map<string, FileStat>()
-      for (const [name, entry] of entries) rows.set(prefix + name, entry)
-      const childKeys = [...rows.keys()]
-      if (partial)
-        this.bury(vfsPath, [
-          ...(this.listed(vfsPath) ?? []),
-          ...[...rows.keys()].filter(
-            (key) => this.children.has(key) || this.entryMap.get(key)?.type === FileType.DIRECTORY,
-          ),
-        ])
-      const buried = (partial ? null : this.tombstones.get(vfsPath)) ?? new Map<string, boolean>()
-      if (!partial) this.tombstones.delete(vfsPath)
-      const candidates = new Set([
-        ...(this.listed(vfsPath) ?? []),
-        ...buried.keys(),
-        ...rows.keys(),
-      ])
-      const currentFolders = this.folderFlags.get(vfsPath)
-      const gone = evict
-        ? [...candidates]
-            .filter(
-              (key) =>
-                (!rows.has(key) ||
-                  (rows.get(key)?.type === FileType.FILE &&
-                    (buried.get(key) === true ||
-                      currentFolders?.get(key) === true ||
-                      this.children.has(key) ||
-                      this.entryMap.get(key)?.type === FileType.DIRECTORY))) &&
-                !excluded.some((prefix) => underPath(key, prefix)),
-            )
-            .map((key) =>
-              this.evict(
-                key,
-                buried.get(key) === true || currentFolders?.get(key) === true,
-                excluded,
-              ),
-            )
-        : []
-      for (const [path, row] of rows) this.entryMap.set(path, row)
-      this.children.set(vfsPath, childKeys)
-      this.fresh.delete(vfsPath)
-      this.dropped.delete(vfsPath)
-      this.folderFlags.set(
-        vfsPath,
-        new Map([...rows].map(([key, row]) => [key, row.type === FileType.DIRECTORY])),
-      )
-      this.rememberDirectory(vfsPath)
-      this.expiry.set(vfsPath, exp)
-      this.stamp(vfsPath, partial ? null : version)
-      if (partial) this.partial.add(vfsPath)
-      else this.partial.delete(vfsPath)
-      if (partial || evict) this.windowed.delete(vfsPath)
-      else this.windowed.add(vfsPath)
-      return Promise.resolve(gone)
-    })
-  }
-
-  /** Drop a child a complete listing no longer names. */
-  private evict(key: string, buriedFolder = false, excluded: readonly string[] = []): Evicted {
-    const entry = this.entryMap.get(key)
-    this.entryMap.delete(key)
-    const folder = buriedFolder || this.children.has(key) || entry?.type === FileType.DIRECTORY
-    if (folder) this.dropPrefix(key, false, excluded)
-    return { path: key, folder }
-  }
-
-  private bury(vfsPath: string, paths: readonly string[]): void {
-    if (paths.length === 0) return
-    let buried = this.tombstones.get(vfsPath)
-    if (buried === undefined) {
-      buried = new Map()
-      this.tombstones.set(vfsPath, buried)
-    }
-    const flags = this.folderFlags.get(vfsPath)
-    for (const child of paths) {
-      if (buried.get(child) === true) continue
-      buried.set(
-        child,
-        flags?.get(child) === true ||
-          this.children.has(child) ||
-          this.entryMap.get(child)?.type === FileType.DIRECTORY,
-      )
-    }
-  }
-
-  /** Queue a child that may have turned folder for the next invalidation of its parent to bury, as burying every child would. */
-  private touch(vfsPath: string): void {
-    const parent = vfsPath.slice(0, vfsPath.lastIndexOf('/')) || '/'
-    if (this.folderFlags.get(parent)?.has(vfsPath) === true) this.fresh.get(parent)?.add(vfsPath)
-  }
-
-  /** The children `fresh` names, in the folder's order, the order burying every child would bury them in. */
-  private since(folder: string, fresh: ReadonlySet<string>): string[] {
-    const named = [...fresh]
-    if (named.length < 2) return named
-    const place = new Map((this.listed(folder) ?? []).map((child, at) => [child, at]))
-    return named
-      .filter((child) => place.has(child))
-      .sort((a, b) => (place.get(a) ?? 0) - (place.get(b) ?? 0))
-  }
-
-  /** A folder's children, without the ones invalidations removed since the list was last read. */
-  private listed(folder: string): string[] | undefined {
-    const children = this.children.get(folder)
-    const dropped = this.dropped.get(folder)
-    if (dropped === undefined) return children
-    this.dropped.delete(folder)
-    if (children === undefined) return children
-    const kept = children.filter((child) => !dropped.has(child))
-    this.children.set(folder, kept)
-    return kept
-  }
-
-  private rememberDirectory(vfsPath: string): void {
-    vfsPath = rstripSlash(vfsPath)
-    if (vfsPath === '') return
-    const parent = vfsPath.slice(0, vfsPath.lastIndexOf('/')) || '/'
-    const flags = this.folderFlags.get(parent)
-    if (flags?.has(vfsPath)) flags.set(vfsPath, true)
-    const buried = this.tombstones.get(parent)
-    if (buried?.has(vfsPath) === true) buried.set(vfsPath, true)
+    const gone = this.rs.setDir(
+      vfsPath,
+      rowsOf(entries),
+      stamp(expiredAt),
+      partial,
+      evict,
+      excluded,
+      version,
+      refill,
+      this.clock.now(),
+    )
+    return Promise.resolve(gone === null ? null : gone.map(([path, folder]) => ({ path, folder })))
   }
 
   override refillToken(): Promise<string> {
-    return Promise.resolve(String(this.observation))
+    return Promise.resolve(String(this.rs.refillToken()))
   }
 
-  override async invalidateMissing(paths: readonly string[]): Promise<boolean> {
-    let changed = false
-    const now = this.clock.now() * 1000
-    for (const path of paths) {
-      const folder = path.slice(0, path.lastIndexOf('/')) || '/'
-      await this.lock.withLock(folder, () => {
-        const expiry = this.expiry.get(folder)
-        if (expiry === undefined || now >= expiry) {
-          this.observation += 1
-          return Promise.resolve()
-        }
-        if (this.partial.has(folder) || this.windowed.has(folder)) {
-          if (this.folderFlags.get(folder)?.has(path) !== true) this.observation += 1
-          return Promise.resolve()
-        }
-        if (this.folderFlags.get(folder)?.has(path) === true) return Promise.resolve()
-        this.expiry.set(folder, 0)
-        this.versions.delete(folder)
-        changed = true
-        this.observation += 1
-        return Promise.resolve()
-      })
-    }
-    return changed
+  override invalidateMissing(paths: readonly string[]): Promise<boolean> {
+    return Promise.resolve(this.rs.invalidateMissing(paths, this.clock.now()))
   }
 
   invalidateEntry(vfsPath: string): Promise<void> {
-    const folder = vfsPath.slice(0, vfsPath.lastIndexOf('/')) || '/'
-    return this.lock.withLock(folder, () => {
-      const fresh = this.fresh.get(folder)
-      this.bury(
-        folder,
-        fresh === undefined ? (this.listed(folder) ?? []) : this.since(folder, fresh),
-      )
-      if (this.children.has(vfsPath) || this.entryMap.get(vfsPath)?.type === FileType.DIRECTORY)
-        this.bury(folder, [vfsPath])
-      this.entryMap.delete(vfsPath)
-      if (this.children.has(folder)) {
-        this.fresh.set(folder, new Set())
-        if (this.folderFlags.get(folder)?.has(vfsPath) === true) {
-          const dropped = this.dropped.get(folder)
-          if (dropped === undefined) this.dropped.set(folder, new Set([vfsPath]))
-          else dropped.add(vfsPath)
-        }
-        this.partial.add(folder)
-        this.windowed.delete(folder)
-        this.versions.delete(folder)
-        this.folderFlags.get(folder)?.delete(vfsPath)
-      }
-      return Promise.resolve()
-    })
+    this.rs.invalidateEntry(vfsPath)
+    return Promise.resolve()
   }
 
   invalidateDir(vfsPath: string): Promise<void> {
-    return this.lock.withLock(vfsPath, () => {
-      const listed = this.listed(vfsPath) ?? []
-      this.bury(vfsPath, listed)
-      for (const child of listed) this.entryMap.delete(child)
-      this.expiry.delete(vfsPath)
-      this.children.delete(vfsPath)
-      this.fresh.delete(vfsPath)
-      this.dropped.delete(vfsPath)
-      this.folderFlags.delete(vfsPath)
-      this.partial.delete(vfsPath)
-      this.windowed.delete(vfsPath)
-      this.versions.delete(vfsPath)
-      return Promise.resolve()
-    })
+    this.rs.invalidateDir(vfsPath)
+    return Promise.resolve()
   }
 
-  // Forgetting what is cached is not evidence that anything went away, so an
-  // existing tombstone survives for the next complete listing.
   invalidatePrefix(
     vfsPath: string,
     excluded: readonly string[] = [],
     remember = false,
   ): Promise<void> {
-    this.observation += 1
-    if (remember) {
-      for (const folder of [...this.children.keys()]) {
-        if (underPath(folder, vfsPath) && !excluded.some((prefix) => underPath(folder, prefix))) {
-          this.bury(folder, this.listed(folder) ?? [])
-        }
-      }
-    }
-    this.dropPrefix(vfsPath, true, excluded)
+    this.rs.invalidatePrefix(vfsPath, excluded, remember)
     return Promise.resolve()
   }
 
   override holdsSubtree(vfsPath: string): Promise<boolean> {
-    for (const key of this.children.keys()) {
-      if (underPath(key, vfsPath)) return Promise.resolve(true)
-    }
-    return Promise.resolve(false)
-  }
-
-  private dropPrefix(
-    vfsPath: string,
-    keepTombstones = false,
-    excluded: readonly string[] = [],
-  ): void {
-    if (!keepTombstones) {
-      for (const key of [...this.tombstones.keys()]) {
-        if (underPath(key, vfsPath) && !excluded.some((prefix) => underPath(key, prefix)))
-          this.tombstones.delete(key)
-      }
-    }
-    for (const key of [...this.entryMap.keys()]) {
-      if (underPath(key, vfsPath) && !excluded.some((prefix) => underPath(key, prefix)))
-        this.entryMap.delete(key)
-    }
-    for (const key of [...this.children.keys()]) {
-      if (underPath(key, vfsPath) && !excluded.some((prefix) => underPath(key, prefix))) {
-        this.children.delete(key)
-        this.fresh.delete(key)
-        this.dropped.delete(key)
-        this.folderFlags.delete(key)
-      }
-    }
-    for (const key of [...this.expiry.keys()]) {
-      if (underPath(key, vfsPath) && !excluded.some((prefix) => underPath(key, prefix))) {
-        this.expiry.delete(key)
-        this.partial.delete(key)
-        this.windowed.delete(key)
-        this.versions.delete(key)
-      }
-    }
+    return Promise.resolve(this.rs.holdsSubtree(vfsPath))
   }
 
   invalidate(): Promise<void> {
-    this.observation += 1
-    const past = this.clock.now() * 1000 - 1000
-    for (const key of this.expiry.keys()) this.expiry.set(key, past)
+    this.rs.invalidate(this.clock.now())
     return Promise.resolve()
   }
 
   clear(): Promise<void> {
-    this.observation += 1
-    this.entryMap.clear()
-    this.children.clear()
-    this.folderFlags.clear()
-    this.expiry.clear()
-    this.partial.clear()
-    this.windowed.clear()
-    this.tombstones.clear()
-    this.fresh.clear()
-    this.dropped.clear()
-    this.versions.clear()
-    this.lock.clear()
+    this.rs.clear()
     return Promise.resolve()
+  }
+
+  override storedListing(key: string, glob = false): Promise<string[] | null> {
+    const answer = this.rs.storedListing(key, glob, RAW, [], this.clock.now())
+    return Promise.resolve(answer[0] === Stored.ROW ? answer[1] : null)
+  }
+
+  override storedStat(
+    key: string,
+    proves: ((folder: string) => boolean) | null = null,
+  ): Promise<FileStat | null> {
+    try {
+      return Promise.resolve(
+        statRow(this.rs.storedStat(key, RAW, [], this.clock.now()), key, proves),
+      )
+    } catch (error) {
+      return Promise.reject(error as Error)
+    }
+  }
+
+  override storedTree(key: string): Promise<Map<string, FileStat> | null> {
+    const answer = this.rs.storedTree(key, RAW, [], this.clock.now())
+    return Promise.resolve(answer[0] === Stored.ROW ? answer[1] : null)
   }
 }
 

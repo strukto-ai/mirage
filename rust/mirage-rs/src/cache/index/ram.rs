@@ -1,0 +1,1270 @@
+use std::hash::BuildHasher;
+
+use foldhash::fast::{FixedState, RandomState};
+use hashbrown::{HashMap, HashSet, HashTable};
+
+use crate::utils::path::{Text, rstrip_slash};
+
+type Map<K, V> = HashMap<K, V, RandomState>;
+type Set<K> = HashSet<K, RandomState>;
+/// A key or a name as the tables hold it: UTF-8, a lone surrogate as its
+/// own three bytes.
+type Held = Box<[u8]>;
+
+const SLASH: u8 = b'/';
+
+/// The directory holding `key`; the root holds itself.
+pub fn folder_of(key: &[u8]) -> &[u8] {
+    match key.iter().rposition(|c| *c == SLASH) {
+        Some(0) => b"/",
+        Some(at) => &key[..at],
+        None => key,
+    }
+}
+
+/// Whether `candidate` is `root` itself or sits below it, both compared
+/// without a trailing slash, so `/data/xy` is not under `/data/x`.
+pub fn under_path(candidate: &[u8], root: &[u8]) -> bool {
+    let base = rstrip_slash(root);
+    if base.is_empty() {
+        return true;
+    }
+    rstrip_slash(candidate) == base
+        || (candidate.len() > base.len()
+            && candidate.starts_with(base)
+            && candidate[base.len()] == SLASH)
+}
+
+fn excluded_from(key: &[u8], excluded: &[&[u8]]) -> bool {
+    excluded.iter().any(|prefix| under_path(key, prefix))
+}
+
+/// What a folder's children's keys start with: the folder and a slash, the
+/// root a lone slash.
+fn prefix_of(folder: &[u8]) -> Text {
+    let mut prefix = if folder == b"/" {
+        Vec::new()
+    } else {
+        folder.to_vec()
+    };
+    prefix.push(SLASH);
+    prefix
+}
+
+/// `key`'s folder and its name there.
+fn split(key: &[u8]) -> (&[u8], &[u8]) {
+    let folder = folder_of(key);
+    let start = if folder == b"/" { 1 } else { folder.len() + 1 };
+    (folder, key.get(start..).unwrap_or_default())
+}
+
+fn hash(name: &[u8]) -> u64 {
+    FixedState::default().hash_one(name)
+}
+
+fn end(len: usize) -> u32 {
+    u32::try_from(len).unwrap_or(u32::MAX)
+}
+
+/// A row the host keeps under its key, and whether it is a directory: all
+/// the store reads of it.
+#[derive(Debug)]
+pub struct Row<R> {
+    key: Held,
+    pub row: R,
+    pub dir: bool,
+}
+
+/// Every row by its key, each in a block of its own behind an eight-byte
+/// slot, so a grown table costs a word a row.
+#[derive(Debug)]
+struct Entries<R> {
+    table: HashTable<Box<Row<R>>>,
+    hasher: RandomState,
+}
+
+impl<R> Entries<R> {
+    fn new() -> Self {
+        Self {
+            table: HashTable::new(),
+            hasher: RandomState::default(),
+        }
+    }
+
+    fn get(&self, key: &[u8]) -> Option<&Row<R>> {
+        self.table
+            .find(self.hasher.hash_one(key), |held| &*held.key == key)
+            .map(Box::as_ref)
+    }
+
+    fn contains(&self, key: &[u8]) -> bool {
+        self.get(key).is_some()
+    }
+
+    /// Hold `row` at `key`: the row it replaced.
+    fn set(&mut self, key: &[u8], row: R, dir: bool) -> Option<R> {
+        let hash = self.hasher.hash_one(key);
+        if let Some(held) = self.table.find_mut(hash, |held| &*held.key == key) {
+            held.dir = dir;
+            return Some(std::mem::replace(&mut held.row, row));
+        }
+        let hasher = &self.hasher;
+        self.table.insert_unique(
+            hash,
+            Box::new(Row {
+                key: key.into(),
+                row,
+                dir,
+            }),
+            |held| hasher.hash_one(&held.key),
+        );
+        None
+    }
+
+    fn remove(&mut self, key: &[u8]) -> Option<Row<R>> {
+        let hash = self.hasher.hash_one(key);
+        let held = self.table.find_entry(hash, |held| &*held.key == key).ok()?;
+        Some(*held.remove().0)
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &Row<R>> {
+        self.table.iter().map(Box::as_ref)
+    }
+}
+
+/// A child a complete listing no longer names, and whether it was a
+/// folder, its listings and rows gone with it.
+#[derive(Debug, PartialEq)]
+pub struct Evicted {
+    pub path: Text,
+    pub folder: bool,
+}
+
+/// A folder's listing as `list_dir` answers it.
+#[derive(Debug, PartialEq)]
+pub enum Listed {
+    /// No listing is held.
+    Missing,
+    /// The listing is past its expiry.
+    Expired,
+    /// The listing's children's keys, with the version it was read at:
+    /// `partial` names what it saw without proving anything absent,
+    /// `window` is a capped view that proves nothing absent either.
+    /// `stamp` changes whenever the listing does, so an answer about it
+    /// holds only while it is the same listing.
+    Held {
+        children: Vec<Text>,
+        version: Option<Text>,
+        partial: bool,
+        window: bool,
+        stamp: u64,
+    },
+}
+
+impl Listed {
+    /// The children of a complete listing, None for any other answer.
+    pub fn entries(&self) -> Option<&[Text]> {
+        match self {
+            Listed::Held {
+                children,
+                partial: false,
+                ..
+            } => Some(children),
+            _ => None,
+        }
+    }
+
+    /// The children of a partial listing, None for any other answer.
+    pub fn partial_entries(&self) -> Option<&[Text]> {
+        match self {
+            Listed::Held {
+                children,
+                partial: true,
+                ..
+            } => Some(children),
+            _ => None,
+        }
+    }
+
+    pub fn window(&self) -> bool {
+        matches!(self, Listed::Held { window: true, .. })
+    }
+
+    pub fn version(&self) -> Option<&[u8]> {
+        match self {
+            Listed::Held { version, .. } => version.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+/// Names in order, each with whether it is a folder, their bytes end to
+/// end. Found by halving where they are in name order, else through an
+/// index of their places, so a name costs its bytes and five more.
+#[derive(Debug, Default)]
+struct Names {
+    bytes: Vec<u8>,
+    ends: Vec<u32>,
+    folders: Vec<bool>,
+    index: Option<HashTable<u32>>,
+}
+
+impl Names {
+    /// Names that keep an index whatever their order, as tombstones do.
+    fn indexed() -> Self {
+        Names {
+            index: Some(HashTable::new()),
+            ..Names::default()
+        }
+    }
+
+    /// Indexed names with room for `count` of `len` bytes in all.
+    fn with_room(count: usize, len: usize) -> Self {
+        Names {
+            bytes: Vec::with_capacity(len),
+            ends: Vec::with_capacity(count),
+            folders: Vec::with_capacity(count),
+            index: Some(HashTable::with_capacity(count)),
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    fn name(&self, at: usize) -> &[u8] {
+        let start = at
+            .checked_sub(1)
+            .map_or(0, |before| self.ends[before] as usize);
+        &self.bytes[start..self.ends[at] as usize]
+    }
+
+    fn names(&self) -> impl Iterator<Item = &[u8]> {
+        (0..self.len()).map(|at| self.name(at))
+    }
+
+    fn ordered(&self) -> bool {
+        (1..self.len()).all(|at| self.name(at - 1) <= self.name(at))
+    }
+
+    /// The first place whose name `above` says lies past the one sought,
+    /// the names being in order.
+    fn halve(&self, above: impl Fn(&[u8]) -> bool) -> usize {
+        let (mut low, mut high) = (0, self.len());
+        while low < high {
+            let mid = low + (high - low) / 2;
+            if above(self.name(mid)) {
+                high = mid;
+            } else {
+                low = mid + 1;
+            }
+        }
+        low
+    }
+
+    fn find(&self, name: &[u8]) -> Option<usize> {
+        match &self.index {
+            Some(index) => index
+                .find(hash(name), |at| self.name(*at as usize) == name)
+                .map(|at| *at as usize),
+            None => {
+                let at = self.halve(|held| held >= name);
+                (at < self.len() && self.name(at) == name).then_some(at)
+            }
+        }
+    }
+
+    /// Where a new `name` goes: after every name not above it where the
+    /// names are in order, else before the first above it.
+    fn place(&self, name: &[u8]) -> usize {
+        if self.index.is_some() {
+            return (0..self.len())
+                .find(|at| self.name(*at) > name)
+                .unwrap_or(self.len());
+        }
+        self.halve(|held| held > name)
+    }
+
+    fn push(&mut self, name: &[u8], folder: bool) {
+        let at = self.len();
+        self.bytes.extend_from_slice(name);
+        self.ends.push(end(self.bytes.len()));
+        self.folders.push(folder);
+        if let Some(mut index) = self.index.take() {
+            index.insert_unique(hash(name), end(at), |held| hash(self.name(*held as usize)));
+            self.index = Some(index);
+        }
+    }
+
+    /// Put `name` at `at`, the names after it moving up one.
+    fn insert(&mut self, at: usize, name: &[u8], folder: bool) {
+        let start = at
+            .checked_sub(1)
+            .map_or(0, |before| self.ends[before] as usize);
+        self.bytes.splice(start..start, name.iter().copied());
+        let len = end(name.len());
+        for held in &mut self.ends[at..] {
+            *held += len;
+        }
+        self.ends.insert(at, end(start + name.len()));
+        self.folders.insert(at, folder);
+        self.reindex();
+    }
+
+    /// Keep the names `keep` admits, in order.
+    fn retain(&mut self, keep: impl Fn(&[u8]) -> bool) {
+        let mut kept = Names::default();
+        for at in 0..self.len() {
+            let name = self.name(at);
+            if keep(name) {
+                kept.bytes.extend_from_slice(name);
+                kept.ends.push(end(kept.bytes.len()));
+                kept.folders.push(self.folders[at]);
+            }
+        }
+        kept.index = self.index.take();
+        *self = kept;
+        self.reindex();
+    }
+
+    /// Build the index afresh, where one is kept.
+    fn reindex(&mut self) {
+        if self.index.is_none() {
+            return;
+        }
+        let mut index = HashTable::with_capacity(self.len());
+        for at in 0..self.len() {
+            index.insert_unique(hash(self.name(at)), end(at), |held| {
+                hash(self.name(*held as usize))
+            });
+        }
+        self.index = Some(index);
+    }
+
+    /// Keep an index only where the names are out of name order, the
+    /// order halving finds them by.
+    fn settle_order(&mut self) {
+        if self.ordered() {
+            self.index = None;
+        } else if self.index.is_none() {
+            self.index = Some(HashTable::new());
+            self.reindex();
+        }
+    }
+}
+
+/// One folder's listing: its children's names in order, whether each is a
+/// folder, when it expires, what kind it is, and what invalidations left
+/// to apply.
+#[derive(Debug, Default)]
+struct Listing {
+    children: Names,
+    expiry: f64,
+    partial: bool,
+    window: bool,
+    version: Option<Held>,
+    /// After an invalidation buried every child: the names added or turned
+    /// folder since, the next one to bury.
+    fresh: Option<Set<Held>>,
+    /// Names an invalidation removed, dropped from `children` when the
+    /// list is next read.
+    dropped: Set<Held>,
+    /// Moved by every change to the listing.
+    stamp: u64,
+}
+
+impl Listing {
+    /// Where the listing names `name`, None where it does not or an
+    /// invalidation removed it.
+    fn named(&self, name: &[u8]) -> Option<usize> {
+        self.children
+            .find(name)
+            .filter(|_| !self.dropped.contains(name))
+    }
+
+    fn flag(&self, name: &[u8]) -> Option<bool> {
+        self.named(name).map(|at| self.children.folders[at])
+    }
+}
+
+/// Bury `names` in `folder`'s tombstones, each marked a folder where its
+/// listing, a listing of its own or its row says so.
+fn bury<'n, R>(
+    listings: &Map<Held, Listing>,
+    entries: &Entries<R>,
+    tombstones: &mut Map<Held, Names>,
+    folder: &[u8],
+    names: impl IntoIterator<Item = &'n [u8]>,
+) {
+    let mut names = names.into_iter().peekable();
+    if names.peek().is_none() {
+        return;
+    }
+    let prefix = prefix_of(folder);
+    let mut key = prefix.clone();
+    let listing = listings.get(folder);
+    let buried = tombstones.entry_ref(folder).or_insert_with(Names::indexed);
+    for name in names {
+        let at = buried.find(name);
+        if at.is_some_and(|at| buried.folders[at]) {
+            continue;
+        }
+        key.truncate(prefix.len());
+        key.extend_from_slice(name);
+        let folder_child = listing
+            .and_then(|listing| listing.flag(name))
+            .unwrap_or(false)
+            || listings.contains_key(&key[..])
+            || entries.get(&key).is_some_and(|row| row.dir);
+        match at {
+            Some(at) => buried.folders[at] = folder_child,
+            None => buried.push(name, folder_child),
+        }
+    }
+}
+
+/// The in-memory index: each path's row, each folder's listing and the
+/// tombstones a complete re-list diffs against. An invalidation in a large
+/// folder buries what changed since the last one, not every child. Rows are whatever the host
+/// keeps; the store reads only whether one is a directory, and hands back
+/// in `released` every row it lets go of. A folder holds its children by
+/// name, so a key's bytes are held once.
+#[derive(Debug)]
+pub struct RAMIndex<R> {
+    ttl: f64,
+    observation: u64,
+    /// The last stamp a listing was given.
+    stamps: u64,
+    entries: Entries<R>,
+    listings: Map<Held, Listing>,
+    /// Each folder's tombstones: each child its last full knowledge named,
+    /// and whether it was a folder, in the order they were buried.
+    tombstones: Map<Held, Names>,
+    /// Rows replaced or dropped since the host last took them.
+    pub released: Vec<R>,
+}
+
+impl<R> RAMIndex<R> {
+    /// Args: `ttl`, the seconds a listing lives when its writer names no
+    /// expiry.
+    pub fn new(ttl: f64) -> Self {
+        Self {
+            ttl,
+            observation: 0,
+            stamps: 0,
+            entries: Entries::new(),
+            listings: Map::default(),
+            tombstones: Map::default(),
+            released: Vec::new(),
+        }
+    }
+
+    pub fn ttl(&self) -> f64 {
+        self.ttl
+    }
+
+    /// A stamp no listing has held.
+    fn stamp(&mut self) -> u64 {
+        self.stamps += 1;
+        self.stamps
+    }
+
+    fn set_row(&mut self, key: &[u8], row: R, dir: bool) {
+        if let Some(old) = self.entries.set(key, row, dir) {
+            self.released.push(old);
+        }
+    }
+
+    fn drop_row(&mut self, key: &[u8]) -> Option<bool> {
+        let old = self.entries.remove(key)?;
+        self.released.push(old.row);
+        Some(old.dir)
+    }
+
+    fn is_folder(&self, key: &[u8]) -> bool {
+        self.entries.get(key).is_some_and(|row| row.dir)
+    }
+
+    /// Bury `names` in `folder`'s tombstones.
+    fn bury<'n>(&mut self, folder: &[u8], names: impl IntoIterator<Item = &'n [u8]>) {
+        bury(
+            &self.listings,
+            &self.entries,
+            &mut self.tombstones,
+            folder,
+            names,
+        );
+    }
+
+    /// Bury every child `folder`'s listing names.
+    fn bury_listed(&mut self, folder: &[u8]) {
+        if !self.compact(folder) {
+            return;
+        }
+        let listing = &self.listings[folder];
+        bury(
+            &self.listings,
+            &self.entries,
+            &mut self.tombstones,
+            folder,
+            listing.children.names(),
+        );
+    }
+
+    /// Drop from `folder`'s listing the names invalidations removed since
+    /// it was last read: whether the folder holds a listing.
+    fn compact(&mut self, folder: &[u8]) -> bool {
+        let Some(listing) = self.listings.get_mut(folder) else {
+            return false;
+        };
+        if !listing.dropped.is_empty() {
+            let dropped = std::mem::take(&mut listing.dropped);
+            listing.children.retain(|name| !dropped.contains(name));
+        }
+        true
+    }
+
+    /// Merge a snapshot: rows by path, each listed folder's children's
+    /// keys, the time the listings expire and the version they were read
+    /// at. A child is kept by its name in its folder.
+    pub fn seed(
+        &mut self,
+        entries: Vec<(&[u8], R, bool)>,
+        children: Vec<(&[u8], Vec<&[u8]>)>,
+        expires_at: f64,
+        version: Option<&[u8]>,
+    ) {
+        let mut dirs = Vec::new();
+        for (path, row, dir) in entries {
+            if dir {
+                dirs.push(path);
+            }
+            self.set_row(path, row, dir);
+        }
+        for key in dirs {
+            self.touch(key);
+        }
+        for (folder, keys) in &children {
+            let prefix = prefix_of(folder);
+            let mut names = Names::indexed();
+            for key in keys {
+                if let Some(name) = key.strip_prefix(prefix.as_slice()) {
+                    names.push(name, false);
+                }
+            }
+            names.settle_order();
+            let stamp = self.stamp();
+            self.listings.insert(
+                (*folder).into(),
+                Listing {
+                    children: names,
+                    expiry: expires_at,
+                    version: version.map(Into::into),
+                    stamp,
+                    ..Listing::default()
+                },
+            );
+        }
+        for (folder, _) in &children {
+            let prefix = prefix_of(folder);
+            let mut key = prefix.clone();
+            let flags: Vec<bool> = self.listings[*folder]
+                .children
+                .names()
+                .map(|name| {
+                    key.truncate(prefix.len());
+                    key.extend_from_slice(name);
+                    self.listings.contains_key(&key[..]) || self.is_folder(&key)
+                })
+                .collect();
+            if let Some(listing) = self.listings.get_mut(*folder) {
+                listing.children.folders = flags;
+            }
+        }
+        for (folder, _) in &children {
+            self.remember_directory(folder);
+        }
+    }
+
+    pub fn get(&self, key: &[u8]) -> Option<&Row<R>> {
+        self.entries.get(key)
+    }
+
+    /// Every row, in no order.
+    pub fn entries(&self) -> impl Iterator<Item = (&[u8], &Row<R>)> {
+        self.entries.iter().map(|row| (&row.key[..], row))
+    }
+
+    /// Keep a row no listing named; a folder turned file is buried in its
+    /// parent first.
+    pub fn put(&mut self, key: &[u8], row: R, dir: bool) {
+        if self.is_folder(key) && !dir {
+            let (folder, name) = split(key);
+            self.bury(folder, [name]);
+        }
+        self.set_row(key, row, dir);
+        if dir {
+            self.touch(key);
+        }
+    }
+
+    /// Keep a row a create just made, named in its parent's listing: a
+    /// live listing gains the name in order and stays what it was; with
+    /// none, the parent gets a partial listing naming the one entry.
+    pub fn add_entry(&mut self, key: &[u8], row: R, dir: bool, expired_at: Option<f64>, now: f64) {
+        let (folder, name) = split(key);
+        let held = self.compact(folder);
+        let listing = self.listings.get(folder);
+        let was_folder = self.is_folder(key)
+            || listing
+                .and_then(|listing| listing.flag(name))
+                .unwrap_or(false);
+        let stale = !held || listing.is_none_or(|listing| now >= listing.expiry);
+        if stale {
+            self.bury_listed(folder);
+        }
+        let stamp = self.stamp();
+        if was_folder && !dir {
+            self.bury(folder, [name]);
+            if let Some(listing) = self.listings.get_mut(folder) {
+                listing.partial = true;
+                listing.window = false;
+                listing.version = None;
+            }
+        }
+        self.set_row(key, row, dir);
+        if stale {
+            let lifetime = now + self.ttl;
+            let mut children = Names::default();
+            children.push(name, dir);
+            self.listings.insert(
+                folder.into(),
+                Listing {
+                    children,
+                    expiry: expired_at.map_or(lifetime, |at| lifetime.min(at)),
+                    partial: true,
+                    stamp,
+                    ..Listing::default()
+                },
+            );
+            self.touch(folder);
+        } else if let Some(listing) = self.listings.get_mut(folder) {
+            listing.stamp = stamp;
+            match listing.named(name) {
+                Some(at) => listing.children.folders[at] = dir,
+                None => {
+                    let at = listing.children.place(name);
+                    listing.children.insert(at, name, dir);
+                    if let Some(fresh) = listing.fresh.as_mut() {
+                        fresh.insert(name.into());
+                    }
+                }
+            }
+        }
+        if dir {
+            self.touch(key);
+        }
+    }
+
+    /// Replace a row that is there, without renewing its listing: false
+    /// when none is.
+    pub fn replace(&mut self, key: &[u8], row: R, dir: bool) -> bool {
+        if !self.entries.contains(key) {
+            return false;
+        }
+        self.set_row(key, row, dir);
+        if dir {
+            self.touch(key);
+        }
+        true
+    }
+
+    /// A folder's listing; given `child`, narrowed to that one key where
+    /// the listing names it.
+    pub fn list_dir(&mut self, path: &[u8], child: Option<&[u8]>, now: f64) -> Listed {
+        let Some(expiry) = self.listings.get(path).map(|listing| listing.expiry) else {
+            return Listed::Missing;
+        };
+        if now >= expiry {
+            return Listed::Expired;
+        }
+        let prefix = prefix_of(path);
+        let children = match child {
+            None => {
+                self.compact(path);
+                self.listings[path]
+                    .children
+                    .names()
+                    .map(|name| [prefix.as_slice(), name].concat())
+                    .collect()
+            }
+            Some(child) => child
+                .strip_prefix(prefix.as_slice())
+                .filter(|name| self.listings[path].named(name).is_some())
+                .map(|_| vec![child.to_vec()])
+                .unwrap_or_default(),
+        };
+        let listing = &self.listings[path];
+        Listed::Held {
+            children,
+            version: listing.version.as_deref().map(<[u8]>::to_vec),
+            partial: listing.partial,
+            window: listing.window,
+            stamp: listing.stamp,
+        }
+    }
+
+    /// The one listing write a complete, partial or refilled listing goes
+    /// through: the children a complete listing no longer names, None for
+    /// a `refill` token an observation has retired.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_dir(
+        &mut self,
+        path: &[u8],
+        entries: Vec<(&[u8], R, bool)>,
+        expired_at: Option<f64>,
+        partial: bool,
+        evict: bool,
+        excluded: &[&[u8]],
+        version: Option<&[u8]>,
+        refill: Option<&[u8]>,
+        now: f64,
+    ) -> Option<Vec<Evicted>> {
+        if refill.is_some_and(|token| token != self.observation.to_string().as_bytes()) {
+            for (_, row, _) in entries {
+                self.released.push(row);
+            }
+            return None;
+        }
+        let exp = expired_at.unwrap_or(now + self.ttl);
+        let prefix = prefix_of(path);
+        let mut key = prefix.clone();
+        let len = entries.iter().map(|(name, _, _)| name.len()).sum();
+        let mut kids = Names::with_room(entries.len(), len);
+        let mut rows: Vec<R> = Vec::with_capacity(entries.len());
+        for (name, row, dir) in entries {
+            match kids.find(name) {
+                Some(at) => {
+                    self.released.push(std::mem::replace(&mut rows[at], row));
+                    kids.folders[at] = dir;
+                }
+                None => {
+                    kids.push(name, dir);
+                    rows.push(row);
+                }
+            }
+        }
+        if partial {
+            self.bury_listed(path);
+            let folders: Vec<&[u8]> = kids
+                .names()
+                .filter(|name| {
+                    key.truncate(prefix.len());
+                    key.extend_from_slice(name);
+                    self.listings.contains_key(&key[..]) || self.is_folder(&key)
+                })
+                .collect();
+            bury(
+                &self.listings,
+                &self.entries,
+                &mut self.tombstones,
+                path,
+                folders,
+            );
+        }
+        let buried = if partial {
+            Names::default()
+        } else {
+            self.tombstones.remove(path).unwrap_or_default()
+        };
+        self.compact(path);
+        let mut candidates = Names::indexed();
+        if let Some(listing) = self.listings.get(path) {
+            for name in listing.children.names() {
+                if candidates.find(name).is_none() {
+                    candidates.push(name, false);
+                }
+            }
+        }
+        for name in buried.names().chain(kids.names()) {
+            if candidates.find(name).is_none() {
+                candidates.push(name, false);
+            }
+        }
+        let mut gone = Vec::new();
+        if evict {
+            for at in 0..candidates.len() {
+                let name = candidates.name(at);
+                key.truncate(prefix.len());
+                key.extend_from_slice(name);
+                let listed = self
+                    .listings
+                    .get(path)
+                    .and_then(|listing| listing.flag(name))
+                    .unwrap_or(false);
+                let was = buried.find(name).is_some_and(|at| buried.folders[at]) || listed;
+                let leaves = match kids.find(name) {
+                    None => true,
+                    Some(at) => {
+                        !kids.folders[at]
+                            && (was || self.listings.contains_key(&key[..]) || self.is_folder(&key))
+                    }
+                };
+                if leaves && !excluded_from(&key, excluded) {
+                    gone.push(self.evict(key.clone(), was, excluded));
+                }
+            }
+        }
+        for (at, row) in rows.into_iter().enumerate() {
+            key.truncate(prefix.len());
+            key.extend_from_slice(kids.name(at));
+            let dir = kids.folders[at];
+            self.set_row(&key, row, dir);
+        }
+        kids.settle_order();
+        let stamp = self.stamp();
+        self.listings.insert(
+            path.into(),
+            Listing {
+                children: kids,
+                stamp,
+                expiry: exp,
+                partial,
+                window: !(partial || evict),
+                version: if partial {
+                    None
+                } else {
+                    version.map(Into::into)
+                },
+                ..Listing::default()
+            },
+        );
+        self.remember_directory(path);
+        Some(gone)
+    }
+
+    /// Drop a child a complete listing no longer names; a folder takes
+    /// every row and listing below it, save the nested mounts `excluded`.
+    fn evict(&mut self, key: Text, buried_folder: bool, excluded: &[&[u8]]) -> Evicted {
+        let dir = self.drop_row(&key);
+        let folder = buried_folder || self.listings.contains_key(&key[..]) || dir == Some(true);
+        if folder {
+            self.drop_prefix(&key, false, excluded);
+        }
+        Evicted { path: key, folder }
+    }
+
+    /// Queue a child that may have turned folder for the next invalidation
+    /// of its parent to bury, as burying every child would.
+    fn touch(&mut self, key: &[u8]) {
+        let (parent, name) = split(key);
+        if let Some(listing) = self.listings.get_mut(parent)
+            && listing.named(name).is_some()
+            && let Some(fresh) = listing.fresh.as_mut()
+        {
+            fresh.insert(name.into());
+        }
+    }
+
+    /// The names `fresh` holds, in the folder's order, the order burying
+    /// every child would bury them in.
+    fn since(&mut self, folder: &[u8], fresh: &Set<Held>) -> Vec<Held> {
+        if fresh.len() < 2 {
+            return fresh.iter().cloned().collect();
+        }
+        if !self.compact(folder) {
+            return Vec::new();
+        }
+        self.listings[folder]
+            .children
+            .names()
+            .filter(|name| fresh.contains(*name))
+            .map(Into::into)
+            .collect()
+    }
+
+    fn remember_directory(&mut self, path: &[u8]) {
+        let path = rstrip_slash(path);
+        if path.is_empty() {
+            return;
+        }
+        let (parent, name) = split(path);
+        if let Some(listing) = self.listings.get_mut(parent)
+            && let Some(at) = listing.named(name)
+        {
+            listing.children.folders[at] = true;
+        }
+        if let Some(buried) = self.tombstones.get_mut(parent)
+            && let Some(at) = buried.find(name)
+        {
+            buried.folders[at] = true;
+        }
+    }
+
+    /// The token a fetch captures before it lists, which an observation
+    /// since retires.
+    pub fn refill_token(&self) -> u64 {
+        self.observation
+    }
+
+    /// Expire the complete listings an observed path contradicts: a path
+    /// seen to exist that its folder's live listing leaves out.
+    pub fn invalidate_missing(&mut self, paths: &[&[u8]], now: f64) -> bool {
+        let mut changed = false;
+        for path in paths {
+            let (folder, name) = split(path);
+            let Some(listing) = self.listings.get_mut(folder) else {
+                self.observation += 1;
+                continue;
+            };
+            if now >= listing.expiry {
+                self.observation += 1;
+                continue;
+            }
+            let named = listing.named(name).is_some();
+            if listing.partial || listing.window {
+                if !named {
+                    self.observation += 1;
+                }
+                continue;
+            }
+            if named {
+                continue;
+            }
+            listing.expiry = 0.0;
+            listing.version = None;
+            self.stamps += 1;
+            listing.stamp = self.stamps;
+            changed = true;
+            self.observation += 1;
+        }
+        changed
+    }
+
+    /// Drop a changed row and demote its parent's listing to partial,
+    /// keeping its siblings, its expiry and its deletion history.
+    pub fn invalidate_entry(&mut self, key: &[u8]) {
+        let (folder, name) = split(key);
+        let fresh = self
+            .listings
+            .get_mut(folder)
+            .and_then(|listing| listing.fresh.take());
+        match fresh {
+            None => self.bury_listed(folder),
+            Some(fresh) => {
+                let since = self.since(folder, &fresh);
+                if let Some(listing) = self.listings.get_mut(folder) {
+                    listing.fresh = Some(fresh);
+                }
+                self.bury(folder, since.iter().map(|name| &name[..]));
+            }
+        }
+        if self.listings.contains_key(key) || self.is_folder(key) {
+            self.bury(folder, [name]);
+        }
+        self.drop_row(key);
+        let stamp = self.stamp();
+        if let Some(listing) = self.listings.get_mut(folder) {
+            listing.stamp = stamp;
+            listing.fresh = Some(Set::default());
+            if listing.named(name).is_some() {
+                listing.dropped.insert(name.into());
+            }
+            listing.partial = true;
+            listing.window = false;
+            listing.version = None;
+        }
+    }
+
+    /// Drop one folder's listing and its children's rows, burying them.
+    pub fn invalidate_dir(&mut self, path: &[u8]) {
+        self.bury_listed(path);
+        let Some(listing) = self.listings.remove(path) else {
+            return;
+        };
+        let prefix = prefix_of(path);
+        let mut key = prefix.clone();
+        for name in listing.children.names() {
+            key.truncate(prefix.len());
+            key.extend_from_slice(name);
+            self.drop_row(&key);
+        }
+    }
+
+    /// Drop `path` and everything below it, save the nested mounts
+    /// `excluded`; `remember` buries what each listing held first.
+    pub fn invalidate_prefix(&mut self, path: &[u8], excluded: &[&[u8]], remember: bool) {
+        self.observation += 1;
+        if remember {
+            let folders: Vec<Held> = self
+                .listings
+                .keys()
+                .filter(|folder| under_path(folder, path) && !excluded_from(folder, excluded))
+                .cloned()
+                .collect();
+            for folder in folders {
+                self.bury_listed(&folder);
+            }
+        }
+        self.drop_prefix(path, true, excluded);
+    }
+
+    /// Whether a listing is held at `path` or anywhere below it, live or
+    /// not.
+    pub fn holds_subtree(&self, path: &[u8]) -> bool {
+        self.listings.keys().any(|key| under_path(key, path))
+    }
+
+    fn drop_prefix(&mut self, path: &[u8], keep_tombstones: bool, excluded: &[&[u8]]) {
+        let doomed = |key: &[u8]| under_path(key, path) && !excluded_from(key, excluded);
+        if !keep_tombstones {
+            self.tombstones.retain(|key, _| !doomed(key));
+        }
+        let rows: Vec<Held> = self
+            .entries
+            .iter()
+            .filter(|row| doomed(&row.key))
+            .map(|row| row.key.clone())
+            .collect();
+        for key in rows {
+            self.drop_row(&key);
+        }
+        self.listings.retain(|key, _| !doomed(key));
+    }
+
+    /// Expire every listing without dropping it, so a lookup tells an
+    /// invalidated store from an empty one.
+    pub fn invalidate(&mut self, now: f64) {
+        self.observation += 1;
+        for listing in self.listings.values_mut() {
+            listing.expiry = now - 1.0;
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.observation += 1;
+        let rows = std::mem::take(&mut self.entries.table);
+        self.released.extend(rows.into_iter().map(|row| row.row));
+        self.listings.clear();
+        self.tombstones.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(keys: &[Text]) -> Vec<String> {
+        keys.iter()
+            .map(|key| String::from_utf8(key.clone()).unwrap())
+            .collect()
+    }
+
+    fn entries(listed: &Listed) -> Vec<String> {
+        names(listed.entries().expect("a complete listing"))
+    }
+
+    fn set(store: &mut RAMIndex<u32>, path: &str, rows: &[(&str, bool)], now: f64) -> Vec<Evicted> {
+        let rows = rows
+            .iter()
+            .enumerate()
+            .map(|(at, (name, dir))| (name.as_bytes(), at as u32, *dir))
+            .collect();
+        store
+            .set_dir(
+                path.as_bytes(),
+                rows,
+                None,
+                false,
+                true,
+                &[],
+                None,
+                None,
+                now,
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn keys_split_and_nest_as_both_hosts_split_them() {
+        assert_eq!(folder_of(b"/a/b"), b"/a");
+        assert_eq!(folder_of(b"/a"), b"/");
+        assert_eq!(folder_of(b"/"), b"/");
+        assert_eq!(split(b"/a/b"), (&b"/a"[..], &b"b"[..]));
+        assert_eq!(split(b"/a"), (&b"/"[..], &b"a"[..]));
+        assert!(under_path(b"/data/x/y", b"/data/x"));
+        assert!(under_path(b"/data/x", b"/data/x/"));
+        assert!(!under_path(b"/data/xy", b"/data/x"));
+        assert!(under_path(b"/anything", b"/"));
+    }
+
+    #[test]
+    fn names_are_found_by_halving_in_order_and_by_index_out_of_it() {
+        let mut ordered = Names::indexed();
+        for name in ["a", "b", "c"] {
+            ordered.push(name.as_bytes(), false);
+        }
+        ordered.settle_order();
+        assert!(ordered.index.is_none());
+        assert_eq!(ordered.find(b"b"), Some(1));
+        assert_eq!(ordered.find(b"bb"), None);
+        assert_eq!(ordered.place(b"ab"), 1);
+        ordered.insert(1, b"ab", true);
+        assert_eq!(
+            ordered.names().collect::<Vec<_>>(),
+            [&b"a"[..], b"ab", b"b", b"c"]
+        );
+        assert!(ordered.folders[1]);
+        let mut loose = Names::indexed();
+        for name in ["z", "a", "m"] {
+            loose.push(name.as_bytes(), false);
+        }
+        loose.settle_order();
+        assert_eq!(loose.find(b"m"), Some(2));
+        assert_eq!(loose.place(b"b"), 0);
+        loose.retain(|name| name != b"a");
+        assert_eq!(loose.find(b"m"), Some(1));
+    }
+
+    #[test]
+    fn a_complete_listing_names_its_children_until_it_expires() {
+        let mut store = RAMIndex::new(10.0);
+        set(&mut store, "/d", &[("b", false), ("a", true)], 0.0);
+        assert_eq!(entries(&store.list_dir(b"/d", None, 1.0)), ["/d/b", "/d/a"]);
+        assert_eq!(
+            entries(&store.list_dir(b"/d", Some(b"/d/a"), 1.0)),
+            ["/d/a"]
+        );
+        assert!(
+            store
+                .list_dir(b"/d", Some(b"/d/z"), 1.0)
+                .entries()
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(store.list_dir(b"/d", None, 10.0), Listed::Expired);
+        assert_eq!(store.list_dir(b"/e", None, 1.0), Listed::Missing);
+        assert!(store.get(b"/d/a").unwrap().dir);
+    }
+
+    #[test]
+    fn a_relist_reports_the_children_gone_and_a_folder_takes_its_subtree() {
+        let mut store = RAMIndex::new(10.0);
+        set(&mut store, "/d", &[("a", true), ("f", false)], 0.0);
+        set(&mut store, "/d/a", &[("x", false)], 0.0);
+        let gone = set(&mut store, "/d", &[("f", false)], 1.0);
+        assert_eq!(
+            gone,
+            [Evicted {
+                path: b"/d/a".to_vec(),
+                folder: true
+            }]
+        );
+        assert_eq!(store.list_dir(b"/d/a", None, 1.0), Listed::Missing);
+        assert!(store.get(b"/d/a/x").is_none());
+        assert_eq!(store.released.len(), 3);
+    }
+
+    #[test]
+    fn a_create_lands_in_order_and_keeps_a_complete_listing_complete() {
+        let mut store = RAMIndex::new(10.0);
+        set(&mut store, "/d", &[("a", false), ("c", false)], 0.0);
+        store.add_entry(b"/d/b", 9, false, None, 1.0);
+        assert_eq!(
+            entries(&store.list_dir(b"/d", None, 1.0)),
+            ["/d/a", "/d/b", "/d/c"]
+        );
+        store.add_entry(b"/e/x", 9, false, None, 1.0);
+        let listed = store.list_dir(b"/e", None, 1.0);
+        assert_eq!(names(listed.partial_entries().unwrap()), ["/e/x"]);
+    }
+
+    #[test]
+    fn a_create_in_a_folder_out_of_name_order_lands_before_the_first_name_after_it() {
+        let mut store = RAMIndex::new(10.0);
+        set(
+            &mut store,
+            "/d",
+            &[("z", false), ("a", false), ("m", false)],
+            0.0,
+        );
+        store.add_entry(b"/d/b", 9, false, None, 1.0);
+        assert_eq!(
+            entries(&store.list_dir(b"/d", None, 1.0)),
+            ["/d/b", "/d/z", "/d/a", "/d/m"]
+        );
+        assert_eq!(
+            entries(&store.list_dir(b"/d", Some(b"/d/m"), 1.0)),
+            ["/d/m"]
+        );
+    }
+
+    #[test]
+    fn an_invalidated_entry_demotes_its_folder_and_a_relist_buries_it() {
+        let mut store = RAMIndex::new(10.0);
+        set(&mut store, "/d", &[("a", false), ("b", false)], 0.0);
+        store.invalidate_entry(b"/d/a");
+        let listed = store.list_dir(b"/d", None, 1.0);
+        assert_eq!(names(listed.partial_entries().unwrap()), ["/d/b"]);
+        let gone = set(&mut store, "/d", &[("b", false)], 1.0);
+        let paths: Vec<Text> = gone.into_iter().map(|evicted| evicted.path).collect();
+        assert_eq!(names(&paths), ["/d/a"]);
+    }
+
+    #[test]
+    fn an_observed_path_a_live_listing_leaves_out_expires_it_and_moves_the_token() {
+        let mut store = RAMIndex::new(10.0);
+        set(&mut store, "/d", &[("a", false)], 0.0);
+        let token = store.refill_token();
+        assert!(!store.invalidate_missing(&[b"/d/a"], 1.0));
+        assert!(store.invalidate_missing(&[b"/d/new"], 1.0));
+        assert_eq!(store.list_dir(b"/d", None, 1.0), Listed::Expired);
+        let stale = store.set_dir(
+            b"/d",
+            vec![],
+            None,
+            false,
+            true,
+            &[],
+            None,
+            Some(token.to_string().as_bytes()),
+            1.0,
+        );
+        assert!(stale.is_none());
+    }
+
+    #[test]
+    fn a_window_proves_nothing_absent() {
+        let mut store = RAMIndex::new(10.0);
+        set(&mut store, "/d", &[("a", false), ("b", false)], 0.0);
+        let gone = store
+            .set_dir(
+                b"/d",
+                vec![(&b"a"[..], 1, false)],
+                None,
+                false,
+                false,
+                &[],
+                None,
+                None,
+                1.0,
+            )
+            .unwrap();
+        assert!(gone.is_empty());
+        assert!(store.list_dir(b"/d", None, 1.0).window());
+    }
+
+    #[test]
+    fn a_prefix_drop_keeps_a_nested_mount() {
+        let mut store = RAMIndex::new(10.0);
+        set(&mut store, "/d", &[("m", true), ("x", false)], 0.0);
+        set(&mut store, "/d/m", &[("y", false)], 0.0);
+        store.invalidate_prefix(b"/d", &[b"/d/m"], false);
+        assert_eq!(store.list_dir(b"/d", None, 1.0), Listed::Missing);
+        assert!(matches!(
+            store.list_dir(b"/d/m", None, 1.0),
+            Listed::Held { .. }
+        ));
+        assert!(store.holds_subtree(b"/d"));
+    }
+}
