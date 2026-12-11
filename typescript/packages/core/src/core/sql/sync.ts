@@ -904,7 +904,7 @@ export class SqlSync {
           : null
       if (code !== null) {
         await this.releaseRun(seal.attempt, { attempt: seal.attempt, sha256: seal.sha256 })
-        await this.drop([...staged.values()].map((s) => s.ino))
+        await this.dropFailedStage(staged)
         return { outcome: 'refused', code }
       }
       const receipt: SyncReceipt = {

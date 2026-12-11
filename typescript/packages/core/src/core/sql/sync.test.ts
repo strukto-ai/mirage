@@ -249,6 +249,12 @@ function inodeCount(driver: TestDriver): number {
   return Number((driver.db.prepare('SELECT COUNT(*) AS n FROM fs_inode').get() as SqlRow).n)
 }
 
+function failStageCleanup(statements: readonly SqlStatement[]): void {
+  if (statements.some((s) => s.sql.startsWith('DELETE FROM fs_data'))) {
+    throw new Error('database unavailable during cleanup')
+  }
+}
+
 function receiptOf(publication: Publication): { revision: number; outcome: string } {
   if (publication.outcome === 'refused') throw new Error(`refused: ${publication.code}`)
   return publication.receipt
@@ -581,22 +587,32 @@ describe('SqlSync', () => {
     expect((await sync.state()).totals).toMatchObject({ entries: 2, bytes: 2 })
   })
 
-  it('refuses a tree past the capacity and releases its run with the seal to discard', async () => {
-    const driver = fileDriver()
-    const sync = await hydrated(driver, 8)
-    const before = inodeCount(driver)
-    const { seal, bytes } = await sealed(sync, 'r1', [await file('big', '0123456789')])
-    expect(await sync.publish(seal, bytes)).toEqual({ outcome: 'refused', code: 'quota' })
-    const state = await sync.state()
-    expect([state.phase, state.attempt, state.unpublished, state.discard]).toEqual([
-      'dirty',
-      null,
-      1,
-      { attempt: 'r1', sha256: seal.sha256 },
-    ])
-    expect(inodeCount(driver)).toBe(before)
-    expect(await listing(sync)).toEqual([])
-  })
+  it.each([false, true])(
+    'releases a quota-refused run with cleanup failure %s',
+    async (cleanupFails) => {
+      const driver = fileDriver()
+      const sync = await hydrated(driver, 8)
+      const before = inodeCount(driver)
+      const { seal, bytes } = await sealed(sync, 'r1', [await file('big', '0123456789')])
+      if (cleanupFails) driver.hook = failStageCleanup
+      expect(await sync.publish(seal, bytes)).toEqual({ outcome: 'refused', code: 'quota' })
+      const state = await sync.state()
+      expect([state.phase, state.attempt, state.unpublished, state.discard]).toEqual([
+        'dirty',
+        null,
+        1,
+        { attempt: 'r1', sha256: seal.sha256 },
+      ])
+      expect(await listing(sync)).toEqual([])
+      if (cleanupFails) {
+        expect(inodeCount(driver)).toBe(before + 1)
+        driver.hook = null
+        const reopened = await sync.activate('root-1', 'command', state.scratch)
+        expect(reopened.discard).toEqual(state.discard)
+      }
+      expect(inodeCount(driver)).toBe(before)
+    },
+  )
 
   it('updates quota after publication before the next host write', async () => {
     const driver = fileDriver()
@@ -620,10 +636,7 @@ describe('SqlSync', () => {
     expect((await mount.capacity()).used).toBe(0)
     const { seal, bytes } = await sealed(sync, 'r1', [await file('a', 'x')])
 
-    driver.hook = (statements) => {
-      if (statements.some((s) => s.sql.startsWith('DELETE FROM fs_data')))
-        throw new Error('database unavailable during cleanup')
-    }
+    driver.hook = failStageCleanup
     await expect(sync.publish({ ...seal, sha256: '0'.repeat(64) }, bytes)).rejects.toBeInstanceOf(
       SyncIntegrityError,
     )

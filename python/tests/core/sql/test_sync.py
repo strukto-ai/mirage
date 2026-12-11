@@ -206,6 +206,11 @@ def inode_count(driver: HookedDriver) -> int:
     )
 
 
+def fail_stage_cleanup(statements: Sequence[SqlStatement]) -> None:
+    if any(s.sql.startswith("DELETE FROM fs_data") for s in statements):
+        raise RuntimeError("database unavailable during cleanup")
+
+
 def receipt_of(publication: Publication) -> SyncReceipt:
     assert publication.receipt is not None, publication
     return publication.receipt
@@ -589,10 +594,15 @@ async def test_replaces_the_whole_tree_with_a_full_image(driver):
 
 
 @pytest.mark.asyncio
-async def test_refuses_a_tree_past_the_capacity_and_releases_its_run(driver):
+@pytest.mark.parametrize("cleanup_fails", [False, True])
+async def test_refuses_a_tree_past_the_capacity_and_releases_its_run(
+    driver, cleanup_fails
+):
     sync = await hydrated(driver, 8)
     before = inode_count(driver)
     seal, data = await sealed(sync, "r1", [file("big", "0123456789")])
+    if cleanup_fails:
+        driver.hook = fail_stage_cleanup
     assert await sync.publish(seal, data) == Publication(
         "refused", code="quota"
     )
@@ -603,8 +613,14 @@ async def test_refuses_a_tree_past_the_capacity_and_releases_its_run(driver):
         1,
         SyncDiscard("r1", seal.sha256),
     )
-    assert inode_count(driver) == before
     assert await listing(sync) == []
+    if cleanup_fails:
+        assert inode_count(driver) == before + 1
+        driver.hook = None
+        assert (
+            await sync.activate("root-1", "command", SCRATCH)
+        ).discard == state.discard
+    assert inode_count(driver) == before
 
 
 @pytest.mark.asyncio
@@ -629,11 +645,7 @@ async def test_quota_counts_only_named_files_after_a_capture_retry(driver):
     assert (await mount.capacity()).used == 0
     seal, data = await sealed(sync, "r1", [file("a", "x")])
 
-    def fail_cleanup(statements: Sequence[SqlStatement]) -> None:
-        if any(s.sql.startswith("DELETE FROM fs_data") for s in statements):
-            raise RuntimeError("database unavailable during cleanup")
-
-    driver.hook = fail_cleanup
+    driver.hook = fail_stage_cleanup
     with pytest.raises(SyncIntegrityError, match="archive digest"):
         await sync.publish(replace(seal, sha256="0" * 64), data)
     driver.hook = None

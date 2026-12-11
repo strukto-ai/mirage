@@ -1218,7 +1218,7 @@ class SqlSync:
                 await self.release_run(
                     seal.attempt, SyncDiscard(seal.attempt, seal.sha256)
                 )
-                await self._drop([node.ino for node in staged.values()])
+                await self._drop_failed_stage(staged)
                 return Publication("refused", code=code)
             receipt = SyncReceipt(
                 attempt=seal.attempt,
