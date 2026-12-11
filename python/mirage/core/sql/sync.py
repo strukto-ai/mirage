@@ -487,11 +487,21 @@ def _parsed(value: Any) -> dict[str, Any] | None:
     return None if value is None else json.loads(str(value))
 
 
+def _optional_count(value: Any) -> int | None:
+    return None if value is None else int(value)
+
+
 def _compare_paths(a: str, b: str) -> int:
     """Paths in archive order: component by component, by code point (as
     UTF-8 bytes order them)."""
     left, right = a.split("/"), b.split("/")
     return (left > right) - (left < right)
+
+
+def _record_order(
+    a: tuple[str, _TreeNode | None], b: tuple[str, _TreeNode | None]
+) -> int:
+    return _compare_paths(a[0], b[0])
 
 
 def _predicate(condition: _Condition) -> SqlStatement:
@@ -819,9 +829,6 @@ class SqlSync:
                 f"unsupported sync schema {row['schema_version']!r}"
             )
 
-        def count(value: Any) -> int | None:
-            return None if value is None else int(value)
-
         patch = _parsed(row.get("patch"))
         discard = _parsed(row.get("discard"))
         receipt = _parsed(row.get("last_receipt"))
@@ -846,14 +853,14 @@ class SqlSync:
                     str(incarnation),
                 )
             ),
-            base_rev=count(row.get("base_rev")),
+            base_rev=_optional_count(row.get("base_rev")),
             attempt=(
                 None if row.get("attempt") is None else str(row["attempt"])
             ),
             patch=None if patch is None else HostPatch(**patch),
             discard=None if discard is None else SyncDiscard(**discard),
             scratch=str(row["scratch"]),
-            token_rev=count(row.get("token_rev")),
+            token_rev=_optional_count(row.get("token_rev")),
             totals=(
                 None
                 if entries is None
@@ -1551,12 +1558,7 @@ class SqlSync:
         """Archive records for ``items``, a removal where the node is
         None, in path order."""
 
-        def order(
-            a: tuple[str, _TreeNode | None], b: tuple[str, _TreeNode | None]
-        ) -> int:
-            return _compare_paths(a[0], b[0])
-
-        ordered = sorted(items, key=cmp_to_key(order))
+        ordered = sorted(items, key=cmp_to_key(_record_order))
         for path, node in ordered:
             if node is None:
                 yield ArchiveRecord(ArchiveRemove(path))
