@@ -231,18 +231,11 @@ class _GonePopen:
         return self.returncode
 
 
-def _free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
-
-
-def test_a_daemon_that_exits_ends_the_wait(tmp_path, monkeypatch):
+def test_a_daemon_that_exits_ends_the_wait(tmp_path, monkeypatch, closed_url):
     monkeypatch.setenv(ENV_HOME, str(tmp_path))
     monkeypatch.delenv("MIRAGE_DAEMON_PORT", raising=False)
     monkeypatch.setattr("mirage.cli.client.subprocess.Popen", _GonePopen)
-    url = f"http://127.0.0.1:{_free_port()}"
-    with DaemonClient(DaemonSettings(url=url)) as client:
+    with DaemonClient(DaemonSettings(url=closed_url)) as client:
         started = time.monotonic()
         with pytest.raises(DaemonUnreachable, match="exited with code 3"):
             client.ensure_running()
@@ -262,13 +255,12 @@ class _SilentPopen:
 
 
 def test_a_spawned_daemon_that_never_answers_ends_the_wait(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, closed_url
 ):
     monkeypatch.setenv(ENV_HOME, str(tmp_path))
     monkeypatch.delenv("MIRAGE_DAEMON_PORT", raising=False)
     monkeypatch.setattr("mirage.cli.client.subprocess.Popen", _SilentPopen)
-    url = f"http://127.0.0.1:{_free_port()}"
-    with DaemonClient(DaemonSettings(url=url)) as client:
+    with DaemonClient(DaemonSettings(url=closed_url)) as client:
         with pytest.raises(DaemonUnreachable, match="spawned but did not"):
             client.ensure_running(startup_timeout=0.5)
 
