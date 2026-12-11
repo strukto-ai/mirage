@@ -35,6 +35,7 @@ import {
 } from '../../vfs/sql/types.ts'
 import { ARCHIVE_ENTRY_LIMIT } from '../../io/sync_archive.ts'
 import { mkdir } from './mkdir.ts'
+import { pwrite } from './pwrite.ts'
 import { read } from './read.ts'
 import { readdir, tree } from './readdir.ts'
 import { rmR } from './rm.ts'
@@ -521,6 +522,21 @@ describe('SqlSync', () => {
     expect([statted.modified, statted.size]).toEqual(['1970-01-01T00:00:05Z', 4])
     const paths = (await patchOf(sync)).events.flatMap((e) => (e.type === 'file' ? [e.path] : []))
     expect(paths).toEqual(['f'])
+  })
+
+  it('preserves sparse file bytes in a host patch', async () => {
+    const sync = await hydrated()
+    await sync.markHostWrite()
+    const path = at('/sparse')
+    const offset = 2 * (await sync.accessor.chunkSize())
+    await write(sync.accessor, path, ENC.encode('a'))
+    await pwrite(sync.accessor, path, ENC.encode('b'), offset)
+
+    const patch = await patchOf(sync)
+    const body = Buffer.concat(
+      patch.events.flatMap((event) => (event.type === 'body' ? [event.data] : [])),
+    )
+    expect(body.equals(Buffer.from('a' + '\0'.repeat(offset - 1) + 'b'))).toBe(true)
   })
 
   it('keeps permission bits and links that a capture brings, and a chmod on a synced database', async () => {

@@ -26,6 +26,7 @@ import { Digest, sha256Hex } from '../../utils/hash.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import type { SqlRow, SqlStatement, SqlValue, SyncSqlDriver } from '../../vfs/sql/types.ts'
 import { DIR, FILE, FLUSH_BYTES, LINK, MAX_PARAMS, ROOT_INO } from './constants.ts'
+import { fillBytes } from './data.ts'
 import { dropInodes } from './inode.ts'
 
 /** The layout of the sync tables this module reads and writes. */
@@ -1168,19 +1169,10 @@ export class SqlSync {
   }
 
   private async body(node: TreeNode): Promise<Uint8Array> {
-    const rows = await this.accessor.query(
-      'SELECT data FROM fs_data WHERE ino = ? ORDER BY chunk_index',
-      [node.ino],
-    )
-    const out = new Uint8Array(node.size)
-    let at = 0
-    for (const row of rows) {
-      const data = row.data as Uint8Array
-      const take = Math.min(data.byteLength, node.size - at)
-      out.set(data.subarray(0, take), at)
-      at += take
-    }
-    return out
+    const rows = await this.accessor.query('SELECT chunk_index, data FROM fs_data WHERE ino = ?', [
+      node.ino,
+    ])
+    return fillBytes(rows, await this.accessor.chunkSize(), 0, node.size)
   }
 }
 

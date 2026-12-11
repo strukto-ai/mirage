@@ -21,6 +21,7 @@ import pytest
 
 from mirage.accessor.sql import SqlAccessor
 from mirage.core.sql.mkdir import mkdir
+from mirage.core.sql.pwrite import pwrite
 from mirage.core.sql.read import read
 from mirage.core.sql.readdir import readdir, tree
 from mirage.core.sql.rm import rm_r
@@ -40,6 +41,7 @@ from mirage.core.sql.sync import (
 from mirage.core.sql.write import write
 from mirage.io.sync_archive import (
     ARCHIVE_ENTRY_LIMIT,
+    ArchiveBody,
     ArchiveControl,
     ArchiveDirectory,
     ArchiveEvent,
@@ -519,6 +521,22 @@ async def test_sends_a_file_whose_mtime_was_set_back_by_hand(driver):
     assert (statted.modified, statted.size) == ("1970-01-01T00:00:05Z", 4)
     _, _, decoded = await patch_of(sync)
     assert [e.path for e in decoded if isinstance(e, ArchiveFile)] == ["f"]
+
+
+@pytest.mark.asyncio
+async def test_host_patch_preserves_sparse_file_bytes(driver):
+    sync = await hydrated(driver)
+    await sync.mark_host_write()
+    path = at("/sparse")
+    offset = 2 * await sync.accessor.chunk_size()
+    await write(sync.accessor, path, b"a")
+    await pwrite(sync.accessor, path, b"b", offset)
+
+    _, _, decoded = await patch_of(sync)
+    body = b"".join(
+        event.data for event in decoded if isinstance(event, ArchiveBody)
+    )
+    assert body == b"a" + bytes(offset - 1) + b"b"
 
 
 @pytest.mark.asyncio

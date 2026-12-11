@@ -29,6 +29,7 @@ from mirage.core.sql.constants import (
     MAX_PARAMS,
     ROOT_INO,
 )
+from mirage.core.sql.data import fill_bytes
 from mirage.core.sql.inode import drop_inodes
 from mirage.io.sync_archive import (
     ARCHIVE_ENTRY_LIMIT,
@@ -1550,9 +1551,7 @@ class SqlSync:
 
     async def _body(self, node: _TreeNode) -> bytes:
         rows = await self.accessor.query(
-            "SELECT data FROM fs_data WHERE ino = ? ORDER BY chunk_index",
+            "SELECT chunk_index, data FROM fs_data WHERE ino = ?",
             (node.ino,),
         )
-        return b"".join(
-            row["data"] for row in rows if isinstance(row["data"], bytes)
-        )[: node.size]
+        return fill_bytes(rows, await self.accessor.chunk_size(), 0, node.size)
