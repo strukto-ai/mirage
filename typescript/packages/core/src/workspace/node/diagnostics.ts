@@ -25,6 +25,7 @@ import type { EvaluationContext } from '../evaluation.ts'
  * names none), and bytes (a substitution's own stderr) verbatim. Mirrors
  * Python's diagnostic_stderr. */
 export function diagnosticStderr(node: TSNodeLike | null, context: EvaluationContext): Uint8Array {
+  if (context.frame.diagnostics.length === 0) return new Uint8Array()
   const head = node === null ? '' : (getText(node).trimStart().split(/\s+/, 1)[0] ?? '')
   const builtin = ['export', 'declare', 'local', 'readonly', 'read', 'printf', 'let'].includes(head)
     ? head

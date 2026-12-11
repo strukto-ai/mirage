@@ -29,6 +29,7 @@ import {
   Scope,
 } from '../policy/types.ts'
 import type { DispatchFn } from '../runtime/types.ts'
+import { parseProgram } from '../shell/parse/parse.ts'
 import { readers } from '../test-utils.ts'
 import { FileStat, FileType, MountMode, PathSpec } from '../types.ts'
 import type * as asyncContextModule from '../utils/async_context.ts'
@@ -1483,6 +1484,41 @@ describe('overlapping file tool calls on the fallback storage', () => {
         ['read', '/data/b'],
       ])
     } finally {
+      await ws.close()
+    }
+  })
+})
+
+describe('a statement that said nothing on the fallback storage', () => {
+  it('reads no voice, so a bound session whose parse is released cannot fail it', async () => {
+    const ws = new Workspace({})
+    const program = parseProgram('true')
+    const ended = new SessionState({ sessionId: 'ended', cwd: '/' })
+    ended.lineNode = program.root.namedChildren[0] ?? null
+    program.release()
+    const [held, release] = gate()
+    let beside: Promise<void> | undefined
+    ws.registerCli(
+      'beside',
+      new CLI({
+        spec: new CommandSpec({ name: 'beside' }),
+        handlers: {
+          '': new CLIHandler({
+            fn: () => {
+              beside = setCurrentSession(ended, () => held)
+              return Promise.resolve([null, new IOResult()])
+            },
+          }),
+        },
+      }),
+    )
+    try {
+      expect(() => ended.lineNumber).toThrow('parsed program is released')
+      const io = await ws.shell('beside; for i in 1; do echo hi; done')
+      expect([io.exitCode, io.stdoutText, io.stderrText]).toEqual([0, 'hi\n', ''])
+    } finally {
+      release()
+      await beside
       await ws.close()
     }
   })

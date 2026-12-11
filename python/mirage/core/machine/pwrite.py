@@ -28,8 +28,10 @@ async def pwrite(
     offset: int,
 ) -> None:
     """Write bytes at an offset, as pwrite(2): the rest of the file stays,
-    a gap reads back as zeros, a missing file is made. A machine whose
-    exec takes no input (Daytona) refuses it.
+    a gap reads back as zeros, a missing file is made. ``head -c`` hands
+    ``dd`` the bytes and ends its input, so the write ends without the
+    machine seeing its own input end (``write``). A machine whose exec
+    takes no input (Daytona) refuses it.
 
     Args:
         accessor (MachineAccessor): the mount's machines.
@@ -43,5 +45,6 @@ async def pwrite(
     timer = start_op()
     seek = f"seek={offset} oflag=seek_bytes conv=notrunc status=none"
     target = single_quote(machine_path(accessor, path))
-    await run_checked(accessor, machine, f"dd of={target} {seek}", path, data)
+    line = f"head -c {len(data)} | dd of={target} {seek}"
+    await run_checked(accessor, machine, line, path, data)
     record("pwrite", path.virtual, "machine", len(data), timer)
