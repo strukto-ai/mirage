@@ -57,7 +57,8 @@ export function writeCommand(
  * and the write ends there. A `docker exec` or `kubectl exec` now and then
  * never passes on the end of an input closed as soon as it was sent, which
  * left `cat` waiting on it for good. A longer stream is read to its end by
- * `cat`, its first chunk sent once the second is in hand.
+ * `cat`, its first chunk sent once the second is in hand. A stream the
+ * machine took nothing of is closed where the read ahead left it.
  *
  * @param accessor the mount's machines.
  * @param machine the machine's name.
@@ -109,6 +110,7 @@ export async function write(
     await runChecked(accessor, machine, command, path, counted())
   } finally {
     await closeQuietly(data)
+    if (size === 0) await closeQuietly(parts)
   }
   record(append ? 'append' : 'write', path.virtual, VFSName.MACHINE, size, timer)
 }

@@ -110,6 +110,28 @@ async def test_a_stream_that_fails_as_it_is_read_ahead_starts_no_write():
 
 
 @pytest.mark.asyncio
+async def test_a_stream_read_ahead_is_closed_when_the_machine_never_takes_it():
+    class Unreachable(ScriptedMachine):
+        async def connect(self) -> None:
+            raise ConnectionError("no route")
+
+    closed = False
+
+    async def parts() -> AsyncIterator[bytes]:
+        nonlocal closed
+        try:
+            for part in (b"a", b"b", b"c"):
+                yield part
+        finally:
+            closed = True
+
+    box = Unreachable("box", lambda line, data: ok())
+    with pytest.raises(ConnectionError, match="no route"):
+        await write(bound(box), "box", spec("/x"), parts())
+    assert closed
+
+
+@pytest.mark.asyncio
 async def test_a_write_the_machine_refuses_raises_its_error():
     said = b"sh: 1: cannot create /tmp/d: Is a directory\n"
     box = ScriptedMachine("box", lambda line, data: failed(said, 2))

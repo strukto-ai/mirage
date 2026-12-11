@@ -95,6 +95,26 @@ describe('write', () => {
     expect(machine.lines).toEqual([])
   })
 
+  it('closes a stream it read ahead when the machine never takes it', async () => {
+    class Unreachable extends ScriptedMachine {
+      override connect(): Promise<void> {
+        return Promise.reject(new Error('no route'))
+      }
+    }
+    let closed = false
+    async function* parts(): AsyncGenerator<Uint8Array> {
+      try {
+        for (const part of ['a', 'b', 'c']) yield await Promise.resolve(ENC.encode(part))
+      } finally {
+        closed = true
+      }
+    }
+    const source: AsyncIterable<Uint8Array> = { [Symbol.asyncIterator]: () => parts() }
+    const machine = new Unreachable('box', () => ok())
+    await expect(write(bound([machine]), 'box', spec('/x'), source)).rejects.toThrow('no route')
+    expect(closed).toBe(true)
+  })
+
   it('raises the error a machine refusing it gives', async () => {
     const machine = new ScriptedMachine('box', () =>
       failed('sh: 1: cannot create /tmp/d: Is a directory\n', 2),
