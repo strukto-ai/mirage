@@ -24,7 +24,8 @@ import {
   decodeArchive,
   encodeArchive,
 } from '../../io/sync_archive.ts'
-import { Digest, sha256Hex } from '../../utils/hash.ts'
+import { YieldBudget } from '../../io/yield_budget.ts'
+import { Digest } from '../../utils/hash.ts'
 import { getLogger } from '../../utils/log.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import type { SqlRow, SqlStatement, SqlValue, SyncSqlDriver } from '../../vfs/sql/types.ts'
@@ -38,8 +39,8 @@ import {
   MAX_SYNC_MTIME_NS,
   ROOT_INO,
 } from './constants.ts'
-import { fillBytes } from './data.ts'
-import { dropInodes } from './inode.ts'
+import { dropInodes, type Inode } from './inode.ts'
+import { readInodeStream } from './stream.ts'
 
 const logger = getLogger('mirage.core.sql.sync')
 
@@ -1259,28 +1260,39 @@ export class SqlSync {
       } else if (node.kind === 'symlink') {
         yield { entry: { type: 'symlink', path, target: node.target ?? '' } }
       } else {
-        const body = await this.body(node)
-        const sha256 = await sha256Hex(body)
+        const inode: Inode = {
+          ino: node.ino,
+          mode: FILE,
+          size: node.size,
+          mtime: node.mtime,
+          mtimeNsec: node.nsec,
+        }
+        const digest = new Digest('sha256')
+        const budget = new YieldBudget()
+        let sha256: string
+        try {
+          for await (const chunk of readInodeStream(this.accessor, inode)) {
+            digest.update(chunk)
+            const turn = budget.run()
+            if (turn !== undefined) await turn
+          }
+          sha256 = digest.digest()
+        } finally {
+          digest.close()
+        }
         yield {
           entry: {
             type: 'file',
             path,
             mode: node.perm,
             mtimeNs: mtimeNs(node),
-            size: body.byteLength,
+            size: inode.size,
             sha256,
           },
-          body,
+          body: readInodeStream(this.accessor, inode),
         }
       }
     }
-  }
-
-  private async body(node: TreeNode): Promise<Uint8Array> {
-    const rows = await this.accessor.query('SELECT chunk_index, data FROM fs_data WHERE ino = ?', [
-      node.ino,
-    ])
-    return fillBytes(rows, await this.accessor.chunkSize(), 0, node.size)
   }
 }
 

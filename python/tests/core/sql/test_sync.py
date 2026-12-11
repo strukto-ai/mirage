@@ -24,7 +24,7 @@ from typing import Any
 import pytest
 
 from mirage.accessor.sql import SqlAccessor
-from mirage.core.sql.constants import TREE_ENTRY_BYTES
+from mirage.core.sql.constants import FLUSH_BYTES, SQL, TREE_ENTRY_BYTES
 from mirage.core.sql.mkdir import mkdir
 from mirage.core.sql.pwrite import pwrite
 from mirage.core.sql.read import read
@@ -830,19 +830,33 @@ async def test_sends_a_file_whose_mtime_was_set_back_by_hand(driver):
 
 
 @pytest.mark.asyncio
-async def test_host_patch_preserves_sparse_file_bytes(driver):
+async def test_host_patch_streams_sparse_file_bytes_in_two_bounded_passes(
+    driver,
+):
     sync = await hydrated(driver)
     await sync.mark_host_write()
     path = at("/sparse")
-    offset = 2 * await sync.accessor.chunk_size()
+    offset = 2 * FLUSH_BYTES
     await write(sync.accessor, path, b"a")
     await pwrite(sync.accessor, path, b"b", offset)
 
-    _, _, decoded = await patch_of(sync)
-    body = b"".join(
-        event.data for event in decoded if isinstance(event, ArchiveBody)
+    patch = await sync.host_patch(REPLICA)
+    assert patch is not None
+    driver.seen.clear()
+    archive = await gathered(patch.archive)
+    assert [sql for sql in driver.seen if "FROM fs_data" in sql] == [
+        SQL["chunks"],
+        SQL["chunks"],
+        SQL["chunk_slice"],
+    ] * 2
+
+    control, entry, *_ = await events(archive)
+    assert isinstance(control, ArchiveControl)
+    assert isinstance(entry, ArchiveFile)
+    body = b"a" + bytes(offset - 1) + b"b"
+    assert archive == await gathered(
+        encode_archive(control, [ArchiveRecord(entry, body)])
     )
-    assert body == b"a" + bytes(offset - 1) + b"b"
 
 
 @pytest.mark.asyncio

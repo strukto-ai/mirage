@@ -16,7 +16,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SqlAccessor } from '../../accessor/sql.ts'
 import { MemoryBudget, runWithMemory } from '../../io/memory.ts'
 import {
@@ -27,6 +27,7 @@ import {
   encodeArchive,
 } from '../../io/sync_archive.ts'
 import { materialize } from '../../io/types.ts'
+import { YIELD_INTERVAL } from '../../io/yield_budget.ts'
 import { FileType, LINK_TARGET_KEY, PathSpec } from '../../types.ts'
 import { ManualClock, runWithSystemClock } from '../../utils/clock.ts'
 import { sha256Hex } from '../../utils/hash.ts'
@@ -38,7 +39,7 @@ import {
   type SyncSqlDriver,
 } from '../../vfs/sql/types.ts'
 import { ARCHIVE_ENTRY_LIMIT } from '../../io/sync_archive.ts'
-import { TREE_ENTRY_BYTES } from './constants.ts'
+import { FLUSH_BYTES, SQL, TREE_ENTRY_BYTES } from './constants.ts'
 import { mkdir } from './mkdir.ts'
 import { pwrite } from './pwrite.ts'
 import { read } from './read.ts'
@@ -806,19 +807,48 @@ describe('SqlSync', () => {
     expect(paths).toEqual(['f'])
   })
 
-  it('preserves sparse file bytes in a host patch', async () => {
-    const sync = await hydrated()
+  it('streams sparse file bytes in a host patch in two bounded passes', async () => {
+    const driver = fileDriver()
+    const sync = await hydrated(driver)
     await sync.markHostWrite()
     const path = at('/sparse')
-    const offset = 2 * (await sync.accessor.chunkSize())
+    const offset = 2 * FLUSH_BYTES
     await write(sync.accessor, path, ENC.encode('a'))
     await pwrite(sync.accessor, path, ENC.encode('b'), offset)
 
-    const patch = await patchOf(sync)
-    const body = Buffer.concat(
-      patch.events.flatMap((event) => (event.type === 'body' ? [event.data] : [])),
-    )
-    expect(body.equals(Buffer.from('a' + '\0'.repeat(offset - 1) + 'b'))).toBe(true)
+    const patch = await sync.hostPatch(REPLICA)
+    if (patch === null) throw new Error('no host patch')
+    driver.seen.length = 0
+    const query = driver.query.bind(driver)
+    let reads = 0
+    let ran = false
+    driver.query = (sql, params) => {
+      if (sql.includes('FROM fs_data')) {
+        reads += 1
+        if (reads === 1)
+          setImmediate(() => {
+            ran = true
+          })
+        if (reads === 3) expect(ran).toBe(true)
+      }
+      return query(sql, params)
+    }
+    let now = 0
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += YIELD_INTERVAL))
+    let archive: Uint8Array
+    try {
+      archive = await gathered(patch.archive)
+    } finally {
+      clock.mockRestore()
+    }
+    const pass = [SQL.chunks, SQL.chunks, SQL.chunkSlice]
+    expect(driver.seen.filter((sql) => sql.includes('FROM fs_data'))).toEqual([...pass, ...pass])
+
+    const [control, entry] = await events(archive)
+    if (control?.type !== 'control' || entry?.type !== 'file') throw new Error('no archived file')
+    const body = ENC.encode('a' + '\0'.repeat(offset - 1) + 'b')
+    const whole = await gathered(encodeArchive(control, [{ entry, body }]))
+    expect(Buffer.from(archive).equals(whole)).toBe(true)
   })
 
   it('keeps permission bits and links that a capture brings, and a chmod on a synced database', async () => {

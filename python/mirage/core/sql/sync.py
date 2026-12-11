@@ -34,8 +34,8 @@ from mirage.core.sql.constants import (
     MAX_SYNC_MTIME_NS,
     ROOT_INO,
 )
-from mirage.core.sql.data import fill_bytes
-from mirage.core.sql.inode import drop_inodes
+from mirage.core.sql.inode import Inode, drop_inodes
+from mirage.core.sql.stream import read_inode_stream
 from mirage.io.stream import close_quietly
 from mirage.io.sync_archive import (
     ARCHIVE_ENTRY_LIMIT,
@@ -1630,21 +1630,17 @@ class SqlSync:
             elif node.kind == "symlink":
                 yield ArchiveRecord(ArchiveSymlink(path, node.target or ""))
             else:
-                body = await self._body(node)
+                inode = Inode(node.ino, FILE, node.size, node.mtime, node.nsec)
+                digest = hashlib.sha256()
+                async for chunk in read_inode_stream(self.accessor, inode):
+                    digest.update(chunk)
                 yield ArchiveRecord(
                     ArchiveFile(
                         path,
                         node.perm,
                         _mtime_ns(node),
-                        len(body),
-                        hashlib.sha256(body).hexdigest(),
+                        inode.size,
+                        digest.hexdigest(),
                     ),
-                    body,
+                    read_inode_stream(self.accessor, inode),
                 )
-
-    async def _body(self, node: _TreeNode) -> bytes:
-        rows = await self.accessor.query(
-            "SELECT chunk_index, data FROM fs_data WHERE ino = ?",
-            (node.ino,),
-        )
-        return fill_bytes(rows, await self.accessor.chunk_size(), 0, node.size)
