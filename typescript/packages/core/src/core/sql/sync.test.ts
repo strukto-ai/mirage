@@ -299,12 +299,29 @@ describe('SqlSync', () => {
   })
 
   it('returns the confirmed receipt when a publication is replayed', async () => {
-    const sync = await hydrated()
-    const { seal, bytes } = await sealed(sync, 'r1', [await file('a', 'x')])
-    const first = await sync.publish(seal, bytes)
-    const second = await sync.publish(seal, bytes)
-    expect(second).toEqual(first)
-    expect((await sync.state()).headRev).toBe(1)
+    const driver = fileDriver()
+    const sync = await hydrated(driver, 1)
+    const first = await sealed(sync, 'r1', [await file('a', 'x')])
+    expect(receiptOf(await sync.publish(first.seal, first.bytes)).revision).toBe(1)
+    const { seal, bytes } = await sealed(sync, 'r2', [await file('a', 'y')])
+    const confirm = driver.sync.bind(driver)
+    let confirmations = 0
+    driver.sync = async () => {
+      confirmations += 1
+      if (confirmations <= 2) throw new Error('confirmation rejected')
+      await confirm()
+    }
+    for (let retry = 0; retry < 2; retry += 1) {
+      await expect(sync.publish(seal, bytes)).rejects.toThrow('confirmation rejected')
+    }
+    const replayed = await sync.publish(seal, bytes)
+    expect(receiptOf(replayed).revision).toBe(2)
+    expect(await sync.publish(seal, bytes)).toEqual(replayed)
+    expect(confirmations).toBe(4)
+    expect((await sync.state()).headRev).toBe(2)
+    const mount = new SqlVFS(driver, { capacity: 1 })
+    expect(await mount.capacity()).toMatchObject({ used: 1 })
+    expect(DEC.decode(await materialize(await mount.read(at('/a'))))).toBe('y')
     await expect(sync.publish({ ...seal, sha256: '0'.repeat(64) }, bytes)).rejects.toThrow(
       'another archive',
     )

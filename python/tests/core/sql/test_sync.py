@@ -273,11 +273,32 @@ async def test_records_a_noop_receipt_without_taking_a_revision(driver):
 async def test_returns_the_confirmed_receipt_when_a_publication_is_replayed(
     driver,
 ):
-    sync = await hydrated(driver)
-    seal, data = await sealed(sync, "r1", [file("a", "x")])
-    first = await sync.publish(seal, data)
-    assert await sync.publish(seal, data) == first
-    assert (await sync.state()).head_rev == 1
+    sync = await hydrated(driver, capacity=1)
+    first_seal, first_data = await sealed(sync, "r1", [file("a", "x")])
+    assert receipt_of(await sync.publish(first_seal, first_data)).revision == 1
+    seal, data = await sealed(sync, "r2", [file("a", "y")])
+    confirm = driver.sync
+    confirmations = 0
+
+    def fail_confirmation_twice() -> None:
+        nonlocal confirmations
+        confirmations += 1
+        if confirmations <= 2:
+            raise RuntimeError("confirmation rejected")
+        confirm()
+
+    driver.sync = fail_confirmation_twice
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="confirmation rejected"):
+            await sync.publish(seal, data)
+    replayed = await sync.publish(seal, data)
+    assert receipt_of(replayed).revision == 2
+    assert await sync.publish(seal, data) == replayed
+    assert confirmations == 4
+    assert (await sync.state()).head_rev == 2
+    mount = SqlVFS(driver=driver, capacity=1)
+    assert (await mount.capacity()).used == 1
+    assert await materialize(await mount.read(at("/a"))) == b"y"
     other = SealRecord(
         seal.attempt,
         seal.epoch,

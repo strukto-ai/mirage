@@ -788,6 +788,8 @@ export class SqlSync {
       if (replayed.sha256 !== seal.sha256) {
         throw new SyncIntegrityError(`run ${seal.attempt} published another archive`)
       }
+      await this.driver.sync()
+      await this.reclaim()
       return { outcome: replayed.outcome, receipt: replayed }
     }
     this.requireArmed(state, seal.attempt)

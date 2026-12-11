@@ -1084,6 +1084,8 @@ class SqlSync:
                 raise SyncIntegrityError(
                     f"run {seal.attempt} published another archive"
                 )
+            await run_blocking(self.driver.sync)
+            await self._reclaim()
             return Publication(replayed.outcome, receipt=replayed)
         self._require_armed(state, seal.attempt)
         if seal.epoch != state.epoch or seal.base != state.head_rev:
