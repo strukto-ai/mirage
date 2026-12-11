@@ -988,7 +988,8 @@ class Linear(Service):
     ) -> dict:
         """List the workspace's documents, the latest updated first; query
         finds the ones whose title or text holds ANY of its words, the most
-        held first; includeArchived adds the archived ones."""
+        held first. includeArchived changes nothing: no document here is
+        archived."""
         view = await self.view()
         documents: dict[str, dict] = {}
         for team in await self.teams():
@@ -997,9 +998,12 @@ class Linear(Service):
             )
             for document in found["documents"]["nodes"]:
                 documents.setdefault(document["id"], document)
+        undated = datetime.min.replace(tzinfo=UTC)
         listed = sorted(
             documents.values(),
-            key=lambda d: wire.instant(d["updatedAt"]),
+            key=lambda d: (
+                wire.instant(d["updatedAt"]) if d["updatedAt"] else undated
+            ),
             reverse=True,
         )
         if query:

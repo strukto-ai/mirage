@@ -737,6 +737,7 @@ async def test_a_linear_document_listing_ranks_a_search_and_takes_archived(
             "content": None,
             "updatedAt": "2026-06-03T15:00:00.000Z",
         },
+        {"id": "d5", "title": "Notes", "content": None, "updatedAt": None},
     ]
 
     async def teams():
@@ -754,7 +755,13 @@ async def test_a_linear_document_listing_ranks_a_search_and_takes_archived(
     every = await linear.linear_list_documents(includeArchived=True)
     found = await linear.linear_list_documents(query="paint keys")
 
-    assert [d["id"] for d in every["documents"]] == ["d3", "d4", "d1", "d2"]
+    assert [d["id"] for d in every["documents"]] == [
+        "d3",
+        "d4",
+        "d1",
+        "d2",
+        "d5",
+    ]
     assert [d["id"] for d in found["documents"]] == ["d2", "d4", "d1"]
 
 
