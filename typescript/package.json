@@ -112,6 +112,7 @@
     "@eslint/js": "^9.39.4",
     "@struktoai/mirage-browser": "workspace:*",
     "@struktoai/mirage-core": "workspace:*",
+    "@struktoai/mirage-mock": "workspace:*",
     "@struktoai/mirage-node": "workspace:*",
     "@struktoai/mirage-server": "workspace:*",
     "@types/node": "^22.0.0",

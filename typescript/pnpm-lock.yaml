@@ -97,6 +97,9 @@ importers:
       '@struktoai/mirage-core':
         specifier: workspace:*
         version: link:packages/core
+      '@struktoai/mirage-mock':
+        specifier: workspace:*
+        version: link:../mock/typescript
       '@struktoai/mirage-node':
         specifier: workspace:*
         version: link:packages/node

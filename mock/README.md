@@ -167,9 +167,9 @@ console.log(mock.endpoint)
 await mock.close()
 ```
 
-`start` takes no fixture root for an empty world. `src/client/` holds the
-same `Run` (`replaceRows`, `reset`, `runClock`) and the `command` that
-serves a mock as a process.
+`start` takes no fixture root for an empty world.
+`@struktoai/mirage-mock/client` exports the same `Run` (`replaceRows`,
+`reset`, `runClock`) and the `command` that serves a mock as a process.
 
 ## Add a service
 

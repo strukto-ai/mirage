@@ -4,9 +4,7 @@
     "lib": ["ES2022", "DOM"],
     "types": ["node"],
     "outDir": "dist",
-    // Tests import the mock client from mock/typescript; the build sets
-    // its own rootDir.
-    "rootDir": "../../.."
+    "rootDir": "."
   },
   "include": ["src", "tests"]
 }

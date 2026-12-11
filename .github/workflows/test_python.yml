@@ -553,7 +553,8 @@ jobs:
           HERMES_PYTHON="$RUNNER_TEMP/hermes/.venv/bin/python"
           # hermes resolves a plugin inside its own locked versions, so a pin mirage-ai cannot meet fails here.
           uv export --frozen --project "$RUNNER_TEMP/hermes" --all-extras --no-hashes --no-emit-project -o "$RUNNER_TEMP/hermes-pins.txt"
-          uv pip install --python "$HERMES_PYTHON" -c "$RUNNER_TEMP/hermes-pins.txt" . pytest
+          # tests/conftest.py imports mirage-mock, a dev dependency of python/ that an install of `.` leaves out.
+          uv pip install --python "$HERMES_PYTHON" -c "$RUNNER_TEMP/hermes-pins.txt" . ../mock/python pytest
           "$HERMES_PYTHON" -c "import agent.terminal_env_provider, tools.environments.base, mirage.agents.hermes"
           "$HERMES_PYTHON" - <<'PY'
           import importlib.util
@@ -590,12 +591,12 @@ jobs:
           PYTHONSAFEPATH: "1"
         run: |
           uv venv .venv-openenv
-          uv pip install --python .venv-openenv/bin/python . "openenv==$OPENENV_VERSION" pytest pytest-asyncio
+          uv pip install --python .venv-openenv/bin/python . ../mock/python "openenv==$OPENENV_VERSION" pytest pytest-asyncio
           # The tests skip on a failed import, so a broken install fails here instead.
           .venv-openenv/bin/python -c "import openenv.core.env_server.mcp_types, openenv.core.rubrics, fastmcp"
           .venv-openenv/bin/python -m pytest tests/environments/openenv -p no:cacheprovider -rs
           uv venv .venv-antigravity
-          uv pip install --python .venv-antigravity/bin/python . "google-antigravity==$ANTIGRAVITY_VERSION" pytest pytest-asyncio
+          uv pip install --python .venv-antigravity/bin/python . ../mock/python "google-antigravity==$ANTIGRAVITY_VERSION" pytest pytest-asyncio
           .venv-antigravity/bin/python -c "import google.antigravity.tools.tool_runner"
           .venv-antigravity/bin/python -m pytest tests/agents/antigravity -p no:cacheprovider -rs
 

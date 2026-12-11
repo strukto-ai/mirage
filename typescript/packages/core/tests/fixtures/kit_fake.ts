@@ -18,15 +18,10 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { inject } from 'vitest'
-import {
-  RUN_TOKENS,
-  RUN_TOKEN_ENV,
-  command,
-} from '../../../../../mock/typescript/src/client/process.ts'
-import { PACKAGE } from '../../../../../mock/typescript/src/paths.ts'
+import { PACKAGE, RUN_TOKENS, RUN_TOKEN_ENV, command } from '@struktoai/mirage-mock/client'
 
-export { Run, runToken } from '../../../../../mock/typescript/src/client/run.ts'
-export type { JsonValue } from '../../../../../mock/typescript/src/kit/types.ts'
+export { Run, runToken } from '@struktoai/mirage-mock/client'
+export type { JsonValue } from '@struktoai/mirage-mock/client'
 
 declare module 'vitest' {
   export interface ProvidedContext {

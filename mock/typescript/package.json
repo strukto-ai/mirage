@@ -5,6 +5,9 @@
   "description": "Mock servers of the services Mirage mounts, for tests and agent environments",
   "license": "Apache-2.0",
   "type": "module",
+  "exports": {
+    "./client": "./src/client/index.ts"
+  },
   "scripts": {
     "mock": "tsx src/cli.ts",
     "prisma:clients": "export MIRAGE_MOCK_DB_URL=file:/tmp/mirage-mock-generate.db; set -- $(find src -name schema.prisma | sort); prisma generate --schema \"$1\" && printf '%s\\n' \"$@\" | xargs -P 4 -n 1 prisma generate --schema",
