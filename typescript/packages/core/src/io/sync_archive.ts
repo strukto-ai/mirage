@@ -248,11 +248,21 @@ async function* framing(
 
 async function* recordBytes(record: ArchiveRecord): AsyncGenerator<Uint8Array> {
   yield framed(headerOf(record.entry))
-  if (record.body instanceof Uint8Array) {
-    if (record.body.byteLength > 0) yield record.body
-  } else if (record.body !== undefined) {
-    yield* record.body
+  let remaining = record.entry.type === 'file' ? record.entry.size : 0
+  const body = record.body
+  if (body instanceof Uint8Array) {
+    if (body.byteLength !== remaining) throw new SyncArchiveError('size')
+    if (body.byteLength > 0) yield body
+    return
   }
+  if (body !== undefined) {
+    for await (const chunk of body) {
+      remaining -= chunk.byteLength
+      if (remaining < 0) throw new SyncArchiveError('size')
+      if (chunk.byteLength > 0) yield chunk
+    }
+  }
+  if (remaining !== 0) throw new SyncArchiveError('size')
 }
 
 /**

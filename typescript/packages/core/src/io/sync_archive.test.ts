@@ -207,4 +207,47 @@ describe('encodeArchive', () => {
       new SyncArchiveError('digest'),
     )
   })
+
+  it('refuses body bytes on a non-file', async () => {
+    const body = frame('{"type":"remove","path":"z"}')
+    const records: ArchiveRecord[] = [{ entry: { type: 'remove', path: 'a' }, body }]
+    await expect(collect(encodeArchive(control, records))).rejects.toEqual(
+      new SyncArchiveError('size'),
+    )
+  })
+
+  it('refuses body bytes past the file size', async () => {
+    const data = enc.encode('x')
+    const sha256 = createHash('sha256').update(data).digest('hex')
+    const body = join([data, frame('{"type":"remove","path":"z"}')])
+    const records: ArchiveRecord[] = [
+      {
+        entry: { type: 'file', path: 'f', mode: 0o644, mtimeNs: 1n, size: data.byteLength, sha256 },
+        body: chunked(body, 1),
+      },
+    ]
+    await expect(collect(encodeArchive(control, records))).rejects.toEqual(
+      new SyncArchiveError('size'),
+    )
+  })
+
+  it('refuses a short body before pulling the next record', async () => {
+    function* records(): Generator<ArchiveRecord> {
+      yield {
+        entry: {
+          type: 'file',
+          path: 'f',
+          mode: 0o644,
+          mtimeNs: 1n,
+          size: 10,
+          sha256: '0'.repeat(64),
+        },
+        body: enc.encode('x'),
+      }
+      throw new Error('the encoder pulled a record after an incomplete body')
+    }
+    await expect(collect(encodeArchive(control, records()))).rejects.toEqual(
+      new SyncArchiveError('size'),
+    )
+  })
 })

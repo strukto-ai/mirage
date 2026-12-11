@@ -170,3 +170,36 @@ async def test_encode_refuses_a_body_that_does_not_match_its_digest():
     with pytest.raises(SyncArchiveError) as refused:
         await _collect(encode_archive(CONTROL, records))
     assert refused.value.reason == "digest"
+
+
+@pytest.mark.asyncio
+async def test_encode_refuses_body_bytes_on_a_non_file():
+    body = _frame('{"type":"remove","path":"z"}')
+    records = [ArchiveRecord(ArchiveRemove("a"), body)]
+    with pytest.raises(SyncArchiveError) as refused:
+        await _collect(encode_archive(CONTROL, records))
+    assert refused.value.reason == "size"
+
+
+@pytest.mark.asyncio
+async def test_encode_refuses_body_bytes_past_the_file_size():
+    data = b"x"
+    body = data + _frame('{"type":"remove","path":"z"}')
+    entry = ArchiveFile(
+        "f", 0o644, 1, len(data), hashlib.sha256(data).hexdigest()
+    )
+    records = [ArchiveRecord(entry, _chunked(body, 1))]
+    with pytest.raises(SyncArchiveError) as refused:
+        await _collect(encode_archive(CONTROL, records))
+    assert refused.value.reason == "size"
+
+
+@pytest.mark.asyncio
+async def test_encode_refuses_a_short_body_before_pulling_the_next_record():
+    async def records():
+        yield ArchiveRecord(ArchiveFile("f", 0o644, 1, 10, "0" * 64), b"x")
+        pytest.fail("the encoder pulled a record after an incomplete body")
+
+    with pytest.raises(SyncArchiveError) as refused:
+        await _collect(encode_archive(CONTROL, records()))
+    assert refused.value.reason == "size"

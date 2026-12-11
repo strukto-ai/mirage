@@ -281,12 +281,25 @@ async def _framing(
 
 async def _record_bytes(record: ArchiveRecord) -> AsyncIterator[bytes]:
     yield _framed(_header_of(record.entry))
-    if isinstance(record.body, bytes):
-        if record.body:
-            yield record.body
-    elif record.body is not None:
-        async for chunk in record.body:
-            yield chunk
+    remaining = (
+        record.entry.size if isinstance(record.entry, ArchiveFile) else 0
+    )
+    body = record.body
+    if isinstance(body, bytes):
+        if len(body) != remaining:
+            raise SyncArchiveError("size")
+        if body:
+            yield body
+        return
+    if body is not None:
+        async for chunk in body:
+            remaining -= len(chunk)
+            if remaining < 0:
+                raise SyncArchiveError("size")
+            if chunk:
+                yield chunk
+    if remaining != 0:
+        raise SyncArchiveError("size")
 
 
 async def encode_archive(
