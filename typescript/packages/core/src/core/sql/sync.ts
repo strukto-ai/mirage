@@ -16,7 +16,6 @@ import type { SqlAccessor } from '../../accessor/sql.ts'
 import {
   ARCHIVE_ENTRY_LIMIT,
   ARCHIVE_HEADER_BYTES,
-  ARCHIVE_PATH_BYTES,
   type ArchiveControl,
   type ArchiveEnd,
   type ArchiveEntry,
@@ -40,7 +39,7 @@ import {
   ROOT_INO,
 } from './constants.ts'
 import { dropInodes, type Inode } from './inode.ts'
-import { longestPathBelow } from './path.ts'
+import { fitsArchive, pathsBelow } from './path.ts'
 import { readInodeStream } from './stream.ts'
 
 const logger = getLogger('mirage.core.sql.sync')
@@ -566,7 +565,7 @@ export class SqlSync {
     )
     if (
       invalidNames.length > 0 ||
-      (await longestPathBelow(this.accessor, ROOT_INO)) > ARCHIVE_PATH_BYTES
+      !(await pathsBelow(this.accessor, ROOT_INO)).every((rel) => fitsArchive(rel.split('/')))
     ) {
       throw new SyncIntegrityError('the tree has an invalid archive path')
     }

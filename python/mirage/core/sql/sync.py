@@ -35,13 +35,12 @@ from mirage.core.sql.constants import (
     ROOT_INO,
 )
 from mirage.core.sql.inode import Inode, drop_inodes
-from mirage.core.sql.path import longest_path_below
+from mirage.core.sql.path import fits_archive, paths_below
 from mirage.core.sql.stream import read_inode_stream
 from mirage.io.stream import close_quietly
 from mirage.io.sync_archive import (
     ARCHIVE_ENTRY_LIMIT,
     ARCHIVE_HEADER_BYTES,
-    ARCHIVE_PATH_BYTES,
     ArchiveBody,
     ArchiveControl,
     ArchiveDirectory,
@@ -785,10 +784,9 @@ class SqlSync:
             "SELECT 1 FROM fs_dentry WHERE name IN ('', '.', '..')"
             " OR instr(name, '/') > 0 OR instr(name, char(0)) > 0 LIMIT 1"
         )
-        if (
-            invalid_names
-            or await longest_path_below(self.accessor, ROOT_INO)
-            > ARCHIVE_PATH_BYTES
+        if invalid_names or not all(
+            fits_archive(rel.split("/"))
+            for rel in await paths_below(self.accessor, ROOT_INO)
         ):
             raise SyncIntegrityError("the tree has an invalid archive path")
         await self.accessor.batch(

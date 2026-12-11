@@ -300,7 +300,7 @@ describe('SqlSync', () => {
     expect(DEC.decode(await read(accessor, path))).toBe('old')
   })
 
-  it.each(['', '.', '..', 'a/b', 'a\0b'])(
+  it.each(['', '.', '..', 'a/b', 'a\0b', 'é'.repeat(128)])(
     'refuses activation for invalid dentry name %j',
     async (name) => {
       const driver = fileDriver()
@@ -323,14 +323,9 @@ describe('SqlSync', () => {
     const driver = fileDriver()
     if (encoding === 'UTF-16le') driver.db.exec("PRAGMA encoding = 'UTF-16le'")
     const accessor = new SqlAccessor(driver)
-    const parent = 'é'.repeat(1024)
-    const rel = `${parent}/${'é'.repeat(1023)}${last}`
-    await mkdir(accessor, at(`/${parent}`))
-    if (encoding === 'UTF-16le' && last === 'é') {
-      for (let i = 0; i < 128; i += 1) {
-        await write(accessor, at(`/${parent}/f${String(i).padStart(3, '0')}`), new Uint8Array(0))
-      }
-    }
+    const parent = Array<string>(16).fill('é'.repeat(127)).join('/')
+    const rel = `${parent}/${'é'.repeat(7)}x${last}`
+    await mkdir(accessor, at(`/${parent}`), true)
     await write(accessor, at(`/${rel}`), ENC.encode('x'))
     expect(driver.db.prepare('PRAGMA encoding').get()).toEqual({ encoding })
     const sync = new SqlSync(accessor, driver, null)
@@ -349,27 +344,34 @@ describe('SqlSync', () => {
   it('refuses host ops that leave a path the archive cannot carry', async () => {
     const driver = fileDriver()
     const accessor = new SqlAccessor(driver)
-    const below = 'é'.repeat(1000)
-    await mkdir(accessor, at('/d'))
+    const below = [...Array<string>(7).fill('é'.repeat(127)), `${'é'.repeat(107)}x`].join('/')
+    await mkdir(accessor, at(`/d/${below.slice(0, below.lastIndexOf('/'))}`), true)
     await write(accessor, at(`/d/${below}`), ENC.encode('x'))
     const sync = new SqlSync(accessor, driver, null)
     await sync.activate('root-1', 'command', '{}')
-    const fits = 'é'.repeat(2048)
-    const longer = 'é'.repeat(1048)
+    const deep = Array<string>(16).fill('é'.repeat(127)).join('/')
+    const fits = `${deep}/${'é'.repeat(8)}`
+    const name = `${'é'.repeat(127)}x`
+    const parent = Array<string>(8).fill('é'.repeat(127)).join('/')
 
+    await mkdir(accessor, at(`/${deep}`), true)
+    await mkdir(accessor, at(`/${parent}`), true)
     await write(accessor, at(`/${fits}`), ENC.encode('x'))
+    await write(accessor, at(`/${name}`), ENC.encode('x'))
     const refused = [
       () => write(accessor, at(`/${fits}x`), ENC.encode('x')),
       () => mkdir(accessor, at(`/${fits}x`)),
-      () => mkdir(accessor, at(`/a/b/${fits}`), true),
+      () => mkdir(accessor, at(`/a/${fits}`), true),
       () => write(accessor, at('/d/a\0b'), ENC.encode('x')),
-      () => rename(accessor, at('/d'), at(`/${longer}`)),
+      () => write(accessor, at(`/${'é'.repeat(128)}`), ENC.encode('x')),
+      () => rename(accessor, at(`/${name}`), at(`/${'é'.repeat(128)}`)),
+      () => rename(accessor, at('/d'), at(`/${parent}/${'é'.repeat(28)}`)),
     ]
     for (const op of refused) {
       await expect(op()).rejects.toMatchObject({ code: 'EINVAL' })
     }
-    await rename(accessor, at('/d'), at(`/${longer.slice(0, -1)}e`))
-    await rename(accessor, at(`/${longer.slice(0, -1)}e`), at('/e'))
+    await rename(accessor, at('/d'), at(`/${parent}/${'é'.repeat(27)}x`))
+    await rename(accessor, at(`/${parent}/${'é'.repeat(27)}x`), at('/e'))
 
     const hydrate = await sync.hydrateArchive(REPLICA)
     const decoded = await events(await gathered(hydrate.archive))
@@ -378,7 +380,7 @@ describe('SqlSync', () => {
         .filter((e) => e.type === 'file')
         .map((e) => e.path)
         .sort(),
-    ).toEqual([`e/${below}`, fits].sort())
+    ).toEqual([`e/${below}`, fits, name].sort())
     expect(await accessor.query("SELECT 1 FROM fs_dentry WHERE name = 'a'")).toEqual([])
   })
 

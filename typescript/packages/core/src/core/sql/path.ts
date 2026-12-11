@@ -224,17 +224,37 @@ const PATHS_BELOW = `WITH RECURSIVE below (ino, rel) AS (
     FROM fs_dentry d JOIN below b ON d.parent_ino = b.ino)
   SELECT rel FROM below`
 
+// The longest name, in UTF-8 bytes, a Linux replica holds (NAME_MAX).
+const REPLICA_NAME_BYTES = 255
+
 function utf8Bytes(text: string): number {
   return new TextEncoder().encode(text).byteLength
 }
 
-/**
- * The UTF-8 byte length of the longest path below `ino`, relative to it; 0
- * when it holds nothing. Mirrors Python's `longest_path_below`.
- */
-export async function longestPathBelow(accessor: SqlAccessor, ino: number): Promise<number> {
+/** Every path below `ino`, relative to it. Mirrors Python's `paths_below`. */
+export async function pathsBelow(accessor: SqlAccessor, ino: number): Promise<string[]> {
   const rows = await accessor.query(PATHS_BELOW, [ino])
-  return rows.reduce((most, row) => Math.max(most, utf8Bytes(String(row.rel))), 0)
+  return rows.map((row) => String(row.rel))
+}
+
+/**
+ * Whether a sync archive and the replica it hydrates can carry the path
+ * `names` spell from the database's root: each name non-empty, not `.` or
+ * `..`, free of NUL and at most 255 UTF-8 bytes, and the whole at most
+ * `ARCHIVE_PATH_BYTES`. Mirrors Python's `fits_archive`.
+ */
+export function fitsArchive(names: readonly string[]): boolean {
+  return (
+    utf8Bytes(names.join('/')) <= ARCHIVE_PATH_BYTES &&
+    names.every(
+      (name) =>
+        name !== '' &&
+        name !== '.' &&
+        name !== '..' &&
+        !name.includes('\0') &&
+        utf8Bytes(name) <= REPLICA_NAME_BYTES,
+    )
+  )
 }
 
 // The UTF-8 byte length of the path from the database's root, as a sync
@@ -244,17 +264,12 @@ function archivePathBytes(accessor: SqlAccessor, w: Walk): number {
 }
 
 /**
- * Refuse, on a synced database, a path its sync archive could not carry, so
- * every hydrate can still encode the tree: a name that is empty, `.`, `..` or
- * holds NUL, or a path from the database's root over `ARCHIVE_PATH_BYTES`
- * UTF-8 bytes. Mirrors Python's `check_archive_path`.
+ * Refuse, on a synced database, a path its sync archive or replica could not
+ * carry (see `fitsArchive`), so every hydrate can still encode the tree.
+ * Mirrors Python's `check_archive_path`.
  */
 export function checkArchivePath(accessor: SqlAccessor, w: Walk, spec: PathSpec): void {
-  if (!accessor.synced()) return
-  if (
-    w.names.some((name) => name === '' || name === '.' || name === '..' || name.includes('\0')) ||
-    archivePathBytes(accessor, w) > ARCHIVE_PATH_BYTES
-  ) {
+  if (accessor.synced() && !fitsArchive([...accessor.rootNames, ...w.names])) {
     throw einval(spec, 'the sync archive cannot carry this path')
   }
 }
@@ -274,7 +289,8 @@ export async function checkArchiveMove(
   if (!accessor.synced()) return
   const at = archivePathBytes(accessor, to)
   if (at <= archivePathBytes(accessor, from)) return
-  const deepest = await longestPathBelow(accessor, ino)
+  const below = await pathsBelow(accessor, ino)
+  const deepest = below.reduce((most, rel) => Math.max(most, utf8Bytes(rel)), 0)
   if (deepest > 0 && at + 1 + deepest > ARCHIVE_PATH_BYTES) {
     throw einval(spec, 'the sync archive cannot carry this path')
   }

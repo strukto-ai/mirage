@@ -242,22 +242,42 @@ _PATHS_BELOW = """WITH RECURSIVE below (ino, rel) AS (
     FROM fs_dentry d JOIN below b ON d.parent_ino = b.ino)
   SELECT rel FROM below"""
 
+# The longest name, in UTF-8 bytes, a Linux replica holds (NAME_MAX).
+_REPLICA_NAME_BYTES = 255
+
 
 def _utf8_bytes(text: str) -> int:
     return len(text.encode())
 
 
-async def longest_path_below(accessor: SqlAccessor, ino: int) -> int:
-    """The UTF-8 byte length of the longest path below ``ino``, relative
-    to it; 0 when it holds nothing. Mirrors TypeScript's
-    ``longestPathBelow``.
+async def paths_below(accessor: SqlAccessor, ino: int) -> list[str]:
+    """Every path below ``ino``, relative to it. Mirrors TypeScript's
+    ``pathsBelow``.
 
     Args:
         accessor (SqlAccessor): the database.
-        ino (int): the directory whose paths are measured.
+        ino (int): the directory whose paths are read.
     """
     rows = await accessor.query(_PATHS_BELOW, (ino,))
-    return max((_utf8_bytes(str(row["rel"])) for row in rows), default=0)
+    return [str(row["rel"]) for row in rows]
+
+
+def fits_archive(names: Sequence[str]) -> bool:
+    """Whether a sync archive and the replica it hydrates can carry the
+    path ``names`` spell from the database's root: each name non-empty,
+    not ``.`` or ``..``, free of NUL and at most 255 UTF-8 bytes, and the
+    whole at most ``ARCHIVE_PATH_BYTES``. Mirrors TypeScript's
+    ``fitsArchive``.
+
+    Args:
+        names (Sequence[str]): the path's names from the database's root.
+    """
+    return _utf8_bytes("/".join(names)) <= ARCHIVE_PATH_BYTES and all(
+        name not in ("", ".", "..")
+        and "\0" not in name
+        and _utf8_bytes(name) <= _REPLICA_NAME_BYTES
+        for name in names
+    )
 
 
 def _archive_path_bytes(accessor: SqlAccessor, w: Walk) -> int:
@@ -267,22 +287,17 @@ def _archive_path_bytes(accessor: SqlAccessor, w: Walk) -> int:
 
 
 def check_archive_path(accessor: SqlAccessor, w: Walk, spec: PathSpec) -> None:
-    """Refuse, on a synced database, a path its sync archive could not
-    carry, so every hydrate can still encode the tree: a name that is
-    empty, ``.``, ``..`` or holds NUL, or a path from the database's root
-    over ``ARCHIVE_PATH_BYTES`` UTF-8 bytes. Mirrors TypeScript's
-    ``checkArchivePath``.
+    """Refuse, on a synced database, a path its sync archive or replica
+    could not carry (see ``fits_archive``), so every hydrate can still
+    encode the tree. Mirrors TypeScript's ``checkArchivePath``.
 
     Args:
         accessor (SqlAccessor): the database.
         w (Walk): the path as walked.
         spec (PathSpec): the operand the error names.
     """
-    if not accessor.synced():
-        return
-    if (
-        any(name in ("", ".", "..") or "\0" in name for name in w.names)
-        or _archive_path_bytes(accessor, w) > ARCHIVE_PATH_BYTES
+    if accessor.synced() and not fits_archive(
+        (*accessor.root_names, *w.names)
     ):
         raise einval(spec, "the sync archive cannot carry this path")
 
@@ -307,7 +322,8 @@ async def check_archive_move(
     at = _archive_path_bytes(accessor, to)
     if at <= _archive_path_bytes(accessor, frm):
         return
-    deepest = await longest_path_below(accessor, ino)
+    below = await paths_below(accessor, ino)
+    deepest = max((_utf8_bytes(rel) for rel in below), default=0)
     if deepest and at + 1 + deepest > ARCHIVE_PATH_BYTES:
         raise einval(spec, "the sync archive cannot carry this path")
 

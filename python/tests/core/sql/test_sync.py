@@ -258,7 +258,7 @@ async def test_activation_refuses_an_existing_tree_with_an_unrepresentable_mtime
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name", ["", ".", "..", "a/b", "a\0b"])
+@pytest.mark.parametrize("name", ["", ".", "..", "a/b", "a\0b", "é" * 128])
 async def test_activation_refuses_an_invalid_dentry_name(
     driver: HookedDriver, name: str
 ) -> None:
@@ -289,12 +289,9 @@ async def test_activation_checks_nested_path_utf8_length(
             db.execute("PRAGMA encoding = 'UTF-16le'")
             db.execute("CREATE TABLE encoding_marker (id INTEGER)")
     accessor = SqlAccessor(driver)
-    parent = "é" * 1024
-    rel = f"{parent}/{'é' * 1023}{last}"
-    await mkdir(accessor, at(f"/{parent}"))
-    if encoding == "UTF-16le" and last == "é":
-        for i in range(128):
-            await write(accessor, at(f"/{parent}/f{i:03d}"), b"")
+    parent = "/".join(["é" * 127] * 16)
+    rel = f"{parent}/{'é' * 7}x{last}"
+    await mkdir(accessor, at(f"/{parent}"), parents=True)
     await write(accessor, at(f"/{rel}"), b"x")
     assert driver.inner.query("PRAGMA encoding") == [{"encoding": encoding}]
     sync = SqlSync(accessor, driver)
@@ -315,35 +312,41 @@ async def test_synced_host_ops_refuse_paths_the_archive_cannot_carry(
     driver: HookedDriver,
 ) -> None:
     accessor = SqlAccessor(driver)
-    below = "é" * 1000
-    await mkdir(accessor, at("/d"))
+    below = "/".join(["é" * 127] * 7 + ["é" * 107 + "x"])
+    await mkdir(accessor, at(f"/d/{below.rsplit('/', 1)[0]}"), parents=True)
     await write(accessor, at(f"/d/{below}"), b"x")
     sync = SqlSync(accessor, driver)
     await sync.activate("root-1", "command", SCRATCH)
-    fits = "é" * 2048
-    longer = "é" * 1048
+    deep = "/".join(["é" * 127] * 16)
+    fits = f"{deep}/{'é' * 8}"
+    name = "é" * 127 + "x"
+    parent = "/".join(["é" * 127] * 8)
 
+    await mkdir(accessor, at(f"/{deep}"), parents=True)
+    await mkdir(accessor, at(f"/{parent}"), parents=True)
     await write(accessor, at(f"/{fits}"), b"x")
+    await write(accessor, at(f"/{name}"), b"x")
     refused = [
         write(accessor, at(f"/{fits}x"), b"x"),
         mkdir(accessor, at(f"/{fits}x")),
-        mkdir(accessor, at(f"/a/b/{fits}"), parents=True),
+        mkdir(accessor, at(f"/a/{fits}"), parents=True),
         write(accessor, at("/d/a\0b"), b"x"),
-        rename(accessor, at("/d"), at(f"/{longer}")),
+        write(accessor, at(f"/{'é' * 128}"), b"x"),
+        rename(accessor, at(f"/{name}"), at(f"/{'é' * 128}")),
+        rename(accessor, at("/d"), at(f"/{parent}/{'é' * 28}")),
     ]
     for op in refused:
         with pytest.raises(OSError) as exc:
             await op
         assert exc.value.errno == errno.EINVAL
-    await rename(accessor, at("/d"), at(f"/{longer[:-1]}e"))
-    await rename(accessor, at(f"/{longer[:-1]}e"), at("/e"))
+    await rename(accessor, at("/d"), at(f"/{parent}/{'é' * 27}x"))
+    await rename(accessor, at(f"/{parent}/{'é' * 27}x"), at("/e"))
 
     hydrate = await sync.hydrate_archive(REPLICA)
     decoded = await events(await gathered(hydrate.archive))
-    assert sorted(e.path for e in decoded if isinstance(e, ArchiveFile)) == [
-        f"e/{below}",
-        fits,
-    ]
+    assert sorted(
+        e.path for e in decoded if isinstance(e, ArchiveFile)
+    ) == sorted([f"e/{below}", fits, name])
     assert not await accessor.query("SELECT 1 FROM fs_dentry WHERE name = 'a'")
 
 
