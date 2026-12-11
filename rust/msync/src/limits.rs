@@ -1,5 +1,7 @@
 //! The fixed limits and magic every archive is held to.
 
+use crate::reason::Reason;
+
 /// The first bytes of every archive.
 pub const MAGIC: &[u8; 7] = b"MSYNC1\n";
 /// The longest one header may be, in bytes.
@@ -14,3 +16,16 @@ pub const MAX_INT: u64 = (1 << 53) - 1;
 pub const MAX_MTIME: u64 = i64::MAX as u64;
 /// The longest path, in bytes.
 pub const PATH_BYTES: usize = 4096;
+
+/// Counts one header's JSON bytes against both limits, checking the frame first.
+pub(crate) fn count_header(total: &mut u64, length: usize) -> Result<(), Reason> {
+    if !(1..=FRAME_BYTES as usize).contains(&length) {
+        return Err(Reason::HeaderLength);
+    }
+    let next = *total + length as u64;
+    if next > HEADER_BYTES {
+        return Err(Reason::Limit);
+    }
+    *total = next;
+    Ok(())
+}
