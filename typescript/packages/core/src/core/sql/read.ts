@@ -13,7 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { SqlAccessor } from '../../accessor/sql.ts'
-import { eisdir } from '../../errors/fs.ts'
 import { record, recordStream, startOp } from '../../observe/context.ts'
 import { VFSName, type PathSpec } from '../../types.ts'
 import { norm } from '../../utils/path.ts'
@@ -21,7 +20,7 @@ import type { SqlRow } from '../../vfs/sql/types.ts'
 import { entriesNamed, MAX_PARAMS, READ_RUN_BYTES, rowsOf } from './constants.ts'
 import { fillBytes, readBytes } from './data.ts'
 import { type Inode, inodeOf, isDir, isFile } from './inode.ts'
-import { found, namesOf, target, walk } from './path.ts'
+import { checkFileOperand, found, namesOf, target, walk } from './path.ts'
 
 /**
  * Read a file, optionally only a byte range of it.
@@ -38,7 +37,7 @@ export async function read(
 ): Promise<Uint8Array> {
   const timer = startOp()
   const node = found(await walk(accessor, path), path)
-  if (isDir(node)) throw eisdir(path)
+  checkFileOperand(node, path)
   const data = await readBytes(accessor, node, options?.offset ?? 0, options?.size ?? null)
   record('read', path.virtual, VFSName.SQL, data.byteLength, timer)
   return data

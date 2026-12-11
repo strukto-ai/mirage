@@ -24,7 +24,14 @@ from mirage.core.sql.constants import (
     MAX_PARAMS,
     ROOT_INO,
 )
-from mirage.core.sql.inode import Inode, InoRef, by_ino, inode_of, is_dir
+from mirage.core.sql.inode import (
+    Inode,
+    InoRef,
+    by_ino,
+    inode_of,
+    is_dir,
+    is_link,
+)
 from mirage.errors.fs import eisdir, enoent, enotdir, listing_error
 from mirage.types import PathSpec
 from mirage.utils.path import norm
@@ -226,12 +233,24 @@ def check_dest_parents(w: Walk, spec: PathSpec) -> None:
         raise broken
 
 
-def check_write_target(w: Walk, spec: PathSpec) -> None:
-    """Refuse writing bytes to a directory, as open(2) for writing
-    does."""
-    node = target(w)
-    if node is not None and is_dir(node):
+def refuse_link(node: Inode, spec: PathSpec) -> None:
+    """Refuse a backend link for an operation that would follow it."""
+    if is_link(node):
+        raise enoent(spec)
+
+
+def check_file_operand(node: Inode, spec: PathSpec) -> None:
+    """Check an entry for an operation on regular file data."""
+    if is_dir(node):
         raise eisdir(spec)
+    refuse_link(node, spec)
+
+
+def check_write_target(w: Walk, spec: PathSpec) -> None:
+    """Check the entry when a write would use an existing inode."""
+    node = target(w)
+    if node is not None:
+        check_file_operand(node, spec)
 
 
 def lookup_error(w: Walk, spec: PathSpec) -> OSError:

@@ -14,7 +14,7 @@
 
 from mirage.accessor.sql import SqlAccessor
 from mirage.core.sql.inode import by_ino, stamp_of, touched
-from mirage.core.sql.path import found, walk
+from mirage.core.sql.path import found, refuse_link, walk
 from mirage.observe.context import record, start_op
 from mirage.types import PathSpec, VFSName
 from mirage.vfs.sql.types import SqlStatement
@@ -51,6 +51,7 @@ async def set_attrs(
     timer = start_op()
     w = await walk(accessor, path)
     node = found(w, path)
+    refuse_link(node, path)
     synced = accessor.synced()
     statements: list[SqlStatement] = []
     if mtime is not None:

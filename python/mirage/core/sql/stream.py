@@ -17,9 +17,7 @@ from collections.abc import AsyncIterator
 from mirage.accessor.sql import SqlAccessor
 from mirage.core.sql.constants import FLUSH_BYTES, READ_BYTES
 from mirage.core.sql.data import read_bytes
-from mirage.core.sql.inode import is_dir
-from mirage.core.sql.path import found, walk
-from mirage.errors.fs import eisdir
+from mirage.core.sql.path import check_file_operand, found, walk
 from mirage.io.memory import memory_room
 from mirage.observe.context import record_stream
 from mirage.types import PathSpec, VFSName
@@ -32,8 +30,7 @@ async def read_stream(
     """Stream smaller pages on tight heaps and amortize remote SQL calls
     on larger ones."""
     node = found(await walk(accessor, path), path)
-    if is_dir(node):
-        raise eisdir(path)
+    check_file_operand(node, path)
     rec = record_stream("read", path.virtual, VFSName.SQL)
     room = memory_room()
     window = (

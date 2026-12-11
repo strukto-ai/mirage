@@ -25,6 +25,7 @@ import {
   decodeArchive,
   encodeArchive,
 } from '../../io/sync_archive.ts'
+import { materialize } from '../../io/types.ts'
 import { FileType, LINK_TARGET_KEY, PathSpec } from '../../types.ts'
 import { sha256Hex } from '../../utils/hash.ts'
 import { SqlVFS } from '../../vfs/sql/sql.ts'
@@ -654,5 +655,50 @@ describe('SqlSync', () => {
       await setAttrs(accessor, at('/a'), { mode: 0o600, mtime: '2024-01-01T00:00:00Z' }),
     ).toEqual({ mode: 0o600 })
     expect(driver.seen.filter((sql) => sql.includes('sync_'))).toEqual([])
+  })
+
+  it('refuses file data operations on a published symlink', async () => {
+    const driver = fileDriver()
+    const sync = await hydrated(driver)
+    const { seal, bytes } = await sealed(sync, 'r1', [
+      await file('café', 'original'),
+      { entry: { type: 'symlink', path: 'link', target: 'café' } },
+    ])
+    receiptOf(await sync.publish(seal, bytes))
+    const vfs = new SqlVFS(driver)
+    const link = at('/link')
+    const target = at('/café')
+
+    await expect(vfs.write(link, ENC.encode('replacement'))).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+    await expect(vfs.append(link, ENC.encode('appended'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(vfs.batchWrite([[link, ENC.encode('replacement')]])).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+    await expect(vfs.pwrite(link, ENC.encode('placed'), 1)).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+    await expect(vfs.create(link)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(vfs.truncate(link, 2)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(
+      vfs.setattr(link, { mode: 0o600, mtime: '1970-01-01T00:00:01Z' }),
+    ).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+    await expect(vfs.read(link, undefined, 0, 1)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(materialize(await vfs.read(link))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(vfs.copy(link, at('/copy'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(vfs.copy(target, link)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await vfs.batchRead([link], 10)).toEqual(new Map())
+
+    const listed = await vfs.readdir(at('/'))
+    for (const row of [await vfs.stat(link), listed[1]]) {
+      expect([row?.type, row?.size, row?.extra[LINK_TARGET_KEY], row?.mode, row?.modified]).toEqual(
+        [FileType.SYMLINK, 5, 'café', 0o777, '1970-01-01T00:00:00Z'],
+      )
+    }
+    expect(DEC.decode(await materialize(await vfs.read(target)))).toBe('original')
+    expect(await vfs.exists(at('/copy'))).toBe(false)
   })
 })

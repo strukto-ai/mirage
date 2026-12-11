@@ -17,7 +17,7 @@ import { record, startOp } from '../../observe/context.ts'
 import { VFSName, type PathSpec, type SetAttrFields } from '../../types.ts'
 import type { SqlStatement } from '../../vfs/sql/types.ts'
 import { byIno, stampOf, touched } from './inode.ts'
-import { found, walk } from './path.ts'
+import { found, refuseLink, walk } from './path.ts'
 
 /**
  * Set an entry's mtime in its inode, to the nanosecond the time gives, and
@@ -39,6 +39,7 @@ export async function setAttrs(
   const timer = startOp()
   const w = await walk(accessor, path)
   const node = found(w, path)
+  refuseLink(node, path)
   const synced = accessor.synced()
   const statements: SqlStatement[] = []
   if (fields.mtime !== undefined) {

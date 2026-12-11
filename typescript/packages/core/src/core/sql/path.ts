@@ -19,7 +19,7 @@ import type { PathSpec } from '../../types.ts'
 import { norm } from '../../utils/path.ts'
 import { stripSlash } from '../../utils/slash.ts'
 import { INODE_COLUMNS, MAX_COLUMNS, MAX_PARAMS, ROOT_INO } from './constants.ts'
-import { byIno, inodeOf, isDir, type Inode, type InoRef } from './inode.ts'
+import { byIno, inodeOf, isDir, isLink, type Inode, type InoRef } from './inode.ts'
 import type { SqlDriver } from '../../vfs/sql/types.ts'
 
 /**
@@ -215,10 +215,21 @@ export function checkDestParents(w: Walk, spec: PathSpec): void {
   if (broken !== null) throw broken
 }
 
-/** Refuse writing bytes to a directory, as open(2) for writing does. */
+/** Refuse a backend link for an operation that would follow it. */
+export function refuseLink(node: Inode, spec: PathSpec): void {
+  if (isLink(node)) throw enoent(spec)
+}
+
+/** Check an entry for an operation on regular file data. */
+export function checkFileOperand(node: Inode, spec: PathSpec): void {
+  if (isDir(node)) throw eisdir(spec)
+  refuseLink(node, spec)
+}
+
+/** Check the entry when a write would use an existing inode. */
 export function checkWriteTarget(w: Walk, spec: PathSpec): void {
   const node = target(w)
-  if (node !== null && isDir(node)) throw eisdir(spec)
+  if (node !== null) checkFileOperand(node, spec)
 }
 
 /**

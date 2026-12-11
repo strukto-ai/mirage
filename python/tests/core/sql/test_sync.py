@@ -52,6 +52,7 @@ from mirage.io.sync_archive import (
     decode_archive,
     encode_archive,
 )
+from mirage.io.types import materialize
 from mirage.types import LINK_TARGET_KEY, FileType, PathSpec
 from mirage.vfs.sql.driver import SqliteDriver
 from mirage.vfs.sql.sql import SqlVFS
@@ -664,3 +665,61 @@ async def test_leaves_an_unsynced_database_without_sync_queries(driver):
         accessor, at("/a"), mode=0o600, mtime="2024-01-01T00:00:00Z"
     ) == {"mode": 0o600}
     assert [sql for sql in driver.seen if "sync_" in sql] == []
+
+
+@pytest.mark.asyncio
+async def test_refuses_file_data_operations_on_a_published_symlink(driver):
+    sync = await hydrated(driver)
+    seal, data = await sealed(
+        sync,
+        "r1",
+        [
+            file("café", "original"),
+            ArchiveRecord(ArchiveSymlink("link", "café")),
+        ],
+    )
+    receipt_of(await sync.publish(seal, data))
+    vfs = SqlVFS(driver=driver)
+    link = at("/link")
+    target = at("/café")
+
+    with pytest.raises(FileNotFoundError):
+        await vfs.write(link, b"replacement")
+    with pytest.raises(FileNotFoundError):
+        await vfs.append(link, b"appended")
+    with pytest.raises(FileNotFoundError):
+        await vfs.batch_write([(link, b"replacement")])
+    with pytest.raises(FileNotFoundError):
+        await vfs.pwrite(link, b"placed", 1)
+    with pytest.raises(FileNotFoundError):
+        await vfs.create(link)
+    with pytest.raises(FileNotFoundError):
+        await vfs.truncate(link, 2)
+    with pytest.raises(FileNotFoundError):
+        await vfs.setattr(link, mode=0o600, mtime="1970-01-01T00:00:01Z")
+    with pytest.raises(FileNotFoundError):
+        await vfs.read(link, size=1)
+    with pytest.raises(FileNotFoundError):
+        await materialize(await vfs.read(link))
+    with pytest.raises(FileNotFoundError):
+        await vfs.copy(link, at("/copy"))
+    with pytest.raises(FileNotFoundError):
+        await vfs.copy(target, link)
+    assert await vfs.batch_read([link], limit=10) == {}
+
+    for row in (await vfs.stat(link), (await vfs.readdir(at("/")))[1]):
+        assert (
+            row.type,
+            row.size,
+            row.extra[LINK_TARGET_KEY],
+            row.mode,
+            row.modified,
+        ) == (
+            FileType.SYMLINK,
+            5,
+            "café",
+            0o777,
+            "1970-01-01T00:00:00Z",
+        )
+    assert await materialize(await vfs.read(target)) == b"original"
+    assert not await vfs.exists(at("/copy"))
