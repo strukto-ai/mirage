@@ -153,6 +153,14 @@ describe('encodeArchive', () => {
     target: 4,
   }
 
+  it('accepts the largest canonical header', async () => {
+    const emptyHeader = '{"path":"a","target":"","type":"symlink"}'
+    const target = 'x'.repeat(65_536 - emptyHeader.length)
+    const entry = { type: 'symlink', path: 'a', target } as const
+    const archive = join(await collect(encodeArchive(control, [{ entry }])))
+    expect((await collect(decodeArchive(archive)))[1]).toEqual(entry)
+  })
+
   it('writes what decodeArchive reads back', async () => {
     const body = enc.encode('hello\n')
     const sha256 = createHash('sha256').update(body).digest('hex')

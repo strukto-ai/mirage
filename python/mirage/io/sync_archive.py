@@ -247,7 +247,9 @@ def _header_of(entry: ArchiveEntry) -> dict[str, Any]:
 
 
 def _framed(header: dict[str, Any]) -> bytes:
-    text = json.dumps(header, ensure_ascii=False).encode()
+    text = json.dumps(
+        header, ensure_ascii=False, separators=(",", ":")
+    ).encode()
     return len(text).to_bytes(4, "big") + text
 
 

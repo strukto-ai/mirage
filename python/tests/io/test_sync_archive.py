@@ -111,6 +111,17 @@ CONTROL = ArchiveControl(
 
 
 @pytest.mark.asyncio
+async def test_encode_accepts_the_largest_canonical_header():
+    empty_header = '{"path":"a","target":"","type":"symlink"}'
+    target = "x" * (65_536 - len(empty_header))
+    entry = ArchiveSymlink(path="a", target=target)
+    archive = b"".join(
+        await _collect(encode_archive(CONTROL, [ArchiveRecord(entry)]))
+    )
+    assert (await _collect(decode_archive(archive)))[1] == entry
+
+
+@pytest.mark.asyncio
 async def test_encode_writes_what_decode_reads_back():
     body = b"hello\n"
     records = [
