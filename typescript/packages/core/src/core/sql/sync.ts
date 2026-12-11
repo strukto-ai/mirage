@@ -24,11 +24,14 @@ import {
   encodeArchive,
 } from '../../io/sync_archive.ts'
 import { Digest, sha256Hex } from '../../utils/hash.ts'
+import { getLogger } from '../../utils/log.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import type { SqlRow, SqlStatement, SqlValue, SyncSqlDriver } from '../../vfs/sql/types.ts'
 import { DIR, FILE, FLUSH_BYTES, LINK, MAX_PARAMS, ROOT_INO } from './constants.ts'
 import { fillBytes } from './data.ts'
 import { dropInodes } from './inode.ts'
+
+const logger = getLogger('mirage.core.sql.sync')
 
 /** The layout of the sync tables this module reads and writes. */
 export const SYNC_SCHEMA_VERSION = 1
@@ -804,60 +807,71 @@ export class SqlSync {
       target: null,
     }
     const { entries, staged, next } = await this.stage(expected, seal.sha256, archive)
-    const known =
-      state.patch === null && state.tokenRev === state.headRev && !seal.image ? state.totals : null
-    const before = known === null ? await this.tree() : await this.baselineAt(entries)
-    const splice = spliced(before, entries, staged, next, seal.image)
-    const totals = totalsAfter(known ?? totalsOf(before), before, splice)
-    const changed = entries.length > 0 || (seal.image && before.size > 0)
-    const revision = changed ? state.headRev + 1 : state.headRev
-    const code = !fitsOneArchive(totals, state.rootId, revision)
-      ? 'limit'
-      : this.capacity !== null && totals.bytes > this.capacity
-        ? 'quota'
-        : null
-    if (code !== null) {
-      await this.releaseRun(seal.attempt, { attempt: seal.attempt, sha256: seal.sha256 })
-      await this.drop([...staged.values()].map((s) => s.ino))
-      return { outcome: 'refused', code }
+    try {
+      const known =
+        state.patch === null && state.tokenRev === state.headRev && !seal.image
+          ? state.totals
+          : null
+      const before = known === null ? await this.tree() : await this.baselineAt(entries)
+      const splice = spliced(before, entries, staged, next, seal.image)
+      const totals = totalsAfter(known ?? totalsOf(before), before, splice)
+      const changed = entries.length > 0 || (seal.image && before.size > 0)
+      const revision = changed ? state.headRev + 1 : state.headRev
+      const code = !fitsOneArchive(totals, state.rootId, revision)
+        ? 'limit'
+        : this.capacity !== null && totals.bytes > this.capacity
+          ? 'quota'
+          : null
+      if (code !== null) {
+        await this.releaseRun(seal.attempt, { attempt: seal.attempt, sha256: seal.sha256 })
+        await this.drop([...staged.values()].map((s) => s.ino))
+        return { outcome: 'refused', code }
+      }
+      const receipt: SyncReceipt = {
+        attempt: seal.attempt,
+        epoch: seal.epoch,
+        base: seal.base,
+        sha256: seal.sha256,
+        revision,
+        exit: seal.exit,
+        proof: seal.proof,
+        outcome: changed ? 'published' : 'noop',
+        image: seal.image,
+      }
+      const successor =
+        seal.proof === 'empty'
+          ? { phase: 'clean', epoch: state.epoch, baseRev: null }
+          : { phase: 'dirty', epoch: state.epoch + 1, baseRev: revision }
+      const tokens = known === null ? await this.allTokens(splice.tree) : touchedTokens(splice)
+      await this.guarded(armedAt(state), [
+        ...splice.statements,
+        ...tokens,
+        {
+          sql: `UPDATE sync_state SET head_rev = ?, host_dirty = 0, patch = NULL, armed_from = NULL,
+            phase = ?, epoch = ?, attempt = NULL, base_rev = ?, token_rev = ?, tree_entries = ?,
+            tree_header_bytes = ?, tree_bytes = ?, last_receipt = ?, discard = NULL, unpublished = 0
+            WHERE id = 1`,
+          params: [
+            revision,
+            successor.phase,
+            successor.epoch,
+            successor.baseRev,
+            revision,
+            ...totalsParams(totals),
+            JSON.stringify(receipt),
+          ],
+        },
+      ])
+      await this.drop(splice.unnamed)
+      return { outcome: receipt.outcome, receipt }
+    } catch (err) {
+      try {
+        await this.drop([...staged.values()].map((node) => node.ino))
+      } catch {
+        logger.debug?.('could not reclaim the failed capture stage')
+      }
+      throw err
     }
-    const receipt: SyncReceipt = {
-      attempt: seal.attempt,
-      epoch: seal.epoch,
-      base: seal.base,
-      sha256: seal.sha256,
-      revision,
-      exit: seal.exit,
-      proof: seal.proof,
-      outcome: changed ? 'published' : 'noop',
-      image: seal.image,
-    }
-    const successor =
-      seal.proof === 'empty'
-        ? { phase: 'clean', epoch: state.epoch, baseRev: null }
-        : { phase: 'dirty', epoch: state.epoch + 1, baseRev: revision }
-    const tokens = known === null ? await this.allTokens(splice.tree) : touchedTokens(splice)
-    await this.guarded(armedAt(state), [
-      ...splice.statements,
-      ...tokens,
-      {
-        sql: `UPDATE sync_state SET head_rev = ?, host_dirty = 0, patch = NULL, armed_from = NULL,
-          phase = ?, epoch = ?, attempt = NULL, base_rev = ?, token_rev = ?, tree_entries = ?,
-          tree_header_bytes = ?, tree_bytes = ?, last_receipt = ?, discard = NULL, unpublished = 0
-          WHERE id = 1`,
-        params: [
-          revision,
-          successor.phase,
-          successor.epoch,
-          successor.baseRev,
-          revision,
-          ...totalsParams(totals),
-          JSON.stringify(receipt),
-        ],
-      },
-    ])
-    await this.drop(splice.unnamed)
-    return { outcome: receipt.outcome, receipt }
   }
 
   /**

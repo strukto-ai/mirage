@@ -27,6 +27,7 @@ import {
 } from '../../io/sync_archive.ts'
 import { FileType, LINK_TARGET_KEY, PathSpec } from '../../types.ts'
 import { sha256Hex } from '../../utils/hash.ts'
+import { SqlVFS } from '../../vfs/sql/sql.ts'
 import {
   SqlDialect,
   type SqlRow,
@@ -49,6 +50,7 @@ import {
   type SealRecord,
   SqlSync,
   SyncFenced,
+  SyncIntegrityError,
 } from './sync.ts'
 import { write } from './write.ts'
 
@@ -310,6 +312,7 @@ describe('SqlSync', () => {
   it('fences a batch whose lease moved after it was read, changing nothing', async () => {
     const driver = fileDriver()
     const sync = await hydrated(driver)
+    const before = inodeCount(driver)
     const { seal, bytes } = await sealed(sync, 'r1', [await file('a', 'x')])
     driver.hook = (statements) => {
       if (statements.some((s) => s.sql.includes('last_receipt = ?'))) {
@@ -320,6 +323,22 @@ describe('SqlSync', () => {
     await expect(sync.publish(seal, bytes)).rejects.toBeInstanceOf(SyncFenced)
     expect(await listing(sync)).toEqual([])
     expect((await sync.state()).headRev).toBe(0)
+    expect(inodeCount(driver)).toBe(before)
+  })
+
+  it('rejects an unparented capture without charging its files', async () => {
+    const driver = fileDriver()
+    const sync = await hydrated(driver)
+    const mount = new SqlVFS(driver, { capacity: 1 })
+    const before = await mount.capacity()
+    const { seal, bytes } = await sealed(sync, 'r1', [await file('missing/a', 'x')])
+
+    for (let retry = 0; retry < 2; retry += 1) {
+      await expect(sync.publish(seal, bytes)).rejects.toBeInstanceOf(SyncIntegrityError)
+      expect(await mount.capacity()).toEqual(before)
+    }
+    expect(await sync.state()).toMatchObject({ headRev: 0, attempt: 'r1' })
+    expect(await listing(sync)).toEqual([])
   })
 
   it('recovers a crash between stage and splice by reclaiming the stage and publishing again', async () => {
@@ -330,6 +349,8 @@ describe('SqlSync', () => {
     driver.hook = (statements) => {
       if (statements.some((s) => s.sql.includes('last_receipt = ?')))
         throw new Error('process killed')
+      if (statements.some((s) => s.sql.startsWith('DELETE FROM fs_data')))
+        throw new Error('database unavailable during cleanup')
     }
     await expect(sync.publish(seal, bytes)).rejects.toThrow('process killed')
     expect(inodeCount(driver)).toBe(before + 2)

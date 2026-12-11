@@ -14,6 +14,7 @@
 
 import hashlib
 import json
+import logging
 from collections.abc import AsyncIterable, AsyncIterator, Iterable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from functools import cmp_to_key
@@ -47,6 +48,8 @@ from mirage.io.sync_archive import (
     encode_archive,
 )
 from mirage.vfs.sql.types import SqlRow, SqlStatement, SqlValue, SyncSqlDriver
+
+logger = logging.getLogger(__name__)
 
 # The layout of the sync tables this module reads and writes.
 SYNC_SCHEMA_VERSION = 1
@@ -1095,81 +1098,88 @@ class SqlSync:
         entries, staged, next_ino = await self._stage(
             expected, seal.sha256, archive
         )
-        known = (
-            state.totals
-            if state.patch is None
-            and state.token_rev == state.head_rev
-            and not seal.image
-            else None
-        )
-        before = (
-            await self._tree()
-            if known is None
-            else await self._baseline_at(entries)
-        )
-        splice = _spliced(before, entries, staged, next_ino, seal.image)
-        totals = _totals_after(known or _totals_of(before), before, splice)
-        changed = bool(entries) or (seal.image and bool(before))
-        revision = state.head_rev + 1 if changed else state.head_rev
-        code: Literal["limit", "quota"] | None = (
-            "limit"
-            if not _fits_one_archive(totals, state.root_id, revision)
-            else "quota"
-            if self.capacity is not None and totals.bytes > self.capacity
-            else None
-        )
-        if code is not None:
-            await self.release_run(
-                seal.attempt, SyncDiscard(seal.attempt, seal.sha256)
+        try:
+            known = (
+                state.totals
+                if state.patch is None
+                and state.token_rev == state.head_rev
+                and not seal.image
+                else None
             )
-            await self._drop([node.ino for node in staged.values()])
-            return Publication("refused", code=code)
-        receipt = SyncReceipt(
-            attempt=seal.attempt,
-            epoch=seal.epoch,
-            base=seal.base,
-            sha256=seal.sha256,
-            revision=revision,
-            exit=seal.exit,
-            proof=seal.proof,
-            outcome="published" if changed else "noop",
-            image=seal.image,
-        )
-        if seal.proof == "empty":
-            phase, epoch, base_rev = "clean", state.epoch, None
-        else:
-            phase, epoch, base_rev = "dirty", state.epoch + 1, revision
-        tokens = (
-            await self._all_tokens(splice.tree)
-            if known is None
-            else _touched_tokens(splice)
-        )
-        await self._guarded(
-            _armed_at(state),
-            [
-                *splice.statements,
-                *tokens,
-                SqlStatement(
-                    "UPDATE sync_state SET head_rev = ?, host_dirty = 0,"
-                    " patch = NULL, armed_from = NULL, phase = ?, epoch = ?,"
-                    " attempt = NULL, base_rev = ?, token_rev = ?,"
-                    " tree_entries = ?, tree_header_bytes = ?, tree_bytes = ?,"
-                    " last_receipt = ?, discard = NULL, unpublished = 0"
-                    " WHERE id = 1",
-                    (
-                        revision,
-                        phase,
-                        epoch,
-                        base_rev,
-                        revision,
-                        *_totals_params(totals),
-                        json.dumps(asdict(receipt)),
+            before = (
+                await self._tree()
+                if known is None
+                else await self._baseline_at(entries)
+            )
+            splice = _spliced(before, entries, staged, next_ino, seal.image)
+            totals = _totals_after(known or _totals_of(before), before, splice)
+            changed = bool(entries) or (seal.image and bool(before))
+            revision = state.head_rev + 1 if changed else state.head_rev
+            code: Literal["limit", "quota"] | None = (
+                "limit"
+                if not _fits_one_archive(totals, state.root_id, revision)
+                else "quota"
+                if self.capacity is not None and totals.bytes > self.capacity
+                else None
+            )
+            if code is not None:
+                await self.release_run(
+                    seal.attempt, SyncDiscard(seal.attempt, seal.sha256)
+                )
+                await self._drop([node.ino for node in staged.values()])
+                return Publication("refused", code=code)
+            receipt = SyncReceipt(
+                attempt=seal.attempt,
+                epoch=seal.epoch,
+                base=seal.base,
+                sha256=seal.sha256,
+                revision=revision,
+                exit=seal.exit,
+                proof=seal.proof,
+                outcome="published" if changed else "noop",
+                image=seal.image,
+            )
+            if seal.proof == "empty":
+                phase, epoch, base_rev = "clean", state.epoch, None
+            else:
+                phase, epoch, base_rev = "dirty", state.epoch + 1, revision
+            tokens = (
+                await self._all_tokens(splice.tree)
+                if known is None
+                else _touched_tokens(splice)
+            )
+            await self._guarded(
+                _armed_at(state),
+                [
+                    *splice.statements,
+                    *tokens,
+                    SqlStatement(
+                        "UPDATE sync_state SET head_rev = ?, host_dirty = 0,"
+                        " patch = NULL, armed_from = NULL, phase = ?, epoch = ?,"
+                        " attempt = NULL, base_rev = ?, token_rev = ?,"
+                        " tree_entries = ?, tree_header_bytes = ?, tree_bytes = ?,"
+                        " last_receipt = ?, discard = NULL, unpublished = 0"
+                        " WHERE id = 1",
+                        (
+                            revision,
+                            phase,
+                            epoch,
+                            base_rev,
+                            revision,
+                            *_totals_params(totals),
+                            json.dumps(asdict(receipt)),
+                        ),
                     ),
-                ),
-            ],
-        )
-        await self._drop(splice.unnamed)
-        return Publication(receipt.outcome, receipt=receipt)
+                ],
+            )
+            await self._drop(splice.unnamed)
+            return Publication(receipt.outcome, receipt=receipt)
+        except BaseException:
+            try:
+                await self._drop([node.ino for node in staged.values()])
+            except Exception:
+                logger.debug("could not reclaim the failed capture stage")
+            raise
 
     async def _stage(
         self,

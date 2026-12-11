@@ -36,6 +36,7 @@ from mirage.core.sql.sync import (
     SqlSync,
     SyncDiscard,
     SyncFenced,
+    SyncIntegrityError,
     SyncReceipt,
 )
 from mirage.core.sql.write import write
@@ -53,6 +54,7 @@ from mirage.io.sync_archive import (
 )
 from mirage.types import LINK_TARGET_KEY, FileType, PathSpec
 from mirage.vfs.sql.driver import SqliteDriver
+from mirage.vfs.sql.sql import SqlVFS
 from mirage.vfs.sql.types import SqlRow, SqlStatement, SqlValue
 
 REPLICA = Replica("m-1", "sbx-1", "a" * 32)
@@ -290,6 +292,7 @@ async def test_returns_the_confirmed_receipt_when_a_publication_is_replayed(
 @pytest.mark.asyncio
 async def test_fences_a_batch_whose_lease_moved_after_it_was_read(driver):
     sync = await hydrated(driver)
+    before = inode_count(driver)
     seal, data = await sealed(sync, "r1", [file("a", "x")])
 
     def move(statements: Sequence[SqlStatement]) -> None:
@@ -304,6 +307,25 @@ async def test_fences_a_batch_whose_lease_moved_after_it_was_read(driver):
         await sync.publish(seal, data)
     assert await listing(sync) == []
     assert (await sync.state()).head_rev == 0
+    assert inode_count(driver) == before
+
+
+@pytest.mark.asyncio
+async def test_rejects_an_unparented_capture_without_charging_its_files(
+    driver,
+):
+    sync = await hydrated(driver)
+    mount = SqlVFS(driver=driver, capacity=1)
+    before = await mount.capacity()
+    seal, data = await sealed(sync, "r1", [file("missing/a", "x")])
+
+    for _ in range(2):
+        with pytest.raises(SyncIntegrityError, match="without its directory"):
+            await sync.publish(seal, data)
+        assert await mount.capacity() == before
+    state = await sync.state()
+    assert (state.head_rev, state.attempt) == (0, "r1")
+    assert await listing(sync) == []
 
 
 @pytest.mark.asyncio
@@ -315,6 +337,8 @@ async def test_recovers_a_crash_between_stage_and_splice(driver):
     def crash(statements: Sequence[SqlStatement]) -> None:
         if any("last_receipt = ?" in s.sql for s in statements):
             raise RuntimeError("process killed")
+        if any(s.sql.startswith("DELETE FROM fs_data") for s in statements):
+            raise RuntimeError("database unavailable during cleanup")
 
     driver.hook = crash
     with pytest.raises(RuntimeError, match="process killed"):
