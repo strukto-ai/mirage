@@ -80,6 +80,12 @@
       "_asyncio_future_blocking"
     ]
   },
+  "python/mirage/core/tavily/constants.py": {
+    "reason": "SEARCH_MAX_TIMEOUT remains importable on both hosts. Tavily search uses SEARCH_TIMEOUT.",
+    "names": [
+      "SEARCH_MAX_TIMEOUT"
+    ]
+  },
   "python/mirage/fuse/fs.py": {
     "reason": "fusepy reads use_ns off its Operations to pass times in nanoseconds.",
     "names": [
@@ -170,7 +176,6 @@
       "fd_fdstat_set_flags",
       "fd_filestat_get",
       "fd_filestat_set_size",
-      "fd_pread",
       "fd_prestat_dir_name",
       "fd_prestat_get",
       "fd_pwrite",

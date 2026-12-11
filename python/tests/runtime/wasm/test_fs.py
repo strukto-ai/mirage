@@ -28,6 +28,7 @@ from mirage import MountMode, Workspace
 from mirage.context import reset_caller, set_current_session
 from mirage.policy import Deny, Policy
 from mirage.runtime.files import Descriptor, RuntimeFiles
+from mirage.runtime.handles.chunked import ChunkedHandle
 from mirage.runtime.handles.mode import OpenMode
 from mirage.runtime.resolver import PrefixResolver
 from mirage.runtime.wasm import fs
@@ -156,6 +157,31 @@ def test_install_wasi_fs_locks_the_callback_slab_before_its_funcs(monkeypatch):
 def test_unpack_iovs_decodes_pointer_length_pairs():
     raw = struct.pack("<IIII", 16, 128, 4096, 64)
     assert unpack_iovs(raw, 2) == [(16, 128), (4096, 64)]
+
+
+@pytest.mark.parametrize("positioned", [False, True], ids=["read", "pread"])
+def test_short_read_across_guest_buffers(monkeypatch, positioned):
+    body = b"abcdef"
+    local = ChunkedHandle(
+        "/f", len(body), lambda offset, size: body[offset : offset + size]
+    )
+    wasi = WasiFs(WasmView(), None, output=_dropped, errors=_dropped)
+    entry = FdEntry(kind="file", local=local, pos=1 if positioned else 2)
+    fd = wasi._fds.add(entry)
+    vectors = [(16, 2), (32, 0), (48, 3), (64, 1)]
+    writes = {}
+    monkeypatch.setattr(wasi, "_iovs", lambda *args: vectors)
+    monkeypatch.setattr(
+        wasi, "_store", lambda caller, at, data: writes.__setitem__(at, data)
+    )
+
+    if positioned:
+        assert wasi.fd_pread(None, fd, 0, len(vectors), 2, 8) == 0
+        assert entry.position == 1
+    else:
+        assert wasi.fd_read(None, fd, 0, len(vectors), 8) == 0
+        assert entry.position == len(body)
+    assert writes == {16: b"cd", 48: b"ef", 8: struct.pack("<I", 4)}
 
 
 class _RefusingRAM(RAMVFS):

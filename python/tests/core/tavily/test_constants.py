@@ -13,13 +13,14 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.core.tavily import constants
+from mirage.core.tavily.config import TavilyConfig
 
 
 def test_the_pool_waits_as_long_as_the_longest_call():
     longest = max(
-        constants.SEARCH_MAX_TIMEOUT,
+        constants.SEARCH_TIMEOUT,
         constants.EXTRACT_TIMEOUT,
         constants.SITE_TIMEOUT,
         constants.RESEARCH_GET_TIMEOUT,
     )
-    assert constants.DEFAULT_TIMEOUT >= longest
+    assert TavilyConfig().timeout >= longest

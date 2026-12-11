@@ -44,7 +44,6 @@ EVENT_TIMEOUT = 20.0
 ABSENT_WINDOW = 1.0
 PUMP_WINDOW = EVENT_TIMEOUT / 2
 PUMP_INTERVAL = 0.25
-PROBE_TIMEOUT = 5.0
 CLASS_BY_KIND = {
     "create": "OCP\\Files\\Events\\Node\\NodeCreatedEvent",
     "update": "OCP\\Files\\Events\\Node\\NodeWrittenEvent",

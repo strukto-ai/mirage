@@ -1510,10 +1510,6 @@ def _entries(path: str, names: list[str]) -> list[str]:
     return sorted(n if n.startswith("/") else f"{base}/{n}" for n in names)
 
 
-def _type(value: Any) -> str:
-    return str(getattr(value, "value", value))
-
-
 LISTED = frozenset({"list_files", "listxattr", "glob"})
 
 
