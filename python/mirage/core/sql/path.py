@@ -250,7 +250,12 @@ def _utf8_bytes(text: str) -> int:
 async def longest_path_below(accessor: SqlAccessor, ino: int) -> int:
     """The UTF-8 byte length of the longest path below ``ino``, relative
     to it; 0 when it holds nothing. Mirrors TypeScript's
-    ``longestPathBelow``."""
+    ``longestPathBelow``.
+
+    Args:
+        accessor (SqlAccessor): the database.
+        ino (int): the directory whose paths are measured.
+    """
     rows = await accessor.query(_PATHS_BELOW, (ino,))
     return max((_utf8_bytes(str(row["rel"])) for row in rows), default=0)
 
@@ -266,7 +271,13 @@ def check_archive_path(accessor: SqlAccessor, w: Walk, spec: PathSpec) -> None:
     carry, so every hydrate can still encode the tree: a name that is
     empty, ``.``, ``..`` or holds NUL, or a path from the database's root
     over ``ARCHIVE_PATH_BYTES`` UTF-8 bytes. Mirrors TypeScript's
-    ``checkArchivePath``."""
+    ``checkArchivePath``.
+
+    Args:
+        accessor (SqlAccessor): the database.
+        w (Walk): the path as walked.
+        spec (PathSpec): the operand the error names.
+    """
     if not accessor.synced():
         return
     if (
@@ -282,7 +293,15 @@ async def check_archive_move(
     """Refuse, on a synced database, moving directory ``ino`` where a
     path below it would pass ``ARCHIVE_PATH_BYTES``. A move that does not
     lengthen the directory's path reads nothing. Mirrors TypeScript's
-    ``checkArchiveMove``."""
+    ``checkArchiveMove``.
+
+    Args:
+        accessor (SqlAccessor): the database.
+        frm (Walk): the directory's path as walked.
+        to (Walk): its destination as walked.
+        ino (int): the directory.
+        spec (PathSpec): the operand the error names.
+    """
     if not accessor.synced():
         return
     at = _archive_path_bytes(accessor, to)
