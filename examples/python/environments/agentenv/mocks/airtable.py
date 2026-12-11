@@ -81,9 +81,12 @@ WITHIN = {
     "nextMonth": (0, 29),
     "nextYear": (0, 364),
 }
-SEARCH_TOKEN = re.compile(r'"([^"]+)"|(\S+)')
-EDGES = ".,;:!?()[]{}'"
-WORD = re.compile(r"[^\s.,;:!?()\[\]{}]+")
+WORD = re.compile(r"[^\W_]+")
+# The common words Airtable's search skips, as the real one answered.
+STOP_WORDS = frozenset(
+    "a an and are as at be but by for if in into is it no not of on or such "
+    "that the their then there these they this to was will with".split()
+)
 SEARCH_LIMIT = 100
 PAGE = 100
 # The records one listing answers, unless it asks for another number.
@@ -442,19 +445,14 @@ def rendered(record: dict, choices: dict[str, dict[str, dict]]) -> dict:
     }
 
 
-def search_tokens(query: str) -> list[str]:
-    """A search's terms, as the benchmark's server takes them: a quoted
-    span is one, every other word another, its edge punctuation dropped.
+def search_words(query: str) -> list[str]:
+    """A search's words, as Airtable's own search takes them: quotes and
+    other marks dropped, the common words skipped.
 
     Args:
         query (str): the search.
     """
-    terms = []
-    for phrase, word in SEARCH_TOKEN.findall(query):
-        term = (phrase or word).strip().strip(EDGES).lower()
-        if term:
-            terms.append(term)
-    return terms
+    return [w for w in WORD.findall(query.lower()) if w not in STOP_WORDS]
 
 
 def flat(value: Any) -> str:
@@ -492,64 +490,82 @@ def index_text(field: dict, value: Any, linked: dict[str, str]) -> str:
     return flat(value)
 
 
-def one_edit(a: str, b: str) -> bool:
-    """Whether one insertion, deletion or change turns a into b.
+def edits(a: str, b: str) -> int:
+    """How many edits turn a into b: a letter added, dropped or changed, or
+    two neighbours swapped.
 
     Args:
         a (str): a word.
         b (str): another.
     """
-    if a == b:
-        return True
-    if abs(len(a) - len(b)) > 1:
-        return False
-    if len(a) == len(b):
-        return sum(x != y for x, y in zip(a, b)) == 1
-    short, long = (a, b) if len(a) < len(b) else (b, a)
-    i = 0
-    while i < len(short) and short[i] == long[i]:
-        i += 1
-    return short[i:] == long[i + 1 :]
+    two_back: list[int] = []
+    back = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        row = [i]
+        for j, y in enumerate(b, 1):
+            cost = min(back[j] + 1, row[j - 1] + 1, back[j - 1] + (x != y))
+            if i > 1 and j > 1 and x == b[j - 2] and a[i - 2] == y:
+                cost = min(cost, two_back[j - 2] + 1)
+            row.append(cost)
+        two_back, back = back, row
+    return back[-1]
+
+
+def typo_of(word: str, held: str) -> bool:
+    """Whether a searched word is a held one within the typos Airtable's
+    search forgives: none in a word of one or two letters, one up to five
+    letters, two in a longer word.
+
+    Args:
+        word (str): the searched word.
+        held (str): a word of a cell.
+    """
+    most = 0 if len(word) < 3 else 1 if len(word) < 6 else 2
+    return abs(len(word) - len(held)) <= most and edits(word, held) <= most
 
 
 def ranked(
-    records: list[dict], texts: dict[str, list[str]], terms: list[str]
+    records: list[dict], texts: dict[str, list[str]], words: list[str]
 ) -> list[dict]:
-    """The records every term matches a searched cell of, the most whole
-    word hits first, then the oldest; when none match, the same with one
-    edit allowed a term.
+    """The records with a searched cell that holds every word, as Airtable's
+    own search finds them: each a word of that one cell, typos forgiven, and
+    the last also by its start. The most exact words first, then the oldest.
 
     Args:
         records (list[dict]): the table's records.
         texts (dict[str, list[str]]): each record's searched cells, lower
             cased, by its ID.
-        terms (list[str]): the search's terms.
+        words (list[str]): the search's words.
     """
-    words = {
-        rid: {w for cell in cells for w in WORD.findall(cell)}
-        for rid, cells in texts.items()
+    if not words:
+        return []
+    cells = {
+        rid: [set(WORD.findall(cell)) for cell in held]
+        for rid, held in texts.items()
     }
+    known = {w for held in cells.values() for cell in held for w in cell}
+    last = len(words) - 1
+    finds = [
+        {
+            held
+            for held in known
+            if typo_of(word, held) or (at == last and held.startswith(word))
+        }
+        for at, word in enumerate(words)
+    ]
 
-    def score(rid: str, fuzzy: bool) -> int | None:
-        exact = 0
-        for term in terms:
-            if any(term in cell for cell in texts[rid]):
-                exact += term in words[rid]
-            elif fuzzy and any(one_edit(term, w) for w in words[rid]):
-                continue
-            else:
-                return None
-        return exact
+    def score(rid: str) -> int | None:
+        exact = [
+            sum(word in cell for word in words)
+            for cell in cells[rid]
+            if all(found & cell for found in finds)
+        ]
+        return max(exact) if exact else None
 
-    for fuzzy in (False, True):
-        hits = [(score(r["id"], fuzzy), r) for r in records]
-        found = [(s, r) for s, r in hits if s is not None]
-        if found:
-            found.sort(
-                key=lambda h: (-h[0], utc(h[1]["createdTime"]), h[1]["id"])
-            )
-            return [r for _, r in found]
-    return []
+    hits = [(score(r["id"]), r) for r in records]
+    found = [(s, r) for s, r in hits if s is not None]
+    found.sort(key=lambda h: (-h[0], utc(h[1]["createdTime"]), h[1]["id"]))
+    return [r for _, r in found]
 
 
 def encode_offset(offset: int) -> str:
@@ -859,12 +875,14 @@ class Airtable(Service):
         limit: int = SEARCH_LIMIT,
         resultFieldIds: list[str] | None = None,
     ) -> dict:
-        """Find records every word of the query (a quoted phrase is one)
-        is in, in the given fields or in every searchable one, the best
-        matches first; with none, those one typo away. Named fields are
-        the ones a record shows, unless resultFieldIds names others."""
-        terms = search_tokens(query)
-        if not terms:
+        """Find records with one field that holds every word of the query,
+        among the given fields or every searchable one, the best matches
+        first. Words match in any order and case, typos are forgiven and
+        the last word may be only a start; quotes are ignored and common
+        words such as "the" skipped. Named fields are the ones a record
+        shows, unless resultFieldIds names others."""
+        words = search_words(query)
+        if not words:
             return {"records": []}
         found = await self.table(baseId, table)
         by_id = {f["id"]: f for f in found["fields"]}
@@ -923,7 +941,7 @@ class Airtable(Service):
         }
         choices = choices_of(found)
         hits = []
-        for record in ranked(records, texts, terms)[:limit]:
+        for record in ranked(records, texts, words)[:limit]:
             record = rendered(record, choices)
             if shown is not None:
                 kept = {

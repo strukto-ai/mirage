@@ -33,14 +33,16 @@ from mocks.airtable import (
     choice_names,
     choices_of,
     decode_offset,
+    edits,
     encode_offset,
     formula,
     members,
     options,
     ranked,
     rendered,
-    search_tokens,
+    search_words,
     sort_key,
+    typo_of,
     unless_blank,
     utc,
     window,
@@ -50,7 +52,7 @@ from mocks.gdocs import GDocs
 from mocks.gdrive import GDrive, indexed, permission_id, text_window
 from mocks.gsheets import GSheets
 from mocks.hubspot import HubSpot, Minter, kind_of, minted_ids, properties
-from mocks.linear import Linear, View, matches, patched, search_terms
+from mocks.linear import Linear, View, patched, words_held
 from mocks.mock import Mock
 from mocks.notice import Share
 from mocks.service import wire_time
@@ -670,17 +672,90 @@ def test_a_seeded_linear_issue_gets_its_segment_from_its_stamp_when_it_moves():
     assert life.stamps["completed"] is None
 
 
-def test_a_linear_search_matches_any_word_and_an_identifier_alone():
-    issue = {
-        "identifier": "OPS-12",
-        "title": "Balcony rail",
-        "description": "Rotted post",
-    }
+async def test_a_linear_search_keeps_what_linears_own_search_finds(
+    monkeypatch,
+):
+    linear = Linear(mock=None)
+    issues = [
+        {"id": u, "updatedAt": f"2026-07-0{n}T00:00:00Z", "priority": 0}
+        for n, u in ((1, "u1"), (2, "u2"), (3, "u3"))
+    ]
+    asked = []
 
-    assert search_terms("rail, OPS-12 post") == ["OPS-12", "rail", "post"]
-    assert matches(issue, "ops-12")
-    assert matches(issue, "POST")
-    assert not matches(issue, "lock")
+    async def under_teams(kind):
+        return issues
+
+    async def ask(operation, **variables):
+        asked.append((operation, variables["term"]))
+        return {"searchIssues": {"nodes": [{"id": "u1"}, {"id": "u3"}]}}
+
+    monkeypatch.setattr(linear, "under_teams", under_teams)
+    monkeypatch.setattr(linear, "ask", ask)
+    monkeypatch.setattr(linear, "view", nothing)
+    monkeypatch.setattr(linear, "row", stub_row)
+    found = await linear.linear_list_issues(query="rail post")
+
+    assert asked == [("IssueSearch", "rail post")]
+    assert [i["id"] for i in found["issues"]] == ["u3", "u1"]
+
+
+def test_a_linear_document_search_counts_the_words_a_document_holds():
+    document = {"title": "Turn checklist", "content": "Paint and keys"}
+
+    assert words_held(document, "CHECK keys lock") == 2
+    assert words_held(document, "lock") == 0
+    assert words_held({"title": None, "content": None}, "keys") == 0
+
+
+async def test_a_linear_document_listing_ranks_a_search_and_takes_archived(
+    monkeypatch,
+):
+    linear = Linear(mock=None)
+    view = View({}, {}, {}, None, None, "")
+    documents = [
+        {
+            "id": "d1",
+            "title": "Vendor list",
+            "content": "Painters",
+            "updatedAt": "2026-06-02T15:00:00.000Z",
+        },
+        {
+            "id": "d2",
+            "title": "Turn checklist",
+            "content": "Paint and keys",
+            "updatedAt": "2026-06-01T15:00:00.000Z",
+        },
+        {
+            "id": "d3",
+            "title": "Budget",
+            "content": None,
+            "updatedAt": "2026-06-04T15:00:00.000Z",
+        },
+        {
+            "id": "d4",
+            "title": "Paint colors",
+            "content": None,
+            "updatedAt": "2026-06-03T15:00:00.000Z",
+        },
+    ]
+
+    async def teams():
+        return [{"id": "t1"}]
+
+    async def current_view():
+        return view
+
+    async def ask(operation, **variables):
+        return {"documents": {"nodes": documents}}
+
+    monkeypatch.setattr(linear, "teams", teams)
+    monkeypatch.setattr(linear, "view", current_view)
+    monkeypatch.setattr(linear, "ask", ask)
+    every = await linear.linear_list_documents(includeArchived=True)
+    found = await linear.linear_list_documents(query="paint keys")
+
+    assert [d["id"] for d in every["documents"]] == ["d3", "d4", "d1", "d2"]
+    assert [d["id"] for d in found["documents"]] == ["d2", "d4", "d1"]
 
 
 def test_a_linear_patch_edits_in_place_or_refuses_an_unclear_anchor():
@@ -1339,32 +1414,45 @@ def test_an_airtable_select_answers_with_its_choice():
     }
 
 
-def test_an_airtable_search_ranks_whole_words_then_age_and_forgives_a_typo():
+def test_an_airtable_search_takes_words_as_airtables_own_search_does():
+    assert search_words('"Mesa Vista" and the 4A, unit.') == [
+        "mesa",
+        "vista",
+        "4a",
+        "unit",
+    ]
+    assert search_words("the of and") == []
+    assert edits("vista", "vitsa") == 1
+    assert edits("breezeway", "reezewey") == 2
+    assert typo_of("vistx", "vista")
+    assert not typo_of("4b", "4a")
+    assert typo_of("eezeway", "breezeway")
+    assert not typo_of("ezeway", "breezeway")
+
+
+def test_an_airtable_search_wants_every_word_in_one_field():
     records = [
         {"id": "recOld", "createdTime": "2026-01-01T00:00:00.000Z"},
         {"id": "recNew", "createdTime": "2026-02-01T00:00:00.000Z"},
         {"id": "recWord", "createdTime": "2026-03-01T00:00:00.000Z"},
     ]
     texts = {
-        "recOld": ["mesa vistas 4a"],
-        "recNew": ["mesa vistas 12a"],
-        "recWord": ["mesa vista 4a"],
+        "recOld": ["mesa vistas 4a", "torres"],
+        "recNew": ["mesa vistas 12a", "delgado"],
+        "recWord": ["mesa vista 4a", "delgado"],
     }
 
-    assert search_tokens('"Mesa Vista" 4A, unit.') == [
-        "mesa vista",
-        "4a",
-        "unit",
-    ]
-    assert [r["id"] for r in ranked(records, texts, ["vista"])] == [
-        "recWord",
-        "recOld",
-        "recNew",
-    ]
-    assert [r["id"] for r in ranked(records, texts, ["vistx", "4a"])] == [
-        "recWord"
-    ]
-    assert ranked(records, texts, ["palmas"]) == []
+    def found(*words: str) -> list[str]:
+        return [r["id"] for r in ranked(records, texts, list(words))]
+
+    assert found("vista") == ["recWord", "recOld", "recNew"]
+    assert found("4a", "vi") == ["recOld", "recWord"]
+    assert found("vi", "4a") == []
+    assert found("vistx", "4a") == ["recWord"]
+    assert found("mesa", "delgado") == []
+    assert found("delg") == ["recNew", "recWord"]
+    assert found("palmas") == []
+    assert found() == []
 
 
 def test_a_hubspot_record_gets_the_id_the_benchmarks_server_mints():

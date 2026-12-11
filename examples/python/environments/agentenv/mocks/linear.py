@@ -29,13 +29,6 @@ SPAN = re.compile(r"-P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?")
 ISSUE_ID = re.compile(r"issue_([0-9a-f]{32})")
 DASHES = "-‐‑‒–—―−"
 IDENTIFIER = re.compile(rf"([A-Za-z][A-Za-z0-9]*)[{DASHES}](\d+)")
-EMBEDDED_IDENTIFIER = re.compile(
-    rf"(?<![A-Za-z0-9_]){IDENTIFIER.pattern}(?![A-Za-z0-9_])"
-)
-SEPARATORS = re.compile(
-    "[" + re.escape(DASHES + "→←↔⇒/\\|" + ",;:!?()[]{}<>\"'`~&+*=…") + r"\s]+"
-)
-MAX_SEARCH_TERMS = 40
 STATE_TYPES = {
     "backlog",
     "unstarted",
@@ -81,40 +74,16 @@ def named(rows: list[dict], who: str) -> dict:
     raise ValueError(f"Entity not found: {who}")
 
 
-def search_terms(query: str) -> list[str]:
-    """A search's distinct words, an identifier such as OPS-12 kept whole,
-    the rest split on spaces and prose punctuation.
+def words_held(document: dict, query: str) -> int:
+    """How many of a search's words a document's title or text holds, each
+    anywhere in a word, as Linear's own document search finds them.
 
     Args:
+        document (dict): the document as Linear's API answers it.
         query (str): the search.
     """
-    terms: list[str] = []
-    seen: set[str] = set()
-    found = [
-        f"{m.group(1)}-{m.group(2)}"
-        for m in EMBEDDED_IDENTIFIER.finditer(query)
-    ]
-    rest = [
-        t for t in SEPARATORS.split(EMBEDDED_IDENTIFIER.sub(" ", query)) if t
-    ]
-    for term in found + rest:
-        if term.lower() not in seen:
-            seen.add(term.lower())
-            terms.append(term)
-    return terms[:MAX_SEARCH_TERMS]
-
-
-def matches(issue: dict, term: str) -> bool:
-    """Whether one search word is in an issue's title or description, or,
-    shaped like an identifier, names it.
-
-    Args:
-        issue (dict): the issue as Linear's API answers it.
-        term (str): the word.
-    """
-    word = term.lower()
-    text = f"{issue['title'] or ''}\n{issue['description'] or ''}".lower()
-    return word in text or word == issue["identifier"].lower()
+    text = f"{document.get('title') or ''}\n{document.get('content') or ''}"
+    return sum(word in text.lower() for word in set(query.lower().split()))
 
 
 def occurrences(text: str, needle: str) -> list[int]:
@@ -877,11 +846,12 @@ class Linear(Service):
         priority: int | None = None,
         fields: list[str] | None = None,
     ) -> dict:
-        """List issues, newest first. query matches issues holding ANY of
-        its words, the most matched first, and an issue's identifier that
-        issue alone; assignee takes "me" and "null"; state a type, name or
-        ID; createdAt and updatedAt a date or a span back such as -P2D.
-        Long descriptions are cut; linear_get_issue has the whole."""
+        """List issues, newest first. query finds issues holding ANY of its
+        words as a whole word, in any form (a word asked alone also by its
+        start), and an issue's identifier that issue alone; assignee takes
+        "me" and "null"; state a type, name or ID; createdAt and updatedAt a
+        date or a span back such as -P2D. Long descriptions are cut;
+        linear_get_issue has the whole."""
         issues = await self.under_teams("issues")
         if not includeArchived:
             seeded = self.published.get("issues", {})
@@ -890,23 +860,10 @@ class Linear(Service):
                 for i in issues
                 if not (seeded.get(i["id"]) or {}).get("is_archived")
             ]
-        rank: dict[str, int] = {}
         if query:
-            whole = IDENTIFIER.fullmatch(query.strip())
-            key = (
-                f"{whole.group(1)}-{whole.group(2)}".lower() if whole else None
-            )
-            exact = [
-                i for i in issues if key and i["identifier"].lower() == key
-            ]
-            if exact:
-                issues = exact
-            else:
-                terms = search_terms(query) or [query]
-                rank = {
-                    i["id"]: sum(matches(i, t) for t in terms) for i in issues
-                }
-                issues = [i for i in issues if rank[i["id"]]]
+            found = await self.ask("IssueSearch", term=query, first=EVERY)
+            hits = {node["id"] for node in found["searchIssues"]["nodes"]}
+            issues = [i for i in issues if i["id"] in hits]
         if team:
             found = named(await self.teams(), team)
             issues = [
@@ -961,7 +918,6 @@ class Linear(Service):
             ]
         stamp = "createdAt" if orderBy == "createdAt" else "updatedAt"
         issues.sort(key=lambda i: wire.instant(i[stamp]), reverse=True)
-        issues.sort(key=lambda i: -rank.get(i["id"], 0))
         rows = [
             self.kept(
                 wire.capped(
@@ -1025,11 +981,14 @@ class Linear(Service):
         self,
         query: str | None = None,
         projectId: str | None = None,
+        includeArchived: bool | None = False,
         limit: int = 50,
         cursor: str | None = None,
         fields: list[str] | None = None,
     ) -> dict:
-        """List the workspace's documents; query matches a title or text."""
+        """List the workspace's documents, the latest updated first; query
+        finds the ones whose title or text holds ANY of its words, the most
+        held first; includeArchived adds the archived ones."""
         view = await self.view()
         documents: dict[str, dict] = {}
         for team in await self.teams():
@@ -1038,11 +997,19 @@ class Linear(Service):
             )
             for document in found["documents"]["nodes"]:
                 documents.setdefault(document["id"], document)
+        listed = sorted(
+            documents.values(),
+            key=lambda d: wire.instant(d["updatedAt"]),
+            reverse=True,
+        )
+        if query:
+            held = {d["id"]: words_held(d, query) for d in listed}
+            listed = sorted(
+                (d for d in listed if held[d["id"]]),
+                key=lambda d: -held[d["id"]],
+            )
         rows = []
-        for document in documents.values():
-            text = f"{document.get('title') or ''} {document.get('content') or ''}"
-            if query and query.lower() not in text.lower():
-                continue
+        for document in listed:
             project = document.get("project") or {}
             if projectId and projectId not in (
                 project.get("id"),
