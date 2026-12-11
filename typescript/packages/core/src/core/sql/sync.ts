@@ -1056,9 +1056,12 @@ export class SqlSync {
     for (const row of await this.accessor.query('SELECT path, token FROM sync_token')) {
       stored.set(String(row.path), String(row.token))
     }
-    const removed = new Set([...stored.keys()].filter((path) => !tree.has(path)))
     const items: { path: string; node: TreeNode | null }[] = []
-    for (const path of removed) if (!removed.has(parentOf(path))) items.push({ path, node: null })
+    for (const path of stored.keys()) {
+      if (tree.has(path)) continue
+      const parent = parentOf(path)
+      if (parent === '' || tree.get(parent)?.kind === 'directory') items.push({ path, node: null })
+    }
     for (const [path, node] of tree)
       if (stored.get(path) !== tokenOf(node)) items.push({ path, node })
     const control: ArchiveControl = {

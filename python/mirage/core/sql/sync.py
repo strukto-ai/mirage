@@ -1428,10 +1428,15 @@ class SqlSync:
                 "SELECT path, token FROM sync_token"
             )
         }
-        removed = {path for path in stored if path not in tree}
-        items: list[tuple[str, _TreeNode | None]] = [
-            (path, None) for path in removed if _parent_of(path) not in removed
-        ]
+        items: list[tuple[str, _TreeNode | None]] = []
+        for path in stored:
+            if path in tree:
+                continue
+            parent = _parent_of(path)
+            if not parent or (
+                parent in tree and tree[parent].kind == "directory"
+            ):
+                items.append((path, None))
         items += [
             (path, node)
             for path, node in tree.items()

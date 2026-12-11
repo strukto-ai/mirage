@@ -37,6 +37,7 @@ import { ARCHIVE_ENTRY_LIMIT } from '../../io/sync_archive.ts'
 import { mkdir } from './mkdir.ts'
 import { read } from './read.ts'
 import { readdir, tree } from './readdir.ts'
+import { rmR } from './rm.ts'
 import { setAttrs } from './set_attrs.ts'
 import { stat } from './stat.ts'
 import {
@@ -469,7 +470,6 @@ describe('SqlSync', () => {
     await sync.markHostWrite()
     await mkdir(sync.accessor, at('/new'))
     await write(sync.accessor, at('/new/n.txt'), ENC.encode('host'))
-    const { rmR } = await import('./rm.ts')
     await rmR(sync.accessor, at('/gone'))
     const patch = await patchOf(sync)
     expect([patch.base, patch.target]).toEqual([1, 2])
@@ -490,6 +490,24 @@ describe('SqlSync', () => {
       1,
     ])
     expect(await sync.hostPatch(REPLICA)).toBeNull()
+  })
+
+  it('replaces a directory with a file in a host patch', async () => {
+    const sync = await hydrated()
+    const first = await sealed(sync, 'r1', [
+      directory('a'),
+      directory('a/b'),
+      await file('a/b/c', 'old'),
+    ])
+    receiptOf(await sync.publish(first.seal, first.bytes))
+    await sync.markHostWrite()
+    await rmR(sync.accessor, at('/a'))
+    await write(sync.accessor, at('/a'), ENC.encode('new'))
+
+    const patch = await patchOf(sync)
+    expect([patch.base, patch.target]).toEqual([1, 2])
+    expect(patch.events.map((event) => event.type)).toEqual(['control', 'file', 'body', 'end'])
+    expect(patch.events[1]).toMatchObject({ type: 'file', path: 'a' })
   })
 
   it('sends a file whose mtime was set back by hand (touch -r) in the next patch', async () => {

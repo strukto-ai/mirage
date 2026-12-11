@@ -483,6 +483,29 @@ async def test_sends_host_changes_as_a_patch_from_the_token_baseline(driver):
 
 
 @pytest.mark.asyncio
+async def test_host_patch_replaces_a_directory_with_a_file(driver):
+    sync = await hydrated(driver)
+    seal, data = await sealed(
+        sync, "r1", [directory("a"), directory("a/b"), file("a/b/c", "old")]
+    )
+    receipt_of(await sync.publish(seal, data))
+    await sync.mark_host_write()
+    await rm_r(sync.accessor, at("/a"))
+    await write(sync.accessor, at("/a"), b"new")
+
+    base, target, decoded = await patch_of(sync)
+    assert (base, target) == (1, 2)
+    assert [event.type for event in decoded] == [
+        "control",
+        "file",
+        "body",
+        "end",
+    ]
+    assert isinstance(decoded[1], ArchiveFile)
+    assert decoded[1].path == "a"
+
+
+@pytest.mark.asyncio
 async def test_sends_a_file_whose_mtime_was_set_back_by_hand(driver):
     sync = await hydrated(driver)
     seal, data = await sealed(
