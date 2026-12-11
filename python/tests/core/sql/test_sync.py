@@ -390,6 +390,23 @@ async def test_refuses_a_tree_whose_hydrate_headers_pass_the_limit(driver):
 
 
 @pytest.mark.asyncio
+async def test_accepts_a_hydrate_just_under_the_archive_header_limit(driver):
+    sync = await hydrated(driver)
+    target = "x" * 2751
+    for start in (0, 1500):
+        records = [
+            ArchiveRecord(ArchiveSymlink(f"s{i:04d}", target))
+            for i in range(start, start + 1500)
+        ]
+        seal, data = await sealed(sync, f"r{start}", records)
+        assert (await sync.publish(seal, data)).outcome == "published"
+
+    hydrate = await sync.hydrate_archive(REPLICA)
+    decoded = await events(await gathered(hydrate.archive))
+    assert sum(isinstance(event, ArchiveSymlink) for event in decoded) == 3000
+
+
+@pytest.mark.asyncio
 async def test_refuses_a_tree_past_the_entry_limit_after_host_writes(driver):
     sync = await hydrated(driver)
     await sync.mark_host_write()

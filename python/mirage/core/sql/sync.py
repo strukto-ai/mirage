@@ -201,8 +201,8 @@ class SyncLoss:
 @dataclass(frozen=True)
 class TreeTotals:
     """The size of the tree at the token baseline, as the restorable limit
-    and the capacity read it: its entries, the header bytes a hydrate
-    archive of it takes, and its files' bytes. Mirrors TypeScript's
+    and the capacity read it: its entries, their hydrate header bytes,
+    and its files' bytes. Mirrors TypeScript's
     ``TreeTotals``."""
 
     entries: int
@@ -396,42 +396,22 @@ def _utf8_length(text: str) -> int:
     return len(text.encode())
 
 
-# Room for the control record's header, beyond its root.
-_CONTROL_HEADER_ROOM = 256
-
-# The end record's length prefix and header.
-_END_HEADER_BYTES = 4 + _utf8_length(
-    f'{{"bytes":{2**53 - 1},"count":{ARCHIVE_ENTRY_LIMIT},'
-    f'"sha256":"{"0" * 64}","type":"end"}}'
-)
-
-
 def _header_bytes(path: str, node: _TreeNode) -> int:
-    """The bytes one entry's hydrate record takes: its length prefix and
-    canonical header."""
+    """The bytes in one entry's canonical hydrate header."""
     quoted = _utf8_length(json.dumps(path, ensure_ascii=False))
     stamp = _mtime_ns(node)
     if node.kind == "directory":
-        return (
-            4
-            + quoted
-            + len(
-                f'{{"mode":{node.perm},"mtimeNs":"{stamp}",'
-                '"path":,"type":"directory"}'
-            )
+        return quoted + len(
+            f'{{"mode":{node.perm},"mtimeNs":"{stamp}",'
+            '"path":,"type":"directory"}'
         )
     if node.kind == "file":
-        return (
-            4
-            + quoted
-            + len(
-                f'{{"mode":{node.perm},"mtimeNs":"{stamp}","path":,'
-                f'"sha256":"{"0" * 64}","size":{node.size},"type":"file"}}'
-            )
+        return quoted + len(
+            f'{{"mode":{node.perm},"mtimeNs":"{stamp}","path":,'
+            f'"sha256":"{"0" * 64}","size":{node.size},"type":"file"}}'
         )
     return (
-        4
-        + quoted
+        quoted
         + _utf8_length(json.dumps(node.target or "", ensure_ascii=False))
         + len('{"path":,"target":,"type":"symlink"}')
     )
@@ -476,18 +456,24 @@ def _totals_params(totals: TreeTotals) -> tuple[int, int, int]:
     return totals.entries, totals.header_bytes, totals.bytes
 
 
-def _fits_one_archive(totals: TreeTotals, root: str) -> bool:
-    """Whether a tree of ``totals`` fits one hydrate archive of ``root``,
-    so a fresh replica can be made from it: the entry limit and the
-    header-byte limit."""
-    return (
-        totals.entries <= ARCHIVE_ENTRY_LIMIT
-        and _CONTROL_HEADER_ROOM
-        + _utf8_length(root)
-        + _END_HEADER_BYTES
-        + totals.header_bytes
-        <= ARCHIVE_HEADER_BYTES
+def _fits_one_archive(totals: TreeTotals, root: str, revision: int) -> bool:
+    """Whether ``root`` at ``revision`` fits one hydrate archive's wire limits."""
+    if (
+        totals.entries > ARCHIVE_ENTRY_LIMIT
+        or max(totals.bytes, revision) > 2**53 - 1
+    ):
+        return False
+    control = ArchiveControl("hydrate", root, "0" * 32, target=revision)
+    end = ArchiveEnd(totals.entries, totals.bytes, "0" * 64)
+    fixed = sum(
+        _utf8_length(
+            json.dumps(
+                asdict(header), ensure_ascii=False, separators=(",", ":")
+            )
+        )
+        for header in (control, end)
     )
+    return totals.header_bytes + fixed <= ARCHIVE_HEADER_BYTES
 
 
 def _parsed(value: Any) -> dict[str, Any] | None:
@@ -1123,9 +1109,11 @@ class SqlSync:
         )
         splice = _spliced(before, entries, staged, next_ino, seal.image)
         totals = _totals_after(known or _totals_of(before), before, splice)
+        changed = bool(entries) or (seal.image and bool(before))
+        revision = state.head_rev + 1 if changed else state.head_rev
         code: Literal["limit", "quota"] | None = (
             "limit"
-            if not _fits_one_archive(totals, state.root_id)
+            if not _fits_one_archive(totals, state.root_id, revision)
             else "quota"
             if self.capacity is not None and totals.bytes > self.capacity
             else None
@@ -1136,8 +1124,6 @@ class SqlSync:
             )
             await self._drop([node.ino for node in staged.values()])
             return Publication("refused", code=code)
-        changed = bool(entries) or (seal.image and bool(before))
-        revision = state.head_rev + 1 if changed else state.head_rev
         receipt = SyncReceipt(
             attempt=seal.attempt,
             epoch=seal.epoch,

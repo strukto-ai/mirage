@@ -404,6 +404,22 @@ describe('SqlSync', () => {
     expect((await listing(sync)).length).toBe(15 + 1100)
   })
 
+  it('accepts a hydrate just under the archive header limit', async () => {
+    const sync = await hydrated()
+    const target = 'x'.repeat(2751)
+    for (const start of [0, 1500]) {
+      const records = Array.from({ length: 1500 }, (_, i): ArchiveRecord => ({
+        entry: { type: 'symlink', path: `s${String(start + i).padStart(4, '0')}`, target },
+      }))
+      const capture = await sealed(sync, `r${String(start)}`, records)
+      expect((await sync.publish(capture.seal, capture.bytes)).outcome).toBe('published')
+    }
+
+    const hydrate = await sync.hydrateArchive(REPLICA)
+    const decoded = await events(await gathered(hydrate.archive))
+    expect(decoded.filter((event) => event.type === 'symlink')).toHaveLength(3000)
+  })
+
   it('refuses a tree past the entry limit once host writes made it so', async () => {
     const driver = fileDriver()
     const sync = await hydrated(driver)

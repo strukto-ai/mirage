@@ -17,6 +17,7 @@ import {
   ARCHIVE_ENTRY_LIMIT,
   ARCHIVE_HEADER_BYTES,
   type ArchiveControl,
+  type ArchiveEnd,
   type ArchiveEntry,
   type ArchiveRecord,
   decodeArchive,
@@ -166,8 +167,8 @@ export interface SyncLoss {
 
 /**
  * The size of the tree at the token baseline, as the restorable limit and
- * the capacity read it: its entries, the header bytes a hydrate archive of
- * it takes, and its files' bytes. Mirrors Python's `TreeTotals`.
+ * the capacity read it: its entries, their hydrate header bytes, and its
+ * files' bytes. Mirrors Python's `TreeTotals`.
  */
 export interface TreeTotals {
   readonly entries: number
@@ -335,37 +336,24 @@ function utf8Length(text: string): number {
   return new TextEncoder().encode(text).byteLength
 }
 
-// Room for the control record's header, beyond its root.
-const CONTROL_HEADER_ROOM = 256
-
-// The end record's length prefix and header.
-const END_HEADER_BYTES =
-  4 +
-  utf8Length(
-    `{"bytes":${String(Number.MAX_SAFE_INTEGER)},"count":${String(ARCHIVE_ENTRY_LIMIT)},"sha256":"${'0'.repeat(64)}","type":"end"}`,
-  )
-
-/** The bytes one entry's hydrate record takes: its length prefix and canonical header. */
+/** The bytes in one entry's canonical hydrate header. */
 function headerBytes(path: string, node: TreeNode): number {
   const quoted = utf8Length(JSON.stringify(path))
   const stamp = String(mtimeNs(node))
   switch (node.kind) {
     case 'directory':
       return (
-        4 +
         quoted +
         `{"mode":${String(node.perm)},"mtimeNs":"${stamp}","path":,"type":"directory"}`.length
       )
     case 'file':
       return (
-        4 +
         quoted +
         `{"mode":${String(node.perm)},"mtimeNs":"${stamp}","path":,"sha256":"${'0'.repeat(64)}","size":${String(node.size)},"type":"file"}`
           .length
       )
     case 'symlink':
       return (
-        4 +
         quoted +
         utf8Length(JSON.stringify(node.target ?? '')) +
         '{"path":,"target":,"type":"symlink"}'.length
@@ -412,15 +400,34 @@ function totalsParams(totals: TreeTotals): number[] {
   return [totals.entries, totals.headerBytes, totals.bytes]
 }
 
-/**
- * Whether a tree of `totals` fits one hydrate archive of `root`, so a fresh
- * replica can be made from it: the entry limit and the header-byte limit.
- */
-function fitsOneArchive(totals: TreeTotals, root: string): boolean {
+/** Whether `root` at `revision` fits one hydrate archive's wire limits. */
+function fitsOneArchive(totals: TreeTotals, root: string, revision: number): boolean {
+  if (
+    totals.entries > ARCHIVE_ENTRY_LIMIT ||
+    !Number.isSafeInteger(totals.bytes) ||
+    !Number.isSafeInteger(revision)
+  ) {
+    return false
+  }
+  const control: ArchiveControl = {
+    type: 'control',
+    purpose: 'hydrate',
+    root,
+    incarnation: '0'.repeat(32),
+    epoch: null,
+    attempt: null,
+    base: null,
+    target: revision,
+  }
+  const end: ArchiveEnd = {
+    type: 'end',
+    count: totals.entries,
+    bytes: totals.bytes,
+    sha256: '0'.repeat(64),
+  }
   return (
-    totals.entries <= ARCHIVE_ENTRY_LIMIT &&
-    CONTROL_HEADER_ROOM + utf8Length(root) + END_HEADER_BYTES + totals.headerBytes <=
-      ARCHIVE_HEADER_BYTES
+    totals.headerBytes + utf8Length(JSON.stringify(control)) + utf8Length(JSON.stringify(end)) <=
+    ARCHIVE_HEADER_BYTES
   )
 }
 
@@ -802,7 +809,9 @@ export class SqlSync {
     const before = known === null ? await this.tree() : await this.baselineAt(entries)
     const splice = spliced(before, entries, staged, next, seal.image)
     const totals = totalsAfter(known ?? totalsOf(before), before, splice)
-    const code = !fitsOneArchive(totals, state.rootId)
+    const changed = entries.length > 0 || (seal.image && before.size > 0)
+    const revision = changed ? state.headRev + 1 : state.headRev
+    const code = !fitsOneArchive(totals, state.rootId, revision)
       ? 'limit'
       : this.capacity !== null && totals.bytes > this.capacity
         ? 'quota'
@@ -812,8 +821,6 @@ export class SqlSync {
       await this.drop([...staged.values()].map((s) => s.ino))
       return { outcome: 'refused', code }
     }
-    const changed = entries.length > 0 || (seal.image && before.size > 0)
-    const revision = changed ? state.headRev + 1 : state.headRev
     const receipt: SyncReceipt = {
       attempt: seal.attempt,
       epoch: seal.epoch,
