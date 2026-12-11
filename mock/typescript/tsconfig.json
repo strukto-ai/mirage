@@ -1,0 +1,15 @@
+{
+  "extends": "../../typescript/tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "noEmit": true,
+    // A rerun rechecks only what changed.
+    "incremental": true,
+    "tsBuildInfoFile": "node_modules/.cache/tsconfig.tsbuildinfo"
+  },
+  // Every source file, as a GLOB rather than a list: a new service's folder is
+  // typechecked the moment it exists.
+  "include": ["src/**/*.ts"],
+  "exclude": ["node_modules", "src/generated"]
+}

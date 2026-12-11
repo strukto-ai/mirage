@@ -34,6 +34,10 @@ REPLACEMENTS = {
         ".github/workflows/test_typescript.yml",
         "pnpm -r --no-bail typecheck",
     ),
+    "mock-typecheck": (
+        ".github/workflows/test_typescript.yml",
+        "pnpm -r --no-bail typecheck",
+    ),
     "ts-knip": (".github/workflows/test_typescript.yml", "pnpm exec knip"),
 }
 

@@ -15,12 +15,12 @@
 import asyncio
 import logging
 import os
-import shutil
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import aiohttp
+import mirage_mock
 
 from examples.rl.constants import (
     ANNOUNCE_RE,
@@ -28,7 +28,6 @@ from examples.rl.constants import (
     DEFAULT_HEALTH_POLL_INTERVAL,
     DEFAULT_SERVER_START_TIMEOUT,
     HEALTH_PATH,
-    INTEG_DIR,
     RESET_PATH,
     RUN_PATH_PREFIX,
 )
@@ -40,7 +39,7 @@ def announce_token(service: str) -> str:
     """Map an ``integ`` service name to its ``<SERVICE>_URL`` env key.
 
     Args:
-        service (str): Service name under ``integ/server/<service>``.
+        service (str): Service name, as ``mirage-mock list`` prints it.
 
     Returns:
         str: Uppercase environment variable name ending in ``_URL``.
@@ -69,7 +68,7 @@ def parse_endpoints(entries: Sequence[str]) -> dict[str, str]:
 
 
 class ServerPool:
-    """Pool of ``integ/server`` backends allocating isolated per-run endpoints.
+    """Pool of ``mirage-mock`` backends allocating isolated per-run endpoints.
 
     Supports multiple backend services within a single episode. When a
     service is not open yet, callers wait for it to boot (or become healthy
@@ -77,7 +76,7 @@ class ServerPool:
     its own run-scoped endpoint ``{origin}/_run/{run_id}`` via ``POST /reset``.
 
     Args:
-        fixture_root (Path): Directory holding ``<service>/<fixture>.json``.
+        fixture_root (Path): Directory holding ``<service>/<fixture>/``.
         endpoints (Mapping[str, str] | None): Optional pre-running backend
             origins keyed by service name.
         startup_timeout (float): Seconds to wait for a backend to become ready.
@@ -160,26 +159,9 @@ class ServerPool:
     async def _spawn_service(
         self, service: str, fixture: str, expected_token: str
     ) -> str:
-        pnpm = shutil.which("pnpm")
-        if pnpm is None:
-            raise RuntimeError(
-                f"pnpm is not on PATH and {expected_token} is unset. Build "
-                "integ (`cd integ && pnpm install && pnpm run "
-                f"prisma:clients`) or set {expected_token}."
-            )
         proc = await asyncio.create_subprocess_exec(
-            pnpm,
-            "--dir",
-            str(INTEG_DIR),
-            "exec",
-            "tsx",
-            f"server/{service}/main.ts",
-            "--port",
-            "0",
-            "--fixture-root",
-            str(self._fixture_root),
-            "--fixture",
-            fixture,
+            *mirage_mock.command(service, self._fixture_root, fixture=fixture),
+            cwd=mirage_mock.home(),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
@@ -203,9 +185,7 @@ class ServerPool:
                 if proc.stderr is not None:
                     err = await proc.stderr.read()
                 detail = err.decode("utf-8", errors="replace").strip()
-                raise RuntimeError(
-                    f"integ/server/{service} exited early: {detail}"
-                )
+                raise RuntimeError(f"{service} mock exited early: {detail}")
             line = raw.decode("utf-8", errors="replace").strip()
             match = ANNOUNCE_RE.match(line)
             if match and match.group(1) == expected_token:

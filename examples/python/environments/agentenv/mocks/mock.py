@@ -15,6 +15,7 @@
 import json
 import logging
 import os
+import shutil
 import subprocess
 import tempfile
 import time
@@ -29,8 +30,24 @@ from services import GOOGLE_KEY, MOCK_PORT
 
 logger = logging.getLogger(__name__)
 
-# Where the image keeps the mocks: integ/ of the Mirage repo.
+# Where the image keeps the mocks: mock/typescript of the Mirage repo.
 MOCKS = Path(os.environ.get("MIRAGE_MOCKS", "/mocks"))
+
+
+def write_world(folder: Path, tables: dict) -> None:
+    """Write a mock's data as it reads a world: a file a table, a row a
+    line, in place of what the folder held.
+
+    Args:
+        folder (Path): the world's folder.
+        tables (dict): each table's rows.
+    """
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir()
+    for table, rows in tables.items():
+        listed = rows if isinstance(rows, list) else [rows]
+        lines = [json.dumps(row) + "\n" for row in listed]
+        (folder / f"{table}.jsonl").write_text("".join(lines))
 
 
 class Mock:
@@ -60,8 +77,8 @@ class Mock:
         containers, so an agent's own CLI and mount reach it too.
 
         Args:
-            service (str): the service, as its folder in
-                ``integ/server``.
+            service (str): the service, as ``mirage-mock list`` names
+                it.
             empty (dict): its data before any is loaded.
             port (int): the port it listens on.
             host (str): the address it listens on.
@@ -72,11 +89,13 @@ class Mock:
         with tempfile.TemporaryDirectory(prefix="mock-") as root:
             fixtures = Path(root) / service
             fixtures.mkdir()
-            (fixtures / "v1.json").write_text(json.dumps(empty))
+            write_world(fixtures / "v1", empty)
             process = subprocess.Popen(
                 [
                     "node_modules/.bin/tsx",
-                    f"server/{service}/main.ts",
+                    "src/cli.ts",
+                    "serve",
+                    service,
                     "--port",
                     str(port),
                     "--fixture-root",
@@ -124,8 +143,9 @@ class Mock:
         """
         if self.fixtures is None:
             raise ValueError("another env runs this mock and loads its data")
-        path = anyio.Path(self.fixtures / "company.json")
-        await path.write_text(json.dumps(fixture))
+        await anyio.to_thread.run_sync(
+            write_world, self.fixtures / "company", fixture
+        )
         response = await self.http.post(
             "/reset", json={"fixture": "company"}, timeout=LOAD_SECONDS
         )

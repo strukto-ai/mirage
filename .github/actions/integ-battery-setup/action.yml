@@ -71,12 +71,13 @@ runs:
         integ/scripts/background.sh start typescript-build \
           'cd typescript && pnpm --filter @struktoai/mirage-core --filter @struktoai/mirage-node --filter @struktoai/mirage-browser build'
 
-    # Every kit fake imports a generated Prisma client out of integ/generated/,
+    # Every kit fake imports a generated Prisma client out of
+    # mock/typescript/src/generated/,
     # which is gitignored, so all of them have to exist before any fake starts.
     # One step rather than one per fake: letting a fake rely on an earlier
     # fake's step to have generated its client couples the two by accident.
-    - name: Generate integ Prisma clients
-      working-directory: integ
+    - name: Generate the mocks' Prisma clients
+      working-directory: mock/typescript
       shell: bash
       run: pnpm run prisma:clients
     - name: Download TypeScript build outputs
@@ -146,7 +147,7 @@ runs:
     # becoming ephemeral, which is a trap this suite falls into hard.
     #
     # The trade: a crash in any one fake now takes the whole process down,
-    # where eleven processes lost only one. server/launcher has its own
+    # where eleven processes lost only one. The launcher has its own
     # selftest for that reason.
     #
     # Each fake keeps its SQLite files under the OS tmpdir in rollback-journal
@@ -155,12 +156,12 @@ runs:
     # the same trade the nextcloud service makes for its data dir.
     - name: Start the kit fakes
       if: ${{ inputs.start-services == 'true' }}
-      working-directory: integ
+      working-directory: mock/typescript
       shell: bash
       run: |
         : > /tmp/fakes.log
-        TMPDIR=/dev/shm nohup ./node_modules/.bin/tsx server/launcher/main.ts \
-          --config ci/fakes.json > /tmp/fakes.log 2>&1 &
+        TMPDIR=/dev/shm nohup ./node_modules/.bin/tsx src/cli.ts launch \
+          --config ../../integ/ci/fakes.json --fixture-root ../../integ/fixtures > /tmp/fakes.log 2>&1 &
         # `grep -c` PRINTS the count and still exits 1 when it is zero, so a
         # `|| echo 0` fallback appends a second line and the test sees "0\n0".
         for i in $(seq 1 60); do

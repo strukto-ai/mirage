@@ -24,7 +24,7 @@ from mirage.accessor.discord import DiscordAccessor
 from mirage.core.discord.history import DISCORD_EPOCH, snowflake_at
 from mirage.core.time_range import TimeRange
 from mirage.vfs.discord.config import DiscordConfig
-from tests.fixtures.kit_fake import KitRun
+from tests.fixtures.kit_fake import Run
 
 TOKEN = "unit-bot-token"
 FIXTURE = "unit"
@@ -81,7 +81,7 @@ class DiscordGuild:
     fixture seeds, as the bot reaches it, and the reads a test checks it
     by.
 
-    The world (integ/fixtures/discord/unit.json): My Server (111) with
+    The world (integ/fixtures/discord/unit/): My Server (111) with
     general (211) and random (212); members alice (311, nick al), bob (312)
     and the bot (911); general holds hello and files on 2024-01-15, the
     second carrying kept.txt and a tombstoned attachment, and morning on
@@ -92,7 +92,7 @@ class DiscordGuild:
     """
 
     def __init__(self, origin: str) -> None:
-        self.run = KitRun(origin, {"Authorization": f"Bot {TOKEN}"})
+        self.run = Run(origin, {"Authorization": f"Bot {TOKEN}"})
 
     async def reset(self, fixture: str = FIXTURE) -> None:
         """Seed the run afresh with a fixture's world and record its

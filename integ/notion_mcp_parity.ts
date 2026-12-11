@@ -19,14 +19,16 @@
 // byte-identical to the REST one over the same command battery. Python has no
 // MCP notion transport, so this cannot live in the cross-language harness.
 
+import { fileURLToPath } from 'node:url'
 import { NotionVFS as BrowserNotionVFS } from '@struktoai/mirage-browser'
 import { MemoryOAuthClientProvider } from '@struktoai/mirage-core'
 import { MountMode, NotionVFS, Workspace } from '@struktoai/mirage-node'
-import { start } from './server/kit/typescript/index.ts'
-import { CASES, EXIT_CODE_CASES } from './server/notion/cases.ts'
-import { notionFake } from './server/notion/fake.ts'
-import { startMockMcpServer } from './server/notion/mcp.ts'
+import { start } from '../mock/typescript/src/kit/index.ts'
+import { CASES, EXIT_CODE_CASES } from '../mock/typescript/src/services/notion/cases.ts'
+import { notionFake } from '../mock/typescript/src/services/notion/fake.ts'
+import { startMockMcpServer } from '../mock/typescript/src/services/notion/mcp.ts'
 
+const FIXTURES = fileURLToPath(new URL('./fixtures', import.meta.url))
 const MOUNT = '/notion'
 const DEC = new TextDecoder()
 
@@ -38,9 +40,9 @@ async function render(ws: Workspace, cmd: string, withExit: boolean): Promise<st
 }
 
 async function main(): Promise<void> {
-  const rest = await start(notionFake, 0)
+  const rest = await start(notionFake, { fixtureRoot: FIXTURES })
   const port = rest.port
-  const mcp = await startMockMcpServer()
+  const mcp = await startMockMcpServer(FIXTURES)
   const mcpPort = mcp.port
   const restWs = new Workspace(
     {

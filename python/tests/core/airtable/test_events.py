@@ -28,7 +28,7 @@ C, U, D, X = (
     FileChangeKind.DELETE,
     FileChangeKind.UNKNOWN,
 )
-# The world integ/fixtures/airtable/events.json seeds: one base holding one
+# The world integ/fixtures/airtable/events/ seeds: one base holding one
 # table, and a page of two payloads.
 ROADMAP = "appRoadmap0000001"
 FEATURES_ID = "tblFeatures000001"

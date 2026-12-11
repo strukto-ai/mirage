@@ -16,7 +16,8 @@ repos:
           (?x)^(
               typescript/.*|
               integ/truth\.txt|
-              integ/fixtures/.*
+              integ/fixtures/.*|
+              mock/typescript/src/services/hf_hub/captured/.*
           )$
       - name: mixed-line-ending
         id: mixed-line-ending
@@ -25,7 +26,8 @@ repos:
           (?x)^(
               typescript/.*|
               integ/truth\.txt|
-              integ/fixtures/.*
+              integ/fixtures/.*|
+              mock/typescript/src/services/hf_hub/captured/.*
           )$
       - id: trailing-whitespace
         name: Remove trailing whitespaces
@@ -33,7 +35,8 @@ repos:
           (?x)^(
               typescript/.*|
               integ/truth\.txt|
-              integ/fixtures/.*
+              integ/fixtures/.*|
+              mock/typescript/src/services/hf_hub/captured/.*
           )$
       - id: check-toml
         name: Check toml
@@ -86,7 +89,9 @@ repos:
           (?x)^(
               test/data/cursor\.md|
               typescript/.*|
-              integ/fixtures/.*
+              integ/fixtures/.*|
+              mock/typescript/src/services/hf_hub/captured/.*|
+              mock/typescript/src/services/[^/]+/README\.md
           )$
 
   - repo: https://github.com/sphinx-contrib/sphinx-lint
@@ -150,6 +155,26 @@ repos:
         # tsconfig.check.json, so editing one of those skipped the hook that
         # type checks it.
         files: ^integ/(runtime/(run\.ts|microsandbox/.*\.ts)|fuse/discord\.ts|server/.*\.ts|hosting/.*\.ts|cloudflare/.*\.ts|access/.*\.ts|events/.*\.ts|wandb/.*\.ts|slack_atlas\.ts|airtable_atlas\.ts|scripts/capture_airtable_atlas\.ts|tsconfig(\.check)?\.json)$
+        pass_filenames: false
+      - id: mock-format
+        name: Format (mock)
+        entry: mock/typescript/scripts/precommit-run.sh oxfmt --write
+        language: system
+        files: ^mock/typescript/.*\.(ts|mts|js|mjs|cjs)$
+        pass_filenames: true
+        require_serial: true
+      - id: mock-eslint
+        name: ESLint (mock)
+        entry: mock/typescript/scripts/precommit-run.sh eslint --fix --no-warn-ignored
+        language: system
+        files: ^mock/typescript/.*\.(ts|mts|js|mjs|cjs)$
+        pass_filenames: true
+        require_serial: true
+      - id: mock-typecheck
+        name: Type check (mock)
+        entry: bash -c 'cd mock/typescript && node ../../typescript/node_modules/typescript7/bin/tsc -p tsconfig.json'
+        language: system
+        files: ^mock/typescript/(src/.*\.ts|tsconfig\.json)$
         pass_filenames: false
       - id: py-mypy
         name: Type check (mypy)

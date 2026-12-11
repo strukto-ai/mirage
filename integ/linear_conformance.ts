@@ -3,14 +3,15 @@ import { execFileSync, spawn } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { Workspace } from '@struktoai/mirage-core'
 import { LINEAR } from '@struktoai/mirage-core/clis/linear'
 import { LinearVFS } from '../typescript/packages/core/dist/vfs/linear/linear.js'
-import { start } from './server/kit/typescript/index.ts'
-import type { JsonValue } from './server/kit/typescript/types.ts'
-import { linearFake } from './server/linear/fake.ts'
-import type { C } from './server/linear/config.ts'
+import { start } from '../mock/typescript/src/kit/index.ts'
+import type { JsonValue } from '../mock/typescript/src/kit/types.ts'
+import { linearFake } from '../mock/typescript/src/services/linear/fake.ts'
+import type { C } from '../mock/typescript/src/services/linear/config.ts'
 
 const REFERENCE_SHA = '02571d34be662e5487204841fb80bf23ed79b4f0'
 const REFERENCE_VERSION = '3.1.0'
@@ -96,33 +97,42 @@ async function main(): Promise<void> {
     graphqlError: string | null
     status: 200 | 503
   } | null = null
-  const fake = await start<C>({
-    ...linearFake,
-    routes: () =>
-      linearFake.routes().map((route) => ({
-        ...route,
-        handler: async (ctx) => {
-          const body = record(ctx.json())
-          calls.push({
-            query: typeof body.query === 'string' ? body.query : '',
-            variables: record(body.variables),
-          })
-          if (
-            fault !== null &&
-            typeof body.query === 'string' &&
-            body.query.includes(fault.field)
-          ) {
-            const injected = fault
-            fault = null
-            if (injected.commit) await route.handler(ctx)
-            return injected.graphqlError
-              ? { status: injected.status, body: { errors: [{ message: injected.graphqlError }] } }
-              : { status: injected.status, body: { data: { [injected.field]: injected.payload } } }
-          }
-          return route.handler(ctx)
-        },
-      })),
-  })
+  const fake = await start<C>(
+    {
+      ...linearFake,
+      routes: () =>
+        linearFake.routes().map((route) => ({
+          ...route,
+          handler: async (ctx) => {
+            const body = record(ctx.json())
+            calls.push({
+              query: typeof body.query === 'string' ? body.query : '',
+              variables: record(body.variables),
+            })
+            if (
+              fault !== null &&
+              typeof body.query === 'string' &&
+              body.query.includes(fault.field)
+            ) {
+              const injected = fault
+              fault = null
+              if (injected.commit) await route.handler(ctx)
+              return injected.graphqlError
+                ? {
+                    status: injected.status,
+                    body: { errors: [{ message: injected.graphqlError }] },
+                  }
+                : {
+                    status: injected.status,
+                    body: { data: { [injected.field]: injected.payload } },
+                  }
+            }
+            return route.handler(ctx)
+          },
+        })),
+    },
+    { fixtureRoot: fileURLToPath(new URL('./fixtures', import.meta.url)) },
+  )
   const home = mkdtempSync(join(tmpdir(), 'linear-relations-'))
   const endpoint = `http://127.0.0.1:${fake.port}/graphql`
   const config = { apiKey: 'lin_api_local_test', baseUrl: endpoint }

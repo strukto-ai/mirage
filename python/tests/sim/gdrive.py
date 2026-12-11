@@ -172,7 +172,7 @@ class FakeGDrive:
         because ``add_file`` overwrites bytes in place and a stored md5
         would then describe the previous content.
 
-        Drive's own guards apply (integ/server/gws/drive/item.ts):
+        Drive's own guards apply (mock/typescript/src/services/gws/drive/item.ts):
         neither a folder nor a native google-apps file carries either
         field. Handing a gdoc an md5 Drive never returns is the fidelity
         trap the unit fakes' guards exist to avoid.

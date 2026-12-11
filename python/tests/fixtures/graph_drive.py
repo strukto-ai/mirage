@@ -20,7 +20,7 @@ from urllib.parse import quote, unquote
 
 import pytest_asyncio
 
-from tests.fixtures.kit_fake import KitRun
+from tests.fixtures.kit_fake import Run
 
 # The drive /me/drive names on the fake, and the one SharePoint mounts
 # declare and name.
@@ -60,7 +60,7 @@ class GraphDrive:
     def __init__(self, origin: str, drive: str = ONEDRIVE) -> None:
         self.token = uuid.uuid4().hex
         self.drive = drive
-        self.run = KitRun(origin, {"Authorization": f"Bearer {self.token}"})
+        self.run = Run(origin, {"Authorization": f"Bearer {self.token}"})
         self.prefix = (
             "/me/drive"
             if drive == ONEDRIVE

@@ -48,12 +48,11 @@ cd typescript
 pnpm install
 ```
 
-The Box and Dropbox unit tests on both hosts run against the integ fakes, which
-need integ's dependencies and generated Prisma clients:
+The Box and Dropbox unit tests on both hosts run against the mock servers
+(`mock/`), which need their generated Prisma clients:
 
 ```bash
-cd integ
-pnpm install
+cd mock/typescript
 pnpm run prisma:clients
 ```
 

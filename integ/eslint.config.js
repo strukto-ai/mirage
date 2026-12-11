@@ -41,7 +41,7 @@ export default tseslint.config(
       'no-restricted-syntax': [
         'error',
         {
-          selector: String.raw`ImportDeclaration[source.value=/^(\.\.\/)+server\/.*\/fake\.ts$/]`,
+          selector: String.raw`ImportDeclaration[source.value=/^(\.\.\/)+mock\/typescript\/src\/services\/.*\/fake\.ts$/]`,
           message:
             "Import a kit fake lazily (await import(...)) inside its opener; a static import here forces every target to have that fake's generated Prisma client.",
         },

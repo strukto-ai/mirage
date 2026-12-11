@@ -632,7 +632,16 @@ async function startFakes(dir: string): Promise<ChildProcess> {
   writeFileSync(config, JSON.stringify(FAKES))
   const child = spawn(
     process.execPath,
-    ['--import', 'tsx', join(root, 'server/launcher/main.ts'), '--config', config],
+    [
+      '--import',
+      'tsx',
+      join(root, '../mock/typescript/src/cli.ts'),
+      'launch',
+      '--config',
+      config,
+      '--fixture-root',
+      join(root, 'fixtures'),
+    ],
     {
       cwd: root,
       stdio: ['ignore', 'pipe', 'inherit'],

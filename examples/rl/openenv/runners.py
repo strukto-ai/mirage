@@ -104,7 +104,7 @@ async def run_synthetic_rollout(
 
     Args:
         task (MirageTask): Harbor-compatible Mirage task to execute.
-        servers (ServerPool): Shared pool of ``integ/server`` backends.
+        servers (ServerPool): Shared pool of ``mirage-mock`` backends.
         case (BenchCase): Commands to execute and expected verifier reward.
         seed (int): Episode reset seed.
 
@@ -193,7 +193,7 @@ async def run_eval_episode(
         sem (asyncio.Semaphore): Concurrency gate bounding active episodes.
         config (OpenEnvRunConfig): Validated runtime configuration.
         task (MirageTask): Task to evaluate.
-        servers (ServerPool): Shared pool of ``integ/server`` backends.
+        servers (ServerPool): Shared pool of ``mirage-mock`` backends.
         trial (int): Zero-based trial index.
 
     Returns:

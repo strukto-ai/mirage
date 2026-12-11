@@ -21,7 +21,7 @@ from tests.fixtures.outlook_mailbox import OutlookMailbox
 
 @pytest_asyncio.fixture
 async def mailbox(outlook_origin: str) -> AsyncIterator[OutlookMailbox]:
-    """A mailbox on the fake, seeded with integ/fixtures/outlook/v1.json."""
+    """A mailbox on the fake, seeded with integ/fixtures/outlook/v1/."""
     box = OutlookMailbox(outlook_origin)
     await box.reset()
     try:

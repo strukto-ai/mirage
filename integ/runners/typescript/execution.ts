@@ -15,7 +15,7 @@
 import { Outcome, Scope } from '@struktoai/mirage-core/policy/index'
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
-import type { FaultReport } from '../../server/kit/typescript/fault.ts'
+import type { FaultReport } from '../../../mock/typescript/src/kit/fault.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder('utf-8', { ignoreBOM: true })

@@ -19,7 +19,7 @@ import pytest_asyncio
 
 from mirage.accessor.dify import DifyAccessor
 from mirage.vfs.dify.config import DifyConfig
-from tests.fixtures.kit_fake import KitRun
+from tests.fixtures.kit_fake import Run
 
 KEY = "unit-key"
 DATASET = "dataset-1"
@@ -59,7 +59,7 @@ class DifyDataset:
     """One Dify knowledge base on the integ Dify fake, in the world the unit
     fixture seeds, and the reads a test checks it by.
 
-    The world (integ/fixtures/dify/unit.json): Quickstart (doc-1, slug
+    The world (integ/fixtures/dify/unit/): Quickstart (doc-1, slug
     guides/quickstart, 333 bytes, segments first and second), Auth (doc-7,
     guides/auth), README.md (doc-6, no slug, no upload size), and four
     documents Dify lists but Mirage hides: an archived API (doc-2), Draft
@@ -73,7 +73,7 @@ class DifyDataset:
     """
 
     def __init__(self, origin: str) -> None:
-        self.run = KitRun(origin, {"Authorization": f"Bearer {KEY}"})
+        self.run = Run(origin, {"Authorization": f"Bearer {KEY}"})
         self._accessors: list[DifyAccessor] = []
 
     async def reset(self, fixture: str = FIXTURE) -> None:

@@ -21,7 +21,7 @@ from tests.fixtures.onenote_notebooks import OneNoteNotebooks
 
 @pytest_asyncio.fixture
 async def notebooks(onenote_origin: str) -> AsyncIterator[OneNoteNotebooks]:
-    """An account on the fake, seeded with integ/fixtures/onenote/v1.json."""
+    """An account on the fake, seeded with integ/fixtures/onenote/v1/."""
     account = OneNoteNotebooks(onenote_origin)
     await account.reset()
     try:

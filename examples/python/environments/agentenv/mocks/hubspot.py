@@ -151,9 +151,10 @@ class Minter:
 
 @functools.cache
 def standard_settings() -> str:
-    """The properties and pipelines every HubSpot account starts with, read
-    once: the mock's start reads them, before it serves any request."""
-    return (MOCKS / "fixtures/hubspot/v1.json").read_text()
+    """The properties and pipelines every HubSpot account starts with, a
+    row a line, read once: the mock's start reads them, before it serves
+    any request."""
+    return (MOCKS / "fixtures/hubspot/v1/settings.jsonl").read_text()
 
 
 def minted_ids(data: dict) -> dict[str, str]:
@@ -271,9 +272,11 @@ class HubSpot(Service):
         Args:
             data (dict): the data as the benchmark publishes it.
         """
-        standard = json.loads(standard_settings())
+        standard = [
+            json.loads(line) for line in standard_settings().splitlines()
+        ]
         mine = ("owners", "pipelines/deals", "pipelines/tickets")
-        settings = [s for s in standard["settings"] if s["kind"] not in mine]
+        settings = [s for s in standard if s["kind"] not in mine]
         settings += pipelines.settings(SETTINGS_STAMP)
         minted = minted_ids(data)
         ids = {

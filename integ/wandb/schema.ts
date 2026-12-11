@@ -12,7 +12,7 @@ import {
   type GraphQLSchema,
   type IntrospectionQuery,
 } from 'graphql'
-import { schema } from '../server/wandb/schema.ts'
+import { schema } from '../../mock/typescript/src/services/wandb/schema.ts'
 import * as queries from '../../typescript/packages/core/src/core/wandb/queries.ts'
 
 interface Field {

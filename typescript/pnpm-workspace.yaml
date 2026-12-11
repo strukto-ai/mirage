@@ -12,6 +12,7 @@ packages:
   - ../examples/typescript
   - ../examples/browser
   - ../integ
+  - ../mock/typescript
 
 onlyBuiltDependencies:
   - '@zkochan/fuse-native'

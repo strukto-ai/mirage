@@ -25,12 +25,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { start } from './server/kit/typescript/index.ts'
-import { startMailArms } from './server/mail/arms.ts'
-import { mailBackend } from './server/mail/backend.ts'
-import { mailFake } from './server/mail/fake.ts'
+import { start } from '../mock/typescript/src/kit/index.ts'
+import { mailFake } from '../mock/typescript/src/services/mail/fake.ts'
 
 const HERE = fileURLToPath(new URL('.', import.meta.url))
+const FIXTURES = fileURLToPath(new URL('./fixtures', import.meta.url))
 const BATTERY = join(HERE, 'cli', 'himalaya.json')
 const HIMALAYA_VERSION = '2.2.1'
 const RUN = 'conformance1'
@@ -139,10 +138,9 @@ async function main(): Promise<void> {
   const battery = JSON.parse(readFileSync(BATTERY, 'utf8')) as { cases: Case[] }
   const cases = [...battery.cases].sort((a, b) => a.seq - b.seq)
 
-  const http = await start(mailFake, 0)
-  const arms = await startMailArms(mailBackend(http.runtime), 0, 0)
-  const imapUrl = arms.announces.find((one) => one.token === 'MAIL_IMAP_URL')?.url ?? ''
-  const smtpUrl = arms.announces.find((one) => one.token === 'MAIL_SMTP_URL')?.url ?? ''
+  const http = await start(mailFake, { fixtureRoot: FIXTURES })
+  const imapUrl = http.announces.find((one) => one.token === 'MAIL_IMAP_URL')?.url ?? ''
+  const smtpUrl = http.announces.find((one) => one.token === 'MAIL_SMTP_URL')?.url ?? ''
 
   const home = mkdtempSync(join(tmpdir(), 'himalaya-conformance-'))
   const shims = join(home, 'bin')
@@ -200,7 +198,6 @@ async function main(): Promise<void> {
     if (diffs.length > 0) failures.push(`${one.id} (${one.command})\n${diffs.join('\n')}`)
   }
 
-  await arms.close()
   await http.close()
   rmSync(home, { recursive: true, force: true })
 

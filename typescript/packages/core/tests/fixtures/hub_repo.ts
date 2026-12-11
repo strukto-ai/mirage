@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { createHash, randomUUID } from 'node:crypto'
-import { KitRun, runToken } from './kit_fake.ts'
+import { Run, runToken } from './kit_fake.ts'
 
 export const TENANT = 'hub'
 export const REPO_ID = 'acme/widget'
@@ -97,7 +97,7 @@ interface Listed {
  */
 export class HubRepo {
   readonly token: string
-  readonly run: KitRun
+  readonly run: Run
 
   /**
    * @param origin the fake's origin.
@@ -111,7 +111,7 @@ export class HubRepo {
   ) {
     const name = randomUUID().replaceAll('-', '')
     this.token = runToken(name, TENANT)
-    this.run = new KitRun(origin, { Authorization: `Bearer ${this.token}` }, name)
+    this.run = new Run(origin, { Authorization: `Bearer ${this.token}` }, name)
   }
 
   /** A mount config for the repository, as `buildVfs` takes it. */

@@ -39,6 +39,7 @@ import asyncpg
 import boto3
 import chromadb
 import lancedb
+import mirage_mock
 from bson import Binary, DatetimeMS, DBRef, Decimal128, Int64
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -172,7 +173,7 @@ EMAIL_MANIFEST_DIR = "email"
 # Doubles as the workspace id on the fake notion server.
 NOTION_TOKEN = "integ-test"
 
-# The fixture's full-access token (integ/fixtures/airtable/v1.json). Airtable
+# The fixture's full-access token (integ/fixtures/airtable/v1/). Airtable
 # tokens are data in that world rather than tenants, so it is the same value
 # on both hosts; the run in the base URL is what keeps them apart.
 AIRTABLE_TOKEN = "patIntegFullAccess.fake"
@@ -425,38 +426,20 @@ class DatabricksVolumeService:
 async def start_kit_fake(
     service: str,
 ) -> tuple[str, asyncio.subprocess.Process]:
-    """Start integ/server/<service>/main.ts and read the endpoint it announces.
+    """Start one mock on the integ fixtures and read the endpoint it
+    announces.
 
     The adapter owns the process rather than reading a URL from the
     environment, which is what keeps a single-target run free of CI setup.
-    Every kit fake announces ``<SERVICE>_URL=<origin>`` on its first stdout
-    line, so one reader serves all of them instead of one per service.
 
     Args:
-        service (str): directory under integ/server/ holding main.ts.
+        service (str): the service, as ``mirage-mock list`` names it.
 
     Returns:
         tuple[str, asyncio.subprocess.Process]: the endpoint and the process.
     """
-    integ = Path(__file__).resolve().parents[3]
-    process = await asyncio.create_subprocess_exec(
-        str(integ / "node_modules" / ".bin" / "tsx"),
-        str(integ / "server" / service / "main.ts"),
-        "--port",
-        "0",
-        cwd=str(integ),
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    assert process.stdout is not None
-    token = f"{service.upper().replace('-', '_')}_URL"
-    line = (await process.stdout.readline()).decode().strip()
-    endpoint = line.partition("=")[2] if line.startswith(f"{token}=") else ""
-    if not endpoint:
-        assert process.stderr is not None
-        detail = (await process.stderr.read()).decode().strip()
-        raise RuntimeError(f"{service} fake failed to start: {line}{detail}")
-    return endpoint, process
+    fixtures = Path(__file__).resolve().parents[3] / "fixtures"
+    return await mirage_mock.start(service, fixtures)
 
 
 async def stop_kit_fake(process: asyncio.subprocess.Process) -> None:
@@ -465,9 +448,7 @@ async def stop_kit_fake(process: asyncio.subprocess.Process) -> None:
     Args:
         process (asyncio.subprocess.Process): the running fake.
     """
-    if process.returncode is None:
-        process.terminate()
-        await process.wait()
+    await mirage_mock.stop(process)
 
 
 def _load_module(path: Path) -> ModuleType:
@@ -707,7 +688,7 @@ GWS_TOKEN = "gws-integ-token"
 class GwsService:
     """Points gdrive mounts at the fake Google Workspace server.
 
-    The server is external (integ/server/gws/) and shared across runs;
+    The server is external (the ``gws`` mock) and shared across runs;
     /reset gives each run a clean, deterministic state. Each mount is scoped
     to a per-mount folder via GoogleConfig.folder_id, the s3 key_prefix
     analog, so the three mounts never see each other.
@@ -989,7 +970,7 @@ class GwsService:
 class EmailService:
     """Points the email mount and the himalaya installs at the mail fake.
 
-    The server is external (integ/server/mail/) and shared across runs. It is
+    The server is external (the ``mail`` mock) and shared across runs. It is
     not GreenMail: the IMAP PASSWORD is the run, so two runs log in at the same
     address with the same username and see different mail. GreenMail cannot do
     that at all, since one account is one mailbox for every caller of the
@@ -1084,7 +1065,7 @@ class EmailService:
 class OneDriveService:
     """Points onedrive mounts at the shared fake Microsoft Graph server.
 
-    The server (integ/server/onedrive/) is external, Prisma-backed and shared
+    The server (the ``onedrive`` mock) is external, Prisma-backed and shared
     across both hosts, replacing the per-run aiohttp server this adapter used
     to start in-process (and the TypeScript runner used to start as a PYTHON
     SUBPROCESS). Each target takes its own Graph ACCOUNT: the access token is
@@ -1122,10 +1103,10 @@ class OneDriveService:
 class OneNoteService:
     """Points onenote mounts at the shared fake Microsoft Graph OneNote server.
 
-    The server (integ/server/onenote/) is external, Prisma-backed and shared
+    The server (the ``onenote`` mock) is external, Prisma-backed and shared
     across both hosts. Each target takes its own account, read off the
     bearer token the Graph client sends on every call, and a /reset naming
-    that token seeds it with integ/fixtures/onenote/v1.json: the notebooks,
+    that token seeds it with integ/fixtures/onenote/v1/: the notebooks,
     section groups, sections and pages.
 
     Args:
@@ -1171,7 +1152,7 @@ OUTLOOK_USERNAME = "integ@contoso.com"
 class OutlookService:
     """Points outlook mounts at the shared fake Microsoft Graph mail server.
 
-    The server (integ/server/outlook/) is external, Prisma-backed and shared
+    The server (the ``outlook`` mock) is external, Prisma-backed and shared
     across both hosts. Each target takes its own MAILBOX, read off the
     bearer token the Graph client sends on every call, and a /reset naming
     that token seeds it with the fixture the target's `mail` names: the
@@ -1296,7 +1277,7 @@ class HttpService:
 class DropboxService:
     """Points dropbox mounts at the shared fake Dropbox server.
 
-    The server (integ/server/dropbox/) is external, Prisma-backed and shared
+    The server (the ``dropbox`` mock) is external, Prisma-backed and shared
     across both hosts. Mounts sharing a ``bucket`` share one fake ACCOUNT (the
     -root target mounts three root_path subfolders of a single account,
     mirroring s3-prefix's shared bucket); distinct buckets get isolated
@@ -1346,7 +1327,7 @@ class DropboxService:
 class HfService:
     """Points hf mounts at the shared fake Hugging Face hub.
 
-    The server (integ/server/hf/) is external, Prisma-backed and shared across
+    The server (the ``hf`` mock) is external, Prisma-backed and shared across
     both hosts. Each run takes its own ACCOUNT: the client sends the user's
     token verbatim on every Hub call, so the token IS the account and the fake
     reads it off `Authorization`. That replaces naming the bucket
@@ -1386,7 +1367,7 @@ class HfService:
 class HfHubService:
     """Points hf_models / hf_datasets / hf_spaces mounts at the fake Hub.
 
-    The server (integ/server/hf_hub/) is external, Prisma-backed and shared
+    The server (the ``hf-hub`` mock) is external, Prisma-backed and shared
     across both hosts, and the token IS the tenant: the client sends it
     verbatim on every Hub call and the fake reads it off `Authorization`, so
     a per-run token isolates two runs against one server.
@@ -1394,7 +1375,7 @@ class HfHubService:
     Unlike every object-store fake here, the fixture is not optional. A Hub
     mount NAMES a repository, and mounting one never creates it, so the
     repositories a target mounts must exist before the mount is built;
-    `/reset` seeds them from integ/fixtures/hf-hub/v1.json. The file CONTENT
+    `/reset` seeds them from integ/fixtures/hf-hub/v1/. The file CONTENT
     then arrives the ordinary way, through each mount's own `fixture:` seed,
     which writes over the VFS's commit path rather than behind it.
 
@@ -1458,7 +1439,7 @@ class HfHubService:
 class BoxService:
     """Points box mounts at the shared fake Box API server.
 
-    The server (integ/server/box/) is external, Prisma-backed and shared
+    The server (the ``box`` mock) is external, Prisma-backed and shared
     across both hosts. Each run takes its own ACCOUNT: the vendor's
     developer-token flow sends a pre-fetched access token verbatim, so the
     token IS the account and the fake reads it off `Authorization`. That
@@ -1613,7 +1594,7 @@ class BoxService:
 class SlackService:
     """Points slack mounts at the shared fake Slack Web API server.
 
-    The server (integ/server/slack/) is external, Prisma-backed, and shared
+    The server (the ``slack`` mock) is external, Prisma-backed, and shared
     across both hosts; /reset re-seeds it to the fixture. The mount uses a
     user token (xoxp-) so the grep/rg search push-down runs against the fake's
     search.messages / search.files endpoints.
@@ -1806,7 +1787,7 @@ class TavilyService:
         process (asyncio.subprocess.Process): the running fake.
     """
 
-    # The one key the fake accepts (API_KEY in integ/server/tavily/config.ts).
+    # The one key the fake accepts (API_KEY in the tavily mock's config.ts).
     API_KEY = "tvly-integ-key"
 
     def __init__(self, base: str, process: asyncio.subprocess.Process) -> None:
@@ -1848,7 +1829,7 @@ class HubSpotService:
         return cls(base, process)
 
     def cli_installs(self) -> dict[str, tuple[CLI, dict[str, JsonValue]]]:
-        # What the fake accepts (integ/server/hubspot/config.ts).
+        # What the fake accepts (the hubspot mock's config.ts).
         config = {"token": "pat-integ", "base_url": self.base}
         return {"hubspot": (cli_spec_for("hubspot"), config)}
 
@@ -1860,7 +1841,7 @@ class TrelloService:
     """Points trello mounts and the trello install at the shared fake
     Trello REST API server.
 
-    The server (integ/server/trello/) is external, Prisma-backed, and
+    The server (the ``trello`` mock) is external, Prisma-backed, and
     shared across both hosts; /reset re-seeds it to the fixture, so the
     write cases see the same state on every run and on either host.
 
@@ -2061,7 +2042,7 @@ class OpenAPIService:
 class DiscordService:
     """Points discord mounts at the shared fake discord.com/api server.
 
-    The server (integ/server/discord/) is external and shared across both
+    The server (the ``discord`` mock) is external and shared across both
     hosts, so /reset re-seeds it to the fixture before this run's cases.
     It mirrors the documented shapes: newest-first message pages,
     after/limit pagination, and a CDN route that serves attachment bytes
@@ -2303,7 +2284,7 @@ class SharePointService:
 class AirtableService:
     """Points airtable mounts at the shared fake Airtable Web API.
 
-    The server (integ/server/airtable/) is external, Prisma-backed and shared
+    The server (the ``airtable`` mock) is external, Prisma-backed and shared
     across both hosts. Each run takes its own world through a leading
     `/_run/<id>` segment on the base URL, so the hosts reset and read
     concurrently without a shared lane; the token is the fixture's, the same
@@ -2372,7 +2353,7 @@ class AirtableService:
 class NotionService:
     """Points notion mounts at the shared fake Notion REST API.
 
-    The server (integ/server/notion/) is external, Prisma-backed and shared
+    The server (the ``notion`` mock) is external, Prisma-backed and shared
     across both hosts. The token doubles as the workspace id, the way a real
     Notion integration token scopes you to one workspace.
 

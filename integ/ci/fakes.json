@@ -1,6 +1,6 @@
 {
   "_comment": [
-    "The fakes the battery jobs run, hosted by ONE launcher process, each still",
+    "The fakes the battery jobs run, hosted by ONE launcher process (mock/), each still",
     "on its own port. Replaces eleven near-identical start steps in",
     ".github/actions/integ-battery-setup/action.yml, each of which spawned a",
     "node process and polled its own log file.",

@@ -14,7 +14,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { OutlookAccessor, type OutlookConfig } from '../../src/accessor/outlook.ts'
-import { KitRun } from './kit_fake.ts'
+import { Run } from './kit_fake.ts'
 
 // The routes a mailbox read reaches, as the fake declares them.
 export const FOLDERS = '/me/mailFolders'
@@ -24,7 +24,7 @@ export const MESSAGE = '/me/messages/:message'
 export const ATTACHMENTS = '/me/messages/:message/attachments'
 export const ATTACHMENT_VALUE = '/me/messages/:message/attachments/:attachment/$value'
 
-// The ids integ/fixtures/outlook/v1.json gives the folders the tests list.
+// The ids integ/fixtures/outlook/v1/ gives the folders the tests list.
 export const INBOX = 'AAMkFolder-Inbox=='
 export const PROJECTS = 'AAMkFolder-Projects=='
 export const ARCHIVE = 'AAMkFolder-Archive=='
@@ -39,10 +39,10 @@ export const ARCHIVE = 'AAMkFolder-Archive=='
  */
 export class OutlookMailbox {
   readonly token = randomUUID().replaceAll('-', '')
-  readonly run: KitRun
+  readonly run: Run
 
   constructor(origin: string) {
-    this.run = new KitRun(origin, { Authorization: `Bearer ${this.token}` })
+    this.run = new Run(origin, { Authorization: `Bearer ${this.token}` })
   }
 
   /** Start the mailbox afresh from `fixture` under integ/fixtures/outlook/. */

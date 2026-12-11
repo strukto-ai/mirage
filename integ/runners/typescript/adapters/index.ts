@@ -146,7 +146,7 @@ import {
   installFakeNavigator,
   makeMockRoot,
 } from '../../../../typescript/packages/browser/tests/test-utils.ts'
-import { start as startKitFake } from '../../../server/kit/typescript/index.ts'
+import { start as startKitFake } from '../../../../mock/typescript/src/kit/index.ts'
 import type { ExecWorkspace } from '../execution.ts'
 import type { Mount, Target } from '../harness.ts'
 import { integRoot, walkFiles } from '../harness.ts'
@@ -387,18 +387,18 @@ async function installTavily(ws: Workspace): Promise<{ close: () => Promise<void
   // Imported here rather than at the top of the file, because this module is
   // loaded for every target and a kit fake's module reaches its generated
   // Prisma client at import time. See the eslint rule in integ/eslint.config.js.
-  const { tavilyFake } = await import('../../../server/tavily/fake.ts')
-  const { API_KEY } = await import('../../../server/tavily/config.ts')
-  const server = await startKitFake(tavilyFake)
+  const { tavilyFake } = await import('../../../../mock/typescript/src/services/tavily/fake.ts')
+  const { API_KEY } = await import('../../../../mock/typescript/src/services/tavily/config.ts')
+  const server = await startKitFake(tavilyFake, { fixtureRoot: join(integRoot(), 'fixtures') })
   ws.registerCli('tvly', TVLY, { api_key: API_KEY, base_url: server.endpoint })
   return server
 }
 
 /** Install `hubspot` against the HubSpot kit fake, as `tvly` above. */
 async function installHubSpot(ws: Workspace): Promise<{ close: () => Promise<void> }> {
-  const { hubspotFake } = await import('../../../server/hubspot/fake.ts')
-  const { TOKEN } = await import('../../../server/hubspot/config.ts')
-  const server = await startKitFake(hubspotFake)
+  const { hubspotFake } = await import('../../../../mock/typescript/src/services/hubspot/fake.ts')
+  const { TOKEN } = await import('../../../../mock/typescript/src/services/hubspot/config.ts')
+  const server = await startKitFake(hubspotFake, { fixtureRoot: join(integRoot(), 'fixtures') })
   ws.registerCli('hubspot', HUBSPOT, { token: TOKEN, base_url: server.endpoint })
   return server
 }
@@ -709,8 +709,9 @@ async function openDatabricksVolume(target: Target): Promise<Open> {
   // Imported here rather than at the top of the file, because this module is
   // loaded for every target and a kit fake's module reaches its generated
   // Prisma client at import time. See the eslint rule in integ/eslint.config.js.
-  const { databricksFake } = await import('../../../server/databricks/fake.ts')
-  const server = await startKitFake(databricksFake)
+  const { databricksFake } =
+    await import('../../../../mock/typescript/src/services/databricks/fake.ts')
+  const server = await startKitFake(databricksFake, { fixtureRoot: join(integRoot(), 'fixtures') })
   const endpoint = server.endpoint
   const id = runId()
   const token = `integ-${id}`
@@ -1370,9 +1371,9 @@ async function openOneDrive(target: Target, options?: OpenOptions): Promise<Open
   }
 }
 
-// The Graph OneNote fake (integ/server/onenote/). Each target takes its own
+// The Graph OneNote fake (mock/typescript/src/services/onenote/). Each target takes its own
 // account, read off the bearer token the client sends on every call, and a
-// /reset naming that token seeds it with integ/fixtures/onenote/v1.json.
+// /reset naming that token seeds it with integ/fixtures/onenote/v1/.
 async function openOneNote(target: Target): Promise<Open> {
   let base = process.env.ONENOTE_URL ?? ''
   while (base.endsWith('/')) base = base.slice(0, -1)
@@ -1404,7 +1405,7 @@ const OUTLOOK_SMTP_PORT = Number(process.env.OUTLOOK_SMTP_PORT ?? '3027')
 const OUTLOOK_EPOCH = '2026-01-09T09:00:00Z'
 const OUTLOOK_USERNAME = 'integ@contoso.com'
 
-// The Graph mail fake (integ/server/outlook/). Each target takes its own
+// The Graph mail fake (mock/typescript/src/services/outlook/). Each target takes its own
 // MAILBOX, read off the bearer token the client sends on every call, and a
 // /reset naming that token seeds it with the fixture the target's `mail`
 // names.
@@ -1485,7 +1486,7 @@ async function openSharePoint(target: Target, options?: OpenOptions): Promise<Op
   }
 }
 
-// The fixture's full-access token (integ/fixtures/airtable/v1.json). Airtable
+// The fixture's full-access token (integ/fixtures/airtable/v1/). Airtable
 // tokens are data in that world rather than tenants, so it is the same value on
 // both hosts; the run in the base URL is what keeps them apart.
 const AIRTABLE_TOKEN = 'patIntegFullAccess.fake'
@@ -2065,8 +2066,8 @@ async function openMem0(target: Target): Promise<Open> {
   // Prisma client at import time. A static import would make `--target
   // nextcloud` fail on a job that has no reason to generate the mem0 client.
   // Any future in-process fake belongs behind the same lazy import.
-  const { mem0Fake } = await import('../../../server/mem0/fake.ts')
-  const server = await startKitFake(mem0Fake)
+  const { mem0Fake } = await import('../../../../mock/typescript/src/services/mem0/fake.ts')
+  const server = await startKitFake(mem0Fake, { fixtureRoot: join(integRoot(), 'fixtures') })
   const mounts: Record<string, Mem0VFS | [Mem0VFS, MountMode]> = {}
   for (const mount of target.mounts) {
     const vfs = new Mem0VFS({
@@ -2448,8 +2449,8 @@ async function openDify(target: Target): Promise<Open> {
   // Imported here rather than at the top of the file, because this module is
   // loaded for every target and a kit fake's module reaches its generated
   // Prisma client at import time. See the eslint rule in integ/eslint.config.js.
-  const { difyFake } = await import('../../../server/dify/fake.ts')
-  const server = await startKitFake(difyFake)
+  const { difyFake } = await import('../../../../mock/typescript/src/services/dify/fake.ts')
+  const server = await startKitFake(difyFake, { fixtureRoot: join(integRoot(), 'fixtures') })
   const mounts: Record<string, DifyVFS> = {}
   for (const m of target.mounts) {
     mounts[m.path] = new DifyVFS({
@@ -2664,8 +2665,8 @@ async function openHttp(target: Target): Promise<Open> {
   // Imported here rather than at the top of the file, because this module is
   // loaded for every target and a kit fake's module reaches its generated
   // Prisma client at import time. See the eslint rule in integ/eslint.config.js.
-  const { httpFake } = await import('../../../server/http/fake.ts')
-  const server = await startKitFake(httpFake)
+  const { httpFake } = await import('../../../../mock/typescript/src/services/http/fake.ts')
+  const server = await startKitFake(httpFake, { fixtureRoot: join(integRoot(), 'fixtures') })
   process.env.HTTP_ENDPOINT = server.endpoint
   const mounts: Record<string, RAMVFS | [RAMVFS, MountMode]> = {}
   for (const m of target.mounts) {

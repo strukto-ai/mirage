@@ -1,0 +1,48 @@
+{
+  "name": "@struktoai/mirage-mock",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Mock servers of the services Mirage mounts, for tests and agent environments",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "mock": "tsx src/cli.ts",
+    "prisma:clients": "export MIRAGE_MOCK_DB_URL=file:/tmp/mirage-mock-generate.db; set -- $(find src -name schema.prisma | sort); prisma generate --schema \"$1\" && printf '%s\\n' \"$@\" | xargs -P 4 -n 1 prisma generate --schema",
+    "selftest": "tsx src/selftest.ts",
+    "hf-mcp:capture": "tsx src/services/hf_hub/capture.ts",
+    "typecheck": "node ../../typescript/node_modules/typescript7/bin/tsc -p tsconfig.json",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.0",
+    "@prisma/client": "^6.19.3",
+    "graphql": "16.11.0",
+    "js-yaml": "^5.4.1",
+    "lz4js": "^0.2.0",
+    "mailparser": "^3.12.4",
+    "moment": "2.31.0",
+    "prisma": "^6.19.3",
+    "smtp-server": "^3.19.4",
+    "tsx": "^4.20.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.4",
+    "@struktoai/mirage-core": "workspace:*",
+    "@struktoai/mirage-node": "workspace:*",
+    "@types/js-yaml": "^4.0.9",
+    "@types/lz4js": "^0.2.2",
+    "@types/node": "^22.0.0",
+    "@types/nodemailer": "^8.0.0",
+    "@types/smtp-server": "^3.5.13",
+    "eslint": "^9.0.0",
+    "eslint-config-prettier": "^10.1.8",
+    "imapflow": "^1.3.2",
+    "nodemailer": "^10.1.4",
+    "oxfmt": "^0.71.0",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.0.0"
+  }
+}

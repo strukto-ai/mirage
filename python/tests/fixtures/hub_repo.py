@@ -22,7 +22,7 @@ from urllib.parse import unquote
 
 import pytest_asyncio
 
-from tests.fixtures.kit_fake import KitRun, run_token
+from tests.fixtures.kit_fake import Run, run_token
 
 TENANT = "hub"
 REPO_ID = "acme/widget"
@@ -137,9 +137,7 @@ class HubRepo:
         self.kind = kind
         self.repo_id = repo_id
         self.token = run_token(name, TENANT)
-        self.run = KitRun(
-            origin, {"Authorization": f"Bearer {self.token}"}, name
-        )
+        self.run = Run(origin, {"Authorization": f"Bearer {self.token}"}, name)
 
     def config(self, **fields: Any) -> dict[str, Any]:
         """A mount config for the repository.

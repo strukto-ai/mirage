@@ -14,7 +14,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { OneNoteAccessor, type OneNoteConfig } from '../../src/accessor/onenote.ts'
-import { KitRun } from './kit_fake.ts'
+import { Run } from './kit_fake.ts'
 
 // The routes a notebook read reaches, as the fake declares them.
 export const NOTEBOOKS = '/me/onenote/notebooks'
@@ -24,7 +24,7 @@ export const PAGES = '/me/onenote/sections/:section/pages'
 export const CONTENT = '/me/onenote/pages/:page/content'
 export const USER_NOTEBOOKS = '/users/:user/onenote/notebooks'
 
-// The ids integ/fixtures/onenote/v1.json gives what the tests list.
+// The ids integ/fixtures/onenote/v1/ gives what the tests list.
 export const RESEARCH = '1-notebook-research'
 export const ARCHIVE = '1-group-archive'
 export const STANDARDS = '1-section-standards'
@@ -41,10 +41,10 @@ export const CONVENTIONS = '0-std-conventions!1-01'
  */
 export class OneNoteNotebooks {
   readonly token = randomUUID().replaceAll('-', '')
-  readonly run: KitRun
+  readonly run: Run
 
   constructor(origin: string) {
-    this.run = new KitRun(origin, { Authorization: `Bearer ${this.token}` })
+    this.run = new Run(origin, { Authorization: `Bearer ${this.token}` })
   }
 
   /** Start the account afresh from `fixture` under integ/fixtures/onenote/. */

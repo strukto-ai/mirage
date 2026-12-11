@@ -1,0 +1,6 @@
+{"teamId":"team_plat","id":"st_todo","name":"Todo","type":"unstarted","seq":0}
+{"teamId":"team_plat","id":"st_prog","name":"In Progress","type":"started","seq":1}
+{"teamId":"team_plat","id":"st_done","name":"Done","type":"completed","seq":2}
+{"teamId":"team_web","id":"st_web_todo","name":"Todo","type":"unstarted","seq":0}
+{"teamId":"team_web","id":"st_web_done","name":"Done","type":"completed","seq":1}
+{"teamId":"team_web","id":"st_web_backlog","name":"Backlog","type":"backlog","seq":2}

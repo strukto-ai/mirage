@@ -2913,6 +2913,7 @@ dev = [
     { name = "aioresponses" },
     { name = "fakeredis", extra = ["lua"] },
     { name = "google-auth-oauthlib" },
+    { name = "mirage-mock" },
     { name = "moto", extra = ["s3", "server"] },
     { name = "mypy" },
     { name = "opentelemetry-sdk" },
@@ -3042,6 +3043,7 @@ dev = [
     { name = "aioresponses", specifier = ">=0.7.6" },
     { name = "fakeredis", extras = ["lua"], specifier = ">=2.35.1" },
     { name = "google-auth-oauthlib", specifier = ">=1.3.1" },
+    { name = "mirage-mock", editable = "../mock/python" },
     { name = "moto", extras = ["s3", "server"], specifier = ">=5.1.22" },
     { name = "mypy", specifier = ">=2.3.0" },
     { name = "opentelemetry-sdk", specifier = ">=1.45.2" },
@@ -3056,6 +3058,17 @@ dev = [
     { name = "vulture", specifier = ">=2.16" },
     { name = "websockets", specifier = ">=15.0.1" },
 ]
+
+[[package]]
+name = "mirage-mock"
+version = "0.0.0"
+source = { editable = "../mock/python" }
+dependencies = [
+    { name = "aiohttp" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "aiohttp", specifier = ">=3.14.4" }]
 
 [[package]]
 name = "moto"

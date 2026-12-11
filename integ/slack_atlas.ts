@@ -1,11 +1,11 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { start } from './server/kit/typescript/index.ts'
-import type { JsonValue } from './server/kit/typescript/index.ts'
-import { slackFake } from './server/slack/fake.ts'
+import { start, writeFixture } from '../mock/typescript/src/kit/index.ts'
+import type { JsonValue } from '../mock/typescript/src/kit/index.ts'
+import { slackFake } from '../mock/typescript/src/services/slack/fake.ts'
 
 type Json = Record<string, JsonValue>
 type Request = (method: string, args?: Record<string, string>) => Promise<Json>
@@ -240,9 +240,8 @@ function comparable(reply: string, search: boolean): string {
 async function main(): Promise<void> {
   const corpus = JSON.parse(readFileSync(CORPUS, 'utf8')) as Corpus
   const root = mkdtempSync(join(tmpdir(), 'slack-atlas-'))
-  mkdirSync(join(root, 'slack'))
-  writeFileSync(join(root, 'slack', 'atlas.json'), JSON.stringify(corpus.workspace))
-  const fake = await start(slackFake, 0, 'atlas', root)
+  writeFixture('slack', 'atlas', root, corpus.workspace)
+  const fake = await start(slackFake, { fixture: 'atlas', fixtureRoot: root })
   let failed = 0
   let skipped = 0
   try {

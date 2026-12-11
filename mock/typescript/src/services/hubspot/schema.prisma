@@ -1,0 +1,49 @@
+// Schema for the HubSpot fake (mock/typescript/src/services/hubspot/, fixtures/hubspot/v1/).
+// A record's properties, and every owner, property and pipeline, are kept as
+// the JSON the API answers.
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../../generated/hubspot"
+}
+
+datasource db {
+  provider     = "sqlite"
+  url          = env("MIRAGE_MOCK_DB_URL")
+  relationMode = "prisma"
+}
+
+model HubSpotRecord {
+  tenant     String
+  kind       String
+  id         String
+  properties String
+  createdAt  String
+  updatedAt  String
+  seq        Int
+
+  @@id([tenant, kind, id])
+}
+
+model HubSpotLink {
+  tenant   String
+  fromKind String
+  fromId   String
+  toKind   String
+  toId     String
+  seq      Int
+
+  @@id([tenant, fromKind, fromId, toKind, toId])
+}
+
+// What describes the account: kind is owners, properties/<type> or
+// pipelines/<type>.
+model HubSpotSetting {
+  tenant String
+  kind   String
+  id     String
+  data   String
+  seq    Int
+
+  @@id([tenant, kind, id])
+}
