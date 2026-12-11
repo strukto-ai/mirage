@@ -17,6 +17,7 @@ from mirage.core.sql.constants import FILE
 from mirage.core.sql.data import cut_bytes
 from mirage.core.sql.inode import Inode, make_node, now_stamp, resized_from
 from mirage.core.sql.path import (
+    check_archive_path,
     check_dest_parents,
     check_write_target,
     leaf,
@@ -42,6 +43,7 @@ async def truncate(
     timer = start_op()
     w = await walk(accessor, path)
     check_dest_parents(w, path)
+    check_archive_path(accessor, w, path)
     check_write_target(w, path)
     node = target(w)
     if node is None:

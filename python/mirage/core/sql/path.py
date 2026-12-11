@@ -32,7 +32,8 @@ from mirage.core.sql.inode import (
     is_dir,
     is_link,
 )
-from mirage.errors.fs import eisdir, enoent, enotdir, listing_error
+from mirage.errors.fs import einval, eisdir, enoent, enotdir, listing_error
+from mirage.io.sync_archive import ARCHIVE_PATH_BYTES
 from mirage.types import PathSpec
 from mirage.utils.path import norm
 from mirage.vfs.sql.types import SqlDriver
@@ -231,6 +232,65 @@ def check_dest_parents(w: Walk, spec: PathSpec) -> None:
     broken = _broken_parent(w, spec)
     if broken is not None:
         raise broken
+
+
+# Every path below an inode, relative to it.
+_PATHS_BELOW = """WITH RECURSIVE below (ino, rel) AS (
+    SELECT ino, name FROM fs_dentry WHERE parent_ino = ?
+    UNION ALL
+    SELECT d.ino, b.rel || '/' || d.name
+    FROM fs_dentry d JOIN below b ON d.parent_ino = b.ino)
+  SELECT rel FROM below"""
+
+
+def _utf8_bytes(text: str) -> int:
+    return len(text.encode())
+
+
+async def longest_path_below(accessor: SqlAccessor, ino: int) -> int:
+    """The UTF-8 byte length of the longest path below ``ino``, relative
+    to it; 0 when it holds nothing. Mirrors TypeScript's
+    ``longestPathBelow``."""
+    rows = await accessor.query(_PATHS_BELOW, (ino,))
+    return max((_utf8_bytes(str(row["rel"])) for row in rows), default=0)
+
+
+def _archive_path_bytes(accessor: SqlAccessor, w: Walk) -> int:
+    # The UTF-8 byte length of the path from the database's root, as a
+    # sync archive names it.
+    return _utf8_bytes("/".join((*accessor.root_names, *w.names)))
+
+
+def check_archive_path(accessor: SqlAccessor, w: Walk, spec: PathSpec) -> None:
+    """Refuse, on a synced database, a path its sync archive could not
+    carry, so every hydrate can still encode the tree: a name that is
+    empty, ``.``, ``..`` or holds NUL, or a path from the database's root
+    over ``ARCHIVE_PATH_BYTES`` UTF-8 bytes. Mirrors TypeScript's
+    ``checkArchivePath``."""
+    if not accessor.synced():
+        return
+    if (
+        any(name in ("", ".", "..") or "\0" in name for name in w.names)
+        or _archive_path_bytes(accessor, w) > ARCHIVE_PATH_BYTES
+    ):
+        raise einval(spec, "the sync archive cannot carry this path")
+
+
+async def check_archive_move(
+    accessor: SqlAccessor, frm: Walk, to: Walk, ino: int, spec: PathSpec
+) -> None:
+    """Refuse, on a synced database, moving directory ``ino`` where a
+    path below it would pass ``ARCHIVE_PATH_BYTES``. A move that does not
+    lengthen the directory's path reads nothing. Mirrors TypeScript's
+    ``checkArchiveMove``."""
+    if not accessor.synced():
+        return
+    at = _archive_path_bytes(accessor, to)
+    if at <= _archive_path_bytes(accessor, frm):
+        return
+    deepest = await longest_path_below(accessor, ino)
+    if deepest and at + 1 + deepest > ARCHIVE_PATH_BYTES:
+        raise einval(spec, "the sync archive cannot carry this path")
 
 
 def refuse_link(node: Inode, spec: PathSpec) -> None:

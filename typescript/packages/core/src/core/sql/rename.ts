@@ -18,7 +18,16 @@ import type { PathSpec } from '../../types.ts'
 import type { SqlStatement } from '../../vfs/sql/types.ts'
 import { SQL } from './constants.ts'
 import { byIno, dropInodes, isDir, nowStamp, touched } from './inode.ts'
-import { checkDestParents, found, leaf, parentOf, target, walk } from './path.ts'
+import {
+  checkArchiveMove,
+  checkArchivePath,
+  checkDestParents,
+  found,
+  leaf,
+  parentOf,
+  target,
+  walk,
+} from './path.ts'
 
 /**
  * Move an entry, as rename(2) does: one entry changes its parent and name, so
@@ -34,6 +43,7 @@ export async function rename(accessor: SqlAccessor, src: PathSpec, dst: PathSpec
   const from = await walk(accessor, src)
   const to = await walk(accessor, dst)
   checkDestParents(to, dst)
+  checkArchivePath(accessor, to, dst)
   const node = found(from, src)
   if (from.p === to.p) return
   const fromParent = parentOf(from)
@@ -47,6 +57,7 @@ export async function rename(accessor: SqlAccessor, src: PathSpec, dst: PathSpec
     if (there !== null && (await accessor.query(SQL.hasChild, [there.ino])).length > 0) {
       throw enotempty(dst)
     }
+    await checkArchiveMove(accessor, from, to, node.ino, dst)
   } else if (there !== null && isDir(there)) {
     throw eisdir(dst)
   }

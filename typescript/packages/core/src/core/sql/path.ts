@@ -13,7 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { SqlAccessor } from '../../accessor/sql.ts'
-import { eisdir, enoent, enotdir, listingError } from '../../errors/fs.ts'
+import { eisdir, einval, enoent, enotdir, listingError } from '../../errors/fs.ts'
+import { ARCHIVE_PATH_BYTES } from '../../io/sync_archive.ts'
 import type { FsError } from '../../errors/types.ts'
 import type { PathSpec } from '../../types.ts'
 import { norm } from '../../utils/path.ts'
@@ -213,6 +214,70 @@ function brokenParent(w: Walk, spec: PathSpec): FsError | null {
 export function checkDestParents(w: Walk, spec: PathSpec): void {
   const broken = brokenParent(w, spec)
   if (broken !== null) throw broken
+}
+
+// Every path below an inode, relative to it.
+const PATHS_BELOW = `WITH RECURSIVE below (ino, rel) AS (
+    SELECT ino, name FROM fs_dentry WHERE parent_ino = ?
+    UNION ALL
+    SELECT d.ino, b.rel || '/' || d.name
+    FROM fs_dentry d JOIN below b ON d.parent_ino = b.ino)
+  SELECT rel FROM below`
+
+function utf8Bytes(text: string): number {
+  return new TextEncoder().encode(text).byteLength
+}
+
+/**
+ * The UTF-8 byte length of the longest path below `ino`, relative to it; 0
+ * when it holds nothing. Mirrors Python's `longest_path_below`.
+ */
+export async function longestPathBelow(accessor: SqlAccessor, ino: number): Promise<number> {
+  const rows = await accessor.query(PATHS_BELOW, [ino])
+  return rows.reduce((most, row) => Math.max(most, utf8Bytes(String(row.rel))), 0)
+}
+
+// The UTF-8 byte length of the path from the database's root, as a sync
+// archive names it.
+function archivePathBytes(accessor: SqlAccessor, w: Walk): number {
+  return utf8Bytes([...accessor.rootNames, ...w.names].join('/'))
+}
+
+/**
+ * Refuse, on a synced database, a path its sync archive could not carry, so
+ * every hydrate can still encode the tree: a name that is empty, `.`, `..` or
+ * holds NUL, or a path from the database's root over `ARCHIVE_PATH_BYTES`
+ * UTF-8 bytes. Mirrors Python's `check_archive_path`.
+ */
+export function checkArchivePath(accessor: SqlAccessor, w: Walk, spec: PathSpec): void {
+  if (!accessor.synced()) return
+  if (
+    w.names.some((name) => name === '' || name === '.' || name === '..' || name.includes('\0')) ||
+    archivePathBytes(accessor, w) > ARCHIVE_PATH_BYTES
+  ) {
+    throw einval(spec, 'the sync archive cannot carry this path')
+  }
+}
+
+/**
+ * Refuse, on a synced database, moving directory `ino` where a path below it
+ * would pass `ARCHIVE_PATH_BYTES`. A move that does not lengthen the
+ * directory's path reads nothing. Mirrors Python's `check_archive_move`.
+ */
+export async function checkArchiveMove(
+  accessor: SqlAccessor,
+  from: Walk,
+  to: Walk,
+  ino: number,
+  spec: PathSpec,
+): Promise<void> {
+  if (!accessor.synced()) return
+  const at = archivePathBytes(accessor, to)
+  if (at <= archivePathBytes(accessor, from)) return
+  const deepest = await longestPathBelow(accessor, ino)
+  if (deepest > 0 && at + 1 + deepest > ARCHIVE_PATH_BYTES) {
+    throw einval(spec, 'the sync archive cannot carry this path')
+  }
 }
 
 /** Refuse a backend link for an operation that would follow it. */

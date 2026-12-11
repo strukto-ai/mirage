@@ -29,6 +29,7 @@ from mirage.core.sql.mkdir import mkdir
 from mirage.core.sql.pwrite import pwrite
 from mirage.core.sql.read import read
 from mirage.core.sql.readdir import readdir, tree
+from mirage.core.sql.rename import rename
 from mirage.core.sql.rm import rm_r
 from mirage.core.sql.set_attrs import set_attrs
 from mirage.core.sql.stat import stat
@@ -307,6 +308,43 @@ async def test_activation_checks_nested_path_utf8_length(
         hydrate = await sync.hydrate_archive(REPLICA)
         decoded = await events(await gathered(hydrate.archive))
         assert [e.path for e in decoded if isinstance(e, ArchiveFile)] == [rel]
+
+
+@pytest.mark.asyncio
+async def test_synced_host_ops_refuse_paths_the_archive_cannot_carry(
+    driver: HookedDriver,
+) -> None:
+    accessor = SqlAccessor(driver)
+    below = "é" * 1000
+    await mkdir(accessor, at("/d"))
+    await write(accessor, at(f"/d/{below}"), b"x")
+    sync = SqlSync(accessor, driver)
+    await sync.activate("root-1", "command", SCRATCH)
+    fits = "é" * 2048
+    longer = "é" * 1048
+
+    await write(accessor, at(f"/{fits}"), b"x")
+    refused = [
+        write(accessor, at(f"/{fits}x"), b"x"),
+        mkdir(accessor, at(f"/{fits}x")),
+        mkdir(accessor, at(f"/a/b/{fits}"), parents=True),
+        write(accessor, at("/d/a\0b"), b"x"),
+        rename(accessor, at("/d"), at(f"/{longer}")),
+    ]
+    for op in refused:
+        with pytest.raises(OSError) as exc:
+            await op
+        assert exc.value.errno == errno.EINVAL
+    await rename(accessor, at("/d"), at(f"/{longer[:-1]}e"))
+    await rename(accessor, at(f"/{longer[:-1]}e"), at("/e"))
+
+    hydrate = await sync.hydrate_archive(REPLICA)
+    decoded = await events(await gathered(hydrate.archive))
+    assert sorted(e.path for e in decoded if isinstance(e, ArchiveFile)) == [
+        f"e/{below}",
+        fits,
+    ]
+    assert not await accessor.query("SELECT 1 FROM fs_dentry WHERE name = 'a'")
 
 
 @pytest.mark.asyncio

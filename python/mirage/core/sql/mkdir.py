@@ -22,6 +22,7 @@ from mirage.core.sql.inode import (
     now_stamp,
 )
 from mirage.core.sql.path import (
+    check_archive_path,
     check_dest_parents,
     leaf,
     parent_ref,
@@ -58,6 +59,7 @@ async def mkdir(
     TypeScript's ``mkdir``.
     """
     w = await walk(accessor, path)
+    check_archive_path(accessor, w, path)
     now = now_stamp(accessor)
     if not parents:
         if target(w) is not None:

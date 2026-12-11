@@ -40,6 +40,7 @@ import {
   ROOT_INO,
 } from './constants.ts'
 import { dropInodes, type Inode } from './inode.ts'
+import { longestPathBelow } from './path.ts'
 import { readInodeStream } from './stream.ts'
 
 const logger = getLogger('mirage.core.sql.sync')
@@ -98,17 +99,11 @@ const STATE_COLUMNS = `schema_version, root_id, mode, head_rev, host_dirty, gene
   epoch, machine, sandbox_id, incarnation, base_rev, attempt, patch, armed_from, discard,
   scratch, token_rev, tree_entries, tree_header_bytes, tree_bytes, last_receipt, unpublished, loss`
 
-/** Every entry of the tree by inode and root-relative path. */
-const TREE_WALK = `WITH RECURSIVE tree (ino, rel) AS (
+/** Every entry of the tree with its inode row and attributes, by root-relative path. */
+const TREE_ROWS = `WITH RECURSIVE tree (ino, rel) AS (
     SELECT ino, name FROM fs_dentry WHERE parent_ino = ${String(ROOT_INO)}
     UNION ALL
-    SELECT d.ino, t.rel || '/' || d.name FROM fs_dentry d JOIN tree t ON d.parent_ino = t.ino)`
-
-/** Every root-relative path of the tree. */
-const TREE_PATHS = `${TREE_WALK} SELECT rel FROM tree`
-
-/** Every entry of the tree with its inode row and attributes, by root-relative path. */
-const TREE_ROWS = `${TREE_WALK}
+    SELECT d.ino, t.rel || '/' || d.name FROM fs_dentry d JOIN tree t ON d.parent_ino = t.ino)
   SELECT t.rel, i.ino, i.mode, i.size, i.mtime, i.mtime_nsec,
     a.perm, a.link_target, a.mtime_generation
   FROM tree t JOIN fs_inode i ON i.ino = t.ino LEFT JOIN sync_attr a ON a.ino = i.ino`
@@ -569,10 +564,9 @@ export class SqlSync {
       `SELECT 1 FROM fs_dentry WHERE name IN ('', '.', '..')
        OR instr(name, '/') > 0 OR instr(name, char(0)) > 0 LIMIT 1`,
     )
-    const paths = await this.accessor.query(TREE_PATHS)
     if (
       invalidNames.length > 0 ||
-      paths.some((row) => utf8Length(String(row.rel)) > ARCHIVE_PATH_BYTES)
+      (await longestPathBelow(this.accessor, ROOT_INO)) > ARCHIVE_PATH_BYTES
     ) {
       throw new SyncIntegrityError('the tree has an invalid archive path')
     }

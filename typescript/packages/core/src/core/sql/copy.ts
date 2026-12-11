@@ -18,6 +18,7 @@ import type { SqlStatement } from '../../vfs/sql/types.ts'
 import { FILE } from './constants.ts'
 import { byEntry, byIno, makeNode, nowStamp, resizedFrom, type InoRef } from './inode.ts'
 import {
+  checkArchivePath,
   checkDestParents,
   checkFileOperand,
   checkWriteTarget,
@@ -37,6 +38,7 @@ export async function copy(accessor: SqlAccessor, src: PathSpec, dst: PathSpec):
   const from = await walk(accessor, src)
   const to = await walk(accessor, dst)
   checkDestParents(to, dst)
+  checkArchivePath(accessor, to, dst)
   const node = found(from, src)
   checkFileOperand(node, src)
   checkWriteTarget(to, dst)

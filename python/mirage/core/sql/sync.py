@@ -35,6 +35,7 @@ from mirage.core.sql.constants import (
     ROOT_INO,
 )
 from mirage.core.sql.inode import Inode, drop_inodes
+from mirage.core.sql.path import longest_path_below
 from mirage.core.sql.stream import read_inode_stream
 from mirage.io.stream import close_quietly
 from mirage.io.sync_archive import (
@@ -114,19 +115,13 @@ STATE_COLUMNS = """schema_version, root_id, mode, head_rev, host_dirty,
   patch, armed_from, discard, scratch, token_rev, tree_entries,
   tree_header_bytes, tree_bytes, last_receipt, unpublished, loss"""
 
-# Every entry of the tree by inode and root-relative path.
-TREE_WALK = f"""WITH RECURSIVE tree (ino, rel) AS (
+# Every entry of the tree with its inode row and attributes, by
+# root-relative path.
+TREE_ROWS = f"""WITH RECURSIVE tree (ino, rel) AS (
     SELECT ino, name FROM fs_dentry WHERE parent_ino = {ROOT_INO}
     UNION ALL
     SELECT d.ino, t.rel || '/' || d.name
-    FROM fs_dentry d JOIN tree t ON d.parent_ino = t.ino)"""
-
-# Every root-relative path of the tree.
-TREE_PATHS = f"{TREE_WALK} SELECT rel FROM tree"
-
-# Every entry of the tree with its inode row and attributes, by
-# root-relative path.
-TREE_ROWS = f"""{TREE_WALK}
+    FROM fs_dentry d JOIN tree t ON d.parent_ino = t.ino)
   SELECT t.rel, i.ino, i.mode, i.size, i.mtime, i.mtime_nsec,
     a.perm, a.link_target, a.mtime_generation
   FROM tree t JOIN fs_inode i ON i.ino = t.ino LEFT JOIN sync_attr a ON a.ino = i.ino"""
@@ -790,9 +785,10 @@ class SqlSync:
             "SELECT 1 FROM fs_dentry WHERE name IN ('', '.', '..')"
             " OR instr(name, '/') > 0 OR instr(name, char(0)) > 0 LIMIT 1"
         )
-        if invalid_names or any(
-            _utf8_length(str(row["rel"])) > ARCHIVE_PATH_BYTES
-            for row in await self.accessor.query(TREE_PATHS)
+        if (
+            invalid_names
+            or await longest_path_below(self.accessor, ROOT_INO)
+            > ARCHIVE_PATH_BYTES
         ):
             raise SyncIntegrityError("the tree has an invalid archive path")
         await self.accessor.batch(

@@ -44,6 +44,7 @@ import { mkdir } from './mkdir.ts'
 import { pwrite } from './pwrite.ts'
 import { read } from './read.ts'
 import { readdir, tree } from './readdir.ts'
+import { rename } from './rename.ts'
 import { rmR } from './rm.ts'
 import { setAttrs } from './set_attrs.ts'
 import { stat } from './stat.ts'
@@ -343,6 +344,42 @@ describe('SqlSync', () => {
       const decoded = await events(await gathered(hydrate.archive))
       expect(decoded.filter((e) => e.type === 'file').map((e) => e.path)).toEqual([rel])
     }
+  })
+
+  it('refuses host ops that leave a path the archive cannot carry', async () => {
+    const driver = fileDriver()
+    const accessor = new SqlAccessor(driver)
+    const below = 'é'.repeat(1000)
+    await mkdir(accessor, at('/d'))
+    await write(accessor, at(`/d/${below}`), ENC.encode('x'))
+    const sync = new SqlSync(accessor, driver, null)
+    await sync.activate('root-1', 'command', '{}')
+    const fits = 'é'.repeat(2048)
+    const longer = 'é'.repeat(1048)
+
+    await write(accessor, at(`/${fits}`), ENC.encode('x'))
+    const refused = [
+      () => write(accessor, at(`/${fits}x`), ENC.encode('x')),
+      () => mkdir(accessor, at(`/${fits}x`)),
+      () => mkdir(accessor, at(`/a/b/${fits}`), true),
+      () => write(accessor, at('/d/a\0b'), ENC.encode('x')),
+      () => rename(accessor, at('/d'), at(`/${longer}`)),
+    ]
+    for (const op of refused) {
+      await expect(op()).rejects.toMatchObject({ code: 'EINVAL' })
+    }
+    await rename(accessor, at('/d'), at(`/${longer.slice(0, -1)}e`))
+    await rename(accessor, at(`/${longer.slice(0, -1)}e`), at('/e'))
+
+    const hydrate = await sync.hydrateArchive(REPLICA)
+    const decoded = await events(await gathered(hydrate.archive))
+    expect(
+      decoded
+        .filter((e) => e.type === 'file')
+        .map((e) => e.path)
+        .sort(),
+    ).toEqual([`e/${below}`, fits].sort())
+    expect(await accessor.query("SELECT 1 FROM fs_dentry WHERE name = 'a'")).toEqual([])
   })
 
   it('publishes a delta and moves the lease to clean after an empty group', async () => {

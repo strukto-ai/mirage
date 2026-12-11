@@ -24,6 +24,7 @@ from mirage.core.sql.inode import (
     resized_from,
 )
 from mirage.core.sql.path import (
+    check_archive_path,
     check_dest_parents,
     check_file_operand,
     check_write_target,
@@ -44,6 +45,7 @@ async def copy(accessor: SqlAccessor, src: PathSpec, dst: PathSpec) -> None:
     frm = await walk(accessor, src)
     to = await walk(accessor, dst)
     check_dest_parents(to, dst)
+    check_archive_path(accessor, to, dst)
     node = found(frm, src)
     check_file_operand(node, src)
     check_write_target(to, dst)
