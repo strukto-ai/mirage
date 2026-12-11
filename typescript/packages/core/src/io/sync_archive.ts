@@ -15,6 +15,7 @@
 import { StreamRefusal } from '../rs/errors.ts'
 import { runStream } from '../rs/stream.ts'
 import { SyncArchiveError } from './errors.ts'
+import { YieldBudget } from './yield_budget.ts'
 
 /** The most entries one archive may hold. Mirrors Python's `ARCHIVE_ENTRY_LIMIT`. */
 export const ARCHIVE_ENTRY_LIMIT = 50_000
@@ -264,7 +265,10 @@ async function* recordBytes(record: ArchiveRecord): AsyncGenerator<Uint8Array> {
     return
   }
   if (body !== undefined) {
+    const budget = new YieldBudget()
     for await (const chunk of body) {
+      const turn = budget.run()
+      if (turn !== undefined) await turn
       remaining -= chunk.byteLength
       if (remaining < 0) throw new SyncArchiveError('size')
       if (chunk.byteLength > 0) yield chunk

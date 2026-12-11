@@ -1,5 +1,7 @@
+import asyncio
 import hashlib
 import json
+from collections.abc import AsyncIterator
 from dataclasses import replace
 from pathlib import Path
 
@@ -18,6 +20,7 @@ from mirage.io.sync_archive import (
     decode_archive,
     encode_archive,
 )
+from mirage.io.yield_budget import YIELD_CALLS
 
 CORPUS = json.loads(
     (
@@ -156,6 +159,27 @@ async def test_encode_writes_what_decode_reads_back():
     assert events[0] == CONTROL
     assert events[1] == records[0].entry
     assert events[3] == ArchiveBody(body)
+
+
+@pytest.mark.asyncio
+async def test_encode_yields_during_ready_empty_body_chunks() -> None:
+    ran = asyncio.Event()
+    data = b"x"
+
+    async def body() -> AsyncIterator[bytes]:
+        asyncio.get_running_loop().call_soon(ran.set)
+        for _ in range(YIELD_CALLS):
+            yield b""
+        assert ran.is_set()
+        yield data
+
+    entry = ArchiveFile(
+        "f", 0o644, 1, len(data), hashlib.sha256(data).hexdigest()
+    )
+    archive = b"".join(
+        await _collect(encode_archive(CONTROL, [ArchiveRecord(entry, body())]))
+    )
+    assert (await _collect(decode_archive(archive)))[2] == ArchiveBody(data)
 
 
 @pytest.mark.asyncio

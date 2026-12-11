@@ -23,6 +23,7 @@ import {
   decodeArchive,
   encodeArchive,
 } from './sync_archive.ts'
+import { YIELD_CALLS } from './yield_budget.ts'
 
 interface Part {
   readonly hex?: string
@@ -186,6 +187,34 @@ describe('encodeArchive', () => {
     expect(events[0]).toEqual(control)
     expect(events[1]).toEqual(records[0]?.entry)
     expect(events[3]).toEqual({ type: 'body', data: body })
+  })
+
+  it('yields during ready empty body chunks', async () => {
+    let ran = false
+    const data = enc.encode('x')
+    // eslint-disable-next-line @typescript-eslint/require-await -- The body yields ready chunks.
+    async function* body(): AsyncGenerator<Uint8Array> {
+      setImmediate(() => {
+        ran = true
+      })
+      const empty = new Uint8Array(0)
+      for (let i = 0; i < YIELD_CALLS; i += 1) yield empty
+      expect(ran).toBe(true)
+      yield data
+    }
+
+    const sha256 = createHash('sha256').update(data).digest('hex')
+    const archive = join(
+      await collect(
+        encodeArchive(control, [
+          {
+            entry: { type: 'file', path: 'f', mode: 0o644, mtimeNs: 1n, size: 1, sha256 },
+            body: body(),
+          },
+        ]),
+      ),
+    )
+    expect((await collect(decodeArchive(archive)))[2]).toEqual({ type: 'body', data })
   })
 
   it('refuses a body that does not match its digest', async () => {

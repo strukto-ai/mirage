@@ -27,6 +27,7 @@ from typing import Any, Literal
 from mirage.io.errors import SyncArchiveError
 from mirage.io.stream import close_quietly
 from mirage.io.types import ByteSource
+from mirage.io.yield_budget import YieldBudget
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.stream import run_stream
 
@@ -315,9 +316,11 @@ async def _record_bytes(record: ArchiveRecord) -> AsyncGenerator[bytes, None]:
             yield body
         return
     if body is not None:
+        budget = YieldBudget()
         body_chunks = aiter(body)
         try:
             async for chunk in body_chunks:
+                await budget.run()
                 remaining -= len(chunk)
                 if remaining < 0:
                     raise SyncArchiveError("size")
