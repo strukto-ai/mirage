@@ -611,6 +611,24 @@ class WasiFs:
 
     # -- read/write/seek --------------------------------------------------
 
+    def _scatter(
+        self,
+        caller: "wasmtime.Caller",
+        vectors: list[tuple[int, int]],
+        data: bytes,
+        nread: int,
+    ) -> int:
+        total = 0
+        for bptr, blen in vectors:
+            chunk = data[total : total + blen]
+            if chunk:
+                self._store(caller, bptr, chunk)
+            total += len(chunk)
+            if len(chunk) < blen:
+                break
+        self._store(caller, nread, pack_u32(total))
+        return OK
+
     def fd_read(
         self,
         caller: "wasmtime.Caller",
@@ -624,16 +642,7 @@ class WasiFs:
             return EBADF
         vectors = self._iovs(caller, iovs, count)
         data = entry.read(sum(length for _, length in vectors))
-        total = 0
-        for bptr, blen in vectors:
-            chunk = data[total : total + blen]
-            if chunk:
-                self._store(caller, bptr, chunk)
-            total += len(chunk)
-            if len(chunk) < blen:
-                break
-        self._store(caller, nread, pack_u32(total))
-        return OK
+        return self._scatter(caller, vectors, data, nread)
 
     def fd_pread(
         self,
@@ -649,16 +658,7 @@ class WasiFs:
             return EBADF
         vectors = self._iovs(caller, iovs, count)
         data = entry.pread(offset, sum(length for _, length in vectors))
-        total = 0
-        for bptr, blen in vectors:
-            chunk = data[total : total + blen]
-            if chunk:
-                self._store(caller, bptr, chunk)
-            total += len(chunk)
-            if len(chunk) < blen:
-                break
-        self._store(caller, nread, pack_u32(total))
-        return OK
+        return self._scatter(caller, vectors, data, nread)
 
     def fd_write(
         self,
