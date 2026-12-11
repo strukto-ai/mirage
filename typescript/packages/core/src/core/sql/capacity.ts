@@ -15,7 +15,7 @@
 import type { SqlAccessor } from '../../accessor/sql.ts'
 import type { PathSpec } from '../../types.ts'
 import { SQL } from './constants.ts'
-import { inodeOf, isDir, isFile } from './inode.ts'
+import { inodeOf, isDir, isFile, isLink } from './inode.ts'
 import { target, walk, type Walk } from './path.ts'
 
 /**
@@ -24,7 +24,7 @@ import { target, walk, type Walk } from './path.ts'
  */
 export async function sizeOf(accessor: SqlAccessor, path: PathSpec, found?: Walk): Promise<number> {
   const node = target(found ?? (await walk(accessor, path)))
-  if (node === null) return 0
+  if (node === null || isLink(node)) return 0
   if (!isDir(node)) return node.size
   let total = 0
   for (const row of await accessor.query(SQL.subtree, [node.ino])) {

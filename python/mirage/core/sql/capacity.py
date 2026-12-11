@@ -14,7 +14,7 @@
 
 from mirage.accessor.sql import SqlAccessor
 from mirage.core.sql.constants import SQL
-from mirage.core.sql.inode import inode_of, is_dir, is_file
+from mirage.core.sql.inode import inode_of, is_dir, is_file, is_link
 from mirage.core.sql.path import Walk, target, walk
 from mirage.types import PathSpec
 
@@ -31,7 +31,7 @@ async def size_of(
         found (Walk | None): the path already walked.
     """
     node = target(await walk(accessor, path) if found is None else found)
-    if node is None:
+    if node is None or is_link(node):
         return 0
     if not is_dir(node):
         return node.size

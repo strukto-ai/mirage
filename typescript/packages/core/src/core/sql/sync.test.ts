@@ -701,4 +701,23 @@ describe('SqlSync', () => {
     expect(DEC.decode(await materialize(await vfs.read(target)))).toBe('original')
     expect(await vfs.exists(at('/copy'))).toBe(false)
   })
+
+  it('keeps quota charged after unlinking a published symlink', async () => {
+    const driver = fileDriver()
+    const sync = await hydrated(driver, 8)
+    const { seal, bytes } = await sealed(sync, 'r1', [
+      { entry: { type: 'symlink', path: 'link', target: 'target' } },
+      await file('target', 'original'),
+    ])
+    receiptOf(await sync.publish(seal, bytes))
+    const vfs = new SqlVFS(driver, { capacity: 8 })
+
+    await vfs.unlink(at('/link'))
+
+    await expect(vfs.write(at('/overflow'), ENC.encode('x'))).rejects.toMatchObject({
+      code: 'EDQUOT',
+    })
+    expect(await vfs.exists(at('/overflow'))).toBe(false)
+    expect(DEC.decode(await materialize(await vfs.read(at('/target'))))).toBe('original')
+  })
 })

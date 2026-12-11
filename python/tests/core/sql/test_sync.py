@@ -40,6 +40,7 @@ from mirage.core.sql.sync import (
     SyncReceipt,
 )
 from mirage.core.sql.write import write
+from mirage.errors.types import QuotaExceededError
 from mirage.io.sync_archive import (
     ARCHIVE_ENTRY_LIMIT,
     ArchiveBody,
@@ -723,3 +724,25 @@ async def test_refuses_file_data_operations_on_a_published_symlink(driver):
         )
     assert await materialize(await vfs.read(target)) == b"original"
     assert not await vfs.exists(at("/copy"))
+
+
+@pytest.mark.asyncio
+async def test_unlinking_a_published_symlink_does_not_free_quota(driver):
+    sync = await hydrated(driver, capacity=8)
+    seal, data = await sealed(
+        sync,
+        "r1",
+        [
+            ArchiveRecord(ArchiveSymlink("link", "target")),
+            file("target", "original"),
+        ],
+    )
+    receipt_of(await sync.publish(seal, data))
+    vfs = SqlVFS(driver=driver, capacity=8)
+
+    await vfs.unlink(at("/link"))
+
+    with pytest.raises(QuotaExceededError):
+        await vfs.write(at("/overflow"), b"x")
+    assert not await vfs.exists(at("/overflow"))
+    assert await materialize(await vfs.read(at("/target"))) == b"original"
