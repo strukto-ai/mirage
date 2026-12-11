@@ -292,6 +292,52 @@ describe('SqlSync', () => {
     expect(DEC.decode(await read(accessor, path))).toBe('old')
   })
 
+  it.each(['', '.', '..', 'a/b', 'a\0b'])(
+    'refuses activation for invalid dentry name %j',
+    async (name) => {
+      const driver = fileDriver()
+      const accessor = new SqlAccessor(driver)
+      await write(accessor, at('/entry'), ENC.encode('x'))
+      driver.db.prepare("UPDATE fs_dentry SET name = ? WHERE name = 'entry'").run(name)
+      const sync = new SqlSync(accessor, driver, null)
+
+      await expect(sync.activate('root-1', 'command', '{}')).rejects.toThrow('archive path')
+      expect(accessor.synced()).toBe(false)
+    },
+  )
+
+  it.each([
+    ['UTF-8', 'x'],
+    ['UTF-8', 'é'],
+    ['UTF-16le', 'x'],
+    ['UTF-16le', 'é'],
+  ])('checks the UTF-8 path limit on %s with final character %s', async (encoding, last) => {
+    const driver = fileDriver()
+    if (encoding === 'UTF-16le') driver.db.exec("PRAGMA encoding = 'UTF-16le'")
+    const accessor = new SqlAccessor(driver)
+    const parent = 'é'.repeat(1024)
+    const rel = `${parent}/${'é'.repeat(1023)}${last}`
+    await mkdir(accessor, at(`/${parent}`))
+    if (encoding === 'UTF-16le' && last === 'é') {
+      for (let i = 0; i < 128; i += 1) {
+        await write(accessor, at(`/${parent}/f${String(i).padStart(3, '0')}`), new Uint8Array(0))
+      }
+    }
+    await write(accessor, at(`/${rel}`), ENC.encode('x'))
+    expect(driver.db.prepare('PRAGMA encoding').get()).toEqual({ encoding })
+    const sync = new SqlSync(accessor, driver, null)
+
+    if (last === 'é') {
+      await expect(sync.activate('root-1', 'command', '{}')).rejects.toThrow('archive path')
+      expect(accessor.synced()).toBe(false)
+    } else {
+      await sync.activate('root-1', 'command', '{}')
+      const hydrate = await sync.hydrateArchive(REPLICA)
+      const decoded = await events(await gathered(hydrate.archive))
+      expect(decoded.filter((e) => e.type === 'file').map((e) => e.path)).toEqual([rel])
+    }
+  })
+
   it('publishes a delta and moves the lease to clean after an empty group', async () => {
     const sync = await hydrated()
     const { seal, bytes } = await sealed(sync, 'r1', [

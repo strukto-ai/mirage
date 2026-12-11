@@ -16,6 +16,7 @@ import type { SqlAccessor } from '../../accessor/sql.ts'
 import {
   ARCHIVE_ENTRY_LIMIT,
   ARCHIVE_HEADER_BYTES,
+  ARCHIVE_PATH_BYTES,
   type ArchiveControl,
   type ArchiveEnd,
   type ArchiveEntry,
@@ -104,6 +105,22 @@ const TREE_ROWS = `WITH RECURSIVE tree (ino, rel) AS (
   SELECT t.rel, i.ino, i.mode, i.size, i.mtime, i.mtime_nsec,
     a.perm, a.link_target, a.mtime_generation
   FROM tree t JOIN fs_inode i ON i.ino = t.ino LEFT JOIN sync_attr a ON a.ino = i.ino`
+
+/** SQLite casts text to a blob in the database encoding. */
+const OVERLONG_UTF8_PATH = `WITH RECURSIVE tree (ino, bytes) AS (
+    SELECT ino, length(CAST(name AS BLOB))
+    FROM fs_dentry WHERE parent_ino = ${String(ROOT_INO)}
+    UNION ALL
+    SELECT d.ino, t.bytes + 1 + length(CAST(d.name AS BLOB))
+    FROM fs_dentry d JOIN tree t ON d.parent_ino = t.ino WHERE t.bytes <= ?)
+  SELECT 1 FROM tree WHERE bytes > ? LIMIT 1`
+
+const PATH_PAGE_SIZE = 128
+const PATH_CHILDREN = `SELECT d.ino, d.name, EXISTS (
+    SELECT 1 FROM fs_dentry c WHERE c.parent_ino = d.ino
+  ) AS has_children
+  FROM fs_dentry d WHERE d.parent_ino = ? AND d.name > ?
+  ORDER BY d.name LIMIT ?`
 
 /** The highest inode number the database ever gave, past which a stage numbers its own. */
 const TOP_INO = `SELECT MAX(
@@ -557,6 +574,14 @@ export class SqlSync {
     if (invalid.length > 0) {
       throw new SyncIntegrityError('the tree has an mtime outside the archive range')
     }
+    const invalidNames = await this.accessor.query(
+      `SELECT 1 FROM fs_dentry WHERE name IN ('', '.', '..')
+       OR instr(name, '/') > 0 OR instr(name, char(0)) > 0 OR length(name) > ? LIMIT 1`,
+      [ARCHIVE_PATH_BYTES],
+    )
+    if (invalidNames.length > 0 || (await this.hasOverlongPath())) {
+      throw new SyncIntegrityError('the tree has an invalid archive path')
+    }
     await this.accessor.batch([
       ...SYNC_TABLES.map((sql) => ({ sql })),
       {
@@ -582,6 +607,37 @@ export class SqlSync {
     await this.reclaim()
     await this.driver.sync()
     return this.state()
+  }
+
+  private async hasOverlongPath(): Promise<boolean> {
+    const [encoding] = await this.accessor.query('PRAGMA encoding')
+    if (encoding?.encoding === 'UTF-8') {
+      const invalid = await this.accessor.query(OVERLONG_UTF8_PATH, [
+        ARCHIVE_PATH_BYTES,
+        ARCHIVE_PATH_BYTES,
+      ])
+      return invalid.length > 0
+    }
+
+    // A UTF-16 database needs a host UTF-8 count. Page its direct names
+    // by the parent/name index and carry only the directory byte counts.
+    const pending: [number, number][] = [[ROOT_INO, 0]]
+    let directory: [number, number] | undefined
+    while ((directory = pending.pop()) !== undefined) {
+      const [parent, prefixBytes] = directory
+      let after = ''
+      for (;;) {
+        const rows = await this.accessor.query(PATH_CHILDREN, [parent, after, PATH_PAGE_SIZE])
+        for (const row of rows) {
+          after = String(row.name)
+          const size = prefixBytes + utf8Length(after)
+          if (size > ARCHIVE_PATH_BYTES) return true
+          if (Number(row.has_children) === 1) pending.push([Number(row.ino), size + 1])
+        }
+        if (rows.length < PATH_PAGE_SIZE) break
+      }
+    }
+    return false
   }
 
   /** The state row as it stands. */

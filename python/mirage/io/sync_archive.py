@@ -34,6 +34,8 @@ from mirage.rs.stream import run_stream
 ARCHIVE_ENTRY_LIMIT = 50_000
 # The most header bytes one archive may hold, its end record's included.
 ARCHIVE_HEADER_BYTES = 8 * 1024 * 1024
+# The most UTF-8 bytes in a root-relative path (msync's PATH_BYTES).
+ARCHIVE_PATH_BYTES = 4096
 
 ArchivePurpose = Literal["hydrate", "apply", "capture", "image"]
 

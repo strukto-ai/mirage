@@ -40,6 +40,7 @@ from mirage.io.stream import close_quietly
 from mirage.io.sync_archive import (
     ARCHIVE_ENTRY_LIMIT,
     ARCHIVE_HEADER_BYTES,
+    ARCHIVE_PATH_BYTES,
     ArchiveBody,
     ArchiveControl,
     ArchiveDirectory,
@@ -123,6 +124,22 @@ TREE_ROWS = f"""WITH RECURSIVE tree (ino, rel) AS (
   SELECT t.rel, i.ino, i.mode, i.size, i.mtime, i.mtime_nsec,
     a.perm, a.link_target, a.mtime_generation
   FROM tree t JOIN fs_inode i ON i.ino = t.ino LEFT JOIN sync_attr a ON a.ino = i.ino"""
+
+# SQLite casts text to a blob in the database encoding.
+OVERLONG_UTF8_PATH = f"""WITH RECURSIVE tree (ino, bytes) AS (
+    SELECT ino, length(CAST(name AS BLOB))
+    FROM fs_dentry WHERE parent_ino = {ROOT_INO}
+    UNION ALL
+    SELECT d.ino, t.bytes + 1 + length(CAST(d.name AS BLOB))
+    FROM fs_dentry d JOIN tree t ON d.parent_ino = t.ino WHERE t.bytes <= ?)
+  SELECT 1 FROM tree WHERE bytes > ? LIMIT 1"""
+
+PATH_PAGE_SIZE = 128
+PATH_CHILDREN = """SELECT d.ino, d.name, EXISTS (
+    SELECT 1 FROM fs_dentry c WHERE c.parent_ino = d.ino
+  ) AS has_children
+  FROM fs_dentry d WHERE d.parent_ino = ? AND d.name > ?
+  ORDER BY d.name LIMIT ?"""
 
 # The highest inode number the database ever gave, past which a stage
 # numbers its own.
@@ -789,6 +806,14 @@ class SqlSync:
             raise SyncIntegrityError(
                 "the tree has an mtime outside the archive range"
             )
+        invalid_names = await self.accessor.query(
+            "SELECT 1 FROM fs_dentry WHERE name IN ('', '.', '..')"
+            " OR instr(name, '/') > 0 OR instr(name, char(0)) > 0"
+            " OR length(name) > ? LIMIT 1",
+            (ARCHIVE_PATH_BYTES,),
+        )
+        if invalid_names or await self._has_overlong_path():
+            raise SyncIntegrityError("the tree has an invalid archive path")
         await self.accessor.batch(
             [
                 *(SqlStatement(sql) for sql in SYNC_TABLES),
@@ -820,6 +845,37 @@ class SqlSync:
         await self._reclaim()
         await run_blocking(self.driver.sync)
         return await self.state()
+
+    async def _has_overlong_path(self) -> bool:
+        encoding = await self.accessor.query("PRAGMA encoding")
+        if encoding and encoding[0]["encoding"] == "UTF-8":
+            return bool(
+                await self.accessor.query(
+                    OVERLONG_UTF8_PATH,
+                    (ARCHIVE_PATH_BYTES, ARCHIVE_PATH_BYTES),
+                )
+            )
+
+        # A UTF-16 database needs a host UTF-8 count. Page its direct names
+        # by the parent/name index and carry only the directory byte counts.
+        pending = [(ROOT_INO, 0)]
+        while pending:
+            parent, prefix_bytes = pending.pop()
+            after = ""
+            while True:
+                rows = await self.accessor.query(
+                    PATH_CHILDREN, (parent, after, PATH_PAGE_SIZE)
+                )
+                for row in rows:
+                    after = str(row["name"])
+                    size = prefix_bytes + _utf8_length(after)
+                    if size > ARCHIVE_PATH_BYTES:
+                        return True
+                    if row["has_children"]:
+                        pending.append((int(row["ino"] or 0), size + 1))
+                if len(rows) < PATH_PAGE_SIZE:
+                    break
+        return False
 
     async def state(self) -> SyncState:
         """The state row as it stands."""

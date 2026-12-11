@@ -14,7 +14,9 @@
 
 import errno
 import hashlib
+import sqlite3
 from collections.abc import Callable, Sequence
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -247,6 +249,59 @@ async def test_activation_refuses_an_existing_tree_with_an_unrepresentable_mtime
         await sync.activate("root-1", "command", SCRATCH)
     assert not accessor.synced()
     assert await read(accessor, path) == b"old"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["", ".", "..", "a/b", "a\0b"])
+async def test_activation_refuses_an_invalid_dentry_name(
+    driver: HookedDriver, name: str
+) -> None:
+    accessor = SqlAccessor(driver)
+    await write(accessor, at("/entry"), b"x")
+    driver.inner.batch(
+        [
+            SqlStatement(
+                "UPDATE fs_dentry SET name = ? WHERE name = 'entry'", (name,)
+            )
+        ]
+    )
+    sync = SqlSync(accessor, driver)
+
+    with pytest.raises(SyncIntegrityError, match="archive path"):
+        await sync.activate("root-1", "command", SCRATCH)
+    assert not accessor.synced()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("encoding", ["UTF-8", "UTF-16le"])
+@pytest.mark.parametrize("last", ["x", "é"])
+async def test_activation_checks_nested_path_utf8_length(
+    driver: HookedDriver, encoding: str, last: str
+) -> None:
+    if encoding == "UTF-16le":
+        with closing(sqlite3.connect(driver.inner.location)) as db:
+            db.execute("PRAGMA encoding = 'UTF-16le'")
+            db.execute("CREATE TABLE encoding_marker (id INTEGER)")
+    accessor = SqlAccessor(driver)
+    parent = "é" * 1024
+    rel = f"{parent}/{'é' * 1023}{last}"
+    await mkdir(accessor, at(f"/{parent}"))
+    if encoding == "UTF-16le" and last == "é":
+        for i in range(128):
+            await write(accessor, at(f"/{parent}/f{i:03d}"), b"")
+    await write(accessor, at(f"/{rel}"), b"x")
+    assert driver.inner.query("PRAGMA encoding") == [{"encoding": encoding}]
+    sync = SqlSync(accessor, driver)
+
+    if last == "é":
+        with pytest.raises(SyncIntegrityError, match="archive path"):
+            await sync.activate("root-1", "command", SCRATCH)
+        assert not accessor.synced()
+    else:
+        await sync.activate("root-1", "command", SCRATCH)
+        hydrate = await sync.hydrate_archive(REPLICA)
+        decoded = await events(await gathered(hydrate.archive))
+        assert [e.path for e in decoded if isinstance(e, ArchiveFile)] == [rel]
 
 
 @pytest.mark.asyncio
