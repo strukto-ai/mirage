@@ -867,11 +867,7 @@ export class SqlSync {
       await this.drop(splice.unnamed)
       return { outcome: receipt.outcome, receipt }
     } catch (err) {
-      try {
-        await this.drop([...staged.values()].map((node) => node.ino))
-      } catch {
-        logger.debug?.('could not reclaim the failed capture stage')
-      }
+      await this.dropFailedStage(staged)
       throw err
     }
   }
@@ -963,12 +959,21 @@ export class SqlSync {
       if (got !== sha256)
         throw new SyncIntegrityError(`archive digest ${got} is not the seal's ${sha256}`)
     } catch (err) {
-      await this.drop([...staged.values()].map((node) => node.ino))
+      await this.dropFailedStage(staged)
       throw err
     } finally {
       digest.close()
     }
     return { entries, staged, next }
+  }
+
+  /** Try to reclaim staged inodes while preserving the capture error. */
+  private async dropFailedStage(staged: ReadonlyMap<string, TreeNode>): Promise<void> {
+    try {
+      await this.drop([...staged.values()].map((node) => node.ino))
+    } catch {
+      logger.debug?.('could not reclaim the failed capture stage')
+    }
   }
 
   /** The named tree, by root-relative path. */

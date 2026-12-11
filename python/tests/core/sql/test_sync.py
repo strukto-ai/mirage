@@ -14,6 +14,7 @@
 
 import hashlib
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -310,6 +311,27 @@ async def test_returns_the_confirmed_receipt_when_a_publication_is_replayed(
     )
     with pytest.raises(Exception, match="another archive"):
         await sync.publish(other, data)
+
+
+@pytest.mark.asyncio
+async def test_preserves_a_bad_capture_digest_when_stage_cleanup_fails(driver):
+    sync = await hydrated(driver)
+    before = inode_count(driver)
+    seal, data = await sealed(sync, "r1", [file("a", "x")])
+
+    def fail_cleanup(statements: Sequence[SqlStatement]) -> None:
+        if any(s.sql.startswith("DELETE FROM fs_data") for s in statements):
+            raise RuntimeError("database unavailable during cleanup")
+
+    driver.hook = fail_cleanup
+    with pytest.raises(SyncIntegrityError, match="archive digest"):
+        await sync.publish(replace(seal, sha256="0" * 64), data)
+    assert await listing(sync) == []
+    assert (await sync.state()).attempt == "r1"
+
+    driver.hook = None
+    await sync.activate("root-1", "command", SCRATCH)
+    assert inode_count(driver) == before
 
 
 @pytest.mark.asyncio

@@ -1182,10 +1182,7 @@ class SqlSync:
             await self._drop(splice.unnamed)
             return Publication(receipt.outcome, receipt=receipt)
         except BaseException:
-            try:
-                await self._drop([node.ino for node in staged.values()])
-            except Exception:
-                logger.debug("could not reclaim the failed capture stage")
+            await self._drop_failed_stage(staged)
             raise
 
     async def _stage(
@@ -1291,11 +1288,18 @@ class SqlSync:
                     f"archive digest {got} is not the seal's {sha256}"
                 )
         except BaseException:
-            await self._drop([node.ino for node in staged.values()])
+            await self._drop_failed_stage(staged)
             raise
         finally:
             await close_quietly(decoded)
         return entries, staged, next_ino
+
+    async def _drop_failed_stage(self, staged: dict[str, _TreeNode]) -> None:
+        """Try to reclaim staged inodes while preserving the capture error."""
+        try:
+            await self._drop([node.ino for node in staged.values()])
+        except Exception:
+            logger.debug("could not reclaim the failed capture stage")
 
     async def _tree(self) -> dict[str, _TreeNode]:
         """The named tree, by root-relative path."""

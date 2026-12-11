@@ -327,6 +327,27 @@ describe('SqlSync', () => {
     )
   })
 
+  it('preserves a bad capture digest when stage cleanup fails', async () => {
+    const driver = fileDriver()
+    const sync = await hydrated(driver)
+    const before = inodeCount(driver)
+    const { seal, bytes } = await sealed(sync, 'r1', [await file('a', 'x')])
+
+    driver.hook = (statements) => {
+      if (statements.some((s) => s.sql.startsWith('DELETE FROM fs_data')))
+        throw new Error('database unavailable during cleanup')
+    }
+    await expect(sync.publish({ ...seal, sha256: '0'.repeat(64) }, bytes)).rejects.toBeInstanceOf(
+      SyncIntegrityError,
+    )
+    expect(await listing(sync)).toEqual([])
+    expect((await sync.state()).attempt).toBe('r1')
+
+    driver.hook = null
+    await sync.activate('root-1', 'command', '{"exclude":[],"include":[]}')
+    expect(inodeCount(driver)).toBe(before)
+  })
+
   it('closes the capture source when the archive control is fenced', async () => {
     const sync = await hydrated()
     const state = await sync.arm(REPLICA, 'r1', null)
