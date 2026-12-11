@@ -506,6 +506,35 @@ describe('SqlSync', () => {
     expect(inodeCount(driver)).toBe(4)
   })
 
+  it('reclaims removed and replaced subtrees in a delta', async () => {
+    const driver = fileDriver()
+    const sync = await hydrated(driver)
+    const first = await sealed(sync, 'r1', [
+      directory('a'),
+      directory('a/n'),
+      await file('a/n/leaf', 'old'),
+      await file('a-keep', 'k'),
+      directory('b'),
+      directory('b/n'),
+      await file('b/n/leaf', 'old'),
+    ])
+    receiptOf(await sync.publish(first.seal, first.bytes))
+    const { seal, bytes } = await sealed(sync, 'r2', [
+      { entry: { type: 'remove', path: 'a' } },
+      await file('b', 'y'),
+    ])
+    receiptOf(await sync.publish(seal, bytes))
+
+    expect(await listing(sync)).toEqual(['a-keep', 'b'])
+    expect(DEC.decode(await read(sync.accessor, at('/b')))).toBe('y')
+    expect(inodeCount(driver)).toBe(3)
+    expect(driver.db.prepare('SELECT path FROM sync_token ORDER BY path').all()).toEqual([
+      { path: 'a-keep' },
+      { path: 'b' },
+    ])
+    expect((await sync.state()).totals).toMatchObject({ entries: 2, bytes: 2 })
+  })
+
   it('refuses a tree past the capacity and releases its run with the seal to discard', async () => {
     const driver = fileDriver()
     const sync = await hydrated(driver, 8)

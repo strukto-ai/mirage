@@ -16,6 +16,7 @@ import hashlib
 import json
 import logging
 import re
+from collections import defaultdict
 from collections.abc import AsyncIterable, AsyncIterator, Iterable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from functools import cmp_to_key
@@ -598,19 +599,22 @@ def _spliced(
     other entry it writes is a new inode numbered from ``first``, a file's
     the one staged for it."""
     tree = {} if image else dict(before)
+    children: defaultdict[str, set[str]] = defaultdict(set)
+    for path in tree:
+        children[_parent_of(path)].add(path)
     unnamed = [node.ino for node in before.values()] if image else []
     touched = set(before) if image else set()
     named: list[SqlStatement] = []
     next_ino = first
 
     def drop_at(path: str) -> None:
-        node = tree.get(path)
-        if node is None:
+        if path not in tree:
             return
+        children[_parent_of(path)].remove(path)
         gone = [path]
-        if node.kind == "directory":
-            gone += [other for other in tree if other.startswith(f"{path}/")]
-        for each in gone:
+        while gone:
+            each = gone.pop()
+            gone.extend(children.pop(each, ()))
             unnamed.append(tree.pop(each).ino)
             touched.add(each)
 
@@ -632,6 +636,7 @@ def _spliced(
             )
         )
         tree[path] = node
+        children[up].add(path)
         touched.add(path)
 
     for entry in entries:

@@ -53,6 +53,7 @@ from mirage.io.sync_archive import (
     ArchiveEvent,
     ArchiveFile,
     ArchiveRecord,
+    ArchiveRemove,
     ArchiveSymlink,
     decode_archive,
     encode_archive,
@@ -285,6 +286,42 @@ async def test_moves_to_dirty_in_the_next_epoch_after_a_frozen_group(driver):
     assert seal.epoch == 2
     receipt_of(await sync.publish(seal, data))
     assert (await sync.state()).phase == "clean"
+
+
+@pytest.mark.asyncio
+async def test_delta_reclaims_removed_and_replaced_subtrees(
+    driver: HookedDriver,
+) -> None:
+    sync = await hydrated(driver)
+    seal, data = await sealed(
+        sync,
+        "r1",
+        [
+            directory("a"),
+            directory("a/n"),
+            file("a/n/leaf", "old"),
+            file("a-keep", "k"),
+            directory("b"),
+            directory("b/n"),
+            file("b/n/leaf", "old"),
+        ],
+    )
+    receipt_of(await sync.publish(seal, data))
+    seal, data = await sealed(
+        sync, "r2", [ArchiveRecord(ArchiveRemove("a")), file("b", "y")]
+    )
+    receipt_of(await sync.publish(seal, data))
+
+    assert await listing(sync) == ["a-keep", "b"]
+    assert await read(sync.accessor, at("/b")) == b"y"
+    assert inode_count(driver) == 3
+    assert driver.inner.query("SELECT path FROM sync_token ORDER BY path") == [
+        {"path": "a-keep"},
+        {"path": "b"},
+    ]
+    totals = (await sync.state()).totals
+    assert totals is not None
+    assert (totals.entries, totals.bytes) == (2, 2)
 
 
 @pytest.mark.asyncio

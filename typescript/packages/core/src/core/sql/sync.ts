@@ -1276,18 +1276,27 @@ function spliced(
   image: boolean,
 ): Splice {
   const tree = new Map(image ? [] : before)
+  const children = new Map<string, Set<string>>()
+  const indexChild = (parent: string, path: string): void => {
+    const paths = children.get(parent) ?? new Set<string>()
+    paths.add(path)
+    children.set(parent, paths)
+  }
+  for (const path of tree.keys()) indexChild(parentOf(path), path)
   const unnamed: number[] = image ? [...before.values()].map((node) => node.ino) : []
   const touched = new Set<string>(image ? before.keys() : [])
   const named: SqlStatement[] = []
   let next = first
   const dropAt = (path: string): void => {
-    const node = tree.get(path)
-    if (node === undefined) return
-    const gone: [string, TreeNode][] = [[path, node]]
-    if (node.kind === 'directory') {
-      for (const [other, child] of tree) if (other.startsWith(`${path}/`)) gone.push([other, child])
-    }
-    for (const [each, child] of gone) {
+    if (!tree.has(path)) return
+    children.get(parentOf(path))?.delete(path)
+    const gone = [path]
+    let each: string | undefined
+    while ((each = gone.pop()) !== undefined) {
+      const child = tree.get(each)
+      if (child === undefined) continue
+      for (const descendant of children.get(each) ?? []) gone.push(descendant)
+      children.delete(each)
       unnamed.push(child.ino)
       tree.delete(each)
       touched.add(each)
@@ -1304,6 +1313,7 @@ function spliced(
       params: [path.slice(up === '' ? 0 : up.length + 1), parent?.ino ?? ROOT_INO, node.ino],
     })
     tree.set(path, node)
+    indexChild(up, path)
     touched.add(path)
   }
   for (const entry of entries) {
