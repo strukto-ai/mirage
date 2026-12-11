@@ -530,6 +530,9 @@ export class SqlSync {
    * @param scratch the exclude and include rules, as the guest reads them
    */
   async activate(rootId: string, mode: SyncMode, scratch: string): Promise<SyncState> {
+    if (!/^[A-Za-z0-9_-]{1,64}$/u.test(rootId)) {
+      throw new SyncIntegrityError('invalid sync archive root identifier')
+    }
     if (this.accessor.root !== '/') {
       throw new SyncIntegrityError(
         `a synced mount serves the whole database, not ${this.accessor.root}`,

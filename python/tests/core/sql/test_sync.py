@@ -217,6 +217,19 @@ async def test_activates_once_per_root_and_refuses_another_roots_database(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("root", ["", "bad/root", "root\n", "é", "a" * 65])
+async def test_activation_refuses_an_unencodable_root(driver, root):
+    accessor = SqlAccessor(driver)  # type: ignore[arg-type]
+    sync = SqlSync(accessor, driver)
+    with pytest.raises(SyncIntegrityError, match="root identifier"):
+        await sync.activate(root, "command", SCRATCH)
+    assert not accessor.synced()
+
+    valid = "r-_".ljust(64, "0")
+    assert (await sync.activate(valid, "command", SCRATCH)).root_id == valid
+
+
+@pytest.mark.asyncio
 async def test_publishes_a_delta_and_moves_to_clean_after_an_empty_group(
     driver,
 ):

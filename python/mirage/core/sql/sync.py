@@ -15,6 +15,7 @@
 import hashlib
 import json
 import logging
+import re
 from collections.abc import AsyncIterable, AsyncIterator, Iterable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from functools import cmp_to_key
@@ -752,6 +753,8 @@ class SqlSync:
             scratch (str): the exclude and include rules, as the guest
                 reads them.
         """
+        if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", root_id) is None:
+            raise SyncIntegrityError("invalid sync archive root identifier")
         if self.accessor.root != "/":
             raise SyncIntegrityError(
                 "a synced mount serves the whole"

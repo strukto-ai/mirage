@@ -256,6 +256,20 @@ describe('SqlSync', () => {
     expect(sync.accessor.synced()).toBe(true)
   })
 
+  it.each(['', 'bad/root', 'root\n', 'é', 'a'.repeat(65)])(
+    'refuses activation with an unrepresentable root identifier (%s)',
+    async (root) => {
+      const driver = fileDriver()
+      const accessor = new SqlAccessor(driver)
+      const sync = new SqlSync(accessor, driver)
+      await expect(sync.activate(root, 'command', '{}')).rejects.toThrow('root identifier')
+      expect(accessor.synced()).toBe(false)
+
+      const valid = 'r-_'.padEnd(64, '0')
+      expect((await sync.activate(valid, 'command', '{}')).rootId).toBe(valid)
+    },
+  )
+
   it('publishes a delta and moves the lease to clean after an empty group', async () => {
     const sync = await hydrated()
     const { seal, bytes } = await sealed(sync, 'r1', [
