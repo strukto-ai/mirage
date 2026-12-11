@@ -1,12 +1,6 @@
 {
  "baseline": 699,
  "modules": {
-  "core/sql/sync": {
-   "python_only": {
-    "_optional_count": "The Python closure rule requires the noncapturing state-row conversion at module scope. TypeScript keeps it local to state().",
-    "_record_order": "The Python closure rule requires the noncapturing comparator adapter at module scope. TypeScript compares record paths inline."
-   }
-  },
   "commands/cli/builtin/ast_grep/engine": {
    "typescript_only": {
     "processor": "A per-command closure reuses the bounded WebAssembly instance. Wasmtime releases its per-file store deterministically.",

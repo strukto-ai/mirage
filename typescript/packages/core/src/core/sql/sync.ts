@@ -98,30 +98,20 @@ const STATE_COLUMNS = `schema_version, root_id, mode, head_rev, host_dirty, gene
   epoch, machine, sandbox_id, incarnation, base_rev, attempt, patch, armed_from, discard,
   scratch, token_rev, tree_entries, tree_header_bytes, tree_bytes, last_receipt, unpublished, loss`
 
-/** Every entry of the tree with its inode row and attributes, by root-relative path. */
-const TREE_ROWS = `WITH RECURSIVE tree (ino, rel) AS (
+/** Every entry of the tree by inode and root-relative path. */
+const TREE_WALK = `WITH RECURSIVE tree (ino, rel) AS (
     SELECT ino, name FROM fs_dentry WHERE parent_ino = ${String(ROOT_INO)}
     UNION ALL
-    SELECT d.ino, t.rel || '/' || d.name FROM fs_dentry d JOIN tree t ON d.parent_ino = t.ino)
+    SELECT d.ino, t.rel || '/' || d.name FROM fs_dentry d JOIN tree t ON d.parent_ino = t.ino)`
+
+/** Every root-relative path of the tree. */
+const TREE_PATHS = `${TREE_WALK} SELECT rel FROM tree`
+
+/** Every entry of the tree with its inode row and attributes, by root-relative path. */
+const TREE_ROWS = `${TREE_WALK}
   SELECT t.rel, i.ino, i.mode, i.size, i.mtime, i.mtime_nsec,
     a.perm, a.link_target, a.mtime_generation
   FROM tree t JOIN fs_inode i ON i.ino = t.ino LEFT JOIN sync_attr a ON a.ino = i.ino`
-
-/** SQLite casts text to a blob in the database encoding. */
-const OVERLONG_UTF8_PATH = `WITH RECURSIVE tree (ino, bytes) AS (
-    SELECT ino, length(CAST(name AS BLOB))
-    FROM fs_dentry WHERE parent_ino = ${String(ROOT_INO)}
-    UNION ALL
-    SELECT d.ino, t.bytes + 1 + length(CAST(d.name AS BLOB))
-    FROM fs_dentry d JOIN tree t ON d.parent_ino = t.ino WHERE t.bytes <= ?)
-  SELECT 1 FROM tree WHERE bytes > ? LIMIT 1`
-
-const PATH_PAGE_SIZE = 128
-const PATH_CHILDREN = `SELECT d.ino, d.name, EXISTS (
-    SELECT 1 FROM fs_dentry c WHERE c.parent_ino = d.ino
-  ) AS has_children
-  FROM fs_dentry d WHERE d.parent_ino = ? AND d.name > ?
-  ORDER BY d.name LIMIT ?`
 
 /** The highest inode number the database ever gave, past which a stage numbers its own. */
 const TOP_INO = `SELECT MAX(
@@ -577,10 +567,13 @@ export class SqlSync {
     }
     const invalidNames = await this.accessor.query(
       `SELECT 1 FROM fs_dentry WHERE name IN ('', '.', '..')
-       OR instr(name, '/') > 0 OR instr(name, char(0)) > 0 OR length(name) > ? LIMIT 1`,
-      [ARCHIVE_PATH_BYTES],
+       OR instr(name, '/') > 0 OR instr(name, char(0)) > 0 LIMIT 1`,
     )
-    if (invalidNames.length > 0 || (await this.hasOverlongPath())) {
+    const paths = await this.accessor.query(TREE_PATHS)
+    if (
+      invalidNames.length > 0 ||
+      paths.some((row) => utf8Length(String(row.rel)) > ARCHIVE_PATH_BYTES)
+    ) {
       throw new SyncIntegrityError('the tree has an invalid archive path')
     }
     await this.accessor.batch([
@@ -608,37 +601,6 @@ export class SqlSync {
     await this.reclaim()
     await this.driver.sync()
     return this.state()
-  }
-
-  private async hasOverlongPath(): Promise<boolean> {
-    const [encoding] = await this.accessor.query('PRAGMA encoding')
-    if (encoding?.encoding === 'UTF-8') {
-      const invalid = await this.accessor.query(OVERLONG_UTF8_PATH, [
-        ARCHIVE_PATH_BYTES,
-        ARCHIVE_PATH_BYTES,
-      ])
-      return invalid.length > 0
-    }
-
-    // A UTF-16 database needs a host UTF-8 count. Page its direct names
-    // by the parent/name index and carry only the directory byte counts.
-    const pending: [number, number][] = [[ROOT_INO, 0]]
-    let directory: [number, number] | undefined
-    while ((directory = pending.pop()) !== undefined) {
-      const [parent, prefixBytes] = directory
-      let after = ''
-      for (;;) {
-        const rows = await this.accessor.query(PATH_CHILDREN, [parent, after, PATH_PAGE_SIZE])
-        for (const row of rows) {
-          after = String(row.name)
-          const size = prefixBytes + utf8Length(after)
-          if (size > ARCHIVE_PATH_BYTES) return true
-          if (Number(row.has_children) === 1) pending.push([Number(row.ino), size + 1])
-        }
-        if (rows.length < PATH_PAGE_SIZE) break
-      }
-    }
-    return false
   }
 
   /** The state row as it stands. */
