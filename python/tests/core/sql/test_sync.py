@@ -22,6 +22,7 @@ from typing import Any
 import pytest
 
 from mirage.accessor.sql import SqlAccessor
+from mirage.core.sql.constants import TREE_ENTRY_BYTES
 from mirage.core.sql.mkdir import mkdir
 from mirage.core.sql.pwrite import pwrite
 from mirage.core.sql.read import read
@@ -43,6 +44,7 @@ from mirage.core.sql.sync import (
 )
 from mirage.core.sql.write import write
 from mirage.errors.types import QuotaExceededError
+from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.sync_archive import (
     ARCHIVE_ENTRY_LIMIT,
     ArchiveBody,
@@ -781,6 +783,35 @@ async def test_leaves_an_unsynced_database_without_sync_queries(driver):
     assert await set_attrs(accessor, at("/a"), mtime=before_epoch) == {}
     assert (await stat(accessor, at("/a"))).modified == before_epoch
     assert [sql for sql in driver.seen if "sync_" in sql] == []
+
+
+@pytest.mark.asyncio
+async def test_bounded_tree_counts_symlink_target_bytes(
+    driver: HookedDriver,
+) -> None:
+    sync = await hydrated(driver)
+    target = "café"
+    seal, data = await sealed(
+        sync, "r1", [ArchiveRecord(ArchiveSymlink("link", target))]
+    )
+    receipt_of(await sync.publish(seal, data))
+    room = TREE_ENTRY_BYTES + len("link") + len(target.encode())
+    root = at("/")
+
+    driver.seen.clear()
+    assert (
+        await run_with_memory(
+            MemoryBudget(room - 1, lambda: 0), tree(sync.accessor, root)
+        )
+        is None
+    )
+    assert all("link_target" not in sql for sql in driver.seen)
+
+    snapshot = await run_with_memory(
+        MemoryBudget(room, lambda: 0), tree(sync.accessor, root)
+    )
+    assert snapshot is not None
+    assert snapshot["link"].extra[LINK_TARGET_KEY] == target
 
 
 @pytest.mark.asyncio

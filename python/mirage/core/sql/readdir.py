@@ -22,6 +22,7 @@ from mirage.core.sql.inode import (
     inode_of,
     inode_stat,
     is_dir,
+    is_link,
     subdir_counts,
     sync_attrs,
 )
@@ -143,6 +144,8 @@ async def _bounded_tree(
             name = str(row["name"])
             rel = f"{parent}/{name}" if parent else name
             used += TREE_ENTRY_BYTES + len(rel.encode())
+            if is_link(child):
+                used += child.size
             if room is not None and used > room:
                 return None
             entries.append((rel, child))

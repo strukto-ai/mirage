@@ -21,6 +21,7 @@ import {
   inodeOf,
   inodeStat,
   isDir,
+  isLink,
   subdirCounts,
   syncAttrs,
   type Inode,
@@ -133,6 +134,7 @@ async function boundedTree(
       const name = String(row.name)
       const rel = parent ? parent + '/' + name : name
       used += TREE_ENTRY_BYTES + encoder.encode(rel).byteLength
+      if (isLink(child)) used += child.size
       if (room !== null && used > room) return null
       entries.push([rel, child])
       if (isDir(child)) pending.push([child.ino, rel])

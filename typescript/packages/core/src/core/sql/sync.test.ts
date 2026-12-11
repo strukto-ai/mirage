@@ -18,6 +18,7 @@ import { join } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SqlAccessor } from '../../accessor/sql.ts'
+import { MemoryBudget, runWithMemory } from '../../io/memory.ts'
 import {
   type ArchiveControl,
   type ArchiveEvent,
@@ -37,6 +38,7 @@ import {
   type SyncSqlDriver,
 } from '../../vfs/sql/types.ts'
 import { ARCHIVE_ENTRY_LIMIT } from '../../io/sync_archive.ts'
+import { TREE_ENTRY_BYTES } from './constants.ts'
 import { mkdir } from './mkdir.ts'
 import { pwrite } from './pwrite.ts'
 import { read } from './read.ts'
@@ -769,6 +771,25 @@ describe('SqlSync', () => {
     expect(await setAttrs(accessor, at('/a'), { mtime: beforeEpoch })).toEqual({})
     expect((await stat(accessor, at('/a'))).modified).toBe(beforeEpoch)
     expect(driver.seen.filter((sql) => sql.includes('sync_'))).toEqual([])
+  })
+
+  it('counts symlink target bytes in a bounded tree snapshot', async () => {
+    const driver = fileDriver()
+    const sync = await hydrated(driver)
+    const target = 'café'
+    const { seal, bytes } = await sealed(sync, 'r1', [
+      { entry: { type: 'symlink', path: 'link', target } },
+    ])
+    receiptOf(await sync.publish(seal, bytes))
+    const room = TREE_ENTRY_BYTES + 'link'.length + ENC.encode(target).byteLength
+    const snapshot = (): ReturnType<typeof tree> => tree(sync.accessor, at('/'))
+
+    driver.seen.length = 0
+    expect(await runWithMemory(new MemoryBudget(room - 1, () => 0), snapshot)).toBeNull()
+    expect(driver.seen.some((sql) => sql.includes('link_target'))).toBe(false)
+
+    const fitting = await runWithMemory(new MemoryBudget(room, () => 0), snapshot)
+    expect(fitting?.get('link')?.extra[LINK_TARGET_KEY]).toBe(target)
   })
 
   it('refuses file data operations on a published symlink', async () => {
