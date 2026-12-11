@@ -512,6 +512,30 @@ async def test_publication_updates_quota_before_the_next_host_write(driver):
 
 
 @pytest.mark.asyncio
+async def test_quota_counts_only_named_files_after_a_capture_retry(driver):
+    sync = await hydrated(driver, capacity=2)
+    mount = SqlVFS(driver=driver, capacity=2)
+    assert (await mount.capacity()).used == 0
+    seal, data = await sealed(sync, "r1", [file("a", "x")])
+
+    def fail_cleanup(statements: Sequence[SqlStatement]) -> None:
+        if any(s.sql.startswith("DELETE FROM fs_data") for s in statements):
+            raise RuntimeError("database unavailable during cleanup")
+
+    driver.hook = fail_cleanup
+    with pytest.raises(SyncIntegrityError, match="archive digest"):
+        await sync.publish(replace(seal, sha256="0" * 64), data)
+    driver.hook = None
+    assert (await sync.publish(seal, data)).outcome == "published"
+    await sync.mark_host_write()
+
+    await mount.write(at("/b"), b"y")
+
+    assert await listing(sync) == ["a", "b"]
+    assert (await mount.capacity()).used == 2
+
+
+@pytest.mark.asyncio
 async def test_refuses_a_tree_whose_hydrate_headers_pass_the_limit(driver):
     sync = await hydrated(driver)
     deep = [str(i).ljust(250, "d") for i in range(15)]

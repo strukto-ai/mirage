@@ -69,7 +69,14 @@ async def size_of(
 
 
 async def count(accessor: SqlAccessor) -> int:
-    """The bytes every file of the database holds. Mirrors TypeScript's
-    ``count``."""
-    rows = await accessor.query(SQL["used_bytes"])
+    """The bytes every file of the database holds, excluding unnamed
+    inodes from incomplete publication on a synced store. Mirrors
+    TypeScript's ``count``."""
+    sql = SQL["used_bytes"]
+    if accessor.synced():
+        sql += (
+            " AND EXISTS (SELECT 1 FROM fs_dentry d"
+            " WHERE d.ino = fs_inode.ino)"
+        )
+    rows = await accessor.query(sql)
     return int(rows[0]["n"] or 0) if rows else 0

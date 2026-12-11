@@ -61,7 +61,13 @@ export async function sizeOf(accessor: SqlAccessor, path: PathSpec, found?: Walk
   return total
 }
 
-/** The bytes every file of the database holds. Mirrors Python's `count`. */
+/**
+ * The bytes every file of the database holds, excluding unnamed inodes from
+ * incomplete publication on a synced store. Mirrors Python's `count`.
+ */
 export async function count(accessor: SqlAccessor): Promise<number> {
-  return Number((await accessor.query(SQL.usedBytes))[0]?.n ?? 0)
+  const sql = accessor.synced()
+    ? `${SQL.usedBytes} AND EXISTS (SELECT 1 FROM fs_dentry d WHERE d.ino = fs_inode.ino)`
+    : SQL.usedBytes
+  return Number((await accessor.query(sql))[0]?.n ?? 0)
 }

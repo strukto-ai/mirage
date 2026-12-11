@@ -516,6 +516,30 @@ describe('SqlSync', () => {
     expect(await listing(sync)).toEqual(['full'])
   })
 
+  it('counts only named files toward quota after a capture retry', async () => {
+    const driver = fileDriver()
+    const sync = await hydrated(driver, 2)
+    const mount = new SqlVFS(driver, { capacity: 2 })
+    expect((await mount.capacity()).used).toBe(0)
+    const { seal, bytes } = await sealed(sync, 'r1', [await file('a', 'x')])
+
+    driver.hook = (statements) => {
+      if (statements.some((s) => s.sql.startsWith('DELETE FROM fs_data')))
+        throw new Error('database unavailable during cleanup')
+    }
+    await expect(sync.publish({ ...seal, sha256: '0'.repeat(64) }, bytes)).rejects.toBeInstanceOf(
+      SyncIntegrityError,
+    )
+    driver.hook = null
+    expect((await sync.publish(seal, bytes)).outcome).toBe('published')
+    await sync.markHostWrite()
+
+    await mount.write(at('/b'), ENC.encode('y'))
+
+    expect(await listing(sync)).toEqual(['a', 'b'])
+    expect((await mount.capacity()).used).toBe(2)
+  })
+
   it('refuses a tree whose hydrate headers would pass the archive limit', async () => {
     const sync = await hydrated()
     const deep = Array.from({ length: 15 }, (_, i) => String(i).padEnd(250, 'd'))
