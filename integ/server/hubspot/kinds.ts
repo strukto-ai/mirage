@@ -84,7 +84,9 @@ export const KINDS: Record<string, Kind> = {
     typeId: '0-48',
     legacy: 'CALL',
     shown: [],
-    searched: ['hs_call_title', 'hs_body_preview'],
+    // HubSpot lists hs_body_preview, the notes as plain text, yet its search
+    // finds the words of the notes' markup too: it reads the notes as stored.
+    searched: ['hs_call_title', 'hs_call_body'],
     phones: [],
   },
   emails: {

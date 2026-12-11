@@ -89,6 +89,46 @@ const PROBED: [string, string, Record<string, string>][] = [
       hs_pipeline_stage: '1',
     },
   ],
+  [
+    'calls',
+    '602',
+    {
+      hs_call_title: 'Zzprobe markup call',
+      hs_call_body:
+        '<p>Rang <em>Rosa</em> via <a href="https://example.com/thistle">portal</a></p>',
+      hs_timestamp: '2026-12-10T12:00:00.000Z',
+    },
+  ],
+  [
+    'meetings',
+    '701',
+    {
+      hs_meeting_title: 'Zzprobe walkthrough',
+      hs_meeting_body: 'Agenda covers the Marigold budget',
+      hs_internal_meeting_notes: 'Nasturtium private',
+      hs_timestamp: '2026-12-10T12:00:00.000Z',
+    },
+  ],
+  [
+    'tasks',
+    '801',
+    {
+      hs_task_subject: 'Zzprobe follow up',
+      hs_task_body: 'Send the Oleander quote',
+      hs_task_status: 'NOT_STARTED',
+      hs_timestamp: '2026-12-10T12:00:00.000Z',
+    },
+  ],
+  [
+    'emails',
+    '901',
+    {
+      hs_email_subject: 'Zzprobe renewal',
+      hs_email_text: 'Body mentions Primrose',
+      hs_email_direction: 'EMAIL',
+      hs_timestamp: '2026-12-10T12:00:00.000Z',
+    },
+  ],
 ]
 
 let checks = 0
@@ -500,12 +540,46 @@ async function phones(at: string): Promise<void> {
   )
 }
 
+// Calls, meetings, tasks and emails: the title or subject and the body as it
+// is stored, and nothing else of the record.
+async function activities(at: string): Promise<void> {
+  eq(
+    'a call by its title and by its notes as stored, markup and all',
+    await finding(at, 'calls', '602', [
+      'Zzprobe',
+      'Rosa',
+      'thistle',
+      'href',
+      'em Rosa',
+      'html',
+      'head',
+      'body',
+    ]),
+    ['Zzprobe', 'Rosa', 'thistle', 'href', 'em Rosa'],
+  )
+  eq(
+    'a call by its notes, never by its status',
+    await finding(at, 'calls', '601', ['voicemail', 'COMPLETED']),
+    ['voicemail'],
+  )
+  eq(
+    'a meeting, a task and an email by their searched text alone',
+    [
+      await finding(at, 'meetings', '701', ['walkthrough', 'Marigold', 'Nasturtium']),
+      await finding(at, 'tasks', '801', ['follow', 'Oleander', 'NOT_STARTED']),
+      await finding(at, 'emails', '901', ['renewal', 'Primrose']),
+    ],
+    [['walkthrough', 'Marigold'], ['follow', 'Oleander'], ['renewal']],
+  )
+}
+
 const root = fixtureRoot()
 const fake = await launch(root)
 try {
   await text(fake.endpoint)
   await numbers(fake.endpoint)
   await phones(fake.endpoint)
+  await activities(fake.endpoint)
   process.stdout.write(`hubspot selftest: ${String(checks)} checks passed\n`)
 } finally {
   fake.child.kill()
