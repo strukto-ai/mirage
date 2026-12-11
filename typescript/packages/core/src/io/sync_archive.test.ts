@@ -291,4 +291,10 @@ describe('encodeArchive', () => {
       source.return(undefined)
     }
   })
+
+  it.each([NaN, Infinity, -Infinity])('refuses a non-finite control field (%s)', async (epoch) => {
+    await expect(collect(encodeArchive({ ...control, epoch }, []))).rejects.toEqual(
+      new SyncArchiveError('field'),
+    )
+  })
 })

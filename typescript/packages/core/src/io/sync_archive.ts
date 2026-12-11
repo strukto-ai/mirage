@@ -231,7 +231,12 @@ function headerOf(entry: ArchiveEntry): Record<string, string | number> {
 }
 
 function framed(header: Record<string, string | number | null>): Uint8Array {
-  const text = encoder.encode(JSON.stringify(header))
+  const text = encoder.encode(
+    JSON.stringify(header, (_key, value: unknown) => {
+      if (typeof value === 'number' && !Number.isFinite(value)) throw new SyncArchiveError('field')
+      return value
+    }),
+  )
   const out = new Uint8Array(4 + text.byteLength)
   new DataView(out.buffer).setUint32(0, text.byteLength)
   out.set(text, 4)

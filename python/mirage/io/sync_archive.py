@@ -254,9 +254,12 @@ def _header_of(entry: ArchiveEntry) -> dict[str, Any]:
 
 
 def _framed(header: dict[str, Any]) -> bytes:
-    text = json.dumps(
-        header, ensure_ascii=False, separators=(",", ":")
-    ).encode()
+    try:
+        text = json.dumps(
+            header, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        ).encode()
+    except ValueError as err:
+        raise SyncArchiveError("field") from err
     return len(text).to_bytes(4, "big") + text
 
 

@@ -1,5 +1,6 @@
 import hashlib
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -237,3 +238,11 @@ async def test_encode_closes_active_producers_when_closed():
         await archive.aclose()
         await chunks.aclose()
         await source.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("epoch", [float("nan"), float("inf"), -float("inf")])
+async def test_encode_refuses_a_non_finite_control_field(epoch):
+    with pytest.raises(SyncArchiveError) as refused:
+        await _collect(encode_archive(replace(CONTROL, epoch=epoch), []))
+    assert refused.value.reason == "field"
