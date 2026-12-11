@@ -21,8 +21,10 @@ import { runChecked, machinePath } from './utils.ts'
 
 /**
  * Write bytes at an offset, as pwrite(2): the rest of the file stays, a gap
- * reads back as zeros, a missing file is made. A machine whose exec takes
- * no input (Daytona) refuses it.
+ * reads back as zeros, a missing file is made. `head -c` hands `dd` the
+ * bytes and ends its input, so the write ends without the machine seeing
+ * its own input end (`write`). A machine whose exec takes no input
+ * (Daytona) refuses it.
  *
  * @param accessor the mount's machines.
  * @param machine the machine's name.
@@ -41,6 +43,7 @@ export async function pwrite(
   const timer = startOp()
   const seek = `seek=${String(offset)} oflag=seek_bytes conv=notrunc status=none`
   const target = singleQuote(machinePath(accessor, path))
-  await runChecked(accessor, machine, `dd of=${target} ${seek}`, path, data)
+  const line = `head -c ${String(data.byteLength)} | dd of=${target} ${seek}`
+  await runChecked(accessor, machine, line, path, data)
   record('pwrite', path.virtual, VFSName.MACHINE, data.byteLength, timer)
 }

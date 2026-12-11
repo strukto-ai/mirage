@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import AsyncIterator
+
 import pytest
 
 from mirage.core.machine.create import create
@@ -19,6 +21,7 @@ from mirage.core.machine.pwrite import pwrite
 from mirage.core.machine.truncate import truncate
 from mirage.core.machine.write import write, write_command
 from mirage.errors.types import OperationNotSupportedError
+from mirage.io.cooperative import CHUNK_SIZE
 from tests.fixtures.machine import (
     InputlessMachine,
     ScriptedMachine,
@@ -44,11 +47,66 @@ def test_write_command_replaces_appends_or_stages():
     )
 
 
+def test_write_command_reads_a_known_size_and_no_more():
+    assert write_command("/tmp/x", append=False, atomic=False, count=5) == (
+        "head -c 5 > '/tmp/x'"
+    )
+    assert write_command("/tmp/x", append=True, atomic=False, count=0) == (
+        "head -c 0 >> '/tmp/x'"
+    )
+    staged = write_command("/tmp/x", append=False, atomic=True, count=7)
+    name = staged.split()[4]
+    assert staged == (
+        f"head -c 7 > {name} && mv -f -- {name} '/tmp/x'"
+        f" || {{ rm -f -- {name}; exit 1; }}"
+    )
+
+
+async def _stream(*parts: bytes) -> AsyncIterator[bytes]:
+    for part in parts:
+        yield part
+
+
 @pytest.mark.asyncio
-async def test_write_streams_the_bytes_to_cat():
+async def test_write_counts_bytes_so_the_machine_waits_for_no_end():
     box = ScriptedMachine("box", lambda line, data: ok())
     await write(bound(box), "box", spec("/x"), b"hello")
-    assert (box.lines, box.fed) == (["cat > '/tmp/x'"], [b"hello"])
+    await write(bound(box), "box", spec("/x"), b"x" * (CHUNK_SIZE + 1))
+    assert box.lines == [
+        "head -c 5 > '/tmp/x'",
+        f"head -c {CHUNK_SIZE + 1} > '/tmp/x'",
+    ]
+    assert box.fed == [b"hello", b"x" * (CHUNK_SIZE + 1)]
+
+
+@pytest.mark.asyncio
+async def test_write_counts_a_stream_that_ends_with_its_first_chunk():
+    box = ScriptedMachine("box", lambda line, data: ok())
+    await write(bound(box), "box", spec("/x"), _stream(b"hello"))
+    await write(bound(box), "box", spec("/x"), _stream(), append=True)
+    assert (box.lines, box.fed) == (
+        ["head -c 5 > '/tmp/x'", "head -c 0 >> '/tmp/x'"],
+        [b"hello", b""],
+    )
+
+
+@pytest.mark.asyncio
+async def test_write_streams_a_longer_stream_to_cat_in_order():
+    box = ScriptedMachine("box", lambda line, data: ok())
+    await write(bound(box), "box", spec("/x"), _stream(b"a", b"b", b"c"))
+    assert (box.lines, box.fed) == (["cat > '/tmp/x'"], [b"abc"])
+
+
+@pytest.mark.asyncio
+async def test_a_stream_that_fails_as_it_is_read_ahead_starts_no_write():
+    async def broken() -> AsyncIterator[bytes]:
+        yield b"a"
+        raise OSError("source gone")
+
+    box = ScriptedMachine("box", lambda line, data: ok())
+    with pytest.raises(OSError, match="source gone"):
+        await write(bound(box), "box", spec("/x"), broken())
+    assert box.lines == []
 
 
 @pytest.mark.asyncio
@@ -79,7 +137,8 @@ async def test_pwrite_create_and_truncate_lines():
     await create(accessor, "box", spec("/x"))
     await truncate(accessor, "box", spec("/x"), 4, no_create=True)
     assert box.lines == [
-        "dd of='/tmp/x' seek=7 oflag=seek_bytes conv=notrunc status=none",
+        "head -c 2 | dd of='/tmp/x' seek=7 oflag=seek_bytes conv=notrunc"
+        " status=none",
         ": >> '/tmp/x'",
         "truncate -c -s 4 -- '/tmp/x'",
     ]

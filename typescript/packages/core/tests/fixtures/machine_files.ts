@@ -191,6 +191,10 @@ export class FakeFiles {
       const found = this.files.get(this.real(w[2] ?? ''))
       return found === undefined ? this.missing('cat', w[2] ?? '') : ok(found)
     }
+    if (head === 'head' && second === '-c' && (w[3] === '>' || w[3] === '>>')) {
+      const counted = (data ?? new Uint8Array()).subarray(0, Number(w[2]))
+      return this.one(['cat', ...w.slice(3)], counted)
+    }
     if ((head === 'cat' || head === ':') && (second === '>' || second === '>>')) {
       const path = w[2] ?? ''
       if (!this.dirs.has(dirname(path))) return this.missing('sh', path)

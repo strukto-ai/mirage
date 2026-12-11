@@ -25,23 +25,39 @@ import { inFolder, runChecked, machinePath } from './utils.ts'
 /**
  * The line that writes what it is fed to a file: in place, at its end, or
  * onto a sibling name renamed over it once the input ends, so nothing shows
- * a half-written file and nothing is left behind.
+ * a half-written file and nothing is left behind. Given the input's size it
+ * reads that many bytes and no more, so it ends without the machine seeing
+ * its input end.
  *
  * @param target the file's path on the machine.
  * @param append add to the end instead of replacing.
  * @param atomic show nothing until the input has ended whole.
+ * @param count the input's size in bytes; null reads it to its end.
  */
-export function writeCommand(target: string, append: boolean, atomic: boolean): string {
+export function writeCommand(
+  target: string,
+  append: boolean,
+  atomic: boolean,
+  count: number | null = null,
+): string {
   const q = singleQuote(target)
-  if (append) return `cat >> ${q}`
-  if (!atomic) return `cat > ${q}`
+  const reader = count === null ? 'cat' : `head -c ${String(count)}`
+  if (append) return `${reader} >> ${q}`
+  if (!atomic) return `${reader} > ${q}`
   const staged = singleQuote(`${target}.mirage-${crypto.randomUUID().replaceAll('-', '')}`)
-  return `cat > ${staged} && mv -f -- ${staged} ${q} || { rm -f -- ${staged}; exit 1; }`
+  return `${reader} > ${staged} && mv -f -- ${staged} ${q} || { rm -f -- ${staged}; exit 1; }`
 }
 
 /**
- * Write a file on a machine, the bytes streamed to its `cat`. A machine
- * whose exec takes no input (Daytona) refuses the write.
+ * Write a file on a machine, the bytes streamed to a reader there. A
+ * machine whose exec takes no input (Daytona) refuses the write.
+ *
+ * Bytes, and a stream that ends with its first chunk, have a size known
+ * before any of them is sent, so the machine reads that many with `head -c`
+ * and the write ends there. A `docker exec` or `kubectl exec` now and then
+ * never passes on the end of an input closed as soon as it was sent, which
+ * left `cat` waiting on it for good. A longer stream is read to its end by
+ * `cat`, its first chunk sent once the second is in hand.
  *
  * @param accessor the mount's machines.
  * @param machine the machine's name.
@@ -67,15 +83,29 @@ export async function write(
   }
   const timer = startOp()
   let size = 0
+  const parts = chunks(data)
+  const ahead: Uint8Array[] = []
   async function* counted(): AsyncIterable<Uint8Array> {
-    for await (const part of chunks(data)) {
+    for (const part of ahead) {
+      size += part.byteLength
+      yield part
+    }
+    for await (const part of parts) {
       size += part.byteLength
       yield part
     }
   }
   try {
+    let count = data instanceof Uint8Array ? data.byteLength : null
+    if (count === null) {
+      const first = await parts.next()
+      const second = first.done === true ? first : await parts.next()
+      if (first.done !== true) ahead.push(first.value)
+      if (second.done === true) count = ahead[0]?.byteLength ?? 0
+      else ahead.push(second.value)
+    }
     const target = machinePath(accessor, path)
-    const command = inFolder(writeCommand(target, append, atomic), target, makeParent)
+    const command = inFolder(writeCommand(target, append, atomic, count), target, makeParent)
     await runChecked(accessor, machine, command, path, counted())
   } finally {
     await closeQuietly(data)
