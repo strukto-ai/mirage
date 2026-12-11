@@ -309,6 +309,49 @@ describe('SqlSync', () => {
     )
   })
 
+  it('closes the capture source when the archive control is fenced', async () => {
+    const sync = await hydrated()
+    const state = await sync.arm(REPLICA, 'r1', null)
+    const control: ArchiveControl = {
+      type: 'control',
+      purpose: 'capture',
+      root: 'another-root',
+      incarnation: REPLICA.incarnation,
+      epoch: state.epoch,
+      attempt: 'r1',
+      base: state.headRev,
+      target: null,
+    }
+    const bytes = await gathered(encodeArchive(control, []))
+    const seal: SealRecord = {
+      attempt: 'r1',
+      epoch: state.epoch,
+      base: state.headRev,
+      sha256: await sha256Hex(bytes),
+      exit: 0,
+      proof: 'empty',
+      image: false,
+    }
+    let closed = false
+
+    async function* stream(): AsyncGenerator<Uint8Array, void> {
+      try {
+        yield await Promise.resolve(bytes)
+        throw new Error('publication pulled past the fenced control')
+      } finally {
+        closed = true
+      }
+    }
+
+    const source = stream()
+    try {
+      await expect(sync.publish(seal, source)).rejects.toBeInstanceOf(SyncFenced)
+      expect(closed).toBe(true)
+    } finally {
+      await source.return(undefined)
+    }
+  })
+
   it('fences a batch whose lease moved after it was read, changing nothing', async () => {
     const driver = fileDriver()
     const sync = await hydrated(driver)

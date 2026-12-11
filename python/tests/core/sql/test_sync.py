@@ -290,6 +290,51 @@ async def test_returns_the_confirmed_receipt_when_a_publication_is_replayed(
 
 
 @pytest.mark.asyncio
+async def test_closes_capture_source_when_archive_control_is_fenced(driver):
+    sync = await hydrated(driver)
+    state = await sync.arm(REPLICA, "r1", None)
+    data = await gathered(
+        encode_archive(
+            ArchiveControl(
+                "capture",
+                "another-root",
+                REPLICA.incarnation,
+                epoch=state.epoch,
+                attempt="r1",
+                base=state.head_rev,
+            ),
+            [],
+        )
+    )
+    seal = SealRecord(
+        "r1",
+        state.epoch,
+        state.head_rev,
+        hashlib.sha256(data).hexdigest(),
+        0,
+        "empty",
+        False,
+    )
+    closed = False
+
+    async def stream():
+        nonlocal closed
+        try:
+            yield data
+            pytest.fail("publication pulled past the fenced control")
+        finally:
+            closed = True
+
+    source = stream()
+    try:
+        with pytest.raises(SyncFenced, match="archive control"):
+            await sync.publish(seal, source)
+        assert closed
+    finally:
+        await source.aclose()
+
+
+@pytest.mark.asyncio
 async def test_fences_a_batch_whose_lease_moved_after_it_was_read(driver):
     sync = await hydrated(driver)
     before = inode_count(driver)

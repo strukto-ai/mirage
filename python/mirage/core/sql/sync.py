@@ -32,6 +32,7 @@ from mirage.core.sql.constants import (
 )
 from mirage.core.sql.data import fill_bytes
 from mirage.core.sql.inode import drop_inodes
+from mirage.io.stream import close_quietly
 from mirage.io.sync_archive import (
     ARCHIVE_ENTRY_LIMIT,
     ARCHIVE_HEADER_BYTES,
@@ -536,9 +537,13 @@ async def _hashed(
         digest.update(source)
         yield source
         return
-    async for chunk in source:
-        digest.update(chunk)
-        yield chunk
+    iterator = aiter(source)
+    try:
+        async for chunk in iterator:
+            digest.update(chunk)
+            yield chunk
+    finally:
+        await close_quietly(iterator)
 
 
 def _same_control(a: ArchiveControl, b: ArchiveControl) -> bool:
@@ -1222,8 +1227,9 @@ class SqlSync:
             landed += len(data)
 
         in_file = False
+        decoded = decode_archive(_hashed(archive, digest))
         try:
-            async for event in decode_archive(_hashed(archive, digest)):
+            async for event in decoded:
                 if isinstance(event, ArchiveControl):
                     if not _same_control(event, expected):
                         raise SyncFenced(
@@ -1285,6 +1291,8 @@ class SqlSync:
         except BaseException:
             await self._drop([node.ino for node in staged.values()])
             raise
+        finally:
+            await close_quietly(decoded)
         return entries, staged, next_ino
 
     async def _tree(self) -> dict[str, _TreeNode]:
