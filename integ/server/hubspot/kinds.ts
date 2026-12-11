@@ -20,15 +20,43 @@ export interface Kind {
   legacy: string
   // What a read answers when no property is named.
   shown: string[]
+  // What a search's text is looked for in: HubSpot's default searchable properties.
+  searched: string[]
+  // The searched properties HubSpot also reads as phone numbers, by their digits.
+  phones: string[]
 }
 
 export const KINDS: Record<string, Kind> = {
-  contacts: { typeId: '0-1', legacy: 'CONTACT', shown: ['email', 'firstname', 'lastname'] },
-  companies: { typeId: '0-2', legacy: 'COMPANY', shown: ['domain', 'name'] },
+  contacts: {
+    typeId: '0-1',
+    legacy: 'CONTACT',
+    shown: ['email', 'firstname', 'lastname'],
+    searched: [
+      'firstname',
+      'lastname',
+      'email',
+      'phone',
+      'hs_additional_emails',
+      'fax',
+      'mobilephone',
+      'company',
+      'hs_marketable_until_renewal',
+    ],
+    phones: ['phone', 'mobilephone'],
+  },
+  companies: {
+    typeId: '0-2',
+    legacy: 'COMPANY',
+    shown: ['domain', 'name'],
+    searched: ['website', 'phone', 'name', 'domain'],
+    phones: [],
+  },
   deals: {
     typeId: '0-3',
     legacy: 'DEAL',
     shown: ['amount', 'closedate', 'dealname', 'dealstage', 'pipeline'],
+    searched: ['dealname', 'pipeline', 'dealstage', 'description', 'dealtype'],
+    phones: [],
   },
   tickets: {
     typeId: '0-5',
@@ -41,12 +69,40 @@ export const KINDS: Record<string, Kind> = {
       'hs_ticket_priority',
       'subject',
     ],
+    searched: ['subject', 'content', 'hs_pipeline_stage', 'hs_ticket_category', 'hs_ticket_id'],
+    phones: [],
   },
-  notes: { typeId: '0-46', legacy: 'NOTE', shown: [] },
-  meetings: { typeId: '0-47', legacy: 'MEETING_EVENT', shown: [] },
-  calls: { typeId: '0-48', legacy: 'CALL', shown: [] },
-  emails: { typeId: '0-49', legacy: 'EMAIL', shown: [] },
-  tasks: { typeId: '0-27', legacy: 'TASK', shown: [] },
+  notes: { typeId: '0-46', legacy: 'NOTE', shown: [], searched: ['hs_note_body'], phones: [] },
+  meetings: {
+    typeId: '0-47',
+    legacy: 'MEETING_EVENT',
+    shown: [],
+    searched: ['hs_meeting_title', 'hs_meeting_body'],
+    phones: [],
+  },
+  calls: {
+    typeId: '0-48',
+    legacy: 'CALL',
+    shown: [],
+    // HubSpot lists hs_body_preview, the notes as plain text, yet its search
+    // finds the words of the notes' markup too: it reads the notes as stored.
+    searched: ['hs_call_title', 'hs_call_body'],
+    phones: [],
+  },
+  emails: {
+    typeId: '0-49',
+    legacy: 'EMAIL',
+    shown: [],
+    searched: ['hs_email_subject'],
+    phones: [],
+  },
+  tasks: {
+    typeId: '0-27',
+    legacy: 'TASK',
+    shown: [],
+    searched: ['hs_task_body', 'hs_task_subject'],
+    phones: [],
+  },
 }
 
 const RECORDS = new Set(['contacts', 'companies', 'deals', 'tickets'])

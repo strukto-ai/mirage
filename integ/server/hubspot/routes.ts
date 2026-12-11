@@ -137,6 +137,7 @@ function valuesOf(kind: string, row: Stored): Values {
     [createdName(kind)]: row.createdAt,
     [modifiedName(kind)]: row.updatedAt,
     hs_object_id: row.id,
+    ...(kind === 'tickets' ? { hs_ticket_id: row.id } : {}),
   }
 }
 
@@ -215,13 +216,13 @@ function search(ctx: Ctx<C>): Reply {
   if (filters.some((filter) => !rules.properties.has(filter.propertyName))) {
     return refused(400, 'There was a problem with the request.')
   }
-  const hits = rows(ctx, kind).filter((row) => found(valuesOf(kind, row), asked))
-  const sort = asked.sorts?.[0]
-  if (sort !== undefined) {
-    const way = sort.direction === 'DESCENDING' ? -1 : 1
-    const key = (row: Stored): string => valuesOf(kind, row)[sort.propertyName] ?? ''
-    hits.sort((a, b) => way * compare(key(a), key(b)))
-  }
+  const { searched = [], phones = [] } = KINDS[kind] ?? {}
+  const hits = rows(ctx, kind).filter((row) => found(valuesOf(kind, row), asked, searched, phones))
+  // Unsorted, HubSpot answers in order of creation, the oldest first.
+  const sort = asked.sorts?.[0] ?? { propertyName: createdName(kind), direction: 'ASCENDING' }
+  const way = sort.direction === 'DESCENDING' ? -1 : 1
+  const key = (row: Stored): string => valuesOf(kind, row)[sort.propertyName] ?? ''
+  hits.sort((a, b) => way * compare(key(a), key(b)))
   const start = Number(asked.after ?? '0')
   const end = start + limit
   const page = hits.slice(start, end).map((row) => shown(rules, row, asked.properties ?? []))

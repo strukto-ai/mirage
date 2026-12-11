@@ -2929,6 +2929,13 @@ jobs:
         working-directory: integ
         run: pnpm run linear:selftest
 
+      # Mirage's hubspot client searches by filters alone, so the battery never
+      # sends a search's text: which properties it reads, which word may be only
+      # the start of one, and the order an unsorted search answers in.
+      - name: Assert the hubspot fake (a search's text and its default order)
+        working-directory: integ
+        run: pnpm run hubspot:selftest
+
       # github's corpus coverage is the `gh` porcelain, which never builds
       # history: a client that does calls POST /git/trees then /git/commits, and
       # that is the only path on which a commit can state its own author and
