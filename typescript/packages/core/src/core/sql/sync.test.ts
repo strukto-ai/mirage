@@ -615,20 +615,46 @@ describe('SqlSync', () => {
     },
   )
 
-  it('updates quota after publication before the next host write', async () => {
-    const driver = fileDriver()
-    const sync = await hydrated(driver, 8)
-    const mount = new SqlVFS(driver, { capacity: 8 })
-    expect((await mount.capacity()).used).toBe(0)
+  it.each([false, true])(
+    'updates quota after publication with confirmation failure %s',
+    async (confirmationFails) => {
+      const driver = fileDriver()
+      const sync = await hydrated(driver, 8)
+      const mount = new SqlVFS(driver, { capacity: 8 })
+      expect((await mount.capacity()).used).toBe(0)
 
-    const { seal, bytes } = await sealed(sync, 'r1', [await file('full', '12345678')])
-    expect((await sync.publish(seal, bytes)).outcome).toBe('published')
-    await sync.markHostWrite()
-    await expect(mount.write(at('/extra'), ENC.encode('x'))).rejects.toMatchObject({
-      code: 'EDQUOT',
-    })
-    expect(await listing(sync)).toEqual(['full'])
-  })
+      const { seal, bytes } = await sealed(sync, 'r1', [await file('full', '12345678')])
+      const batch = sync.accessor.batch.bind(sync.accessor)
+      const counts: (number | null | undefined)[] = []
+      sync.accessor.batch = async (statements) => {
+        if (statements.some((s) => s.sql.startsWith('INSERT INTO fs_dentry'))) {
+          counts.push((await mount.capacity()).used)
+        }
+        await batch(statements)
+      }
+      if (confirmationFails) {
+        const confirm = driver.sync.bind(driver)
+        driver.sync = () => Promise.reject(new Error('confirmation failed after commit'))
+        try {
+          await expect(sync.publish(seal, bytes)).rejects.toThrow(
+            'confirmation failed after commit',
+          )
+        } finally {
+          driver.sync = confirm
+        }
+        expect((await sync.state()).headRev).toBe(1)
+      } else {
+        expect((await sync.publish(seal, bytes)).outcome).toBe('published')
+      }
+      expect(counts).toEqual([0])
+
+      await sync.markHostWrite()
+      await expect(mount.write(at('/extra'), ENC.encode('x'))).rejects.toMatchObject({
+        code: 'EDQUOT',
+      })
+      expect(await listing(sync)).toEqual(['full'])
+    },
+  )
 
   it('counts only named files toward quota after a capture retry', async () => {
     const driver = fileDriver()

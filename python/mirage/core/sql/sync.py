@@ -937,7 +937,11 @@ class SqlSync:
         )
 
     async def _guarded(
-        self, condition: _Condition, statements: Sequence[SqlStatement]
+        self,
+        condition: _Condition,
+        statements: Sequence[SqlStatement],
+        *,
+        changes_usage: bool = False,
     ) -> None:
         """Run ``statements`` in one batch behind ``condition``, then
         confirm them. A batch the condition voided is ``SyncFenced``."""
@@ -954,6 +958,9 @@ class SqlSync:
                     f"the lease moved under the batch: {err}"
                 ) from err
             raise
+        finally:
+            if changes_usage:
+                invalidate_usage(self.accessor.driver)
         await run_blocking(self.driver.sync)
 
     async def next_generation(self) -> int:
@@ -1240,8 +1247,6 @@ class SqlSync:
                 if known is None
                 else _touched_tokens(splice)
             )
-            if changed:
-                invalidate_usage(self.accessor.driver)
             await self._guarded(
                 _armed_at(state),
                 [
@@ -1265,6 +1270,7 @@ class SqlSync:
                         ),
                     ),
                 ],
+                changes_usage=changed,
             )
             await self._drop(splice.unnamed)
             return Publication(receipt.outcome, receipt=receipt)

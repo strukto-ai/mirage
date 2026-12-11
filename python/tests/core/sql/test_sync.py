@@ -624,13 +624,41 @@ async def test_refuses_a_tree_past_the_capacity_and_releases_its_run(
 
 
 @pytest.mark.asyncio
-async def test_publication_updates_quota_before_the_next_host_write(driver):
+@pytest.mark.parametrize("confirmation_fails", [False, True])
+async def test_publication_updates_quota_before_the_next_host_write(
+    driver, monkeypatch, confirmation_fails
+):
     sync = await hydrated(driver, capacity=8)
     mount = SqlVFS(driver=driver, capacity=8)
     assert (await mount.capacity()).used == 0
 
     seal, data = await sealed(sync, "r1", [file("full", "12345678")])
-    assert (await sync.publish(seal, data)).outcome == "published"
+    batch = sync.accessor.batch
+    counts = []
+
+    async def recount_before_splice(
+        statements: Sequence[SqlStatement],
+    ) -> None:
+        if any(s.sql.startswith("INSERT INTO fs_dentry") for s in statements):
+            counts.append((await mount.capacity()).used)
+        await batch(statements)
+
+    monkeypatch.setattr(sync.accessor, "batch", recount_before_splice)
+    if confirmation_fails:
+        failure = "confirmation failed after commit"
+        with monkeypatch.context() as patch:
+
+            def fail_confirmation() -> None:
+                raise RuntimeError(failure)
+
+            patch.setattr(driver, "sync", fail_confirmation)
+            with pytest.raises(RuntimeError, match=failure):
+                await sync.publish(seal, data)
+        assert (await sync.state()).head_rev == 1
+    else:
+        assert (await sync.publish(seal, data)).outcome == "published"
+    assert counts == [0]
+
     await sync.mark_host_write()
     with pytest.raises(OSError) as raised:
         await mount.write(at("/extra"), b"x")

@@ -692,7 +692,11 @@ export class SqlSync {
    * Run `statements` in one batch behind `condition`, then confirm them. A
    * batch the condition voided is `SyncFenced`.
    */
-  private async guarded(condition: Condition, statements: readonly SqlStatement[]): Promise<void> {
+  private async guarded(
+    condition: Condition,
+    statements: readonly SqlStatement[],
+    options?: { changesUsage: boolean },
+  ): Promise<void> {
     try {
       await this.accessor.batch([predicate(condition), ...statements])
     } catch (err) {
@@ -705,6 +709,8 @@ export class SqlSync {
       if (Number(row?.holds) !== 1)
         throw new SyncFenced(`the lease moved under the batch: ${String(err)}`)
       throw err
+    } finally {
+      if (options?.changesUsage === true) invalidateUsage(this.accessor.driver)
     }
     await this.driver.sync()
   }
@@ -924,26 +930,29 @@ export class SqlSync {
           ? { phase: 'clean', epoch: state.epoch, baseRev: null }
           : { phase: 'dirty', epoch: state.epoch + 1, baseRev: revision }
       const tokens = known === null ? await this.allTokens(splice.tree) : touchedTokens(splice)
-      if (changed) invalidateUsage(this.accessor.driver)
-      await this.guarded(armedAt(state), [
-        ...splice.statements,
-        ...tokens,
-        {
-          sql: `UPDATE sync_state SET head_rev = ?, host_dirty = 0, patch = NULL, armed_from = NULL,
+      await this.guarded(
+        armedAt(state),
+        [
+          ...splice.statements,
+          ...tokens,
+          {
+            sql: `UPDATE sync_state SET head_rev = ?, host_dirty = 0, patch = NULL, armed_from = NULL,
             phase = ?, epoch = ?, attempt = NULL, base_rev = ?, token_rev = ?, tree_entries = ?,
             tree_header_bytes = ?, tree_bytes = ?, last_receipt = ?, discard = NULL, unpublished = 0
             WHERE id = 1`,
-          params: [
-            revision,
-            successor.phase,
-            successor.epoch,
-            successor.baseRev,
-            revision,
-            ...totalsParams(totals),
-            JSON.stringify(receipt),
-          ],
-        },
-      ])
+            params: [
+              revision,
+              successor.phase,
+              successor.epoch,
+              successor.baseRev,
+              revision,
+              ...totalsParams(totals),
+              JSON.stringify(receipt),
+            ],
+          },
+        ],
+        { changesUsage: changed },
+      )
       await this.drop(splice.unnamed)
       return { outcome: receipt.outcome, receipt }
     } catch (err) {
