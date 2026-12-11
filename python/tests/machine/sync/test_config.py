@@ -23,6 +23,7 @@ from mirage.machine.sync import (
     MountSyncConfig,
     check_mount_sync,
 )
+from mirage.machine.sync.config import DEFAULT_EXCLUDE
 from mirage.vfs.sql import SqliteDriver
 
 
@@ -39,7 +40,7 @@ def _synced_mount(
 @pytest.mark.parametrize("mode", ["lifecycle", "command"])
 def test_mount_sync_normalizes_shorthand_and_mapping(mode):
     assert check_mount_sync(mode) == MountSyncConfig(
-        mode=mode, exclude=(), include=()
+        mode=mode, exclude=DEFAULT_EXCLUDE, include=()
     )
     assert check_mount_sync(
         {
@@ -91,7 +92,7 @@ def test_to_workspace_kwargs_keeps_sync_metadata():
     )
     mounts = loaded.to_workspace_kwargs()["mounts"]
     assert mounts["/workspace"].sync == MountSyncConfig(
-        mode="command", exclude=(), include=("vendor/**",)
+        mode="command", exclude=DEFAULT_EXCLUDE, include=("vendor/**",)
     )
     assert mounts["/tmp"].sync is None
     assert "sync" not in loaded.model_dump(mode="json")["mounts"]["/tmp"]
@@ -322,3 +323,44 @@ def test_shared_sync_config_contract(case):
             prefix: block.sync.mode if block.sync is not None else None
             for prefix, block in restored.mounts.items()
         } == case["accepted"]
+
+
+SYNC_GLOBS = json.loads(
+    (
+        Path(__file__).resolve().parents[4] / "integ/config/sync-globs.json"
+    ).read_text(encoding="utf-8")
+)
+GLOB_CASES = SYNC_GLOBS["grammar"]
+
+
+@pytest.mark.parametrize(
+    "case", GLOB_CASES, ids=[repr(case["pattern"]) for case in GLOB_CASES]
+)
+@pytest.mark.parametrize("field", ["exclude", "include"])
+def test_sync_globs_follow_the_guest_grammar(case, field):
+    sync = {"mode": "command", field: [case["pattern"]]}
+    if field == "exclude":
+        # Keep .git so a glob that matches it tests the grammar alone.
+        sync["include"] = [".git"]
+    if case["error"] is None:
+        assert getattr(check_mount_sync(sync), field) == (case["pattern"],)
+    else:
+        with pytest.raises(ValueError, match=rf"sync\.{field} globs"):
+            check_mount_sync(sync)
+
+
+def test_default_exclude_is_the_shared_list():
+    assert DEFAULT_EXCLUDE == tuple(SYNC_GLOBS["default_exclude"])
+
+
+@pytest.mark.parametrize(
+    "case",
+    SYNC_GLOBS["configs"],
+    ids=[json.dumps(case["sync"]) for case in SYNC_GLOBS["configs"]],
+)
+def test_sync_config_follows_the_shared_cases(case):
+    if case["error"] is None:
+        assert check_mount_sync(case["sync"]).exclude == tuple(case["exclude"])
+    else:
+        with pytest.raises(ValueError, match=r"must not exclude \.git"):
+            check_mount_sync(case["sync"])

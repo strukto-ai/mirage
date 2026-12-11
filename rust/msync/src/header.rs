@@ -58,6 +58,10 @@ pub enum Purpose {
     Apply,
     /// What changed on the guest since `base`.
     Capture,
+    /// The guest's whole tree after the run since `base`, when its delta
+    /// would pass the archive limits. It follows the hydrate rules and
+    /// replaces the root's tree.
+    Image,
 }
 
 impl Purpose {
@@ -66,13 +70,21 @@ impl Purpose {
             Self::Hydrate => "hydrate",
             Self::Apply => "apply",
             Self::Capture => "capture",
+            Self::Image => "image",
         }
+    }
+
+    /// Whether the archive holds a whole tree: every entry's parent is the
+    /// root or a directory of the same archive, and nothing is removed.
+    pub fn is_whole_tree(self) -> bool {
+        matches!(self, Self::Hydrate | Self::Image)
     }
 }
 
 /// The first record. Which of `epoch`, `attempt`, `base` and `target` are
 /// set depends on the purpose: a hydrate sets only `target`, an apply
-/// `base` and `target`, a capture `epoch`, `attempt` and `base`.
+/// `base` and `target`, a capture or an image `epoch`, `attempt` and
+/// `base`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Control {
     pub purpose: Purpose,
@@ -255,6 +267,7 @@ pub(crate) fn parse(raw: &[u8]) -> Result<Header, Reason> {
                     "hydrate" => Purpose::Hydrate,
                     "apply" => Purpose::Apply,
                     "capture" => Purpose::Capture,
+                    "image" => Purpose::Image,
                     _ => return Err(Reason::Field),
                 },
                 root: take_string(&mut fields, "root")?,
@@ -388,7 +401,7 @@ impl Control {
         let shape = match self.purpose {
             Purpose::Hydrate => set == (false, false, false, true),
             Purpose::Apply => set == (false, false, true, true),
-            Purpose::Capture => set == (true, true, true, false),
+            Purpose::Capture | Purpose::Image => set == (true, true, true, false),
         };
         let ranged = [self.epoch, self.base, self.target]
             .into_iter()

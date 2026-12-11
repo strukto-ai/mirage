@@ -7,11 +7,21 @@ mod link;
 #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 mod proto;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+#[forbid(unsafe_code)]
+mod sync;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod upper;
 
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|word| word == "sync")
+    {
+        return sync::main(std::env::args_os().skip(2).collect());
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
         [flag] if flag == "--version" => {
@@ -20,7 +30,9 @@ fn main() -> ExitCode {
         }
         [command, source, mountpoint] if command == "serve" => serve(source, mountpoint),
         _ => {
-            eprintln!("usage: mirage-fuse serve <source> <mountpoint> | mirage-fuse --version");
+            eprintln!(
+                "usage: mirage-fuse serve <source> <mountpoint> | mirage-fuse sync ... | mirage-fuse --version"
+            );
             ExitCode::from(2)
         }
     }

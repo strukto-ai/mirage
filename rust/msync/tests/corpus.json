@@ -91,6 +91,29 @@
     ]
   },
   {
+    "name": "image_tree",
+    "sha256": "07b5d5f42c9d42c8b132550fc9214f58c565e0a8cf57765e26500dcf779e9168",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":\"attempt_1\",\"base\":41,\"epoch\":7,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"image\",\"root\":\"main\",\"target\":null,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"mode\":493,\"mtimeNs\":\"1700000000123456789\",\"path\":\"src\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"mode\":420,\"mtimeNs\":\"1700000000123456789\",\"path\":\"src/a.py\",\"sha256\":\"b29814cf5792e684cd75d6a7fce7a67a11887e312f87ca2ac2496d81f365ff72\",\"size\":3,\"type\":\"file\"}"
+      },
+      "img",
+      {
+        "frame": "{\"path\":\"src/link\",\"target\":\"a.py\",\"type\":\"symlink\"}"
+      },
+      {
+        "frame": "{\"bytes\":3,\"count\":3,\"sha256\":\"2d73fd05cf321484fc4b99316b9591b622ce0f1354a746b86e97b7cc3beefca3\",\"type\":\"end\"}"
+      }
+    ]
+  },
+  {
     "name": "bad_magic",
     "reason": "magic",
     "sha256": "0f27fc447594a343c8c5230ba119977aa71baced43d0c68b757b977c504659d9",
@@ -253,6 +276,20 @@
       },
       {
         "frame": "{\"bytes\":0,\"count\":0,\"sha256\":\"5681ad636695140e8ff6184bbcf0620b2f406719d94af575e8b52ad66f1b9d0d\",\"type\":\"end\"}"
+      }
+    ]
+  },
+  {
+    "name": "image_target_set",
+    "reason": "field",
+    "sha256": "d304edc3692fa3837fbb257e019a8afc23cca43cce3f1216ebef56a6dd3858ef",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":\"attempt_1\",\"base\":41,\"epoch\":7,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"image\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":0,\"sha256\":\"4e09e0f3b6b1808c6be0d1ceb94e7949ea0eebce1931116a87b7902bdd5e771d\",\"type\":\"end\"}"
       }
     ]
   },
@@ -677,6 +714,41 @@
       },
       {
         "frame": "{\"bytes\":0,\"count\":1,\"sha256\":\"2f18f91e3758b94bccf10f78aad14ea05d7e9532b53c54825e3e339e0dc3d5ea\",\"type\":\"end\"}"
+      }
+    ]
+  },
+  {
+    "name": "image_remove",
+    "reason": "contradiction",
+    "sha256": "51fe90f8c5818a0009e55f7604f16fa2137079564250b7dfa1b6f39cd6e5dc46",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":\"attempt_1\",\"base\":41,\"epoch\":7,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"image\",\"root\":\"main\",\"target\":null,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"path\":\"gone\",\"type\":\"remove\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":1,\"sha256\":\"896844c9f1b72621908bbe82c55eec98eb5eae2ea849ca023a995d0a36c3095a\",\"type\":\"end\"}"
+      }
+    ]
+  },
+  {
+    "name": "image_missing_parent",
+    "reason": "contradiction",
+    "sha256": "ea3de9c24b643b5f044cb8d5aa7c4cec2d0adeb99b9648f20aa9231d5f7ff8b2",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":\"attempt_1\",\"base\":41,\"epoch\":7,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"image\",\"root\":\"main\",\"target\":null,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"mode\":420,\"mtimeNs\":\"1700000000123456789\",\"path\":\"src/a.py\",\"sha256\":\"b29814cf5792e684cd75d6a7fce7a67a11887e312f87ca2ac2496d81f365ff72\",\"size\":3,\"type\":\"file\"}"
+      },
+      "img",
+      {
+        "frame": "{\"bytes\":3,\"count\":1,\"sha256\":\"697c16ac0596a8712a821b7382a9961e44b2e8025637bdfa83c36e2a0efd78d1\",\"type\":\"end\"}"
       }
     ]
   },
