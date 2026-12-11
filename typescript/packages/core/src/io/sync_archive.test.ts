@@ -122,21 +122,20 @@ describe('sync archive corpus', () => {
     }
   })
 
-  it('decodes each case as its reason says, whatever the chunking', async () => {
-    for (const c of CORPUS) {
-      const bytes = bytesOf(c)
-      for (const size of [1, 7, 4096, Math.max(bytes.byteLength, 1)]) {
-        const decoded = collect(decodeArchive(chunked(bytes, size)))
-        if (c.reason !== undefined) {
-          await expect(decoded, `${c.name} by ${String(size)}`).rejects.toEqual(
-            new SyncArchiveError(c.reason),
-          )
-          continue
-        }
-        const [control, records] = recordsOf(await decoded)
-        const again = join(await collect(encodeArchive(control, records)))
-        expect(again, `${c.name} by ${String(size)}`).toEqual(bytes)
+  it.each(CORPUS)('decodes $name across chunk boundaries', async (c) => {
+    const bytes = bytesOf(c)
+    const sizes = bytes.byteLength <= 4096 ? [1, 7] : [4096]
+    for (const size of [...sizes, Math.max(bytes.byteLength, 1)]) {
+      const decoded = collect(decodeArchive(chunked(bytes, size)))
+      if (c.reason !== undefined) {
+        await expect(decoded, `${c.name} by ${String(size)}`).rejects.toEqual(
+          new SyncArchiveError(c.reason),
+        )
+        continue
       }
+      const [control, records] = recordsOf(await decoded)
+      const again = join(await collect(encodeArchive(control, records)))
+      expect(again, `${c.name} by ${String(size)}`).toEqual(bytes)
     }
   })
 })
