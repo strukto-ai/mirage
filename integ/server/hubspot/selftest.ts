@@ -168,7 +168,11 @@ async function found(at: string, kind: string, query: string, more: Obj = {}): P
     body: JSON.stringify({ query, ...more }),
   })
   const body = (await response.json()) as { results?: { id: string }[] }
-  return (body.results ?? []).map((row) => row.id)
+  if (!response.ok || !Array.isArray(body.results)) {
+    const said = `${String(response.status)} ${JSON.stringify(body)}`
+    throw new Error(`hubspot selftest failed: searching ${kind} for ${query} answered ${said}`)
+  }
+  return body.results.map((row) => row.id)
 }
 
 // Which of the queries find one record, each asked of that record alone.
