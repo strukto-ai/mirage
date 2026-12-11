@@ -27,6 +27,7 @@ import { Digest, sha256Hex } from '../../utils/hash.ts'
 import { getLogger } from '../../utils/log.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import type { SqlRow, SqlStatement, SqlValue, SyncSqlDriver } from '../../vfs/sql/types.ts'
+import { invalidateUsage } from './capacity.ts'
 import { DIR, FILE, FLUSH_BYTES, LINK, MAX_PARAMS, ROOT_INO } from './constants.ts'
 import { fillBytes } from './data.ts'
 import { dropInodes } from './inode.ts'
@@ -848,6 +849,7 @@ export class SqlSync {
           ? { phase: 'clean', epoch: state.epoch, baseRev: null }
           : { phase: 'dirty', epoch: state.epoch + 1, baseRev: revision }
       const tokens = known === null ? await this.allTokens(splice.tree) : touchedTokens(splice)
+      if (changed) invalidateUsage(this.accessor.driver)
       await this.guarded(armedAt(state), [
         ...splice.statements,
         ...tokens,
@@ -1060,6 +1062,7 @@ export class SqlSync {
     for (;;) {
       const inos = (await this.accessor.query(UNNAMED)).map((row) => Number(row.ino))
       if (inos.length === 0) break
+      invalidateUsage(this.accessor.driver)
       await this.accessor.batch([
         ...perInodes('fs_data', inos),
         ...perInodes('sync_attr', inos),

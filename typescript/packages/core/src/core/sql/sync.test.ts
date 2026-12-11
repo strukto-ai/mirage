@@ -501,6 +501,21 @@ describe('SqlSync', () => {
     expect(await listing(sync)).toEqual([])
   })
 
+  it('updates quota after publication before the next host write', async () => {
+    const driver = fileDriver()
+    const sync = await hydrated(driver, 8)
+    const mount = new SqlVFS(driver, { capacity: 8 })
+    expect((await mount.capacity()).used).toBe(0)
+
+    const { seal, bytes } = await sealed(sync, 'r1', [await file('full', '12345678')])
+    expect((await sync.publish(seal, bytes)).outcome).toBe('published')
+    await sync.markHostWrite()
+    await expect(mount.write(at('/extra'), ENC.encode('x'))).rejects.toMatchObject({
+      code: 'EDQUOT',
+    })
+    expect(await listing(sync)).toEqual(['full'])
+  })
+
   it('refuses a tree whose hydrate headers would pass the archive limit', async () => {
     const sync = await hydrated()
     const deep = Array.from({ length: 15 }, (_, i) => String(i).padEnd(250, 'd'))

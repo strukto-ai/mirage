@@ -14,9 +14,36 @@
 
 import type { SqlAccessor } from '../../accessor/sql.ts'
 import type { PathSpec } from '../../types.ts'
+import { storageUsage, type StorageUsage } from '../../vfs/capacity.ts'
+import type { SqlDriver } from '../../vfs/sql/types.ts'
 import { SQL } from './constants.ts'
 import { inodeOf, isDir, isFile, isLink } from './inode.ts'
 import { target, walk, type Walk } from './path.ts'
+
+// Mounts with the same driver and limit share one whole-database count.
+const shared = new WeakMap<SqlDriver, Map<number, StorageUsage>>()
+
+export function sharedUsage(
+  name: string,
+  driver: SqlDriver,
+  capacity: number | string | null,
+): StorageUsage | null {
+  const usage = storageUsage(name, capacity)
+  if (usage === null) return null
+  const byLimit = shared.get(driver) ?? new Map<number, StorageUsage>()
+  shared.set(driver, byLimit)
+  const known = byLimit.get(usage.limit)
+  if (known !== undefined) return known
+  byLimit.set(usage.limit, usage)
+  return usage
+}
+
+/** Recount mounted quotas after a write outside the VFS charge path. */
+export function invalidateUsage(driver: SqlDriver): void {
+  const byLimit = shared.get(driver)
+  if (byLimit === undefined) return
+  for (const usage of byLimit.values()) usage.stale()
+}
 
 /**
  * The bytes at `path`, a directory's files included; 0 for none. `found` is

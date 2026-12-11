@@ -497,6 +497,21 @@ async def test_refuses_a_tree_past_the_capacity_and_releases_its_run(driver):
 
 
 @pytest.mark.asyncio
+async def test_publication_updates_quota_before_the_next_host_write(driver):
+    sync = await hydrated(driver, capacity=8)
+    mount = SqlVFS(driver=driver, capacity=8)
+    assert (await mount.capacity()).used == 0
+
+    seal, data = await sealed(sync, "r1", [file("full", "12345678")])
+    assert (await sync.publish(seal, data)).outcome == "published"
+    await sync.mark_host_write()
+    with pytest.raises(OSError) as raised:
+        await mount.write(at("/extra"), b"x")
+    assert raised.value.errno == errno.EDQUOT
+    assert await listing(sync) == ["full"]
+
+
+@pytest.mark.asyncio
 async def test_refuses_a_tree_whose_hydrate_headers_pass_the_limit(driver):
     sync = await hydrated(driver)
     deep = [str(i).ljust(250, "d") for i in range(15)]

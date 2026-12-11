@@ -12,11 +12,36 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import weakref
+
 from mirage.accessor.sql import SqlAccessor
 from mirage.core.sql.constants import SQL
 from mirage.core.sql.inode import inode_of, is_dir, is_file, is_link
 from mirage.core.sql.path import Walk, target, walk
 from mirage.types import PathSpec
+from mirage.vfs.capacity import StorageUsage, storage_usage
+from mirage.vfs.sql.types import SqlDriver
+
+# Mounts with the same driver and limit share one whole-database count.
+_shared: weakref.WeakKeyDictionary[SqlDriver, dict[int, StorageUsage]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def shared_usage(
+    name: str, driver: SqlDriver, capacity: int | str | None
+) -> StorageUsage | None:
+    usage = storage_usage(name, capacity)
+    if usage is None:
+        return None
+    by_limit = _shared.setdefault(driver, {})
+    return by_limit.setdefault(usage.limit, usage)
+
+
+def invalidate_usage(driver: SqlDriver) -> None:
+    """Recount mounted quotas after a write outside the VFS charge path."""
+    for usage in _shared.get(driver, {}).values():
+        usage.stale()
 
 
 async def size_of(

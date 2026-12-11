@@ -23,6 +23,7 @@ from typing import Any, Literal
 
 from mirage.accessor.sql import SqlAccessor
 from mirage.concurrency.limiter import run_blocking
+from mirage.core.sql.capacity import invalidate_usage
 from mirage.core.sql.constants import (
     DIR,
     FILE,
@@ -1158,6 +1159,8 @@ class SqlSync:
                 if known is None
                 else _touched_tokens(splice)
             )
+            if changed:
+                invalidate_usage(self.accessor.driver)
             await self._guarded(
                 _armed_at(state),
                 [
@@ -1398,6 +1401,7 @@ class SqlSync:
             ]
             if not inos:
                 break
+            invalidate_usage(self.accessor.driver)
             await self.accessor.batch(
                 [
                     *_per_inodes("fs_data", inos),
