@@ -13,8 +13,10 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.accessor.sql import SqlAccessor
+from mirage.core.sql.constants import MAX_SYNC_MTIME_NS
 from mirage.core.sql.inode import by_ino, stamp_of, touched
 from mirage.core.sql.path import found, refuse_link, walk
+from mirage.errors.fs import einval
 from mirage.observe.context import record, start_op
 from mirage.types import PathSpec, VFSName
 from mirage.vfs.sql.types import SqlStatement
@@ -55,8 +57,20 @@ async def set_attrs(
     synced = accessor.synced()
     statements: list[SqlStatement] = []
     if mtime is not None:
-        statements.append(touched(by_ino(node.ino), stamp_of(mtime)))
+        try:
+            stamp = stamp_of(mtime)
+        except ValueError:
+            if synced:
+                raise einval(path) from None
+            raise
+        statements.append(touched(by_ino(node.ino), stamp))
         if synced:
+            seconds, nanoseconds = stamp
+            ns = seconds * 1_000_000_000 + nanoseconds
+            if not 0 <= ns <= MAX_SYNC_MTIME_NS:
+                raise einval(
+                    path, "Modification time is outside the sync archive range"
+                )
             statements.append(
                 SqlStatement(
                     "INSERT INTO sync_attr (ino, mtime_generation) VALUES (?, 1)"

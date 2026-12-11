@@ -27,6 +27,7 @@ import {
 } from '../../io/sync_archive.ts'
 import { materialize } from '../../io/types.ts'
 import { FileType, LINK_TARGET_KEY, PathSpec } from '../../types.ts'
+import { ManualClock, runWithSystemClock } from '../../utils/clock.ts'
 import { sha256Hex } from '../../utils/hash.ts'
 import { SqlVFS } from '../../vfs/sql/sql.ts'
 import {
@@ -269,6 +270,20 @@ describe('SqlSync', () => {
       expect((await sync.activate(valid, 'command', '{}')).rootId).toBe(valid)
     },
   )
+
+  it('refuses activation for an existing tree with an unrepresentable mtime', async () => {
+    const driver = fileDriver()
+    const accessor = new SqlAccessor(driver)
+    const path = at('/old')
+    await write(accessor, path, ENC.encode('old'))
+    await setAttrs(accessor, path, { mtime: '1960-01-01T00:00:00Z' })
+    const sync = new SqlSync(accessor, driver)
+    await expect(sync.activate('root-1', 'command', '{"exclude":[],"include":[]}')).rejects.toThrow(
+      'mtime',
+    )
+    expect(accessor.synced()).toBe(false)
+    expect(DEC.decode(await read(accessor, path))).toBe('old')
+  })
 
   it('publishes a delta and moves the lease to clean after an empty group', async () => {
     const sync = await hydrated()
@@ -745,6 +760,9 @@ describe('SqlSync', () => {
     expect(
       await setAttrs(accessor, at('/a'), { mode: 0o600, mtime: '2024-01-01T00:00:00Z' }),
     ).toEqual({ mode: 0o600 })
+    const beforeEpoch = '1969-12-31T23:59:59Z'
+    expect(await setAttrs(accessor, at('/a'), { mtime: beforeEpoch })).toEqual({})
+    expect((await stat(accessor, at('/a'))).modified).toBe(beforeEpoch)
     expect(driver.seen.filter((sql) => sql.includes('sync_'))).toEqual([])
   })
 
@@ -810,5 +828,107 @@ describe('SqlSync', () => {
     })
     expect(await vfs.exists(at('/overflow'))).toBe(false)
     expect(DEC.decode(await materialize(await vfs.read(at('/target'))))).toBe('original')
+  })
+
+  it.each(['1969-12-31T23:59:59.999999999Z', '2262-04-11T23:47:16.854775808Z'])(
+    'rejects synced mtime %s outside the archive range',
+    async (mtime) => {
+      const driver = fileDriver()
+      const sync = await hydrated(driver)
+      const { seal, bytes } = await sealed(sync, 'r1', [await file('file', 'original')])
+      receiptOf(await sync.publish(seal, bytes))
+      const vfs = new SqlVFS(driver)
+      const path = at('/file')
+      const before = await vfs.stat(path)
+
+      await expect(vfs.setattr(path, { mode: 0o600, mtime })).rejects.toMatchObject({
+        code: 'EINVAL',
+      })
+
+      const after = await vfs.stat(path)
+      expect([after.mode, after.modified]).toEqual([before.mode, before.modified])
+    },
+  )
+
+  it('archives a synced rewrite after the maximum mtime', async () => {
+    const driver = fileDriver()
+    const sync = await hydrated(driver)
+    await sync.markHostWrite()
+    const vfs = new SqlVFS(driver)
+    const path = at('/file')
+    await vfs.write(path, ENC.encode('old'))
+    expect(await vfs.setattr(path, { mtime: '2262-04-11T23:47:16.854775807Z' })).toEqual({})
+    expect((await vfs.stat(path)).modified).toBe('2262-04-11T23:47:16.854775Z')
+
+    await vfs.write(path, ENC.encode('new'))
+
+    const { events } = await patchOf(sync)
+    expect(events.flatMap((event) => (event.type === 'file' ? [event.path] : []))).toEqual(['file'])
+    const body = Buffer.concat(
+      events.flatMap((event) => (event.type === 'body' ? [event.data] : [])),
+    )
+    expect(DEC.decode(body)).toBe('new')
+  })
+
+  it('keeps both rewrites visible across mtime rollover', async () => {
+    const driver = fileDriver()
+    const sync = await opened(driver)
+    const vfs = new SqlVFS(driver)
+    const a = at('/a')
+    const b = at('/b')
+
+    await runWithSystemClock(new ManualClock(1_700_000_000), async () => {
+      await vfs.write(a, ENC.encode('a'))
+      await vfs.write(b, ENC.encode('b'))
+      await vfs.setattr(b, { mtime: '2262-04-11T23:47:16.854775806Z' })
+      const hydrate = await sync.hydrateArchive(REPLICA)
+      await gathered(hydrate.archive)
+      await sync.hydrated(REPLICA, hydrate.target)
+      await sync.markHostWrite()
+
+      await vfs.write(b, ENC.encode('B'))
+      await vfs.write(a, ENC.encode('A'))
+    })
+    const { events } = await patchOf(sync)
+    const files = events.flatMap((event) => (event.type === 'file' ? [event.path] : []))
+    const body = Buffer.concat(
+      events.flatMap((event) => (event.type === 'body' ? [event.data] : [])),
+    )
+    expect(files).toEqual(['a', 'b'])
+    expect(DEC.decode(body)).toBe('AB')
+  })
+
+  it('keeps two rewrites near the ceiling distinct from the original file token', async () => {
+    const driver = fileDriver()
+    const sync = await opened(driver)
+    const vfs = new SqlVFS(driver)
+    const a = at('/a')
+    const b = at('/b')
+
+    await runWithSystemClock(new ManualClock(1_700_000_000), async () => {
+      await vfs.write(a, ENC.encode('a'))
+      await vfs.write(b, ENC.encode('b'))
+      await vfs.setattr(b, { mtime: '2262-04-11T23:47:16.854775805Z' })
+      const hydrate = await sync.hydrateArchive(REPLICA)
+      await gathered(hydrate.archive)
+      await sync.hydrated(REPLICA, hydrate.target)
+      await sync.markHostWrite()
+
+      await vfs.write(b, ENC.encode('B'))
+      await vfs.write(a, ENC.encode('1'))
+      await vfs.write(a, ENC.encode('A'))
+    })
+    const { events } = await patchOf(sync)
+    const files = events.filter((event) => event.type === 'file')
+    expect(files.map(({ path, size }) => [path, size])).toEqual([
+      ['a', 1],
+      ['b', 1],
+    ])
+    expect(files[0]?.mtimeNs).toBeGreaterThan(1_700_000_000n * 1_000_000_000n)
+    expect(files[1]?.mtimeNs).toBe(9_223_372_036_854_775_806n)
+    const body = Buffer.concat(
+      events.flatMap((event) => (event.type === 'body' ? [event.data] : [])),
+    )
+    expect(DEC.decode(body)).toBe('AB')
   })
 })

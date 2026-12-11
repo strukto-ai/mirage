@@ -13,9 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { SqlAccessor } from '../../accessor/sql.ts'
+import { einval } from '../../errors/fs.ts'
 import { record, startOp } from '../../observe/context.ts'
 import { VFSName, type PathSpec, type SetAttrFields } from '../../types.ts'
 import type { SqlStatement } from '../../vfs/sql/types.ts'
+import { MAX_SYNC_MTIME_NS } from './constants.ts'
 import { byIno, stampOf, touched } from './inode.ts'
 import { found, refuseLink, walk } from './path.ts'
 
@@ -43,8 +45,15 @@ export async function setAttrs(
   const synced = accessor.synced()
   const statements: SqlStatement[] = []
   if (fields.mtime !== undefined) {
-    statements.push(touched(byIno(node.ino), stampOf(fields.mtime)))
+    const stamp = stampOf(fields.mtime)
+    statements.push(touched(byIno(node.ino), stamp))
     if (synced) {
+      const [seconds, nanoseconds] = stamp
+      if (!Number.isFinite(seconds)) throw einval(path)
+      const ns = BigInt(seconds) * 1_000_000_000n + BigInt(nanoseconds)
+      if (ns < 0n || ns > MAX_SYNC_MTIME_NS) {
+        throw einval(path, 'Modification time is outside the sync archive range')
+      }
       statements.push({
         sql: `INSERT INTO sync_attr (ino, mtime_generation) VALUES (?, 1)
           ON CONFLICT(ino) DO UPDATE SET mtime_generation = mtime_generation + 1`,

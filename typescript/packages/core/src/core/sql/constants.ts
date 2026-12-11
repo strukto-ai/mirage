@@ -31,6 +31,9 @@ export const FILE = S_IFREG
 /** A synced database's link row: its target is in `sync_attr`, and it has no bytes. */
 export const LINK = S_IFLNK
 
+/** The largest modification time MSYNC1 accepts, in epoch nanoseconds. */
+export const MAX_SYNC_MTIME_NS = (1n << 63n) - 1n
+
 /** The most parameters one statement binds: D1 and Durable Objects stop at 100. */
 export const MAX_PARAMS = 100
 

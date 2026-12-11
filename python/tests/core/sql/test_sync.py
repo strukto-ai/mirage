@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import errno
 import hashlib
 from collections.abc import Callable, Sequence
 from dataclasses import replace
@@ -56,6 +57,7 @@ from mirage.io.sync_archive import (
 )
 from mirage.io.types import materialize
 from mirage.types import LINK_TARGET_KEY, FileType, PathSpec
+from mirage.utils.clock import ManualClock, run_with_system_clock
 from mirage.vfs.sql.driver import SqliteDriver
 from mirage.vfs.sql.sql import SqlVFS
 from mirage.vfs.sql.types import SqlRow, SqlStatement, SqlValue
@@ -227,6 +229,21 @@ async def test_activation_refuses_an_unencodable_root(driver, root):
 
     valid = "r-_".ljust(64, "0")
     assert (await sync.activate(valid, "command", SCRATCH)).root_id == valid
+
+
+@pytest.mark.asyncio
+async def test_activation_refuses_an_existing_tree_with_an_unrepresentable_mtime(
+    driver,
+):
+    accessor = SqlAccessor(driver)  # type: ignore[arg-type]
+    path = at("/old")
+    await write(accessor, path, b"old")
+    await set_attrs(accessor, path, mtime="1960-01-01T00:00:00Z")
+    sync = SqlSync(accessor, driver)
+    with pytest.raises(SyncIntegrityError, match="mtime"):
+        await sync.activate("root-1", "command", SCRATCH)
+    assert not accessor.synced()
+    assert await read(accessor, path) == b"old"
 
 
 @pytest.mark.asyncio
@@ -760,6 +777,9 @@ async def test_leaves_an_unsynced_database_without_sync_queries(driver):
     assert await set_attrs(
         accessor, at("/a"), mode=0o600, mtime="2024-01-01T00:00:00Z"
     ) == {"mode": 0o600}
+    before_epoch = "1969-12-31T23:59:59Z"
+    assert await set_attrs(accessor, at("/a"), mtime=before_epoch) == {}
+    assert (await stat(accessor, at("/a"))).modified == before_epoch
     assert [sql for sql in driver.seen if "sync_" in sql] == []
 
 
@@ -841,3 +861,111 @@ async def test_unlinking_a_published_symlink_does_not_free_quota(driver):
         await vfs.write(at("/overflow"), b"x")
     assert not await vfs.exists(at("/overflow"))
     assert await materialize(await vfs.read(at("/target"))) == b"original"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "mtime",
+    ["1969-12-31T23:59:59.999999999Z", "2262-04-11T23:47:16.854775808Z"],
+)
+async def test_synced_setattr_rejects_mtimes_outside_the_archive_range(
+    driver, mtime
+):
+    sync = await hydrated(driver)
+    seal, data = await sealed(sync, "r1", [file("file", "original")])
+    receipt_of(await sync.publish(seal, data))
+    vfs = SqlVFS(driver=driver)
+    path = at("/file")
+    before = await vfs.stat(path)
+
+    with pytest.raises(OSError) as raised:
+        await vfs.setattr(path, mode=0o600, mtime=mtime)
+
+    assert raised.value.errno == errno.EINVAL
+    after = await vfs.stat(path)
+    assert (after.mode, after.modified) == (before.mode, before.modified)
+
+
+@pytest.mark.asyncio
+async def test_synced_rewrite_after_maximum_mtime_can_be_archived(driver):
+    sync = await hydrated(driver)
+    await sync.mark_host_write()
+    vfs = SqlVFS(driver=driver)
+    path = at("/file")
+    await vfs.write(path, b"old")
+    assert (
+        await vfs.setattr(path, mtime="2262-04-11T23:47:16.854775807Z") == {}
+    )
+    assert (await vfs.stat(path)).modified == "2262-04-11T23:47:16.854775Z"
+
+    await vfs.write(path, b"new")
+
+    _, _, records = await patch_of(sync)
+    assert [
+        record.path for record in records if isinstance(record, ArchiveFile)
+    ] == ["file"]
+    assert (
+        b"".join(
+            record.data
+            for record in records
+            if isinstance(record, ArchiveBody)
+        )
+        == b"new"
+    )
+
+
+@pytest.mark.asyncio
+async def test_mtime_rollover_does_not_hide_another_files_rewrite(driver):
+    sync = await opened(driver)
+    vfs = SqlVFS(driver=driver)
+    a, b = at("/a"), at("/b")
+
+    async def rewrite():
+        await vfs.write(a, b"a")
+        await vfs.write(b, b"b")
+        await vfs.setattr(b, mtime="2262-04-11T23:47:16.854775806Z")
+        hydrate = await sync.hydrate_archive(REPLICA)
+        await gathered(hydrate.archive)
+        await sync.hydrated(REPLICA, hydrate.target)
+        await sync.mark_host_write()
+
+        await vfs.write(b, b"B")
+        await vfs.write(a, b"A")
+
+    await run_with_system_clock(ManualClock(1_700_000_000), rewrite())
+    _, _, records = await patch_of(sync)
+    files = [r.path for r in records if isinstance(r, ArchiveFile)]
+    body = b"".join(r.data for r in records if isinstance(r, ArchiveBody))
+    assert files == ["a", "b"]
+    assert body == b"AB"
+
+
+@pytest.mark.asyncio
+async def test_two_rewrites_near_mtime_ceiling_keep_original_token_changed(
+    driver,
+):
+    sync = await opened(driver)
+    vfs = SqlVFS(driver=driver)
+    a, b = at("/a"), at("/b")
+
+    async def rewrite():
+        await vfs.write(a, b"a")
+        await vfs.write(b, b"b")
+        await vfs.setattr(b, mtime="2262-04-11T23:47:16.854775805Z")
+        hydrate = await sync.hydrate_archive(REPLICA)
+        await gathered(hydrate.archive)
+        await sync.hydrated(REPLICA, hydrate.target)
+        await sync.mark_host_write()
+
+        await vfs.write(b, b"B")
+        await vfs.write(a, b"1")
+        await vfs.write(a, b"A")
+
+    await run_with_system_clock(ManualClock(1_700_000_000), rewrite())
+    _, _, records = await patch_of(sync)
+    files = [r for r in records if isinstance(r, ArchiveFile)]
+    assert [(r.path, r.size) for r in files] == [("a", 1), ("b", 1)]
+    assert files[0].mtime_ns > 1_700_000_000 * 10**9
+    assert files[1].mtime_ns == 9_223_372_036_854_775_806
+    body = b"".join(r.data for r in records if isinstance(r, ArchiveBody))
+    assert body == b"AB"

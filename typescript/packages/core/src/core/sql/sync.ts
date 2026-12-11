@@ -28,7 +28,15 @@ import { getLogger } from '../../utils/log.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import type { SqlRow, SqlStatement, SqlValue, SyncSqlDriver } from '../../vfs/sql/types.ts'
 import { invalidateUsage } from './capacity.ts'
-import { DIR, FILE, FLUSH_BYTES, LINK, MAX_PARAMS, ROOT_INO } from './constants.ts'
+import {
+  DIR,
+  FILE,
+  FLUSH_BYTES,
+  LINK,
+  MAX_PARAMS,
+  MAX_SYNC_MTIME_NS,
+  ROOT_INO,
+} from './constants.ts'
 import { fillBytes } from './data.ts'
 import { dropInodes } from './inode.ts'
 
@@ -538,6 +546,16 @@ export class SqlSync {
       throw new SyncIntegrityError(
         `a synced mount serves the whole database, not ${this.accessor.root}`,
       )
+    }
+    const [seconds, nanoseconds] = splitNs(MAX_SYNC_MTIME_NS)
+    const invalid = await this.accessor.query(
+      `SELECT 1 FROM fs_dentry d JOIN fs_inode i ON i.ino = d.ino
+       WHERE i.mode IN (?, ?) AND
+         (i.mtime < 0 OR i.mtime > ? OR (i.mtime = ? AND i.mtime_nsec > ?)) LIMIT 1`,
+      [DIR, FILE, seconds, seconds, nanoseconds],
+    )
+    if (invalid.length > 0) {
+      throw new SyncIntegrityError('the tree has an mtime outside the archive range')
     }
     await this.accessor.batch([
       ...SYNC_TABLES.map((sql) => ({ sql })),

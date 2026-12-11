@@ -23,6 +23,7 @@ from mirage.core.sql.constants import (
     DEFAULT_CHUNK_SIZE,
     DIR,
     LAST_INO,
+    MAX_SYNC_MTIME_NS,
     ROOT_INO,
     SCHEMA,
     SQL,
@@ -194,15 +195,26 @@ class SqlAccessor(Accessor):
 
     def mark_synced(self) -> None:
         """Mark the database as synced, once its sync tables are there."""
-        SYNCED.add(self.driver)
+        if not self.synced():
+            STAMPS.pop(self.driver, None)
+            SYNCED.add(self.driver)
 
     def stamped(self, floor: int = 0) -> int:
         """The time a write lands at, in nanoseconds: now, past every time
-        a mount on the driver gave a write before and past ``floor``.
+        a mount on the driver gave a write before and past ``floor``. A
+        synced store keeps future inode stamps local to that inode and
+        advances its shared clock stamp within the archive range.
 
         Args:
             floor (int): a time the write must land past, in nanoseconds.
         """
-        ns = stamp_after(max(STAMPS.get(self.driver, 0), floor))
-        STAMPS[self.driver] = ns
-        return ns
+        last = STAMPS.get(self.driver, 0)
+        if not self.synced():
+            ns = stamp_after(max(last, floor))
+            STAMPS[self.driver] = ns
+            return ns
+        wall = stamp_after(last)
+        if wall > MAX_SYNC_MTIME_NS:
+            wall = last + 1 if last < MAX_SYNC_MTIME_NS else 1
+        STAMPS[self.driver] = wall
+        return max(wall, floor + 1) if floor < MAX_SYNC_MTIME_NS else wall

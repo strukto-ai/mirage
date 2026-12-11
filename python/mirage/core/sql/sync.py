@@ -30,6 +30,7 @@ from mirage.core.sql.constants import (
     FLUSH_BYTES,
     LINK,
     MAX_PARAMS,
+    MAX_SYNC_MTIME_NS,
     ROOT_INO,
 )
 from mirage.core.sql.data import fill_bytes
@@ -760,6 +761,18 @@ class SqlSync:
             raise SyncIntegrityError(
                 "a synced mount serves the whole"
                 f" database, not {self.accessor.root}"
+            )
+        seconds, nanoseconds = _split_ns(MAX_SYNC_MTIME_NS)
+        invalid = await self.accessor.query(
+            "SELECT 1 FROM fs_dentry d JOIN fs_inode i ON i.ino = d.ino"
+            " WHERE i.mode IN (?, ?) AND"
+            " (i.mtime < 0 OR i.mtime > ? OR (i.mtime = ? AND i.mtime_nsec > ?))"
+            " LIMIT 1",
+            (DIR, FILE, seconds, seconds, nanoseconds),
+        )
+        if invalid:
+            raise SyncIntegrityError(
+                "the tree has an mtime outside the archive range"
             )
         await self.accessor.batch(
             [

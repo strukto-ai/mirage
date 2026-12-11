@@ -31,6 +31,9 @@ FILE = S_IFREG
 # no bytes.
 LINK = S_IFLNK
 
+# The largest modification time MSYNC1 accepts, in epoch nanoseconds.
+MAX_SYNC_MTIME_NS = (1 << 63) - 1
+
 # The most parameters one statement binds: D1 and Durable Objects stop
 # at 100.
 MAX_PARAMS = 100

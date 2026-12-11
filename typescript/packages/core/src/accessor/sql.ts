@@ -12,7 +12,15 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { DEFAULT_CHUNK_SIZE, DIR, LAST_INO, ROOT_INO, SCHEMA, SQL } from '../core/sql/constants.ts'
+import {
+  DEFAULT_CHUNK_SIZE,
+  DIR,
+  LAST_INO,
+  MAX_SYNC_MTIME_NS,
+  ROOT_INO,
+  SCHEMA,
+  SQL,
+} from '../core/sql/constants.ts'
 import { enoent, enotdir } from '../errors/fs.ts'
 import { PathSpec } from '../types.ts'
 import { systemDate } from '../utils/clock.ts'
@@ -176,19 +184,30 @@ export class SqlAccessor extends Accessor {
 
   /** Mark the database as synced, once its sync tables are there. */
   markSynced(): void {
-    SYNCED.add(this.driver)
+    if (!this.synced()) {
+      STAMPS.delete(this.driver)
+      SYNCED.add(this.driver)
+    }
   }
 
   /**
    * The time a write lands at, in nanoseconds: now, past every time a mount
-   * on the driver gave a write before and past `floor`.
+   * on the driver gave a write before and past `floor`. A synced store keeps
+   * future inode stamps local to that inode and advances its shared clock
+   * stamp within the archive range.
    *
    * @param floor a time the write must land past, in nanoseconds
    */
   stamped(floor = 0n): bigint {
     const last = STAMPS.get(this.driver) ?? 0n
-    const ns = stampAfter(last > floor ? last : floor)
-    STAMPS.set(this.driver, ns)
-    return ns
+    if (!this.synced()) {
+      const ns = stampAfter(last > floor ? last : floor)
+      STAMPS.set(this.driver, ns)
+      return ns
+    }
+    let wall = stampAfter(last)
+    if (wall > MAX_SYNC_MTIME_NS) wall = last < MAX_SYNC_MTIME_NS ? last + 1n : 1n
+    STAMPS.set(this.driver, wall)
+    return floor < MAX_SYNC_MTIME_NS && floor >= wall ? floor + 1n : wall
   }
 }
