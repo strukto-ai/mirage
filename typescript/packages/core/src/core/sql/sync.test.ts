@@ -60,8 +60,11 @@ const ENC = new TextEncoder()
 const DEC = new TextDecoder()
 const REPLICA: Replica = { machine: 'm-1', sandboxId: 'sbx-1', incarnation: 'a'.repeat(32) }
 const dirs: string[] = []
+const databases = new Set<DatabaseSync>()
 
 afterEach(() => {
+  for (const db of databases) db.close()
+  databases.clear()
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
@@ -76,6 +79,7 @@ function fileDriver(file?: string): TestDriver {
   const path = file ?? join(mkdtempSync(join(tmpdir(), 'mirage-sql-sync-')), 'db.sqlite')
   if (file === undefined) dirs.push(join(path, '..'))
   const db = new DatabaseSync(path)
+  databases.add(db)
   db.exec('PRAGMA journal_mode = WAL')
   db.exec('PRAGMA synchronous = FULL')
   const driver: TestDriver = {
@@ -112,6 +116,7 @@ function fileDriver(file?: string): TestDriver {
     },
     close: () => {
       db.close()
+      databases.delete(db)
       return Promise.resolve()
     },
   }
