@@ -27,10 +27,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { start } from './server/kit/typescript/index.ts'
-import { notionFake } from './server/notion/fake.ts'
+import { start } from '../world/typescript/src/kit/index.ts'
+import { notionFake } from '../world/typescript/src/services/notion/fake.ts'
 
 const HERE = fileURLToPath(new URL('.', import.meta.url))
+const FIXTURES = fileURLToPath(new URL('./fixtures', import.meta.url))
 const BATTERY = join(HERE, 'cli', 'ntn.json')
 const TARGETS = join(HERE, 'targets.json')
 const NTN_VERSION = '0.21.9'
@@ -155,7 +156,7 @@ async function main(): Promise<void> {
   // Asynchronous on purpose: the fake is served by THIS event loop, so a
   // synchronous spawn below would deadlock the loop that has to answer the
   // child's request.
-  const fake = await start(notionFake, 0)
+  const fake = await start(notionFake, { fixtureRoot: FIXTURES })
   const port = fake.port
   const home = mkdtempSync(join(tmpdir(), 'ntn-conformance-'))
   const env = {

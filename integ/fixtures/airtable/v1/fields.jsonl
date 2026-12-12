@@ -1,0 +1,29 @@
+{"tableId":"tblFeatures000001","id":"fldFeatName000001","name":"Name","type":"singleLineText","description":"Short feature title","seq":0}
+{"tableId":"tblFeatures000001","id":"fldFeatNotes00002","name":"Notes","type":"multilineText","seq":1}
+{"tableId":"tblFeatures000001","id":"fldFeatStatus0003","name":"Status","type":"singleSelect","options":{"choices":[{"id":"selStatusTodo0001","name":"Todo","color":"grayLight2"},{"id":"selStatusDoing002","name":"In progress","color":"blueLight2"},{"id":"selStatusDone0003","name":"Done","color":"greenLight2"}]},"seq":2}
+{"tableId":"tblFeatures000001","id":"fldFeatTags000004","name":"Tags","type":"multipleSelects","options":{"choices":[{"id":"selTagBackend0001","name":"backend","color":"cyanLight2"},{"id":"selTagFrontend002","name":"frontend","color":"purpleLight2"},{"id":"selTagInfra000003","name":"infra","color":"orangeLight2"},{"id":"selTagDocs0000004","name":"docs","color":"yellowLight2"}]},"seq":3}
+{"tableId":"tblFeatures000001","id":"fldFeatPriority05","name":"Priority","type":"number","description":"5 is most urgent","options":{"precision":0},"seq":4}
+{"tableId":"tblFeatures000001","id":"fldFeatShipped006","name":"Shipped","type":"checkbox","options":{"icon":"check","color":"greenBright"},"seq":5}
+{"tableId":"tblFeatures000001","id":"fldFeatDue0000007","name":"Due","type":"date","options":{"dateFormat":{"name":"iso","format":"YYYY-MM-DD"}},"seq":6}
+{"tableId":"tblFeatures000001","id":"fldFeatKickoff008","name":"Kickoff","type":"dateTime","options":{"dateFormat":{"name":"iso","format":"YYYY-MM-DD"},"timeFormat":{"name":"24hour","format":"HH:mm"},"timeZone":"utc"},"seq":7}
+{"tableId":"tblFeatures000001","id":"fldFeatOwner00009","name":"Owner","type":"singleCollaborator","seq":8}
+{"tableId":"tblFeatures000001","id":"fldFeatRelease010","name":"Release","type":"multipleRecordLinks","options":{"linkedTableId":"tblReleases000002","isReversed":false,"prefersSingleRecordLink":true,"inverseLinkFieldId":"fldRelFeatures003"},"seq":9}
+{"tableId":"tblFeatures000001","id":"fldFeatMockups011","name":"Mockups","type":"multipleAttachments","options":{"isReversed":false},"seq":10}
+{"tableId":"tblFeatures000001","id":"fldFeatTicket0012","name":"Ticket","type":"formula","options":{"formula":"\"FT-\" & {fldFeatNumber0014}","isValid":true,"referencedFieldIds":["fldFeatNumber0014"],"result":{"type":"singleLineText"}},"seq":11}
+{"tableId":"tblFeatures000001","id":"fldFeatCreated013","name":"Created","type":"createdTime","options":{"result":{"type":"dateTime","options":{"dateFormat":{"name":"iso","format":"YYYY-MM-DD"},"timeFormat":{"name":"24hour","format":"HH:mm"},"timeZone":"utc"}}},"seq":12}
+{"tableId":"tblFeatures000001","id":"fldFeatNumber0014","name":"Number","type":"autoNumber","seq":13}
+{"tableId":"tblFeatures000001","id":"fldFeatRelDate015","name":"Release date","type":"multipleLookupValues","options":{"isValid":true,"recordLinkFieldId":"fldFeatRelease010","fieldIdInLinkedTable":"fldRelDate0000002","result":{"type":"date","options":{"dateFormat":{"name":"iso","format":"YYYY-MM-DD"}}}},"seq":14}
+{"tableId":"tblFeatures000001","id":"fldFeatModified16","name":"Last modified","type":"lastModifiedTime","options":{"isValid":true,"referencedFieldIds":[],"result":{"type":"dateTime","options":{"dateFormat":{"name":"iso","format":"YYYY-MM-DD"},"timeFormat":{"name":"24hour","format":"HH:mm"},"timeZone":"utc"}}},"seq":15}
+{"tableId":"tblReleases000002","id":"fldRelName0000001","name":"Name","type":"singleLineText","seq":0}
+{"tableId":"tblReleases000002","id":"fldRelDate0000002","name":"Date","type":"date","options":{"dateFormat":{"name":"iso","format":"YYYY-MM-DD"}},"seq":1}
+{"tableId":"tblReleases000002","id":"fldRelFeatures003","name":"Features","type":"multipleRecordLinks","options":{"linkedTableId":"tblFeatures000001","isReversed":false,"prefersSingleRecordLink":false,"inverseLinkFieldId":"fldFeatRelease010"},"seq":2}
+{"tableId":"tblReleases000002","id":"fldRelFeatCount04","name":"Feature count","type":"count","options":{"isValid":true,"recordLinkFieldId":"fldRelFeatures003"},"seq":3}
+{"tableId":"tblReleases000002","id":"fldRelTotalPrio05","name":"Total priority","type":"rollup","description":"SUM(values) of the linked features' Priority; static in the fake","options":{"isValid":true,"recordLinkFieldId":"fldRelFeatures003","fieldIdInLinkedTable":"fldFeatPriority05","referencedFieldIds":[],"result":{"type":"number","options":{"precision":0}}},"seq":4}
+{"tableId":"tblBacklog0000003","id":"fldBackName000001","name":"Name","type":"singleLineText","seq":0}
+{"tableId":"tblBacklog0000003","id":"fldBackPriority02","name":"Priority","type":"number","options":{"precision":0},"seq":1}
+{"tableId":"tblQ3Budget000004","id":"fldBudgetItem0001","name":"Item","type":"singleLineText","seq":0}
+{"tableId":"tblQ3Budget000004","id":"fldBudgetAmount02","name":"Amount","type":"currency","options":{"precision":2,"symbol":"$"},"seq":1}
+{"tableId":"tblQ3Budget000004","id":"fldBudgetShare003","name":"Share","type":"percent","options":{"precision":1},"seq":2}
+{"tableId":"tblQ3Budget000004","id":"fldBudgetApprove4","name":"Approved","type":"checkbox","options":{"icon":"check","color":"greenBright"},"seq":3}
+{"tableId":"tblOldProjects005","id":"fldOldName0000001","name":"Name","type":"singleLineText","seq":0}
+{"tableId":"tblOldProjects005","id":"fldOldYear0000002","name":"Year","type":"number","options":{"precision":0},"seq":1}

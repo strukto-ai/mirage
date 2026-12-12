@@ -88,7 +88,7 @@ async function githubHarness(): Promise<Harness> {
 
 function hfHarness(name: string, segment: string): () => Promise<Harness> {
   return async () => {
-    const repo = await madeRepo(await serve('hf_hub'), segment)
+    const repo = await madeRepo(await serve('hf-hub'), segment)
     await repo.commit({ 'docs/sub/a.txt': 'a\n', 'top.txt': 't\n' })
     await repo.run.recordRequests()
     const vfs = await buildVfs(name, repo.config())

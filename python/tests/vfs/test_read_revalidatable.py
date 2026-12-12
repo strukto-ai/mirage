@@ -84,7 +84,7 @@ from tests.fixtures.graph_drive import DRIVE_NAME, ONEDRIVE, GraphDrive
 from tests.fixtures.handed import ListFn, entry_at
 from tests.fixtures.hf_bucket import HfBucket
 from tests.fixtures.hub_repo import blob_oid, made_repo, xet_hash
-from tests.fixtures.kit_fake import KitRun, LoopThread
+from tests.fixtures.kit_fake import LoopThread, Run
 from tests.fixtures.vfs_io import vfs_over
 
 S3_FAMILY = (
@@ -898,7 +898,7 @@ async def _account(kind: type[A], origin: str) -> A:
     return kind(origin)
 
 
-async def _requests_to(run: KitRun, route: tuple[str, str]) -> int:
+async def _requests_to(run: Run, route: tuple[str, str]) -> int:
     return len(await run.params(*route))
 
 

@@ -32,7 +32,7 @@ C, U, D, X = (
     FileChangeKind.DELETE,
     FileChangeKind.UNKNOWN,
 )
-# The events world's ids (integ/fixtures/notion/events.json).
+# The events world's ids (integ/fixtures/notion/events/).
 P1 = "e1000000-0000-4000-8000-000000000001"
 P2 = "e2000000-0000-4000-8000-000000000002"
 P3 = "e3000000-0000-4000-8000-000000000003"

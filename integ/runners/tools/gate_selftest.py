@@ -1017,7 +1017,8 @@ def selftest_fake_ports() -> None:
     another fake: a fake started without --port next to one that holds
     its default fails to bind, or answers as the wrong service."""
     defaults: dict[str, int] = {}
-    for config in sorted((ROOT / "server").glob("*/config.ts")):
+    services = ROOT.parent / "world" / "typescript" / "src" / "services"
+    for config in sorted(services.glob("*/config.ts")):
         found = re.search(r"defaultPort:\s*(\d+)", config.read_text())
         if found is not None:
             defaults[config.parent.name] = int(found.group(1))
@@ -1050,10 +1051,11 @@ def selftest_fake_ports() -> None:
     clashes += [
         f"{name} defaults to {port}, which CI starts {other} on"
         for other, port_text in re.findall(
-            r"server/(\w+)/main\.ts --port (\d+)", workflow
+            r"cli\.ts serve ([\w-]+)(?: --fixture-root \S+)? --port (\d+)",
+            workflow,
         )
         for name, port in defaults.items()
-        if port == int(port_text) and other != name
+        if port == int(port_text) and other.replace("-", "_") != name
     ]
     check(
         "fake ports: no default is a port CI gives another fake",

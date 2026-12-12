@@ -20,7 +20,7 @@ import type { AirtableConfig } from './config.ts'
 import { AirtableDeltaHook } from './events.ts'
 
 const { CREATE: C, UPDATE: U, DELETE: D, UNKNOWN: X } = FileChangeKind
-// The world integ/fixtures/airtable/events.json seeds: one base holding one
+// The world integ/fixtures/airtable/events/ seeds: one base holding one
 // table, and a page of two payloads.
 const ROADMAP = 'appRoadmap0000001'
 const FEATURES_ID = 'tblFeatures000001'

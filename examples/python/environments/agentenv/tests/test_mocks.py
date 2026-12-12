@@ -266,7 +266,7 @@ async def appending_to_q3(
 
 
 def no_standard_settings() -> str:
-    return '{"settings": []}'
+    return ""
 
 
 async def busy_file(file_id: str) -> dict:

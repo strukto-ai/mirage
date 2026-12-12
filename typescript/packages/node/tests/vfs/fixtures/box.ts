@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { KitRun } from '../../../../core/tests/fixtures/kit_fake.ts'
+import { Run } from '../../../../core/tests/fixtures/kit_fake.ts'
 
 export const TOKEN = 'unit'
 
@@ -43,11 +43,11 @@ function placement(path: string): [string, string] {
  * by, each item named by its path: slash-separated names from All Files.
  */
 export class BoxAccount {
-  readonly run: KitRun
+  readonly run: Run
 
   /** @param origin the Box fake's origin. */
   constructor(origin: string) {
-    this.run = new KitRun(origin, { Authorization: `Bearer ${TOKEN}` })
+    this.run = new Run(origin, { Authorization: `Bearer ${TOKEN}` })
   }
 
   /** Every row the folder `id`'s listing gives, page by page. */

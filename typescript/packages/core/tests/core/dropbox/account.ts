@@ -15,7 +15,7 @@
 import { DropboxAccessor } from '../../../src/accessor/dropbox.ts'
 import { DropboxTokenManager } from '../../../src/core/dropbox/client.ts'
 import type { JsonValue } from '../../../src/types.ts'
-import { KitRun } from '../../fixtures/kit_fake.ts'
+import { Run } from '../../fixtures/kit_fake.ts'
 
 const TOKEN = 'unit'
 
@@ -28,11 +28,11 @@ type DropboxAnswer = Record<string, JsonValue> & { name: string; rev: string; co
  * accessor's calls land on the same account as `run`'s.
  */
 export class DropboxAccount {
-  readonly run: KitRun
+  readonly run: Run
 
   /** @param origin the Dropbox fake's origin. */
   constructor(origin: string) {
-    this.run = new KitRun(origin, { Authorization: `Bearer ${TOKEN}` })
+    this.run = new Run(origin, { Authorization: `Bearer ${TOKEN}` })
   }
 
   /** A Mirage accessor on this account, rooted at `rootPath` when given. */

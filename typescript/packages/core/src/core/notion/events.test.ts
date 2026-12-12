@@ -25,7 +25,7 @@ import { serve } from '../../../tests/fixtures/kit_fake.ts'
 import { NotionEventHook } from './events.ts'
 
 const { CREATE: C, UPDATE: U, DELETE: D, UNKNOWN: X } = FileChangeKind
-// The events world's ids (integ/fixtures/notion/events.json).
+// The events world's ids (integ/fixtures/notion/events/).
 const P1 = 'e1000000-0000-4000-8000-000000000001'
 const P2 = 'e2000000-0000-4000-8000-000000000002'
 const P3 = 'e3000000-0000-4000-8000-000000000003'

@@ -1,0 +1,2 @@
+{"guildId":"100000000000000001","id":"200000000000000001","name":"general","type":0,"topic":"open to the bot","position":0,"seq":0}
+{"guildId":"100000000000000001","id":"200000000000000002","name":"ops","type":0,"topic":"hidden from the bot","position":1,"botHidden":true,"seq":1}

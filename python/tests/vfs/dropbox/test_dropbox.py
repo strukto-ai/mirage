@@ -28,7 +28,7 @@ from mirage import Mount, MountMode, PathSpec, Workspace
 from mirage.vfs.dropbox import DropboxConfig, DropboxVFS
 from mirage.vfs.registry import build_vfs
 from tests.core.dropbox.conftest import TOKEN, DropboxAccount
-from tests.fixtures.kit_fake import KitRun
+from tests.fixtures.kit_fake import Run
 
 FOLDED = ("path", "from_path", "to_path")
 WRITES = ("upload", "delete_v2", "move_v2", "copy_v2", "create_folder_v2")
@@ -249,7 +249,7 @@ def _fold(arg: dict[str, Any]) -> dict[str, Any]:
 
 
 @asynccontextmanager
-async def _folding(run: KitRun) -> AsyncIterator[str]:
+async def _folding(run: Run) -> AsyncIterator[str]:
     """A Dropbox in front of ``run`` that matches paths in any case, as the
     real service does, and yield its origin.
 
@@ -257,7 +257,7 @@ async def _folding(run: KitRun) -> AsyncIterator[str]:
     names are lowercase already: the fake itself matches case exactly.
 
     Args:
-        run (KitRun): the run the requests go on to.
+        run (Run): the run the requests go on to.
     """
     async with aiohttp.ClientSession(auto_decompress=False) as http:
 

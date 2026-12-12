@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { type JsonValue, KitRun } from './kit_fake.ts'
+import { type JsonValue, Run } from './kit_fake.ts'
 
 export const TEAM = 'unit'
 // The bot, in every conversation the fixture holds.
@@ -74,17 +74,17 @@ export interface SlackFields extends SlackOptions {
  * python/tests/fixtures/slack_workspace.py. Kit-only, so node's tests use it
  * too; core's tests/core/slack/workspace.ts adds a Mirage accessor.
  *
- * The world (integ/fixtures/slack/unit.json): ana (U1) and ben (U2), a bot, a
+ * The world (integ/fixtures/slack/unit/): ana (U1) and ben (U2), a bot, a
  * deactivated user and Slackbot; general (C1) holds both people, random (C2)
  * is private to ana, D1 is ana's DM; plan.txt is uploaded in general on
  * 2025-11-05 and shared again in random on 2025-11-07, and general holds three
  * more attachments on 2025-11-08.
  */
 export class SlackWorkspace {
-  readonly run: KitRun
+  readonly run: Run
 
   constructor(origin: string) {
-    this.run = new KitRun(origin, { Authorization: `Bearer ${TOKEN}` })
+    this.run = new Run(origin, { Authorization: `Bearer ${TOKEN}` })
   }
 
   /** Seed the run afresh with a fixture's world and record its requests. */

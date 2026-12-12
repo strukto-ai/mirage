@@ -22,7 +22,7 @@ import pytest_asyncio
 
 from mirage.accessor.hf_buckets import HfBucketsAccessor
 from mirage.vfs.hf_buckets.config import HfBucketsConfig
-from tests.fixtures.kit_fake import KitRun
+from tests.fixtures.kit_fake import Run
 
 BUCKET = "o/b"
 # The run the fake's Xet storage lives in. Content addressed by hash is
@@ -57,7 +57,7 @@ class HfBucket:
     def __init__(self, origin: str, account: str | None = None) -> None:
         self.origin = origin
         self.token = account or f"unit-{uuid.uuid4().hex}"
-        self.run = KitRun(
+        self.run = Run(
             origin, {"Authorization": f"Bearer {self.token}"}, SHARED_RUN
         )
 

@@ -252,7 +252,7 @@ def outlook_origin() -> Iterator[str]:
 def hub_origin() -> Iterator[str]:
     """The integ Hugging Face Hub (model, dataset and space repos) fake's
     origin, one fake for every test that asks."""
-    with serve("hf_hub") as origin:
+    with serve("hf-hub") as origin:
         yield origin
 
 

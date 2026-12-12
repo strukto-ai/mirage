@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { fileURLToPath } from 'node:url'
 import {
   CreateBucketCommand,
   DeleteBucketCommand,
@@ -7,9 +8,9 @@ import {
   ListObjectsV2Command,
   S3Client,
 } from '@aws-sdk/client-s3'
-import { start } from '../server/kit/typescript/index.ts'
-import { slackFake } from '../server/slack/fake.ts'
-import type { C } from '../server/slack/config.ts'
+import { start } from '../../world/typescript/src/kit/index.ts'
+import { slackFake } from '../../world/typescript/src/services/slack/fake.ts'
+import type { C } from '../../world/typescript/src/services/slack/config.ts'
 
 interface Gate {
   entered: boolean
@@ -61,8 +62,7 @@ export async function startMounts(tenants: string[]) {
           },
         })),
     },
-    0,
-    'hosting',
+    { fixture: 'hosting', fixtureRoot: fileURLToPath(new URL('../fixtures', import.meta.url)) },
   )
   try {
     await client.send(new CreateBucketCommand({ Bucket: bucket }))

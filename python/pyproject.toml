@@ -265,6 +265,9 @@ cache-keys = [
   { file = "../rust/vendor/imara-diff/src/**/*.rs" },
 ]
 
+[tool.uv.sources]
+mirageworld = { path = "../world/python", editable = true }
+
 [dependency-groups]
 dev = [
     "aioresponses>=0.7.6",
@@ -283,6 +286,7 @@ dev = [
     "typesafe-sdk>=0.7.5",
     "opentelemetry-sdk>=1.45.2",
     "vulture>=2.16",
+    "mirageworld",
 ]
 
 [tool.pytest.ini_options]
@@ -318,7 +322,7 @@ python_version = "3.12"
 # 27 errors in 5 files, among them six capability slots read off a bare
 # `type` in `gen_specs.py`: the same shape `vfs_facts.ts` was fixed
 # for on the typescript side.
-files = ["mirage", "../scripts"]
+files = ["mirage", "../scripts", "../world/python/mirageworld"]
 ignore_missing_imports = true
 warn_unused_ignores = true
 warn_redundant_casts = true

@@ -29,7 +29,7 @@ from mirage.core.google.config import GoogleConfig
 from mirage.core.google.drive import FOLDER_MIME
 from mirage.utils.clock import Clock
 from mirage.vfs.gmail.config import GmailConfig
-from tests.fixtures.kit_fake import KitRun
+from tests.fixtures.kit_fake import Run
 
 TOKEN = "gws-integ-token"
 FILE_MIME = "application/octet-stream"
@@ -84,7 +84,7 @@ class GoogleAccount:
     """
 
     def __init__(self, origin: str) -> None:
-        self.run = KitRun(origin, {"Authorization": f"Bearer {TOKEN}"})
+        self.run = Run(origin, {"Authorization": f"Bearer {TOKEN}"})
 
     def config(
         self, model: type[Config] = GoogleConfig, **fields: Any
