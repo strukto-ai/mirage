@@ -202,6 +202,32 @@ async def test_rows_loaded_into_trello_name_each_boards_people() -> None:
             await run.close()
 
 
+@pytest.mark.asyncio
+async def test_rows_loaded_into_trello_keep_a_person_on_no_board() -> None:
+    ada = {"id": "m1", "boardId": "b1", "username": "ada", "fullName": "Ada"}
+    rows = {
+        "workspaces": [{"id": "w1", "displayName": "Acme", "name": "acme"}],
+        "boards": [{"id": "b1", "workspaceId": "w1", "name": "Roadmap"}],
+        "members": [ada],
+        "trelloMembers": [{"id": "m9", "username": "cy", "fullName": "Cy"}],
+        "lists": [{"id": "l1", "boardId": "b1", "name": "Doing"}],
+        "cards": [{"id": "c1", "listId": "l1", "name": "fix bug"}],
+        "comments": [
+            {"id": "a1", "cardId": "c1", "memberId": "m9", "text": "done"}
+        ],
+    }
+    with mirageworld.serve("trello") as origin:
+        run = mirageworld.Run(origin, {})
+        try:
+            await run.replace_rows(rows)
+            for members in ([ada], []):
+                await run.replace_rows({"members": members})
+                actions = await run.call("GET", "/cards/c1/actions")
+                assert actions[0]["memberCreator"]["username"] == "cy"
+        finally:
+            await run.close()
+
+
 def test_a_fake_that_cannot_start_fails_with_its_status(
     tmp_path: Path,
 ) -> None:

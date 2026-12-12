@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { Prisma, PrismaClient } from '../../generated/trello/index.js'
-import { exec, one, transaction } from '../../kit/index.ts'
+import { exec, one } from '../../kit/index.ts'
 import type { Dmmf, Fake } from '../../kit/index.ts'
 import { config } from './config.ts'
 import type { C } from './config.ts'
@@ -31,30 +31,28 @@ function resort(counts: Record<string, number>): void {
 }
 
 // Board membership is stated per board in the fixture and the same person sits
-// on two of them, so the global member table an id lookup reads is derived
-// from the link rows rather than restated. It is rebuilt whole, in pk order,
-// which keeps the last statement of a person's name as the hand-written
-// seeder's upsert-per-occurrence did, and drops a person whose last link a
-// row replacement took. Answers how many people the tenant has.
+// on two of them, so the global people table an id lookup reads is derived
+// from the link rows rather than restated. Each link adds its person or
+// renames them, in pk order, which keeps the last statement of a name as the
+// hand-written seeder's upsert-per-occurrence did. Nobody is removed: a person
+// stated in `trelloMembers` and on no board (a past comment's author) stays.
+// Answers how many people the tenant has.
 function deriveMembers(db: Db, tenant: string): number {
-  return transaction(db, () => {
-    exec(db, 'DELETE FROM TrelloMember WHERE tenant = ?', tenant)
-    exec(
-      db,
-      'INSERT INTO TrelloMember (tenant, id, username, fullName) ' +
-        'SELECT tenant, id, username, fullName FROM TrelloBoardMember ' +
-        'WHERE tenant = ? ORDER BY pk ' +
-        'ON CONFLICT (tenant, id) DO UPDATE SET ' +
-        'username = excluded.username, fullName = excluded.fullName',
-      tenant,
-    )
-    const counted = one<{ members: number }>(
-      db,
-      'SELECT COUNT(*) AS members FROM TrelloMember WHERE tenant = ?',
-      tenant,
-    )
-    return counted?.members ?? 0
-  })
+  exec(
+    db,
+    'INSERT INTO TrelloMember (tenant, id, username, fullName) ' +
+      'SELECT tenant, id, username, fullName FROM TrelloBoardMember ' +
+      'WHERE tenant = ? ORDER BY pk ' +
+      'ON CONFLICT (tenant, id) DO UPDATE SET ' +
+      'username = excluded.username, fullName = excluded.fullName',
+    tenant,
+  )
+  const counted = one<{ members: number }>(
+    db,
+    'SELECT COUNT(*) AS members FROM TrelloMember WHERE tenant = ?',
+    tenant,
+  )
+  return counted?.members ?? 0
 }
 
 export const trelloFake: Fake<C> = {
