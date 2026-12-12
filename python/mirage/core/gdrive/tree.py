@@ -18,13 +18,7 @@ from collections.abc import AsyncIterator
 import aiohttp
 
 from mirage.accessor.gdrive import GDriveAccessor
-from mirage.core.gdrive.readdir import (
-    add_views,
-    listed_names,
-    listed_rows,
-    readdir,
-    tab_rows,
-)
+from mirage.core.gdrive.readdir import listed_names, listed_rows, readdir
 from mirage.core.google.client import GoogleApiError
 from mirage.core.google.drive import FOLDER_MIME, DriveFile
 from mirage.types import DirListing, FileStat, FileType, PathSpec
@@ -137,7 +131,6 @@ async def tree(
     path: PathSpec,
     entry: FileStat | None = None,
     limit: int | None = None,
-    readable_views: bool = False,
 ) -> dict[str, FileStat] | None:
     """Every item under a folder, each as its folder's listing renders it,
     read a level at a time (``list_level``): a query per level and corpus
@@ -159,9 +152,8 @@ async def tree(
         path (PathSpec): the directory.
         entry (FileStat | None): what is at the directory.
         limit (int | None): the most entries a walk can still keep.
-        readable_views (bool): include the same text and tab paths as readdir.
     """
-    listed = await readdir(accessor, path, entry, readable_views)
+    listed = await readdir(accessor, path, entry)
     if isinstance(listed, DirListing):
         return None
     found: dict[str, FileStat] = {}
@@ -181,29 +173,13 @@ async def tree(
             return None
         below: dict[str, tuple[str, str | None]] = {}
         for rel, (folder_id, drive_id) in level.items():
-            rows = listed_rows(children[folder_id])
-            if readable_views:
-                add_views(rows)
-            rows.sort(key=lambda row: row.name)
+            rows = sorted(
+                listed_rows(children[folder_id]), key=lambda row: row.name
+            )
             below.update(_placed(found, rel, rows, drive_id))
         level = below
     if limit is not None and len(found) > limit:
         return None
-    if readable_views:
-        tabs = [
-            (key, row)
-            for key, row in found.items()
-            if row.extra.get("drive_view") == "tabs"
-        ]
-        for key, row in tabs:
-            try:
-                children_rows = await tab_rows(accessor, row)
-            except (OSError, aiohttp.ClientError, GoogleApiError) as exc:
-                logger.debug("drive tabs of %s left to the walk: %s", key, exc)
-                return None
-            if limit is not None and len(found) + len(children_rows) > limit:
-                return None
-            _placed(found, key, children_rows, None)
     return found
 
 
@@ -227,10 +203,7 @@ def _placed(
         key = f"{rel}/{row.name}" if rel else row.name
         found[key] = row
         folders.pop(key, None)
-        if (
-            row.type is FileType.DIRECTORY
-            and row.extra.get("drive_view") != "tabs"
-        ):
+        if row.type is FileType.DIRECTORY:
             folders[key] = (
                 str(row.extra["file_id"]),
                 row.extra.get("drive_id") or drive_id,

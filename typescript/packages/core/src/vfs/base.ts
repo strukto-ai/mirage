@@ -133,6 +133,11 @@ export class BaseVFS<A extends Accessor = Accessor> {
   vfsMd = ''
   /** Companion-CLI notes keyed by program; `{cli}` is the installed head. */
   cliMd: Readonly<Record<string, string>> = {}
+  /**
+   * Read-only names looked up in FileStat.extra on explicit request.
+   * These identify the source, so dumps and copies omit them.
+   */
+  readonly statXattrs: ReadonlyMap<string, string> = new Map()
   readonly indexTtl: number = 600
   /**
    * Whether reads of this VFS may be served from / written to the

@@ -18,7 +18,7 @@ import { GoogleApiError } from '../google/client.ts'
 import type { DriveFile } from '../google/drive.ts'
 import { FOLDER_MIME } from '../google/drive.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
-import { addViews, listedNames, listedRows, readdir, tabRows, vfsName } from './readdir.ts'
+import { listedNames, listedRows, readdir, vfsName } from './readdir.ts'
 import { getLogger } from '../../utils/log.ts'
 
 const logger = getLogger('mirage.core.gdrive.tree')
@@ -123,9 +123,8 @@ export async function tree(
   path: PathSpec,
   entry?: FileStat | null,
   limit?: number,
-  readableViews = false,
 ): Promise<Map<string, FileStat> | null> {
-  const listed = await readdir(accessor, path, entry, readableViews)
+  const listed = await readdir(accessor, path, entry)
   if (listed instanceof DirListing) return null
   const found = new Map<string, FileStat>()
   let level = placed(found, '', listed, null)
@@ -149,35 +148,14 @@ export async function tree(
       return null
     const below = new Map<string, [string, string | null]>()
     for (const [rel, [folderId, driveId]] of level) {
-      const rows = listedRows(children.get(folderId) ?? [])
-      if (readableViews) addViews(rows)
-      rows.sort((a, b) => compareCodePoints(a.name, b.name))
+      const rows = listedRows(children.get(folderId) ?? []).sort((a, b) =>
+        compareCodePoints(a.name, b.name),
+      )
       for (const [key, folder] of placed(found, rel, rows, driveId)) below.set(key, folder)
     }
     level = below
   }
   if (limit !== undefined && found.size > limit) return null
-  if (readableViews) {
-    for (const [key, row] of found) {
-      if (row.extra.drive_view !== 'tabs') continue
-      try {
-        const children = await tabRows(accessor, row)
-        if (limit !== undefined && found.size + children.length > limit) return null
-        placed(found, key, children, null)
-      } catch (err) {
-        if (
-          !(
-            err instanceof GoogleApiError ||
-            err instanceof TypeError ||
-            err instanceof DOMException
-          )
-        )
-          throw err
-        logger.debug?.(`drive tabs of ${key} left to the walk: ${String(err)}`)
-        return null
-      }
-    }
-  }
   return found
 }
 
@@ -196,7 +174,7 @@ function placed(
     const key = rel !== '' ? `${rel}/${row.name}` : row.name
     found.set(key, row)
     folders.delete(key)
-    if (row.type === FileType.DIRECTORY && row.extra.drive_view !== 'tabs') {
+    if (row.type === FileType.DIRECTORY) {
       const own = row.extra.drive_id
       folders.set(key, [
         row.extra.file_id as string,

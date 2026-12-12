@@ -77,30 +77,23 @@ class GoogleDriveVFS(BaseVFS):
     index_ttl: float = 86_400
     vfs_md: str = VFS_MD
     cli_md = {"gws": GWS_VFS_MD}
+    stat_xattrs = {"user.gdrive.id": "file_id"}
     whole_word_search: bool = True
     search_needs_walk_limit: bool = True
     supports_snapshot: bool = True
     read_revalidatable: bool = True
 
     reads_ranges: bool = True
-    readable_views: bool = False
 
     def __init__(self, config: GoogleDriveConfig) -> None:
         super().__init__()
         self.config = config
-        self.readable_views = config.readable_views
-        if self.readable_views:
-            self.vfs_md += (
-                "\n- Search read-only `*.gdoc.txt` and `*.gsheet/*.jsonl` views "
-                "(one array of formatted values per row). "
-                "Use the JSON files for structure."
-            )
         self.accessor = GDriveAccessor(self.config, TokenManager(config))
 
     async def readdir(
         self, path: PathSpec, entry: FileStat | None = None
     ) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path, entry, self.readable_views)
+        return await _readdir(self.accessor, path, entry)
 
     async def read(
         self,
@@ -134,9 +127,7 @@ class GoogleDriveVFS(BaseVFS):
         entry: FileStat | None = None,
         limit: int | None = None,
     ) -> dict[str, FileStat] | None:
-        return await _tree(
-            self.accessor, path, entry, limit, self.readable_views
-        )
+        return await _tree(self.accessor, path, entry, limit)
 
     async def write(
         self,
@@ -234,7 +225,7 @@ class GoogleDriveVFS(BaseVFS):
         ignore_case: bool,
         entry: FileStat | None = None,
     ) -> list[PathSpec] | None:
-        if self.readable_views or not whole_word or self.walk_limit < 0:
+        if not whole_word or self.walk_limit < 0:
             return None
         return await _files_containing(self.accessor, text, path, entry)
 

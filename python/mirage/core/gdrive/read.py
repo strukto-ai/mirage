@@ -185,13 +185,7 @@ async def read(
             accessor.drive, file_id, virtual, found, offset, size
         )
     timer = start_op()
-    if found.extra.get("drive_view") == "text":
-        rendered = await accessor.drive.export_text(file_id)
-    elif found.extra.get("drive_view") == "rows":
-        rendered = await accessor.sheets.read_tab(
-            file_id, found.extra["tab_title"]
-        )
-    elif resource_type == "gdrive/gdoc":
+    if resource_type == "gdrive/gdoc":
         rendered = await accessor.docs.read_doc(file_id)
     elif resource_type == "gdrive/gsheet":
         rendered = await accessor.sheets.read_spreadsheet(file_id)

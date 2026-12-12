@@ -14,10 +14,8 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { serve } from '../../../tests/fixtures/kit_fake.ts'
-import { GoogleAccount, TOKEN } from '../../../tests/core/google/account.ts'
+import { GoogleAccount } from '../../../tests/core/google/account.ts'
 import { MountMode, ReadPolicy } from '../../types.ts'
-import { GWS } from '../../commands/cli/builtin/gws/index.ts'
-import { ManualClock } from '../../utils/clock.ts'
 import { md5Hex } from '../../utils/hash.ts'
 import { RAMIndexCacheStore } from '../../cache/index/ram.ts'
 import {
@@ -210,116 +208,36 @@ describe('VFS_MD', () => {
   })
 })
 
-describe('Drive readable views', () => {
-  it('loads just the requested tab and refreshes after CLI and external writes', async () => {
+describe('Drive file IDs', () => {
+  it('resolves read-only IDs from listings without downloading content', async () => {
+    const doc = await account.create('Plan', 'application/vnd.google-apps.document')
+    const sheet = await account.create('Budget', 'application/vnd.google-apps.spreadsheet')
     const folder = await account.folder('team')
-    await account.create('Memo', 'application/vnd.google-apps.document', folder)
-    const sheet = await account.create('Budget', 'application/vnd.google-apps.spreadsheet', folder)
-    const url = `/v4/spreadsheets/${sheet}`
-    const title = "Sam's #1"
-    await account.run.call('POST', url + ':batchUpdate', {
-      json: { requests: [{ addSheet: { properties: { title } } }] },
-    })
-    await account.run.call('POST', url + '/values:batchUpdate', {
-      json: {
-        valueInputOption: 'RAW',
-        data: [{ range: "'Sam''s #1'!A1", values: [['one\nline', 'a,b'], [], [42]] }],
-      },
-    })
-    const clock = new ManualClock(1700000000)
-    const vfs = new GoogleDriveVFS({ ...account.config(), readableViews: true })
-    const ws = new Workspace(
-      { '/gd': vfs },
-      { mode: MountMode.WRITE, cache: {}, clock, read: { policy: ReadPolicy.BOUNDED, ttl: 1 } },
-    )
-    ws.registerCli('gws', GWS, { access_token: TOKEN, api_base: account.run.url })
-    const out = async (cmd: string): Promise<string> => {
-      const result = await ws.shell(cmd)
-      expect([result.exitCode, DEC.decode(result.stderr)], cmd).toEqual([0, ''])
-      return DEC.decode(result.stdout)
-    }
-    try {
-      await account.run.recordRequests()
-      expect(await out('ls /gd/team')).toBe(
-        'Budget.gsheet\nBudget.gsheet.json\nMemo.gdoc.json\nMemo.gdoc.txt\n',
-      )
-      const listing = await account.run.requests()
-      expect(listing.length).toBeGreaterThan(0)
-      expect(listing.every((r) => r.includes('/drive/'))).toBe(true)
-      await account.run.recordRequests()
-      const read = `cat "/gd/team/Budget.gsheet/${title}.jsonl"`
-      const content = '["one\\nline","a,b"]\n[]\n["42"]\n'
-      expect(await out(read)).toBe(content)
-      const calls = await account.run.requests()
-      expect(calls).toHaveLength(2)
-      expect(calls[1]).toContain('/values/')
-      expect(await account.run.params('GET', '/v4/spreadsheets/:id')).toEqual([
-        { fields: 'sheets(properties(sheetId,title,sheetType))' },
-      ])
-      await account.run.recordRequests()
-      expect(await out(read)).toBe(content)
-      expect(await account.run.requests()).toEqual([])
-      const first = 'cat /gd/team/Budget.gsheet/Sheet1.jsonl'
-      expect(await out(first)).toBe('')
-      const native = 'cat /gd/team/Budget.gsheet.json'
-      expect(JSON.parse(await out(native))).toMatchObject({
-        spreadsheetId: sheet,
-      })
-      const params = JSON.stringify({
-        spreadsheetId: sheet,
-        range: 'Sheet1!A1',
-        valueInputOption: 'RAW',
-      })
-      await out(
-        `gws sheets spreadsheets values update --params '${params}' --json '{"values":[["cli"]]}'`,
-      )
-      expect(await out(first)).toBe('["cli"]\n')
-      expect(await out(native)).toContain('"formattedValue":"cli"')
-      await account.run.call('PUT', url + '/values/A1?valueInputOption=RAW', {
-        json: { values: [['other']] },
-      })
-      expect(await out(first)).toBe('["cli"]\n')
-      clock.advance(1.01)
-      expect(await out(first)).toBe('["other"]\n')
-      expect(await out(native)).toContain('"formattedValue":"other"')
-      expect((await out('grep -rlw other /gd')).split('\n')).toContain(
-        '/gd/team/Budget.gsheet/Sheet1.jsonl',
-      )
-      expect((await out('find /gd -type f')).split('\n')).toContain(
-        `/gd/team/Budget.gsheet/${title}.jsonl`,
-      )
-    } finally {
-      await ws.close()
-    }
-  })
-
-  it('keeps real files on name collisions and protects the sources of views', async () => {
-    const doc = await account.create('Report', 'application/vnd.google-apps.document')
-    await account.upload('Report.gdoc.txt', 'real')
-    await account.create('Budget', 'application/vnd.google-apps.spreadsheet')
-    await account.run.call('POST', `/v1/documents/${doc}:batchUpdate`, {
-      json: { requests: [{ insertText: { location: { index: 1 }, text: 'view' } }] },
-    })
-    const vfs = new GoogleDriveVFS({ ...account.config(), readableViews: true })
+    const vfs = new GoogleDriveVFS(account.config())
     const ws = new Workspace({ '/gd': vfs }, { mode: MountMode.WRITE })
+    const path = '/gd/Plan.gdoc.json'
+    const attr = 'user.gdrive.id'
     try {
-      const view = `/gd/Report.gdoc__${doc}.txt`
-      expect(DEC.decode((await ws.shell('cat /gd/Report.gdoc.txt')).stdout)).toBe('real')
-      expect(DEC.decode((await ws.shell(`cat ${view}`)).stdout)).toBe('view')
-      for (const cmd of [
-        `rm ${view}`,
-        `echo x > ${view}`,
-        `mv ${view} /gd/dst`,
-        `mv /gd/Report.gdoc.txt ${view}`,
-        `cp ${view} /gd/copy`,
-        'mkdir /gd/Budget.gsheet/bad',
-        'rm -r /gd/Budget.gsheet',
-        'touch /gd/Budget.gsheet/Sheet1.jsonl',
-      ]) {
-        expect((await ws.shell(cmd)).exitCode, cmd).not.toBe(0)
-      }
-      expect(DEC.decode((await ws.shell(`cat ${view}`)).stdout)).toBe('view')
-      expect(DEC.decode((await ws.shell('ls /gd/Budget.gsheet')).stdout)).toBe('Sheet1.jsonl\n')
+      await account.run.recordRequests()
+      const result = await ws.shell(`getfattr --absolute-names --only-values -n ${attr} ${path}`)
+      expect([result.exitCode, DEC.decode(result.stderr)]).toEqual([0, ''])
+      expect(DEC.decode(result.stdout)).toBe(doc)
+      const calls = await account.run.requests()
+      expect(calls.sort()).toEqual(['GET /drive/v3/drives', 'GET /drive/v3/files'])
+      await account.run.recordRequests()
+      expect(DEC.decode(await ws.vfs.getxattr('/gd/Budget.gsheet.json', attr))).toBe(sheet)
+      expect(DEC.decode(await ws.vfs.getxattr('/gd/team', attr))).toBe(folder)
+      const listing = await ws.shell('ls /gd')
+      expect(DEC.decode(listing.stdout)).toBe('Budget.gsheet.json\nPlan.gdoc.json\nteam\n')
+      expect(await account.run.requests()).toEqual([])
+      await expect(ws.vfs.setxattr(path, attr, ENC.encode('another-id'))).rejects.toMatchObject({
+        code: 'EACCES',
+      })
+      await expect(ws.vfs.removexattr(path, attr)).rejects.toMatchObject({ code: 'EACCES' })
+      await ws.vfs.setxattr(path, 'user.label', ENC.encode('kept'))
+      expect(await ws.vfs.listxattr(path)).toEqual(['user.label'])
+      expect(DEC.decode(await ws.vfs.getxattr(path, attr))).toBe(doc)
+      expect((await ws.shell(`getfattr -n ${attr} /gd`)).exitCode).toBe(1)
     } finally {
       await ws.close()
     }

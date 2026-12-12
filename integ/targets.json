@@ -2161,10 +2161,7 @@
           "path": "/data2",
           "vfs": "gdrive",
           "backend": "gdrive",
-          "root": "xm2",
-          "config": {
-            "readable_views": true
-          }
+          "root": "xm2"
         },
         {
           "path": "/res",

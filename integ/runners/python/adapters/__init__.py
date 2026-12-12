@@ -920,7 +920,6 @@ class GwsService:
                 refresh_token=GWS_TOKEN,
                 api_base=self.url,
                 folder_id=self.folder_ids[mount["path"]],
-                **mount.get("config", {}),
             )
         )
 

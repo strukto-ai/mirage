@@ -5362,9 +5362,16 @@ export class Dispatcher {
     const mark = CALLS.get(name)
     if (mark === undefined) throw enotsup('namespace', name, path)
     await boundary.admit(mark, path, write, {}, issuer)
-    await this.xattrTarget(mount, path)
+    const stat = await this.xattrTarget(mount, path)
     const stored = this.namespace.xattrs(path.virtual)
     const attr = typeof kwargs.name === 'string' ? kwargs.name : ''
+    const field = mount?.vfs.statXattrs.get(attr)
+    if (field !== undefined) {
+      if (write) throw eacces(path.virtual)
+      const value = stat?.extra[field]
+      if (typeof value !== 'string' || !value) throw noXattr(path.virtual)
+      stored.set(attr, new TextEncoder().encode(value))
+    }
     let result: Uint8Array | string[] | null = null
     if (name === 'listxattr') {
       result = [...stored.keys()].sort(compareCodePoints)
@@ -5426,14 +5433,14 @@ export class Dispatcher {
   }
 
   /**
-   * Settle that an attribute op's path exists, which it answers first. A
+   * Check that an attribute target exists and return its backend stat. A
    * link node's own attributes and a directory that exists only in the
    * namespace have no backend behind them; anything else the backend's
    * stat must find, or the op is ENOENT. Mirrors Python's
    * Dispatcher._xattr_target.
    */
-  private async xattrTarget(mount: MountEntry | null, path: PathSpec): Promise<void> {
-    if (this.namespace.isLink(path.virtual)) return
+  private async xattrTarget(mount: MountEntry | null, path: PathSpec): Promise<FileStat | null> {
+    if (this.namespace.isLink(path.virtual)) return null
     let stat: FileStat | null = null
     let missing: unknown = null
     if (mount !== null) {
@@ -5454,7 +5461,7 @@ export class Dispatcher {
         await this.reconciler.onEnoent(mount, 'stat', path.virtual, err)
       }
     }
-    if (stat !== null || this.namespaceResult('stat', path.virtual) instanceof FileStat) return
+    if (stat !== null || this.namespaceResult('stat', path.virtual) instanceof FileStat) return stat
     if (isEnotdir(missing)) throw missing
     throw mount === null ? noMount(path.virtual) : enoent(path.virtual)
   }

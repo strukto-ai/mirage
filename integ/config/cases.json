@@ -141,20 +141,6 @@
       }
     },
     {
-      "id": "google_drive_readable_views",
-      "vfs": "gdrive",
-      "config": {
-        "access_token": "sa-token",
-        "readable_views": true
-      },
-      "expect": {
-        "state": {
-          "access_token": "<REDACTED>",
-          "readable_views": true
-        }
-      }
-    },
-    {
       "id": "google_refresh_grant_still_works",
       "vfs": "gdrive",
       "config": {

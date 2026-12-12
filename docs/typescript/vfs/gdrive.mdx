@@ -38,28 +38,19 @@ await ws.close()
 `MountMode.READ`, `WRITE` or `EXEC`; `EXEC` lets `python3` and `js` run
 scripts from the mount.
 
-### Readable views
+### Use a Drive ID with `gws`
 
-Set `readableViews: true` on the Drive mount to add two read-only views.
-The default listing stays the same when the option is off.
-
-- `Plan.gdoc.txt` contains the [Drive text export](https://developers.google.com/workspace/drive/api/reference/rest/v3/files/export) of `Plan.gdoc.json`. Google limits each export to 10 MB.
-- `Budget.gsheet/April.jsonl` contains the formatted values from the April tab of `Budget.gsheet.json`. Each line is one JSON array. Blank rows inside the data become `[]`. The [Sheets values API](https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets.values/get) omits trailing empty rows and cells.
+Read the ID from the folder listing with `getfattr`. A cold lookup can
+fetch listing metadata. It never downloads the document body.
 
 ```bash
-grep -n 'renewal' /gdrive/Plan.gdoc.txt
-jq -c 'select(.[0] == "6C")' /gdrive/Budget.gsheet/April.jsonl
+id=$(getfattr --absolute-names --only-values -n user.gdrive.id /gdrive/Plan.gdoc.json)
+gws drive files export --params "{\"fileId\":\"$id\",\"mimeType\":\"text/plain\"}"
 ```
 
-Listing a Drive folder adds no requests for these views. Listing a workbook
-fetches tab names and IDs. Reading a tab fetches its values in one request.
-A recursive walk lists the tabs of every workbook it enters. Limit searches
-to the desired extensions to avoid reading both representations.
-
-Use the native JSON files for structure and formulas. Edit the source through
-`gws`. The views follow the mount's read policy for changes by other users.
-If a real file already has a view's name, it keeps that name and the view
-gets an ID suffix.
+`user.gdrive.id` is read-only and available by name on Drive entries,
+including folders. It stays out of attribute dumps and copies. The
+synthetic mount root has no ID.
 
 ### Fields
 
@@ -87,9 +78,6 @@ gets an ID suffix.
 </ResponseField>
 <ResponseField name="folderId" type={"string"}>
   Drive folder ID the `gdrive` mount uses as its root instead of My Drive; it may be a folder in a Shared Drive. Other Google mounts ignore it.
-</ResponseField>
-<ResponseField name="readableViews" type={"boolean"}>
-  Add read-only plain text for Docs and one JSON Lines file per Sheet tab.
 </ResponseField>
 
 Fields marked secret are redacted in snapshots.

@@ -99,6 +99,20 @@
       }
     },
     {
+      "id": "g_native_id_to_gws",
+      "seq": 500007,
+      "targets": [
+        "gdrive"
+      ],
+      "clear_cache": true,
+      "command": "D=$(getfattr --absolute-names --only-values -n user.gdrive.id /data/Plan.gdoc.json) && gws docs documents get --params \"{\\\"documentId\\\":\\\"$D\\\"}\" | jq -r .title",
+      "expect": {
+        "exit": 0,
+        "stdout": "Plan\n",
+        "stderr": ""
+      }
+    },
+    {
       "id": "g_native_gws_parity",
       "seq": 500007,
       "targets": [
@@ -543,20 +557,6 @@
       "expect": {
         "exit": 0,
         "stdout": "samename.txt\nsamename__ID.txt\nold\nsamename.txt\nsamename__ID.txt\nnew\n2\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "g_readable_doc_alongside_json",
-      "seq": 501007,
-      "targets": [
-        "gdrive"
-      ],
-      "clear_cache": true,
-      "command": "D=$(gws drive files create --json '{\"name\":\"Memo\",\"mimeType\":\"application/vnd.google-apps.document\",\"parents\":[\"f00000000000000000000000000000002\"]}' | jq -r .id) && gws docs write --document \"$D\" --text 'hello' >/dev/null && cat /data2/Memo.gdoc.txt && echo && jq -r .title /data2/Memo.gdoc.json && rm /data2/Memo.gdoc.json",
-      "expect": {
-        "exit": 0,
-        "stdout": "hello\nMemo\n",
         "stderr": ""
       }
     }

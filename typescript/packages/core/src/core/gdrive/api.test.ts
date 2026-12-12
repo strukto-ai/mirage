@@ -71,7 +71,6 @@ const DELEGATIONS: { [K in keyof DriveApi]: Delegation & { args: Parameters<Driv
   getFile: { args: ['f2', 'md5Checksum'], wire: drive.getFile, sent: ['f2', 'md5Checksum'] },
   storageQuota: { args: [], wire: drive.storageQuota, sent: [] },
   deleteFile: { args: ['f3'], wire: drive.deleteFile, sent: ['f3'] },
-  exportText: { args: ['f4'], wire: drive.exportText, sent: ['f4'] },
   downloadFile: { args: ['f4', WINDOW], wire: drive.downloadFile, sent: ['f4', WINDOW] },
   downloadFileStream: { args: ['f5'], wire: drive.downloadFileStream, sent: ['f5'] },
   createFolder: { args: ['dir', 'p3'], wire: drive.createFolder, sent: ['dir', 'p3'] },

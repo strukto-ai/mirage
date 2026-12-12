@@ -119,7 +119,6 @@ export const copy = eaccesOnDenied(async function (
 ): Promise<FileStat | null> {
   const entry = handed.entry ?? null
   if (entry === null) throw enoent(src)
-  if (entry.extra.drive_view !== undefined) throw eacces(src)
   const drive = accessor.drive
   const srcNode = nodeOf(entry)
   const dstEntry = await liveRow(accessor, dst, handed.dstEntry)

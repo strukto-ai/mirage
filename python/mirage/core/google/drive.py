@@ -426,11 +426,6 @@ async def delete_file(
     await google_delete(token_manager, url)
 
 
-async def export_text(token_manager: TokenManager, file_id: str) -> bytes:
-    url = f"{drive_base(token_manager)}/files/{file_id}/export?mimeType=text%2Fplain"
-    return await google_get_bytes(token_manager, url)
-
-
 async def download_file(
     token_manager: TokenManager,
     file_id: str,

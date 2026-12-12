@@ -328,7 +328,7 @@ class NamespaceLinks(Protocol):
         ...
 
     def has_xattrs(self, path: str) -> bool:
-        """Whether a caller set an extended attribute on ``path``'s node,
+        """Whether ``path`` may have extended attributes,
         which a client that answers "none" for the rest needs.
 
         Args:

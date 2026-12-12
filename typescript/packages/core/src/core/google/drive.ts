@@ -301,10 +301,6 @@ export async function searchFiles(
   return { ids, complete }
 }
 
-export async function exportText(tm: TokenManager, fileId: string): Promise<Uint8Array> {
-  return googleGetBytes(tm, `${driveBase(tm)}/files/${fileId}/export?mimeType=text%2Fplain`)
-}
-
 export async function downloadFile(
   tm: TokenManager,
   fileId: string,

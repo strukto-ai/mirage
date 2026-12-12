@@ -17,5 +17,4 @@ from mirage.core.google.config import GoogleConfig
 
 
 class GoogleDriveConfig(GoogleConfig):
-    readable_views: bool = False
-    """Add read-only plain text for Docs and one JSON Lines file per Sheet tab."""
+    pass

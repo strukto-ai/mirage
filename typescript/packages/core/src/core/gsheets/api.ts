@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { sheetsBase, type TokenManager, googleGet } from '../google/client.ts'
-import { compactJsonBytes, compactJsonText } from '../render/json.ts'
+import { compactJsonBytes } from '../render/json.ts'
 
 const GRID_DATA_PARAM = 'true'
 // The fields vfs/gsheets/prompt.ts documents. Without a mask every cell also
@@ -30,8 +30,6 @@ const SPREADSHEET_FIELDS =
  */
 export interface SheetsApi {
   readSpreadsheet(spreadsheetId: string): Promise<Uint8Array>
-  listTabs(spreadsheetId: string): Promise<[number, string][]>
-  readTab(spreadsheetId: string, title: string): Promise<Uint8Array>
   readValues(spreadsheetId: string, range: string): Promise<Uint8Array>
 }
 
@@ -61,32 +59,12 @@ export class SheetsClient implements SheetsApi {
 
   /** Read cell values via the Values API. */
   async readValues(spreadsheetId: string, range: string): Promise<Uint8Array> {
-    return compactJsonBytes(await this.values(spreadsheetId, range))
-  }
-
-  async listTabs(spreadsheetId: string): Promise<[number, string][]> {
-    const url = `${sheetsBase(this.tokenManager)}/spreadsheets/${spreadsheetId}`
-    const data = (await googleGet(this.tokenManager, url, {
-      fields: 'sheets(properties(sheetId,title,sheetType))',
-    })) as { sheets?: { properties: { sheetId: number; title: string; sheetType?: string } }[] }
-    return (data.sheets ?? [])
-      .map((sheet) => sheet.properties)
-      .filter((props) => props.sheetType !== 'OBJECT')
-      .map((props) => [props.sheetId, props.title])
-  }
-
-  async readTab(spreadsheetId: string, title: string): Promise<Uint8Array> {
-    const quoted = "'" + title.replaceAll("'", "''") + "'"
-    const data = await this.values(spreadsheetId, quoted)
-    return new TextEncoder().encode(
-      (data.values ?? []).map((row) => compactJsonText(row) + '\n').join(''),
-    )
-  }
-
-  private async values(spreadsheetId: string, range: string): Promise<{ values?: unknown[][] }> {
     const base = sheetsBase(this.tokenManager)
     const segment = encodeURIComponent(range).replaceAll('%3A', ':')
-    const url = `${base}/spreadsheets/${spreadsheetId}/values/${segment}`
-    return (await googleGet(this.tokenManager, url)) as { values?: unknown[][] }
+    const data = await googleGet(
+      this.tokenManager,
+      `${base}/spreadsheets/${spreadsheetId}/values/${segment}`,
+    )
+    return compactJsonBytes(data)
   }
 }

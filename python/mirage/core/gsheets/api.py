@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Protocol
 from urllib.parse import quote
 
 from mirage.core.google.client import TokenManager, google_get, sheets_base
@@ -39,12 +39,6 @@ class SheetsApi(Protocol):
     """
 
     async def read_spreadsheet(self, spreadsheet_id: str) -> bytes: ...
-
-    async def list_tabs(
-        self, spreadsheet_id: str
-    ) -> list[tuple[int, str]]: ...
-
-    async def read_tab(self, spreadsheet_id: str, title: str) -> bytes: ...
 
     async def read_values(self, spreadsheet_id: str, range_: str) -> bytes: ...
 
@@ -87,32 +81,8 @@ class SheetsClient:
         Returns:
             bytes: JSON response as bytes.
         """
-        return compact_json_bytes(await self._values(spreadsheet_id, range_))
-
-    async def list_tabs(self, spreadsheet_id: str) -> list[tuple[int, str]]:
-        base = sheets_base(self.token_manager)
-        data = await google_get(
-            self.token_manager,
-            f"{base}/spreadsheets/{spreadsheet_id}",
-            {"fields": "sheets(properties(sheetId,title,sheetType))"},
-        )
-        return [
-            (props["sheetId"], props["title"])
-            for sheet in data.get("sheets", [])
-            if (props := sheet["properties"]).get("sheetType") != "OBJECT"
-        ]
-
-    async def read_tab(self, spreadsheet_id: str, title: str) -> bytes:
-        quoted = "'" + title.replace("'", "''") + "'"
-        data = await self._values(spreadsheet_id, quoted)
-        return b"".join(
-            compact_json_bytes(row) + b"\n" for row in data.get("values", [])
-        )
-
-    async def _values(
-        self, spreadsheet_id: str, range_: str
-    ) -> dict[str, Any]:
         base = sheets_base(self.token_manager)
         segment = quote(range_, safe="!:'")
         url = f"{base}/spreadsheets/{spreadsheet_id}/values/{segment}"
-        return await google_get(self.token_manager, url)
+        data = await google_get(self.token_manager, url)
+        return compact_json_bytes(data)

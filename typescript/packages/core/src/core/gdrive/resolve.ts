@@ -110,7 +110,6 @@ export async function parentFolder(
 ): Promise<[string, string | null]> {
   if (!stripSlash(path.vfsPath).includes('/')) return rootContext(accessor)
   if (parent === null || parent === undefined) throw enoent(path.virtual)
-  if (parent.extra.drive_view !== undefined) throw eacces(path.virtual)
   if (parent.type !== FileType.DIRECTORY) throw enotdir(path.virtual)
   const driveId = parent.extra.drive_id
   return [parent.extra.file_id as string, typeof driveId === 'string' ? driveId : null]

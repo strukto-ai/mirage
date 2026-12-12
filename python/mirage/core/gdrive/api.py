@@ -72,8 +72,6 @@ class DriveApi(Protocol):
 
     async def delete_file(self, file_id: str) -> None: ...
 
-    async def export_text(self, file_id: str) -> bytes: ...
-
     async def download_file(
         self, file_id: str, window: ByteWindow | None = None
     ) -> bytes: ...
@@ -203,9 +201,6 @@ class DriveClient:
         self, file_id: str
     ) -> AsyncGenerator[bytes, None]:
         return drive.download_file_stream(self.token_manager, file_id)
-
-    async def export_text(self, file_id: str) -> bytes:
-        return await drive.export_text(self.token_manager, file_id)
 
     async def create_folder(self, name: str, parent_id: str) -> dict[str, Any]:
         return await drive.create_folder(self.token_manager, name, parent_id)

@@ -61,6 +61,7 @@ export const GWS_VFS_MD = `- Changes by id (create, export, permissions) go thro
 export class GoogleDriveVFS extends BaseVFS {
   override readonly name: string = VFSName.GDRIVE
   override readonly cachesReads: boolean = true
+  override readonly statXattrs = new Map([['user.gdrive.id', 'file_id']])
   override readonly supportsSnapshot: boolean = true
   override readonly readRevalidatable: boolean = true
   override readonly indexTtl: number = 86_400
@@ -94,10 +95,6 @@ export class GoogleDriveVFS extends BaseVFS {
   constructor(config: GoogleDriveConfig) {
     super()
     this.config = config
-    if (config.readableViews === true) {
-      this.vfsMd +=
-        '\n- Search read-only `*.gdoc.txt` and `*.gsheet/*.jsonl` views (one array of formatted values per row). Use the JSON files for structure.'
-    }
     const tm = new TokenManager(config)
     this.accessor = new GDriveAccessor({ tokenManager: tm })
   }
@@ -105,7 +102,7 @@ export class GoogleDriveVFS extends BaseVFS {
   override readonly readsRanges: boolean = true
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {
-    return gdriveReaddir(this.accessor, path, handed?.entry, this.config.readableViews)
+    return gdriveReaddir(this.accessor, path, handed?.entry)
   }
 
   override read(
@@ -138,7 +135,7 @@ export class GoogleDriveVFS extends BaseVFS {
   }
 
   override readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
-    return gdriveTree(this.accessor, path, handed?.entry, handed?.limit, this.config.readableViews)
+    return gdriveTree(this.accessor, path, handed?.entry, handed?.limit)
   }
 
   override write(
@@ -202,8 +199,7 @@ export class GoogleDriveVFS extends BaseVFS {
     opts: { wholeWord: boolean; ignoreCase: boolean },
     handed?: Handed,
   ): Promise<PathSpec[] | null> {
-    if (this.config.readableViews === true || !opts.wholeWord || this.walkLimit < 0)
-      return Promise.resolve(null)
+    if (!opts.wholeWord || this.walkLimit < 0) return Promise.resolve(null)
     return gdriveFilesContaining(this.accessor, text, path, handed?.entry)
   }
 

@@ -223,7 +223,7 @@ export class NamespaceReader implements NamespaceLinks {
     )
   }
 
-  /** Whether a caller set an extended attribute on a path (already followed) the session sees. */
+  /** Whether a visible path (already followed) may have extended attributes. */
   hasXattrs(path: string): boolean {
     return this.links !== null && this.visible(path) && this.links.hasXattrs(path)
   }

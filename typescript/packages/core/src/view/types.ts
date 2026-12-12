@@ -207,7 +207,7 @@ export interface NamespaceLinks {
   // The names of the links directly under `directory`, which a listing's
   // link marks need; a link prefix resolves first, as the listing does.
   linkNamesUnder(directory: string): Set<string>
-  // Whether a caller set an extended attribute on `path`'s node (already
+  // Whether `path` may have extended attributes (already
   // followed), which a client that answers "none" for the rest needs.
   hasXattrs(path: string): boolean
 }

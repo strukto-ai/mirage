@@ -20,9 +20,9 @@ import { type DriveFile, FOLDER_MIME, MIME_TO_EXT } from '../google/drive.ts'
 import { driveFingerprint } from './fingerprint.ts'
 import { rootContext } from './resolve.ts'
 import { contentTypeForPath } from '../../utils/filetype.ts'
-import { NAME_MAX_BYTES, byteLength, pathSafeName, truncateBytes } from '../../utils/sanitize.ts'
+import { NAME_MAX_BYTES, byteLength, truncateBytes } from '../../utils/sanitize.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
-import { eacces, enotdir, enoent } from '../../errors/fs.ts'
+import { enotdir, enoent } from '../../errors/fs.ts'
 import { stripSlash } from '../../utils/slash.ts'
 import { getLogger } from '../../utils/log.ts'
 
@@ -257,7 +257,6 @@ export async function liveRow(
   entry: FileStat | null | undefined,
 ): Promise<FileStat | null> {
   if (entry === null || entry === undefined) return null
-  if (entry.extra.drive_view !== undefined) throw eacces(path.virtual)
   const folders = entry.extra.parents as string[] | undefined
   const folder = folders?.[0]
   if (folders === undefined || folder === undefined) return entry
@@ -278,49 +277,6 @@ export async function liveRow(
   return listedRows(files).find((one) => one.name === entry.name) ?? null
 }
 
-function viewName(name: string, source: string, taken: Set<string>): string {
-  if (taken.has(name) || byteLength(name) > NAME_MAX_BYTES) {
-    name = alias({ id: source, name }, name, taken)
-  }
-  taken.add(name)
-  return name
-}
-
-/** Reserve every real filename before assigning read-only views. */
-export function addViews(rows: FileStat[]): void {
-  const taken = new Set(rows.map((row) => row.name))
-  for (const row of rows.slice()) {
-    const kind = row.extra.resource_type
-    if (kind !== 'gdrive/gdoc' && kind !== 'gdrive/gsheet') continue
-    const doc = kind === 'gdrive/gdoc'
-    const base = row.name.slice(0, -'.json'.length)
-    const name = viewName(doc ? base + '.txt' : base, row.extra.file_id as string, taken)
-    rows.push(
-      row.with({
-        name,
-        type: doc ? FileType.FILE : FileType.DIRECTORY,
-        content: doc ? contentTypeForPath(name) : null,
-        extra: { ...row.extra, drive_view: doc ? 'text' : 'tabs' },
-      }),
-    )
-  }
-}
-
-export async function tabRows(accessor: GDriveAccessor, entry: FileStat): Promise<FileStat[]> {
-  const tabs = await accessor.sheets.listTabs(entry.extra.file_id as string)
-  const taken = new Set<string>()
-  const rows = tabs.map(([tabId, title]) => {
-    const name = viewName(pathSafeName(title) + '.jsonl', String(tabId), taken)
-    return entry.with({
-      name,
-      type: FileType.FILE,
-      content: contentTypeForPath(name),
-      extra: { ...entry.extra, drive_view: 'rows', tab_title: title },
-    })
-  })
-  return rows.sort((a, b) => compareCodePoints(a.name, b.name))
-}
-
 /**
  * A folder's children, each as `stat` answers it. The mount root lists the
  * scoped folder, or My Drive and the Shared Drives the account sees; any
@@ -330,7 +286,6 @@ export async function readdir(
   accessor: GDriveAccessor,
   path: PathSpec,
   entry?: FileStat | null,
-  readableViews = false,
 ): Promise<FileStat[] | DirListing> {
   const target = path.pattern !== null ? path.dir : path
   const atRoot = stripSlash(target.vfsPath) === ''
@@ -345,8 +300,6 @@ export async function readdir(
     // error, so the listing that named it decides: opendir(2) says ENOTDIR
     // for `ls /data/a.txt/x`.
     throw enotdir(path.virtual)
-  } else if (entry.extra.drive_view === 'tabs') {
-    return tabRows(accessor, entry)
   } else {
     folderId = entry.extra.file_id as string
     const entryDriveId = entry.extra.drive_id
@@ -392,7 +345,6 @@ export async function readdir(
       )
     }
   }
-  if (readableViews) addViews(rows)
   // Deterministic vfs order: glob expansion and walkers follow readdir
   // order, so sort by rendered filename (Drive returns modifiedTime desc).
   // Codepoint compare, not localeCompare: python sorts by codepoint and the
