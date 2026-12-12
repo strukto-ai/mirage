@@ -112,9 +112,9 @@
       ],
       "command": "gws drive files get --params '{}'",
       "expect": {
-        "exit": 2,
-        "stdout": "",
-        "stderr": "--params must contain fileId\n"
+        "exit": 3,
+        "stdout": "{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"Required path parameter fileId is missing. Provide it via --params\",\n    \"reason\": \"validationError\"\n  }\n}\n",
+        "stderr": "error[validation]: Required path parameter fileId is missing. Provide it via --params\n"
       }
     },
     {
@@ -125,9 +125,9 @@
       ],
       "command": "gws drive files list --page-limit x",
       "expect": {
-        "exit": 2,
-        "stdout": "",
-        "stderr": "--page-limit must be a whole number, got 'x'\n"
+        "exit": 3,
+        "stdout": "{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"error: invalid value 'x' for '--page-limit <N>': invalid digit found in string\\n\\nFor more information, try '--help'.\\n\",\n    \"reason\": \"validationError\"\n  }\n}\n",
+        "stderr": "error[validation]: error: invalid value 'x' for '--page-limit <N>': invalid digit found in string\n\nFor more information, try '--help'.\n\n"
       }
     },
     {
@@ -149,11 +149,115 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}'",
+      "command": "gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}' --output /scratch/plan.txt && cat /scratch/plan.txt",
       "expect": {
         "exit": 0,
-        "stdout": "hello gdoc",
+        "stdout": "{\n  \"bytes\": 10,\n  \"mimeType\": \"text/plain\",\n  \"saved_file\": \"/scratch/plan.txt\",\n  \"status\": \"success\"\n}\nhello gdoc",
         "stderr": ""
+      }
+    },
+    {
+      "id": "gw_export_default",
+      "seq": 563011,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "cd /scratch && gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}' && cat download.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\n  \"bytes\": 10,\n  \"mimeType\": \"text/plain\",\n  \"saved_file\": \"download.txt\",\n  \"status\": \"success\"\n}\nhello gdoc",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_export_formats",
+      "seq": 563011,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "cd /scratch && gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}' --format csv && gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}' --format table && gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}' --format yaml",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"bytes\":10,\"mimeType\":\"text/plain\",\"saved_file\":\"download.txt\",\"status\":\"success\"}\nbytes       10\nmimeType    text/plain\nsaved_file  download.txt\nstatus      success\n\n\nbytes: 10\nmimeType: \"text/plain\"\nsaved_file: \"download.txt\"\nstatus: \"success\"\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_export_outside_cwd",
+      "seq": 563011,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "cd /scratch && gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}' -o ../outside.txt",
+      "expect": {
+        "exit": 3,
+        "stdout": "{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"--output '../outside.txt' resolves to '/outside.txt' which is outside the current directory\",\n    \"reason\": \"validationError\"\n  }\n}\n",
+        "stderr": "error[validation]: --output '../outside.txt' resolves to '/outside.txt' which is outside the current directory\n"
+      }
+    },
+    {
+      "id": "gw_export_preview",
+      "seq": 563011,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "cd /scratch && gws drive files export --params '{\"fileId\":\"test_id\",\"mimeType\":\"text/plain\"}' --dry-run -o preview.txt | jq -c '[.dry_run,.method,.query_params,(.url | endswith(\"/files/test%5Fid/export\"))]' && test ! -e preview.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "[true,\"GET\",[[\"mimeType\",\"text/plain\"]],true]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_export_missing_folder",
+      "seq": 563011,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "cd /scratch && gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}' --output missing/plan.txt",
+      "expect": {
+        "exit": 5,
+        "stdout": "{\n  \"error\": {\n    \"code\": 500,\n    \"message\": \"Failed to create output file: No such file or directory (os error 2)\",\n    \"reason\": \"internalError\"\n  }\n}\n",
+        "stderr": "error: Failed to create output file\n"
+      }
+    },
+    {
+      "id": "gw_list_default",
+      "seq": 563011,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws drive files list --params '{\"fields\":\"nextPageToken,files(name)\",\"pageSize\":1,\"orderBy\":\"name\"}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\n  \"files\": [\n    {\n      \"name\": \"Launch Deck\"\n    }\n  ],\n  \"nextPageToken\": \"1\"\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_list_page_all",
+      "seq": 563011,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws drive files list --params '{\"fields\":\"nextPageToken,files(name)\",\"pageSize\":1,\"orderBy\":\"name\"}' --page-all --page-limit 2 --page-delay 0",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"files\":[{\"name\":\"Launch Deck\"}],\"nextPageToken\":\"1\"}\n{\"files\":[{\"name\":\"Metrics\"}],\"nextPageToken\":\"2\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_media_missing",
+      "seq": 563011,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws drive files get --params '{\"fileId\":\"nope\",\"alt\":\"media\"}'",
+      "expect": {
+        "exit": 1,
+        "stdout": "{\n  \"error\": {\n    \"code\": 404,\n    \"message\": \"File not found: nope.\",\n    \"reason\": \"notFound\"\n  }\n}\n",
+        "stderr": "error[api]: File not found: nope.\n"
       }
     },
     {
@@ -384,7 +488,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws drive files get --params '{\"fileId\": \"nope\"}' 2>&1 | grep -c 'File not found'",
+      "command": "gws drive files get --params '{\"fileId\": \"nope\"}' 2>/dev/null | jq -r .error.message | grep -c 'File not found'",
       "expect": {
         "exit": 0,
         "stdout": "1\n",
@@ -397,7 +501,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws sheets spreadsheets batchUpdate --params '{\"spreadsheetId\": \"sheet000000000000000000000000000000000000001\"}' --json '{\"requests\": [{\"bogusRequest\": {}}]}' 2>&1 | grep 'Cannot find field' | grep -c bogusRequest",
+      "command": "gws sheets spreadsheets batchUpdate --params '{\"spreadsheetId\": \"sheet000000000000000000000000000000000000001\"}' --json '{\"requests\": [{\"bogusRequest\": {}}]}' 2>/dev/null | jq -r .error.message | grep 'Cannot find field' | grep -c bogusRequest",
       "expect": {
         "exit": 0,
         "stdout": "1\n",
@@ -709,7 +813,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws calendar events patch --params '{\"calendarId\":\"primary\",\"eventId\":\"nosuchevent\"}' --json '{\"summary\":\"x\"}' 2>&1 | grep -c 'Not Found' ",
+      "command": "gws calendar events patch --params '{\"calendarId\":\"primary\",\"eventId\":\"nosuchevent\"}' --json '{\"summary\":\"x\"}' 2>/dev/null | jq -r .error.message | grep -c 'Not Found' ",
       "expect": {
         "exit": 0,
         "stdout": "1\n",
@@ -735,7 +839,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws calendar events list --params '{\"calendarId\":\"primary\",\"timeMin\":\"2026-02-11T00:00:00+08:00\",\"timeMax\":\"2026-02-12T00:00:00+08:00\",\"orderBy\":\"startTime\",\"maxResults\":2}' | jq -r '.items | length'",
+      "command": "gws calendar events list --page-all --page-delay 0 --params '{\"calendarId\":\"primary\",\"timeMin\":\"2026-02-11T00:00:00+08:00\",\"timeMax\":\"2026-02-12T00:00:00+08:00\",\"orderBy\":\"startTime\",\"maxResults\":2}' | jq -r '.items | length'",
       "expect": {
         "exit": 0,
         "stdout": "2\n1\n",
@@ -787,7 +891,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws forms forms get --params '{\"formId\":\"nope\"}' 2>&1 | grep -ci 'not found' ",
+      "command": "gws forms forms get --params '{\"formId\":\"nope\"}' 2>/dev/null | jq -r .error.message | grep -ci 'not found' ",
       "expect": {
         "exit": 0,
         "stdout": "1\n",
@@ -800,7 +904,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws calendar events list --params '{\"calendarId\":\"primary\",\"timeMin\":\"2026-02-11T00:00:00+08:00\",\"timeMax\":\"2026-02-12T00:00:00+08:00\",\"orderBy\":\"startTime\",\"maxResults\":2}' | jq -r '.items[].summary'",
+      "command": "gws calendar events list --page-all --page-delay 0 --params '{\"calendarId\":\"primary\",\"timeMin\":\"2026-02-11T00:00:00+08:00\",\"timeMax\":\"2026-02-12T00:00:00+08:00\",\"orderBy\":\"startTime\",\"maxResults\":2}' | jq -r '.items[].summary'",
       "expect": {
         "exit": 0,
         "stdout": "Conference Offsite\nPublic Holiday\nPhD Dissertation Defense\n",
@@ -865,7 +969,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws calendar events insert --params '{\"calendarId\":\"en.usa#holiday@group.v.calendar.google.com\"}' --json '{\"summary\":\"Nope\",\"start\":{\"date\":\"2026-02-20\"},\"end\":{\"date\":\"2026-02-21\"}}' 2>&1 | grep -c 'writer access'",
+      "command": "gws calendar events insert --params '{\"calendarId\":\"en.usa#holiday@group.v.calendar.google.com\"}' --json '{\"summary\":\"Nope\",\"start\":{\"date\":\"2026-02-20\"},\"end\":{\"date\":\"2026-02-21\"}}' 2>/dev/null | jq -r .error.message | grep -c 'writer access'",
       "expect": {
         "exit": 0,
         "stdout": "1\n",
@@ -1030,7 +1134,7 @@
     },
     {
       "id": "gw_drive_unknown_query_field_is_a_400_not_a_500",
-      "command": "gws drive files list --params \"{\\\"q\\\": \\\"hue = true\\\"}\" 2>&1 | grep -c 'unsupported query field: hue'",
+      "command": "gws drive files list --params \"{\\\"q\\\": \\\"hue = true\\\"}\" 2>/dev/null | jq -r .error.message | grep -c 'unsupported query field: hue'",
       "expect": {
         "exit": 0,
         "stdout": "1\n",
@@ -1043,7 +1147,7 @@
     },
     {
       "id": "gw_calendar_insert_malformed_time_is_a_400",
-      "command": "gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"summary\":\"Malformed\",\"start\":{\"dateTime\":\"not-a-date\"},\"end\":{\"dateTime\":\"not-a-date\"}}' 2>&1 | grep -c 'Bad Request'",
+      "command": "gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"summary\":\"Malformed\",\"start\":{\"dateTime\":\"not-a-date\"},\"end\":{\"dateTime\":\"not-a-date\"}}' 2>/dev/null | jq -r .error.message | grep -c 'Bad Request'",
       "expect": {
         "exit": 0,
         "stdout": "1\n",
@@ -1069,7 +1173,7 @@
     },
     {
       "id": "gw_calendar_insert_offset_free_time_needs_a_zone",
-      "command": "gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"summary\":\"Zoneless refused\",\"start\":{\"dateTime\":\"2026-03-07T09:00:00\"},\"end\":{\"dateTime\":\"2026-03-07T10:00:00\"}}' 2>&1 | grep -c 'Missing time zone definition for start time'",
+      "command": "gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"summary\":\"Zoneless refused\",\"start\":{\"dateTime\":\"2026-03-07T09:00:00\"},\"end\":{\"dateTime\":\"2026-03-07T10:00:00\"}}' 2>/dev/null | jq -r .error.message | grep -c 'Missing time zone definition for start time'",
       "expect": {
         "exit": 0,
         "stdout": "1\n",
@@ -1082,7 +1186,7 @@
     },
     {
       "id": "gw_calendar_insert_unknown_zone_is_a_400",
-      "command": "gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"summary\":\"Martian\",\"start\":{\"dateTime\":\"2026-03-07T09:00:00\",\"timeZone\":\"Mars/Olympus\"},\"end\":{\"dateTime\":\"2026-03-07T10:00:00\",\"timeZone\":\"Mars/Olympus\"}}' 2>&1 | grep -c 'Invalid time zone definition for start time'",
+      "command": "gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"summary\":\"Martian\",\"start\":{\"dateTime\":\"2026-03-07T09:00:00\",\"timeZone\":\"Mars/Olympus\"},\"end\":{\"dateTime\":\"2026-03-07T10:00:00\",\"timeZone\":\"Mars/Olympus\"}}' 2>/dev/null | jq -r .error.message | grep -c 'Invalid time zone definition for start time'",
       "expect": {
         "exit": 0,
         "stdout": "1\n",
@@ -1095,7 +1199,7 @@
     },
     {
       "id": "gw_calendar_insert_impossible_all_day_date_is_a_400",
-      "command": "gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"summary\":\"Leap\",\"start\":{\"date\":\"2026-02-30\"},\"end\":{\"date\":\"2026-03-01\"}}' 2>&1 | grep -c 'Bad Request'",
+      "command": "gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"summary\":\"Leap\",\"start\":{\"date\":\"2026-02-30\"},\"end\":{\"date\":\"2026-03-01\"}}' 2>/dev/null | jq -r .error.message | grep -c 'Bad Request'",
       "expect": {
         "exit": 0,
         "stdout": "1\n",
@@ -1108,7 +1212,7 @@
     },
     {
       "id": "gw_calendar_patch_malformed_time_keeps_the_event",
-      "command": "ID=$(gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"summary\":\"Patch Guard\",\"start\":{\"dateTime\":\"2026-03-08T09:00:00+08:00\"},\"end\":{\"dateTime\":\"2026-03-08T10:00:00+08:00\"}}' | jq -r .id); gws calendar events patch --params \"{\\\"calendarId\\\":\\\"primary\\\",\\\"eventId\\\":\\\"$ID\\\"}\" --json '{\"start\":{\"dateTime\":\"not-a-date\"}}' 2>&1 | grep -c 'Bad Request'; gws calendar events get --params \"{\\\"calendarId\\\":\\\"primary\\\",\\\"eventId\\\":\\\"$ID\\\"}\" | jq -r '.start.dateTime'",
+      "command": "ID=$(gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"summary\":\"Patch Guard\",\"start\":{\"dateTime\":\"2026-03-08T09:00:00+08:00\"},\"end\":{\"dateTime\":\"2026-03-08T10:00:00+08:00\"}}' | jq -r .id); gws calendar events patch --params \"{\\\"calendarId\\\":\\\"primary\\\",\\\"eventId\\\":\\\"$ID\\\"}\" --json '{\"start\":{\"dateTime\":\"not-a-date\"}}' 2>/dev/null | jq -r .error.message | grep -c 'Bad Request'; gws calendar events get --params \"{\\\"calendarId\\\":\\\"primary\\\",\\\"eventId\\\":\\\"$ID\\\"}\" | jq -r '.start.dateTime'",
       "expect": {
         "exit": 0,
         "stdout": "1\n2026-03-08T09:00:00+08:00\n",
@@ -1125,7 +1229,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "F=$(gws drive files create --json '{\"name\":\"Parent Probe\",\"mimeType\":\"text/plain\"}' | jq -r .id); gws drive files update --params \"{\\\"fileId\\\":\\\"$F\\\",\\\"addParents\\\":\\\"NHL-B2B-Analysis\\\",\\\"removeParents\\\":\\\"root\\\"}\" --json '{\"name\":\"Parent Probe\"}' 2>&1 | grep -c 'File not found: NHL-B2B-Analysis.'",
+      "command": "F=$(gws drive files create --json '{\"name\":\"Parent Probe\",\"mimeType\":\"text/plain\"}' | jq -r .id); gws drive files update --params \"{\\\"fileId\\\":\\\"$F\\\",\\\"addParents\\\":\\\"NHL-B2B-Analysis\\\",\\\"removeParents\\\":\\\"root\\\"}\" --json '{\"name\":\"Parent Probe\"}' 2>/dev/null | jq -r .error.message | grep -c 'File not found: NHL-B2B-Analysis.'",
       "expect": {
         "exit": 0,
         "stdout": "1\n",
@@ -1151,7 +1255,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "F=$(gws drive files create --json '{\"name\":\"Child Probe\",\"mimeType\":\"text/plain\"}' | jq -r .id); G=$(gws drive files create --json '{\"name\":\"Not A Folder\",\"mimeType\":\"text/plain\"}' | jq -r .id); gws drive files update --params \"{\\\"fileId\\\":\\\"$F\\\",\\\"addParents\\\":\\\"$G\\\",\\\"removeParents\\\":\\\"root\\\"}\" --json '{\"name\":\"Child Probe\"}' 2>&1 | grep -c 'The specified parent is not a folder.'",
+      "command": "F=$(gws drive files create --json '{\"name\":\"Child Probe\",\"mimeType\":\"text/plain\"}' | jq -r .id); G=$(gws drive files create --json '{\"name\":\"Not A Folder\",\"mimeType\":\"text/plain\"}' | jq -r .id); gws drive files update --params \"{\\\"fileId\\\":\\\"$F\\\",\\\"addParents\\\":\\\"$G\\\",\\\"removeParents\\\":\\\"root\\\"}\" --json '{\"name\":\"Child Probe\"}' 2>/dev/null | jq -r .error.message | grep -c 'The specified parent is not a folder.'",
       "expect": {
         "exit": 0,
         "stdout": "1\n",
@@ -1190,7 +1294,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws drive files create --json '{\"name\":\"Orphan Probe\",\"mimeType\":\"text/plain\",\"parents\":[\"NHL-B2B-Analysis\"]}' 2>&1 | grep -c 'File not found: NHL-B2B-Analysis.'; gws drive files list --params \"{\\\"q\\\": \\\"name = 'Orphan Probe'\\\"}\" | jq '.files | length'",
+      "command": "gws drive files create --json '{\"name\":\"Orphan Probe\",\"mimeType\":\"text/plain\",\"parents\":[\"NHL-B2B-Analysis\"]}' 2>/dev/null | jq -r .error.message | grep -c 'File not found: NHL-B2B-Analysis.'; gws drive files list --params \"{\\\"q\\\": \\\"name = 'Orphan Probe'\\\"}\" | jq '.files | length'",
       "expect": {
         "exit": 0,
         "stdout": "1\n0\n",
@@ -1203,7 +1307,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "A=$(gws drive files create --json '{\"name\":\"Twin A\",\"mimeType\":\"application/vnd.google-apps.folder\"}' | jq -r .id); B=$(gws drive files create --json '{\"name\":\"Twin B\",\"mimeType\":\"application/vnd.google-apps.folder\"}' | jq -r .id); gws drive files create --json \"{\\\"name\\\":\\\"Twin\\\",\\\"mimeType\\\":\\\"text/plain\\\",\\\"parents\\\":[\\\"$A\\\",\\\"$B\\\"]}\" 2>&1 | grep -c 'Increasing the number of parents is not allowed'",
+      "command": "A=$(gws drive files create --json '{\"name\":\"Twin A\",\"mimeType\":\"application/vnd.google-apps.folder\"}' | jq -r .id); B=$(gws drive files create --json '{\"name\":\"Twin B\",\"mimeType\":\"application/vnd.google-apps.folder\"}' | jq -r .id); gws drive files create --json \"{\\\"name\\\":\\\"Twin\\\",\\\"mimeType\\\":\\\"text/plain\\\",\\\"parents\\\":[\\\"$A\\\",\\\"$B\\\"]}\" 2>/dev/null | jq -r .error.message | grep -c 'Increasing the number of parents is not allowed'",
       "expect": {
         "exit": 0,
         "stdout": "1\n",
@@ -1216,7 +1320,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "F=$(gws drive files create --json '{\"name\":\"Copy Source\",\"mimeType\":\"text/plain\"}' | jq -r .id); gws drive files copy --params \"{\\\"fileId\\\":\\\"$F\\\"}\" --json '{\"parents\":[\"NHL-B2B-Analysis\"]}' 2>&1 | grep -c 'File not found: NHL-B2B-Analysis.'",
+      "command": "F=$(gws drive files create --json '{\"name\":\"Copy Source\",\"mimeType\":\"text/plain\"}' | jq -r .id); gws drive files copy --params \"{\\\"fileId\\\":\\\"$F\\\"}\" --json '{\"parents\":[\"NHL-B2B-Analysis\"]}' 2>/dev/null | jq -r .error.message | grep -c 'File not found: NHL-B2B-Analysis.'",
       "expect": {
         "exit": 0,
         "stdout": "1\n",
@@ -1229,7 +1333,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "R=$(gws drive files get --params '{\"fileId\": \"root\"}' | jq -r .id); A=$(gws drive files create --json '{\"name\":\"Loop Outer\",\"mimeType\":\"application/vnd.google-apps.folder\"}' | jq -r .id); B=$(gws drive files create --json \"{\\\"name\\\":\\\"Loop Inner\\\",\\\"mimeType\\\":\\\"application/vnd.google-apps.folder\\\",\\\"parents\\\":[\\\"$A\\\"]}\" | jq -r .id); gws drive files update --params \"{\\\"fileId\\\":\\\"$A\\\",\\\"addParents\\\":\\\"$B\\\",\\\"removeParents\\\":\\\"root\\\"}\" --json '{\"name\":\"Loop Outer\"}' 2>&1 | grep -c 'Bad Request'; gws drive files get --params \"{\\\"fileId\\\":\\\"$A\\\",\\\"fields\\\":\\\"parents\\\"}\" | jq -c --arg r \"$R\" '.parents == [$r]'",
+      "command": "R=$(gws drive files get --params '{\"fileId\": \"root\"}' | jq -r .id); A=$(gws drive files create --json '{\"name\":\"Loop Outer\",\"mimeType\":\"application/vnd.google-apps.folder\"}' | jq -r .id); B=$(gws drive files create --json \"{\\\"name\\\":\\\"Loop Inner\\\",\\\"mimeType\\\":\\\"application/vnd.google-apps.folder\\\",\\\"parents\\\":[\\\"$A\\\"]}\" | jq -r .id); gws drive files update --params \"{\\\"fileId\\\":\\\"$A\\\",\\\"addParents\\\":\\\"$B\\\",\\\"removeParents\\\":\\\"root\\\"}\" --json '{\"name\":\"Loop Outer\"}' 2>/dev/null | jq -r .error.message | grep -c 'Bad Request'; gws drive files get --params \"{\\\"fileId\\\":\\\"$A\\\",\\\"fields\\\":\\\"parents\\\"}\" | jq -c --arg r \"$R\" '.parents == [$r]'",
       "expect": {
         "exit": 0,
         "stdout": "1\ntrue\n",
@@ -1242,7 +1346,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "F=$(gws drive files create --json '{\"name\":\"Body Probe\",\"mimeType\":\"text/plain\"}' | jq -r .id); gws drive files update --params \"{\\\"fileId\\\":\\\"$F\\\"}\" --json '{\"parents\":[\"root\"]}' 2>&1 | grep -c 'The parents field is not directly writable'",
+      "command": "F=$(gws drive files create --json '{\"name\":\"Body Probe\",\"mimeType\":\"text/plain\"}' | jq -r .id); gws drive files update --params \"{\\\"fileId\\\":\\\"$F\\\"}\" --json '{\"parents\":[\"root\"]}' 2>/dev/null | jq -r .error.message | grep -c 'The parents field is not directly writable'",
       "expect": {
         "exit": 0,
         "stdout": "1\n",
@@ -1268,7 +1372,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws drive files get --params '{\"fileId\": \"NHL-B2B-Analysis\"}' 2>&1 | grep -c 'File not found: NHL-B2B-Analysis.'",
+      "command": "gws drive files get --params '{\"fileId\": \"NHL-B2B-Analysis\"}' 2>/dev/null | jq -r .error.message | grep -c 'File not found: NHL-B2B-Analysis.'",
       "expect": {
         "exit": 0,
         "stdout": "1\n",
@@ -1297,7 +1401,7 @@
       "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Mask Probe\"}}' | jq -r .spreadsheetId); gws sheets write --spreadsheet $SID --range 'Sheet1!A1' --json-values '[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Kings\",\"44\"],[\"Avs\",\"47\"]]' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"repeatCell\":{\"range\":{\"sheetId\":0,\"startRowIndex\":1,\"endRowIndex\":2,\"startColumnIndex\":0,\"endColumnIndex\":1},\"cell\":{\"userEnteredFormat\":{\"backgroundColor\":{\"red\":1,\"green\":0.9,\"blue\":0.8},\"textFormat\":{\"italic\":true,\"bold\":true},\"horizontalAlignment\":\"CENTER\"}},\"fields\":\"userEnteredFormat(backgroundColor,textFormat.italic)\"}}]}' > /dev/null; gws sheets spreadsheets get --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"includeGridData\\\":true,\\\"ranges\\\":\\\"Sheet1!A2\\\"}\" | jq -c '.sheets[0].data[0].rowData[0].values[0].userEnteredFormat'",
       "expect": {
         "exit": 0,
-        "stdout": "{\"backgroundColor\":{\"red\":1,\"green\":0.8980392,\"blue\":0.8},\"textFormat\":{\"italic\":true},\"backgroundColorStyle\":{\"rgbColor\":{\"red\":1,\"green\":0.8980392,\"blue\":0.8}}}\n",
+        "stdout": "{\"backgroundColor\":{\"blue\":0.8,\"green\":0.8980392,\"red\":1},\"backgroundColorStyle\":{\"rgbColor\":{\"blue\":0.8,\"green\":0.8980392,\"red\":1}},\"textFormat\":{\"italic\":true}}\n",
         "stderr": ""
       }
     },
@@ -1349,7 +1453,7 @@
       "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Band Probe\"}}' | jq -r .spreadsheetId); gws sheets write --spreadsheet $SID --range 'Sheet1!A1' --json-values '[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Kings\",\"44\"],[\"Avs\",\"47\"]]' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"addBanding\":{\"bandedRange\":{\"range\":{\"sheetId\":0,\"startRowIndex\":0,\"endRowIndex\":4,\"startColumnIndex\":0,\"endColumnIndex\":2},\"rowProperties\":{\"headerColor\":{\"red\":0.2,\"green\":0.4,\"blue\":0.6},\"firstBandColor\":{\"red\":1,\"green\":1,\"blue\":1},\"secondBandColor\":{\"red\":0.9,\"green\":0.9,\"blue\":0.9}}}}}]}' | jq -c '.replies[0].addBanding.bandedRange | [.range, .rowProperties.secondBandColor]'; gws sheets spreadsheets get --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"includeGridData\\\":true,\\\"ranges\\\":\\\"Sheet1!A1:A4\\\"}\" | jq -c '[.sheets[0].data[0].rowData[].values[0].effectiveFormat.backgroundColor]'",
       "expect": {
         "exit": 0,
-        "stdout": "[{\"startRowIndex\":0,\"endRowIndex\":4,\"startColumnIndex\":0,\"endColumnIndex\":2},{\"red\":0.8980392,\"green\":0.8980392,\"blue\":0.8980392}]\n[{\"red\":0.2,\"green\":0.4,\"blue\":0.6},{\"red\":1,\"green\":1,\"blue\":1},{\"red\":0.8980392,\"green\":0.8980392,\"blue\":0.8980392},{\"red\":1,\"green\":1,\"blue\":1}]\n",
+        "stdout": "[{\"endColumnIndex\":2,\"endRowIndex\":4,\"startColumnIndex\":0,\"startRowIndex\":0},{\"blue\":0.8980392,\"green\":0.8980392,\"red\":0.8980392}]\n[{\"blue\":0.6,\"green\":0.4,\"red\":0.2},{\"blue\":1,\"green\":1,\"red\":1},{\"blue\":0.8980392,\"green\":0.8980392,\"red\":0.8980392},{\"blue\":1,\"green\":1,\"red\":1}]\n",
         "stderr": ""
       }
     },
@@ -1359,7 +1463,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Overlap Probe\"}}' | jq -r .spreadsheetId); gws sheets write --spreadsheet $SID --range 'Sheet1!A1' --json-values '[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Kings\",\"44\"],[\"Avs\",\"47\"]]' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"addBanding\":{\"bandedRange\":{\"range\":{\"sheetId\":0,\"startRowIndex\":0,\"endRowIndex\":4,\"startColumnIndex\":0,\"endColumnIndex\":2},\"rowProperties\":{\"firstBandColor\":{\"red\":1},\"secondBandColor\":{\"blue\":1}}}}}]}' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"addBanding\":{\"bandedRange\":{\"range\":{\"sheetId\":0,\"startRowIndex\":2,\"endRowIndex\":6,\"startColumnIndex\":1,\"endColumnIndex\":3},\"rowProperties\":{\"firstBandColor\":{\"red\":1},\"secondBandColor\":{\"blue\":1}}}}}]}' 2>&1 | grep -c 'already has alternating background colors'",
+      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Overlap Probe\"}}' | jq -r .spreadsheetId); gws sheets write --spreadsheet $SID --range 'Sheet1!A1' --json-values '[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Kings\",\"44\"],[\"Avs\",\"47\"]]' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"addBanding\":{\"bandedRange\":{\"range\":{\"sheetId\":0,\"startRowIndex\":0,\"endRowIndex\":4,\"startColumnIndex\":0,\"endColumnIndex\":2},\"rowProperties\":{\"firstBandColor\":{\"red\":1},\"secondBandColor\":{\"blue\":1}}}}}]}' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"addBanding\":{\"bandedRange\":{\"range\":{\"sheetId\":0,\"startRowIndex\":2,\"endRowIndex\":6,\"startColumnIndex\":1,\"endColumnIndex\":3},\"rowProperties\":{\"firstBandColor\":{\"red\":1},\"secondBandColor\":{\"blue\":1}}}}}]}' 2>/dev/null | jq -r .error.message | grep -c 'already has alternating background colors'",
       "expect": {
         "exit": 0,
         "stdout": "1\n",
@@ -1375,7 +1479,7 @@
       "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Border Probe\"}}' | jq -r .spreadsheetId); gws sheets write --spreadsheet $SID --range 'Sheet1!A1' --json-values '[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Kings\",\"44\"],[\"Avs\",\"47\"]]' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"updateBorders\":{\"range\":{\"sheetId\":0,\"startRowIndex\":0,\"endRowIndex\":2,\"startColumnIndex\":0,\"endColumnIndex\":1},\"top\":{\"style\":\"SOLID\"},\"innerHorizontal\":{\"style\":\"DOUBLE\"}}}]}' > /dev/null; gws sheets spreadsheets get --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"includeGridData\\\":true,\\\"ranges\\\":\\\"Sheet1!A1:A2\\\"}\" | jq -c '[.sheets[0].data[0].rowData[].values[0].userEnteredFormat.borders]'",
       "expect": {
         "exit": 0,
-        "stdout": "[{\"top\":{\"style\":\"SOLID\",\"width\":1,\"color\":{},\"colorStyle\":{\"rgbColor\":{}}},\"bottom\":{\"style\":\"DOUBLE\",\"width\":3,\"color\":{},\"colorStyle\":{\"rgbColor\":{}}}},{\"top\":{\"style\":\"DOUBLE\",\"width\":3,\"color\":{},\"colorStyle\":{\"rgbColor\":{}}}}]\n",
+        "stdout": "[{\"bottom\":{\"color\":{},\"colorStyle\":{\"rgbColor\":{}},\"style\":\"DOUBLE\",\"width\":3},\"top\":{\"color\":{},\"colorStyle\":{\"rgbColor\":{}},\"style\":\"SOLID\",\"width\":1}},{\"top\":{\"color\":{},\"colorStyle\":{\"rgbColor\":{}},\"style\":\"DOUBLE\",\"width\":3}}]\n",
         "stderr": ""
       }
     },
@@ -1401,7 +1505,7 @@
       "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Rule Probe\"}}' | jq -r .spreadsheetId); gws sheets write --spreadsheet $SID --range 'Sheet1!A1' --json-values '[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Kings\",\"44\"],[\"Avs\",\"47\"]]' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"addConditionalFormatRule\":{\"index\":0,\"rule\":{\"ranges\":[{\"sheetId\":0,\"startRowIndex\":1,\"endRowIndex\":4,\"startColumnIndex\":1,\"endColumnIndex\":2}],\"booleanRule\":{\"condition\":{\"type\":\"NUMBER_GREATER\",\"values\":[{\"userEnteredValue\":\"45\"}]},\"format\":{\"backgroundColor\":{\"red\":0.8,\"green\":1,\"blue\":0.8}}}}}}]}' > /dev/null; gws sheets spreadsheets get --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"includeGridData\\\":true,\\\"ranges\\\":\\\"Sheet1!B2:B4\\\"}\" | jq -c '.sheets[0] | [(.conditionalFormats | length), [.data[0].rowData[].values[0].effectiveFormat.backgroundColor]]'",
       "expect": {
         "exit": 0,
-        "stdout": "[1,[{\"red\":0.8,\"green\":1,\"blue\":0.8},{\"red\":1,\"green\":1,\"blue\":1},{\"red\":0.8,\"green\":1,\"blue\":0.8}]]\n",
+        "stdout": "[1,[{\"blue\":0.8,\"green\":1,\"red\":0.8},{\"blue\":1,\"green\":1,\"red\":1},{\"blue\":0.8,\"green\":1,\"red\":0.8}]]\n",
         "stderr": ""
       }
     },
@@ -1411,7 +1515,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Rule Limit Probe\"}}' | jq -r .spreadsheetId); gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"addConditionalFormatRule\":{\"index\":0,\"rule\":{\"ranges\":[{\"sheetId\":0,\"startRowIndex\":1,\"endRowIndex\":4,\"startColumnIndex\":1,\"endColumnIndex\":2}],\"booleanRule\":{\"condition\":{\"type\":\"NOT_BLANK\"},\"format\":{\"textFormat\":{\"underline\":true}}}}}}]}' 2>&1 | grep -c 'ConditionalFormatRule.format only supports bold, italic, strikethrough'",
+      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Rule Limit Probe\"}}' | jq -r .spreadsheetId); gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"addConditionalFormatRule\":{\"index\":0,\"rule\":{\"ranges\":[{\"sheetId\":0,\"startRowIndex\":1,\"endRowIndex\":4,\"startColumnIndex\":1,\"endColumnIndex\":2}],\"booleanRule\":{\"condition\":{\"type\":\"NOT_BLANK\"},\"format\":{\"textFormat\":{\"underline\":true}}}}}}]}' 2>/dev/null | jq -r .error.message | grep -c 'ConditionalFormatRule.format only supports bold, italic, strikethrough'",
       "expect": {
         "exit": 0,
         "stdout": "1\n",
@@ -1437,7 +1541,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Sort Order Probe\"}}' | jq -r .spreadsheetId); gws sheets write --spreadsheet $SID --range 'Sheet1!A1' --json-values '[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Kings\",\"44\"],[\"Avs\",\"47\"]]' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"sortRange\":{\"range\":{\"sheetId\":0,\"startRowIndex\":1,\"endRowIndex\":4,\"startColumnIndex\":0,\"endColumnIndex\":2},\"sortSpecs\":[{\"dimensionIndex\":1}]}}]}' 2>&1 | grep -c 'Invalid requests\\[0\\].sortRange: No sort order specified.'; gws sheets read --spreadsheet $SID --range 'Sheet1!A1:A4' | jq -c .values",
+      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Sort Order Probe\"}}' | jq -r .spreadsheetId); gws sheets write --spreadsheet $SID --range 'Sheet1!A1' --json-values '[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Kings\",\"44\"],[\"Avs\",\"47\"]]' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"sortRange\":{\"range\":{\"sheetId\":0,\"startRowIndex\":1,\"endRowIndex\":4,\"startColumnIndex\":0,\"endColumnIndex\":2},\"sortSpecs\":[{\"dimensionIndex\":1}]}}]}' 2>/dev/null | jq -r .error.message | grep -c 'Invalid requests\\[0\\].sortRange: No sort order specified.'; gws sheets read --spreadsheet $SID --range 'Sheet1!A1:A4' | jq -c .values",
       "expect": {
         "exit": 0,
         "stdout": "1\n[[\"Team\"],[\"Oilers\"],[\"Kings\"],[\"Avs\"]]\n",
@@ -1450,7 +1554,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Field Probe\"}}' | jq -r .spreadsheetId); gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"repeatCell\":{\"range\":{\"sheetId\":0,\"startRowIndex\":0,\"endRowIndex\":1,\"startColumnIndex\":0,\"endColumnIndex\":1},\"cell\":{\"userEnteredFormat\":{\"textFormat\":{\"bold\":true}}},\"fields\":\"userEnteredFormat.textFormatX.bold\"}}]}' 2>&1 | grep -c 'Invalid field: userEnteredFormat.text_format_x'",
+      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Field Probe\"}}' | jq -r .spreadsheetId); gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"repeatCell\":{\"range\":{\"sheetId\":0,\"startRowIndex\":0,\"endRowIndex\":1,\"startColumnIndex\":0,\"endColumnIndex\":1},\"cell\":{\"userEnteredFormat\":{\"textFormat\":{\"bold\":true}}},\"fields\":\"userEnteredFormat.textFormatX.bold\"}}]}' 2>/dev/null | jq -r .error.message | grep -c 'Invalid field: userEnteredFormat.text_format_x'",
       "expect": {
         "exit": 0,
         "stdout": "1\n",
@@ -1463,7 +1567,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Grid Probe\"}}' | jq -r .spreadsheetId); gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"repeatCell\":{\"range\":{\"sheetId\":99,\"startRowIndex\":0,\"endRowIndex\":1,\"startColumnIndex\":0,\"endColumnIndex\":1},\"cell\":{\"userEnteredFormat\":{\"textFormat\":{\"bold\":true}}},\"fields\":\"userEnteredFormat.textFormat.bold\"}}]}' 2>&1 | grep -c 'Invalid requests\\[0\\].repeatCell: No grid with id: 99'",
+      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Grid Probe\"}}' | jq -r .spreadsheetId); gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"repeatCell\":{\"range\":{\"sheetId\":99,\"startRowIndex\":0,\"endRowIndex\":1,\"startColumnIndex\":0,\"endColumnIndex\":1},\"cell\":{\"userEnteredFormat\":{\"textFormat\":{\"bold\":true}}},\"fields\":\"userEnteredFormat.textFormat.bold\"}}]}' 2>/dev/null | jq -r .error.message | grep -c 'Invalid requests\\[0\\].repeatCell: No grid with id: 99'",
       "expect": {
         "exit": 0,
         "stdout": "1\n",
@@ -1502,7 +1606,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Past Probe\"}}' | jq -r .spreadsheetId); gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"updateDimensionProperties\":{\"range\":{\"sheetId\":0,\"dimension\":\"COLUMNS\",\"startIndex\":26,\"endIndex\":30},\"properties\":{\"pixelSize\":40},\"fields\":\"pixelSize\"}}]}' 2>&1 | grep -cF \"Invalid requests[0].updateDimensionProperties: Cannot update a column that doesn't exist. Tried to update column index 26 but there are only 26 columns.\"",
+      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Past Probe\"}}' | jq -r .spreadsheetId); gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"updateDimensionProperties\":{\"range\":{\"sheetId\":0,\"dimension\":\"COLUMNS\",\"startIndex\":26,\"endIndex\":30},\"properties\":{\"pixelSize\":40},\"fields\":\"pixelSize\"}}]}' 2>/dev/null | jq -r .error.message | grep -cF \"Invalid requests[0].updateDimensionProperties: Cannot update a column that doesn't exist. Tried to update column index 26 but there are only 26 columns.\"",
       "expect": {
         "exit": 0,
         "stdout": "1\n",
@@ -1701,8 +1805,8 @@
       "command": "P=$(gws people people createContact --json '{\"names\": [{\"givenName\": \"Amado\"}]}'); N=$(echo \"$P\" | jq -r .resourceName); E=$(echo \"$P\" | jq -r .etag); gws people people updateContact --params \"{\\\"resourceName\\\":\\\"$N\\\",\\\"updatePersonFields\\\":\\\"nicknames\\\"}\" --json '{\"nicknames\":[{\"value\":\"Mado\"}]}'; gws people people updateContact --params \"{\\\"resourceName\\\":\\\"$N\\\",\\\"updatePersonFields\\\":\\\"nicknames\\\"}\" --json \"{\\\"etag\\\":\\\"$E\\\",\\\"nicknames\\\":[{\\\"value\\\":\\\"Mado\\\"}]}\" | jq -r '.nicknames[0].value'; gws people people deleteContact --params \"{\\\"resourceName\\\":\\\"$N\\\"}\"",
       "expect": {
         "exit": 0,
-        "stdout": "Mado\n",
-        "stderr": "gws people people updateContact: Request must set person.etag or person.metadata.sources.etag for the source that is being updated.\n"
+        "stdout": "{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"Request must set person.etag or person.metadata.sources.etag for the source that is being updated.\",\n    \"reason\": \"unknown\"\n  }\n}\nMado\n",
+        "stderr": "error[api]: Request must set person.etag or person.metadata.sources.etag for the source that is being updated.\n"
       }
     },
     {
@@ -1713,9 +1817,9 @@
       ],
       "command": "gws people people get --params '{\"resourceName\": \"people/../forms\", \"personFields\": \"names\"}'",
       "expect": {
-        "exit": 2,
-        "stdout": "",
-        "stderr": "Resource name must not contain path traversal ('..') segments: people/../forms\n"
+        "exit": 3,
+        "stdout": "{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"Resource name must not contain path traversal ('..') segments: people/../forms\",\n    \"reason\": \"validationError\"\n  }\n}\n",
+        "stderr": "error[validation]: Resource name must not contain path traversal ('..') segments: people/../forms\n"
       }
     },
     {
@@ -1747,8 +1851,8 @@
       "command": "t=$(gws gmail users messages list --page-limit 1 --params '{\"userId\":\"me\",\"maxResults\":1,\"q\":\"subject:Files\"}' | jq -r '.messages[0].threadId'); gws gmail users threads get --params \"{\\\"userId\\\":\\\"me\\\",\\\"id\\\":\\\"$t\\\"}\" | jq '.messages | length'; l=$(gws gmail users labels create --params '{\"userId\":\"me\"}' --json '{\"name\":\"Follow up\"}' | jq -r .id); gws gmail users threads modify --params \"{\\\"userId\\\":\\\"me\\\",\\\"id\\\":\\\"$t\\\"}\" --json \"{\\\"addLabelIds\\\":[\\\"$l\\\"]}\" >/dev/null; gws gmail users threads list --params \"{\\\"userId\\\":\\\"me\\\",\\\"labelIds\\\":[\\\"$l\\\"]}\" | jq '.threads | length'; gws gmail users labels delete --params \"{\\\"userId\\\":\\\"me\\\",\\\"id\\\":\\\"$l\\\"}\"; gws gmail users threads get --params '{\"userId\":\"me\",\"id\":\"nope\"}'; echo rc=$?",
       "expect": {
         "exit": 0,
-        "stdout": "1\n1\nrc=1\n",
-        "stderr": "gws gmail users threads get: Requested entity was not found.\n"
+        "stdout": "1\n1\n{\n  \"error\": {\n    \"code\": 404,\n    \"message\": \"Requested entity was not found.\",\n    \"reason\": \"unknown\"\n  }\n}\nrc=1\n",
+        "stderr": "error[api]: Requested entity was not found.\n"
       }
     },
     {
@@ -1813,8 +1917,8 @@
       "command": "p='{\"userId\":\"me\",\"id\":\"msg0001\"}'; gws gmail users messages modify --params \"$p\" --json '{\"addLabelIds\":[\"STARRED\"]}' >/dev/null; gws gmail users messages list --params '{\"userId\":\"me\",\"q\":\"is:starred\"}' | jq -r '.messages[].id'; gws gmail users messages modify --params \"$p\" --json '{\"removeLabelIds\":[\"STARRED\"]}' | jq -c .labelIds; gws gmail users messages modify --params \"$p\" --json '{\"addLabelIds\":[\"Nope\"]}'",
       "expect": {
         "exit": 1,
-        "stdout": "msg0001\n[\"INBOX\",\"UNREAD\"]\n",
-        "stderr": "gws gmail users messages modify: Invalid label: Nope\n"
+        "stdout": "msg0001\n[\"INBOX\",\"UNREAD\"]\n{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"Invalid label: Nope\",\n    \"reason\": \"unknown\"\n  }\n}\n",
+        "stderr": "error[api]: Invalid label: Nope\n"
       }
     },
     {
@@ -1857,8 +1961,8 @@
       "command": "p() { printf '{\"resourceName\":\"%s\"}' \"$1\"; }; g=$(gws people contactGroups create --json '{\"contactGroup\":{\"name\":\"Vendors\"}}' | jq -r .resourceName); c=$(gws people people searchContacts --params '{\"query\":\"dana whitfield\",\"readMask\":\"names\"}' | jq -r '.results[0].person.resourceName'); gws people contactGroups members modify --params \"$(p $g)\" --json \"{\\\"resourceNamesToAdd\\\":[\\\"$c\\\",\\\"people/c1\\\"]}\" | jq -c .; gws people contactGroups get --params \"{\\\"resourceName\\\":\\\"$g\\\",\\\"maxMembers\\\":10}\" | jq -c '[.name,.memberCount,(.memberResourceNames|length)]'; gws people contactGroups update --params \"$(p $g)\" --json '{\"contactGroup\":{\"name\":\"Suppliers\"}}' | jq -r .name; gws people contactGroups list | jq -c '[.contactGroups[]|select(.groupType==\"USER_CONTACT_GROUP\").name]'; gws people contactGroups create --json '{\"contactGroup\":{\"name\":\"Suppliers\"}}'; gws people contactGroups delete --params \"$(p contactGroups/starred)\"; gws people contactGroups delete --params \"$(p $g)\" && gws people contactGroups list | jq -c '[.contactGroups[]|select(.groupType==\"USER_CONTACT_GROUP\").name]'",
       "expect": {
         "exit": 0,
-        "stdout": "{\"notFoundResourceNames\":[\"people/c1\"]}\n[\"Vendors\",1,1]\nSuppliers\n[\"Suppliers\"]\n[]\n",
-        "stderr": "gws people contactGroups create: Contact group name already exists.\ngws people contactGroups delete: Cannot modify a system group.\n"
+        "stdout": "{\"notFoundResourceNames\":[\"people/c1\"]}\n[\"Vendors\",1,1]\nSuppliers\n[\"Suppliers\"]\n{\n  \"error\": {\n    \"code\": 409,\n    \"message\": \"Contact group name already exists.\",\n    \"reason\": \"unknown\"\n  }\n}\n{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"Cannot modify a system group.\",\n    \"reason\": \"unknown\"\n  }\n}\n[]\n",
+        "stderr": "error[api]: Contact group name already exists.\nerror[api]: Cannot modify a system group.\n"
       }
     },
     {
@@ -1923,8 +2027,8 @@
       "command": "gws people people createContact --params '{\"personFields\":\"bogus\"}' --json '{\"names\":[{\"givenName\":\"Nadia\"}]}'; gws people people searchContacts --params '{\"query\":\"Nadia\",\"readMask\":\"names\"}'",
       "expect": {
         "exit": 0,
-        "stdout": "{}",
-        "stderr": "gws people people createContact: Invalid personFields mask path: \"bogus\". Valid paths are documented at https://developers.google.com/people/api/rest/v1/people/get.\n"
+        "stdout": "{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"Invalid personFields mask path: \\\"bogus\\\". Valid paths are documented at https://developers.google.com/people/api/rest/v1/people/get.\",\n    \"reason\": \"unknown\"\n  }\n}\n{}\n",
+        "stderr": "error[api]: Invalid personFields mask path: \"bogus\". Valid paths are documented at https://developers.google.com/people/api/rest/v1/people/get.\n"
       }
     },
     {
@@ -1956,8 +2060,8 @@
       "command": "S=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Values\"}}' | jq -r .spreadsheetId); v() { m=$1; r=$2; shift 2; gws sheets spreadsheets values $m --params \"{\\\"spreadsheetId\\\":\\\"$S\\\",\\\"range\\\":\\\"$r\\\"${1:-}}\" ${2:+--json \"$2\"}; }; v update A1 '' '{\"values\":[[\"a\"]]}'; echo exit=$?; v get A1 | jq -c .values",
       "expect": {
         "exit": 0,
-        "stdout": "exit=1\nnull\n",
-        "stderr": "gws sheets spreadsheets values update: 'valueInputOption' is required but not specified\n"
+        "stdout": "{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"'valueInputOption' is required but not specified\",\n    \"reason\": \"unknown\"\n  }\n}\nexit=1\nnull\n",
+        "stderr": "error[api]: 'valueInputOption' is required but not specified\n"
       }
     },
     {
@@ -1978,8 +2082,8 @@
       "command": "gws calendar settings list | jq -r '.items[].id' | sort | head -n 3; gws calendar settings get --params '{\"setting\":\"timezone\"}' | jq -r .value; gws calendar settings get --params '{\"setting\":\"nope\"}'",
       "expect": {
         "exit": 1,
-        "stdout": "autoAddHangouts\ndateFieldOrder\ndefaultEventLength\nAsia/Hong_Kong\n",
-        "stderr": "gws calendar settings get: Not Found\n"
+        "stdout": "autoAddHangouts\ndateFieldOrder\ndefaultEventLength\nAsia/Hong_Kong\n{\n  \"error\": {\n    \"code\": 404,\n    \"message\": \"Not Found\",\n    \"reason\": \"unknown\"\n  }\n}\n",
+        "stderr": "error[api]: Not Found\n"
       }
     },
     {

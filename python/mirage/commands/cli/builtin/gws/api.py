@@ -18,6 +18,12 @@ from typing import Any
 from urllib.parse import quote, urlencode
 
 from mirage.accessor.google_api import GoogleApiAccessor
+from mirage.commands.cli.builtin.gws.download import (
+    download,
+    output_path,
+    validation_error,
+)
+from mirage.commands.cli.builtin.gws.format import render
 from mirage.commands.cli.builtin.gws.methods import (
     GWS_METHODS,
     SERVICE_BASES,
@@ -30,10 +36,10 @@ from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import Argument, CommandSpec, FlagValue
 from mirage.core.google.client import (
+    GoogleApiError,
     TokenManager,
     drive_base,
     google_get,
-    google_get_stream,
     google_patch,
     google_request,
 )
@@ -47,17 +53,23 @@ _PARAMS_HELP = (
     'JSON object of path and query parameters, e.g. \'{"fileId":"abc"}\''
 )
 _JSON_HELP = "JSON request body, the API resource for this method"
-_PAGE_ALL_HELP = (
-    "Follow nextPageToken to the end (the default); pages "
-    "print as one JSON response per line"
-)
-_PAGE_LIMIT_HELP = "Stop after this many pages instead of reading them all"
+_PAGE_ALL_HELP = "Follow nextPageToken, printing one JSON line per page"
+_PAGE_LIMIT_HELP = "Maximum pages to fetch with --page-all (default: 10)"
+_PAGE_DELAY_HELP = "Delay between pages in milliseconds (default: 100)"
 
 API_OPTIONS: tuple[Argument, ...] = (
     Argument("--params", help=_PARAMS_HELP),
     Argument("--json", help=_JSON_HELP),
     Argument("--page-all", action="store_true", help=_PAGE_ALL_HELP),
     Argument("--page-limit", help=_PAGE_LIMIT_HELP),
+    Argument("--page-delay", help=_PAGE_DELAY_HELP),
+    Argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview the request without sending it",
+    ),
+    Argument("-o", "--output", help="Output file path for binary responses"),
+    Argument("--format", help="Response format (json, table, yaml, csv)"),
 )
 
 
@@ -78,7 +90,7 @@ def _parse_json_flag(value: FlagValue | None, flag: str) -> dict[str, Any]:
 
 
 def fill_path(
-    template: str, params: dict[str, Any]
+    template: str, params: dict[str, Any], *, preview: bool = False
 ) -> tuple[str, dict[str, Any]]:
     """Substitute ``{placeholder}`` segments from params.
 
@@ -88,6 +100,7 @@ def fill_path(
     Args:
         template (str): method path with ``{name}`` placeholders.
         params (dict): the --params object; consumed keys are removed.
+        preview (bool): show the CLI's percent encoding for a dry run.
 
     Returns:
         tuple[str, dict]: (filled path, leftover query parameters).
@@ -100,7 +113,9 @@ def fill_path(
         token = path[start + 1 : end]
         name = token.removeprefix("+")
         if name not in query:
-            raise UsageError(f"--params must contain {name}")
+            raise UsageError(
+                f"Required path parameter {name} is missing. Provide it via --params"
+            )
         value = str(query.pop(name))
         if token != name and ".." in value.split("/"):
             raise UsageError(
@@ -113,11 +128,11 @@ def fill_path(
         # ("en.usa#holiday@group.v.calendar.google.com") is the sharp case,
         # since "#" opens a fragment and the request would reach
         # /calendars/en.usa instead.
-        path = (
-            path[:start]
-            + quote(value, safe="" if token == name else "/")
-            + path[end + 1 :]
-        )
+        encoded = quote(value, safe="" if token == name else "/")
+        if preview:
+            for ch in "-_.~":
+                encoded = encoded.replace(ch, f"%{ord(ch):02X}")
+        path = path[:start] + encoded + path[end + 1 :]
     return path, query
 
 
@@ -233,34 +248,76 @@ async def run_gws_method(
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
+    try:
+        return await _execute_method(method, accessor, ctx)
+    except GoogleApiError as exc:
+        error = {"code": exc.status, "message": str(exc), "reason": exc.reason}
+        return render({"error": error}), IOResult(
+            exit_code=1, stderr=encode_text(f"error[api]: {exc}\n")
+        )
+
+
+async def _execute_method(
+    method: GwsMethod, accessor: GoogleApiAccessor, ctx: Context
+) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
     params = _parse_json_flag(fl.as_str("params", ""), "--params")
     body = _parse_json_flag(fl.as_str("json", ""), "--json")
-    if method.needs_body and not body:
+    dry_run = fl.as_bool("dry_run")
+    if method.needs_body and not body and not dry_run:
         raise UsageError("--json is required")
     body, params = scope_request(method, accessor.config, body, params)
     token_manager = accessor.token_manager
-    path, query = fill_path(method.path, params)
-    url = _with_query(
-        SERVICE_BASES[method.service](token_manager) + path, _repeated(query)
+    transfer = method.raw_bytes or (
+        method.http == "GET" and params.get("alt") == "media"
     )
-    query_params = _query_str(query)
-    download = method.http == "GET" and query.get("alt") == "media"
-    if method.raw_bytes or download:
-        data = google_get_stream(
-            token_manager, _with_query(url, list(query_params.items()))
+    fmt = fl.as_str("format", "json")
+    try:
+        path, query = fill_path(method.path, params, preview=dry_run)
+        output = output_path(ctx, fl.as_str("output"))
+        page_limit = _page_number(fl, "page_limit", 10)
+        page_delay = _page_number(fl, "page_delay", 100)
+    except UsageError as exc:
+        return validation_error(str(exc))
+    if method.raw_bytes and "mimeType" not in params:
+        return validation_error(
+            "Required parameter 'mimeType' is missing. Provide it via --params"
         )
-        return data, IOResult()
+    base = SERVICE_BASES[method.service](token_manager)
+    url = _with_query(base + path, _repeated(query))
+    query_params = _query_str(query)
+    if dry_run:
+        return render(
+            {
+                "body": body if body or fl.as_str("json") else None,
+                "dry_run": True,
+                "is_multipart_upload": False,
+                "method": method.http,
+                "query_params": sorted(
+                    _repeated(query) + list(query_params.items()),
+                    key=lambda item: item[0],
+                ),
+                "url": base + path,
+            },
+            fmt,
+        ), IOResult()
+    if transfer:
+        return await download(
+            ctx,
+            token_manager,
+            _with_query(url, list(query_params.items())),
+            output,
+            fmt,
+        )
     if method.http == "GET":
-        # Deliberate divergence from the official gws CLI, which stops
-        # at one page unless --page-all is passed: a truncated listing
-        # is indistinguishable from a complete one, so mirage follows
-        # the token by default and --page-limit is how you opt out.
         return await _paginate(
             token_manager,
             url,
             query_params,
-            _parse_page_limit(fl.as_str("page_limit")),
+            fl.as_bool("page_all"),
+            page_limit,
+            page_delay,
+            fmt,
         )
     deleting = method.http == "DELETE"
     result = await google_request(
@@ -275,54 +332,39 @@ async def run_gws_method(
         return None, IOResult()
     if method.placement == "relocate" and isinstance(result, dict):
         await place_in_scope(method, token_manager, result)
-    out = json_lib.dumps(
-        result, ensure_ascii=False, separators=(",", ":")
-    ).encode()
-    return out, IOResult()
+    return render(result, fmt), IOResult()
 
 
-def _parse_page_limit(raw: str | None) -> int | None:
-    """Read --page-limit as a page count, or None for every page.
-
-    Args:
-        raw (str | None): the flag value as typed, or None when absent.
-    """
-    if raw is None or raw == "":
-        return None
-    # isascii() as well as isdigit(): bare isdigit() accepts non-ASCII digits
-    # that TypeScript's /^\d+$/ rejects, and superscripts that int() cannot
-    # parse at all.
-    if not (raw.isascii() and raw.isdigit()):
-        raise UsageError(f"--page-limit must be a whole number, got '{raw}'")
-    return int(raw)
+def _page_number(fl: FlagView, name: str, default: int) -> int:
+    raw = fl.as_str(name)
+    if raw is None:
+        return default
+    digits = raw.removeprefix("+").lstrip("0") or "0"
+    if not (
+        raw.removeprefix("+").isascii() and raw.removeprefix("+").isdigit()
+    ):
+        reason = "invalid digit found in string"
+    elif len(digits) > 20 or int(digits) > 2**64 - 1:
+        reason = "number too large to fit in target type"
+    else:
+        return int(digits)
+    flag = "--page-limit <N>" if name == "page_limit" else "--page-delay <MS>"
+    raise UsageError(
+        f"error: invalid value '{raw}' for '{flag}': {reason}\n\n"
+        "For more information, try '--help'.\n"
+    )
 
 
 async def _paginate(
     token_manager: TokenManager,
     url: str,
     query: dict[str, str],
-    page_limit: int | None,
+    page_all: bool,
+    page_limit: int,
+    page_delay: int,
+    fmt: str,
 ) -> tuple[bytes, IOResult]:
-    """Follow nextPageToken and emit one page response per line.
-
-    Google list methods cap a page and hand back a token; a single call
-    silently returns a partial listing. Pages are emitted as NDJSON so a
-    caller can pipe straight into `jq`, which evaluates per document.
-
-    Args:
-        token_manager (TokenManager): the installation's OAuth handle.
-        url (str): the fully built request URL.
-        query (dict): query parameters; pageToken is overwritten per page.
-        page_limit (int | None): stop after this many pages, or None for all.
-
-    Every page counts against the workspace's memory as it is kept, and
-    a token the server hands back again fails with the pages read so far,
-    since following it would page the same answers forever.
-
-    Returns:
-        tuple[bytes, IOResult]: newline-delimited page responses and how
-        the paging ended.
-    """
+    """Fetch one page or follow tokens up to the requested page limit."""
     pages: list[bytes] = []
     token: str | None = None
     fetched = 0
@@ -336,15 +378,11 @@ async def _paginate(
         if token is not None:
             params["pageToken"] = token
         result = await google_get(token_manager, url, params=params)
-        pages.append(
-            json_lib.dumps(
-                result, ensure_ascii=False, separators=(",", ":")
-            ).encode()
-        )
+        pages.append(render(result, fmt, paged=page_all, first=fetched == 0))
         held += len(pages[-1])
-        check_memory(held + (len(pages) if len(pages) > 1 else 0))
+        check_memory(held)
         fetched += 1
-        if page_limit is not None and fetched >= page_limit:
+        if not page_all or fetched >= page_limit:
             break
         nxt = result.get("nextPageToken") if isinstance(result, dict) else None
         # Google always sends a string token; anything else is not one, and
@@ -359,11 +397,9 @@ async def _paginate(
             )
             break
         followed.add(token)
-    # A single response keeps the exact bytes an unpaginated call produced,
-    # so every non-list GET is unchanged. Only a real multi-page stream is
-    # newline-terminated, per the NDJSON convention.
-    body_out = b"\n".join(pages)
-    return (body_out + b"\n" if len(pages) > 1 else body_out), io
+        if page_delay:
+            await token_manager.clock.sleep(page_delay / 1000)
+    return b"".join(pages), io
 
 
 def _with_query(url: str, query: list[tuple[str, str]]) -> str:
@@ -382,7 +418,7 @@ def method_leaf(method: GwsMethod) -> CommandSpec:
     return CommandSpec(
         name=method.method,
         description=gws_method_description(method),
-        arguments=(*API_OPTIONS,),
+        arguments=API_OPTIONS,
     )
 
 

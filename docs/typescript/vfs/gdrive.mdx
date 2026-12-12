@@ -41,12 +41,18 @@ scripts from the mount.
 ### Use a Drive ID with `gws`
 
 Read the ID from the folder listing with `getfattr`. A cold lookup can
-fetch listing metadata. It never downloads the document body.
+fetch listing metadata without downloading the document body. Run the
+export from a writable workspace directory with `gws` registered for
+the same account.
 
 ```bash
 id=$(getfattr --absolute-names --only-values -n user.gdrive.id /gdrive/Plan.gdoc.json)
-gws drive files export --params "{\"fileId\":\"$id\",\"mimeType\":\"text/plain\"}"
+gws drive files export --params "{\"fileId\":\"$id\",\"mimeType\":\"text/plain\"}" --output Plan.txt
+cat Plan.txt
 ```
+
+`gws` saves the text in `Plan.txt` and prints a JSON receipt. Without
+`--output`, this export writes `download.txt`.
 
 `user.gdrive.id` is read-only and available by name on Drive entries,
 including folders. It stays out of attribute dumps and copies. The

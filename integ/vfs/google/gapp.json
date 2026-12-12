@@ -52,7 +52,7 @@
       "command": "D=$(cat /docs/owned/*.gdoc.json | jq -r .documentId) && gws docs documents batchUpdate --params \"{\\\"documentId\\\": \\\"$D\\\"}\" --json '{\"requests\": [{\"replaceAllText\": {\"containsText\": {\"text\": \"hello\"}, \"replaceText\": \"HELLO\"}}]}'",
       "expect": {
         "exit": 0,
-        "stdout": "{\"documentId\":\"doc00000000000000000000000000000000000000001\",\"replies\":[{\"replaceAllText\":{\"occurrencesChanged\":1}}],\"writeControl\":{\"requiredRevisionId\":\"rev-2\"}}",
+        "stdout": "{\n  \"documentId\": \"doc00000000000000000000000000000000000000001\",\n  \"replies\": [\n    {\n      \"replaceAllText\": {\n        \"occurrencesChanged\": 1\n      }\n    }\n  ],\n  \"writeControl\": {\n    \"requiredRevisionId\": \"rev-2\"\n  }\n}\n",
         "stderr": ""
       }
     },

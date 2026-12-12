@@ -99,22 +99,26 @@ def transient(status: int, text: str) -> bool:
         status (int): HTTP status code.
         text (str): the raw response body.
     """
-    if status != 403:
-        return True
+    return status != 403 or any(
+        reason in RATE_LIMIT_REASONS for reason in _error_reasons(text)
+    )
+
+
+def _error_reasons(text: str) -> list[str]:
     try:
         parsed = json.loads(text)
     except json.JSONDecodeError:
-        return False
+        return []
     error = parsed.get("error") if isinstance(parsed, dict) else None
     errors = error.get("errors") if isinstance(error, dict) else None
     if not isinstance(errors, list):
-        return False
-    return any(
-        isinstance(item, dict)
-        and isinstance(reason := item.get("reason"), str)
-        and reason in RATE_LIMIT_REASONS
+        return []
+    return [
+        reason
         for item in errors
-    )
+        if isinstance(item, dict)
+        and isinstance(reason := item.get("reason"), str)
+    ]
 
 
 # A read, the token exchange and the start of a resumable upload retry
@@ -142,6 +146,12 @@ WRITE_RETRY = replace(
 class GoogleApiError(ApiError):
     """A Google API call that failed, worded with Google's message."""
 
+    def __init__(
+        self, message: str, status: int, reason: str = "unknown"
+    ) -> None:
+        super().__init__(message, status)
+        self.reason = reason
+
 
 def _error_of(resp: aiohttp.ClientResponse, text: str) -> Exception:
     """The error a failed call raises, worded with Google's message.
@@ -151,8 +161,11 @@ def _error_of(resp: aiohttp.ClientResponse, text: str) -> Exception:
     error it cannot read. Callers classify on its status (a 403 during a
     mutation becomes EACCES in ``gdrive/resolve.py``).
     """
+    reasons = _error_reasons(text)
     return GoogleApiError(
-        google_error_message(text, resp.status, resp.reason), resp.status
+        google_error_message(text, resp.status, resp.reason),
+        resp.status,
+        reasons[0] if reasons else "unknown",
     )
 
 
@@ -437,16 +450,21 @@ async def google_get_bytes(
 
 
 async def google_get_stream(
-    token_manager: TokenManager, url: str
+    token_manager: TokenManager,
+    url: str,
+    *,
+    on_response: Callable[[Mapping[str, str]], None] | None = None,
 ) -> AsyncGenerator[bytes, None]:
     """GET a URL's raw bytes as they arrive.
 
     Args:
         token_manager (TokenManager): OAuth2 token manager.
         url (str): API URL.
+        on_response (Callable | None): receive headers before the first byte.
     """
     source = api_stream(
         url,
+        on_response=on_response,
         error_of=_error_of,
         headers=await google_headers(token_manager),
         session=token_manager.pool,

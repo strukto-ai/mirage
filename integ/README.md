@@ -630,6 +630,11 @@ TypeScript core use the same filters. `integ/policy/documents.json` and
 record normalization on both hosts.
 Formatting and stream unit tests consolidated under `commands/builtin/utils/`
 remain covered by the same whole-host filters on both hosts.
+The TypeScript battery's `integ/**` filter includes `integ/gws_conformance.ts`.
+It runs the Drive listing and download cases from `integ/cli/gws.json` with
+Google Workspace CLI 0.22.5 against the same local Google service. To run
+it locally, set `GWS_BIN` to the pinned binary and run `pnpm exec tsx
+gws_conformance.ts` in `integ/` after generating the Prisma clients.
 The Cloudflare filter includes the Wasm build scripts in both the core and Cloudflare packages.
 
 | Changed                                                                                                                                                                     | Also sets                                           |

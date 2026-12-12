@@ -1077,6 +1077,16 @@ jobs:
         working-directory: integ
         run: pnpm run notion:atlas
 
+      - name: Check Drive output against the Google Workspace CLI
+        working-directory: integ
+        run: |
+          mkdir -p /tmp/gws-real
+          curl -fsSL --retry 3 -o /tmp/gws-real/gws.tgz \
+            https://github.com/googleworkspace/cli/releases/download/v0.22.5/google-workspace-cli-x86_64-unknown-linux-gnu.tar.gz
+          echo "de78ecdbd2f1a84cca0063a7ecbc440240fc14b6ebccbb17f4646b792a8c5c1f  /tmp/gws-real/gws.tgz" | sha256sum -c -
+          tar -xzf /tmp/gws-real/gws.tgz -C /tmp/gws-real ./gws
+          GWS_BIN=/tmp/gws-real/gws pnpm exec tsx gws_conformance.ts
+
       # Runs every cli-ntn case through the REAL Notion CLI against the same
       # fake, so the goldens the battery asserts are by construction what the
       # official binary prints. Pinned by version; the script refuses any other.
