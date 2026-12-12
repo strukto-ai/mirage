@@ -30,6 +30,7 @@ from mirage.commands.spec.types import (
     WordKind,
 )
 from mirage.core.openapi.types import OpenAPISource
+from mirage.policy.types import FlagFact
 from mirage.runtime.constants import HOST, IN_PROCESS, SCRIPT_MACHINES
 from mirage.runtime.types import ScriptSource
 from mirage.types import Limit, PathSpec
@@ -135,6 +136,8 @@ class CLIHandler:
         write_when (tuple[str, ...]): options, by canonical spelling,
             that make a leaf otherwise read-only a writer on the line
             that carries them.
+        write_if (Callable | None): additional write condition for a
+            leaf whose effect depends on an option's value.
         limit (Limit | None): default execution and output limits.
     """
 
@@ -142,15 +145,26 @@ class CLIHandler:
     write: bool = False
     limit: Limit | None = None
     write_when: tuple[str, ...] = ()
+    write_if: Callable[[Collection[FlagFact]], bool] | None = None
 
-    def writes(self, options: Collection[str]) -> bool:
+    def writes(self, options: Collection[str | FlagFact]) -> bool:
         """Whether this invocation may mutate state.
 
         Args:
-            options (Collection[str]): the options the line carries, by
+            options (Collection[str | FlagFact]): the options the line carries, by
                 canonical spelling (``leaf_options``).
         """
-        return self.write or any(o in options for o in self.write_when)
+        if self.write:
+            return True
+        if self.write_when and any(
+            (option if isinstance(option, str) else option.name)
+            in self.write_when
+            for option in options
+        ):
+            return True
+        return self.write_if is not None and self.write_if(
+            tuple(FlagFact(o) if isinstance(o, str) else o for o in options)
+        )
 
 
 @dataclass(frozen=True)

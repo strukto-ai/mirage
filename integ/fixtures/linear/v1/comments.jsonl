@@ -1,0 +1,3 @@
+{"issueId":"iss_plat_1","id":"cmt_plat1_1","userId":"usr_sam","body":"Started design doc.","createdAt":"2026-06-03T09:00:00.000Z","updatedAt":"2026-06-03T09:00:00.000Z","url":"https://linear.app/strukto/issue/PLAT-1#comment-1","seq":0}
+{"issueId":"iss_plat_1","id":"cmt_plat1_2","userId":"usr_alex","body":"Endpoint stubbed, tests pending.","createdAt":"2026-06-10T15:30:00.000Z","updatedAt":"2026-06-10T15:30:00.000Z","url":"https://linear.app/strukto/issue/PLAT-1#comment-2","seq":1}
+{"issueId":"iss_web_1","id":"cmt_web1_1","userId":"usr_jo","body":"Shipped to staging.","createdAt":"2026-06-16T12:00:00.000Z","updatedAt":"2026-06-16T12:00:00.000Z","url":"https://linear.app/strukto/issue/WEB-1#comment-1","seq":0}

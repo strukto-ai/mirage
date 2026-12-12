@@ -372,9 +372,7 @@ def _tree_writes(
         reading.grammar is not None and reading.grammar.spec is tree.spec
     ):
         handler = tree.handlers.get(" ".join(reading.program[1:]))
-        return handler is not None and handler.writes(
-            [flag.name for flag in reading.read.flags]
-        )
+        return handler is not None and handler.writes(reading.read.flags)
     env = env_snapshot(session)
     result = walk(name, tree.spec, args, session.cwd, env)
     return result.leaf is not None and tree.handlers[

@@ -18,7 +18,7 @@ import { PathSpec } from '../../src/types.ts'
 import { mountKey } from '../../src/utils/key_prefix.ts'
 import { DatabricksVolumeConfig } from '../../src/vfs/databricks_volume/config.ts'
 import { parseConfigWithSchema } from '../../src/vfs/secrets.ts'
-import { KitRun, runToken } from './kit_fake.ts'
+import { Run, runToken } from './kit_fake.ts'
 
 export const ROOT = '/Volumes/main/default/agent_files/root'
 export const FILES = '/api/2.0/fs/files/*tail'
@@ -47,13 +47,13 @@ function escaped(path: string): string {
  * access token names the run instead (`runToken`).
  */
 export class DatabricksVolume {
-  readonly run: KitRun
+  readonly run: Run
   readonly token: string
 
   constructor(readonly origin: string) {
     const name = randomUUID().replaceAll('-', '')
     this.token = runToken(name, TENANT)
-    this.run = new KitRun(origin, { Authorization: `Bearer ${this.token}` }, name)
+    this.run = new Run(origin, { Authorization: `Bearer ${this.token}` }, name)
   }
 
   /** Start the run afresh, its clock at a fixed epoch. */

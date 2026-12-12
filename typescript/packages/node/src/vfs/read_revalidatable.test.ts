@@ -78,7 +78,7 @@ import { DEFAULT_READ_TTL, ReadPolicy } from '@struktoai/mirage-core/types'
 import { compactJsonBytes } from '@struktoai/mirage-core/core/render/json'
 import { serve } from '../../../core/tests/fixtures/kit_fake.ts'
 import { FILES, GoogleAccount } from '../../../core/tests/fixtures/google_account.ts'
-import type { KitRun } from '../../../core/tests/fixtures/kit_fake.ts'
+import type { Run } from '../../../core/tests/fixtures/kit_fake.ts'
 import { BoxAccount, TOKEN as BOX_TOKEN } from '../../tests/vfs/fixtures/box.ts'
 import { DropboxAccount, TOKEN as DROPBOX_TOKEN } from '../../tests/vfs/fixtures/dropbox.ts'
 import {
@@ -682,9 +682,9 @@ function md5Hex(data: Uint8Array): string {
 
 let s3: S3Mock
 let buckets: HfBucket[] = []
-let runs: KitRun[] = []
+let runs: Run[] = []
 
-async function requestsTo(run: KitRun, [method, route]: [string, string]): Promise<number> {
+async function requestsTo(run: Run, [method, route]: [string, string]): Promise<number> {
   return (await run.params(method, route)).length
 }
 
@@ -1009,7 +1009,7 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
     // the oid stat stamps: a read that trusted only the oid would stamp
     // nothing. The repo is made under the family's own kind, so a request
     // built for another repo type gets no answer.
-    const repo = await madeRepo(await serve('hf_hub'), HF_FAMILY[name])
+    const repo = await madeRepo(await serve('hf-hub'), HF_FAMILY[name])
     runs.push(repo.run)
     await repo.commit({ [stored]: data, ...(prefix === null ? {} : { [key]: DECOY }) })
     await repo.run.recordRequests()

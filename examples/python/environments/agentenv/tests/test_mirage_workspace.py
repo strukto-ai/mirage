@@ -17,6 +17,7 @@ import asyncio
 import httpx
 import pytest
 from clock import GatewayClock
+from constants import READ_TTL
 from mirage_workspace import MirageWorkspace
 
 
@@ -45,6 +46,22 @@ def workspaces(daemon: FlakyDaemon) -> MirageWorkspace:
     return MirageWorkspace(
         "http://gateway:18765/mcp", daemon, GatewayClock(), ()
     )
+
+
+async def test_service_mounts_use_a_bounded_workspace_cache() -> None:
+    clock = GatewayClock()
+    try:
+        args = ("http://gateway:18765/mcp", FlakyDaemon(), clock)
+        user = "pat@example.com"
+        mounted = MirageWorkspace(*args, services=("gdrive",))
+        config = mounted.config(user, None)
+        assert config["cache"] == {"type": "ram"}
+        assert config["mounts"]["/gdrive"]["read"] == "bounded"
+        assert config["mounts"]["/gdrive"]["ttl"] == READ_TTL
+        cli_only = MirageWorkspace(*args, services=("hubspot",))
+        assert "cache" not in cli_only.config(user, None)
+    finally:
+        await clock.http.aclose()
 
 
 async def test_a_replacement_is_held_before_its_predecessor_goes() -> None:

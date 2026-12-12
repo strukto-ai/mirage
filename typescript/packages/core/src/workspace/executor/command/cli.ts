@@ -37,6 +37,8 @@ import {
 } from '../../../runtime/types.ts'
 import type { FollowOperands, SessionView } from '../../../view/types.ts'
 import type { Files } from '../../files.ts'
+import { flagFacts } from '../../../policy/match/grammar.ts'
+import type { FlagFact } from '../../../policy/types.ts'
 import { flagKwargName } from '../../../commands/spec/constants.ts'
 import { UsageStyle, type FlagValue } from '../../../commands/spec/types.ts'
 import { IOResult, materialize, type ByteSource, type CommandOutput } from '../../../io/types.ts'
@@ -270,10 +272,10 @@ export interface LeafCall {
   warnings: readonly string[]
   /**
    * The options the line carries at every level, by canonical spelling,
-   * typed or filled from the environment, which the handler's `writeWhen`
-   * reads.
+   * typed or filled from the environment. Include values only for a
+   * `writeIf` predicate.
    */
-  options: readonly string[]
+  options: readonly (string | FlagFact)[]
 }
 
 /**
@@ -414,6 +416,7 @@ export async function walkLeaf(
   // Only the injected flag is dropped; a leaf that declared --help
   // itself is handed the value it asked for.
   if (mirageHelp) delete flags.help
+  const options = [...result.present, ...parsed.typedDests, ...parsed.envDests]
   return {
     head: name,
     cmdStr,
@@ -426,7 +429,13 @@ export async function walkLeaf(
     paths,
     texts,
     warnings,
-    options: [...result.present, ...parsed.typedDests, ...parsed.envDests],
+    options:
+      handler.writeIf === null
+        ? options
+        : flagFacts(
+            Object.fromEntries(options.map((key) => [key, flags[flagKwargName(key)] ?? false])),
+            options,
+          ),
   }
 }
 

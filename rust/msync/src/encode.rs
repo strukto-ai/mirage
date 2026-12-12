@@ -1,7 +1,7 @@
 use sha2::{Digest as _, Sha256};
 
 use crate::header::{Canonical, Control, Digest, End, Entry};
-use crate::limits::{FRAME_BYTES, HEADER_BYTES, MAGIC};
+use crate::limits::{MAGIC, count_header};
 use crate::order::Order;
 use crate::reason::Reason;
 
@@ -20,7 +20,7 @@ pub struct Encoder {
     /// The first error, which every later call returns.
     failed: Option<Reason>,
     digest: Sha256,
-    metadata: u64,
+    header_bytes: u64,
     /// The current file's body bytes still to come, its digest so far, and
     /// the digest its header declares.
     body: u64,
@@ -34,12 +34,12 @@ impl Encoder {
             order: Order::new(control.purpose),
             failed: None,
             digest: Sha256::new(),
-            metadata: 0,
+            header_bytes: 0,
             body: 0,
             body_digest: Sha256::new(),
             expected: Digest([0; 32]),
         };
-        let record = encoder.frame(control)?;
+        let record = frame(control, &mut encoder.header_bytes)?;
         control.check()?;
         encoder.digest.update(MAGIC);
         out.extend_from_slice(MAGIC);
@@ -76,7 +76,7 @@ impl Encoder {
         if self.body != 0 {
             return Err(Reason::Size);
         }
-        let record = self.frame(entry)?;
+        let record = frame(entry, &mut self.header_bytes)?;
         entry.check()?;
         self.order.admit(entry)?;
         if let Entry::File(file) = entry {
@@ -114,7 +114,7 @@ impl Encoder {
     }
 
     /// Writes the end record, once the last body is complete.
-    pub fn finish(self, out: &mut Vec<u8>) -> Result<End, Reason> {
+    pub fn finish(mut self, out: &mut Vec<u8>) -> Result<End, Reason> {
         self.ready()?;
         if self.body != 0 {
             return Err(Reason::Size);
@@ -124,37 +124,24 @@ impl Encoder {
             bytes: self.order.bytes(),
             sha256: Digest(self.digest.finalize().into()),
         };
-        let mut raw = Vec::new();
-        end.write_json(&mut raw);
-        if self.metadata + raw.len() as u64 > HEADER_BYTES {
-            return Err(Reason::Limit);
-        }
-        out.extend_from_slice(&(raw.len() as u32).to_be_bytes());
-        out.extend_from_slice(&raw);
+        out.extend_from_slice(&frame(&end, &mut self.header_bytes)?);
         Ok(end)
     }
 
-    /// The header's length-prefixed record, held to the frame and header-byte
-    /// limits first, as the decoder checks them before it reads a header.
-    fn frame(&self, header: &impl Canonical) -> Result<Vec<u8>, Reason> {
-        let mut record = vec![0; 4];
-        header.write_json(&mut record);
-        let length = record.len() - 4;
-        if !(1..=FRAME_BYTES as usize).contains(&length) {
-            return Err(Reason::HeaderLength);
-        }
-        if self.metadata + length as u64 > HEADER_BYTES {
-            return Err(Reason::Limit);
-        }
-        record[..4].copy_from_slice(&(length as u32).to_be_bytes());
-        Ok(record)
-    }
-
     fn commit(&mut self, record: &[u8], out: &mut Vec<u8>) {
-        self.metadata += (record.len() - 4) as u64;
         self.digest.update(record);
         out.extend_from_slice(record);
     }
+}
+
+/// Builds a length-prefixed record and counts its header toward the archive limit.
+fn frame(header: &impl Canonical, total: &mut u64) -> Result<Vec<u8>, Reason> {
+    let mut record = vec![0; 4];
+    header.write_json(&mut record);
+    let length = record.len() - 4;
+    count_header(total, length)?;
+    record[..4].copy_from_slice(&(length as u32).to_be_bytes());
+    Ok(record)
 }
 
 #[cfg(test)]
@@ -162,7 +149,7 @@ mod tests {
     use super::*;
     use crate::decode::Decoder;
     use crate::header::{Directory, File, Purpose, Remove, Symlink};
-    use crate::limits::ENTRY_LIMIT;
+    use crate::limits::{ENTRY_LIMIT, FRAME_BYTES, HEADER_BYTES};
 
     fn control(purpose: Purpose) -> Control {
         let (epoch, attempt, base, target) = match purpose {
@@ -390,11 +377,17 @@ mod tests {
         let mut out = Vec::new();
         let mut encoder = Encoder::new(&control(Purpose::Apply), &mut out).unwrap();
         for entry in links {
+            let written = out.len();
             if let Err(reason) = encoder.entry(entry, &mut out) {
+                assert_eq!(out.len(), written);
                 return (out, Err(reason), Some(entry.clone()));
             }
         }
+        let written = out.len();
         let end = encoder.finish(&mut out);
+        if end.is_err() {
+            assert_eq!(out.len(), written);
+        }
         (out, end, None)
     }
 

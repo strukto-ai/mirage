@@ -15,6 +15,7 @@
 import { describe, expect, it } from 'vitest'
 import { failed, ok, ScriptedMachine } from '../../../tests/fixtures/machine.ts'
 import { bound, spec } from '../../../tests/fixtures/machine_files.ts'
+import { CHUNK_SIZE } from '../../io/cooperative.ts'
 import { create } from './create.ts'
 import { pwrite } from './pwrite.ts'
 import { truncate } from './truncate.ts'
@@ -34,14 +35,84 @@ describe('writeCommand', () => {
       `cat > ${name} && mv -f -- ${name} '/tmp/x' || { rm -f -- ${name}; exit 1; }`,
     )
   })
+
+  it('reads a known size and no more', () => {
+    expect(writeCommand('/tmp/x', false, false, 5)).toBe("head -c 5 > '/tmp/x'")
+    expect(writeCommand('/tmp/x', true, false, 0)).toBe("head -c 0 >> '/tmp/x'")
+    const staged = writeCommand('/tmp/x', false, true, 7)
+    const name = staged.split(' ')[4] ?? ''
+    expect(staged).toBe(
+      `head -c 7 > ${name} && mv -f -- ${name} '/tmp/x' || { rm -f -- ${name}; exit 1; }`,
+    )
+  })
 })
 
+async function* stream(...parts: string[]): AsyncIterable<Uint8Array> {
+  for (const part of parts) yield await Promise.resolve(ENC.encode(part))
+}
+
+function fed(machine: ScriptedMachine): (string | null)[] {
+  return machine.fed.map((d) => (d === null ? null : DEC.decode(d)))
+}
+
 describe('write', () => {
-  it('streams the bytes to cat', async () => {
+  it('counts bytes, so the machine waits for no end', async () => {
     const machine = new ScriptedMachine('box', () => ok())
+    const long = 'x'.repeat(CHUNK_SIZE + 1)
     await write(bound([machine]), 'box', spec('/x'), ENC.encode('hello'))
+    await write(bound([machine]), 'box', spec('/x'), ENC.encode(long))
+    expect(machine.lines).toEqual([
+      "head -c 5 > '/tmp/x'",
+      `head -c ${String(CHUNK_SIZE + 1)} > '/tmp/x'`,
+    ])
+    expect(fed(machine)).toEqual(['hello', long])
+  })
+
+  it('counts a stream that ends with its first chunk', async () => {
+    const machine = new ScriptedMachine('box', () => ok())
+    await write(bound([machine]), 'box', spec('/x'), stream('hello'))
+    await write(bound([machine]), 'box', spec('/x'), stream(), true)
+    expect(machine.lines).toEqual(["head -c 5 > '/tmp/x'", "head -c 0 >> '/tmp/x'"])
+    expect(fed(machine)).toEqual(['hello', ''])
+  })
+
+  it('streams a longer stream to cat in order', async () => {
+    const machine = new ScriptedMachine('box', () => ok())
+    await write(bound([machine]), 'box', spec('/x'), stream('a', 'b', 'c'))
     expect(machine.lines).toEqual(["cat > '/tmp/x'"])
-    expect(machine.fed.map((d) => (d === null ? null : DEC.decode(d)))).toEqual(['hello'])
+    expect(fed(machine)).toEqual(['abc'])
+  })
+
+  it('starts no write for a stream that fails as it is read ahead', async () => {
+    async function* broken(): AsyncIterable<Uint8Array> {
+      yield await Promise.resolve(ENC.encode('a'))
+      throw new Error('source gone')
+    }
+    const machine = new ScriptedMachine('box', () => ok())
+    await expect(write(bound([machine]), 'box', spec('/x'), broken())).rejects.toThrow(
+      'source gone',
+    )
+    expect(machine.lines).toEqual([])
+  })
+
+  it('closes a stream it read ahead when the machine never takes it', async () => {
+    class Unreachable extends ScriptedMachine {
+      override connect(): Promise<void> {
+        return Promise.reject(new Error('no route'))
+      }
+    }
+    let closed = false
+    async function* parts(): AsyncGenerator<Uint8Array> {
+      try {
+        for (const part of ['a', 'b', 'c']) yield await Promise.resolve(ENC.encode(part))
+      } finally {
+        closed = true
+      }
+    }
+    const source: AsyncIterable<Uint8Array> = { [Symbol.asyncIterator]: () => parts() }
+    const machine = new Unreachable('box', () => ok())
+    await expect(write(bound([machine]), 'box', spec('/x'), source)).rejects.toThrow('no route')
+    expect(closed).toBe(true)
   })
 
   it('raises the error a machine refusing it gives', async () => {
@@ -74,7 +145,7 @@ describe('pwrite, create and truncate', () => {
     await create(accessor, 'box', spec('/x'))
     await truncate(accessor, 'box', spec('/x'), 4, true)
     expect(machine.lines).toEqual([
-      "dd of='/tmp/x' seek=7 oflag=seek_bytes conv=notrunc status=none",
+      "head -c 2 | dd of='/tmp/x' seek=7 oflag=seek_bytes conv=notrunc status=none",
       ": >> '/tmp/x'",
       "truncate -c -s 4 -- '/tmp/x'",
     ])

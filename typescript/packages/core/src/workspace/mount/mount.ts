@@ -437,7 +437,7 @@ function treeCommand(cli: CLI): Command {
     filetype: null,
     fn: treeRoot,
     write: Object.values(cli.handlers).some(
-      (handler) => handler.write || handler.writeWhen.length > 0,
+      (handler) => handler.write || handler.writeWhen.length > 0 || handler.writeIf !== null,
     ),
   })
 }

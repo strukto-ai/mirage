@@ -61,6 +61,7 @@ export const GWS_VFS_MD = `- Changes by id (create, export, permissions) go thro
 export class GoogleDriveVFS extends BaseVFS {
   override readonly name: string = VFSName.GDRIVE
   override readonly cachesReads: boolean = true
+  override readonly statXattrs = new Map([['user.gdrive.id', 'file_id']])
   override readonly supportsSnapshot: boolean = true
   override readonly readRevalidatable: boolean = true
   override readonly indexTtl: number = 86_400

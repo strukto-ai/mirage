@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { type JsonValue, KitRun } from './kit_fake.ts'
+import { type JsonValue, Run } from './kit_fake.ts'
 
 export const TOKEN = 'unit-bot-token'
 const FIXTURE = 'unit'
@@ -93,17 +93,17 @@ export interface DiscordFields extends DiscordOptions {
  * python/tests/fixtures/discord_guild.py. Kit-only, so node's tests use it
  * too; core's tests/core/discord/guild.ts adds a Mirage accessor.
  *
- * The world (integ/fixtures/discord/unit.json): My Server (111) with general
+ * The world (integ/fixtures/discord/unit/): My Server (111) with general
  * (211) and random (212); members alice (311, nick al), bob (312) and the bot
  * (911); general holds hello and files on 2024-01-15, the second carrying
  * kept.txt and a tombstoned attachment, and morning on 01-16; random holds one
  * message on 01-14.
  */
 export class DiscordGuild {
-  readonly run: KitRun
+  readonly run: Run
 
   constructor(origin: string) {
-    this.run = new KitRun(origin, { Authorization: `Bot ${TOKEN}` })
+    this.run = new Run(origin, { Authorization: `Bot ${TOKEN}` })
   }
 
   /** Seed the run afresh with a fixture's world and record its requests. */

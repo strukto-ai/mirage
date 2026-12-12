@@ -9,9 +9,9 @@ import { MountMode, PathSpec } from '../../typescript/packages/core/src/types.ts
 import { parseConfigWithSchema } from '../../typescript/packages/core/src/vfs/secrets.ts'
 import { WandbVFS } from '../../typescript/packages/core/src/vfs/wandb/wandb.ts'
 import { Workspace } from '../../typescript/packages/core/src/workspace/workspace/workspace.ts'
-import { startWandb } from '../server/wandb/fake.ts'
-import { selftest } from '../server/wandb/selftest.ts'
-import { API_KEY } from '../server/wandb/store.ts'
+import { startWandb } from '../../world/typescript/src/services/wandb/fake.ts'
+import { selftest } from '../../world/typescript/src/services/wandb/selftest.ts'
+import { API_KEY } from '../../world/typescript/src/services/wandb/store.ts'
 import { checkRequests, requestChecks, type RequestResult } from './requests.ts'
 import { checkSchema } from './schema.ts'
 
@@ -58,9 +58,11 @@ function python(base: string): Promise<PythonResult> {
   })
 }
 
+const FIXTURES = fileURLToPath(new URL('../fixtures', import.meta.url))
+
 checkSchema()
-await selftest()
-const server = await startWandb()
+await selftest(FIXTURES)
+const server = await startWandb(FIXTURES)
 const vfs = new WandbVFS(
   parseConfigWithSchema(WandbConfig, {
     entities: ['lab', 'other'],

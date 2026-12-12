@@ -1,0 +1,7 @@
+{"kind":"models","namespace":"integ","name":"repo-v1","sourceDir":"files/v1","createdAt":"2026-01-01T00:00:00.000Z"}
+{"kind":"datasets","namespace":"integ","name":"data-v1","sourceDir":"columnar/v1","createdAt":"2026-01-01T00:00:00.000Z"}
+{"kind":"models","namespace":"integ","name":"repo-cli","sourceDir":"files/v1","createdAt":"2026-01-01T00:00:00.000Z"}
+{"kind":"spaces","namespace":"integ","name":"space-v1","sourceDir":"files/v1","createdAt":"2026-01-01T00:00:00.000Z"}
+{"kind":"models","namespace":"integ","name":"card-model","sourceDir":"hf-cards/model-a","downloads":5000,"likes":42,"trendingScore":8,"createdAt":"2026-01-02T00:00:00.000Z"}
+{"kind":"datasets","namespace":"integ","name":"card-data-a","sourceDir":"hf-cards/data-a","downloads":1200,"likes":7,"trendingScore":5,"createdAt":"2026-01-03T00:00:00.000Z"}
+{"kind":"datasets","namespace":"other","name":"card-data-b","sourceDir":"hf-cards/data-b","downloads":90,"likes":3,"trendingScore":60,"gated":"auto","createdAt":"2026-01-04T00:00:00.000Z"}

@@ -16,8 +16,6 @@ import re
 from pathlib import Path
 
 RL_DIR = Path(__file__).resolve().parent
-REPO_ROOT = RL_DIR.parents[1]
-INTEG_DIR = REPO_ROOT / "integ"
 DEFAULT_DATA_DIR = RL_DIR / "data"
 DEFAULT_FIXTURE = "v1"
 

@@ -12,14 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { start } from './server/kit/typescript/index.ts'
-import type { JsonValue } from './server/kit/typescript/index.ts'
-import { airtableFake } from './server/airtable/fake.ts'
+import { start, writeFixture } from '../world/typescript/src/kit/index.ts'
+import type { JsonValue } from '../world/typescript/src/kit/index.ts'
+import { airtableFake } from '../world/typescript/src/services/airtable/fake.ts'
 
 type Json = Record<string, JsonValue>
 
@@ -98,9 +98,8 @@ async function main(): Promise<void> {
   const corpus = JSON.parse(readFileSync(CORPUS, 'utf8')) as Corpus
   const token = String(((corpus.workspace.tokens as Json[])[0] as Json).token)
   const root = mkdtempSync(join(tmpdir(), 'airtable-atlas-'))
-  mkdirSync(join(root, 'airtable'))
-  writeFileSync(join(root, 'airtable', 'atlas.json'), JSON.stringify(corpus.workspace))
-  const fake = await start(airtableFake, 0, 'atlas', root)
+  writeFixture('airtable', 'atlas', root, corpus.workspace)
+  const fake = await start(airtableFake, { fixture: 'atlas', fixtureRoot: root })
   let failed = 0
   let skipped = 0
   try {

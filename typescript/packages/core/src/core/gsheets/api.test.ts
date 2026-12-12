@@ -51,13 +51,16 @@ describe('SheetsClient', () => {
     )
   })
 
-  it('reads a range through the values API', async () => {
+  it.each([
+    ['A1:B2', 'A1:B2'],
+    ["'Sam''s #1'!A1:B2", "'Sam''s%20%231'!A1:B2"],
+  ])('reads range %s through the values API', async (a1, segment) => {
     vi.mocked(googleGet).mockResolvedValue({ values: [['a']] })
-    const out = await new SheetsClient(TOKEN_MANAGER).readValues('s1', 'A1:B2')
+    const out = await new SheetsClient(TOKEN_MANAGER).readValues('s1', a1)
     expect(JSON.parse(DEC.decode(out))).toEqual({ values: [['a']] })
     expect(googleGet).toHaveBeenCalledWith(
       TOKEN_MANAGER,
-      'https://sheets.googleapis.com/v4/spreadsheets/s1/values/A1:B2',
+      `https://sheets.googleapis.com/v4/spreadsheets/s1/values/${segment}`,
     )
   })
 })

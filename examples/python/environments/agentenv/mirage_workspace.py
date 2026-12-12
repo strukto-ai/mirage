@@ -120,10 +120,11 @@ class MirageWorkspace:
             user (str): the agent-env role its CLI calls as.
             now (str | None): the gateway's time, None for the host's.
         """
+        mounts = self.mounts(user)
         config: dict = {
             "mounts": {
                 "/": {"vfs": "ram", "mode": "write"},
-                **self.mounts(user),
+                **mounts,
             },
             "clis": self.clis(user),
             "network": {
@@ -133,6 +134,8 @@ class MirageWorkspace:
                 ]
             },
         }
+        if mounts:
+            config["cache"] = {"type": "ram"}
         gateway = {
             command_word(name): "deny"
             for service in self.services

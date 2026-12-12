@@ -76,6 +76,8 @@ from mirage.commands.spec.types import (
     UsageStyle,
     WordKind,
 )
+from mirage.policy.match.grammar import flag_facts
+from mirage.policy.types import FlagFact
 from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 
@@ -440,7 +442,7 @@ def leaf_options(
     result: WalkResult,
     cwd: str,
     env: Mapping[str, str] | None = None,
-) -> tuple[str, ...]:
+) -> tuple[FlagFact, ...]:
     """The options a walked line carries at every level, by canonical
     spelling: typed, or filled from the environment, never a declared
     default. What a leaf's ``write_when`` is read against, so an
@@ -454,7 +456,10 @@ def leaf_options(
     """
     prog = " ".join((cli.spec.name, *result.path))
     parsed = parse_leaf(cli, result, cwd, prog, env)
-    return (*result.present, *parsed.typed_dests, *parsed.env_dests)
+    return (
+        *flag_facts(result.group_flags, result.present),
+        *flag_facts(parsed.flags, (*parsed.typed_dests, *parsed.env_dests)),
+    )
 
 
 def owns_argv(cli: CLI) -> bool:

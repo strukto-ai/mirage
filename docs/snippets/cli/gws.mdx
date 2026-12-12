@@ -115,13 +115,42 @@ gws sheets spreadsheets create --json '{"properties":{"title":"Q3 planning"}}'
 ```
 
 The form is `gws SERVICE RESOURCE METHOD`. `--params` supplies URL path and
-query parameters; `--json` supplies the body. Methods return the API response
-as compact JSON. Lists follow `nextPageToken` by default and print multiple
-pages as NDJSON. Use `--page-limit N` to stop early. Export methods can return
-raw bytes instead of JSON.
+query parameters and `--json` supplies the body. Add `--dry-run` to preview
+the request without sending it. Mirage supports the methods listed above.
 
-The supported methods are the registered subset above, not every method in
-Google's Discovery documents.
+By default, a list prints the first page as indented JSON. Use `--page-all`
+to follow `nextPageToken` and print one JSON object per line. It fetches up
+to 10 pages with a 100 ms delay between pages. Set `--page-limit` and
+`--page-delay` to change those defaults. Use `--format` to select `json`,
+`table`, `yaml` or `csv`.
+
+For scripts, prefer JSON. As in `gws` 0.22.5, CSV columns are recomputed
+on each page, but only the first page has a header. If a field disappears,
+later values can shift columns. YAML leaves keys unquoted and prints empty
+collections without a space after the colon, so a parser can reject the
+output or read it as a different type.
+
+### Download a file
+
+Run `gws` in a writable workspace directory. To export a Google Doc or
+download an uploaded file, use the Drive ID with the corresponding method.
+
+```bash
+gws drive files export --params '{"fileId":"DOC_ID","mimeType":"text/plain"}' -o Plan.txt
+cat Plan.txt
+gws drive files get --params '{"fileId":"FILE_ID","alt":"media"}' --output report.pdf
+```
+
+For non-JSON responses, the CLI saves the bytes and prints a receipt with
+`bytes`, `mimeType`, `saved_file` and `status`. Without `--output` it
+chooses a name such as `download.txt` or `download.pdf` from the response
+type. Repeated downloads to the same path overwrite the file. A JSON
+response goes to standard output.
+
+Mirage checks the destination again when it writes. If a symlink changes
+where `--output` points during the request, the download fails. An
+automatic filename must resolve to that name in the original working
+directory.
 
 ### Use helpers
 
@@ -169,6 +198,5 @@ policy to restrict operations; a mounted folder is not a CLI access boundary.
 Mirage registers a fixed command subset; upstream builds commands from
 Google Discovery at runtime. Folder placement and helper spelling also differ,
 and the host config supplies credentials instead of an interactive login.
-Mirage paginates list methods by default; upstream requires `--page-all`.
 Parser refusals use Mirage's declared command style, so upstream exit codes
 and diagnostics are not a blanket compatibility promise.

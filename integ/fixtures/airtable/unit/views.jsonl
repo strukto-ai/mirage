@@ -1,0 +1,2 @@
+{"tableId":"tblFeatures000001","id":"viwGrid0000000001","name":"Grid view","type":"grid","seq":0}
+{"tableId":"tblFeatures000001","id":"viwDone0000000001","name":"Done / shipped","type":"grid","filter":"{Status}='Done'","seq":1}

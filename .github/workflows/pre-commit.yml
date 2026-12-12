@@ -19,9 +19,10 @@ concurrency:
 env:
   UV_HTTP_TIMEOUT: 120
   # Whole-repo checks a shorter file list cannot speed up, each already
-  # run by a Test workflow. Un-skipping integ-typecheck means restoring
-  # `pnpm run prisma:clients` with it, or every integ fake is TS2307.
-  SKIP: no-commit-to-branch,py-mypy,integ-typecheck,ts-knip
+  # run by a Test workflow. Un-skipping world-typecheck or integ-typecheck
+  # means restoring `pnpm run prisma:clients` (world/typescript) with it, or
+  # every fake is TS2307.
+  SKIP: no-commit-to-branch,py-mypy,integ-typecheck,world-typecheck,ts-knip
 
 jobs:
   pre-commit:

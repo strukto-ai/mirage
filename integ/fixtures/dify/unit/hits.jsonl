@@ -1,0 +1,3 @@
+{"ruleId":"login","documentId":"doc-1","content":"first","score":0.92,"seq":0}
+{"ruleId":"login","documentId":"doc-7","content":"auth segment","score":0.81,"seq":1}
+{"ruleId":"anything","documentId":"doc-6","content":"readme","score":0.77,"seq":0}

@@ -171,6 +171,9 @@ class FakeFiles:
             if real not in self.files:
                 return self._missing("cat", words[2])
             return ok(self.files[real])
+        if words[:2] == ["head", "-c"] and words[3:4] in ([">"], [">>"]):
+            counted = (data or b"")[: int(words[2])]
+            return self._one(["cat", *words[3:]], counted)
         if words[0] in ("cat", ":") and words[1] in (">", ">>"):
             path = words[2]
             if posixpath.dirname(path) not in self.dirs:

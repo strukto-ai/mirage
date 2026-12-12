@@ -398,7 +398,7 @@
         "opfs",
         "console-redis"
       ],
-      "command": "sleep 0.2 & sleep 0.05 & wait; jobs; echo --; sleep 0.05 & sleep 0.2 & wait; jobs; echo --",
+      "command": "sleep 1 & sleep 0.05 & wait; jobs; echo --; sleep 0.05 & sleep 1 & wait; jobs; echo --",
       "expect": {
         "exit": 0,
         "stdout": "[2]   Done                    sleep 0.05\n--\n--\n",
@@ -593,7 +593,7 @@
         "opfs",
         "console-redis"
       ],
-      "command": "( timeout 0.3 sleep 30 & p=$!; sleep 0.1; c=$(ps -o pid=,cmd= | awk '$2==\"sleep\"&&$3==\"30\"{print $1}'); kill -STOP $c; wait $p; echo $? )",
+      "command": "( timeout 1 sleep 30 & p=$!; sleep 0.1; c=$(ps -o pid=,cmd= | awk '$2==\"sleep\"&&$3==\"30\"{print $1}'); kill -STOP $c; wait $p; echo $? )",
       "expect": {
         "exit": 0,
         "stdout": "124\n",

@@ -2439,7 +2439,9 @@ export class Dispatcher {
    * destination as a write does, through a link at the final name; a
    * rename moves the name itself. A copy whose two ends then name one file
    * is refused: a backend that replaces its destination would delete the
-   * source first. Mirrors Python's Dispatcher._follow.
+   * source first. A write can pin an `expected_target` across an await.
+   * Compare it to the final destination of this same walk, after checking
+   * the typed path. Mirrors Python's Dispatcher._follow.
    */
   private follow(call: Call): void {
     const nofollow = call.kwargs?.nofollow === true
@@ -2482,6 +2484,12 @@ export class Dispatcher {
       // The walk checked the link's own name; the link reaches a path a
       // machine may have changed.
       this.refuseMachineChanged(call.path.virtual)
+    }
+    if (call.name === 'write' && call.kwargs?.expected_target !== undefined) {
+      if (call.path.virtual !== call.kwargs.expected_target) throw eacces(call.typed.virtual)
+      const rest = { ...call.kwargs }
+      delete rest.expected_target
+      call.kwargs = rest
     }
     const landed = slots.get(WHICH_DST)?.[2]
     if (call.dst !== null && landed !== undefined && landed !== call.dst) {
@@ -5362,9 +5370,16 @@ export class Dispatcher {
     const mark = CALLS.get(name)
     if (mark === undefined) throw enotsup('namespace', name, path)
     await boundary.admit(mark, path, write, {}, issuer)
-    await this.xattrTarget(mount, path)
+    const stat = await this.xattrTarget(mount, path)
     const stored = this.namespace.xattrs(path.virtual)
     const attr = typeof kwargs.name === 'string' ? kwargs.name : ''
+    const field = mount?.vfs.statXattrs.get(attr)
+    if (field !== undefined) {
+      if (write) throw eacces(path.virtual)
+      const value = stat?.extra[field]
+      if (typeof value !== 'string' || !value) throw noXattr(path.virtual)
+      stored.set(attr, new TextEncoder().encode(value))
+    }
     let result: Uint8Array | string[] | null = null
     if (name === 'listxattr') {
       result = [...stored.keys()].sort(compareCodePoints)
@@ -5426,14 +5441,14 @@ export class Dispatcher {
   }
 
   /**
-   * Settle that an attribute op's path exists, which it answers first. A
+   * Check that an attribute target exists and return its backend stat. A
    * link node's own attributes and a directory that exists only in the
    * namespace have no backend behind them; anything else the backend's
    * stat must find, or the op is ENOENT. Mirrors Python's
    * Dispatcher._xattr_target.
    */
-  private async xattrTarget(mount: MountEntry | null, path: PathSpec): Promise<void> {
-    if (this.namespace.isLink(path.virtual)) return
+  private async xattrTarget(mount: MountEntry | null, path: PathSpec): Promise<FileStat | null> {
+    if (this.namespace.isLink(path.virtual)) return null
     let stat: FileStat | null = null
     let missing: unknown = null
     if (mount !== null) {
@@ -5454,7 +5469,7 @@ export class Dispatcher {
         await this.reconciler.onEnoent(mount, 'stat', path.virtual, err)
       }
     }
-    if (stat !== null || this.namespaceResult('stat', path.virtual) instanceof FileStat) return
+    if (stat !== null || this.namespaceResult('stat', path.virtual) instanceof FileStat) return stat
     if (isEnotdir(missing)) throw missing
     throw mount === null ? noMount(path.virtual) : enoent(path.virtual)
   }

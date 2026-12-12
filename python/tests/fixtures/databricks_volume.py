@@ -21,7 +21,7 @@ import pytest_asyncio
 
 from mirage.accessor.databricks_volume import DatabricksVolumeAccessor
 from mirage.vfs.databricks_volume import DatabricksVolumeConfig
-from tests.fixtures.kit_fake import KitRun, run_token
+from tests.fixtures.kit_fake import Run, run_token
 
 ROOT = "/Volumes/main/default/agent_files/root"
 FILES = "/api/2.0/fs/files/*tail"
@@ -47,9 +47,7 @@ class DatabricksVolume:
         name = uuid.uuid4().hex
         self.token = run_token(name, TENANT)
         self.origin = origin
-        self.run = KitRun(
-            origin, {"Authorization": f"Bearer {self.token}"}, name
-        )
+        self.run = Run(origin, {"Authorization": f"Bearer {self.token}"}, name)
 
     def config(self, **fields: Any) -> DatabricksVolumeConfig:
         """A mount config for the volume, rooted at ``root`` unless

@@ -14,7 +14,7 @@
 
 import { beforeAll, expect, it, vi } from 'vitest'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
-import { KitRun, serve } from '../../../../../tests/fixtures/kit_fake.ts'
+import { Run, serve } from '../../../../../tests/fixtures/kit_fake.ts'
 import type { HubSpotAccessor } from '../../../../accessor/hubspot.ts'
 import type { Row } from '../../../../core/hubspot/client.ts'
 import type { IOResult } from '../../../../io/types.ts'
@@ -36,8 +36,8 @@ beforeAll(async () => {
 
 // The fake's account in a run of its own, and the run that answers its next
 // requests as a test says.
-async function faulted(): Promise<[HubSpotAccessor, KitRun]> {
-  const fake = new KitRun(origin, { Authorization: 'Bearer pat-integ' })
+async function faulted(): Promise<[HubSpotAccessor, Run]> {
+  const fake = new Run(origin, { Authorization: 'Bearer pat-integ' })
   await fake.call('POST', '/reset', { json: {} })
   const on = HUBSPOT.accessor({ token: 'pat-integ', baseUrl: fake.url }) as HubSpotAccessor
   return [on, fake]

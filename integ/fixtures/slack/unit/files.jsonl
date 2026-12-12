@@ -1,0 +1,4 @@
+{"id":"F1","name":"plan.txt","title":"Launch plan","mimetype":"text/plain","filetype":"text","content":"plan\n","channelId":"C1","messageTs":"1762300860.000001"}
+{"id":"F2","name":"report.pdf","title":"report.pdf","mimetype":"application/pdf","filetype":"pdf","content":"%PDF-1.4 the report\n","channelId":"C1","messageTs":"1762560060.000001"}
+{"id":"F3","name":"notes.txt","title":"notes.txt","mimetype":"text/plain","filetype":"text","content":"the notes\n","channelId":"C1","messageTs":"1762560060.000001"}
+{"id":"F4","name":"data.bin","title":"data.bin","mimetype":"application/octet-stream","filetype":"binary","content":"0101","channelId":"C1","messageTs":"1762560060.000001"}

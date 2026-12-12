@@ -14,7 +14,7 @@
 
 import { AirtableAccessor } from '../../src/accessor/airtable.ts'
 import type { AirtableConfig } from '../../src/core/airtable/config.ts'
-import { type JsonValue, KitRun } from './kit_fake.ts'
+import { type JsonValue, Run } from './kit_fake.ts'
 
 export const TOKEN = 'patTest0000000001.secret'
 export const ROADMAP = 'appRoadmapBase001'
@@ -34,7 +34,7 @@ export const MODEL_NOT_FOUND =
   'Invalid permissions, or the requested model was not found. Check that both your user ' +
   'and your token have the required permissions, and that the model names and/or ids ' +
   'are correct.'
-// The world integ/fixtures/airtable/unit.json seeds: two bases, Features with
+// The world integ/fixtures/airtable/unit/ seeds: two bases, Features with
 // seven records (the odd ones Done) and Q3 / Budget with one.
 const FIXTURE = 'unit'
 const WRITES: Record<string, string> = {
@@ -62,12 +62,12 @@ interface Listed {
  * fixture seeds, and the reads a test checks it by.
  */
 export class AirtableAccount {
-  readonly run: KitRun
+  readonly run: Run
   // What was recorded before the run was last reloaded.
   private earlier: Listed['requests'] = []
 
   constructor(origin: string) {
-    this.run = new KitRun(origin, { Authorization: `Bearer ${TOKEN}` })
+    this.run = new Run(origin, { Authorization: `Bearer ${TOKEN}` })
   }
 
   /**

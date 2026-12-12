@@ -15,7 +15,7 @@
 import { LinearAccessor } from '../../../src/accessor/linear.ts'
 import { HttpLinearTransport } from '../../../src/core/linear/client.ts'
 import { LinearConfig } from '../../../src/core/linear/config.ts'
-import { KitRun, type JsonValue } from '../../fixtures/kit_fake.ts'
+import { Run, type JsonValue } from '../../fixtures/kit_fake.ts'
 
 export const KEY = 'lin_api_unit'
 const FIXTURE = 'unit'
@@ -36,7 +36,7 @@ export interface ScopeOptions {
  * One Linear workspace on the integ Linear fake, in the world a fixture seeds,
  * and the reads a test checks it by.
  *
- * The unit world (integ/fixtures/linear/unit.json): Engineering (TEAM1, ENG)
+ * The unit world (integ/fixtures/linear/unit/): Engineering (TEAM1, ENG)
  * with states Todo (ST1) and In Review (ST2), labels bug (L1) and chore (L2),
  * member Alice (USER1), project Mount (PROJ1), cycle Cycle 1 (CYC1), document
  * Spec (DOC1), and issues ENG-1 (ISSUE1: Alice's, labelled bug, in Mount and
@@ -49,10 +49,10 @@ export interface ScopeOptions {
  * Operations (t2), where i1 now sits as OPS-3.
  */
 export class LinearAccount {
-  readonly run: KitRun
+  readonly run: Run
 
   constructor(origin: string) {
-    this.run = new KitRun(origin, { Authorization: KEY })
+    this.run = new Run(origin, { Authorization: KEY })
   }
 
   /** Seed the run afresh with a fixture's world and record its requests. */

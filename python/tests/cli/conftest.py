@@ -12,6 +12,9 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import socket
+from collections.abc import Iterator
+
 import pytest
 
 
@@ -29,3 +32,13 @@ def home(tmp_path, monkeypatch):
     ):
         monkeypatch.setenv(name, "")
     return tmp_path
+
+
+@pytest.fixture
+def closed_url() -> Iterator[str]:
+    """A URL nothing answers, its port held bound but not listening for the
+    whole test: a released port can go to the next server a test starts,
+    which would then answer in its place."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        yield f"http://127.0.0.1:{s.getsockname()[1]}"

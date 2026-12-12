@@ -27,11 +27,12 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { start } from './server/kit/typescript/index.ts'
-import { API_KEY } from './server/tavily/config.ts'
-import { tavilyFake } from './server/tavily/fake.ts'
+import { start } from '../world/typescript/src/kit/index.ts'
+import { API_KEY } from '../world/typescript/src/services/tavily/config.ts'
+import { tavilyFake } from '../world/typescript/src/services/tavily/fake.ts'
 
 const HERE = fileURLToPath(new URL('.', import.meta.url))
+const FIXTURES = fileURLToPath(new URL('./fixtures', import.meta.url))
 const BATTERY = join(HERE, 'cli', 'tvly.json')
 const TVLY_VERSION = '1.0.2'
 // Variables the real tvly reads that would make a run depend on the machine:
@@ -128,7 +129,7 @@ async function main(): Promise<void> {
 
   const battery = JSON.parse(readFileSync(BATTERY, 'utf8')) as { cases: Case[] }
   const cases = [...battery.cases].sort((a, b) => a.seq - b.seq)
-  const fake = await start(tavilyFake, 0)
+  const fake = await start(tavilyFake, { fixtureRoot: FIXTURES })
   env.TAVILY_API_BASE_URL = `http://127.0.0.1:${String(fake.port)}`
 
   const skipped: string[] = []

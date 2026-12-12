@@ -233,6 +233,62 @@
       ]
     },
     {
+      "id": "a_write_of_any_size_lands_whole",
+      "note": "A file Mirage writes into the machine's own folder lands whole whatever its size and however it arrives: nothing, one line, a line added to it, two pieces, output longer than one chunk and writes through one open descriptor, each read back by the machine's own programs.",
+      "runtimes": [
+        "docker",
+        "e2b",
+        "microsandbox",
+        "kubernetes"
+      ],
+      "entry": {
+        "captures": [
+          "dash"
+        ]
+      },
+      "steps": [
+        {
+          "command": "d=$(mktemp -d /tmp/mirage-sizes.XXXXXX) && echo made",
+          "expect": {
+            "exit": 0,
+            "stdout": "made\n"
+          }
+        },
+        {
+          "command": "printf '' > $d/none && echo a > $d/two && echo b >> $d/two && dash -c 'cd \"$1\" && wc -c < none && cat two' dash $d",
+          "expect": {
+            "exit": 0,
+            "stdout": "0\na\nb\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "{ echo first; echo second; } > $d/pieces && seq 1 20000 > $d/many && dash -c 'cd \"$1\" && cat pieces && wc -c < many && tail -n 1 many' dash $d",
+          "expect": {
+            "exit": 0,
+            "stdout": "first\nsecond\n108894\n20000\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "exec 3> $d/at; echo one >&3; echo two >&3; exec 3>&-; dash -c 'cat \"$1\"' dash $d/at",
+          "expect": {
+            "exit": 0,
+            "stdout": "one\ntwo\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "cd / && rm -r $d && test ! -e $d && echo gone",
+          "expect": {
+            "exit": 0,
+            "stdout": "gone\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
       "id": "a_machine_mount_at_its_own_path",
       "sdk_only": "The world mounts a machine VFS, which the CLI lanes' yaml carries only for ram worlds.",
       "note": "A machine mount whose root is its prefix, as \"@<machine>\" spells it, shows the machine's files at the same path, and a cwd there is the machine's.",

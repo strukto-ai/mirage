@@ -14,7 +14,6 @@
 
 import pytest
 
-from mirage.cache.index.ram import RAMIndexCacheStore
 from tests.fixtures.discord_guild import DiscordGuild, discord_guild
 
 __all__ = ["discord_guild"]
@@ -24,8 +23,3 @@ __all__ = ["discord_guild"]
 def accessor(discord_guild: DiscordGuild):
     """A Mirage accessor on the test's Discord server."""
     return discord_guild.accessor()
-
-
-@pytest.fixture
-def index():
-    return RAMIndexCacheStore()

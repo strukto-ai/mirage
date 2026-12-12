@@ -25,7 +25,7 @@ from yarl import URL
 
 from mirage.accessor.github import GitHubAccessor, GitHubAccount
 from mirage.core.github.config import GhConfig, GitHubConfig
-from tests.fixtures.kit_fake import KitRun
+from tests.fixtures.kit_fake import Run
 
 TOKEN = "unit"
 OWNER = "integ-user"
@@ -70,7 +70,7 @@ class GitHubRepo:
     """
 
     def __init__(self, origin: str, name: str = "repo") -> None:
-        self.run = KitRun(origin, {"Authorization": f"Bearer {TOKEN}"})
+        self.run = Run(origin, {"Authorization": f"Bearer {TOKEN}"})
         self.owner = OWNER
         self.name = name
         self.api = f"/repos/{OWNER}/{name}"

@@ -1,0 +1,1 @@
+{"id":"synthetic-user-id-alice","name":"Alice Example","username":"alice","email":"alice@example.com","entity":"lab","admin":false,"flags":"{}","deletedAt":null,"apiKeys":{"edges":[]},"teams":{"edges":[{"node":{"name":"lab"}},{"node":{"name":"other"}}]}}

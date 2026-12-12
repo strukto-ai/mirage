@@ -31,7 +31,7 @@ let origin = ''
 let repos: HubRepo[] = []
 
 beforeAll(async () => {
-  origin = await serve('hf_hub')
+  origin = await serve('hf-hub')
 })
 
 afterEach(async () => {

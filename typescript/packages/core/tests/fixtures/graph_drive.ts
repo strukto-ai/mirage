@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { randomUUID } from 'node:crypto'
-import { KitRun } from './kit_fake.ts'
+import { Run } from './kit_fake.ts'
 
 // The drive /me/drive names on the fake, and the one SharePoint mounts
 // declare and name.
@@ -76,7 +76,7 @@ function driveRequest(method: string, path: string, query: string): Logged {
  */
 export class GraphDrive {
   readonly token = randomUUID().replaceAll('-', '')
-  readonly run: KitRun
+  readonly run: Run
   private readonly prefix: string
 
   /**
@@ -87,7 +87,7 @@ export class GraphDrive {
     origin: string,
     readonly drive: string = ONEDRIVE,
   ) {
-    this.run = new KitRun(origin, { Authorization: `Bearer ${this.token}` })
+    this.run = new Run(origin, { Authorization: `Bearer ${this.token}` })
     this.prefix = drive === ONEDRIVE ? '/me/drive' : `/drives/${encodeURIComponent(drive)}`
   }
 

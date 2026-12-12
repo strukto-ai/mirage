@@ -22,7 +22,7 @@ import pytest_asyncio
 from mirage.accessor.box import BoxAccessor
 from mirage.core.box.client import BoxTokenManager
 from mirage.vfs.box.config import BoxConfig
-from tests.fixtures.kit_fake import KitRun
+from tests.fixtures.kit_fake import Run
 
 TOKEN = "unit"
 
@@ -35,7 +35,7 @@ class BoxAccount:
     """
 
     def __init__(self, origin: str) -> None:
-        self.run = KitRun(origin, {"Authorization": f"Bearer {TOKEN}"})
+        self.run = Run(origin, {"Authorization": f"Bearer {TOKEN}"})
 
     def accessor(self, root_folder_id: str | None = None) -> BoxAccessor:
         """A Mirage accessor on this account.

@@ -9,6 +9,7 @@ permissions:
     branches: [main]
     paths:
       - integ/**
+      - world/**
       - python/**
       - typescript/**
       - rust/**
@@ -24,6 +25,7 @@ permissions:
       # and parity generators, which no integ job imports, builds or runs. integ/fixtures/** is not listed:
       # the fake hubs serve the READMEs there as fixture content.
       - '!integ/README.md'
+      - '!world/README.md'
       - '!integ/runtime/**/README.md'
       - '!python/**/README.md'
       - '!typescript/**/README.md'
@@ -146,6 +148,7 @@ jobs:
               - 'python/mirage/commands/cli/git_*.json'
               - 'python/mirage/runtime/js/quickjs/shim.js'
               - 'integ/**'
+              - 'world/**'
               - 'typescript/**'
               - 'rust/**'
               - '.github/actions/setup-rust/action.yml'
@@ -159,6 +162,7 @@ jobs:
               # change to one alone runs nothing. integ/fixtures/** is not listed:
               # the fake hubs serve the READMEs there as fixture content.
               - '!integ/README.md'
+              - '!world/README.md'
               - '!integ/runtime/**/README.md'
               - '!typescript/**/README.md'
               - '!typescript/scripts/**'
@@ -174,6 +178,7 @@ jobs:
             # the event batteries: both hosts in-process, no server or CLI.
             battery:
               - 'integ/**'
+              - 'world/**'
               - 'python/**'
               - 'typescript/**'
               - 'rust/**'
@@ -185,6 +190,7 @@ jobs:
               - '.github/actions/nextcloud-tune/action.yml'
               - '.github/workflows/test_nextcloud_full.yml'
               - '!integ/README.md'
+              - '!world/README.md'
               - '!integ/runtime/**/README.md'
               - '!python/**/README.md'
               - '!typescript/**/README.md'
@@ -202,6 +208,7 @@ jobs:
             # serializers.
             hosting:
               - 'integ/**'
+              - 'world/**'
               - 'python/**'
               - 'typescript/**'
               - 'rust/**'
@@ -211,6 +218,7 @@ jobs:
               - '.github/actions/setup-uv/action.yml'
               - '.github/actions/integ-battery-setup/action.yml'
               - '!integ/README.md'
+              - '!world/README.md'
               - '!integ/runtime/**/README.md'
               - '!python/**/README.md'
               - '!typescript/**/README.md'
@@ -228,6 +236,7 @@ jobs:
               - 'python/mirage/commands/cli/git_*.json'
               - 'python/mirage/runtime/js/quickjs/shim.js'
               - 'integ/**'
+              - 'world/**'
               - 'typescript/**'
               - 'rust/**'
               - '.github/actions/setup-rust/action.yml'
@@ -236,6 +245,7 @@ jobs:
               - '.github/actions/setup-uv/action.yml'
               - '.github/actions/integ-battery-setup/action.yml'
               - '!integ/README.md'
+              - '!world/README.md'
               - '!integ/runtime/**/README.md'
               - '!typescript/**/README.md'
               - '!typescript/scripts/**'
@@ -254,17 +264,14 @@ jobs:
               - 'integ/vfs/chroma/**'
               - 'python/mirage/accessor/mongodb.py'
               - 'python/mirage/core/mongodb/**'
-              - 'python/mirage/commands/builtin/mongodb/**'
               - 'python/mirage/vfs/mongodb/**'
               - 'python/mirage/accessor/postgres.py'
               - 'python/mirage/core/postgres/**'
-              - 'python/mirage/commands/builtin/postgres/**'
               - 'python/mirage/vfs/postgres/**'
               - 'python/mirage/accessor/chroma.py'
               - 'python/mirage/core/chroma/**'
               - 'python/mirage/vfs/chroma/**'
               - 'python/mirage/core/slug_tree/**'
-              - 'python/mirage/commands/builtin/slug_tree/**'
               - 'integ/vfs/qdrant/**'
               - 'python/mirage/accessor/qdrant.py'
               # Shared query shapes in core/qdrant/types.py are backend inputs too.
@@ -297,7 +304,6 @@ jobs:
               - 'python/mirage/accessor/jaeger.py'
               - 'python/mirage/core/langfuse/**'
               - 'python/mirage/core/jaeger/**'
-              - 'python/mirage/commands/builtin/jaeger/**'
               - 'python/mirage/vfs/langfuse/**'
               - 'python/mirage/vfs/jaeger/**'
               - 'typescript/packages/core/src/core/langfuse/**'
@@ -369,8 +375,11 @@ jobs:
             runtime:
               - 'integ/runtime/**'
               - 'integ/fixtures/runtime/**'
-              - 'integ/server/{gws,kit,monty_remote}/**'
-              - 'integ/prisma/gws.prisma'
+              - 'integ/server/monty_remote/**'
+              - 'world/typescript/src/{kit,launcher,services/gws}/**'
+              - 'world/typescript/src/*.ts'
+              - 'world/typescript/package.json'
+              - 'world/python/**'
               - 'integ/fixtures/gws/**'
               - 'integ/package.json'
               - 'integ/tsconfig.json'
@@ -388,10 +397,10 @@ jobs:
               - '!python/mirage/environments/**'
               - '!typescript/packages/{browser,cloudflare,claude-agent-sdk,claude-managed-agents,dsh,langchain,mastra,openai-agents,opencode,pi,pi-durable,vercel}/**'
               - '!typescript/scripts/**'
-              - '!python/mirage/{accessor,core,ops,vfs,commands/builtin,commands/cli/builtin}/{airtable,aliyun,backblaze,box,ceph,chroma,databricks_volume,dify,digitalocean,discord,dropbox,email,gcs}{.py,/**}'
-              - '!python/mirage/{accessor,core,ops,vfs,commands/builtin,commands/cli/builtin}/{gh,github,gridfs,gws,hf,hf_buckets,hf_datasets}{.py,/**}'
-              - '!python/mirage/{accessor,core,ops,vfs,commands/builtin,commands/cli/builtin}/{hf_hub,hf_models,hf_spaces,himalaya,hubspot,jaeger,lancedb,langfuse,linear,mem0,minio,msgraph,nextcloud,notion,ntn}{.py,/**}'
-              - '!python/mirage/{accessor,core,ops,vfs,commands/builtin,commands/cli/builtin}/{oci,onedrive,onenote,outlook,postgres,qdrant,qingstor,r2,scaleway,seaweedfs,sharepoint,slack,supabase,tavily,tencent,tidb_filesystem,trello,tvly,wandb,wasabi}{.py,/**}'
+              - '!python/mirage/{accessor,core,vfs,commands/builtin,commands/cli/builtin}/{airtable,aliyun,backblaze,box,ceph,chroma,databricks_volume,dify,digitalocean,discord,dropbox,email,gcs}{.py,/**}'
+              - '!python/mirage/{accessor,core,vfs,commands/builtin,commands/cli/builtin}/{gh,github,gridfs,gws,hf,hf_buckets,hf_datasets}{.py,/**}'
+              - '!python/mirage/{accessor,core,vfs,commands/builtin,commands/cli/builtin}/{hf_hub,hf_models,hf_spaces,himalaya,hubspot,jaeger,lancedb,langfuse,linear,mem0,minio,msgraph,nextcloud,notion,ntn}{.py,/**}'
+              - '!python/mirage/{accessor,core,vfs,commands/builtin,commands/cli/builtin}/{oci,onedrive,onenote,outlook,postgres,qdrant,qingstor,r2,scaleway,seaweedfs,sharepoint,slack,supabase,tavily,tencent,tidb_filesystem,trello,tvly,wandb,wasabi}{.py,/**}'
             # Shared backends full: the six SaaS targets with every case on
             # both hosts. A pull request that sets it runs that workflow, and
             # the shared shards leave those six targets to it.
@@ -414,7 +423,7 @@ jobs:
               - 'integ/targets.json'
               - 'integ/package.json'
               - 'integ/server/**'
-              - 'integ/prisma/**'
+              - 'world/**'
               - 'integ/fixtures/**'
               - 'integ/truth/**'
               - 'integ/vfs/**'
@@ -723,10 +732,10 @@ jobs:
       - name: Interrupt real HTTP executions on both hosts
         run: ./python/.venv/bin/python integ/interrupt/run.py
       - name: Generate the Slack fixture client
-        working-directory: integ
+        working-directory: world/typescript
         env:
-          INTEG_DB_URL: file:/tmp/mirage-hosting-schema.db
-        run: pnpm exec prisma generate --schema prisma/slack.prisma
+          MIRAGEWORLD_DB_URL: file:/tmp/mirage-hosting-schema.db
+        run: pnpm exec prisma generate --schema src/services/slack/schema.prisma
       - name: Start MinIO
         run: |
           docker run -d --name minio-hosting -p 127.0.0.1:9000:9000 \
@@ -858,8 +867,8 @@ jobs:
           name: integ-typescript-dist
           path: typescript/packages
       # The launcher imports every fake, so every fake's client is generated.
-      - name: Generate integ Prisma clients
-        working-directory: integ
+      - name: Generate the fakes' Prisma clients
+        working-directory: world/typescript
         run: pnpm run prisma:clients
       # The test worker runs the Cloudflare package's source, whose Monty
       # bundle is generated.
@@ -1051,14 +1060,14 @@ jobs:
           MIRAGE_QUICKJS_HOME: /tmp/quickjs
         run: pnpm exec tsx browser/run.ts
 
-      - name: Generate integ Prisma clients
-        working-directory: integ
+      - name: Generate the fakes' Prisma clients
+        working-directory: world/typescript
         run: pnpm run prisma:clients
 
       - name: Start fake Notion API (Prisma)
         working-directory: integ
         run: |
-          nohup ./node_modules/.bin/tsx server/notion/main.ts --port 5091 > /tmp/notionsrv.log 2>&1 &
+          nohup ./node_modules/.bin/tsx ../world/typescript/src/cli.ts serve notion --fixture-root fixtures --port 5091 > /tmp/notionsrv.log 2>&1 &
           for i in $(seq 1 30); do grep -q "NOTION_URL=" /tmp/notionsrv.log && break; sleep 1; done
           cat /tmp/notionsrv.log
           echo "NOTION_URL=http://127.0.0.1:5091" >> "$GITHUB_ENV"
@@ -1080,6 +1089,16 @@ jobs:
       - name: Replay live Notion recordings (MCP-Atlas) against the fake
         working-directory: integ
         run: pnpm run notion:atlas
+
+      - name: Check Drive output against the Google Workspace CLI
+        working-directory: integ
+        run: |
+          mkdir -p /tmp/gws-real
+          curl -fsSL --retry 3 -o /tmp/gws-real/gws.tgz \
+            https://github.com/googleworkspace/cli/releases/download/v0.22.5/google-workspace-cli-x86_64-unknown-linux-gnu.tar.gz
+          echo "de78ecdbd2f1a84cca0063a7ecbc440240fc14b6ebccbb17f4646b792a8c5c1f  /tmp/gws-real/gws.tgz" | sha256sum -c -
+          tar -xzf /tmp/gws-real/gws.tgz -C /tmp/gws-real ./gws
+          GWS_BIN=/tmp/gws-real/gws pnpm exec tsx gws_conformance.ts
 
       # Runs every cli-ntn case through the REAL Notion CLI against the same
       # fake, so the goldens the battery asserts are by construction what the
@@ -1555,7 +1574,7 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: integ
         run: |
-          nohup ./node_modules/.bin/tsx server/notion/main.ts --port 5091 > /tmp/notionsrv.log 2>&1 &
+          nohup ./node_modules/.bin/tsx ../world/typescript/src/cli.ts serve notion --fixture-root fixtures --port 5091 > /tmp/notionsrv.log 2>&1 &
           for i in $(seq 1 30); do grep -q "NOTION_URL=" /tmp/notionsrv.log && break; sleep 1; done
           cat /tmp/notionsrv.log
           echo "NOTION_URL=http://127.0.0.1:5091" >> "$GITHUB_ENV"
@@ -1605,7 +1624,7 @@ jobs:
       - name: Start the fake Google Workspace server
         if: ${{ !cancelled() }}
         run: |
-          cd integ && nohup pnpm exec tsx server/gws/main.ts --port 19999 \
+          cd integ && nohup pnpm exec tsx ../world/typescript/src/cli.ts serve gws --fixture-root fixtures --port 19999 \
             > /tmp/gws.log 2>&1 &
           for i in $(seq 1 30); do
             grep -q "GWS_URL=" /tmp/gws.log && break
@@ -1617,7 +1636,7 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: integ
         run: |
-          nohup pnpm exec tsx server/dropbox/main.ts --port 5088 \
+          nohup pnpm exec tsx ../world/typescript/src/cli.ts serve dropbox --fixture-root fixtures --port 5088 \
             > /tmp/dropbox-events.log 2>&1 &
           for i in $(seq 1 30); do
             grep -q "DROPBOX_URL=" /tmp/dropbox-events.log && break
@@ -1633,7 +1652,7 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: integ
         run: |
-          nohup pnpm exec tsx server/box/main.ts --port 5096 \
+          nohup pnpm exec tsx ../world/typescript/src/cli.ts serve box --fixture-root fixtures --port 5096 \
             > /tmp/box-events.log 2>&1 &
           for i in $(seq 1 30); do
             grep -q "BOX_URL=" /tmp/box-events.log && break
@@ -1649,7 +1668,7 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: integ
         run: |
-          nohup pnpm exec tsx server/onedrive/main.ts --port 5089 \
+          nohup pnpm exec tsx ../world/typescript/src/cli.ts serve onedrive --fixture-root fixtures --port 5089 \
             > /tmp/onedrive-events.log 2>&1 &
           for i in $(seq 1 30); do
             grep -q "ONEDRIVE_URL=" /tmp/onedrive-events.log && break
@@ -1667,7 +1686,7 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: integ
         run: |
-          nohup pnpm exec tsx server/airtable/main.ts --port 5084 \
+          nohup pnpm exec tsx ../world/typescript/src/cli.ts serve airtable --fixture-root fixtures --port 5084 \
             > /tmp/airtable-events.log 2>&1 &
           for i in $(seq 1 30); do
             grep -q "AIRTABLE_URL=" /tmp/airtable-events.log && break
@@ -2251,12 +2270,13 @@ jobs:
 
       - name: Start Google Drive for runtime cases
         if: env.NEEDS_GDRIVE == '1'
-        working-directory: integ
+        working-directory: world/typescript
         env:
-          INTEG_DB_URL: file:/tmp/mirage-generate.db
+          MIRAGEWORLD_DB_URL: file:/tmp/mirage-generate.db
         run: |
-          pnpm exec prisma generate --schema prisma/gws.prisma
-          nohup pnpm exec tsx server/gws/main.ts --port 19999 > /tmp/gws-runtime.log 2>&1 &
+          pnpm exec prisma generate --schema src/services/gws/schema.prisma
+          nohup pnpm exec tsx src/cli.ts serve gws --port 19999 \
+            --fixture-root ../../integ/fixtures > /tmp/gws-runtime.log 2>&1 &
           for i in $(seq 1 30); do
             grep -q "GWS_URL=" /tmp/gws-runtime.log && break
             sleep 1
@@ -2794,13 +2814,13 @@ jobs:
           name: integ-typescript-dist
           path: typescript/packages
 
-      # Every kit fake imports a generated Prisma client out of integ/generated/,
+      # Every kit fake imports a generated Prisma client out of world/typescript/src/generated/,
       # which is gitignored, so all of them have to exist before any fake in
       # this job starts. One step rather than one per fake: letting a fake rely
       # on an earlier fake's step to have generated its client couples the two
       # through an `if:` guard that nothing states.
-      - name: Generate integ Prisma clients
-        working-directory: integ
+      - name: Generate the fakes' Prisma clients
+        working-directory: world/typescript
         run: pnpm run prisma:clients
 
       # Pre-commit runs this gate on every push and pull request. A manual
@@ -2830,8 +2850,8 @@ jobs:
       # once --target-jobs is above one, and no corpus case can reach them
       # from the inside.
       - name: Assert the mock-server kit (run/tenant isolation, seeder, queue)
-        working-directory: integ
-        run: pnpm run selftest
+        working-directory: world/typescript
+        run: pnpm run selftest kit
 
       # Same reason one fake down. Listing and search are HTTP surface with no
       # client inside mirage: the `hf` CLI has no `models ls` verb and a mount
@@ -2843,8 +2863,8 @@ jobs:
       # stopped answering the shape its output schema declares, would only be
       # noticed by whoever was running the measurement.
       - name: Assert the hf_hub fake (card metadata, facets, search, MCP arm)
-        working-directory: integ
-        run: pnpm run hf-hub:selftest
+        working-directory: world/typescript
+        run: pnpm run selftest hf-hub --fixture-root ../../integ/fixtures
 
       # The buckets fake's read wire. mirage reads a bucket file over
       # paths-info and resolve and stamps the download's ETag as the token
@@ -2852,8 +2872,8 @@ jobs:
       # paths-info normalised a path the Hub matches exactly, would let every
       # `read: fresh` case pass by refetching each time.
       - name: Assert the hf fake (bucket paths-info, resolve ETag, 416)
-        working-directory: integ
-        run: pnpm run hf:selftest
+        working-directory: world/typescript
+        run: pnpm run selftest hf --fixture-root ../../integ/fixtures
 
       # The box fake's fresh-check wire: a `read: fresh` check on box trusts
       # the sha1 of GET /2.0/files/{id} only when the same answer places the
@@ -2861,8 +2881,8 @@ jobs:
       # a fake that lost either field would let every box fresh case pass
       # through the slower listing walk.
       - name: Assert the box fake (path_collection, item_status, sha1 of the bytes)
-        working-directory: integ
-        run: pnpm run box:selftest
+        working-directory: world/typescript
+        run: pnpm run selftest box --fixture-root ../../integ/fixtures
 
       # And one fake further. Nothing inside mirage speaks to Cloud Storage at
       # all, so this fake has no corpus case of any kind: its three consumers
@@ -2870,8 +2890,8 @@ jobs:
       # each of the three uses a DIFFERENT upload protocol (media, resumable,
       # multipart). Untested here, the two the CLI does not use ship unproven.
       - name: Assert the gcs fake (three upload protocols, checksums, runs)
-        working-directory: integ
-        run: pnpm run gcs:selftest
+        working-directory: world/typescript
+        run: pnpm run selftest gcs --fixture-root ../../integ/fixtures
 
       # And the mail fake, which the battery reaches even less than the others:
       # it speaks IMAP and SMTP rather than HTTP, so nothing in the declarative
@@ -2881,8 +2901,8 @@ jobs:
       # the SEARCH operators himalaya's query language compiles to, which a
       # key-at-a-time matcher answers wrongly by ignoring them.
       - name: Assert the mail fake (IMAP verbs, SEARCH operators, SMTP, runs)
-        working-directory: integ
-        run: pnpm run mail:selftest
+        working-directory: world/typescript
+        run: pnpm run selftest mail --fixture-root ../../integ/fixtures
 
       # The Outlook fake serves IMAP and SMTP over the mailbox its Graph routes
       # serve, as Exchange Online does; the corpus reaches them only through
@@ -2890,8 +2910,8 @@ jobs:
       # IMAP stores and appends Graph answers, what SMTP submits lands in Sent
       # Items, and only an XOAUTH2 token signs in.
       - name: Assert the outlook fake (IMAP and SMTP over the Graph mailbox)
-        working-directory: integ
-        run: pnpm run outlook:selftest
+        working-directory: world/typescript
+        run: pnpm run selftest outlook --fixture-root ../../integ/fixtures
 
       # gws is the opposite case: the battery drives its seven surfaces harder
       # than anything else here, and sees none of what this asserts. Everything
@@ -2900,41 +2920,41 @@ jobs:
       # served by copying a seeded template -- and the corpus, which resets once
       # and then talks to one run as one tenant, cannot tell any of it apart.
       - name: Assert the gws fake (store round trip, scoped reset, template copy)
-        working-directory: integ
-        run: pnpm run gws:selftest
+        working-directory: world/typescript
+        run: pnpm run selftest gws --fixture-root ../../integ/fixtures
 
       - name: Assert the notion fake (block writes and validation)
-        working-directory: integ
-        run: pnpm run notion:selftest
+        working-directory: world/typescript
+        run: pnpm run selftest notion --fixture-root ../../integ/fixtures
 
       # slack-mcp-server's own calls, which the battery never makes because
       # mirage does not: auth.test, client.userBoot, conversations.replies, a
       # paged conversations.list, and arguments sent as a form body.
       - name: Assert the slack fake (auth.test, threads, paged channels)
-        working-directory: integ
-        run: pnpm run slack:selftest
+        working-directory: world/typescript
+        run: pnpm run selftest slack --fixture-root ../../integ/fixtures
 
       - name: Replay MCP-Atlas live Slack recordings
         working-directory: integ
         run: pnpm run slack:atlas
 
       - name: Assert the airtable fake (formulas, writes, comments)
-        working-directory: integ
-        run: pnpm run airtable:selftest
+        working-directory: world/typescript
+        run: pnpm run selftest airtable --fixture-root ../../integ/fixtures
 
       # Mirage's linear client never replies to a comment or reads an issue's
       # history, so the battery reaches neither: a reply's parent, a comment
       # read by id, and the move each state change records.
       - name: Assert the linear fake (replies, comment reads, state history)
-        working-directory: integ
-        run: pnpm run linear:selftest
+        working-directory: world/typescript
+        run: pnpm run selftest linear --fixture-root ../../integ/fixtures
 
       # Mirage's hubspot client searches by filters alone, so the battery never
       # sends a search's text: which properties it reads, which word may be only
       # the start of one, and the order an unsorted search answers in.
       - name: Assert the hubspot fake (a search's text and its default order)
-        working-directory: integ
-        run: pnpm run hubspot:selftest
+        working-directory: world/typescript
+        run: pnpm run selftest hubspot --fixture-root ../../integ/fixtures
 
       # github's corpus coverage is the `gh` porcelain, which never builds
       # history: a client that does calls POST /git/trees then /git/commits, and
@@ -2942,8 +2962,8 @@ jobs:
       # date. A fixture pins those, so a commit that quietly dropped them would
       # read as a repository where every commit happened at once.
       - name: Assert the github fake (git plumbing, commit author and date)
-        working-directory: integ
-        run: pnpm run github:selftest
+        working-directory: world/typescript
+        run: pnpm run selftest github --fixture-root ../../integ/fixtures
 
       # The launcher hosts several fakes in ONE process, each still on its own
       # port. What it can quietly break is exactly what this asserts: two
@@ -2951,8 +2971,8 @@ jobs:
       # never coming up, and a bad config leaving half the fakes listening with
       # nobody holding a handle to close them.
       - name: Assert the multi-fake launcher (isolation, arms, refusals)
-        working-directory: integ
-        run: pnpm run launcher:selftest
+        working-directory: world/typescript
+        run: pnpm run selftest launcher --fixture-root ../../integ/fixtures --config ../../integ/ci/fakes.json
 
       # Every "verified by integ" claim rests on the runner failing when it
       # tests nothing, so assert the gates themselves in this required job.
@@ -3006,10 +3026,10 @@ jobs:
       - name: Start fake Trello and Linear APIs
         working-directory: integ
         run: |
-          nohup ./node_modules/.bin/tsx server/trello/main.ts --port 5095 > /tmp/trello.log 2>&1 &
-          nohup ./node_modules/.bin/tsx server/linear/main.ts --port 5094 > /tmp/linear.log 2>&1 &
-          nohup ./node_modules/.bin/tsx server/trello/main.ts --port 5195 > /tmp/trello-python.log 2>&1 &
-          nohup ./node_modules/.bin/tsx server/linear/main.ts --port 5194 > /tmp/linear-python.log 2>&1 &
+          nohup ./node_modules/.bin/tsx ../world/typescript/src/cli.ts serve trello --fixture-root fixtures --port 5095 > /tmp/trello.log 2>&1 &
+          nohup ./node_modules/.bin/tsx ../world/typescript/src/cli.ts serve linear --fixture-root fixtures --port 5094 > /tmp/linear.log 2>&1 &
+          nohup ./node_modules/.bin/tsx ../world/typescript/src/cli.ts serve trello --fixture-root fixtures --port 5195 > /tmp/trello-python.log 2>&1 &
+          nohup ./node_modules/.bin/tsx ../world/typescript/src/cli.ts serve linear --fixture-root fixtures --port 5194 > /tmp/linear-python.log 2>&1 &
           for f in trello linear trello-python linear-python; do
             for i in $(seq 1 30); do grep -q "_URL=" /tmp/$f.log && break; sleep 1; done
             cat /tmp/$f.log
@@ -3027,7 +3047,7 @@ jobs:
       - name: Start fake Airtable API
         working-directory: integ
         run: |
-          nohup ./node_modules/.bin/tsx server/airtable/main.ts --port 5101 > /tmp/airtable.log 2>&1 &
+          nohup ./node_modules/.bin/tsx ../world/typescript/src/cli.ts serve airtable --fixture-root fixtures --port 5101 > /tmp/airtable.log 2>&1 &
           for i in $(seq 1 30); do grep -q "AIRTABLE_URL=" /tmp/airtable.log && break; sleep 1; done
           cat /tmp/airtable.log
           grep -q "AIRTABLE_URL=" /tmp/airtable.log
@@ -3038,7 +3058,7 @@ jobs:
       - name: Start fake OneNote (Microsoft Graph) API
         working-directory: integ
         run: |
-          nohup ./node_modules/.bin/tsx server/onenote/main.ts --port 5105 > /tmp/onenote.log 2>&1 &
+          nohup ./node_modules/.bin/tsx ../world/typescript/src/cli.ts serve onenote --fixture-root fixtures --port 5105 > /tmp/onenote.log 2>&1 &
           for i in $(seq 1 30); do grep -q "ONENOTE_URL=" /tmp/onenote.log && break; sleep 1; done
           cat /tmp/onenote.log
           grep -q "ONENOTE_URL=" /tmp/onenote.log
@@ -3051,9 +3071,9 @@ jobs:
       - name: Start the fake mail and Google Workspace servers
         run: |
           cd integ
-          nohup pnpm exec tsx server/mail/main.ts --port 5085 \
+          nohup pnpm exec tsx ../world/typescript/src/cli.ts serve mail --fixture-root fixtures --port 5085 \
             --imap-port 3143 --smtp-port 3025 > /tmp/mail.log 2>&1 &
-          nohup pnpm exec tsx server/gws/main.ts --port 19999 > /tmp/gws.log 2>&1 &
+          nohup pnpm exec tsx ../world/typescript/src/cli.ts serve gws --fixture-root fixtures --port 19999 > /tmp/gws.log 2>&1 &
           for i in $(seq 1 30); do grep -q "GWS_URL=" /tmp/gws.log && break; sleep 1; done
           for i in $(seq 1 30); do grep -q "MAIL_SMTP_URL=" /tmp/mail.log && break; sleep 1; done
           cat /tmp/gws.log /tmp/mail.log
@@ -3075,7 +3095,7 @@ jobs:
       - name: Start fake Outlook (Microsoft Graph mail, IMAP, SMTP)
         working-directory: integ
         run: |
-          nohup ./node_modules/.bin/tsx server/outlook/main.ts --port 5103 --imap-port 3145 --smtp-port 3027 > /tmp/outlook.log 2>&1 &
+          nohup ./node_modules/.bin/tsx ../world/typescript/src/cli.ts serve outlook --fixture-root fixtures --port 5103 --imap-port 3145 --smtp-port 3027 > /tmp/outlook.log 2>&1 &
           for i in $(seq 1 30); do grep -q "OUTLOOK_SMTP_URL=" /tmp/outlook.log && break; sleep 1; done
           cat /tmp/outlook.log
           grep -q "OUTLOOK_SMTP_URL=" /tmp/outlook.log
@@ -3084,7 +3104,7 @@ jobs:
       - name: Start fake Slack Web API
         working-directory: integ
         run: |
-          nohup ./node_modules/.bin/tsx server/slack/main.ts --port 5097 > /tmp/slack.log 2>&1 &
+          nohup ./node_modules/.bin/tsx ../world/typescript/src/cli.ts serve slack --fixture-root fixtures --port 5097 > /tmp/slack.log 2>&1 &
           for i in $(seq 1 30); do grep -q "SLACK_URL=" /tmp/slack.log && break; sleep 1; done
           cat /tmp/slack.log
           echo "SLACK_URL=http://127.0.0.1:5097" >> "$GITHUB_ENV"
@@ -3092,8 +3112,8 @@ jobs:
       - name: Start fake Discord API
         working-directory: integ
         run: |
-          nohup ./node_modules/.bin/tsx server/discord/main.ts --port 5090 > /tmp/discord.log 2>&1 &
-          nohup ./node_modules/.bin/tsx server/discord/main.ts --port 5190 > /tmp/discord-python.log 2>&1 &
+          nohup ./node_modules/.bin/tsx ../world/typescript/src/cli.ts serve discord --fixture-root fixtures --port 5090 > /tmp/discord.log 2>&1 &
+          nohup ./node_modules/.bin/tsx ../world/typescript/src/cli.ts serve discord --fixture-root fixtures --port 5190 > /tmp/discord-python.log 2>&1 &
           for f in discord discord-python; do
             for i in $(seq 1 30); do grep -q "DISCORD_URL=" /tmp/$f.log && break; sleep 1; done
             cat /tmp/$f.log
@@ -3108,7 +3128,7 @@ jobs:
       - name: Start fake Hugging Face Hub
         working-directory: integ
         run: |
-          nohup ./node_modules/.bin/tsx server/hf_hub/main.ts --port 5086 > /tmp/hfhub.log 2>&1 &
+          nohup ./node_modules/.bin/tsx ../world/typescript/src/cli.ts serve hf-hub --fixture-root fixtures --port 5086 > /tmp/hfhub.log 2>&1 &
           for i in $(seq 1 30); do grep -q "HF_HUB_URL=" /tmp/hfhub.log && break; sleep 1; done
           cat /tmp/hfhub.log
           echo "HF_HUB_URL=http://127.0.0.1:5086" >> "$GITHUB_ENV"
@@ -3120,7 +3140,7 @@ jobs:
       - name: Start fake GitHub API
         run: |
           cd integ
-          nohup ./node_modules/.bin/tsx server/github/main.ts \
+          nohup ./node_modules/.bin/tsx ../world/typescript/src/cli.ts serve github --fixture-root fixtures \
             --port 5098 --fixture cli > /tmp/github.log 2>&1 &
           for i in $(seq 1 30); do grep -q "GITHUB_URL=" /tmp/github.log && break; sleep 1; done
           cat /tmp/github.log
@@ -3154,7 +3174,7 @@ jobs:
       - name: Start the Notion mock
         run: |
           cd integ
-          nohup ./node_modules/.bin/tsx server/notion/main.ts --port 5091 > /tmp/notion.log 2>&1 &
+          nohup ./node_modules/.bin/tsx ../world/typescript/src/cli.ts serve notion --fixture-root fixtures --port 5091 > /tmp/notion.log 2>&1 &
           for i in $(seq 1 30); do grep -q "NOTION_URL=" /tmp/notion.log && break; sleep 1; done
           cat /tmp/notion.log
           echo "NOTION_URL=http://127.0.0.1:5091" >> "$GITHUB_ENV"

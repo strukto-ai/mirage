@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { createHash } from 'node:crypto'
-import { KitRun, type JsonValue } from './kit_fake.ts'
+import { Run, type JsonValue } from './kit_fake.ts'
 
 export const TOKEN = 'unit'
 export const OWNER = 'integ-user'
@@ -81,7 +81,7 @@ interface Listed {
  * code, so node's suites, which test core's build, use it as it is.
  */
 export class GitHubRepo {
-  readonly run: KitRun
+  readonly run: Run
   readonly owner = OWNER
   readonly api: string
   // The repository's default branch: `main` as created, then whatever
@@ -93,7 +93,7 @@ export class GitHubRepo {
     origin: string,
     readonly name = 'repo',
   ) {
-    this.run = new KitRun(origin, { Authorization: `Bearer ${TOKEN}` })
+    this.run = new Run(origin, { Authorization: `Bearer ${TOKEN}` })
     this.api = `/repos/${OWNER}/${name}`
   }
 
