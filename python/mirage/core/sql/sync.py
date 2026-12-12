@@ -32,8 +32,10 @@ from mirage.core.sql.constants import (
     LINK,
     MAX_PARAMS,
     MAX_SYNC_MTIME_NS,
+    READ_BYTES,
     ROOT_INO,
 )
+from mirage.core.sql.data import read_bytes
 from mirage.core.sql.inode import Inode, drop_inodes
 from mirage.core.sql.path import fits_archive, paths_below
 from mirage.core.sql.stream import read_inode_stream
@@ -1569,7 +1571,9 @@ class SqlSync:
         self, items: Iterable[tuple[str, _TreeNode | None]]
     ) -> AsyncIterator[ArchiveRecord]:
         """Archive records for ``items``, a removal where the node is
-        None, in path order."""
+        None, in path order. A file up to ``READ_BYTES`` is read once,
+        and those bytes give both its digest and its body; a larger one
+        is streamed twice, a window at a time."""
 
         by_path = cmp_to_key(_compare_paths)
         ordered = sorted(items, key=lambda item: by_path(item[0]))
@@ -1584,9 +1588,15 @@ class SqlSync:
                 yield ArchiveRecord(ArchiveSymlink(path, node.target or ""))
             else:
                 inode = Inode(node.ino, FILE, node.size, node.mtime, node.nsec)
-                digest = hashlib.sha256()
-                async for chunk in read_inode_stream(self.accessor, inode):
-                    digest.update(chunk)
+                body: bytes | AsyncIterator[bytes]
+                if inode.size <= READ_BYTES:
+                    body = await read_bytes(self.accessor, inode)
+                    digest = hashlib.sha256(body)
+                else:
+                    digest = hashlib.sha256()
+                    async for chunk in read_inode_stream(self.accessor, inode):
+                        digest.update(chunk)
+                    body = read_inode_stream(self.accessor, inode)
                 yield ArchiveRecord(
                     ArchiveFile(
                         path,
@@ -1595,5 +1605,5 @@ class SqlSync:
                         inode.size,
                         digest.hexdigest(),
                     ),
-                    read_inode_stream(self.accessor, inode),
+                    body,
                 )

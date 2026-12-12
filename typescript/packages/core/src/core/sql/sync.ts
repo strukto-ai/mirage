@@ -36,8 +36,10 @@ import {
   LINK,
   MAX_PARAMS,
   MAX_SYNC_MTIME_NS,
+  READ_BYTES,
   ROOT_INO,
 } from './constants.ts'
+import { readBytes } from './data.ts'
 import { dropInodes, type Inode } from './inode.ts'
 import { fitsArchive, pathsBelow } from './path.ts'
 import { readInodeStream } from './stream.ts'
@@ -1211,7 +1213,11 @@ export class SqlSync {
     return this.state()
   }
 
-  /** Archive records for `items`, a removal where the node is null, in path order. */
+  /**
+   * Archive records for `items`, a removal where the node is null, in path
+   * order. A file up to `READ_BYTES` is read once, and those bytes give both
+   * its digest and its body; a larger one is streamed twice, a window at a time.
+   */
   private async *recordsOf(
     items: readonly { path: string; node: TreeNode | null }[],
   ): AsyncGenerator<ArchiveRecord> {
@@ -1231,11 +1237,14 @@ export class SqlSync {
           mtime: node.mtime,
           mtimeNsec: node.nsec,
         }
+        const whole = inode.size <= READ_BYTES ? await readBytes(this.accessor, inode) : null
         const digest = new Digest('sha256')
         const budget = new YieldBudget()
         let sha256: string
         try {
-          for await (const chunk of readInodeStream(this.accessor, inode)) {
+          for await (const chunk of whole === null
+            ? readInodeStream(this.accessor, inode)
+            : [whole]) {
             digest.update(chunk)
             const turn = budget.run()
             if (turn !== undefined) await turn
@@ -1253,7 +1262,7 @@ export class SqlSync {
             size: inode.size,
             sha256,
           },
-          body: readInodeStream(this.accessor, inode),
+          body: whole ?? readInodeStream(this.accessor, inode),
         }
       }
     }

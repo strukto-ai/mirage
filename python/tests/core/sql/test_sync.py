@@ -24,7 +24,12 @@ from typing import Any
 import pytest
 
 from mirage.accessor.sql import SqlAccessor
-from mirage.core.sql.constants import FLUSH_BYTES, SQL, TREE_ENTRY_BYTES
+from mirage.core.sql.constants import (
+    FLUSH_BYTES,
+    READ_BYTES,
+    SQL,
+    TREE_ENTRY_BYTES,
+)
 from mirage.core.sql.mkdir import mkdir
 from mirage.core.sql.pwrite import pwrite
 from mirage.core.sql.read import read
@@ -923,6 +928,43 @@ async def test_host_patch_streams_sparse_file_bytes_in_two_bounded_passes(
     assert isinstance(control, ArchiveControl)
     assert isinstance(entry, ArchiveFile)
     body = b"a" + bytes(offset - 1) + b"b"
+    assert archive == await gathered(
+        encode_archive(control, [ArchiveRecord(entry, body)])
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "size, reads",
+    [
+        (0, []),
+        (1, [SQL["chunk_slice"]]),
+        (READ_BYTES - 1, [SQL["chunks"]]),
+        (READ_BYTES, [SQL["chunks"]]),
+        (READ_BYTES + 1, [SQL["chunks"]] * 2),
+    ],
+)
+async def test_host_patch_reads_a_file_once_up_to_read_bytes(
+    driver, size, reads
+):
+    sync = await hydrated(driver)
+    await sync.mark_host_write()
+    path = at("/f")
+    body = b"a" + bytes(size - 2) + b"b" if size > 1 else b"a" * size
+    await write(sync.accessor, path, body[:1])
+    if size > 1:
+        await pwrite(sync.accessor, path, body[-1:], size - 1)
+
+    patch = await sync.host_patch(REPLICA)
+    assert patch is not None
+    driver.seen.clear()
+    archive = await gathered(patch.archive)
+    assert [sql for sql in driver.seen if "FROM fs_data" in sql] == reads
+
+    control, entry, *_ = await events(archive)
+    assert isinstance(control, ArchiveControl)
+    assert isinstance(entry, ArchiveFile)
+    assert entry.size == size
     assert archive == await gathered(
         encode_archive(control, [ArchiveRecord(entry, body)])
     )

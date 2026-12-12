@@ -39,7 +39,7 @@ import {
   type SyncSqlDriver,
 } from '../../vfs/sql/types.ts'
 import { ARCHIVE_ENTRY_LIMIT } from '../../io/sync_archive.ts'
-import { FLUSH_BYTES, SQL, TREE_ENTRY_BYTES } from './constants.ts'
+import { FLUSH_BYTES, READ_BYTES, SQL, TREE_ENTRY_BYTES } from './constants.ts'
 import { mkdir } from './mkdir.ts'
 import { pwrite } from './pwrite.ts'
 import { read } from './read.ts'
@@ -912,6 +912,36 @@ describe('SqlSync', () => {
     const [control, entry] = await events(archive)
     if (control?.type !== 'control' || entry?.type !== 'file') throw new Error('no archived file')
     const body = ENC.encode('a' + '\0'.repeat(offset - 1) + 'b')
+    const whole = await gathered(encodeArchive(control, [{ entry, body }]))
+    expect(Buffer.from(archive).equals(whole)).toBe(true)
+  })
+
+  it.each([
+    [0, []],
+    [1, [SQL.chunkSlice]],
+    [READ_BYTES - 1, [SQL.chunks]],
+    [READ_BYTES, [SQL.chunks]],
+    [READ_BYTES + 1, [SQL.chunks, SQL.chunks]],
+  ])('reads a %i-byte file in a host patch once up to READ_BYTES', async (size, reads) => {
+    const driver = fileDriver()
+    const sync = await hydrated(driver)
+    await sync.markHostWrite()
+    const path = at('/f')
+    const body = new Uint8Array(size)
+    body.fill(0x61, 0, Math.min(size, 1))
+    if (size > 1) body[size - 1] = 0x62
+    await write(sync.accessor, path, body.subarray(0, Math.min(size, 1)))
+    if (size > 1) await pwrite(sync.accessor, path, body.subarray(size - 1), size - 1)
+
+    const patch = await sync.hostPatch(REPLICA)
+    if (patch === null) throw new Error('no host patch')
+    driver.seen.length = 0
+    const archive = await gathered(patch.archive)
+    expect(driver.seen.filter((sql) => sql.includes('FROM fs_data'))).toEqual(reads)
+
+    const [control, entry] = await events(archive)
+    if (control?.type !== 'control' || entry?.type !== 'file') throw new Error('no archived file')
+    expect(entry.size).toBe(size)
     const whole = await gathered(encodeArchive(control, [{ entry, body }]))
     expect(Buffer.from(archive).equals(whole)).toBe(true)
   })
