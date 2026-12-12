@@ -827,10 +827,11 @@ export class SqlSync {
    * its image), write its receipt and the lease's next phase from the
    * seal's proof: `clean` after an empty group, `dirty(epoch + 1)` after a
    * frozen one. A capture that changes nothing keeps the head revision. A
-   * replay of a confirmed publication returns its receipt. A capture that
-   * names an entry no replica holds, or a tree past one hydrate archive or
-   * the capacity, is refused, and its run released with the seal to
-   * discard; a replay of that seal returns the refusal.
+   * replay of a confirmed publication returns its receipt, and so does a
+   * batch that committed before it failed, which its own change fences. A
+   * capture that names an entry no replica holds, or a tree past one
+   * hydrate archive or the capacity, is refused, and its run released with
+   * the seal to discard; a replay of that seal returns the refusal.
    *
    * @param recorded the seal as the guest recorded it, read once on entry
    * @param archive the seal's archive bytes
@@ -841,15 +842,8 @@ export class SqlSync {
   ): Promise<Publication> {
     const seal: SealRecord = { ...recorded }
     const state = await this.state()
-    const replayed = state.lastReceipt
-    if (replayed !== null && replayed.attempt === seal.attempt) {
-      if (replayed.sha256 !== seal.sha256) {
-        throw new SyncIntegrityError(`run ${seal.attempt} published another archive`)
-      }
-      await this.driver.sync()
-      await this.reclaim()
-      return { outcome: replayed.outcome, receipt: replayed }
-    }
+    const replayed = await this.published(state, seal)
+    if (replayed !== null) return replayed
     const discarded = state.discard
     if (discarded !== null && discarded.attempt === seal.attempt) {
       if (discarded.sha256 !== seal.sha256) {
@@ -945,9 +939,33 @@ export class SqlSync {
       await this.drop(splice.unnamed)
       return { outcome: receipt.outcome, receipt }
     } catch (err) {
+      const landed =
+        err instanceof SyncFenced
+          ? await this.state().then(
+              (now) => this.published(now, seal),
+              () => null,
+            )
+          : null
+      if (landed !== null) return landed
       await this.dropFailedStage(staged)
       throw err
     }
+  }
+
+  /**
+   * The publication the store already holds for `seal`'s run, confirmed
+   * again, or null when it holds none: a replayed seal, or a batch whose
+   * confirmation was lost.
+   */
+  private async published(state: SyncState, seal: SealRecord): Promise<Publication | null> {
+    const receipt = state.lastReceipt
+    if (receipt?.attempt !== seal.attempt) return null
+    if (receipt.sha256 !== seal.sha256) {
+      throw new SyncIntegrityError(`run ${seal.attempt} published another archive`)
+    }
+    await this.driver.sync()
+    await this.reclaim()
+    return { outcome: receipt.outcome, receipt }
   }
 
   /** Release the seal's run with the seal to discard, refused as `code`. */

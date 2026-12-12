@@ -602,6 +602,29 @@ describe('SqlSync', () => {
     expect(inodeCount(driver)).toBe(before)
   })
 
+  it('reports a batch that committed before it failed by its receipt, not as a fence', async () => {
+    const driver = fileDriver()
+    const sync = await hydrated(driver)
+    const before = inodeCount(driver)
+    const { seal, bytes } = await sealed(sync, 'r1', [await file('a', 'x')])
+    driver.hook = (statements) => {
+      if (statements.some((s) => s.sql.includes('last_receipt = ?'))) {
+        driver.hook = null
+        void driver.batch(statements)
+        throw new Error('the batch response was lost')
+      }
+    }
+    const publication = await sync.publish(seal, bytes)
+    expect(publication).toMatchObject({
+      outcome: 'published',
+      receipt: { attempt: 'r1', revision: 1 },
+    })
+    expect(await listing(sync)).toEqual(['a'])
+    expect(await sync.state()).toMatchObject({ phase: 'clean', headRev: 1, attempt: null })
+    expect(inodeCount(driver)).toBe(before + 1)
+    expect(await sync.publish(seal, bytes)).toEqual(publication)
+  })
+
   it('publishes the seal as it was on entry, whatever its caller changes later', async () => {
     const sync = await hydrated()
     const kept = await sealed(sync, 'r1', [directory('keep')])

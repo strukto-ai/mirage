@@ -1166,10 +1166,11 @@ class SqlSync:
         from the seal's proof: ``clean`` after an empty group,
         ``dirty(epoch + 1)`` after a frozen one. A capture that changes
         nothing keeps the head revision. A replay of a confirmed
-        publication returns its receipt. A capture that names an entry no
-        replica holds, or a tree past one hydrate archive or the capacity,
-        is refused, and its run released with the seal to discard; a
-        replay of that seal returns the refusal.
+        publication returns its receipt, and so does a batch that
+        committed before it failed, which its own change fences. A capture
+        that names an entry no replica holds, or a tree past one hydrate
+        archive or the capacity, is refused, and its run released with the
+        seal to discard; a replay of that seal returns the refusal.
 
         Args:
             seal (SealRecord): the seal as the guest recorded it.
@@ -1177,15 +1178,9 @@ class SqlSync:
                 bytes.
         """
         state = await self.state()
-        replayed = state.last_receipt
-        if replayed is not None and replayed.attempt == seal.attempt:
-            if replayed.sha256 != seal.sha256:
-                raise SyncIntegrityError(
-                    f"run {seal.attempt} published another archive"
-                )
-            await run_blocking(self.driver.sync)
-            await self._reclaim()
-            return Publication(replayed.outcome, receipt=replayed)
+        replayed = await self._published(state, seal)
+        if replayed is not None:
+            return replayed
         discarded = state.discard
         if discarded is not None and discarded.attempt == seal.attempt:
             if discarded.sha256 != seal.sha256:
@@ -1291,9 +1286,41 @@ class SqlSync:
             )
             await self._drop(splice.unnamed)
             return Publication(receipt.outcome, receipt=receipt)
+        except SyncFenced:
+            try:
+                now: SyncState | None = await self.state()
+            except Exception:
+                now = None
+            landed = None if now is None else await self._published(now, seal)
+            if landed is not None:
+                return landed
+            await self._drop_failed_stage(staged)
+            raise
         except BaseException:
             await self._drop_failed_stage(staged)
             raise
+
+    async def _published(
+        self, state: SyncState, seal: SealRecord
+    ) -> Publication | None:
+        """The publication the store already holds for ``seal``'s run,
+        confirmed again, or None when it holds none: a replayed seal, or a
+        batch whose confirmation was lost.
+
+        Args:
+            state (SyncState): the store's state as just read.
+            seal (SealRecord): the run's seal.
+        """
+        receipt = state.last_receipt
+        if receipt is None or receipt.attempt != seal.attempt:
+            return None
+        if receipt.sha256 != seal.sha256:
+            raise SyncIntegrityError(
+                f"run {seal.attempt} published another archive"
+            )
+        await run_blocking(self.driver.sync)
+        await self._reclaim()
+        return Publication(receipt.outcome, receipt=receipt)
 
     async def _refuse(self, seal: SealRecord, code: _Refusal) -> Publication:
         """Release the seal's run with the seal to discard, refused as

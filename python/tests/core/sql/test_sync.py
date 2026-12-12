@@ -704,6 +704,35 @@ async def test_fences_a_batch_whose_state_row_is_gone(driver):
 
 
 @pytest.mark.asyncio
+async def test_reports_a_batch_that_committed_before_it_failed_by_its_receipt(
+    driver,
+):
+    sync = await hydrated(driver)
+    before = inode_count(driver)
+    seal, data = await sealed(sync, "r1", [file("a", "x")])
+
+    def commit_then_fail(statements: Sequence[SqlStatement]) -> None:
+        if any("last_receipt = ?" in s.sql for s in statements):
+            driver.hook = None
+            driver.inner.batch(statements)
+            raise RuntimeError("the batch response was lost")
+
+    driver.hook = commit_then_fail
+    publication = await sync.publish(seal, data)
+    assert publication.outcome == "published"
+    assert publication.receipt is not None
+    assert (publication.receipt.attempt, publication.receipt.revision) == (
+        "r1",
+        1,
+    )
+    assert await listing(sync) == ["a"]
+    state = await sync.state()
+    assert (state.phase, state.head_rev, state.attempt) == ("clean", 1, None)
+    assert inode_count(driver) == before + 1
+    assert await sync.publish(seal, data) == publication
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("image", [False, True])
 @pytest.mark.parametrize(
     ("record", "reason"),
