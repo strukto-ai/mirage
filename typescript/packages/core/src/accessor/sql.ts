@@ -21,7 +21,8 @@ import {
   SCHEMA,
   SQL,
 } from '../core/sql/constants.ts'
-import { enoent, enotdir } from '../errors/fs.ts'
+import { einval, enoent, enotdir } from '../errors/fs.ts'
+import { fitsArchive } from '../io/sync_archive.ts'
 import { PathSpec } from '../types.ts'
 import { systemDate } from '../utils/clock.ts'
 import { stampAfter } from '../utils/dates.ts'
@@ -103,8 +104,13 @@ export class SqlAccessor extends Accessor {
   // Each name of the folder in turn, made where the database has none, as
   // the root is: a directory inode and the entry naming it, its parent named
   // through its inode. A writer that makes one first holds its entry, so
-  // this one's insert fails and it reads the entry instead.
+  // this one's insert fails and it reads the entry instead. A synced
+  // database refuses a folder its sync archive could not carry before
+  // making any of it.
   private async folder(): Promise<number> {
+    if (this.synced() && !fitsArchive(this.rootNames)) {
+      throw einval(PathSpec.fromStrPath(this.root), 'the sync archive cannot carry this path')
+    }
     let ino = ROOT_INO
     for (const name of this.rootNames) {
       const entry = (): Promise<SqlRow[]> => this.driver.query(SQL.entry, [ino, name])

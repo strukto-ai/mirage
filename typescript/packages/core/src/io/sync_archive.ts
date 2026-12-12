@@ -112,6 +112,45 @@ export interface ArchiveRecord {
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
+// The longest name, in UTF-8 bytes, a Linux replica holds (NAME_MAX).
+const REPLICA_NAME_BYTES = 255
+
+// The longest link target, in UTF-8 bytes, a Linux replica holds (PATH_MAX
+// less its NUL).
+const REPLICA_TARGET_BYTES = 4095
+
+function utf8Bytes(text: string): number {
+  return encoder.encode(text).byteLength
+}
+
+/**
+ * Whether a sync archive and the replica it hydrates can carry the path
+ * `names` spell from the database's root: each name non-empty, not `.` or
+ * `..`, free of NUL and at most 255 UTF-8 bytes, and the whole at most
+ * `ARCHIVE_PATH_BYTES`. Mirrors Python's `fits_archive`.
+ */
+export function fitsArchive(names: readonly string[]): boolean {
+  return (
+    utf8Bytes(names.join('/')) <= ARCHIVE_PATH_BYTES &&
+    names.every(
+      (name) =>
+        name !== '' &&
+        name !== '.' &&
+        name !== '..' &&
+        !name.includes('\0') &&
+        utf8Bytes(name) <= REPLICA_NAME_BYTES,
+    )
+  )
+}
+
+/**
+ * Whether a replica can hold a link to `target`: one that is not empty and
+ * is at most 4095 UTF-8 bytes. Mirrors Python's `fits_link_target`.
+ */
+export function fitsLinkTarget(target: string): boolean {
+  return target !== '' && utf8Bytes(target) <= REPLICA_TARGET_BYTES
+}
+
 function refusalOf(err: unknown): unknown {
   if (err instanceof StreamRefusal && err.message.startsWith('msync: ')) {
     return new SyncArchiveError(err.message.slice('msync: '.length))
@@ -269,6 +308,8 @@ async function* recordBytes(
     remaining -= chunk.byteLength
     if (remaining < 0) throw new SyncArchiveError('size')
     for (let offset = 0; offset < chunk.byteLength; offset += CHUNK_SIZE) {
+      const pieceTurn = budget.run()
+      if (pieceTurn !== undefined) await pieceTurn
       const piece = new Uint8Array(chunk.subarray(offset, offset + CHUNK_SIZE))
       stream.feedInput(BODY_INPUT, piece)
       yield piece

@@ -23,6 +23,8 @@ import {
   type ArchiveRecord,
   decodeArchive,
   encodeArchive,
+  fitsArchive,
+  fitsLinkTarget,
 } from '../../io/sync_archive.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
 import { Digest } from '../../utils/hash.ts'
@@ -42,7 +44,7 @@ import {
 } from './constants.ts'
 import { readBytes } from './data.ts'
 import { dropInodes, type Inode } from './inode.ts'
-import { fitsArchive, fitsLinkTarget, pathsBelow } from './path.ts'
+import { pathsBelow } from './path.ts'
 import { readInodeStream } from './stream.ts'
 
 const logger = getLogger('mirage.core.sql.sync')
@@ -163,10 +165,14 @@ export interface SyncReceipt {
   readonly image: boolean
 }
 
-/** A seal a run asked to drop, which the next run's `pre` names. Mirrors Python's `SyncDiscard`. */
+/**
+ * A seal the store refused, which the next run's `pre` names to drop, and
+ * the code it was refused with. Mirrors Python's `SyncDiscard`.
+ */
 export interface SyncDiscard {
   readonly attempt: string
   readonly sha256: string
+  readonly code: 'limit' | 'quota'
 }
 
 /**
@@ -816,7 +822,7 @@ export class SqlSync {
    * frozen one. A capture that changes nothing keeps the head revision. A
    * replay of a confirmed publication returns its receipt. A tree past one
    * hydrate archive or the capacity is refused, and its run released with
-   * the seal to discard.
+   * the seal to discard; a replay of that seal returns the refusal.
    *
    * @param recorded the seal as the guest recorded it, read once on entry
    * @param archive the seal's archive bytes
@@ -835,6 +841,15 @@ export class SqlSync {
       await this.driver.sync()
       await this.reclaim()
       return { outcome: replayed.outcome, receipt: replayed }
+    }
+    const discarded = state.discard
+    if (discarded !== null && discarded.attempt === seal.attempt) {
+      if (discarded.sha256 !== seal.sha256) {
+        throw new SyncIntegrityError(`run ${seal.attempt} sealed another archive`)
+      }
+      await this.driver.sync()
+      await this.reclaim()
+      return { outcome: 'refused', code: discarded.code }
     }
     this.requireArmed(state, seal.attempt)
     if (seal.epoch !== state.epoch || seal.base !== state.headRev) {
@@ -869,7 +884,7 @@ export class SqlSync {
           ? 'quota'
           : null
       if (code !== null) {
-        await this.releaseRun(seal.attempt, { attempt: seal.attempt, sha256: seal.sha256 })
+        await this.releaseRun(seal.attempt, { attempt: seal.attempt, sha256: seal.sha256, code })
         await this.dropFailedStage(staged)
         return { outcome: 'refused', code }
       }

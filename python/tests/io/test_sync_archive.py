@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from mirage.io.cooperative import CHUNK_SIZE
 from mirage.io.errors import SyncArchiveError
 from mirage.io.sync_archive import (
     ArchiveBody,
@@ -189,6 +190,23 @@ async def test_encode_yields_during_ready_empty_body_chunks() -> None:
         await _collect(encode_archive(CONTROL, [ArchiveRecord(entry, body())]))
     )
     assert (await _collect(decode_archive(archive)))[2] == ArchiveBody(data)
+
+
+@pytest.mark.asyncio
+async def test_encode_yields_within_one_large_ready_body() -> None:
+    data = bytes((YIELD_CALLS + 1) * CHUNK_SIZE)
+    entry = ArchiveFile(
+        "f", 0o644, 1, len(data), hashlib.sha256(data).hexdigest()
+    )
+    ran = asyncio.Event()
+    count, turned = 0, -1
+    async for _ in encode_archive(CONTROL, [ArchiveRecord(entry, data)]):
+        count += 1
+        if count == 1:
+            asyncio.get_running_loop().call_soon(ran.set)
+        elif ran.is_set() and turned < 0:
+            turned = count
+    assert 0 < turned < count
 
 
 @pytest.mark.asyncio

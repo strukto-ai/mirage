@@ -37,7 +37,7 @@ from mirage.core.sql.constants import (
 )
 from mirage.core.sql.data import read_bytes
 from mirage.core.sql.inode import Inode, drop_inodes
-from mirage.core.sql.path import fits_archive, fits_link_target, paths_below
+from mirage.core.sql.path import paths_below
 from mirage.core.sql.stream import read_inode_stream
 from mirage.io.errors import SyncArchiveError
 from mirage.io.stream import close_quietly
@@ -55,6 +55,8 @@ from mirage.io.sync_archive import (
     ArchiveSymlink,
     decode_archive,
     encode_archive,
+    fits_archive,
+    fits_link_target,
 )
 from mirage.vfs.sql.types import SqlRow, SqlStatement, SqlValue, SyncSqlDriver
 
@@ -189,11 +191,13 @@ class SyncReceipt:
 
 @dataclass(frozen=True)
 class SyncDiscard:
-    """A seal a run asked to drop, which the next run's ``pre`` names.
-    Mirrors TypeScript's ``SyncDiscard``."""
+    """A seal the store refused, which the next run's ``pre`` names to
+    drop, and the code it was refused with. Mirrors TypeScript's
+    ``SyncDiscard``."""
 
     attempt: str
     sha256: str
+    code: Literal["limit", "quota"]
 
 
 @dataclass(frozen=True)
@@ -1123,7 +1127,7 @@ class SqlSync:
         nothing keeps the head revision. A replay of a confirmed
         publication returns its receipt. A tree past one hydrate archive
         or the capacity is refused, and its run released with the seal to
-        discard.
+        discard; a replay of that seal returns the refusal.
 
         Args:
             seal (SealRecord): the seal as the guest recorded it.
@@ -1140,6 +1144,15 @@ class SqlSync:
             await run_blocking(self.driver.sync)
             await self._reclaim()
             return Publication(replayed.outcome, receipt=replayed)
+        discarded = state.discard
+        if discarded is not None and discarded.attempt == seal.attempt:
+            if discarded.sha256 != seal.sha256:
+                raise SyncIntegrityError(
+                    f"run {seal.attempt} sealed another archive"
+                )
+            await run_blocking(self.driver.sync)
+            await self._reclaim()
+            return Publication("refused", code=discarded.code)
         self._require_armed(state, seal.attempt)
         if seal.epoch != state.epoch or seal.base != state.head_rev:
             raise SyncFenced(
@@ -1184,7 +1197,7 @@ class SqlSync:
             )
             if code is not None:
                 await self.release_run(
-                    seal.attempt, SyncDiscard(seal.attempt, seal.sha256)
+                    seal.attempt, SyncDiscard(seal.attempt, seal.sha256, code)
                 )
                 await self._drop_failed_stage(staged)
                 return Publication("refused", code=code)

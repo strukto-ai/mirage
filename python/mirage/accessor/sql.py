@@ -28,7 +28,8 @@ from mirage.core.sql.constants import (
     SCHEMA,
     SQL,
 )
-from mirage.errors.fs import enoent, enotdir
+from mirage.errors.fs import einval, enoent, enotdir
+from mirage.io.sync_archive import fits_archive
 from mirage.types import PathSpec
 from mirage.utils.clock import system_date
 from mirage.utils.dates import stamp_after
@@ -111,7 +112,13 @@ class SqlAccessor(Accessor):
         # none, as the root is: a directory inode and the entry naming it,
         # its parent named through its inode. A writer that makes one
         # first holds its entry, so this one's insert fails and it reads
-        # the entry instead.
+        # the entry instead. A synced database refuses a folder its sync
+        # archive could not carry before making any of it.
+        if self.synced() and not fits_archive(self.root_names):
+            raise einval(
+                PathSpec.from_str_path(self.root),
+                "the sync archive cannot carry this path",
+            )
         ino = ROOT_INO
         for name in self.root_names:
             rows = self.driver.query(SQL["entry"], (ino, name))

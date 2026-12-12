@@ -838,7 +838,7 @@ async def test_refuses_a_tree_past_the_capacity_and_releases_its_run(
         "dirty",
         None,
         1,
-        SyncDiscard("r1", seal.sha256),
+        SyncDiscard("r1", seal.sha256, "quota"),
     )
     assert await listing(sync) == []
     if cleanup_fails:
@@ -848,6 +848,47 @@ async def test_refuses_a_tree_past_the_capacity_and_releases_its_run(
             await sync.activate("root-1", "command", SCRATCH)
         ).discard == state.discard
     assert inode_count(driver) == before
+    assert await sync.publish(seal, data) == Publication(
+        "refused", code="quota"
+    )
+
+
+@pytest.mark.asyncio
+async def test_replays_a_refused_seal_whose_confirmation_failed(
+    driver, monkeypatch
+):
+    sync = await hydrated(driver, 8)
+    before = inode_count(driver)
+    seal, data = await sealed(sync, "r1", [file("big", "0123456789")])
+    failure = "confirmation failed after commit"
+    with monkeypatch.context() as patch:
+
+        def fail_confirmation() -> None:
+            raise RuntimeError(failure)
+
+        patch.setattr(driver, "sync", fail_confirmation)
+        with pytest.raises(RuntimeError, match=failure):
+            await sync.publish(seal, data)
+
+    assert await sync.publish(seal, data) == Publication(
+        "refused", code="quota"
+    )
+    with pytest.raises(SyncIntegrityError):
+        await sync.publish(replace(seal, sha256="0" * 64), data)
+    assert await listing(sync) == []
+    assert inode_count(driver) == before
+
+
+@pytest.mark.asyncio
+async def test_refuses_a_mount_root_the_archive_cannot_carry(driver):
+    await hydrated(driver)
+    mount = SqlVFS(driver=driver, root="/" + "n" * 256)
+
+    with pytest.raises(OSError) as refused:
+        await mount.write(at("/f"), b"x")
+    assert refused.value.errno == errno.EINVAL
+    rows = driver.inner.query("SELECT COUNT(*) AS n FROM fs_dentry")
+    assert rows[0]["n"] == 0
 
 
 @pytest.mark.asyncio

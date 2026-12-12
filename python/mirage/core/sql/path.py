@@ -33,7 +33,7 @@ from mirage.core.sql.inode import (
     is_link,
 )
 from mirage.errors.fs import einval, eisdir, enoent, enotdir, listing_error
-from mirage.io.sync_archive import ARCHIVE_PATH_BYTES
+from mirage.io.sync_archive import ARCHIVE_PATH_BYTES, fits_archive
 from mirage.types import PathSpec
 from mirage.utils.path import norm
 from mirage.vfs.sql.types import SqlDriver
@@ -242,13 +242,6 @@ _PATHS_BELOW = """WITH RECURSIVE below (ino, rel) AS (
     FROM fs_dentry d JOIN below b ON d.parent_ino = b.ino)
   SELECT rel FROM below"""
 
-# The longest name, in UTF-8 bytes, a Linux replica holds (NAME_MAX).
-_REPLICA_NAME_BYTES = 255
-
-# The longest link target, in UTF-8 bytes, a Linux replica holds
-# (PATH_MAX less its NUL).
-_REPLICA_TARGET_BYTES = 4095
-
 
 def _utf8_bytes(text: str) -> int:
     return len(text.encode())
@@ -264,35 +257,6 @@ async def paths_below(accessor: SqlAccessor, ino: int) -> list[str]:
     """
     rows = await accessor.query(_PATHS_BELOW, (ino,))
     return [str(row["rel"]) for row in rows]
-
-
-def fits_archive(names: Sequence[str]) -> bool:
-    """Whether a sync archive and the replica it hydrates can carry the
-    path ``names`` spell from the database's root: each name non-empty,
-    not ``.`` or ``..``, free of NUL and at most 255 UTF-8 bytes, and the
-    whole at most ``ARCHIVE_PATH_BYTES``. Mirrors TypeScript's
-    ``fitsArchive``.
-
-    Args:
-        names (Sequence[str]): the path's names from the database's root.
-    """
-    return _utf8_bytes("/".join(names)) <= ARCHIVE_PATH_BYTES and all(
-        name not in ("", ".", "..")
-        and "\0" not in name
-        and _utf8_bytes(name) <= _REPLICA_NAME_BYTES
-        for name in names
-    )
-
-
-def fits_link_target(target: str) -> bool:
-    """Whether a replica can hold a link to ``target``: one that is not
-    empty and is at most 4095 UTF-8 bytes. Mirrors TypeScript's
-    ``fitsLinkTarget``.
-
-    Args:
-        target (str): the link's target.
-    """
-    return target != "" and _utf8_bytes(target) <= _REPLICA_TARGET_BYTES
 
 
 def _archive_path_bytes(accessor: SqlAccessor, w: Walk) -> int:

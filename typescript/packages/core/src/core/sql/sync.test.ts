@@ -760,7 +760,7 @@ describe('SqlSync', () => {
         'dirty',
         null,
         1,
-        { attempt: 'r1', sha256: seal.sha256 },
+        { attempt: 'r1', sha256: seal.sha256, code: 'quota' },
       ])
       expect(await listing(sync)).toEqual([])
       if (cleanupFails) {
@@ -770,8 +770,39 @@ describe('SqlSync', () => {
         expect(reopened.discard).toEqual(state.discard)
       }
       expect(inodeCount(driver)).toBe(before)
+      expect(await sync.publish(seal, bytes)).toEqual({ outcome: 'refused', code: 'quota' })
     },
   )
+
+  it('returns the refusal when a refused seal is replayed after its confirmation failed', async () => {
+    const driver = fileDriver()
+    const sync = await hydrated(driver, 8)
+    const before = inodeCount(driver)
+    const { seal, bytes } = await sealed(sync, 'r1', [await file('big', '0123456789')])
+    const confirm = driver.sync.bind(driver)
+    driver.sync = () => Promise.reject(new Error('confirmation failed after commit'))
+    try {
+      await expect(sync.publish(seal, bytes)).rejects.toThrow('confirmation failed after commit')
+    } finally {
+      driver.sync = confirm
+    }
+
+    expect(await sync.publish(seal, bytes)).toEqual({ outcome: 'refused', code: 'quota' })
+    await expect(sync.publish({ ...seal, sha256: '0'.repeat(64) }, bytes)).rejects.toBeInstanceOf(
+      SyncIntegrityError,
+    )
+    expect(await listing(sync)).toEqual([])
+    expect(inodeCount(driver)).toBe(before)
+  })
+
+  it('refuses a mount root the sync archive cannot carry before making it', async () => {
+    const driver = fileDriver()
+    await hydrated(driver)
+    const mount = new SqlVFS(driver, { root: `/${'n'.repeat(256)}` })
+
+    await expect(mount.write(at('/f'), ENC.encode('x'))).rejects.toMatchObject({ code: 'EINVAL' })
+    expect(driver.db.prepare('SELECT COUNT(*) AS n FROM fs_dentry').get()).toEqual({ n: 0 })
+  })
 
   it.each([false, true])(
     'updates quota after publication with confirmation failure %s',

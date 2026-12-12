@@ -20,6 +20,7 @@ from collections.abc import (
     Callable,
     Generator,
     Iterable,
+    Sequence,
 )
 from contextlib import aclosing
 from dataclasses import dataclass
@@ -39,8 +40,46 @@ ARCHIVE_ENTRY_LIMIT = 50_000
 ARCHIVE_HEADER_BYTES = 8 * 1024 * 1024
 # The most UTF-8 bytes in a root-relative path (msync's PATH_BYTES).
 ARCHIVE_PATH_BYTES = 4096
+# The longest name, in UTF-8 bytes, a Linux replica holds (NAME_MAX).
+_REPLICA_NAME_BYTES = 255
+# The longest link target, in UTF-8 bytes, a Linux replica holds
+# (PATH_MAX less its NUL).
+_REPLICA_TARGET_BYTES = 4095
 
 ArchivePurpose = Literal["hydrate", "apply", "capture", "image"]
+
+
+def _utf8_bytes(text: str) -> int:
+    return len(text.encode())
+
+
+def fits_archive(names: Sequence[str]) -> bool:
+    """Whether a sync archive and the replica it hydrates can carry the
+    path ``names`` spell from the database's root: each name non-empty,
+    not ``.`` or ``..``, free of NUL and at most 255 UTF-8 bytes, and the
+    whole at most ``ARCHIVE_PATH_BYTES``. Mirrors TypeScript's
+    ``fitsArchive``.
+
+    Args:
+        names (Sequence[str]): the path's names from the database's root.
+    """
+    return _utf8_bytes("/".join(names)) <= ARCHIVE_PATH_BYTES and all(
+        name not in ("", ".", "..")
+        and "\0" not in name
+        and _utf8_bytes(name) <= _REPLICA_NAME_BYTES
+        for name in names
+    )
+
+
+def fits_link_target(target: str) -> bool:
+    """Whether a replica can hold a link to ``target``: one that is not
+    empty and is at most 4095 UTF-8 bytes. Mirrors TypeScript's
+    ``fitsLinkTarget``.
+
+    Args:
+        target (str): the link's target.
+    """
+    return target != "" and _utf8_bytes(target) <= _REPLICA_TARGET_BYTES
 
 
 @dataclass(frozen=True)
@@ -332,6 +371,7 @@ async def _record_bytes(
                 if remaining < 0:
                     raise SyncArchiveError("size")
                 for offset in range(0, len(chunk), CHUNK_SIZE):
+                    await budget.run()
                     piece = chunk[offset : offset + CHUNK_SIZE]
                     stream.feed_input(_BODY_INPUT, piece)
                     yield piece

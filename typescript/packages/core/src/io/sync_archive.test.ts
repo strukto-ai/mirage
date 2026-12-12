@@ -24,6 +24,7 @@ import {
   decodeArchive,
   encodeArchive,
 } from './sync_archive.ts'
+import { CHUNK_SIZE } from './cooperative.ts'
 import { YIELD_CALLS } from './yield_budget.ts'
 
 interface Part {
@@ -245,6 +246,33 @@ describe('encodeArchive', () => {
       ),
     )
     expect((await collect(decodeArchive(archive)))[2]).toEqual({ type: 'body', data })
+  })
+
+  it('yields within one large ready body', async () => {
+    const data = new Uint8Array((YIELD_CALLS + 1) * CHUNK_SIZE).fill(7)
+    const sha256 = createHash('sha256').update(data).digest('hex')
+    const records: ArchiveRecord[] = [
+      {
+        entry: { type: 'file', path: 'f', mode: 0o644, mtimeNs: 1n, size: data.byteLength, sha256 },
+        body: data,
+      },
+    ]
+    const turn = { ran: false }
+    const archive = encodeArchive(control, records)
+    let count = 0
+    let turned = -1
+    while (!(await archive.next()).done) {
+      count += 1
+      if (count === 1) {
+        setImmediate(() => {
+          turn.ran = true
+        })
+      } else if (turn.ran && turned < 0) {
+        turned = count
+      }
+    }
+    expect(turned).toBeGreaterThan(0)
+    expect(turned).toBeLessThan(count)
   })
 
   it('refuses a body that does not match its digest', async () => {
