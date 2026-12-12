@@ -22,6 +22,8 @@ from mirage.core.sql.inode import (
     touched,
 )
 from mirage.core.sql.path import (
+    check_archive_move,
+    check_archive_path,
     check_dest_parents,
     found,
     leaf,
@@ -47,6 +49,7 @@ async def rename(accessor: SqlAccessor, src: PathSpec, dst: PathSpec) -> None:
     frm = await walk(accessor, src)
     to = await walk(accessor, dst)
     check_dest_parents(to, dst)
+    check_archive_path(accessor, to, dst)
     node = found(frm, src)
     if frm.p == to.p:
         return
@@ -66,6 +69,7 @@ async def rename(accessor: SqlAccessor, src: PathSpec, dst: PathSpec) -> None:
             SQL["has_child"], (there.ino,)
         ):
             raise enotempty(dst)
+        await check_archive_move(accessor, frm, to, node.ino, dst)
     elif there is not None and is_dir(there):
         raise eisdir(dst)
     statements: list[SqlStatement] = []
@@ -88,7 +92,7 @@ async def rename(accessor: SqlAccessor, src: PathSpec, dst: PathSpec) -> None:
         )
     )
     if there is not None:
-        statements += drop_inodes([there.ino])
+        statements += drop_inodes(accessor, [there.ino])
     now = now_stamp(accessor)
     statements += [
         touched(by_ino(ino), now)

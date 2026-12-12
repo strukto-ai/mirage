@@ -21,8 +21,13 @@ from mirage.core.sql.constants import (
 )
 from mirage.core.sql.data import fill_bytes, read_bytes
 from mirage.core.sql.inode import Inode, inode_of, is_dir, is_file
-from mirage.core.sql.path import found, names_of, target, walk
-from mirage.errors.fs import eisdir
+from mirage.core.sql.path import (
+    check_file_operand,
+    found,
+    names_of,
+    target,
+    walk,
+)
 from mirage.observe.context import record, record_stream, start_op
 from mirage.types import PathSpec, VFSName
 from mirage.utils.path import norm
@@ -45,8 +50,7 @@ async def read(
     """
     timer = start_op()
     node = found(await walk(accessor, path), path)
-    if is_dir(node):
-        raise eisdir(path)
+    check_file_operand(node, path)
     data = await read_bytes(accessor, node, offset, size)
     record("read", path.virtual, VFSName.SQL, len(data), timer)
     return data

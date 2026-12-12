@@ -12,13 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import weakref
 from contextlib import AbstractAsyncContextManager
 from functools import partial
 from typing import Any
 
 from mirage.accessor.sql import SqlAccessor
 from mirage.core.sql.capacity import count as _count
+from mirage.core.sql.capacity import shared_usage
 from mirage.core.sql.capacity import size_of as _size_of
 from mirage.core.sql.copy import copy as _copy
 from mirage.core.sql.create import create as _create
@@ -53,34 +53,10 @@ from mirage.types import (
     VFSName,
 )
 from mirage.vfs.base import BaseVFS
-from mirage.vfs.capacity import (
-    Charge,
-    SizeOf,
-    StorageUsage,
-    charge,
-    charge_batch,
-    storage_usage,
-)
+from mirage.vfs.capacity import Charge, SizeOf, charge, charge_batch
 from mirage.vfs.constants import LOCAL_WALK_LIMIT
 from mirage.vfs.sql.driver import SqliteDriver
 from mirage.vfs.sql.types import SqlDriver
-
-# The usages of the mounts on one driver, by limit. Each counts every
-# file of the database, so mounts with one limit count against one usage
-# and their writes together stay within it.
-_shared: weakref.WeakKeyDictionary[SqlDriver, dict[int, StorageUsage]] = (
-    weakref.WeakKeyDictionary()
-)
-
-
-def _shared_usage(
-    name: str, driver: SqlDriver, capacity: int | str | None
-) -> StorageUsage | None:
-    usage = storage_usage(name, capacity)
-    if usage is None:
-        return None
-    by_limit = _shared.setdefault(driver, {})
-    return by_limit.setdefault(usage.limit, usage)
 
 
 class SqlVFS(BaseVFS):
@@ -141,7 +117,7 @@ class SqlVFS(BaseVFS):
             driver if driver is not None else SqliteDriver(path or ":memory:")
         )
         self.accessor = SqlAccessor(opened, root)
-        self.usage = _shared_usage(self.name, opened, capacity)
+        self.usage = shared_usage(self.name, opened, capacity)
         self.sole_writer = opened.exclusive
 
     def _key(self, path: PathSpec) -> PathSpec:

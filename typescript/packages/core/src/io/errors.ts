@@ -17,3 +17,15 @@ export class MemoryExhausted extends Error {
     super('memory exhausted')
   }
 }
+
+/**
+ * An `MSYNC1` sync archive broke one of its rules: `reason` names which
+ * (`digest`, `order`, `truncated`, ...), as the guest names it. Mirrors
+ * Python's `SyncArchiveError`.
+ */
+export class SyncArchiveError extends Error {
+  constructor(readonly reason: string) {
+    super(`sync archive refused: ${reason}`)
+    this.name = 'SyncArchiveError'
+  }
+}

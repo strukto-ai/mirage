@@ -13,14 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { SqlAccessor } from '../../accessor/sql.ts'
-import { eisdir } from '../../errors/fs.ts'
 import { memoryRoom } from '../../io/memory.ts'
 import { recordStream } from '../../observe/context.ts'
 import { VFSName, type PathSpec } from '../../types.ts'
 import { FLUSH_BYTES, READ_BYTES } from './constants.ts'
 import { readBytes } from './data.ts'
-import { isDir } from './inode.ts'
-import { found, walk } from './path.ts'
+import type { Inode } from './inode.ts'
+import { checkFileOperand, found, walk } from './path.ts'
 
 /** Stream smaller pages on tight heaps and amortize remote SQL calls on larger ones. */
 export async function* readStream(
@@ -28,8 +27,20 @@ export async function* readStream(
   path: PathSpec,
 ): AsyncIterable<Uint8Array> {
   const node = found(await walk(accessor, path), path)
-  if (isDir(node)) throw eisdir(path)
+  checkFileOperand(node, path)
   const rec = recordStream('read', path.virtual, VFSName.SQL)
+  for await (const data of readInodeStream(accessor, node)) {
+    if (rec !== null) rec.bytes += data.byteLength
+    yield data
+  }
+  if (rec !== null) rec.complete = true
+}
+
+/** Read an inode's bytes in bounded windows, including sparse holes. */
+export async function* readInodeStream(
+  accessor: SqlAccessor,
+  node: Inode,
+): AsyncIterable<Uint8Array> {
   const room = memoryRoom()
   const window = room !== null && room <= 32 * FLUSH_BYTES ? READ_BYTES : FLUSH_BYTES
   const cs = await accessor.chunkSize()
@@ -38,8 +49,6 @@ export async function* readStream(
     const length = cs > window ? Math.min(window, cs - (offset % cs)) : window
     const data = await readBytes(accessor, node, offset, length)
     offset += data.byteLength
-    if (rec !== null) rec.bytes += data.byteLength
     yield data
   }
-  if (rec !== null) rec.complete = true
 }

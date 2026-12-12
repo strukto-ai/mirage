@@ -27,7 +27,7 @@ export async function unlink(accessor: SqlAccessor, path: PathSpec): Promise<voi
   const parent = parentOf(w)
   await accessor.batch([
     { sql: SQL.removeEntry, params: [parent?.ino ?? null, leaf(w)] },
-    ...dropInodes([node.ino]),
+    ...dropInodes(accessor, [node.ino]),
     ...(parent !== null ? [touched(byIno(parent.ino), nowStamp(accessor))] : []),
   ])
 }

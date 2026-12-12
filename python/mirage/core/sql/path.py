@@ -24,8 +24,16 @@ from mirage.core.sql.constants import (
     MAX_PARAMS,
     ROOT_INO,
 )
-from mirage.core.sql.inode import Inode, InoRef, by_ino, inode_of, is_dir
-from mirage.errors.fs import eisdir, enoent, enotdir, listing_error
+from mirage.core.sql.inode import (
+    Inode,
+    InoRef,
+    by_ino,
+    inode_of,
+    is_dir,
+    is_link,
+)
+from mirage.errors.fs import einval, eisdir, enoent, enotdir, listing_error
+from mirage.io.sync_archive import ARCHIVE_PATH_BYTES, fits_archive
 from mirage.types import PathSpec
 from mirage.utils.path import norm
 from mirage.vfs.sql.types import SqlDriver
@@ -226,12 +234,97 @@ def check_dest_parents(w: Walk, spec: PathSpec) -> None:
         raise broken
 
 
-def check_write_target(w: Walk, spec: PathSpec) -> None:
-    """Refuse writing bytes to a directory, as open(2) for writing
-    does."""
-    node = target(w)
-    if node is not None and is_dir(node):
+# Every path below an inode, relative to it.
+_PATHS_BELOW = """WITH RECURSIVE below (ino, rel) AS (
+    SELECT ino, name FROM fs_dentry WHERE parent_ino = ?
+    UNION ALL
+    SELECT d.ino, b.rel || '/' || d.name
+    FROM fs_dentry d JOIN below b ON d.parent_ino = b.ino)
+  SELECT rel FROM below"""
+
+
+def _utf8_bytes(text: str) -> int:
+    return len(text.encode())
+
+
+async def paths_below(accessor: SqlAccessor, ino: int) -> list[str]:
+    """Every path below ``ino``, relative to it. Mirrors TypeScript's
+    ``pathsBelow``.
+
+    Args:
+        accessor (SqlAccessor): the database.
+        ino (int): the directory whose paths are read.
+    """
+    rows = await accessor.query(_PATHS_BELOW, (ino,))
+    return [str(row["rel"]) for row in rows]
+
+
+def _archive_path_bytes(accessor: SqlAccessor, w: Walk) -> int:
+    # The UTF-8 byte length of the path from the database's root, as a
+    # sync archive names it.
+    return _utf8_bytes("/".join((*accessor.root_names, *w.names)))
+
+
+def check_archive_path(accessor: SqlAccessor, w: Walk, spec: PathSpec) -> None:
+    """Refuse, on a synced database, a path its sync archive or replica
+    could not carry (see ``fits_archive``), so every hydrate can still
+    encode the tree. Mirrors TypeScript's ``checkArchivePath``.
+
+    Args:
+        accessor (SqlAccessor): the database.
+        w (Walk): the path as walked.
+        spec (PathSpec): the operand the error names.
+    """
+    if accessor.synced() and not fits_archive(
+        (*accessor.root_names, *w.names)
+    ):
+        raise einval(spec, "the sync archive cannot carry this path")
+
+
+async def check_archive_move(
+    accessor: SqlAccessor, frm: Walk, to: Walk, ino: int, spec: PathSpec
+) -> None:
+    """Refuse, on a synced database, moving directory ``ino`` where a
+    path below it would pass ``ARCHIVE_PATH_BYTES``. A move that does not
+    lengthen the directory's path reads nothing. Mirrors TypeScript's
+    ``checkArchiveMove``.
+
+    Args:
+        accessor (SqlAccessor): the database.
+        frm (Walk): the directory's path as walked.
+        to (Walk): its destination as walked.
+        ino (int): the directory.
+        spec (PathSpec): the operand the error names.
+    """
+    if not accessor.synced():
+        return
+    at = _archive_path_bytes(accessor, to)
+    if at <= _archive_path_bytes(accessor, frm):
+        return
+    below = await paths_below(accessor, ino)
+    deepest = max((_utf8_bytes(rel) for rel in below), default=0)
+    if deepest and at + 1 + deepest > ARCHIVE_PATH_BYTES:
+        raise einval(spec, "the sync archive cannot carry this path")
+
+
+def refuse_link(node: Inode, spec: PathSpec) -> None:
+    """Refuse a backend link for an operation that would follow it."""
+    if is_link(node):
+        raise enoent(spec)
+
+
+def check_file_operand(node: Inode, spec: PathSpec) -> None:
+    """Check an entry for an operation on regular file data."""
+    if is_dir(node):
         raise eisdir(spec)
+    refuse_link(node, spec)
+
+
+def check_write_target(w: Walk, spec: PathSpec) -> None:
+    """Check the entry when a write would use an existing inode."""
+    node = target(w)
+    if node is not None:
+        check_file_operand(node, spec)
 
 
 def lookup_error(w: Walk, spec: PathSpec) -> OSError:

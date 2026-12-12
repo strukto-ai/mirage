@@ -13,12 +13,21 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { SqlAccessor } from '../../accessor/sql.ts'
-import { eisdir } from '../../errors/fs.ts'
 import type { PathSpec } from '../../types.ts'
 import type { SqlStatement } from '../../vfs/sql/types.ts'
 import { FILE } from './constants.ts'
-import { byEntry, byIno, isDir, makeNode, nowStamp, resizedFrom, type InoRef } from './inode.ts'
-import { checkDestParents, found, leaf, parentRef, target, walk } from './path.ts'
+import { byEntry, byIno, makeNode, nowStamp, resizedFrom, type InoRef } from './inode.ts'
+import {
+  checkArchivePath,
+  checkDestParents,
+  checkFileOperand,
+  checkWriteTarget,
+  found,
+  leaf,
+  parentRef,
+  target,
+  walk,
+} from './path.ts'
 import { landFresh } from './write.ts'
 
 /**
@@ -29,10 +38,11 @@ export async function copy(accessor: SqlAccessor, src: PathSpec, dst: PathSpec):
   const from = await walk(accessor, src)
   const to = await walk(accessor, dst)
   checkDestParents(to, dst)
+  checkArchivePath(accessor, to, dst)
   const node = found(from, src)
-  if (isDir(node)) throw eisdir(src)
+  checkFileOperand(node, src)
+  checkWriteTarget(to, dst)
   const there = target(to)
-  if (there !== null && isDir(there)) throw eisdir(dst)
   if (there?.ino === node.ino) return
   const rowsInto = (ino: InoRef): SqlStatement => ({
     sql: `INSERT INTO fs_data (ino, chunk_index, data)

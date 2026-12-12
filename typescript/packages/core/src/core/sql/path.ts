@@ -13,13 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { SqlAccessor } from '../../accessor/sql.ts'
-import { eisdir, enoent, enotdir, listingError } from '../../errors/fs.ts'
+import { eisdir, einval, enoent, enotdir, listingError } from '../../errors/fs.ts'
+import { ARCHIVE_PATH_BYTES, fitsArchive } from '../../io/sync_archive.ts'
 import type { FsError } from '../../errors/types.ts'
 import type { PathSpec } from '../../types.ts'
 import { norm } from '../../utils/path.ts'
 import { stripSlash } from '../../utils/slash.ts'
 import { INODE_COLUMNS, MAX_COLUMNS, MAX_PARAMS, ROOT_INO } from './constants.ts'
-import { byIno, inodeOf, isDir, type Inode, type InoRef } from './inode.ts'
+import { byIno, inodeOf, isDir, isLink, type Inode, type InoRef } from './inode.ts'
 import type { SqlDriver } from '../../vfs/sql/types.ts'
 
 /**
@@ -215,10 +216,78 @@ export function checkDestParents(w: Walk, spec: PathSpec): void {
   if (broken !== null) throw broken
 }
 
-/** Refuse writing bytes to a directory, as open(2) for writing does. */
+// Every path below an inode, relative to it.
+const PATHS_BELOW = `WITH RECURSIVE below (ino, rel) AS (
+    SELECT ino, name FROM fs_dentry WHERE parent_ino = ?
+    UNION ALL
+    SELECT d.ino, b.rel || '/' || d.name
+    FROM fs_dentry d JOIN below b ON d.parent_ino = b.ino)
+  SELECT rel FROM below`
+
+function utf8Bytes(text: string): number {
+  return new TextEncoder().encode(text).byteLength
+}
+
+/** Every path below `ino`, relative to it. Mirrors Python's `paths_below`. */
+export async function pathsBelow(accessor: SqlAccessor, ino: number): Promise<string[]> {
+  const rows = await accessor.query(PATHS_BELOW, [ino])
+  return rows.map((row) => String(row.rel))
+}
+
+// The UTF-8 byte length of the path from the database's root, as a sync
+// archive names it.
+function archivePathBytes(accessor: SqlAccessor, w: Walk): number {
+  return utf8Bytes([...accessor.rootNames, ...w.names].join('/'))
+}
+
+/**
+ * Refuse, on a synced database, a path its sync archive or replica could not
+ * carry (see `fitsArchive`), so every hydrate can still encode the tree.
+ * Mirrors Python's `check_archive_path`.
+ */
+export function checkArchivePath(accessor: SqlAccessor, w: Walk, spec: PathSpec): void {
+  if (accessor.synced() && !fitsArchive([...accessor.rootNames, ...w.names])) {
+    throw einval(spec, 'the sync archive cannot carry this path')
+  }
+}
+
+/**
+ * Refuse, on a synced database, moving directory `ino` where a path below it
+ * would pass `ARCHIVE_PATH_BYTES`. A move that does not lengthen the
+ * directory's path reads nothing. Mirrors Python's `check_archive_move`.
+ */
+export async function checkArchiveMove(
+  accessor: SqlAccessor,
+  from: Walk,
+  to: Walk,
+  ino: number,
+  spec: PathSpec,
+): Promise<void> {
+  if (!accessor.synced()) return
+  const at = archivePathBytes(accessor, to)
+  if (at <= archivePathBytes(accessor, from)) return
+  const below = await pathsBelow(accessor, ino)
+  const deepest = below.reduce((most, rel) => Math.max(most, utf8Bytes(rel)), 0)
+  if (deepest > 0 && at + 1 + deepest > ARCHIVE_PATH_BYTES) {
+    throw einval(spec, 'the sync archive cannot carry this path')
+  }
+}
+
+/** Refuse a backend link for an operation that would follow it. */
+export function refuseLink(node: Inode, spec: PathSpec): void {
+  if (isLink(node)) throw enoent(spec)
+}
+
+/** Check an entry for an operation on regular file data. */
+export function checkFileOperand(node: Inode, spec: PathSpec): void {
+  if (isDir(node)) throw eisdir(spec)
+  refuseLink(node, spec)
+}
+
+/** Check the entry when a write would use an existing inode. */
 export function checkWriteTarget(w: Walk, spec: PathSpec): void {
   const node = target(w)
-  if (node !== null && isDir(node)) throw eisdir(spec)
+  if (node !== null) checkFileOperand(node, spec)
 }
 
 /**

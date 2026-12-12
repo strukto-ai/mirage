@@ -23,11 +23,13 @@ from mirage.core.sql.constants import (
     DEFAULT_CHUNK_SIZE,
     DIR,
     LAST_INO,
+    MAX_SYNC_MTIME_NS,
     ROOT_INO,
     SCHEMA,
     SQL,
 )
-from mirage.errors.fs import enoent, enotdir
+from mirage.errors.fs import einval, enoent, enotdir
+from mirage.io.sync_archive import fits_archive
 from mirage.types import PathSpec
 from mirage.utils.clock import system_date
 from mirage.utils.dates import stamp_after
@@ -46,6 +48,9 @@ STRUCTURE: "weakref.WeakKeyDictionary[SqlDriver, int]" = (
 STAMPS: "weakref.WeakKeyDictionary[SqlDriver, int]" = (
     weakref.WeakKeyDictionary()
 )
+# The drivers whose database a sync engine activated: their entries carry
+# permission bits, links and mtime generations in ``sync_attr``.
+SYNCED: "weakref.WeakSet[SqlDriver]" = weakref.WeakSet()
 # A statement that removes or moves an entry or an inode.
 RESHAPES = re.compile(r"DELETE FROM fs_(?:inode|dentry)|UPDATE fs_dentry")
 
@@ -107,7 +112,13 @@ class SqlAccessor(Accessor):
         # none, as the root is: a directory inode and the entry naming it,
         # its parent named through its inode. A writer that makes one
         # first holds its entry, so this one's insert fails and it reads
-        # the entry instead.
+        # the entry instead. A synced database refuses a folder its sync
+        # archive could not carry before making any of it.
+        if self.synced() and not fits_archive(self.root_names):
+            raise einval(
+                PathSpec.from_str_path(self.root),
+                "the sync archive cannot carry this path",
+            )
         ino = ROOT_INO
         for name in self.root_names:
             rows = self.driver.query(SQL["entry"], (ino, name))
@@ -182,13 +193,35 @@ class SqlAccessor(Accessor):
         """Mark the tree as having lost or moved an entry."""
         STRUCTURE[self.driver] = self.structure() + 1
 
+    def synced(self) -> bool:
+        """Whether a sync engine activated the database: its ``sync_attr``
+        table then holds the permission bits, links and mtime generations
+        the ops read and write. An unsynced or Postgres database has no such
+        table."""
+        return self.driver in SYNCED
+
+    def mark_synced(self) -> None:
+        """Mark the database as synced, once its sync tables are there."""
+        if not self.synced():
+            STAMPS.pop(self.driver, None)
+            SYNCED.add(self.driver)
+
     def stamped(self, floor: int = 0) -> int:
         """The time a write lands at, in nanoseconds: now, past every time
-        a mount on the driver gave a write before and past ``floor``.
+        a mount on the driver gave a write before and past ``floor``. A
+        synced store keeps future inode stamps local to that inode and
+        advances its shared clock stamp within the archive range.
 
         Args:
             floor (int): a time the write must land past, in nanoseconds.
         """
-        ns = stamp_after(max(STAMPS.get(self.driver, 0), floor))
-        STAMPS[self.driver] = ns
-        return ns
+        last = STAMPS.get(self.driver, 0)
+        if not self.synced():
+            ns = stamp_after(max(last, floor))
+            STAMPS[self.driver] = ns
+            return ns
+        wall = stamp_after(last)
+        if wall > MAX_SYNC_MTIME_NS:
+            wall = last + 1 if last < MAX_SYNC_MTIME_NS else 1
+        STAMPS[self.driver] = wall
+        return max(wall, floor + 1) if floor < MAX_SYNC_MTIME_NS else wall

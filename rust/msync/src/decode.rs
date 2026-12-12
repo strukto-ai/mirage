@@ -27,7 +27,7 @@ enum State {
     Header(usize),
     Body(u64),
     BodyEnd,
-    Done,
+    Done(Digest),
     /// An error ended the archive; every later call returns it.
     Failed(Reason),
 }
@@ -82,7 +82,7 @@ impl Decoder {
         loop {
             match self.state {
                 State::Failed(reason) => return Err(reason),
-                State::Done => {
+                State::Done(_) => {
                     return if input.is_empty() {
                         Ok(None)
                     } else {
@@ -154,8 +154,15 @@ impl Decoder {
 
     /// Whether the input ended exactly at the end of a whole archive.
     pub fn finish(&self) -> Result<(), Reason> {
+        self.transfer_digest().map(|_| ())
+    }
+
+    /// The SHA-256 of the whole archive, its magic through its end record,
+    /// once the input ended exactly at that end; otherwise the error
+    /// [`Decoder::finish`] returns.
+    pub fn transfer_digest(&self) -> Result<Digest, Reason> {
         match self.state {
-            State::Done => Ok(()),
+            State::Done(digest) => Ok(digest),
             State::Failed(reason) => Err(reason),
             _ => Err(Reason::Truncated),
         }
@@ -187,11 +194,12 @@ impl Decoder {
                 if end.count != order.entries() || end.bytes != order.bytes() {
                     return Err(Reason::Size);
                 }
-                let digest = std::mem::replace(&mut self.digest, Sha256::new());
-                if Digest(digest.finalize().into()) != end.sha256 {
+                if Digest(self.digest.clone().finalize().into()) != end.sha256 {
                     return Err(Reason::Digest);
                 }
-                self.state = State::Done;
+                self.digest.update(&record);
+                let digest = std::mem::take(&mut self.digest);
+                self.state = State::Done(Digest(digest.finalize().into()));
                 return Ok(Event::End(end));
             }
             _ => return Err(Reason::Order),

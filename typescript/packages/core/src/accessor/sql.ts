@@ -12,8 +12,17 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { DEFAULT_CHUNK_SIZE, DIR, LAST_INO, ROOT_INO, SCHEMA, SQL } from '../core/sql/constants.ts'
-import { enoent, enotdir } from '../errors/fs.ts'
+import {
+  DEFAULT_CHUNK_SIZE,
+  DIR,
+  LAST_INO,
+  MAX_SYNC_MTIME_NS,
+  ROOT_INO,
+  SCHEMA,
+  SQL,
+} from '../core/sql/constants.ts'
+import { einval, enoent, enotdir } from '../errors/fs.ts'
+import { fitsArchive } from '../io/sync_archive.ts'
 import { PathSpec } from '../types.ts'
 import { systemDate } from '../utils/clock.ts'
 import { stampAfter } from '../utils/dates.ts'
@@ -31,6 +40,9 @@ const STRUCTURE = new WeakMap<SqlDriver, number>()
 // The last time each driver's writes landed at, in nanoseconds, through
 // any mount on it.
 const STAMPS = new WeakMap<SqlDriver, bigint>()
+// The drivers whose database a sync engine activated: their entries carry
+// permission bits, links and mtime generations in `sync_attr`.
+const SYNCED = new WeakSet<SqlDriver>()
 // A statement that removes or moves an entry or an inode.
 const RESHAPES = /DELETE FROM fs_(?:inode|dentry)|UPDATE fs_dentry/
 
@@ -92,8 +104,13 @@ export class SqlAccessor extends Accessor {
   // Each name of the folder in turn, made where the database has none, as
   // the root is: a directory inode and the entry naming it, its parent named
   // through its inode. A writer that makes one first holds its entry, so
-  // this one's insert fails and it reads the entry instead.
+  // this one's insert fails and it reads the entry instead. A synced
+  // database refuses a folder its sync archive could not carry before
+  // making any of it.
   private async folder(): Promise<number> {
+    if (this.synced() && !fitsArchive(this.rootNames)) {
+      throw einval(PathSpec.fromStrPath(this.root), 'the sync archive cannot carry this path')
+    }
     let ino = ROOT_INO
     for (const name of this.rootNames) {
       const entry = (): Promise<SqlRow[]> => this.driver.query(SQL.entry, [ino, name])
@@ -163,15 +180,40 @@ export class SqlAccessor extends Accessor {
   }
 
   /**
+   * Whether a sync engine activated the database: its `sync_attr` table
+   * then holds the permission bits, links and mtime generations the ops read
+   * and write. An unsynced or Postgres database has no such table.
+   */
+  synced(): boolean {
+    return SYNCED.has(this.driver)
+  }
+
+  /** Mark the database as synced, once its sync tables are there. */
+  markSynced(): void {
+    if (!this.synced()) {
+      STAMPS.delete(this.driver)
+      SYNCED.add(this.driver)
+    }
+  }
+
+  /**
    * The time a write lands at, in nanoseconds: now, past every time a mount
-   * on the driver gave a write before and past `floor`.
+   * on the driver gave a write before and past `floor`. A synced store keeps
+   * future inode stamps local to that inode and advances its shared clock
+   * stamp within the archive range.
    *
    * @param floor a time the write must land past, in nanoseconds
    */
   stamped(floor = 0n): bigint {
     const last = STAMPS.get(this.driver) ?? 0n
-    const ns = stampAfter(last > floor ? last : floor)
-    STAMPS.set(this.driver, ns)
-    return ns
+    if (!this.synced()) {
+      const ns = stampAfter(last > floor ? last : floor)
+      STAMPS.set(this.driver, ns)
+      return ns
+    }
+    let wall = stampAfter(last)
+    if (wall > MAX_SYNC_MTIME_NS) wall = last < MAX_SYNC_MTIME_NS ? last + 1n : 1n
+    STAMPS.set(this.driver, wall)
+    return floor < MAX_SYNC_MTIME_NS && floor >= wall ? floor + 1n : wall
   }
 }
