@@ -651,11 +651,12 @@ CGROUP_PROBE_SECONDS = 10.0
 # root, or through ``sudo -n`` for a user who made the group but may not
 # move a process into it. A program that could not join runs anyway, in
 # no group.
-CGROUP_JOIN = (
+_CGROUP_JOIN_EXPRESSION = (
     f'[ -z "$1" ] || {{ PATH={TOOLS_PATH}; '
     'mkdir -p "$1" && { echo $PPID >"$1/cgroup.procs" || '
-    'echo $PPID | sudo -n tee "$1/cgroup.procs" >/dev/null; }; }; '
+    'echo $PPID | sudo -n tee "$1/cgroup.procs" >/dev/null; }; }'
 )
+CGROUP_JOIN = _CGROUP_JOIN_EXPRESSION + "; "
 
 
 def tag_cgroup(tag: str) -> str:
@@ -676,6 +677,15 @@ def run_cgroup(tag: str, nonce: str) -> str:
         nonce (str): the run's own word (``run_argv``).
     """
     return f"{tag_cgroup(tag)}/{nonce}"
+
+
+# The sync home sits under the managed user's home, outside every replica root.
+SYNC_HOME = ".mirage/sync"
+SYNC_ADMISSION = "state/admission"
+SYNC_TRANSFERS = "transfers"
+SYNC_PART_BYTES = 4 * 1024 * 1024
+_SYNC_FENCED_NAME = "mirage-fenced"
+SYNC_FENCED_MARK = f"\x1e{_SYNC_FENCED_NAME}"
 
 
 # Every program runs as a child of this wrapper, which outlives it to say
@@ -706,26 +716,35 @@ def run_cgroup(tag: str, nonce: str) -> str:
 # a child a signal ended on its stderr, so the wrapper's goes nowhere and
 # the program gets the real one back. It needs only a POSIX shell at
 # ``/bin/sh``.
-RUN_WRAPPER = (
-    '[ -z "$1" ] || umask "$1"; shift; '
-    "exec 6>&2 2>/dev/null; "
-    "( /bin/sh -c '" + CGROUP_JOIN + "if read -r s </proc/$PPID/stat; then "
-    "set -- ${s##*)}; t=${20}; else t=$(" + darwin_start("$PPID") + "); fi; "
-    'printf "\\036mirage-pid %s %s\\n" "$PPID" "$t" >&6\' sh "$1" || exit $?; '
-    'export "$6"; exec 2>&6 6>&-; '
-    '( set -- "$3" "$4" "$5" "$7"; ' + PROGRAM_CHECK + " ) || exit $?; "
-    'shift 6; exec "$@" ); '
-    f's=$?; [ -z "$1" ] || PATH={TOOLS_PATH} rmdir "$1" "${{1%/*}}"; '
-    '[ "$s" -gt 128 ] || printf "\\036mirage-done %s %s\\n" "$2" "$s"; '
-    'printf "\\036mirage-exit %s %s\\n" "$2" "$s" >&6; exit "$s"'
-)
+def _render_run_wrappers(
+    enrollment: str, enrollment_args: str, *, fixed_words: int
+) -> tuple[str, str]:
+    def render(stderr_fd: int) -> str:
+        return (
+            '[ -z "$1" ] || umask "$1"; shift; '
+            "exec 6>&2 2>/dev/null; "
+            f"( /bin/sh -c '{enrollment}if read -r s </proc/$PPID/stat; then "
+            "set -- ${s##*)}; t=${20}; else t=$("
+            + darwin_start("$PPID")
+            + "); fi; "
+            'printf "\\036mirage-pid %s %s\\n" "$PPID" "$t" >&6\' '
+            f"sh {enrollment_args} || exit $?; "
+            f'export "$6"; exec 2>&{stderr_fd} 6>&-; '
+            f'( set -- "$3" "$4" "$5" "${fixed_words + 1}"; '
+            f"{PROGRAM_CHECK} ) || exit $?; "
+            f'shift {fixed_words}; exec "$@" ); '
+            f's=$?; [ -z "$1" ] || PATH={TOOLS_PATH} rmdir "$1" "${{1%/*}}"; '
+            '[ "$s" -gt 128 ] || printf "\\036mirage-done %s %s\\n" "$2" "$s"; '
+            'printf "\\036mirage-exit %s %s\\n" "$2" "$s" >&6; exit "$s"'
+        )
 
-# ``RUN_WRAPPER`` for a program whose stderr goes where its stdout goes
-# (``2>&1``): the program, and the check that reports one the machine
-# cannot run, write stderr into stdout, as bash's redirect makes them, so
-# the two keep the order the program wrote them in.
-RUN_WRAPPER_JOINED = RUN_WRAPPER.replace(
-    "exec 2>&6 6>&-; ", "exec 2>&1 6>&-; ", 1
+    return render(6), render(1)
+
+
+# The joined wrapper sends the program's stderr and the program check's
+# diagnostics to stdout in the order they were written.
+RUN_WRAPPER, RUN_WRAPPER_JOINED = _render_run_wrappers(
+    CGROUP_JOIN, '"$1"', fixed_words=6
 )
 
 # Where a run's program starts in what ``run_argv`` builds: past
@@ -733,6 +752,21 @@ RUN_WRAPPER_JOINED = RUN_WRAPPER.replace(
 # the run's own word, the three words a program it cannot run is
 # reported in, and the tag's assignment.
 RUN_PROGRAM_AT = 11
+
+# The helper shell joins its parent (the future program) before it reads
+# admission. Once admission closes, a delayed run is either already in the
+# group or cannot execute user code.
+STRICT_CGROUP_JOIN = (
+    f'fence() {{ printf "\\036{_SYNC_FENCED_NAME} %s\\n" "$2" >&6; exit 125; }}; '
+    'case "$1" in /sys/fs/cgroup/*) ;; *) fence "$@";; esac; '
+    f'{_CGROUP_JOIN_EXPRESSION} || fence "$@"; '
+    'grep -Fxq "0::${1#/sys/fs/cgroup}" "/proc/$PPID/cgroup" || fence "$@"; '
+    'printf "open %s\\n" "$4" | cmp -s - "$3" || fence "$@"; '
+)
+STRICT_RUN_WRAPPER, STRICT_RUN_WRAPPER_JOINED = _render_run_wrappers(
+    STRICT_CGROUP_JOIN, '"$1" "$2" "$7" "$8"', fixed_words=8
+)
+STRICT_RUN_PROGRAM_AT = RUN_PROGRAM_AT + 2
 
 # The marks ahead of the pid line and the exit line the wrapper writes on
 # stderr, a record separator first so no program's output starts with it.
@@ -1025,6 +1059,30 @@ def fifo_line(name: str, prefixes: Sequence[str]) -> str:
     )
 
 
+def _build_run_argv(
+    wrapper: str,
+    *,
+    tag: str,
+    nonce: str,
+    words: Sequence[str],
+    missing: tuple[str, str, str],
+    umask: int | None,
+    cgroup: str,
+) -> tuple[str, ...]:
+    return (
+        "/bin/sh",
+        "-c",
+        wrapper,
+        "sh",
+        "" if umask is None else f"{umask:04o}",
+        cgroup,
+        nonce,
+        *missing,
+        f"{PROCESS}={tag}",
+        *words,
+    )
+
+
 def run_argv(
     tag: str,
     nonce: str,
@@ -1051,17 +1109,47 @@ def run_argv(
         cgroup (str): the group the program joins (``run_cgroup``);
             empty where runs join none.
     """
-    return (
-        "/bin/sh",
-        "-c",
+    return _build_run_argv(
         RUN_WRAPPER_JOINED if joined else RUN_WRAPPER,
-        "sh",
-        "" if umask is None else f"{umask:04o}",
-        cgroup,
-        nonce,
-        *missing,
-        f"{PROCESS}={tag}",
-        *argv,
+        tag=tag,
+        nonce=nonce,
+        words=argv,
+        missing=missing,
+        umask=umask,
+        cgroup=cgroup,
+    )
+
+
+def strict_run_argv(
+    tag: str,
+    nonce: str,
+    argv: Sequence[str],
+    admission: str,
+    generation: int,
+    missing: tuple[str, str, str] = ("", "command not found", ""),
+    joined: bool = False,
+    umask: int | None = None,
+) -> tuple[str, ...]:
+    """Wrap an enrolled run with its admission fence.
+
+    Args:
+        tag (str): the run's tag.
+        nonce (str): the run's own word.
+        argv (Sequence[str]): the program and its arguments.
+        admission (str): the absolute admission file path.
+        generation (int): the expected open generation.
+        missing (tuple[str, str, str]): the program check's three words.
+        joined (bool): whether to join stderr into stdout.
+        umask (int | None): the session's umask, if set.
+    """
+    return _build_run_argv(
+        STRICT_RUN_WRAPPER_JOINED if joined else STRICT_RUN_WRAPPER,
+        tag=tag,
+        nonce=nonce,
+        words=(admission, str(generation), *argv),
+        missing=missing,
+        umask=umask,
+        cgroup=run_cgroup(tag, nonce),
     )
 
 

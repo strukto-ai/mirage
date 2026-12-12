@@ -1,0 +1,1599 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import argparse
+import errno
+import fcntl
+import fnmatch
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import stat
+import struct
+import sys
+import tempfile
+import time
+from collections import defaultdict
+from contextlib import contextmanager, suppress
+from itertools import chain
+from pathlib import Path
+
+SYNC_ADMISSION = "state/admission"
+SYNC_TRANSFERS = "transfers"
+SYNC_PART_BYTES = 4194304
+FRAME_BYTES = 65536
+CHUNK_BYTES = 65536
+HEADER_BYTES = 8 * 1024 * 1024
+ENTRY_LIMIT = 50000
+MAX_INT = 2**53 - 1
+MAX_MTIME = 2**63 - 1
+MAGIC = b"MSYNC1\n"
+IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,64}")
+INCARNATION = re.compile(r"[a-f0-9]{32}")
+DIGEST = re.compile(r"[a-f0-9]{64}")
+DECIMAL = re.compile(r"0|[1-9][0-9]*")
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+NO_ENTRY = (errno.ENOENT, errno.ENOTDIR, errno.ELOOP)
+CACHE_SIGNATURE = b"Signature: 8a477f597d28d172789f06886806bc55"
+FIELDS = {
+    "control": "type purpose root incarnation epoch attempt base target",
+    "directory": "type path mode mtimeNs",
+    "file": "type path mode mtimeNs size sha256",
+    "symlink": "type path target",
+    "remove": "type path",
+    "end": "type count bytes sha256",
+}
+REQUEST_FIELDS = {
+    "probe": ("", ""),
+    "state": ("", "root"),
+    "close_admission": ("generation", ""),
+    "open_admission": ("generation", ""),
+    "freeze": ("", "timeout_ms"),
+    "thaw": ("", ""),
+    "hydrate": ("root path incarnation revision archive", "tokens"),
+    "apply": ("root incarnation base revision archive", "tokens"),
+    "capture": ("root incarnation epoch attempt base scratch", ""),
+    "ack": ("root incarnation attempt sha256 revision", ""),
+    "export_tokens": ("root incarnation", ""),
+    "drop_transfer": ("id", ""),
+}
+FIELD_PATTERNS = {"root": IDENTIFIER, "attempt": IDENTIFIER, "incarnation": INCARNATION, "sha256": DIGEST}
+FIELD_RANGES = {"mode": (0, 4095), "generation": (1, MAX_INT), "timeout_ms": (0, 30000)}
+CONTROL_NULL_FIELDS = {
+    "hydrate": {"epoch", "attempt", "base"},
+    "apply": {"epoch", "attempt"},
+    "capture": {"target"},
+}
+
+
+class Failure(Exception):
+    def __init__(self, code, message, **details):
+        super().__init__(message)
+        self.error = {"code": code, "message": message, **details}
+
+
+class DuplicateKey(ValueError):
+    pass
+
+
+def json_object(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise DuplicateKey
+    return result
+
+
+def invalid_constant(value):
+    raise ValueError(value)
+
+
+def read_json(raw):
+    return json.loads(
+        raw.decode("utf-8"), object_pairs_hook=json_object, parse_constant=invalid_constant
+    )
+
+
+def json_bytes(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode(
+        "utf-8"
+    )
+
+
+def matches(pattern, value):
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+def integer(value, low=0, high=MAX_INT):
+    return type(value) is int and low <= value <= high
+
+
+def valid_field(key, value):
+    if key in FIELD_PATTERNS:
+        return matches(FIELD_PATTERNS[key], value)
+    if key == "mtimeNs":
+        return matches(DECIMAL, value) and len(value) <= 19 and int(value) <= MAX_MTIME
+    return integer(value, *FIELD_RANGES.get(key, (0, MAX_INT)))
+
+
+def archive_error(reason):
+    raise Failure("archive", "Invalid MSYNC1 archive", reason=reason)
+
+
+def utf8(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        return value.encode("utf-8")
+    except UnicodeEncodeError:
+        return None
+
+
+def archive_path(value):
+    encoded = utf8(value)
+    if not encoded or len(encoded) > 4096 or b"\0" in encoded:
+        archive_error("path")
+    parts = tuple(encoded.split(b"/"))
+    if any(part in (b"", b".", b"..") for part in parts):
+        archive_error("path")
+    return parts
+
+
+def control(purpose, root, incarnation, epoch=None, attempt=None, base=None, target=None):
+    return dict(
+        type="control",
+        purpose=purpose,
+        root=root,
+        incarnation=incarnation,
+        epoch=epoch,
+        attempt=attempt,
+        base=base,
+        target=target,
+    )
+
+
+def validate_header(header):
+    if not isinstance(header, dict):
+        archive_error("json")
+    kind = header.get("type")
+    if not isinstance(kind, str):
+        archive_error("field")
+    if kind not in FIELDS:
+        archive_error("kind")
+    if header.keys() != set(FIELDS[kind].split()):
+        archive_error("field")
+    fields = header.keys() - {"type", "path"}
+    if kind == "control":
+        purpose = header["purpose"]
+        if not isinstance(purpose, str) or purpose not in CONTROL_NULL_FIELDS:
+            archive_error("field")
+        null_fields = CONTROL_NULL_FIELDS[purpose]
+        if any(header[key] is not None for key in null_fields):
+            archive_error("field")
+        fields -= null_fields | {"purpose"}
+    elif kind == "symlink":
+        target = utf8(header["target"])
+        if target is None or b"\0" in target:
+            archive_error("field")
+        return kind
+    if any(not valid_field(key, header[key]) for key in fields):
+        archive_error("field")
+    return kind
+
+
+def exact(stream, size, *, short=None):
+    data = stream.read(size)
+    if len(data) != size:
+        if short is not None:
+            raise short
+        archive_error("truncated")
+    return data
+
+
+def copy_body(source, out, *digests, size=None, short=None, overflow=None):
+    copied = 0
+    while size is None or copied < size:
+        block = source.read(CHUNK_BYTES) if size is None else exact(
+            source, min(CHUNK_BYTES, size - copied), short=short
+        )
+        if not block:
+            break
+        copied += len(block)
+        if overflow is not None and copied > MAX_INT:
+            raise overflow
+        for digest in digests:
+            digest.update(block)
+        out.write(block)
+    return copied
+
+
+def sync_file(stream):
+    stream.flush()
+    os.fsync(stream.fileno())
+
+
+def decode(stream, stage):
+    magic = stream.read(len(MAGIC))
+    if magic != MAGIC:
+        archive_error("truncated" if MAGIC.startswith(magic) else "magic")
+    digest = hashlib.sha256(magic)
+    entries = []
+    parents = []
+    previous = ()
+    metadata = total = 0
+    first = None
+    while True:
+        prefix = exact(stream, 4)
+        length = struct.unpack(">I", prefix)[0]
+        if not 1 <= length <= FRAME_BYTES:
+            archive_error("header_length")
+        metadata += length
+        if metadata > HEADER_BYTES:
+            archive_error("limit")
+        raw = exact(stream, length)
+        try:
+            header = read_json(raw)
+        except DuplicateKey:
+            archive_error("duplicate_key")
+        except (ValueError, RecursionError):
+            archive_error("json")
+        kind = validate_header(header)
+        if (first is None) != (kind == "control"):
+            archive_error("order")
+        if kind == "control":
+            first = header
+        elif kind == "end":
+            if header["count"] != len(entries) or header["bytes"] != total:
+                archive_error("size")
+            if header["sha256"] != digest.hexdigest():
+                archive_error("digest")
+            if stream.read(1):
+                archive_error("trailing")
+            return first, entries, header
+        else:
+            path = archive_path(header["path"])
+            if path <= previous:
+                archive_error("order")
+            previous = path
+            while parents and path[: len(parents[-1][0])] != parents[-1][0]:
+                parents.pop()
+            if parents and parents[-1][1] != "directory":
+                archive_error("contradiction")
+            if first["purpose"] == "hydrate" and (
+                kind == "remove" or (len(path) > 1 and (not parents or parents[-1][0] != path[:-1]))
+            ):
+                archive_error("contradiction")
+            parents.append((path, kind))
+            entries.append(header)
+            if len(entries) > ENTRY_LIMIT:
+                archive_error("limit")
+        digest.update(prefix)
+        digest.update(raw)
+        if kind == "file":
+            total += header["size"]
+            if total > MAX_INT:
+                archive_error("size")
+            body = hashlib.sha256()
+            with (stage / str(len(entries) - 1)).open("wb") as out:
+                copy_body(stream, out, digest, body, size=header["size"])
+                sync_file(out)
+            if body.hexdigest() != header["sha256"]:
+                archive_error("digest")
+
+
+def encode(stream, first, entries, stage):
+    digest = hashlib.sha256(MAGIC)
+    stream.write(MAGIC)
+    metadata = total = 0
+    for index, header in enumerate(chain((first,), entries)):
+        raw = json_bytes(header)
+        metadata += len(raw)
+        if len(raw) > FRAME_BYTES or metadata > HEADER_BYTES or len(entries) > ENTRY_LIMIT:
+            raise Failure("limit", "Archive metadata limit exceeded")
+        record = struct.pack(">I", len(raw)) + raw
+        digest.update(record)
+        stream.write(record)
+        if header["type"] == "file":
+            total += header["size"]
+            if total > MAX_INT:
+                raise Failure("limit", "Archive body limit exceeded")
+            with (stage / str(index - 1)).open("rb") as source:
+                copy_body(source, stream, digest)
+    end = dict(type="end", count=len(entries), bytes=total, sha256=digest.hexdigest())
+    raw = json_bytes(end)
+    if metadata + len(raw) > HEADER_BYTES:
+        raise Failure("limit", "Archive metadata limit exceeded")
+    stream.write(struct.pack(">I", len(raw)) + raw)
+    return end
+
+
+def sync_dir(path):
+    fd = os.open(path, DIR_FLAGS)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def atomic_write(path, data):
+    fd, name = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(data)
+            sync_file(out)
+        os.replace(name, path)
+        sync_dir(path.parent)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def load(path, default=None):
+    try:
+        return read_json(path.read_bytes())
+    except FileNotFoundError:
+        return default
+
+
+def identity(info):
+    return [info.st_dev, info.st_ino]
+
+
+def kind_of(info):
+    if stat.S_ISDIR(info.st_mode):
+        return "directory"
+    if stat.S_ISREG(info.st_mode):
+        return "file"
+    if stat.S_ISLNK(info.st_mode):
+        return "symlink"
+    return "special"
+
+
+class Tree:
+    def __init__(self, path, expected=None):
+        self.path = path
+        self.expected = expected
+
+    def __enter__(self):
+        try:
+            self.fd = os.open(self.path, DIR_FLAGS)
+        except OSError as error:
+            if self.expected is not None and error.errno in NO_ENTRY:
+                raise Failure("swapped_root", "Replica root is missing or replaced") from error
+            raise
+        self.root_id = identity(os.fstat(self.fd))
+        if self.expected is not None and self.root_id != self.expected:
+            self.__exit__()
+            raise Failure("swapped_root", "Replica root identity changed")
+        return self
+
+    def __exit__(self, *_):
+        os.close(self.fd)
+
+    def verify(self):
+        try:
+            info = os.lstat(self.path)
+        except FileNotFoundError as error:
+            raise Failure("swapped_root", "Replica root is missing") from error
+        if identity(info) != self.root_id:
+            raise Failure("swapped_root", "Replica root identity changed")
+
+    def check_device(self, info):
+        if info.st_dev != self.root_id[0]:
+            raise Failure("device_crossing", "Replica crosses a filesystem boundary")
+        return info
+
+    @contextmanager
+    def directory(self, path):
+        fd = os.dup(self.fd)
+        try:
+            end = 0
+            for part in path.split("/") if path else ():
+                end += len(part)
+                child = self.open_directory(fd, part, path[:end])
+                end += 1
+                os.close(fd)
+                fd = child
+                self.check_device(os.fstat(fd))
+            yield fd
+        finally:
+            os.close(fd)
+
+    def open_directory(self, fd, name, _path):
+        return os.open(name, DIR_FLAGS, dir_fd=fd)
+
+    def info(self, path):
+        parent, _, name = path.rpartition("/")
+        try:
+            with self.directory(parent) as fd:
+                return self.check_device(os.stat(name, dir_fd=fd, follow_symlinks=False))
+        except OSError as error:
+            if error.errno in NO_ENTRY:
+                return None
+            raise
+
+    def children(self, path):
+        with self.directory(path) as fd, os.scandir(fd) as children:
+            for child in children:
+                yield f"{path}/{child.name}" if path else child.name, child
+
+
+def descendants(tree, path):
+    stack = [path]
+    while stack:
+        for name, child in tree.children(stack.pop()):
+            info = tree.check_device(child.stat(follow_symlinks=False))
+            if stat.S_ISDIR(info.st_mode):
+                stack.append(name)
+            yield name, info
+
+
+def metadata_header(kind, path, info):
+    mode = stat.S_IMODE(info.st_mode)
+    return dict(type=kind, path=path, mode=mode, mtimeNs=str(info.st_mtime_ns))
+
+
+class PatchTree(Tree):
+    def __init__(self, root, stage):
+        super().__init__(root["path"], root["identity"])
+        self.stage = stage
+        records = map(load, stage.glob("undo-*.json"))
+        self.undo = {entry["path"]: entry for entry in records}
+
+    def open_directory(self, fd, name, path):
+        self.widen(fd, name, path)
+        return super().open_directory(fd, name, path)
+
+    def widen(self, fd, name, path):
+        info = os.fstat(fd) if name is None else os.stat(name, dir_fd=fd, follow_symlinks=False)
+        if not stat.S_ISDIR(info.st_mode):
+            return
+        mode = stat.S_IMODE(self.check_device(info).st_mode)
+        if mode & 0o700 == 0o700:
+            return
+        if path not in self.undo:
+            # Persist the original metadata before granting access.
+            entry = metadata_header("directory", path, info)
+            key = hashlib.sha256(path.encode()).hexdigest()
+            atomic_write(self.stage / f"undo-{key}.json", json_bytes(entry))
+            self.undo[path] = entry
+        if name is None:
+            os.fchmod(fd, mode | 0o700)
+        else:
+            os.chmod(name, mode | 0o700, dir_fd=fd, follow_symlinks=False)
+
+
+def preflight_patch(path, stage, entries):
+    name_max = 255
+    with suppress(OSError, ValueError):
+        if (limit := os.pathconf(path, "PC_NAME_MAX")) > 0:
+            name_max = limit
+    for entry in entries:
+        if any(len(os.fsencode(part)) > name_max for part in entry["path"].split("/")):
+            archive_error("path")
+        if entry["type"] == "symlink":
+            target = entry["target"]
+            if not target:
+                archive_error("field")
+            probe = stage / "link-probe"
+            try:
+                probe.symlink_to(target)
+            except OSError as error:
+                if error.errno in (errno.EINVAL, errno.ENAMETOOLONG):
+                    archive_error("field")
+                raise
+            probe.unlink()
+
+
+def plan_patch(tree, entries, undo):
+    entry_paths = {entry["path"] for entry in entries}
+    removals = {}
+    directories = {}
+    for entry in entries:
+        path, kind = entry["path"], entry["type"]
+        parent = path.rpartition("/")[0]
+        if parent and parent not in entry_paths:
+            info = tree.info(parent)
+            if info is not None and stat.S_ISDIR(info.st_mode):
+                directories[parent] = undo.get(parent) or metadata_header("directory", parent, info)
+            elif kind != "remove":
+                archive_error("contradiction")
+        info = tree.info(path)
+        if info is not None and (kind == "remove" or kind_of(info) != kind):
+            children = descendants(tree, path) if stat.S_ISDIR(info.st_mode) else ()
+            for name, child in chain(((path, info),), children):
+                removals[name] = kind_of(child)
+                if len(removals) > ENTRY_LIMIT:
+                    raise Failure("limit", "Apply removal limit exceeded")
+    directories.update((entry["path"], entry) for entry in entries if entry["type"] == "directory")
+    return {
+        "remove": sorted(removals.items(), key=lambda item: (-item[0].count("/"), item[0])),
+        "directories": sorted(
+            directories.values(), key=lambda item: (item["path"].count("/"), item["path"])
+        ),
+    }
+
+
+def restore_directories(tree, directories):
+    for path in sorted(directories, key=lambda path: path.count("/") + bool(path), reverse=True):
+        with tree.directory(path) as fd:
+            install_metadata(fd, directories[path])
+
+
+def install_metadata(fd, entry):
+    os.fchmod(fd, entry["mode"])
+    mtime = int(entry["mtimeNs"])
+    os.utime(fd, ns=(mtime, mtime))
+    os.fsync(fd)
+
+
+def unlink_if_exists(name, fd):
+    with suppress(FileNotFoundError):
+        os.unlink(name, dir_fd=fd)
+
+
+def install_entry(tree, stage, index, entry):
+    parent, _, name = entry["path"].rpartition("/")
+    temporary = f".msync-{stage.name}-{index}"
+    with tree.directory(parent) as fd:
+        unlink_if_exists(temporary, fd)
+        try:
+            if entry["type"] == "symlink":
+                os.symlink(entry["target"], temporary, dir_fd=fd)
+            else:
+                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+                output_fd = os.open(temporary, flags, 0o600, dir_fd=fd)
+                with os.fdopen(output_fd, "wb") as out, (stage / str(index)).open("rb") as source:
+                    shutil.copyfileobj(source, out, CHUNK_BYTES)
+                    out.flush()
+                    install_metadata(out.fileno(), entry)
+            os.replace(temporary, name, src_dir_fd=fd, dst_dir_fd=fd)
+            os.fsync(fd)
+        finally:
+            unlink_if_exists(temporary, fd)
+
+
+def apply_plan(tree, stage, entries, plan):
+    for path, kind in plan["remove"]:
+        parent, _, name = path.rpartition("/")
+        info = tree.info(path)
+        if info is None or kind_of(info) != kind:
+            continue
+        with tree.directory(parent) as fd:
+            remove = os.rmdir if kind == "directory" else os.unlink
+            remove(name, dir_fd=fd)
+            os.fsync(fd)
+    for entry in plan["directories"]:
+        path = entry["path"]
+        if tree.info(path) is None:
+            parent, _, name = path.rpartition("/")
+            with tree.directory(parent) as fd:
+                os.mkdir(name, 0o700, dir_fd=fd)
+                os.fsync(fd)
+    for index, entry in enumerate(entries):
+        if entry["type"] in ("file", "symlink"):
+            install_entry(tree, stage, index, entry)
+    return {
+        entry["path"]: identity(tree.info(entry["path"]))
+        for entry in entries
+        if entry["type"] != "remove"
+    }
+
+
+def read_events(path):
+    try:
+        with (path / "cgroup.events").open() as stream:
+            values = dict(line.split() for line in stream)
+        return tuple(
+            {"0": False, "1": True}.get(values.get(key)) for key in ("populated", "frozen")
+        )
+    except (OSError, ValueError):
+        return None, None
+
+
+def write_freezer(path, frozen):
+    fd = os.open(path / "cgroup.freeze", os.O_WRONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, "wb") as out:
+        out.write(b"1" if frozen else b"0")
+
+
+def pids(path):
+    try:
+        return sorted(int(pid) for pid in (path / "cgroup.procs").read_text().split())
+    except (OSError, ValueError):
+        return None
+
+
+def gone(path):
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return True
+    return False
+
+
+def groups(path):
+    try:
+        with os.scandir(path) as children:
+            return sorted(
+                path / child.name for child in children if child.is_dir(follow_symlinks=False)
+            )
+    except FileNotFoundError:
+        if gone(path):
+            return []
+        raise
+
+
+class Cgroups:
+    def __init__(self, home, root, intent):
+        self.home = home
+        self.root = root
+        self.intent = intent
+
+    def recorded(self):
+        try:
+            names = load(self.intent, [])
+        except (OSError, ValueError) as error:
+            raise Failure("thaw_uncertain", "Cannot read the freezer intent") from error
+        if not isinstance(names, list) or any(
+            not isinstance(name, str) or name in ("", "..") or "/" in name or "\0" in name
+            for name in names
+        ):
+            raise Failure("thaw_uncertain", "Invalid freezer intent")
+        return {self.home / name for name in names}
+
+    def write_intent(self, paths=None):
+        try:
+            if paths is None:
+                with suppress(FileNotFoundError):
+                    self.intent.unlink()
+                    sync_dir(self.intent.parent)
+            else:
+                names = sorted(str(path.relative_to(self.home)) for path in paths)
+                atomic_write(self.intent, json_bytes(names))
+        except OSError as error:
+            if paths is None:
+                raise Failure("thaw_uncertain", "Cannot clear the freezer intent") from error
+            raise Failure("io", "Cannot record the freezer intent") from error
+
+    def state(self, recorded=None):
+        populated, frozen = read_events(self.home)
+        if recorded is None:
+            recorded = self.recorded()
+        if any(read_events(path)[1] is None for path in recorded):
+            frozen = None
+        blocking = []
+        tags = [] if populated is False else groups(self.home)
+        blocking_bytes = 0
+        for tag in tags:
+            for run in groups(tag):
+                live, _ = read_events(run)
+                if live is not False:
+                    members = pids(run)
+                    if members or live is True:
+                        entry = dict(tag=tag.name, run=run.name, pids=members or [])
+                        blocking.append(entry)
+                        blocking_bytes += len(json_bytes(entry)) + 1
+                        if blocking_bytes > FRAME_BYTES // 2:
+                            raise Failure("limit", "Cgroup blocking list exceeds the control frame")
+        if populated is True and frozen is False and tags and pids(self.home) == []:
+            states = [read_events(tag) for tag in tags]
+            frozen = (True, True) in states and all(
+                live is False or (live is True and held is True) for live, held in states
+            )
+        return dict(populated=populated, frozen=frozen, blocking=blocking)
+
+    def require(self, *, allow_frozen=False):
+        group = self.state()
+        if group["populated"] is None:
+            raise Failure("group_unknown", "Cannot read cgroup population")
+        if group["populated"] and not (allow_frozen and group["frozen"] is True):
+            raise Failure("busy", "Run groups are populated", blocking=group["blocking"])
+
+    def freeze(self, timeout):
+        deadline = time.monotonic() + timeout
+        recorded = self.recorded()
+        try:
+            if read_events(self.home)[0] is None:
+                raise Failure("group_unknown", "Cannot read cgroup population")
+            at_home = False
+            with suppress(OSError):
+                self.hold([self.home], recorded)
+                at_home = True
+            while True:
+                if not at_home:
+                    self.hold(groups(self.home), recorded)
+                group = self.state(recorded)
+                if group["populated"] is None:
+                    raise Failure("group_unknown", "Cannot read cgroup population")
+                if group["populated"] is False or group["frozen"] is True:
+                    return group
+                if time.monotonic() >= deadline:
+                    raise Failure(
+                        "freeze_timeout",
+                        "Run groups did not freeze before the deadline",
+                        blocking=group["blocking"],
+                    )
+                time.sleep(min(0.01, max(0, deadline - time.monotonic())))
+        except (OSError, Failure) as error:
+            self.release(recorded)
+            self.write_intent()
+            if isinstance(error, OSError):
+                raise Failure("freezer_unavailable", "Cannot write the cgroup freezer") from error
+            raise
+
+    def hold(self, paths, recorded):
+        targets = []
+        for path in paths:
+            try:
+                if (path / "cgroup.freeze").read_text().strip() != "1":
+                    targets.append(path)
+            except FileNotFoundError:
+                if path == self.home or not gone(path):
+                    raise
+        additions = set(targets) - recorded
+        if additions:
+            self.write_intent(recorded | additions)
+            recorded.update(additions)
+        for path in targets:
+            try:
+                write_freezer(path, True)
+            except FileNotFoundError:
+                if path == self.home or not gone(path):
+                    raise
+                if path in additions:
+                    self.write_intent(recorded - {path})
+                    recorded.remove(path)
+
+    @staticmethod
+    def release(paths):
+        uncertain = False
+        for path in sorted(paths):
+            try:
+                flag = path / "cgroup.freeze"
+                if flag.read_text().strip() != "0":
+                    write_freezer(path, False)
+                    uncertain |= flag.read_text().strip() != "0"
+            except FileNotFoundError:
+                uncertain |= read_events(path)[1] is not False
+            except OSError:
+                uncertain = True
+        deadline = time.monotonic() + 0.5
+        while not uncertain:
+            states = [read_events(path)[1] for path in paths]
+            if all(frozen is False for frozen in states):
+                return
+            if None in states or time.monotonic() >= deadline:
+                break
+            time.sleep(0.01)
+        raise Failure("thaw_uncertain", "Cannot confirm that the cgroup freezer was released")
+
+    def thaw(self):
+        recorded = self.recorded()
+        try:
+            self.release({self.home, *groups(self.home), *recorded})
+            group = self.state(recorded)
+            tags_thawed = all(
+                read_events(path)[1] is False for path in recorded.union(groups(self.home))
+            )
+        except OSError as error:
+            raise Failure("thaw_uncertain", "Cannot enumerate the run groups") from error
+        if not tags_thawed or group["populated"] is None or group["frozen"] is not False:
+            raise Failure("thaw_uncertain", "Cannot confirm that the run groups thawed")
+        self.write_intent()
+        return group
+
+    def probe(self):
+        v2 = (self.root / "cgroup.controllers").is_file()
+        writable = self.home.is_dir() and os.access(self.home, os.W_OK | os.X_OK)
+        freezer = False
+        reason = "cgroup home is not writable" if v2 else "cgroup v2 is unavailable"
+        if v2 and writable:
+            try:
+                child = Path(tempfile.mkdtemp(prefix=".probe-", dir=self.home))
+                try:
+                    try:
+                        write_freezer(child, True)
+                        deadline = time.monotonic() + 0.25
+                        while read_events(child) != (False, True) and time.monotonic() < deadline:
+                            time.sleep(0.01)
+                        freezer = read_events(child) == (False, True)
+                    finally:
+                        if (child / "cgroup.freeze").exists():
+                            write_freezer(child, False)
+                finally:
+                    child.rmdir()
+            except OSError:
+                freezer = False
+            reason = None if freezer else "empty-child freezer test failed"
+        return dict(v2=v2, home=str(self.home), writable=writable, freezer=freezer, reason=reason)
+
+
+def match_pattern(pattern, parts, *, prefix=False):
+    if len(pattern) == 1:
+        return prefix or fnmatch.fnmatchcase(parts[-1], pattern[0])
+    states = {0}
+    for part in (*parts, None):
+        for index in tuple(states):
+            while index < len(pattern) and pattern[index] == "**" and index + 1 not in states:
+                index += 1
+                states.add(index)
+        if part is None:
+            return bool(states) if prefix else len(pattern) in states
+        states = {
+            index if pattern[index] == "**" else index + 1
+            for index in states
+            if index < len(pattern) and fnmatch.fnmatchcase(part, pattern[index])
+        }
+        if not states:
+            return False
+
+
+def auto_scratch(name, fd):
+    if name in ("node_modules", "__pycache__"):
+        return True
+    for marker, predicate in (("pyvenv.cfg", stat.S_ISREG), ("conda-meta", stat.S_ISDIR)):
+        with suppress(FileNotFoundError):
+            if predicate(os.stat(marker, dir_fd=fd, follow_symlinks=False).st_mode):
+                return True
+    with suppress(FileNotFoundError):
+        marker = os.stat("CACHEDIR.TAG", dir_fd=fd, follow_symlinks=False)
+        if stat.S_ISREG(marker.st_mode):
+            with os.fdopen(os.open("CACHEDIR.TAG", READ_FLAGS, dir_fd=fd), "rb") as stream:
+                return stream.read(len(CACHE_SIGNATURE)) == CACHE_SIGNATURE
+    return False
+
+
+class Capture:
+    def __init__(self, tree, baseline, scratch):
+        self.tree = tree
+        self.baseline = baseline
+        self.include = [pattern.split("/") for pattern in scratch["include"]]
+        self.ignore = [pattern.split("/") for pattern in scratch["ignore"]]
+        self.ancestors = {
+            path[:index] for path in baseline for index, char in enumerate(path) if char == "/"
+        }
+        self.visible = {}
+        self.durable_inodes = {tuple(old["inode"]) for old in baseline.values()}
+        self.move_candidates = defaultdict(list)
+        self.pruned = []
+        self.seen = 0
+
+    def charge(self, path):
+        self.seen += len(os.fsencode(path)) + 64
+        if self.seen > HEADER_BYTES:
+            raise Failure("limit", "Capture metadata budget exceeded")
+
+    def scan_visible(self, start="", *, included=False):
+        stack = [(start, "include" if included else None)]
+        while stack:
+            parent, inherited = stack.pop()
+            for path, child in self.tree.children(parent):
+                self.charge(path)
+                info = self.tree.check_device(child.stat(follow_symlinks=False))
+                kind = kind_of(info)
+                old = self.baseline.get(path)
+                if kind == "special":
+                    if old is not None:
+                        raise Failure("special_replaced", "Special file replaces a durable entry", path=path)
+                    continue
+                inode = tuple(identity(info))
+                if inode in self.durable_inodes and (old is None or tuple(old["inode"]) != inode):
+                    self.move_candidates[inode].append((path, info))
+                parts = path.split("/")
+                boundary = inherited
+                if boundary == "include" or child.name == ".git" or any(
+                    match_pattern(pattern, parts) for pattern in self.include
+                ):
+                    boundary = "include"
+                elif boundary == "ignore" or any(match_pattern(pattern, parts) for pattern in self.ignore):
+                    boundary = "ignore"
+                # A directory emitted only as an ancestor keeps its scratch boundary.
+                structural = kind == "directory" and (
+                    old is None or old.get("structural") or old["header"]["type"] != "directory"
+                )
+                if boundary is None and structural:
+                    with self.tree.directory(path) as directory:
+                        if auto_scratch(child.name, directory):
+                            boundary = "ignore"
+                if boundary != "ignore" or old:
+                    self.add(path, info, kind, structural=boundary == "ignore" and structural)
+                if kind == "directory":
+                    if boundary != "ignore" or path in self.ancestors or any(
+                        match_pattern(pattern, parts, prefix=True) for pattern in self.include
+                    ):
+                        stack.append((path, boundary))
+                    else:
+                        self.pruned.append(path)
+
+    def scan_git(self):
+        # Look for repository metadata without reading other files in scratch trees.
+        stack = list(self.pruned)
+        while stack:
+            for path, child in self.tree.children(stack.pop()):
+                self.charge(path)
+                if child.name == ".git":
+                    info = self.tree.check_device(child.stat(follow_symlinks=False))
+                    kind = kind_of(info)
+                    if kind != "special":
+                        self.add(path, info, kind)
+                    if kind == "directory":
+                        self.scan_visible(path, included=True)
+                elif child.is_dir(follow_symlinks=False):
+                    stack.append(path)
+
+    def add(self, path, info, kind, *, structural=False):
+        archive_path(path)
+        if kind != "symlink" and not 0 <= info.st_mtime_ns <= MAX_MTIME:
+            raise Failure("limit", "Replica mtime exceeds the archive range")
+        self.visible[path] = (info, kind, structural and kind == "directory")
+        if len(self.visible) > ENTRY_LIMIT:
+            raise Failure("limit", "Capture entry limit exceeded")
+
+    def find_moves(self):
+        wanted = defaultdict(list)
+        for path, old in self.baseline.items():
+            if path not in self.visible or identity(self.visible[path][0]) != old["inode"]:
+                wanted[tuple(old["inode"])].append((path, old["header"]["type"]))
+        if not wanted:
+            return
+        try:
+            for branch in self.pruned:
+                for path, child in descendants(self.tree, branch):
+                    self.charge(path)
+                    inode = tuple(identity(child))
+                    if inode in wanted:
+                        self.move_candidates[inode].append((path, child))
+        except (OSError, Failure) as error:
+            if isinstance(error, Failure) and error.error["code"] != "limit":
+                raise
+            raise Failure(
+                "capture_ambiguous",
+                "Cannot establish where a durable entry moved",
+                path=min(path for rows in wanted.values() for path, _ in rows),
+            ) from error
+        for inode, rows in wanted.items():
+            kinds = {kind for _, kind in rows}
+            moves = [
+                (path, info, kind) for path, info in self.move_candidates[inode]
+                if (kind := kind_of(info)) in kinds
+            ]
+            if len(moves) > 1 or (moves and len(rows) > 1):
+                raise Failure(
+                    "capture_ambiguous", "Durable inode has several possible paths", path=min(rows)[0]
+                )
+            for path, info, kind in moves:
+                if path not in self.visible:
+                    self.add(path, info, kind, structural=True)
+
+    def read_entry(self, path, info, kind, output):
+        parent, _, name = path.rpartition("/")
+        with self.tree.directory(parent) as fd:
+            if kind == "symlink":
+                target = os.readlink(name, dir_fd=fd)
+                if utf8(target) is None:
+                    archive_error("field")
+                return dict(type=kind, path=path, target=target)
+            header = metadata_header(kind, path, info)
+            if kind != "file":
+                return header
+            digest = hashlib.sha256()
+            with (
+                os.fdopen(os.open(name, READ_FLAGS, dir_fd=fd), "rb") as source,
+                output.open("wb") as out,
+            ):
+                before = self.tree.check_device(os.fstat(source.fileno()))
+                if identity(before) != identity(info) or not stat.S_ISREG(before.st_mode):
+                    raise Failure("capture_ambiguous", "File changed during capture", path=path)
+                size = copy_body(
+                    source, out, digest,
+                    overflow=Failure("limit", "Captured file exceeds the archive size range"),
+                )
+                after = os.fstat(source.fileno())
+            if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
+                size, after.st_mtime_ns, after.st_ctime_ns,
+            ):
+                raise Failure("capture_ambiguous", "File changed during capture", path=path)
+            return dict(header, size=size, sha256=digest.hexdigest())
+
+    def delta(self, stage):
+        self.scan_visible()
+        self.find_moves()
+        self.scan_git()
+        for path in list(self.visible):
+            parent = path.rpartition("/")[0]
+            while parent and parent not in self.visible:
+                info = self.tree.info(parent)
+                self.add(parent, info, kind_of(info), structural=True)
+                parent = parent.rpartition("/")[0]
+        result = {}
+        entries = []
+        omitted = None
+        for path in sorted(
+            self.visible.keys() | self.baseline.keys(), key=lambda path: path.split("/")
+        ):
+            if omitted is not None and path.startswith(omitted):
+                continue
+            if path not in self.visible:
+                entries.append(dict(type="remove", path=path))
+                omitted = path + "/"
+                continue
+            info, kind, structural = self.visible[path]
+            output = stage / str(len(entries))
+            header = self.read_entry(path, info, kind, output)
+            old = self.baseline.get(path)
+            if old is None or old["header"] != header:
+                entries.append(header)
+            elif kind == "file":
+                output.unlink()
+            result[path] = dict(inode=identity(info), header=header)
+            if structural:
+                result[path]["structural"] = True
+            if kind != "directory":
+                omitted = path + "/"
+        self.tree.verify()
+        return result, entries
+
+
+def transfer_ref(value):
+    if (
+        not isinstance(value, dict)
+        or value.keys() != {"id", "size", "parts", "sha256"}
+        or not matches(IDENTIFIER, value["id"])
+        or not integer(value["size"], 1)
+        or not integer(value["parts"], 1)
+        or value["parts"] != (value["size"] + SYNC_PART_BYTES - 1) // SYNC_PART_BYTES
+        or not matches(DIGEST, value["sha256"])
+    ):
+        raise Failure("bad_request", "Invalid transfer reference")
+
+
+def request_fields(request):
+    op = request.get("op")
+    if not isinstance(op, str) or op not in REQUEST_FIELDS:
+        raise Failure("bad_request", "Unknown operation")
+    required, optional = (set(fields.split()) for fields in REQUEST_FIELDS[op])
+    envelope = {"op", "v", "id"}
+    if not required <= request.keys() <= required | optional | envelope:
+        raise Failure("bad_request", "Unexpected or missing operation fields")
+    for key in (*FIELD_PATTERNS, "revision", "base", "epoch", "generation", "timeout_ms"):
+        if key in request and not valid_field(key, request[key]):
+            raise Failure("bad_request", f"Invalid {key}")
+    for key in ("archive", "tokens"):
+        if key in request:
+            transfer_ref(request[key])
+    if "scratch" in request:
+        scratch = request["scratch"]
+        if not isinstance(scratch, dict) or scratch.keys() != {"include", "ignore"}:
+            raise Failure("bad_request", "Invalid scratch rules")
+        for patterns in scratch.values():
+            if not isinstance(patterns, list) or any(
+                not utf8(pattern)
+                or "\0" in pattern
+                or any(part in ("", ".", "..") for part in pattern.split("/"))
+                for pattern in patterns
+            ):
+                raise Failure("bad_request", "Invalid scratch pattern")
+    return {key: value for key, value in request.items() if key in required | optional}
+
+
+def root_record(root):
+    public = {key: root[key] for key in ("root", "path", "incarnation", "cursor")}
+    public.update(pending=None, sealed=None)
+    if pending := root["pending"]:
+        public["pending"] = pending["revision"]
+    if sealed := root["sealed"]:
+        public["sealed"] = dict(attempt=sealed["attempt"], sha256=sealed["reply"]["archive"]["sha256"])
+    return public
+
+
+def sealed_pending(sealed):
+    return Failure(
+        "sealed_pending", "A capture is awaiting acknowledgment", attempt=sealed["attempt"]
+    )
+
+
+def patch_fence(control, archive, tokens):
+    return dict(control=control, digest=archive["sha256"], tokens=tokens and tokens["sha256"])
+
+
+class Guest:
+    def __init__(self, home, cgroup_home, cgroup_root):
+        self.home = home.resolve()
+        self.state_dir = self.home / "state"
+        self.roots_dir = self.state_dir / "roots"
+        self.transfers = self.home / SYNC_TRANSFERS
+        self.admission_file = self.home / SYNC_ADMISSION
+        self.cgroups = Cgroups(cgroup_home, cgroup_root, self.state_dir / "freeze.json")
+
+    def dispatch(self, request):
+        fields = request_fields(request)
+        self.roots_dir.mkdir(parents=True, exist_ok=True)
+        self.transfers.mkdir(exist_ok=True)
+        with (self.state_dir / "lock").open("ab") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            if not self.admission_file.exists():
+                atomic_write(self.admission_file, b"closed 1\n")
+            if request["op"] in ("hydrate", "apply", "capture"):
+                self.reclaim_staging()
+            return getattr(self, request["op"])(**fields)
+
+    def admission(self):
+        state, generation = self.admission_file.read_text().split()
+        if state not in ("open", "closed") or not matches(DECIMAL, generation) or generation == "0":
+            raise Failure("io", "Invalid stored admission record")
+        return dict(state=state, generation=int(generation))
+
+    def set_admission(self, state, generation):
+        atomic_write(self.admission_file, f"{state} {generation}\n".encode())
+        return {"admission": dict(state=state, generation=generation)}
+
+    def close_admission(self, generation):
+        admission = self.admission()
+        if generation < admission["generation"]:
+            raise Failure("fence", "Admission generation has advanced")
+        if admission["state"] == "open":
+            atomic_write(self.state_dir / "opened", json_bytes(admission["generation"]))
+        return self.set_admission("closed", generation)
+
+    def open_admission(self, generation):
+        if any(root["pending"] for root in self.roots()):
+            raise Failure("pending_apply", "A replica apply is pending")
+        admission = self.admission()
+        if admission == dict(state="open", generation=generation):
+            return {"admission": admission}
+        opened = load(self.state_dir / "opened", 0)
+        if admission["state"] == "open":
+            opened = max(opened, admission["generation"])
+        if generation <= opened:
+            raise Failure("fence", "Admission generation has advanced")
+        return self.set_admission("open", generation)
+
+    def require_closed(self):
+        if self.admission()["state"] != "closed":
+            raise Failure("admission_open", "Close admission before settling the replicas")
+
+    def roots(self):
+        yield from map(load, sorted(self.roots_dir.glob("*.json")))
+
+    def reclaim_staging(self):
+        staging = {
+            path.name: path
+            for path in self.state_dir.iterdir()
+            if path.name.startswith(("patch-", "capture-"))
+        }
+        if not staging:
+            return
+        for root in self.roots():
+            if pending := root["pending"]:
+                staging.pop(pending["stage"], None)
+                if pending["tokens"] is not None:
+                    staging.pop(f"{pending['stage']}-tokens", None)
+            if tokens := root["tokens"]:
+                staging.pop(tokens["file"], None)
+        for path in staging.values():
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+
+    def get_root(self, root, incarnation):
+        record = load(self.roots_dir / f"{root}.json")
+        if record is None or record["incarnation"] != incarnation:
+            raise Failure("fence", "Unknown replica incarnation")
+        return record
+
+    def write_root(self, root):
+        atomic_write(self.roots_dir / f"{root['root']}.json", json_bytes(root))
+        return root_record(root)
+
+    def state(self, root=None):
+        admission = self.admission()
+        group = self.cgroups.state()
+        roots = [root_record(record) for record in self.roots() if root in (None, record["root"])]
+        return dict(admission=admission, group=group, roots=roots)
+
+    def probe(self):
+        return {
+            "version": 1,
+            "sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+            "cgroup": self.cgroups.probe(),
+            "admission": self.admission(),
+            "roots": [root_record(root) for root in self.roots()],
+        }
+
+    def freeze(self, timeout_ms=5000):
+        self.require_closed()
+        return {"group": self.cgroups.freeze(timeout_ms / 1000)}
+
+    def thaw(self):
+        return {"group": self.cgroups.thaw()}
+
+    def check_root_path(self, raw):
+        if (
+            not utf8(raw)
+            or "\0" in raw
+            or not raw.startswith("/")
+            or raw.startswith("//")
+            or os.path.normpath(raw) != raw
+        ):
+            raise Failure("bad_request", "Replica path must be absolute and normalized")
+        path = Path(raw)
+        resolved = path.resolve()
+        if resolved == self.home or resolved in self.home.parents or self.home in resolved.parents:
+            raise Failure("bad_request", "Replica path overlaps the sync home")
+        if path.parent.resolve() != path.parent:
+            raise Failure("unexpected_tree", "Replica parent crosses a symlink")
+        return path
+
+    def hydrate(self, root, path, incarnation, revision, archive, tokens=None):
+        path = self.check_root_path(path)
+        first = control("hydrate", root, incarnation, target=revision)
+        record = load(self.roots_dir / f"{root}.json")
+        if record is not None:
+            if record["incarnation"] != incarnation or record["path"] != str(path):
+                raise Failure("fence", "Replica incarnation or path differs")
+            if record["pending"]:
+                return self.resume(record, first, archive, tokens)
+            if record["hydrated"] != [revision, archive["sha256"]]:
+                raise Failure("fence", "Replica has already been hydrated")
+            with Tree(path, record["identity"]) as tree:
+                tree.verify()
+            return root_record(record)
+        if any(
+            Path(other["path"]) in (path, *path.parents) or path in Path(other["path"]).parents
+            for other in self.roots()
+        ):
+            raise Failure("fence", "Replica overlaps another replica")
+        record = dict(
+            root=root, path=str(path), incarnation=incarnation, cursor=None, pending=None,
+            sealed=None, ack=None, baseline={}, tokens=None, last_apply=None, hydrated=None,
+        )
+        with self.stage_input(first, archive, tokens, path, record) as (stage, entries):
+            with suppress(FileExistsError):
+                path.mkdir(mode=0o700, parents=True)
+                sync_dir(path.parent)
+            try:
+                with Tree(path) as tree, os.scandir(tree.fd) as children:
+                    if next(children, None) is not None:
+                        raise Failure("unexpected_tree", "Replica root is not empty")
+                    record["identity"] = tree.root_id
+                    self.record_pending(record, tree, stage, first, entries, archive, tokens)
+            except OSError as error:
+                if error.errno in (errno.ENOTDIR, errno.ELOOP):
+                    raise Failure("unexpected_tree", "Replica root is not a directory") from error
+                raise
+        return self.resume(record, first, archive, tokens)
+
+    def apply(self, root, incarnation, base, revision, archive, tokens=None):
+        self.require_closed()
+        self.cgroups.require()
+        record = self.get_root(root, incarnation)
+        first = control("apply", root, incarnation, base=base, target=revision)
+        if record["pending"]:
+            return self.resume(record, first, archive, tokens)
+        if sealed := record["sealed"]:
+            raise sealed_pending(sealed)
+        with Tree(record["path"], record["identity"]) as tree:
+            if record["cursor"] == revision and record["last_apply"] == [
+                base,
+                revision,
+                archive["sha256"],
+            ]:
+                return root_record(record)
+            if record["cursor"] != base or revision < base:
+                raise Failure("fence", "Apply base does not match the replica cursor")
+            with self.stage_input(first, archive, tokens, tree.fd, record) as (stage, entries):
+                self.record_pending(record, tree, stage, first, entries, archive, tokens)
+        return self.resume(record, first, archive, tokens)
+
+    @contextmanager
+    def stage_input(self, first, archive, tokens, path, record):
+        stage = Path(tempfile.mkdtemp(prefix="patch-", dir=self.state_dir))
+        try:
+            self.read_transfer(archive, stage / "archive")
+            if tokens is not None:
+                self.read_transfer(tokens, stage / "tokens")
+            with (stage / "archive").open("rb") as stream:
+                actual, entries, _ = decode(stream, stage)
+            if actual != first:
+                raise Failure("fence", "Archive control does not match the operation")
+            preflight_patch(path, stage, entries)
+            (stage / "archive").unlink()
+            yield stage, entries
+        finally:
+            if not record["pending"]:
+                shutil.rmtree(stage)
+
+    def record_pending(self, root, tree, stage, first, entries, archive, tokens):
+        # Opening a mode-0000 directory requires a journal before granting access.
+        plan = None
+        with suppress(PermissionError):
+            plan = plan_patch(tree, entries, {})
+        tree.verify()
+        atomic_write(stage / "manifest", json_bytes(dict(entries=entries, plan=plan)))
+        sync_dir(self.state_dir)
+        root["pending"] = dict(
+            **patch_fence(first, archive, tokens), revision=first["target"], stage=stage.name
+        )
+        self.write_root(root)
+
+    def resume(self, root, first, archive, tokens):
+        pending = root["pending"]
+        if any(pending[key] != value for key, value in patch_fence(first, archive, tokens).items()):
+            raise Failure("pending_apply", "Replay the pending apply before changing the replica")
+        stage = self.state_dir / pending["stage"]
+        manifest = read_json((stage / "manifest").read_bytes())
+        entries, plan = manifest["entries"], manifest["plan"]
+        with PatchTree(root, stage) as tree:
+            tree.widen(tree.fd, None, "")
+            if plan is None:
+                try:
+                    plan = plan_patch(tree, entries, tree.undo)
+                except Failure:
+                    restore_directories(tree, tree.undo)
+                    root["pending"] = None
+                    self.write_root(root)
+                    shutil.rmtree(stage)
+                    raise
+                atomic_write(stage / "manifest", json_bytes(dict(entries=entries, plan=plan)))
+            identities = apply_plan(tree, stage, entries, plan)
+            final = tree.undo.copy()
+            for path, _ in plan["remove"]:
+                final.pop(path, None)
+            final.update((entry["path"], entry) for entry in plan["directories"])
+            restore_directories(tree, final)
+            tree.verify()
+        baseline = root["baseline"]
+        overlay = {entry["path"]: entry for entry in entries}
+        omitted = None
+        for path in sorted(baseline.keys() | overlay.keys(), key=lambda name: name.split("/")):
+            if omitted is not None and path.startswith(omitted):
+                baseline.pop(path, None)
+                continue
+            if (entry := overlay.get(path)) is None:
+                continue
+            kind = entry["type"]
+            if kind != "directory":
+                omitted = path + "/"
+            if kind == "remove":
+                baseline.pop(path, None)
+            else:
+                durable = dict(header=entry, inode=identities[path])
+                if kind == "directory" and baseline.get(path, {}).get("structural"):
+                    durable["structural"] = True
+                baseline[path] = durable
+        previous_tokens = root["tokens"]
+        if tokens is not None:
+            token_file = f"{stage.name}-tokens"
+            destination = self.state_dir / token_file
+            if not destination.exists():
+                os.link(stage / "tokens", destination)
+            sync_dir(self.state_dir)
+            root["tokens"] = dict(file=token_file, sha256=tokens["sha256"])
+        revision = first["target"]
+        root.update(cursor=revision, pending=None)
+        if first["purpose"] == "hydrate":
+            root["hydrated"] = [revision, archive["sha256"]]
+        else:
+            root["last_apply"] = [first["base"], revision, archive["sha256"]]
+        reply = self.write_root(root)
+        shutil.rmtree(stage)
+        if tokens is not None and previous_tokens:
+            (self.state_dir / previous_tokens["file"]).unlink(missing_ok=True)
+        return reply
+
+    def capture(self, root, incarnation, epoch, attempt, base, scratch):
+        self.require_closed()
+        self.cgroups.require(allow_frozen=True)
+        record = self.get_root(root, incarnation)
+        if record["pending"]:
+            raise Failure("pending_apply", "A replica apply is pending")
+        first = control("capture", root, incarnation, epoch, attempt, base)
+        sealed = record["sealed"]
+        if sealed:
+            if sealed["attempt"] != attempt:
+                raise sealed_pending(sealed)
+            if sealed["control"] != first or sealed["scratch"] != scratch:
+                raise Failure("fence", "Capture attempt fields differ from the sealed request")
+            return sealed["reply"]
+        if record["cursor"] != base or (record["ack"] and record["ack"]["attempt"] == attempt):
+            raise Failure("fence", "Capture base or attempt does not match the replica cursor")
+        with tempfile.TemporaryDirectory(prefix="capture-", dir=self.state_dir) as name:
+            stage = Path(name)
+            try:
+                with Tree(record["path"], record["identity"]) as tree:
+                    baseline, entries = Capture(tree, record["baseline"], scratch).delta(stage)
+            except PermissionError as error:
+                raise Failure("io", "Cannot read replica entries during capture") from error
+            packed = stage / "archive"
+            with packed.open("wb") as stream:
+                encode(stream, first, entries, stage)
+            transfer_id = hashlib.sha256(json_bytes(first)).hexdigest()
+            archive = self.publish_transfer(packed, transfer_id)
+        reply = dict(archive=archive, entries=len(entries), noop=not entries)
+        record["sealed"] = dict(
+            attempt=attempt, control=first, scratch=scratch, reply=reply, baseline=baseline
+        )
+        self.write_root(record)
+        return reply
+
+    def ack(self, root, incarnation, attempt, sha256, revision):
+        record = self.get_root(root, incarnation)
+        last = record["ack"]
+        receipt = dict(attempt=attempt, sha256=sha256, revision=revision)
+        if last and all(last[key] == value for key, value in receipt.items()):
+            self.drop_transfer(last["transfer"])
+            return root_record(record)
+        sealed = record["sealed"]
+        if (
+            sealed is None
+            or sealed["attempt"] != attempt
+            or sealed["reply"]["archive"]["sha256"] != sha256
+            or revision < record["cursor"]
+        ):
+            raise Failure("fence", "Acknowledgment does not match the sealed capture")
+        transfer = sealed["reply"]["archive"]["id"]
+        record.update(
+            cursor=revision,
+            baseline=sealed["baseline"],
+            sealed=None,
+            ack=dict(**receipt, transfer=transfer),
+        )
+        reply = self.write_root(record)
+        self.drop_transfer(transfer)
+        return reply
+
+    def export_tokens(self, root, incarnation):
+        record = self.get_root(root, incarnation)
+        tokens = record["tokens"]
+        if tokens is None:
+            return {"tokens": None}
+        transfer_id = hashlib.sha256(
+            json_bytes(["tokens", root, incarnation, tokens["sha256"]])
+        ).hexdigest()
+        return {"tokens": self.publish_transfer(self.state_dir / tokens["file"], transfer_id)}
+
+    def drop_transfer(self, id):
+        for root in self.roots():
+            sealed = root["sealed"]
+            if sealed and sealed["reply"]["archive"]["id"] == id:
+                raise sealed_pending(sealed)
+        self.remove_transfer(id)
+        return {}
+
+    def remove_transfer(self, transfer_id):
+        path = self.transfers / transfer_id
+        try:
+            shutil.rmtree(path)
+        except FileNotFoundError:
+            return
+        sync_dir(self.transfers)
+
+    def read_transfer(self, transfer, destination):
+        digest = hashlib.sha256()
+        directory = self.transfers / transfer["id"]
+        try:
+            with Tree(directory) as tree, os.scandir(tree.fd) as files:
+                parts = sum(1 for _ in files)
+                if parts != transfer["parts"]:
+                    raise Failure("transfer", "Transfer part count differs")
+                with destination.open("wb") as out:
+                    for part in range(parts):
+                        size = min(transfer["size"] - part * SYNC_PART_BYTES, SYNC_PART_BYTES)
+                        fd = os.open(str(part), READ_FLAGS, dir_fd=tree.fd)
+                        with os.fdopen(fd, "rb") as source:
+                            info = os.fstat(fd)
+                            if not stat.S_ISREG(info.st_mode) or info.st_size != size:
+                                raise Failure("transfer", "Transfer part size differs")
+                            copy_body(
+                                source, out, digest, size=size,
+                                short=Failure("transfer", "Transfer part ended early"),
+                            )
+                            if source.read(1):
+                                raise Failure("transfer", "Transfer part grew during upload")
+                    sync_file(out)
+        except OSError as error:
+            raise Failure("transfer", "Cannot read the transfer parts") from error
+        if digest.hexdigest() != transfer["sha256"]:
+            raise Failure("transfer", "Transfer digest differs")
+
+    def publish_transfer(self, source, transfer_id):
+        with tempfile.TemporaryDirectory(dir=self.transfers) as name, source.open("rb") as stream:
+            temporary = Path(name)
+            size = parts = 0
+            digest = hashlib.sha256()
+            while block := stream.read(SYNC_PART_BYTES):
+                with (temporary / str(parts)).open("wb") as part:
+                    part.write(block)
+                    sync_file(part)
+                digest.update(block)
+                size += len(block)
+                parts += 1
+            sync_dir(temporary)
+            self.remove_transfer(transfer_id)
+            os.replace(temporary, self.transfers / transfer_id)
+            sync_dir(self.transfers)
+            return dict(id=transfer_id, size=size, parts=parts, sha256=digest.hexdigest())
+
+
+def response(guest, frame):
+    request_id = None
+    try:
+        if len(frame) > FRAME_BYTES:
+            raise Failure("bad_request", "Control frame exceeds 65536 bytes")
+        try:
+            request = read_json(frame)
+        except (ValueError, RecursionError) as error:
+            raise Failure("bad_request", "Invalid control JSON") from error
+        if not isinstance(request, dict) or not matches(IDENTIFIER, request.get("id")):
+            raise Failure("bad_request", "Invalid request identifier")
+        request_id = request["id"]
+        if not integer(request.get("v")):
+            raise Failure("bad_request", "Invalid control version")
+        if request["v"] != 1:
+            raise Failure("version", "Unsupported control version")
+        reply = {"v": 1, "id": request_id, "ok": True, **guest.dispatch(request)}
+    except Failure as error:
+        reply = error_reply(request_id, error.error)
+    except (OSError, ValueError) as error:
+        reply = error_reply(request_id, dict(code="io", message=str(error)))
+    encoded = json_bytes(reply)
+    if len(encoded) >= FRAME_BYTES:
+        encoded = json_bytes(
+            error_reply(request_id, dict(code="limit", message="Reply exceeds the control frame"))
+        )
+    return encoded + b"\n"
+
+
+def error_reply(request_id, details):
+    return {"v": 1, "id": request_id, "ok": False, "error": details}
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("mode", choices=("serve", "once"))
+    parser.add_argument("--home", type=Path, required=True)
+    parser.add_argument("--cgroup-home", type=Path, default=Path("/sys/fs/cgroup/mirage"))
+    parser.add_argument("--cgroup-root", type=Path, default=Path("/sys/fs/cgroup"))
+    parser.add_argument("--idle-seconds", type=float, default=600)
+    args = parser.parse_args()
+    if not 0 < args.idle_seconds < float("inf"):
+        parser.error("--idle-seconds must be positive and finite")
+    idle = args.idle_seconds if args.mode == "serve" else 0
+    if idle:
+        signal.signal(signal.SIGALRM, lambda *_: sys.exit(0))
+    guest = Guest(args.home, args.cgroup_home, args.cgroup_root)
+    readline = sys.stdin.buffer.readline
+    while True:
+        signal.setitimer(signal.ITIMER_REAL, idle)
+        try:
+            frame = readline(FRAME_BYTES + 1)
+            if not frame.endswith(b"\n"):
+                if len(frame) <= FRAME_BYTES:
+                    break
+                while (rest := readline(FRAME_BYTES + 1)) and not rest.endswith(b"\n"):
+                    pass
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+        sys.stdout.buffer.write(response(guest, frame))
+        sys.stdout.buffer.flush()
+        if args.mode == "once":
+            break
+
+
+if __name__ == "__main__":
+    main()

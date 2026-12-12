@@ -15,6 +15,7 @@
 import io
 import os
 import pathlib
+import shlex
 import shutil
 import stat
 import subprocess
@@ -23,6 +24,7 @@ import tarfile
 import time
 import tomllib
 import uuid
+from hashlib import sha256
 
 import pytest
 
@@ -30,6 +32,7 @@ from mirage.execution.job.constants import HANGUP_SIGNAL
 from mirage.execution.types import MachinePid
 from mirage.machine.constants import (
     CGROUP_HOME,
+    CGROUP_JOIN,
     CGROUP_LINE,
     CGROUP_MARK,
     ENCODE_OUTPUT,
@@ -42,10 +45,15 @@ from mirage.machine.constants import (
     PROCESS,
     PROGRAM_CHECK,
     RUN_PROGRAM_AT,
+    RUN_WRAPPER,
     RUN_WRAPPER_JOINED,
     SSHFS_LINE,
     SSHFS_OPTIONS,
     SSHFS_UNSIZED_OPTIONS,
+    STRICT_RUN_PROGRAM_AT,
+    STRICT_RUN_WRAPPER,
+    STRICT_RUN_WRAPPER_JOINED,
+    SYNC_FENCED_MARK,
     TOOLS_PATH,
     darwin_start,
     decode_output,
@@ -60,6 +68,7 @@ from mirage.machine.constants import (
     scan_line,
     signal_line,
     stop_line,
+    strict_run_argv,
     tag_cgroup,
     wrap_line,
 )
@@ -67,6 +76,87 @@ from mirage.machine.handle import _parse_scan
 from mirage.mount.constants import FSPROTO_VERSION
 
 PRELUDE = '/bin/sh -c \'CDPATH= cd -- "$1" || exit 126; shift; exec "$@"\' sh '
+
+
+def test_run_wrappers_are_byte_identical() -> None:
+    assert [
+        sha256(value.encode()).hexdigest()
+        for value in (
+            CGROUP_JOIN,
+            RUN_WRAPPER,
+            RUN_WRAPPER_JOINED,
+            STRICT_RUN_WRAPPER,
+            STRICT_RUN_WRAPPER_JOINED,
+        )
+    ] == [
+        "f422406aed404c32cc879dc774e0336b57e25cfb302ecc1f0ec53ccb9f9e126a",
+        "e9d133cc5c6465b54cf457e190c4726bfa25551f8bae2ef5deb7f17ad825b6bb",
+        "2c5eac0a5af32bb10fb641b017453853c67abc2c1e1e9fe367497391520c473b",
+        "3472caa15c37504183286882b6bfe82c228254488df0ebfa01e9196e0a80890c",
+        "1069eb1d31c33d27f4e6da3c3d8b25aaf1b9de339572e9e672af943d44bbb246",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("admission_text", "membership", "allowed"),
+    [
+        ("open 2\n", "0::/mirage/tag/n\n", True),
+        ("closed 2\n", "0::/mirage/tag/n\n", False),
+        ("open 1\n", "0::/mirage/tag/n\n", False),
+        ("open 2\nextra", "0::/mirage/tag/n\n", False),
+        ("open 2\0\n", "0::/mirage/tag/n\n", False),
+        (None, "0::/mirage/tag/n\n", False),
+        ("open 2\n", "0::/mirage/tag/other\n", False),
+    ],
+)
+def test_strict_run_generation(
+    tmp_path: pathlib.Path,
+    admission_text: str | None,
+    membership: str,
+    allowed: bool,
+) -> None:
+    marker = tmp_path / "ran"
+    admission = tmp_path / "admission"
+    if admission_text is not None:
+        admission.write_text(admission_text)
+    proc = tmp_path / "membership"
+    proc.write_text(membership)
+    program = ("/bin/sh", "-c", f"touch {shlex.quote(str(marker))}")
+    argv = list(
+        strict_run_argv("tag", "n", program, str(admission), 2, joined=True)
+    )
+    assert argv[2] == STRICT_RUN_WRAPPER_JOINED
+    assert tuple(argv[STRICT_RUN_PROGRAM_AT:]) == program
+    assert argv[5] == run_cgroup("tag", "n")
+    group = tmp_path / "mirage" / "tag" / "n"
+    group.mkdir(parents=True)
+    (group / "cgroup.procs").touch()
+    argv[2] = (
+        argv[2]
+        .replace("/sys/fs/cgroup", str(tmp_path))
+        .replace("/proc/$PPID/cgroup", str(proc))
+    )
+    argv[5] = str(group)
+    done = subprocess.run(argv, capture_output=True, timeout=10, check=False)
+    assert (group / "cgroup.procs").read_text().strip().isdigit()
+    assert marker.exists() is allowed
+    assert (done.returncode == 0) is allowed
+    assert ((SYNC_FENCED_MARK + " n\n").encode() in done.stderr) is not allowed
+
+
+def test_strict_run_fences_empty_group(tmp_path: pathlib.Path) -> None:
+    marker = tmp_path / "ran"
+    admission = tmp_path / "admission"
+    admission.write_text("open 2\n")
+    argv = list(
+        strict_run_argv("tag", "n", ("touch", str(marker)), str(admission), 2)
+    )
+    assert argv[2] == STRICT_RUN_WRAPPER
+    argv[5] = ""
+    done = subprocess.run(argv, capture_output=True, timeout=10, check=False)
+    assert done.returncode != 0
+    assert (SYNC_FENCED_MARK + " n\n").encode() in done.stderr
+    assert not marker.exists()
 
 
 @pytest.mark.parametrize(
