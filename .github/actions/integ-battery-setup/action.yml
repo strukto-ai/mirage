@@ -72,12 +72,12 @@ runs:
           'cd typescript && pnpm --filter @struktoai/mirage-core --filter @struktoai/mirage-node --filter @struktoai/mirage-browser build'
 
     # Every kit fake imports a generated Prisma client out of
-    # mock/typescript/src/generated/,
+    # sim/typescript/src/generated/,
     # which is gitignored, so all of them have to exist before any fake starts.
     # One step rather than one per fake: letting a fake rely on an earlier
     # fake's step to have generated its client couples the two by accident.
-    - name: Generate the mocks' Prisma clients
-      working-directory: mock/typescript
+    - name: Generate the fakes' Prisma clients
+      working-directory: sim/typescript
       shell: bash
       run: pnpm run prisma:clients
     - name: Download TypeScript build outputs
@@ -156,7 +156,7 @@ runs:
     # the same trade the nextcloud service makes for its data dir.
     - name: Start the kit fakes
       if: ${{ inputs.start-services == 'true' }}
-      working-directory: mock/typescript
+      working-directory: sim/typescript
       shell: bash
       run: |
         : > /tmp/fakes.log

@@ -19,8 +19,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, TypeVar
 
-import mirage_mock
-from mirage_mock import Run, run_token
+import mirage_sim
+from mirage_sim import Run, run_token
 
 FIXTURES = Path(__file__).resolve().parents[3] / "integ" / "fixtures"
 T = TypeVar("T")
@@ -30,21 +30,21 @@ __all__ = ["LoopThread", "Run", "run_token", "serve"]
 
 @contextmanager
 def serve(service: str) -> Iterator[str]:
-    """Run one of Mirage's mocks on the integ fixtures and yield its
+    """Run one of Mirage's fakes on the integ fixtures and yield its
     origin.
 
-    The mock is the one the integ battery runs against, started on a port
+    The fake is the one the integ battery runs against, started on a port
     of its own. A bearer token of :func:`run_token`'s shape names its run
     and tenant, for a client whose config takes a bare origin and so
     cannot carry a run's path; any other token routes as before.
 
     Args:
-        service (str): the service, as ``mirage-mock list`` names it.
+        service (str): the service, as ``mirage-sim list`` names it.
     """
-    with mirage_mock.serve(
+    with mirage_sim.serve(
         service,
         FIXTURES,
-        env={mirage_mock.RUN_TOKEN_ENV: mirage_mock.RUN_TOKENS},
+        env={mirage_sim.RUN_TOKEN_ENV: mirage_sim.RUN_TOKENS},
     ) as origin:
         yield origin
 

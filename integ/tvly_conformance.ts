@@ -27,9 +27,9 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { start } from '../mock/typescript/src/kit/index.ts'
-import { API_KEY } from '../mock/typescript/src/services/tavily/config.ts'
-import { tavilyFake } from '../mock/typescript/src/services/tavily/fake.ts'
+import { start } from '../sim/typescript/src/kit/index.ts'
+import { API_KEY } from '../sim/typescript/src/services/tavily/config.ts'
+import { tavilyFake } from '../sim/typescript/src/services/tavily/fake.ts'
 
 const HERE = fileURLToPath(new URL('.', import.meta.url))
 const FIXTURES = fileURLToPath(new URL('./fixtures', import.meta.url))

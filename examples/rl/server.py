@@ -20,7 +20,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import aiohttp
-import mirage_mock
+import mirage_sim
 
 from examples.rl.constants import (
     ANNOUNCE_RE,
@@ -39,7 +39,7 @@ def announce_token(service: str) -> str:
     """Map an ``integ`` service name to its ``<SERVICE>_URL`` env key.
 
     Args:
-        service (str): Service name, as ``mirage-mock list`` prints it.
+        service (str): Service name, as ``mirage-sim list`` prints it.
 
     Returns:
         str: Uppercase environment variable name ending in ``_URL``.
@@ -68,7 +68,7 @@ def parse_endpoints(entries: Sequence[str]) -> dict[str, str]:
 
 
 class ServerPool:
-    """Pool of ``mirage-mock`` backends allocating isolated per-run endpoints.
+    """Pool of ``mirage-sim`` backends allocating isolated per-run endpoints.
 
     Supports multiple backend services within a single episode. When a
     service is not open yet, callers wait for it to boot (or become healthy
@@ -160,8 +160,8 @@ class ServerPool:
         self, service: str, fixture: str, expected_token: str
     ) -> str:
         proc = await asyncio.create_subprocess_exec(
-            *mirage_mock.command(service, self._fixture_root, fixture=fixture),
-            cwd=mirage_mock.home(),
+            *mirage_sim.command(service, self._fixture_root, fixture=fixture),
+            cwd=mirage_sim.home(),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
@@ -185,7 +185,7 @@ class ServerPool:
                 if proc.stderr is not None:
                     err = await proc.stderr.read()
                 detail = err.decode("utf-8", errors="replace").strip()
-                raise RuntimeError(f"{service} mock exited early: {detail}")
+                raise RuntimeError(f"{service} fake exited early: {detail}")
             line = raw.decode("utf-8", errors="replace").strip()
             match = ANNOUNCE_RE.match(line)
             if match and match.group(1) == expected_token:

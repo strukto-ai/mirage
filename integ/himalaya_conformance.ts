@@ -25,8 +25,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { start } from '../mock/typescript/src/kit/index.ts'
-import { mailFake } from '../mock/typescript/src/services/mail/fake.ts'
+import { start } from '../sim/typescript/src/kit/index.ts'
+import { mailFake } from '../sim/typescript/src/services/mail/fake.ts'
 
 const HERE = fileURLToPath(new URL('.', import.meta.url))
 const FIXTURES = fileURLToPath(new URL('./fixtures', import.meta.url))

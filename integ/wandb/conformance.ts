@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { startWandb } from '../../mock/typescript/src/services/wandb/fake.ts'
-import { API_KEY } from '../../mock/typescript/src/services/wandb/store.ts'
+import { startWandb } from '../../sim/typescript/src/services/wandb/fake.ts'
+import { API_KEY } from '../../sim/typescript/src/services/wandb/store.ts'
 import { checkSchema } from './schema.ts'
 
 function uv(args: string[], label: string, timeout: number, env = process.env): Promise<string> {

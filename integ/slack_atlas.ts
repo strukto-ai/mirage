@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { start, writeFixture } from '../mock/typescript/src/kit/index.ts'
-import type { JsonValue } from '../mock/typescript/src/kit/index.ts'
-import { slackFake } from '../mock/typescript/src/services/slack/fake.ts'
+import { start, writeFixture } from '../sim/typescript/src/kit/index.ts'
+import type { JsonValue } from '../sim/typescript/src/kit/index.ts'
+import { slackFake } from '../sim/typescript/src/services/slack/fake.ts'
 
 type Json = Record<string, JsonValue>
 type Request = (method: string, args?: Record<string, string>) => Promise<Json>

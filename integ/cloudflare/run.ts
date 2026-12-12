@@ -635,7 +635,7 @@ async function startFakes(dir: string): Promise<ChildProcess> {
     [
       '--import',
       'tsx',
-      join(root, '../mock/typescript/src/cli.ts'),
+      join(root, '../sim/typescript/src/cli.ts'),
       'launch',
       '--config',
       config,

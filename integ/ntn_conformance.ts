@@ -27,8 +27,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { start } from '../mock/typescript/src/kit/index.ts'
-import { notionFake } from '../mock/typescript/src/services/notion/fake.ts'
+import { start } from '../sim/typescript/src/kit/index.ts'
+import { notionFake } from '../sim/typescript/src/services/notion/fake.ts'
 
 const HERE = fileURLToPath(new URL('.', import.meta.url))
 const FIXTURES = fileURLToPath(new URL('./fixtures', import.meta.url))

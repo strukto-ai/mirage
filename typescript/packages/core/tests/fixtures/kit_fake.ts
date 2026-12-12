@@ -18,10 +18,10 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { inject } from 'vitest'
-import { PACKAGE, RUN_TOKENS, RUN_TOKEN_ENV, command } from '@struktoai/mirage-mock/client'
+import { PACKAGE, RUN_TOKENS, RUN_TOKEN_ENV, command } from '@struktoai/mirage-sim/client'
 
-export { Run, runToken } from '@struktoai/mirage-mock/client'
-export type { JsonValue } from '@struktoai/mirage-mock/client'
+export { Run, runToken } from '@struktoai/mirage-sim/client'
+export type { JsonValue } from '@struktoai/mirage-sim/client'
 
 declare module 'vitest' {
   export interface ProvidedContext {
@@ -29,18 +29,18 @@ declare module 'vitest' {
   }
 }
 
-// The worlds every test's mock starts on: the integ battery's.
+// The worlds every test's fake starts on: the integ battery's.
 const FIXTURES = fileURLToPath(new URL('../../../../../integ/fixtures', import.meta.url))
 const START_MS = 20_000
 
 /**
- * The origin of one of Mirage's mocks on the integ fixtures, started once a
+ * The origin of one of Mirage's fakes on the integ fixtures, started once a
  * run.
  *
- * The mock is the one the integ battery runs against, on a port of its own.
+ * The fake is the one the integ battery runs against, on a port of its own.
  * The first test file to ask starts it and every file reads the line it
  * announces; the run's teardown (kit_fake_setup.ts) stops it. It needs
- * `pnpm run prisma:clients` in `mock/typescript/`. A bearer token of
+ * `pnpm run prisma:clients` in `sim/typescript/`. A bearer token of
  * `runToken`'s shape names its run and tenant; any other routes as before.
  * A fake that exits before it announces fails every asker at once, with its
  * status; one still starting after `START_MS` fails as slow, not as missing.
@@ -79,7 +79,7 @@ export async function serve(service: string): Promise<string> {
     if (existsSync(ended)) {
       throw new Error(
         `${service} fake exited (${readFileSync(ended, 'utf8')}) before it announced its origin; ` +
-          'run pnpm install and pnpm run prisma:clients in mock/typescript/',
+          'run pnpm install and pnpm run prisma:clients in sim/typescript/',
       )
     }
     await delay(10)

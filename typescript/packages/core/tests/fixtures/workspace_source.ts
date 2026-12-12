@@ -70,15 +70,15 @@ function sourceAliases(): Alias[] {
 // ships as is (a wasm module) keeps its dist path. A coverage include matches
 // anywhere in a loaded file's path, so allowExternal reports the other
 // packages' files a test runs; their untested files are not, since only this
-// package's root is searched for those. The mock client a fixture imports
-// (mock/typescript) is none of these packages, so its files are left out. A
+// package's root is searched for those. The mirage-sim client a fixture imports
+// (sim/typescript) is none of these packages, so its files are left out. A
 // console line lost as a worker ends
 // fails no run (unhandled_error.ts), and a pyodide worker thread's wasm
 // wrappers abort no fork (v8_flags.ts).
 export const WORKSPACE_SOURCE: ViteUserConfig = {
   resolve: { alias: sourceAliases() },
   test: {
-    coverage: { allowExternal: true, exclude: ['**/mock/typescript/**'] },
+    coverage: { allowExternal: true, exclude: ['**/sim/typescript/**'] },
     execArgv: V8_FLAGS,
     onUnhandledError,
   },

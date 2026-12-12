@@ -19,7 +19,7 @@ the `integ-facets` job for these files; that job builds the pinned reference and
 runs conformance before the regular CLI and project batteries.
 
 The virtual `tvly` is checked by `tvly_conformance.ts` against the real Tavily
-CLI (npm `@tavily/cli` 1.0.2). It starts the Tavily fake (`mock/typescript/src/services/tavily/`) in
+CLI (npm `@tavily/cli` 1.0.2). It starts the Tavily fake (`sim/typescript/src/services/tavily/`) in
 process, points the real binary at it with `TAVILY_API_BASE_URL` and a fresh
 `HOME`, and runs every case in `integ/cli/tvly.json` that names no mount path,
 so each golden there is what upstream prints. Set `TVLY_BIN` to the installed
@@ -39,15 +39,15 @@ and runs conformance after.
   through `od -An -tx1`.
 - `targets.json`: the targets, their mounts, and the env vars each service
   needs.
-- `../mock/`: the fake services (github, slack, box, dropbox, onedrive, gws,
+- `../sim/`: the fake services (github, slack, box, dropbox, onedrive, gws,
   mail, gcs, ...), a package of its own that imports nothing from here
-  (`mock/README.md`). Each stores per run in SQLite through its kit
-  (`mock/typescript/src/kit/`); its launcher hosts all of them in one
+  (`sim/README.md`). Each stores per run in SQLite through its kit
+  (`sim/typescript/src/kit/`); its launcher hosts all of them in one
   process, one pinned port each from `ci/fakes.json`, and announces one
   `NAME_URL=...` line per arm. They read their worlds from `fixtures/` here,
   which every start names (`--fixture-root`). Some fakes carry a selftest
   (`pnpm run selftest <name> --fixture-root ../../integ/fixtures` in
-  `mock/typescript`). Linear relations also run
+  `sim/typescript`). Linear relations also run
   `linear:conformance` against the pinned real CLI; the shared battery
   exercises the remaining Linear and Trello commands.
 - `server/`: the servers that are not vendor fakes. `server/mcp/main.ts` is a stateless
@@ -100,9 +100,9 @@ and runs conformance after.
   each of the six hooks, script policies at each of their three, and
   placement. `lifecycle/run.py` and `lifecycle/run.ts` run
   it, given its path.
-- `fixtures/`: the seed data cases assume. A mock's world is a folder of JSONL
+- `fixtures/`: the seed data cases assume. A fake's world is a folder of JSONL
   tables, `fixtures/<service>/<world>/<table>.jsonl`, in the columns the
-  service's `README.md` under `mock/typescript/src/services/` lists.
+  service's `README.md` under `sim/typescript/src/services/` lists.
 
 The Rust `cat`, `rg_input` and `shuf` streams, the grep, zgrep and rg option
 grammars (`grep.rs`, `rg_options.rs`) and find's expression grammar (`find.rs`,
@@ -263,11 +263,11 @@ collide.
   `POST /reset` seeds or recreates one run.
 
 For unmodified vendor clients that only accept a base URL and credential, opt
-into credential routing on the fake process, from `mock/typescript`:
+into credential routing on the fake process, from `sim/typescript`:
 
 ```sh
 MIRAGE_RUN_TOKEN_PATTERN='^draw:(?<run>[^:]+):(?<tenant>[^:]+)$' \
-  pnpm run mock serve notion --fixture-root ../../integ/fixtures
+  pnpm run sim serve notion --fixture-root ../../integ/fixtures
 ```
 
 Seed with `POST /reset {"run":"a","tenants":["ws"],"fixture":"v1"}`,
@@ -564,7 +564,7 @@ flowchart LR
     QJS["Shared Git option and usage tables and QuickJS guest script in the Python package"] --> ts & battery & hosting & cloudflare & database & runtime
     SRVTS["server package"] --> ts & hosting & cloudflare
     CFP["cloudflare package"] --> cloudflare
-    IN["integ/** and mock/**<br/>minus each job's own directory"] --> ts & battery & hosting & cloudflare
+    IN["integ/** and sim/**<br/>minus each job's own directory"] --> ts & battery & hosting & cloudflare
     RS["rust/** minus rust/python<br/>mirage-rs and the wasm module"] --> ts & battery & hosting & cloudflare & database & runtime
     RSP["rust/python<br/>Python's mirage._rs"] --> battery & hosting & database & runtime
     DB["mongodb · postgres · chroma · qdrant<br/>python layers, the search CLI,<br/>integ/vfs/&lt;name&gt;, integ/runners, targets.json"] --> database
@@ -641,7 +641,7 @@ The Cloudflare filter includes the Wasm build scripts in both the core and Cloud
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
 | python or typescript source, except the runtime drop list below                                                                                                             | runtime                                             |
 | `integ/runtime/`, `integ/fixtures/runtime/`, `integ/server/monty_remote/`, `integ/tsconfig.json`                                                                            | runtime                                             |
-| Google Workspace fake and the shared server kit (`mock/typescript/src/{kit,launcher,services/gws}/`, `mock/python/`), `integ/fixtures/gws/`                                 | runtime                                             |
+| Google Workspace fake and the shared server kit (`sim/typescript/src/{kit,launcher,services/gws}/`, `sim/python/`), `integ/fixtures/gws/`                                   | runtime                                             |
 | `integ/package.json`                                                                                                                                                        | runtime, fuse                                       |
 | the python mongodb, postgres, chroma and qdrant layers and the `search` CLI; their `integ/vfs/` cases                                                                       | database                                            |
 | the langfuse and jaeger layers in either language; `integ/vfs/observability/`; the langfuse and jaeger seeds                                                                | observability                                       |
@@ -787,7 +787,7 @@ MinIO, and Slack uses the existing Web API fixture; no real Slack credentials
 are needed. Redis here is a VFS mount, not execution tracking.
 
 For this expanded run, install Python's `monty`, `s3` and `redis` extras,
-generate the Slack Prisma client (`pnpm exec prisma generate --schema src/services/slack/schema.prisma` from `mock/typescript`, with `MIRAGE_MOCK_DB_URL=file:/tmp/hosting.db`),
+generate the Slack Prisma client (`pnpm exec prisma generate --schema src/services/slack/schema.prisma` from `sim/typescript`, with `MIRAGE_SIM_DB_URL=file:/tmp/hosting.db`),
 and provide disposable services through `S3_ENDPOINT`, `REDIS_URL`,
 `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. Run `pnpm exec tsx hosting/run.ts --mounts`. Missing services or Monty fail the run; the suite
 does not silently skip them. Each run uses a unique S3 bucket and Redis key
@@ -934,7 +934,7 @@ this image reports `Unknown error -1`; the `mv_exchange_missing_side` golden
 retains `No such file or directory`.
 
 ```bash
-(cd mock/typescript && pnpm run mock launch --config ../../integ/ci/fakes.json --fixture-root ../../integ/fixtures)
+(cd sim/typescript && pnpm run sim launch --config ../../integ/ci/fakes.json --fixture-root ../../integ/fixtures)
 # export the NAME_URL lines it prints, then:
 ./python/.venv/bin/python integ/runners/python/main.py --facet core --strict \
   --allow-skip chroma,lancedb,nextcloud,notion,postgres,qdrant

@@ -4,7 +4,7 @@
   "workspaces": {
     ".": {
       "entry": [],
-      "ignoreDependencies": ["@struktoai/mirage-mock"]
+      "ignoreDependencies": ["@struktoai/mirage-sim"]
     },
     "scripts": {
       "entry": ["*.ts"]

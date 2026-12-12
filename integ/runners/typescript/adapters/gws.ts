@@ -14,11 +14,11 @@
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { MailEntry } from '../../../../mock/typescript/src/services/mail/rfc822.ts'
-import { buildRfc822 } from '../../../../mock/typescript/src/services/mail/rfc822.ts'
+import type { MailEntry } from '../../../../sim/typescript/src/services/mail/rfc822.ts'
+import { buildRfc822 } from '../../../../sim/typescript/src/services/mail/rfc822.ts'
 import type { Target } from '../harness.ts'
 import { integRoot } from '../harness.ts'
-import { runId } from '../../../../mock/typescript/src/kit/tenant.ts'
+import { runId } from '../../../../sim/typescript/src/kit/tenant.ts'
 
 // The gws fake's world for a target, shared by the node adapter and the
 // Cloudflare battery: both open their mounts over the same seeded run.

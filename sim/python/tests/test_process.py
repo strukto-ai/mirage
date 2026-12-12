@@ -1,0 +1,149 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+from pathlib import Path
+
+import aiohttp
+import mirage_sim
+import pytest
+from mirage_sim.process import origin_of
+
+
+@pytest.fixture
+def worlds(tmp_path: Path) -> Path:
+    """A fixture root holding one empty Box account."""
+    (tmp_path / "box" / "v1").mkdir(parents=True)
+    (tmp_path / "box" / "v1" / "items.jsonl").write_text("")
+    return tmp_path
+
+
+def test_home_is_the_folder_beside_the_package(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("MIRAGE_SIM_HOME", raising=False)
+    package = Path(mirage_sim.__file__).resolve().parent
+    assert mirage_sim.home() == package.parents[1] / "typescript"
+
+
+def test_the_environment_names_another_home(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("MIRAGE_SIM_HOME", str(tmp_path))
+    assert mirage_sim.home() == tmp_path
+
+
+def test_command_serves_the_service_on_its_fixture_root(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("MIRAGE_SIM_HOME", str(tmp_path))
+    assert mirage_sim.command(
+        "hf-hub", "/worlds", port=7, fixture="cli", flags=("--mcp-port", "0")
+    ) == [
+        str(tmp_path / "node_modules" / ".bin" / "tsx"),
+        str(tmp_path / "src" / "cli.ts"),
+        "serve",
+        "hf-hub",
+        "--port",
+        "7",
+        "--fixture-root",
+        "/worlds",
+        "--fixture",
+        "cli",
+        "--mcp-port",
+        "0",
+    ]
+
+
+def test_command_leaves_the_fixture_to_the_fake_when_none_is_named(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("MIRAGE_SIM_HOME", str(tmp_path))
+    assert "--fixture" not in mirage_sim.command("box", tmp_path)
+
+
+def test_command_names_no_fixture_root_for_an_empty_world(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("MIRAGE_SIM_HOME", str(tmp_path))
+    assert "--fixture-root" not in mirage_sim.command("box")
+
+
+def test_only_an_announce_line_names_an_origin() -> None:
+    assert origin_of("BOX_URL=http://127.0.0.1:5096/\n") == (
+        "http://127.0.0.1:5096"
+    )
+    assert origin_of("listening on 5096") is None
+
+
+@pytest.mark.asyncio
+async def test_serve_runs_the_fake_while_the_context_lasts(
+    worlds: Path,
+) -> None:
+    with mirage_sim.serve("box", worlds) as origin:
+        async with aiohttp.ClientSession() as http:
+            async with http.get(f"{origin}/_kit/health") as resp:
+                assert (await resp.json())["service"] == "box"
+    async with aiohttp.ClientSession() as http:
+        with pytest.raises(aiohttp.ClientConnectionError):
+            await http.get(f"{origin}/_kit/health")
+
+
+@pytest.mark.asyncio
+async def test_start_answers_the_origin_and_stop_ends_the_fake(
+    worlds: Path,
+) -> None:
+    origin, process = await mirage_sim.start("box", worlds)
+    try:
+        run = mirage_sim.Run(origin, {"Authorization": "Bearer one"})
+        try:
+            await run.record_requests()
+            assert await run.requests() == []
+        finally:
+            await run.close()
+    finally:
+        await mirage_sim.stop(process)
+    assert process.returncode is not None
+
+
+@pytest.mark.asyncio
+async def test_a_run_fills_an_empty_world_and_resets_it() -> None:
+    memory = {
+        "id": "mem-one",
+        "userId": "ada",
+        "memory": "Planning happens on Tuesday.",
+        "metadataJson": {},
+        "createdAt": "2026-01-01T10:00:00Z",
+        "updatedAt": "2026-01-01T10:00:00Z",
+        "score": 0.9,
+    }
+    with mirage_sim.serve("mem0") as origin:
+        run = mirage_sim.Run(origin, {"Authorization": "Token one"})
+        try:
+            await run.replace_rows({"memories": [memory]})
+            await run.run_clock("2030-01-01T00:00:00.000Z")
+            got = await run.call("GET", "/v1/memories/mem-one")
+            assert got["memory"] == memory["memory"]
+            await run.reset()
+            async with run.http.get(f"{run.url}/v1/memories/mem-one") as resp:
+                assert resp.status == 404
+        finally:
+            await run.close()
+
+
+def test_a_fake_that_cannot_start_fails_with_its_status(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(RuntimeError, match="before it announced"):
+        with mirage_sim.serve("no-such-service", tmp_path):
+            pass

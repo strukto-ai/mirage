@@ -6,8 +6,8 @@ import { MountMode } from '../../typescript/packages/core/src/types.ts'
 import { parseConfigWithSchema } from '../../typescript/packages/core/src/vfs/secrets.ts'
 import { WandbVFS } from '../../typescript/packages/core/src/vfs/wandb/wandb.ts'
 import { Workspace } from '../../typescript/packages/core/src/workspace/workspace/workspace.ts'
-import type { RequestRecord, startWandb } from '../../mock/typescript/src/services/wandb/fake.ts'
-import { API_KEY } from '../../mock/typescript/src/services/wandb/store.ts'
+import type { RequestRecord, startWandb } from '../../sim/typescript/src/services/wandb/fake.ts'
+import { API_KEY } from '../../sim/typescript/src/services/wandb/store.ts'
 
 interface Step {
   command: string

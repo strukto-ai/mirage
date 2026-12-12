@@ -48,11 +48,11 @@ cd typescript
 pnpm install
 ```
 
-The Box and Dropbox unit tests on both hosts run against the mock servers
-(`mock/`), which need their generated Prisma clients:
+The Box and Dropbox unit tests on both hosts run against the fake servers
+(`sim/`), which need their generated Prisma clients:
 
 ```bash
-cd mock/typescript
+cd sim/typescript
 pnpm run prisma:clients
 ```
 
