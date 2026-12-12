@@ -30,7 +30,11 @@ from mirage.server.rpc.server import CANCEL_REQUEST, error_response
 logger = logging.getLogger(__name__)
 
 
-async def relay_stdio(url: str, token: Callable[[], str]) -> None:
+async def relay_stdio(
+    url: str,
+    token: Callable[[], str],
+    headers: dict[str, str] | None = None,
+) -> None:
     """Relay this process's line-delimited JSON-RPC to a daemon's ``/rpc``.
 
     Each request is posted on its own, so answers come back as they
@@ -41,6 +45,8 @@ async def relay_stdio(url: str, token: Callable[[], str]) -> None:
         token (Callable[[], str]): the bearer token, asked for on every
             request, so a login refreshed while the relay runs is sent;
             empty sends none.
+        headers (dict[str, str] | None): sent with every request, as the
+            team a login acts in is.
     """
 
     class Bearer(httpx.Auth):
@@ -61,7 +67,9 @@ async def relay_stdio(url: str, token: Callable[[], str]) -> None:
             sys.stdout.flush()
 
     async with httpx.AsyncClient(
-        auth=Bearer(), headers=trace_headers(os.environ), timeout=None
+        auth=Bearer(),
+        headers={**trace_headers(os.environ), **(headers or {})},
+        timeout=None,
     ) as http:
 
         async def forward(line: str) -> None:

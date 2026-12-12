@@ -183,6 +183,7 @@ class DaemonSettings:
     auth_token: str = ""
     idle_grace_seconds: float = 30.0
     login: Login | None = None
+    team: str | None = None
 
 
 def config_path() -> Path:
@@ -196,8 +197,8 @@ def load_daemon_settings(path: Path | None = None) -> DaemonSettings:
     made by ``mirage login`` keeps its URL, and ``local`` follows
     config.toml. The token is ``MIRAGE_TOKEN``, else, for ``local``
     only, config.toml's ``auth_token``. With neither, the context's
-    login gives one when it was made for this URL, and then a local
-    URL takes the token file's.
+    login gives one when it was made for this URL, acting in the
+    context's team, and then a local URL takes the token file's.
 
     Args:
         path (Path | None): config file location. Defaults to
@@ -236,6 +237,7 @@ def load_daemon_settings(path: Path | None = None) -> DaemonSettings:
         login = read_login(login_path(name))
         if login is not None and login.url == settings.url.rstrip("/"):
             settings.login = login
+            settings.team = context.team or None
             return settings
     if not settings.auth_token and is_local_url(settings.url):
         file_token = auth_storage.read_token_file(

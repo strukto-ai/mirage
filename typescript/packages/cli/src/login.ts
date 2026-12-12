@@ -25,7 +25,7 @@ import {
 
 import { readDaemonTable } from '@struktoai/mirage-server/daemon_config'
 import { mirageHome } from '@struktoai/mirage-server/paths'
-import { HOSTED, HOSTED_URL, LOCAL } from './constants.ts'
+import { HOSTED, HOSTED_URL, LOCAL, TEAM_HEADER } from './constants.ts'
 import {
   ContextError,
   LoginError,
@@ -35,7 +35,9 @@ import {
   currentName,
   emptyContext,
   endsAt,
+  freshToken,
   jsonBody,
+  loginCommand,
   loginPath,
   readContext,
   readCurrent,
@@ -280,28 +282,126 @@ function contextName(url: string): string {
   return new URL(url).hostname.toLowerCase()
 }
 
-/** The team a login acts for, as the server's `/v1/me` names it, or null when it names none. */
-async function teamOf(url: string, token: string): Promise<string | null> {
+/** One of the teams a login can act in, as the server's `/v1/me` lists it. */
+export interface Team {
+  id: string
+  name: string
+  slug: string
+  kind: string
+  role: string
+}
+
+/**
+ * The server's `/v1/me` for `token`, asked as `team` when given; null when
+ * it answers none, as a server without teams does.
+ */
+async function me(
+  url: string,
+  token: string,
+  team?: string,
+): Promise<Record<string, unknown> | null> {
   let reply: Response
   try {
     reply = await fetch(`${url}/v1/me`, {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...(team !== undefined ? { [TEAM_HEADER]: team } : {}),
+      },
       signal: AbortSignal.timeout(30_000),
     })
   } catch (err) {
     logger.debug?.(`${url}/v1/me is out of reach: ${String(err)}`)
     return null
   }
-  const team = reply.ok ? (await jsonBody(reply)).team_id : undefined
-  return typeof team === 'string' && team !== '' ? team : null
+  return reply.ok ? jsonBody(reply) : null
+}
+
+/** A field of a server's answer as text: empty when it is not a string. */
+function textOf(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+/** The teams a `/v1/me` answer lists. */
+export function teamsOf(body: Record<string, unknown> | null): Team[] {
+  const teams = body?.teams
+  if (!Array.isArray(teams)) return []
+  return teams.flatMap((raw: unknown) => {
+    if (raw === null || typeof raw !== 'object') return []
+    const t = raw as Record<string, unknown>
+    if (typeof t.id !== 'string') return []
+    return [
+      {
+        id: t.id,
+        name: textOf(t.name),
+        slug: textOf(t.slug),
+        kind: textOf(t.kind),
+        role: textOf(t.role),
+      },
+    ]
+  })
+}
+
+/**
+ * The one team `named` answers to among `teams`: by its ID, slug or name.
+ * Throws `ContextError` naming the teams when none does, or more than one.
+ */
+export function pickTeam(teams: Team[], named: string, url: string): Team {
+  const found = teams.filter((t) => t.id === named || t.slug === named || t.name === named)
+  const [team] = found
+  if (team !== undefined && found.length === 1) return team
+  if (team === undefined) {
+    const known = teams.map((t) => t.slug || t.id).join(', ')
+    throw new ContextError(`no team '${named}' at ${url}; its teams: ${known}`)
+  }
+  const among = found.map((t) => t.slug || t.id).join(', ')
+  throw new ContextError(`'${named}' names ${String(found.length)} teams; give one of ${among}`)
+}
+
+/**
+ * The ID of the team a login acts in at `url`: `named`, by its ID, slug or
+ * name among the teams the server's `/v1/me` lists, else the context's
+ * `kept` team while the login still acts in it, else the login's own; null
+ * when the server names no team. Throws `ContextError` for a team named on
+ * a server that names none, one it does not list, or one it will not act in
+ * for this token: an API key, or a token that names its own organization,
+ * keeps its own team.
+ */
+async function teamOf(
+  url: string,
+  token: string,
+  named?: string,
+  kept: string | null = null,
+): Promise<string | null> {
+  const body = await me(url, token)
+  const own = typeof body?.team_id === 'string' && body.team_id !== '' ? body.team_id : null
+  if (named === undefined) {
+    if (kept === null || kept === own || !teamsOf(body).some((t) => t.id === kept)) return own
+    return (await me(url, token, kept))?.team_id === kept ? kept : own
+  }
+  if (body === null) throw new ContextError(`${url} names no teams to act in`)
+  const team = pickTeam(teamsOf(body), named, url)
+  if (team.id !== own && (await me(url, token, team.id))?.team_id !== team.id) {
+    throw new ContextError(
+      `${url} will not act in team '${named}' for this login: an API key, or a token ` +
+        'that names its own organization, keeps its own team',
+    )
+  }
+  return team.id
 }
 
 /**
  * Keep a context for `url` and make it current; `local` keeps no URL when
- * `url` is the one it follows anyway.
+ * `url` is the one it follows anyway. Its team is `named`, else the one it
+ * had, as `teamOf` picks it.
  */
-async function saveContext(name: string, url: string, login: Login | null): Promise<void> {
-  const team = login !== null ? await teamOf(url, login.access_token) : null
+async function saveContext(
+  name: string,
+  url: string,
+  login: Login | null,
+  named?: string,
+): Promise<void> {
+  const kept = readContext(name)?.team ?? null
+  const team = login !== null ? await teamOf(url, login.access_token, named, kept) : null
   const table = readDaemonTable(mirageHome(process.env))
   const stored = name === LOCAL && url === defaultLocalUrl(table) ? '' : url
   writeContext(name, { url: stored, team })
@@ -320,6 +420,10 @@ export function registerLoginCommands(program: Command): void {
     .option(
       '--token <token>',
       'Keep this token instead of using the browser; - reads it from stdin',
+    )
+    .option(
+      '--team <team>',
+      "Act in this team, by its name, slug or ID; by default the context's team, else the login's own",
     )
     .action(loginCmd)
   program
@@ -360,11 +464,17 @@ export function registerContextCommands(program: Command): void {
     .argument('<name>', 'Context name')
     .description('Forget a context and its login; `local` stays.')
     .action(deleteCmd)
+
+  context
+    .command('team')
+    .argument('[team]', "The team's name, slug or ID")
+    .description("List the teams the current context's login can act in, or act in one.")
+    .action(teamCmd)
 }
 
 async function loginCmd(
   given: string | undefined,
-  opts: { name?: string; token?: string },
+  opts: { name?: string; token?: string; team?: string },
 ): Promise<void> {
   let token = opts.token
   if (token === '-') {
@@ -377,7 +487,10 @@ async function loginCmd(
   const name = checkName(opts.name ?? contextName(url))
   const login =
     token !== undefined && token !== '' ? await tokenLogin(url, token) : await browserLogin(url)
-  await saveContext(name, url, login)
+  if (login === null && opts.team !== undefined) {
+    throw new ContextError(`${url} publishes no login to act in a team with`)
+  }
+  await saveContext(name, url, login, opts.team)
   if (login === null) {
     removeLogin(loginPath(name))
     process.stdout.write(noLogin(url) + '\n')
@@ -443,6 +556,34 @@ function useCmd(name: string): void {
   writeCurrent(name)
   header('now current', name)
   emit({ current: name }, () => `Using context ${name}.`)
+}
+
+async function teamCmd(named: string | undefined): Promise<void> {
+  const { context: name, url, login } = loadDaemonSettings()
+  if (login === undefined) {
+    const hint = isLocalUrl(url) ? '' : `; run \`${loginCommand(url, name)}\``
+    throw new ContextError(`context ${name} has no login to act in a team with${hint}`)
+  }
+  const token = await freshToken(login, loginPath(name))
+  const context = readContext(name) ?? emptyContext()
+  if (named !== undefined) {
+    const team = await teamOf(url, token, named)
+    writeContext(name, { ...context, team })
+    header('team set', name)
+    emit({ context: name, team }, () => `Using team ${named} in context ${name}.`)
+    return
+  }
+  const body = await me(url, token)
+  if (body === null) throw new ContextError(`${url} names no teams to act in`)
+  const current = context.team ?? body.team_id
+  emit(
+    teamsOf(body).map((t) => ({ ...t, current: t.id === current })),
+    (rows) =>
+      formatTable(
+        ['', 'NAME', 'SLUG', 'KIND', 'ROLE', 'ID'],
+        rows.map((r) => [r.current ? '*' : '', r.name, r.slug, r.kind, r.role, r.id]),
+      ),
+  )
 }
 
 function deleteCmd(name: string): void {

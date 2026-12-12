@@ -503,7 +503,10 @@ export async function proxySsh(
   const base = client.settings.url
   const token = await client.token()
   const url = `ws${base.slice('http'.length)}/v1/workspaces/${encodeURIComponent(workspace)}/ssh`
-  const headers: Record<string, string> = token === '' ? {} : { Authorization: `Bearer ${token}` }
+  const headers: Record<string, string> =
+    token === ''
+      ? client.teamHeader()
+      : { ...client.teamHeader(), Authorization: `Bearer ${token}` }
   const { TunnelConnectFailed, TunnelRefused, relaySsh } =
     await import('@struktoai/mirage-server/ssh/relay')
   try {

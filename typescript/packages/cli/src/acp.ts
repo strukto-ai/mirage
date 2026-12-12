@@ -79,15 +79,21 @@ async function acpCmd(
   }
   const { relayStdio } = await import('@struktoai/mirage-server/acp')
   let status = 0
-  await relayWorkspace(path, options.workspace, options.session, 'rpc', async (url, token) => {
-    const server = mcpServer(workspaceOf(url), options.session)
-    try {
-      status = await relayStdio(agent, url, token, server, options.root)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-      status = 127
-      process.stderr.write(`acp: ${agent[0] ?? ''}: command not found\n`)
-    }
-  })
+  await relayWorkspace(
+    path,
+    options.workspace,
+    options.session,
+    'rpc',
+    async (url, token, headers) => {
+      const server = mcpServer(workspaceOf(url), options.session)
+      try {
+        status = await relayStdio(agent, url, token, server, options.root, headers)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        status = 127
+        process.stderr.write(`acp: ${agent[0] ?? ''}: command not found\n`)
+      }
+    },
+  )
   if (status !== 0) process.exit(status)
 }

@@ -38,12 +38,14 @@ def ssh_proxy_cmd(
             fail(str(e))
         base = client.settings.url
         token = client.token()
+        headers = client.team_header()
     url = (
         "ws"
         + base.removeprefix("http")
         + (f"/v1/workspaces/{quote(workspace_id, safe='')}/ssh")
     )
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     from mirage.server.ssh.relay import (  # noqa: PLC0415 - cold start
         TunnelConnectFailed,
         TunnelRefused,
@@ -82,6 +84,7 @@ def codex_exec_cmd(
             fail(str(e))
         base = client.settings.url
         token = client.token
+        headers = client.team_header()
     url = (
         "ws"
         + base.removeprefix("http")
@@ -90,4 +93,4 @@ def codex_exec_cmd(
     # Keep websocket support out of unrelated CLI commands.
     from mirage.server.ssh.relay import relay_codex  # noqa: PLC0415
 
-    asyncio.run(relay_codex(host.strip("[]"), int(port), url, token))
+    asyncio.run(relay_codex(host.strip("[]"), int(port), url, token, headers))

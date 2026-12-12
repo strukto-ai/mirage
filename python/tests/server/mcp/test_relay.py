@@ -168,7 +168,21 @@ async def test_relay_stdio_asks_for_the_token_on_every_request(
             "stdio_server",
             partial(stdio_server, stdin=stdin, stdout=answers),
         )
-        await relay.relay_stdio(f"{base}/v1/workspaces/{wid}/mcp", token)
+        teams: list[str | None] = []
+
+        async def note(request: relay.httpx2.Request) -> None:
+            teams.append(request.headers.get("x-strukto-team"))
+
+        monkeypatch.setattr(
+            relay.httpx2,
+            "AsyncClient",
+            partial(relay.httpx2.AsyncClient, event_hooks={"request": [note]}),
+        )
+        await relay.relay_stdio(
+            f"{base}/v1/workspaces/{wid}/mcp",
+            token,
+            {"x-strukto-team": "team_acme"},
+        )
     by_id = {
         json.loads(line).get("id"): json.loads(line)
         for line in answers.text.splitlines()
@@ -177,6 +191,8 @@ async def test_relay_stdio_asks_for_the_token_on_every_request(
         tools = by_id[n]["result"]["tools"]
         assert "shell" in {tool["name"] for tool in tools}
     assert len(asked) >= 3
+    assert len(teams) >= 3
+    assert set(teams) == {"team_acme"}
 
 
 @pytest.mark.asyncio

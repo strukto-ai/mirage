@@ -396,6 +396,7 @@ is always there. `mirage login` adds a context and makes it current:
 
 ```bash
 mirage login                                   # the hosted API, context "strukto"
+mirage login --team acme
 mirage login https://mirage.example.com        # context "mirage.example.com"
 mirage login https://dev.example.com --name dev
 mirage context use local
@@ -403,9 +404,10 @@ mirage context use local
 
 | Command | Does |
 | --- | --- |
-| `mirage login [URL] [--name NAME] [--token TOKEN]` | Log in to `URL`, `https://api.strukto.ai` when left out, and make its context current. The context is `--name`, else `strukto` for the hosted API, `local` for this machine, else the server's host. |
+| `mirage login [URL] [--name NAME] [--token TOKEN] [--team TEAM]` | Log in to `URL`, `https://api.strukto.ai` when left out, and make its context current. The context is `--name`, else `strukto` for the hosted API, `local` for this machine, else the server's host. `--team` acts in one of the login's teams. |
 | `mirage context list` | List the contexts; `*` marks the current one. |
 | `mirage context use NAME` | Make a context current. |
+| `mirage context team [TEAM]` | List the teams the current context's login can act in; `*` marks the one it acts in. With `TEAM`, act in that one. |
 | `mirage context delete NAME` | Forget a context and its login. `local` stays. |
 | `mirage whoami` | Show the context, its URL, team and user, and the date to log in again by. |
 | `mirage logout` | Forget the current context's login; the context stays. |
@@ -430,6 +432,11 @@ On a terminal, a command that changes something names its context first, as
       over it, and so does `auth_token` in the `local` context.
     - The token refreshes on its own; you log in again 30 days after you
       signed in.
+    - A context acts in one team: on the hosted API, the caller's own unless
+      `--team` or `mirage context team` names another, by its name, slug or
+      ID. Every request made with the context's login names that team. An API
+      key, or a token that names its own organization, keeps its own team. A
+      new login keeps the context's team while the login still belongs to it.
     - A server that publishes no login, such as the one the CLI starts on your
       machine, needs none, and `mirage login` says so.
   </Accordion>
@@ -454,6 +461,31 @@ On a terminal, a command that changes something names its context first, as
     consent screen off so a signed-in user comes straight back to the CLI.
   </Accordion>
 </AccordionGroup>
+
+## Member access
+
+On the hosted API, each member of a terminal's team runs as the profile given
+to them, as an admin with no limits, or as the terminal's default profile when
+given none. With no default, a member given none reaches nothing, except the
+terminal's creator, who is then an admin.
+
+```bash
+mirage context team acme
+mirage access list company
+mirage access set company dana@example.com --profile member
+mirage access rm company dana@example.com
+```
+
+| Command | Does |
+| --- | --- |
+| `mirage access list TERMINAL` | List the team's members and what each runs as: `admin` (no profile, no limits), a profile, `none`, or the default marked `(default)`. |
+| `mirage access set TERMINAL MEMBER (--profile NAME \| --admin)` | Give a member one of the terminal's profiles, or admin access. |
+| `mirage access rm TERMINAL MEMBER` | Take back a member's own access; they run as the default again. |
+
+`MEMBER` is an email or a user ID. Admin access does not let a member change
+access: only the terminal's creator and the team's owners and admins do,
+logged in with `mirage login`; an API key cannot. A server with no per-member access, such as the one on this machine,
+says so.
 
 ## Call any route
 

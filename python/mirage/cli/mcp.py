@@ -148,7 +148,9 @@ def relay_workspace(
     workspace_id: str | None,
     session_id: str | None,
     endpoint: str,
-    relay: Callable[[str, Callable[[], str]], Coroutine[Any, Any, None]],
+    relay: Callable[
+        [str, Callable[[], str], dict[str, str]], Coroutine[Any, Any, None]
+    ],
     all_calls: bool = False,
 ) -> None:
     """Relay this process's stdio to one of a workspace's endpoints.
@@ -164,9 +166,9 @@ def relay_workspace(
         session_id (str | None): the session to act as; None is the
             workspace's default.
         endpoint (str): ``mcp`` or ``rpc``, the route to relay to.
-        relay (Callable[[str, Callable[[], str]], Coroutine[Any, Any, None]]):
-            relays stdio to a URL, asking for the bearer token on every
-            request.
+        relay (Callable[..., Coroutine[Any, Any, None]]): relays stdio
+            to a URL, asking for the bearer token on every request, and
+            sending the headers given with each.
         all_calls (bool): ask the MCP endpoint for the VFS calls too.
     """
     minted = False
@@ -199,12 +201,13 @@ def relay_workspace(
         if query:
             url += f"?{urlencode(query, quote_via=quote)}"
         token = client.token
+        headers = client.team_header()
     try:
         if session_id is not None and not has_session(
             workspace_path, session_id
         ):
             fail(f"session not found: {session_id}", exit_code=2)
-        asyncio.run(relay(url, token))
+        asyncio.run(relay(url, token, headers))
     finally:
         if minted:
             delete_workspace(client, str(workspace_id))

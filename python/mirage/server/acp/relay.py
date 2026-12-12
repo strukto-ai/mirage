@@ -396,6 +396,7 @@ async def relay_stdio(
     token: Callable[[], str],
     server: JsonObject,
     root: str,
+    headers: dict[str, str] | None = None,
 ) -> int:
     """Relay this process's ACP client to an agent, its files the
     workspace's.
@@ -408,6 +409,8 @@ async def relay_stdio(
             empty sends none.
         server (JsonObject): the workspace's MCP server for each session.
         root (str): the workspace path a session's folder stands for.
+        headers (dict[str, str] | None): sent with every request, as the
+            team a login acts in is.
 
     Returns:
         int: the agent's exit status.
@@ -431,7 +434,9 @@ async def relay_stdio(
             sys.stdout.flush()
 
     async with httpx.AsyncClient(
-        auth=Bearer(), headers=trace_headers(os.environ), timeout=None
+        auth=Bearer(),
+        headers={**trace_headers(os.environ), **(headers or {})},
+        timeout=None,
     ) as http:
 
         async def call(method: str, params: JsonObject) -> JsonValue:

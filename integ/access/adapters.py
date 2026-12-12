@@ -58,6 +58,7 @@ CLI_GROUPS = (
     "vfs",
     "cli",
     "machine",
+    "access",
 )
 # A group inside a group: its commands are three words.
 NESTED_GROUPS = (

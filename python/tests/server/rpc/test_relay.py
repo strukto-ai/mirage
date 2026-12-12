@@ -3,6 +3,7 @@ import io
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from functools import partial
 
 import httpx
 import pytest
@@ -62,6 +63,41 @@ async def test_relays_each_line_to_the_endpoint(tmp_path, monkeypatch):
     assert by_id[1]["result"]["stdout"] == "hi\n"
     assert by_id[None]["error"]["code"] == -32700
     assert len(answers) == 2
+
+
+@pytest.mark.asyncio
+async def test_sends_the_headers_it_is_given_with_every_request(
+    tmp_path, monkeypatch
+):
+    async with daemon(tmp_path) as base:
+        async with httpx.AsyncClient(base_url=base) as http:
+            wid = (await http.post("/v1/workspaces", json=CONFIG)).json()["id"]
+        line = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "shell",
+            "params": {"command": "true"},
+        }
+        monkeypatch.setattr(
+            relay.sys, "stdin", io.StringIO(json.dumps(line) + "\n")
+        )
+        monkeypatch.setattr(relay.sys, "stdout", io.StringIO())
+        teams: list[str | None] = []
+
+        async def note(request: httpx.Request) -> None:
+            teams.append(request.headers.get("x-strukto-team"))
+
+        monkeypatch.setattr(
+            relay.httpx,
+            "AsyncClient",
+            partial(httpx.AsyncClient, event_hooks={"request": [note]}),
+        )
+        await relay.relay_stdio(
+            f"{base}/v1/workspaces/{wid}/rpc",
+            lambda: "",
+            {"x-strukto-team": "team_acme"},
+        )
+    assert teams == ["team_acme"]
 
 
 @pytest.mark.asyncio

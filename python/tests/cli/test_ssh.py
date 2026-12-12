@@ -25,12 +25,16 @@ from mirage.server.ssh import relay
 
 
 class _Client:
-    """The daemon client the two relays ask for a URL and a token."""
+    """The daemon client the two relays ask for a URL, a token and the
+    team the login acts in."""
 
-    def __init__(self, token: str = "tk", down: bool = False) -> None:
+    def __init__(
+        self, token: str = "tk", down: bool = False, team: str = ""
+    ) -> None:
         self.settings = SimpleNamespace(url="http://127.0.0.1:8765")
         self.held = token
         self.down = down
+        self.team = team
 
     def __enter__(self):
         return self
@@ -45,6 +49,9 @@ class _Client:
     def token(self) -> str:
         return self.held
 
+    def team_header(self) -> dict[str, str]:
+        return {"x-strukto-team": self.team} if self.team else {}
+
 
 @pytest.fixture()
 def relays(monkeypatch):
@@ -54,8 +61,8 @@ def relays(monkeypatch):
     async def relay_ssh(url, headers):
         seen.append(("ssh", (url, headers)))
 
-    async def relay_codex(host, port, url, token):
-        seen.append(("codex", (host, port, url, token())))
+    async def relay_codex(host, port, url, token, headers):
+        seen.append(("codex", (host, port, url, token(), headers)))
 
     monkeypatch.setattr(relay, "relay_ssh", relay_ssh)
     monkeypatch.setattr(relay, "relay_codex", relay_codex)
@@ -83,6 +90,12 @@ def test_ssh_proxy_carries_the_token_to_the_workspace_route(
     ]
     assert _invoke(monkeypatch, _Client(""), "ssh-proxy", "w").exit_code == 0
     assert relays[1][1][1] == {}
+    team = _Client(team="team_acme")
+    assert _invoke(monkeypatch, team, "ssh-proxy", "w").exit_code == 0
+    assert relays[2][1][1] == {
+        "x-strukto-team": "team_acme",
+        "Authorization": "Bearer tk",
+    }
 
 
 def test_ssh_proxy_reports_a_refused_tunnel_or_an_unreachable_daemon(
@@ -113,9 +126,13 @@ def test_codex_exec_serves_the_address_it_was_given(monkeypatch, relays):
                 9000,
                 "ws://127.0.0.1:8765/v1/workspaces/w/codex-exec",
                 "tk",
+                {},
             ),
         )
     ]
+    team = _Client(team="team_acme")
+    assert _invoke(monkeypatch, team, "codex-exec", "w").exit_code == 0
+    assert relays[1][1][4] == {"x-strukto-team": "team_acme"}
 
 
 @pytest.mark.parametrize("listen", ["9000", ":9000", "host:", "host:port"])

@@ -17,6 +17,7 @@ import os
 import httpx
 import typer
 
+from mirage.cli import access as access_module
 from mirage.cli import acp as acp_module
 from mirage.cli import api as api_module
 from mirage.cli import config as config_module
@@ -78,6 +79,7 @@ app.command(
 daemon_module.app.add_typer(config_module.app, name="config")
 app.add_typer(daemon_module.app, name="daemon")
 app.add_typer(login_module.context_app, name="context")
+app.add_typer(access_module.app, name="access")
 app.command("mcp")(mcp_module.mcp_cmd)
 app.command(
     "acp",

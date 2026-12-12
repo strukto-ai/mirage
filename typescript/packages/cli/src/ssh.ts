@@ -69,5 +69,11 @@ async function codexExecCmd(workspace: string, opts: { listen: string }): Promis
   const base = client.settings.url
   const url = `ws${base.slice('http'.length)}/v1/workspaces/${encodeURIComponent(workspace)}/codex-exec`
   const { relayCodex } = await import('@struktoai/mirage-server/ssh/relay')
-  await relayCodex(host.replace(/^\[|\]$/g, ''), Number(port), url, () => client.token())
+  await relayCodex(
+    host.replace(/^\[|\]$/g, ''),
+    Number(port),
+    url,
+    () => client.token(),
+    client.teamHeader(),
+  )
 }

@@ -76,7 +76,7 @@ def test_a_daemon_workspace_session_is_relayed_to_its_rpc_endpoint(
         def log_message(self, format: str, *args: str) -> None:
             pass
 
-    async def relay_stdio(url: str, token) -> None:
+    async def relay_stdio(url: str, token, headers) -> None:
         relayed.append(f"{url} {token()}")
 
     monkeypatch.setattr(rpc_relay, "relay_stdio", relay_stdio)

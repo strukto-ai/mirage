@@ -224,11 +224,21 @@ describe('relayStdio', () => {
       return true
     })
     stdin.write(PROMPT.map((one) => `${JSON.stringify(one)}\n`).join(''))
-    const running = relayStdio(agent(), url, () => Promise.resolve(''), SERVER, '/')
+    const original = globalThis.fetch
+    const teams: (string | null)[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      teams.push(new Headers(init?.headers).get('x-strukto-team'))
+      return original(input, init)
+    })
+    const running = relayStdio(agent(), url, () => Promise.resolve(''), SERVER, '/', {
+      'x-strukto-team': 'team_acme',
+    })
     await answered
     stdin.end()
     expect(await running).toBe(0)
     vi.restoreAllMocks()
+    expect(teams.length).toBeGreaterThan(0)
+    expect(teams.every((team) => team === 'team_acme')).toBe(true)
     const written = await rpc(url, 'vfs/read', { path: '/out.txt' })
     const messages = text
       .split('\n')

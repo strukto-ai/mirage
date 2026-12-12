@@ -88,8 +88,13 @@ export class McpRelay {
  * Relay this process's stdio to a daemon's MCP endpoint, until stdin
  * ends. The bearer token is asked for on every request, so a login
  * refreshed while the relay runs is sent; an empty one sends none.
+ * `headers` go with every request, as the team a login acts in does.
  */
-export async function relayStdio(url: string, token: () => Promise<string>): Promise<void> {
+export async function relayStdio(
+  url: string,
+  token: () => Promise<string>,
+  headers: Record<string, string> = {},
+): Promise<void> {
   const upstream = new Client({ name: 'mirage', version: VERSION })
   const authProvider = {
     token: async (): Promise<string | undefined> => {
@@ -100,7 +105,7 @@ export async function relayStdio(url: string, token: () => Promise<string>): Pro
   await upstream.connect(
     new StreamableHTTPClientTransport(new URL(url), {
       authProvider,
-      requestInit: { headers: traceHeaders(process.env) },
+      requestInit: { headers: { ...traceHeaders(process.env), ...headers } },
     }),
   )
   try {

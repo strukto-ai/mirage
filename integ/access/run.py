@@ -1514,7 +1514,22 @@ async def lifecycle(
         )
 
     got["context_list"] = await contexts()
+    code, _, err = await cli("context", "team")
+    got["context_team_without_teams"] = (
+        f"{code} {err.strip().replace(url, 'URL')}"
+    )
     await cli("context", "use", "local")
+    code, _, err = await cli("context", "team", "acme")
+    got["context_team_without_login"] = f"{code} {err.strip()}"
+    access = []
+    for words in (
+        ("list", "i"),
+        ("set", "i", "ann@example.com", "--admin"),
+        ("rm", "i", "ann@example.com"),
+    ):
+        code, _, err = await cli("access", *words)
+        access.append(f"{code} {err.strip().replace(url, 'URL')}")
+    got["access_without_members"] = " | ".join(access)
     code, _, _ = await cli(
         "workspace", "list", use={**env, "MIRAGE_CONTEXT": "spare"}
     )

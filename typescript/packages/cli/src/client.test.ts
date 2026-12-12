@@ -917,3 +917,19 @@ describe('DaemonClient after a daemon exited idle', () => {
     expect(started).not.toHaveBeenCalled()
   })
 })
+
+describe('DaemonClient teamHeader', () => {
+  it('names the team only when the settings have one', () => {
+    const settings = {
+      context: 'hosted',
+      url: 'https://mirage.invalid',
+      authToken: '',
+      idleGraceSeconds: 30,
+    }
+    expect(new DaemonClient(settings).teamHeader()).toEqual({})
+    expect(new DaemonClient({ ...settings, team: '' }).teamHeader()).toEqual({})
+    expect(new DaemonClient({ ...settings, team: 'team_acme' }).teamHeader()).toEqual({
+      'x-strukto-team': 'team_acme',
+    })
+  })
+})

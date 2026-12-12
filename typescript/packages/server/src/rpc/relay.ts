@@ -25,9 +25,14 @@ const logger = { debug: debuglog('mirage') }
  * Each request is posted on its own, so answers come back as they finish
  * and `$/cancelRequest` reaches a request still running. The bearer token
  * is asked for on every request, so a login refreshed while the relay
- * runs is sent; an empty one sends none.
+ * runs is sent; an empty one sends none. `headers` go with every request,
+ * as the team a login acts in does.
  */
-export async function relayStdio(url: string, token: () => Promise<string>): Promise<void> {
+export async function relayStdio(
+  url: string,
+  token: () => Promise<string>,
+  headers: Record<string, string> = {},
+): Promise<void> {
   const write = (text: string): void => {
     process.stdout.write(text + '\n')
   }
@@ -37,6 +42,7 @@ export async function relayStdio(url: string, token: () => Promise<string>): Pro
       method: 'POST',
       headers: {
         ...traceHeaders(process.env),
+        ...headers,
         ...(bearer !== '' ? { Authorization: `Bearer ${bearer}` } : {}),
         'content-type': 'application/json',
       },

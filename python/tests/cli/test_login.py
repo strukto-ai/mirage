@@ -20,6 +20,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -28,6 +29,8 @@ import pytest
 from typer.testing import CliRunner
 
 from mirage.cli import login as login_module
+from mirage.cli import output as output_module
+from mirage.cli import settings as settings_module
 from mirage.cli.credentials import (
     Context,
     ContextError,
@@ -40,7 +43,13 @@ from mirage.cli.credentials import (
     write_context,
     write_login,
 )
-from mirage.cli.login import browser_login, metadata_url, token_login
+from mirage.cli.login import (
+    browser_login,
+    metadata_url,
+    pick_team,
+    teams_of,
+    token_login,
+)
 from mirage.cli.main import app
 from mirage.cli.settings import load_daemon_settings
 from mirage.types import JsonValue
@@ -513,3 +522,262 @@ def test_relogin_to_local_writes_its_context_once(home, monkeypatch):
     writes.clear()
     login_module.save_context("local", "http://127.0.0.1:8765", None)
     assert writes == [("local", Context())]
+
+
+class FakeTeams:
+    """A server's ``/v1/me`` for a person in two teams, their own and acme.
+
+    The team header names the team a call acts in, refused for one they
+    are not in, while the token ``key`` acts as an API key and keeps its
+    own team whatever the header says. ``me`` False answers as a server
+    without teams.
+    """
+
+    def __init__(self) -> None:
+        self.url = ""
+        self.me = True
+        self.asked: list[str | None] = []
+        self.teams: list[JsonValue] = [
+            {
+                "id": "team_own",
+                "kind": "personal",
+                "name": "Personal",
+                "slug": "personal",
+                "role": "owner",
+            },
+            {
+                "id": "team_acme",
+                "kind": "org",
+                "name": "acme",
+                "slug": "acme-1",
+                "role": "admin",
+            },
+        ]
+
+    def answer(
+        self, path: str, auth: str, team: str | None
+    ) -> tuple[int, JsonValue]:
+        if path == "/v1/workspaces":
+            ok = auth in ("Bearer person", "Bearer key")
+            return (200 if ok else 401), {"items": []}
+        if path != "/v1/me" or not self.me:
+            return 404, {"detail": "Not Found"}
+        self.asked.append(team)
+        if auth == "Bearer key":
+            return 200, {"team_id": "team_own", "teams": self.teams}
+        ids = [t["id"] for t in self.teams if isinstance(t, dict)]
+        if team is not None and team not in ids:
+            return 403, {"detail": "not a member of that team"}
+        return 200, {
+            "team_id": team or "team_own",
+            "teams": [*self.teams, "junk"],
+        }
+
+    @contextmanager
+    def serving(self) -> Iterator["FakeTeams"]:
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                status, body = fake.answer(
+                    urlsplit(self.path).path,
+                    self.headers.get("Authorization", ""),
+                    self.headers.get("x-strukto-team"),
+                )
+                data = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, format: str, *args: Any) -> None:
+                return None
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{server.server_port}"
+        try:
+            yield self
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
+@pytest.fixture
+def teams(home) -> Iterator[FakeTeams]:
+    with FakeTeams().serving() as fake:
+        yield fake
+
+
+runner = CliRunner()
+
+
+def _login(fake: FakeTeams, *extra: str, token: str = "person") -> Any:
+    return runner.invoke(
+        app, ["login", fake.url, "--token", token, "--name", "hosted", *extra]
+    )
+
+
+def _team() -> str | None:
+    context = read_context("hosted")
+    return context.team if context else None
+
+
+def _refusal(done: Any) -> str:
+    assert isinstance(done.exception, ContextError), done.output
+    return str(done.exception)
+
+
+@pytest.mark.parametrize(
+    "named,team",
+    [
+        ("acme-1", "team_acme"),
+        ("Personal", "team_own"),
+        ("team_acme", "team_acme"),
+    ],
+)
+def test_login_acts_in_the_team_named_by_slug_name_or_id(teams, named, team):
+    done = _login(teams, "--team", named)
+    assert done.exit_code == 0, done.output
+    assert _team() == team
+    assert teams.asked == ([None, team] if team != "team_own" else [None])
+
+
+def test_login_refuses_a_team_it_is_not_in_and_keeps_nothing(teams):
+    done = _login(teams, "--team", "nope")
+    assert _refusal(done) == (
+        f"no team 'nope' at {teams.url}; its teams: personal, acme-1"
+    )
+    assert read_context("hosted") is None
+    assert not login_path("hosted").exists()
+
+
+def test_login_refuses_a_name_two_teams_share(teams):
+    teams.teams.append(
+        {
+            "id": "team_acme2",
+            "kind": "org",
+            "name": "acme",
+            "slug": "acme-2",
+            "role": "member",
+        }
+    )
+    done = _login(teams, "--team", "acme")
+    assert _refusal(done) == "'acme' names 2 teams; give one of acme-1, acme-2"
+
+
+def test_an_api_key_keeps_its_own_team(teams):
+    done = _login(teams, "--team", "acme", token="key")
+    assert _refusal(done) == (
+        f"{teams.url} will not act in team 'acme' for this login: an API "
+        "key, or a token that names its own organization, keeps its own "
+        "team"
+    )
+
+
+def test_a_new_login_keeps_the_context_team_while_it_acts_in_it(teams):
+    assert _login(teams, "--team", "acme").exit_code == 0
+    assert _login(teams).exit_code == 0
+    assert _team() == "team_acme"
+    assert _login(teams, token="key").exit_code == 0
+    assert _team() == "team_own"
+    write_context("hosted", Context(url=teams.url, team="team_gone"))
+    assert _login(teams).exit_code == 0
+    assert _team() == "team_own"
+    assert _login(teams).exit_code == 0
+    assert _team() == "team_own"
+    assert "team_gone" not in teams.asked
+
+
+def test_team_wants_a_login_and_a_server_that_names_teams(teams):
+    browser = runner.invoke(app, ["login", teams.url, "--team", "acme"])
+    assert _refusal(browser) == (
+        f"{teams.url} publishes no login to act in a team with"
+    )
+    teams.me = False
+    none = _login(teams, "--team", "acme")
+    assert _refusal(none) == f"{teams.url} names no teams to act in"
+
+
+def test_context_team_lists_the_teams_and_switches_to_one(teams, monkeypatch):
+    assert _login(teams).exit_code == 0
+    listed = runner.invoke(app, ["context", "team"])
+    assert listed.exit_code == 0, listed.output
+    assert json.loads(listed.stdout) == [
+        {
+            "id": "team_own",
+            "name": "Personal",
+            "slug": "personal",
+            "kind": "personal",
+            "role": "owner",
+            "current": True,
+        },
+        {
+            "id": "team_acme",
+            "name": "acme",
+            "slug": "acme-1",
+            "kind": "org",
+            "role": "admin",
+            "current": False,
+        },
+    ]
+    switched = runner.invoke(app, ["context", "team", "acme-1"])
+    assert json.loads(switched.stdout) == {
+        "context": "hosted",
+        "team": "team_acme",
+    }
+    assert _team() == "team_acme"
+    monkeypatch.setattr(
+        output_module,
+        "sys",
+        SimpleNamespace(stdout=SimpleNamespace(isatty=lambda: True)),
+    )
+    monkeypatch.setattr(
+        settings_module,
+        "sys",
+        SimpleNamespace(stderr=SimpleNamespace(isatty=lambda: True)),
+    )
+    human = runner.invoke(app, ["context", "team", "Personal"])
+    assert human.stdout == "Using team Personal in context hosted.\n"
+    assert human.stderr == "hosted · team team_own · team set\n"
+    write_context("hosted", Context(url=teams.url, team=None))
+    table = runner.invoke(app, ["context", "team"])
+    assert table.stdout == (
+        "   NAME      SLUG      KIND      ROLE   ID\n"
+        "*  Personal  personal  personal  owner  team_own\n"
+        "   acme      acme-1    org       admin  team_acme\n"
+    )
+
+
+def test_context_team_without_a_login_or_teams_says_so(teams, monkeypatch):
+    local = runner.invoke(app, ["context", "team"])
+    assert (
+        _refusal(local) == "context local has no login to act in a team with"
+    )
+    write_context("dev", Context(url="https://dev.example"))
+    remote = runner.invoke(
+        app, ["--context", "dev", "context", "team", "acme"]
+    )
+    assert _refusal(remote) == (
+        "context dev has no login to act in a team with; run "
+        "`mirage login https://dev.example --name dev`"
+    )
+    monkeypatch.setenv("MIRAGE_CONTEXT", "")
+    assert _login(teams).exit_code == 0
+    teams.me = False
+    none = runner.invoke(app, ["context", "team"])
+    assert _refusal(none) == f"{teams.url} names no teams to act in"
+
+
+def test_only_the_teams_a_me_answer_lists_are_read():
+    assert teams_of(None) == []
+    assert teams_of({"teams": "none"}) == []
+    assert teams_of(
+        {"teams": [None, {"id": 1}, {"id": "team_x", "name": 7}]}
+    ) == [{"id": "team_x", "name": "", "slug": "", "kind": "", "role": ""}]
+    only = teams_of({"teams": [{"id": "team_x"}]})
+    with pytest.raises(
+        ContextError, match="no team 'y' at u; its teams: team_x"
+    ):
+        pick_team(only, "y", "u")
