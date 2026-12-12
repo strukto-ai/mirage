@@ -2439,7 +2439,9 @@ export class Dispatcher {
    * destination as a write does, through a link at the final name; a
    * rename moves the name itself. A copy whose two ends then name one file
    * is refused: a backend that replaces its destination would delete the
-   * source first. Mirrors Python's Dispatcher._follow.
+   * source first. A write can pin an `expected_target` across an await.
+   * Compare it to the final destination of this same walk, after checking
+   * the typed path. Mirrors Python's Dispatcher._follow.
    */
   private follow(call: Call): void {
     const nofollow = call.kwargs?.nofollow === true
@@ -2482,6 +2484,12 @@ export class Dispatcher {
       // The walk checked the link's own name; the link reaches a path a
       // machine may have changed.
       this.refuseMachineChanged(call.path.virtual)
+    }
+    if (call.name === 'write' && call.kwargs?.expected_target !== undefined) {
+      if (call.path.virtual !== call.kwargs.expected_target) throw eacces(call.typed.virtual)
+      const rest = { ...call.kwargs }
+      delete rest.expected_target
+      call.kwargs = rest
     }
     const landed = slots.get(WHICH_DST)?.[2]
     if (call.dst !== null && landed !== undefined && landed !== call.dst) {

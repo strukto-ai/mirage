@@ -738,6 +738,50 @@ async def test_read_only_command_policy_blocks_implicit_and_explicit_downloads()
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("output", "link", "replacement"),
+    [
+        (" -o link", "/work/link", "/other/keep.pdf"),
+        (" -o link", "/work/link", "/work/keep.pdf"),
+        (" -o link/../keep.pdf", "/work/link", "/other/sub"),
+        ("", "/work/download.pdf", "/other/keep.pdf"),
+    ],
+)
+async def test_export_refuses_a_redirected_download(output, link, replacement):
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    ws.register_cli("gws", GWS, config={"access_token": "test"})
+
+    async def exported(tm, url, *, on_response):
+        await ws.vfs.unlink(link)
+        await ws.vfs.symlink(link, replacement)
+        on_response({"content-type": "application/pdf"})
+        yield b"new"
+
+    try:
+        setup = await ws.shell(
+            "mkdir -p /work/inner/sub /other/sub && cd /work"
+            " && echo original > inside.pdf && echo keep > keep.pdf"
+            " && echo outside > /other/keep.pdf"
+        )
+        assert setup.exit_code == 0
+        await ws.vfs.symlink(
+            link, "/work/inner/sub" if ".." in output else "/work/inside.pdf"
+        )
+        with patch(
+            "mirage.commands.cli.builtin.gws.download.google_get_stream",
+            exported,
+        ):
+            result = await ws.shell(EXPORT + output)
+        assert result.exit_code == 5
+        assert "Permission denied" in await result.stdout_str()
+        assert await ws.vfs.read("/work/inside.pdf") == b"original\n"
+        assert await ws.vfs.read("/work/keep.pdf") == b"keep\n"
+        assert await ws.vfs.read("/other/keep.pdf") == b"outside\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_export_preserves_path_checks_and_follows_links_before_dotdot():
     data = b"new"
 

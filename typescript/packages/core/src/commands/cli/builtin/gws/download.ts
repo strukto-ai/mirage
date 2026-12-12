@@ -55,12 +55,15 @@ export function validationError(message: string): CommandOutput {
   ]
 }
 
-/** Resolve an explicit download path under the virtual working directory. */
-export function outputPath(ctx: Context, output: string | undefined): PathSpec | undefined {
+/** Keep the original spelling and its checked destination together. */
+export function outputPath(
+  ctx: Context,
+  output: string | undefined,
+): readonly [PathSpec, string] | undefined {
   if (output === undefined) return undefined
   if (/\p{Cc}/u.test(output)) throw new Error('--output contains invalid control characters')
   const path = PathSpec.fromStrPath(output, undefined, ctx.cwd)
-  if (ctx.vfs === undefined) return path
+  if (ctx.vfs === undefined) return [path, path.virtual]
   const reader = readerOf(ctx.vfs)
   const follow = reader.follow.bind(reader)
   const cwd = followedTarget(ctx.cwd, follow)
@@ -69,7 +72,7 @@ export function outputPath(ctx: Context, output: string | undefined): PathSpec |
     throw new Error(
       `--output '${output}' resolves to '${resolved}' which is outside the current directory`,
     )
-  return path
+  return [path, resolved]
 }
 
 /** Save a non-JSON response in the calling session's filesystem. */
@@ -77,10 +80,16 @@ export async function download(
   ctx: Context,
   tm: TokenManager,
   url: string,
-  path: PathSpec | undefined,
+  output: ReturnType<typeof outputPath>,
   fmt: string,
 ): Promise<CommandOutput> {
   if (ctx.vfs === undefined) throw new Error('gws download needs a workspace')
+  // An automatic name is known only after the response. Pin its directory now.
+  const reader = readerOf(ctx.vfs)
+  const [path, resolved] = output ?? [
+    undefined,
+    followedTarget(ctx.cwd, reader.follow.bind(reader)),
+  ]
   let mime = ''
   const source = googleGetStream(tm, url, (headers) => {
     mime = headers['content-type'] ?? ''
@@ -109,14 +118,11 @@ export async function download(
         return [ENC.encode(text + '\n'), new IOResult()]
       }
     }
-    const reader = readerOf(ctx.vfs)
-    const name =
-      path === undefined
-        ? `download.${extension(mime)}`
-        : followedTarget(path, reader.follow.bind(reader))
+    const name = path === undefined ? `download.${extension(mime)}` : resolved
     const target = path ?? PathSpec.fromStrPath(name, undefined, ctx.cwd)
+    const expected = path === undefined ? PathSpec.fromStrPath(resolved).child(name) : resolved
     try {
-      await ctx.vfs.write(target, counted())
+      await ctx.vfs.dispatch('write', target, [counted()], { expected_target: expected })
     } catch (err) {
       const condition = classify(err)
       if (condition === null) throw err

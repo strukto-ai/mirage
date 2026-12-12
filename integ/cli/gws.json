@@ -222,6 +222,32 @@
       }
     },
     {
+      "id": "gw_export_default_link_outside",
+      "seq": 563011,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "cd /scratch && mkdir -p downloads && printf keep > kept.txt && cd downloads && ln -s ../kept.txt download.txt && gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}' >/dev/null 2>&1; echo $?; cat ../kept.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "5\nkeep",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_export_stable_link",
+      "seq": 563011,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "cd /scratch && ln -s plan-via-link.txt doc-link && gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}' -o doc-link | jq -r .saved_file && cat plan-via-link.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "/scratch/plan-via-link.txt\nhello gdoc",
+        "stderr": ""
+      }
+    },
+    {
       "id": "gw_export_missing_before_dotdot",
       "seq": 563011,
       "targets": [

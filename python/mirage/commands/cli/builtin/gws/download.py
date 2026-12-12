@@ -65,36 +65,43 @@ def validation_error(message: str) -> CommandOutput:
     ), IOResult(exit_code=3, stderr=f"error[validation]: {message}\n".encode())
 
 
-def output_path(ctx: Context, output: str | None) -> PathSpec | None:
-    """Resolve an explicit download path under the virtual working directory."""
+def output_path(
+    ctx: Context, output: str | None
+) -> tuple[PathSpec, str] | None:
+    """Keep the original spelling and its checked destination together."""
     if output is None:
         return None
     if any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in output):
         raise UsageError("--output contains invalid control characters")
     path = PathSpec.from_str_path(output, cwd=ctx.cwd)
     if ctx.vfs is None:
-        return path
-    reader = reader_of(ctx.vfs)
-    cwd = followed_target(ctx.cwd, reader.follow)
-    resolved = followed_target(path, reader.follow)
+        return path, path.virtual
+    follow = reader_of(ctx.vfs).follow
+    cwd = followed_target(ctx.cwd, follow)
+    resolved = followed_target(path, follow)
     if resolved != cwd and not resolved.startswith(cwd.rstrip("/") + "/"):
         raise UsageError(
             f"--output '{output}' resolves to '{resolved}' "
             "which is outside the current directory"
         )
-    return path
+    return path, resolved
 
 
 async def download(
     ctx: Context,
     tm: TokenManager,
     url: str,
-    path: PathSpec | None,
+    output: tuple[PathSpec, str] | None,
     fmt: str,
 ) -> CommandOutput:
     """Save a non-JSON response in the calling session's filesystem."""
     if ctx.vfs is None:
         raise ValueError("gws download needs a workspace")
+    # An automatic name is known only after the response. Pin its directory now.
+    target, expected = output or (
+        None,
+        followed_target(ctx.cwd, reader_of(ctx.vfs).follow),
+    )
     headers: dict[str, str] = {}
     source = google_get_stream(tm, url, on_response=headers.update)
     async with aclosing(source):
@@ -120,14 +127,16 @@ async def download(
             except json.JSONDecodeError:
                 return raw + b"\n", IOResult()
             return render(parsed, fmt), IOResult()
-        name = (
-            followed_target(path, reader_of(ctx.vfs).follow)
-            if path is not None
-            else f"download.{_extension(mime)}"
-        )
-        target = path or PathSpec.from_str_path(name, cwd=ctx.cwd)
+        if target is None:
+            name = f"download.{_extension(mime)}"
+            target = PathSpec.from_str_path(name, cwd=ctx.cwd)
+            expected = PathSpec.from_str_path(expected).child(name)
+        else:
+            name = expected
         try:
-            await ctx.vfs.write(target, counted())
+            await ctx.vfs.dispatch(
+                "write", target, data=counted(), expected_target=expected
+            )
         except OSError as exc:
             condition = classify(exc)
             if condition is None:

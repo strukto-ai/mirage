@@ -147,6 +147,11 @@ chooses a name such as `download.txt` or `download.pdf` from the response
 type. Repeated downloads to the same path overwrite the file. A JSON
 response goes to standard output.
 
+Mirage checks the destination again when it writes. If a symlink changes
+where `--output` points during the request, the download fails. An
+automatic filename must resolve to that name in the original working
+directory.
+
 ### Use helpers
 
 ```bash

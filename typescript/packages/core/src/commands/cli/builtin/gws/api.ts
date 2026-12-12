@@ -252,7 +252,7 @@ async function executeMethod(
   const transfer = method.rawBytes === true || (method.http === 'GET' && params.alt === 'media')
   const fmt = fl.asStr('format', 'json')
   let path: string
-  let output: PathSpec | undefined
+  let output: ReturnType<typeof outputPath>
   let query: Record<string, unknown>
   let pageLimit: number
   let pageDelay: number

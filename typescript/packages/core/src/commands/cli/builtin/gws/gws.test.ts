@@ -925,6 +925,42 @@ describe('gws downloads through the shell', () => {
     }
   })
 
+  it.each([
+    [' -o link', '/work/link', '/other/keep.pdf'],
+    [' -o link', '/work/link', '/work/keep.pdf'],
+    [' -o link/../keep.pdf', '/work/link', '/other/sub'],
+    ['', '/work/download.pdf', '/other/keep.pdf'],
+  ] as const)(
+    'refuses a redirected download %s via %s to %s',
+    async (output, link, replacement) => {
+      const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+      ws.registerCli('gws', GWS, { accessToken: 'fixture' })
+      vi.mocked(client.googleGetStream)
+        .mockReset()
+        .mockImplementation(async function* (_tm, _url, onResponse) {
+          await ws.vfs.unlink(link)
+          await ws.vfs.symlink(link, replacement)
+          onResponse?.({ 'content-type': 'application/pdf' })
+          yield new TextEncoder().encode('new')
+        })
+      try {
+        const setup = await ws.shell(
+          'mkdir -p /work/inner/sub /other/sub && cd /work && echo original > inside.pdf && echo keep > keep.pdf && echo outside > /other/keep.pdf',
+        )
+        expect(setup.exitCode).toBe(0)
+        await ws.vfs.symlink(link, output.includes('..') ? '/work/inner/sub' : '/work/inside.pdf')
+        const result = await ws.shell(exportCmd + output)
+        expect(result.exitCode).toBe(5)
+        expect(result.stdoutText).toContain('Permission denied')
+        expect(DEC.decode(await ws.vfs.read('/work/inside.pdf'))).toBe('original\n')
+        expect(DEC.decode(await ws.vfs.read('/work/keep.pdf'))).toBe('keep\n')
+        expect(DEC.decode(await ws.vfs.read('/other/keep.pdf'))).toBe('outside\n')
+      } finally {
+        await ws.close()
+      }
+    },
+  )
+
   it('preserves output path checks and follows links before dotdot', async () => {
     vi.mocked(client.googleGetStream)
       .mockReset()

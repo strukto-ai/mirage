@@ -2800,7 +2800,9 @@ class Dispatcher:
         writes its destination as a write does, through a link at the
         final name; a rename moves the name itself. A copy whose two ends
         then name one file is refused: a backend that replaces its
-        destination would delete the source first.
+        destination would delete the source first. A write can pin an
+        ``expected_target`` across an await. Compare it to the final
+        destination of this same walk, after checking the typed path.
 
         Args:
             call (_Call): the walked op; its ``path`` becomes the target.
@@ -2831,6 +2833,10 @@ class Dispatcher:
             # The walk checked the link's own name; the link reaches a
             # path a machine may have changed.
             self._refuse_machine_changed(call.path.virtual)
+        if call.name == "write":
+            expected = call.kwargs.pop("expected_target", None)
+            if expected is not None and call.path.virtual != expected:
+                raise eacces(call.typed.virtual)
         if call.dst is not None:
             call.dst = call.kwargs["dst"] = call.slots[WHICH_DST][2]
             self._refuse_machine_changed(call.dst.virtual)
