@@ -1,0 +1,4 @@
+{"tableId":"tblFeatures000001","id":"fldName0000000001","name":"Name","type":"singleLineText","seq":0}
+{"tableId":"tblFeatures000001","id":"fldStatus00000001","name":"Status","type":"singleSelect","options":{"choices":[{"id":"selDone0000000001","name":"Done"}]},"seq":1}
+{"tableId":"tblFeatures000001","id":"fldPriority000001","name":"Priority","type":"number","options":{"precision":0},"seq":2}
+{"tableId":"tblBudget00000001","id":"fldLine0000000001","name":"Line","type":"singleLineText","seq":0}

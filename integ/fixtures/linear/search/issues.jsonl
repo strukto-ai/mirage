@@ -1,0 +1,3 @@
+{"teamId":"T1","id":"I1","identifier":"ENG-1","title":"Fix the login page","description":"","stateId":"S1","createdAt":"2026-04-02T00:00:00Z","updatedAt":"2026-04-02T00:00:00Z","seq":0}
+{"teamId":"T1","id":"I2","identifier":"ENG-2","title":"Write release notes","description":"","stateId":"S2","createdAt":"2026-04-02T00:00:00Z","updatedAt":"2026-04-02T00:00:00Z","seq":1}
+{"teamId":"T1","id":"I3","identifier":"ENG-3","title":"Docs","description":"Visit wombat.example.com first","stateId":"S1","createdAt":"2026-04-02T00:00:00Z","updatedAt":"2026-04-02T00:00:00Z","seq":2}

@@ -16,7 +16,7 @@ import uuid
 from typing import Any
 
 from mirage.accessor.outlook import OutlookAccessor, OutlookConfig
-from tests.fixtures.kit_fake import KitRun
+from tests.fixtures.kit_fake import Run
 
 # The routes a mailbox read reaches, as the fake declares them.
 FOLDERS = "/me/mailFolders"
@@ -26,7 +26,7 @@ MESSAGE = "/me/messages/:message"
 ATTACHMENTS = "/me/messages/:message/attachments"
 ATTACHMENT_VALUE = "/me/messages/:message/attachments/:attachment/$value"
 
-# The ids integ/fixtures/outlook/v1.json gives the folders the tests list.
+# The ids integ/fixtures/outlook/v1/ gives the folders the tests list.
 INBOX = "AAMkFolder-Inbox=="
 PROJECTS = "AAMkFolder-Projects=="
 ARCHIVE = "AAMkFolder-Archive=="
@@ -45,7 +45,7 @@ class OutlookMailbox:
 
     def __init__(self, origin: str) -> None:
         self.token = uuid.uuid4().hex
-        self.run = KitRun(origin, {"Authorization": f"Bearer {self.token}"})
+        self.run = Run(origin, {"Authorization": f"Bearer {self.token}"})
 
     async def reset(self, fixture: str = "v1") -> None:
         """Start the mailbox afresh from ``fixture``.

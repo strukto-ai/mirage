@@ -19,7 +19,7 @@ import pytest_asyncio
 
 from mirage.accessor.trello import TrelloAccessor
 from mirage.core.trello.config import TrelloConfig
-from tests.fixtures.kit_fake import KitRun
+from tests.fixtures.kit_fake import Run
 
 KEY = "unit-key"
 TOKEN = "unit-token"
@@ -51,7 +51,7 @@ class TrelloAccount:
     """One Trello account on the integ Trello fake, in the world a fixture
     seeds, and the reads a test checks it by.
 
-    The unit world (integ/fixtures/trello/unit.json): workspace Acme (w1)
+    The unit world (integ/fixtures/trello/unit/): workspace Acme (w1)
     with board Roadmap (b1: members alice m1 and bob m2, label bug lb1)
     and Secret (b2: list Todo l9, card Payroll c9); Roadmap's list Doing
     (l1) holds fix bug (c1, alice's, labelled bug, with two comments, the
@@ -67,7 +67,7 @@ class TrelloAccount:
     """
 
     def __init__(self, origin: str) -> None:
-        self.run = KitRun(origin, {})
+        self.run = Run(origin, {})
         self._accessors: list[TrelloAccessor] = []
 
     async def reset(self, fixture: str = FIXTURE) -> None:

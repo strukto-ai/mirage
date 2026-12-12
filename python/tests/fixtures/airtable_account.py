@@ -21,7 +21,7 @@ import pytest_asyncio
 
 from mirage.accessor.airtable import AirtableAccessor
 from mirage.core.airtable.config import AirtableConfig
-from tests.fixtures.kit_fake import KitRun
+from tests.fixtures.kit_fake import Run
 
 TOKEN = "patTest0000000001.secret"
 ROADMAP = "appRoadmapBase001"
@@ -43,7 +43,7 @@ RECORD = "/v0/:base/:table/:record"
 COMMENTS = "/v0/:base/:table/:record/comments"
 BASES = "/v0/meta/bases"
 TABLES = "/v0/meta/bases/:base/tables"
-# The world integ/fixtures/airtable/unit.json seeds: two bases, Features
+# The world integ/fixtures/airtable/unit/ seeds: two bases, Features
 # with seven records (the odd ones Done) and Q3 / Budget with one.
 FIXTURE = "unit"
 WRITES = {
@@ -63,7 +63,7 @@ class AirtableAccount:
     """
 
     def __init__(self, origin: str) -> None:
-        self.run = KitRun(origin, {"Authorization": f"Bearer {TOKEN}"})
+        self.run = Run(origin, {"Authorization": f"Bearer {TOKEN}"})
         # What was recorded before the run was last reloaded.
         self.earlier: list[dict[str, Any]] = []
 

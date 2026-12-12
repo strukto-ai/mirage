@@ -22,7 +22,7 @@ import pytest_asyncio
 from mirage.accessor.dropbox import DropboxAccessor
 from mirage.core.dropbox.client import DropboxTokenManager
 from mirage.vfs.dropbox.config import DropboxConfig
-from tests.fixtures.kit_fake import KitRun
+from tests.fixtures.kit_fake import Run
 
 TOKEN = "unit"
 
@@ -38,7 +38,7 @@ class DropboxAccount:
     """
 
     def __init__(self, origin: str) -> None:
-        self.run = KitRun(origin, {"Authorization": f"Bearer {TOKEN}"})
+        self.run = Run(origin, {"Authorization": f"Bearer {TOKEN}"})
 
     def accessor(self, root_path: str = "/") -> DropboxAccessor:
         """A Mirage accessor on this account.

@@ -15,7 +15,7 @@
 import { NotionAccessor } from '../../../src/accessor/notion.ts'
 import { HttpNotionTransport } from '../../../src/core/notion/client.ts'
 import { NotionConfig } from '../../../src/core/notion/config.ts'
-import { KitRun, type JsonValue } from '../../fixtures/kit_fake.ts'
+import { Run, type JsonValue } from '../../fixtures/kit_fake.ts'
 
 export const TOKEN = 'ntn_unit'
 const FIXTURE = 'unit'
@@ -25,7 +25,7 @@ export const DATA_SOURCE = '/v1/data_sources/:id'
 export const CHILDREN = '/v1/blocks/:id/children'
 export const QUERY = '/v1/data_sources/:id/query'
 export const SEARCH = '/v1/search'
-// The unit world's ids (integ/fixtures/notion/unit.json).
+// The unit world's ids (integ/fixtures/notion/unit/).
 export const TOP = 'aaaa1111-2222-3333-4444-555566667777'
 export const LONG = 'bbbb2222-3333-4444-5555-666677778888'
 export const LONG_TITLE = '会議'.repeat(100)
@@ -50,7 +50,7 @@ interface Listed {
  * One Notion workspace on the integ Notion fake, in the world a fixture seeds,
  * and the reads a test checks it by.
  *
- * The unit world (integ/fixtures/notion/unit.json): top pages Top1 (with a
+ * The unit world (integ/fixtures/notion/unit/): top pages Top1 (with a
  * paragraph and a child page whose title runs 200 characters), Demo page and
  * Roadmap; database Tasks (its one data source holding row Row-A, Priority 2,
  * with child page Child) and database Other (holding another Row-A). The
@@ -58,10 +58,10 @@ interface Listed {
  * toggle, Aside; database Tasks with row Fix bug.
  */
 export class NotionWorkspace {
-  readonly run: KitRun
+  readonly run: Run
 
   constructor(origin: string) {
-    this.run = new KitRun(origin, { Authorization: `Bearer ${TOKEN}` })
+    this.run = new Run(origin, { Authorization: `Bearer ${TOKEN}` })
   }
 
   /** Seed the run afresh with a fixture's world, under the token, and record. */

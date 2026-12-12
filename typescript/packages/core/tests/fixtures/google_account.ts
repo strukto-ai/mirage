@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { KitRun, type JsonValue } from './kit_fake.ts'
+import { Run, type JsonValue } from './kit_fake.ts'
 
 export const TOKEN = 'gws-integ-token'
 export const FILE_MIME = 'application/octet-stream'
@@ -112,11 +112,11 @@ export interface CalendarItem {
  * build, use it as it is.
  */
 export class GoogleAccount {
-  readonly run: KitRun
+  readonly run: Run
 
   /** @param origin the Workspace fake's origin. */
   constructor(origin: string) {
-    this.run = new KitRun(origin, { Authorization: `Bearer ${TOKEN}` })
+    this.run = new Run(origin, { Authorization: `Bearer ${TOKEN}` })
   }
 
   /** A mount config's fields signed in to this account, plus `fields`. */

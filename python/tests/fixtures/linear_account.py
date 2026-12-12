@@ -20,7 +20,7 @@ import pytest_asyncio
 
 from mirage.accessor.linear import LinearAccessor
 from mirage.core.linear.config import LinearConfig
-from tests.fixtures.kit_fake import KitRun
+from tests.fixtures.kit_fake import Run
 
 KEY = "lin_api_unit"
 FIXTURE = "unit"
@@ -36,7 +36,7 @@ class LinearAccount:
     """One Linear workspace on the integ Linear fake, in the world a
     fixture seeds, and the reads a test checks it by.
 
-    The unit world (integ/fixtures/linear/unit.json): Engineering (TEAM1,
+    The unit world (integ/fixtures/linear/unit/): Engineering (TEAM1,
     ENG) with states Todo (ST1) and In Review (ST2), labels bug (L1) and
     chore (L2), member Alice (USER1), project Mount (PROJ1), cycle Cycle 1
     (CYC1), document Spec (DOC1), and issues ENG-1 (ISSUE1: Alice's,
@@ -52,7 +52,7 @@ class LinearAccount:
     """
 
     def __init__(self, origin: str) -> None:
-        self.run = KitRun(origin, {"Authorization": KEY})
+        self.run = Run(origin, {"Authorization": KEY})
         self._accessors: list[LinearAccessor] = []
 
     async def reset(self, fixture: str = FIXTURE) -> None:

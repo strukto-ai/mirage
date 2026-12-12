@@ -16,7 +16,7 @@ import type { SQLInputValue } from 'node:sqlite'
 
 import { DifyAccessor } from '../../../src/accessor/dify.ts'
 import { DifyConfig } from '../../../src/vfs/dify/config.ts'
-import { KitRun, type JsonValue } from '../../fixtures/kit_fake.ts'
+import { Run, type JsonValue } from '../../fixtures/kit_fake.ts'
 
 export const KEY = 'unit-key'
 export const DATASET = 'dataset-1'
@@ -48,7 +48,7 @@ export interface DocumentRow {
  * One Dify knowledge base on the integ Dify fake, in the world the unit
  * fixture seeds, and the reads a test checks it by.
  *
- * The world (integ/fixtures/dify/unit.json): Quickstart (doc-1, slug
+ * The world (integ/fixtures/dify/unit/): Quickstart (doc-1, slug
  * guides/quickstart, 333 bytes, segments first and second), Auth (doc-7,
  * guides/auth), README.md (doc-6, no slug, no upload size), and four documents
  * Dify lists but Mirage hides: an archived API (doc-2), Draft still indexing
@@ -58,10 +58,10 @@ export interface DocumentRow {
  * nothing.
  */
 export class DifyDataset {
-  readonly run: KitRun
+  readonly run: Run
 
   constructor(origin: string) {
-    this.run = new KitRun(origin, { Authorization: `Bearer ${KEY}` })
+    this.run = new Run(origin, { Authorization: `Bearer ${KEY}` })
   }
 
   /** Seed the run afresh with a fixture's world and record its requests. */

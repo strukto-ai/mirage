@@ -1,0 +1,12 @@
+{"fromKind":"contacts","fromId":"101","toKind":"deals","toId":"301"}
+{"fromKind":"deals","fromId":"301","toKind":"contacts","toId":"101"}
+{"fromKind":"contacts","fromId":"102","toKind":"deals","toId":"302"}
+{"fromKind":"deals","fromId":"302","toKind":"contacts","toId":"102"}
+{"fromKind":"contacts","fromId":"101","toKind":"notes","toId":"501"}
+{"fromKind":"notes","fromId":"501","toKind":"contacts","toId":"101"}
+{"fromKind":"contacts","fromId":"101","toKind":"calls","toId":"601"}
+{"fromKind":"calls","fromId":"601","toKind":"contacts","toId":"101"}
+{"fromKind":"contacts","fromId":"101","toKind":"tickets","toId":"401"}
+{"fromKind":"tickets","fromId":"401","toKind":"contacts","toId":"101"}
+{"fromKind":"contacts","fromId":"101","toKind":"companies","toId":"201"}
+{"fromKind":"companies","fromId":"201","toKind":"contacts","toId":"101"}

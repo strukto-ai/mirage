@@ -8,8 +8,6 @@
   "sortPackageJson": false,
   "ignorePatterns": [
     "node_modules/",
-    "generated/",
-    "prisma/generated/",
     // Formats CODE here, not data. The case corpus is ~500 JSON files read by
     // the battery and by the case-targets gate, and reflowing them would rewrite
     // every one of them so that a behaviour diff is no longer legible next to a

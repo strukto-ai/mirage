@@ -15,7 +15,7 @@
 import { TrelloAccessor } from '../../../src/accessor/trello.ts'
 import { HttpTrelloTransport } from '../../../src/core/trello/client.ts'
 import { TrelloConfig } from '../../../src/core/trello/config.ts'
-import { KitRun, type JsonValue } from '../../fixtures/kit_fake.ts'
+import { Run, type JsonValue } from '../../fixtures/kit_fake.ts'
 
 export const KEY = 'unit-key'
 export const TOKEN = 'unit-token'
@@ -57,7 +57,7 @@ type Row = Record<string, JsonValue>
  * One Trello account on the integ Trello fake, in the world a fixture seeds,
  * and the reads a test checks it by.
  *
- * The unit world (integ/fixtures/trello/unit.json): workspace Acme (w1) with
+ * The unit world (integ/fixtures/trello/unit/): workspace Acme (w1) with
  * board Roadmap (b1: members alice m1 and bob m2, label bug lb1) and Secret
  * (b2: list Todo l9, card Payroll c9); Roadmap's list Doing (l1) holds fix bug
  * (c1, alice's, labelled bug, with two comments, the newer first), Write notes
@@ -67,10 +67,10 @@ type Row = Record<string, JsonValue>
  * Ship it c1) and Done (l2).
  */
 export class TrelloAccount {
-  readonly run: KitRun
+  readonly run: Run
 
   constructor(origin: string) {
-    this.run = new KitRun(origin, {})
+    this.run = new Run(origin, {})
   }
 
   /** Seed the run afresh with a fixture's world and record its requests. */

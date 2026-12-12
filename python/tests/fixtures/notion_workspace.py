@@ -19,7 +19,7 @@ import pytest_asyncio
 
 from mirage.accessor.notion import NotionAccessor
 from mirage.core.notion.config import NotionConfig
-from tests.fixtures.kit_fake import KitRun
+from tests.fixtures.kit_fake import Run
 
 TOKEN = "ntn_unit"
 FIXTURE = "unit"
@@ -29,7 +29,7 @@ DATA_SOURCE = "/v1/data_sources/:id"
 CHILDREN = "/v1/blocks/:id/children"
 QUERY = "/v1/data_sources/:id/query"
 SEARCH = "/v1/search"
-# The unit world's ids (integ/fixtures/notion/unit.json).
+# The unit world's ids (integ/fixtures/notion/unit/).
 TOP = "aaaa1111-2222-3333-4444-555566667777"
 LONG = "bbbb2222-3333-4444-5555-666677778888"
 LONG_TITLE = "会議" * 100
@@ -48,7 +48,7 @@ class NotionWorkspace:
     """One Notion workspace on the integ Notion fake, in the world a
     fixture seeds, and the reads a test checks it by.
 
-    The unit world (integ/fixtures/notion/unit.json): top pages Top1 (with
+    The unit world (integ/fixtures/notion/unit/): top pages Top1 (with
     a paragraph and a child page whose title runs 200 characters), Demo
     page and Roadmap; database Tasks (its one data source holding row
     Row-A, Priority 2, with child page Child) and database Other (holding
@@ -60,7 +60,7 @@ class NotionWorkspace:
     """
 
     def __init__(self, origin: str) -> None:
-        self.run = KitRun(origin, {"Authorization": f"Bearer {TOKEN}"})
+        self.run = Run(origin, {"Authorization": f"Bearer {TOKEN}"})
         self._accessors: list[NotionAccessor] = []
 
     async def reset(self, fixture: str = FIXTURE) -> None:

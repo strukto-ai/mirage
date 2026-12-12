@@ -21,14 +21,14 @@
 // fake cannot reproduce is a divergence from live Notion, never a golden to
 // regenerate.
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { start } from './server/kit/typescript/index.ts'
-import type { JsonValue } from './server/kit/typescript/index.ts'
-import { notionFake } from './server/notion/fake.ts'
+import { start, writeFixture } from '../world/typescript/src/kit/index.ts'
+import type { JsonValue } from '../world/typescript/src/kit/index.ts'
+import { notionFake } from '../world/typescript/src/services/notion/fake.ts'
 
 type Json = Record<string, JsonValue>
 
@@ -354,9 +354,8 @@ async function main(): Promise<void> {
   for (const user of corpus.users) byId.set(String(user.id), user)
   const rowById = new Map(rows.map((row) => [row.id, row]))
   const root = mkdtempSync(join(tmpdir(), 'notion-atlas-'))
-  mkdirSync(join(root, 'notion'))
-  writeFileSync(join(root, 'notion', `${FIXTURE}.json`), JSON.stringify(fixtureOf(corpus, rows)))
-  const fake = await start(notionFake, 0, FIXTURE, root)
+  writeFixture('notion', FIXTURE, root, fixtureOf(corpus, rows))
+  const fake = await start(notionFake, { fixture: FIXTURE, fixtureRoot: root })
   let failed = 0
   let skipped = 0
   try {

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { KitRun } from '../../../../core/tests/fixtures/kit_fake.ts'
+import { Run } from '../../../../core/tests/fixtures/kit_fake.ts'
 
 export const TOKEN = 'unit'
 
@@ -22,11 +22,11 @@ export const TOKEN = 'unit'
  * access token, so a mount configured with `TOKEN` lands on this account.
  */
 export class DropboxAccount {
-  readonly run: KitRun
+  readonly run: Run
 
   /** @param origin the Dropbox fake's origin. */
   constructor(origin: string) {
-    this.run = new KitRun(origin, { Authorization: `Bearer ${TOKEN}` })
+    this.run = new Run(origin, { Authorization: `Bearer ${TOKEN}` })
   }
 
   /** Upload `data` at `path`, replacing a file there. */

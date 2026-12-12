@@ -1,0 +1,4 @@
+{"boardId":"brd_roadmap","id":"lst_todo","name":"To Do","closed":false,"pos":16384,"seq":0}
+{"boardId":"brd_roadmap","id":"lst_doing","name":"In Progress","closed":false,"pos":32768,"seq":1}
+{"boardId":"brd_roadmap","id":"lst_done","name":"Done","closed":false,"pos":49152,"seq":2}
+{"boardId":"brd_ops","id":"lst_backlog","name":"Backlog","closed":false,"pos":16384,"seq":0}

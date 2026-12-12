@@ -1,0 +1,4 @@
+{"boardId":"brd_roadmap","id":"lbl_feature","name":"feature","color":"green","seq":0}
+{"boardId":"brd_roadmap","id":"lbl_bug","name":"bug","color":"red","seq":1}
+{"boardId":"brd_roadmap","id":"lbl_urgent","name":"urgent","color":"orange","seq":2}
+{"boardId":"brd_ops","id":"lbl_infra","name":"infra","color":"blue","seq":0}

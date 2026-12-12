@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { startWandb } from '../server/wandb/fake.ts'
-import { API_KEY } from '../server/wandb/store.ts'
+import { startWandb } from '../../world/typescript/src/services/wandb/fake.ts'
+import { API_KEY } from '../../world/typescript/src/services/wandb/store.ts'
 import { checkSchema } from './schema.ts'
 
 function uv(args: string[], label: string, timeout: number, env = process.env): Promise<string> {
@@ -29,8 +29,10 @@ function uv(args: string[], label: string, timeout: number, env = process.env): 
   })
 }
 
+const FIXTURES = fileURLToPath(new URL('../fixtures', import.meta.url))
+
 checkSchema()
-const server = await startWandb()
+const server = await startWandb(FIXTURES)
 try {
   for (const version of ['0.21.1', '0.29.0']) {
     const start = server.requests.length
