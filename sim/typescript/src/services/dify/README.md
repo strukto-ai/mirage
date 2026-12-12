@@ -14,7 +14,7 @@ A world is a folder of JSONL files, one file per table and one row per line:
 - A `binary` column takes base64 text.
 - A child row names its parent by the parent's key column, or sits in a list under its parent's row.
 
-Schema sha256: `f621a8787c21183f401ab2ee56e2799f5cc9eb67ccb12578387802538c9e8dbf`. A world that holds another digest in a
+Schema sha256: `aa30107828d4741787de6b584ab874fd73fc30cf56c76ea7fdd4169e51d4daee`. A world that holds another digest in a
 `schema.sha256` file beside its tables is refused.
 
 | File | Table | Key |

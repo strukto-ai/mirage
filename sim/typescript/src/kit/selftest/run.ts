@@ -20,7 +20,7 @@ import { runRowsTests } from './rows.ts'
 import { runSnapshotTests } from './snapshot.ts'
 import { runLifecycleTests } from './runs.ts'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { createConnection } from 'node:net'
 import type { ChildProcessByStdio } from 'node:child_process'
@@ -1063,6 +1063,25 @@ async function main(): Promise<void> {
       writeFileSync(join(pinned, SCHEMA_PIN), `${schemaDigest(join(HERE, 'schema.prisma'))}\n`)
       const same = await call(rooted, '/reset', { method: 'POST', body: { fixture: 'pinned' } })
       check('and one that pins this schema is 200', same.status === 200, JSON.stringify(same.json))
+      const source = readFileSync(join(HERE, 'schema.prisma'), 'utf8')
+      const rewired = join(rootDir, 'rewired.prisma')
+      writeFileSync(
+        rewired,
+        source
+          .replace(/env\("[^"]+"\)/, 'env("ANOTHER_DB_URL")')
+          .replace(/output\s*=\s*"[^"]+"/, 'output = "../elsewhere"'),
+      )
+      eq(
+        'a schema keeps its digest when its client moves and its database variable is renamed',
+        schemaDigest(rewired),
+        schemaDigest(join(HERE, 'schema.prisma')),
+      )
+      writeFileSync(rewired, source.replace('model Board {', 'model Board {\n  extra String?'))
+      check(
+        'and takes another when a model gains a column',
+        schemaDigest(rewired) !== schemaDigest(join(HERE, 'schema.prisma')),
+        schemaDigest(rewired),
+      )
     } finally {
       rooted.child.kill('SIGTERM')
       rmSync(rootDir, { recursive: true, force: true })
