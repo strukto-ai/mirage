@@ -17,7 +17,7 @@ repos:
               typescript/.*|
               integ/truth\.txt|
               integ/fixtures/.*|
-              sim/typescript/src/services/hf_hub/captured/.*
+              world/typescript/src/services/hf_hub/captured/.*
           )$
       - name: mixed-line-ending
         id: mixed-line-ending
@@ -27,7 +27,7 @@ repos:
               typescript/.*|
               integ/truth\.txt|
               integ/fixtures/.*|
-              sim/typescript/src/services/hf_hub/captured/.*
+              world/typescript/src/services/hf_hub/captured/.*
           )$
       - id: trailing-whitespace
         name: Remove trailing whitespaces
@@ -36,7 +36,7 @@ repos:
               typescript/.*|
               integ/truth\.txt|
               integ/fixtures/.*|
-              sim/typescript/src/services/hf_hub/captured/.*
+              world/typescript/src/services/hf_hub/captured/.*
           )$
       - id: check-toml
         name: Check toml
@@ -90,8 +90,8 @@ repos:
               test/data/cursor\.md|
               typescript/.*|
               integ/fixtures/.*|
-              sim/typescript/src/services/hf_hub/captured/.*|
-              sim/typescript/src/services/[^/]+/README\.md
+              world/typescript/src/services/hf_hub/captured/.*|
+              world/typescript/src/services/[^/]+/README\.md
           )$
 
   - repo: https://github.com/sphinx-contrib/sphinx-lint
@@ -156,25 +156,25 @@ repos:
         # type checks it.
         files: ^integ/(runtime/(run\.ts|microsandbox/.*\.ts)|fuse/discord\.ts|server/.*\.ts|hosting/.*\.ts|cloudflare/.*\.ts|access/.*\.ts|events/.*\.ts|wandb/.*\.ts|slack_atlas\.ts|airtable_atlas\.ts|scripts/capture_airtable_atlas\.ts|tsconfig(\.check)?\.json)$
         pass_filenames: false
-      - id: sim-format
-        name: Format (sim)
-        entry: sim/typescript/scripts/precommit-run.sh oxfmt --write
+      - id: world-format
+        name: Format (world)
+        entry: world/typescript/scripts/precommit-run.sh oxfmt --write
         language: system
-        files: ^sim/typescript/.*\.(ts|mts|js|mjs|cjs)$
+        files: ^world/typescript/.*\.(ts|mts|js|mjs|cjs)$
         pass_filenames: true
         require_serial: true
-      - id: sim-eslint
-        name: ESLint (sim)
-        entry: sim/typescript/scripts/precommit-run.sh eslint --fix --no-warn-ignored
+      - id: world-eslint
+        name: ESLint (world)
+        entry: world/typescript/scripts/precommit-run.sh eslint --fix --no-warn-ignored
         language: system
-        files: ^sim/typescript/.*\.(ts|mts|js|mjs|cjs)$
+        files: ^world/typescript/.*\.(ts|mts|js|mjs|cjs)$
         pass_filenames: true
         require_serial: true
-      - id: sim-typecheck
-        name: Type check (sim)
-        entry: bash -c 'cd sim/typescript && node ../../typescript/node_modules/typescript7/bin/tsc -p tsconfig.json'
+      - id: world-typecheck
+        name: Type check (world)
+        entry: bash -c 'cd world/typescript && node ../../typescript/node_modules/typescript7/bin/tsc -p tsconfig.json'
         language: system
-        files: ^sim/typescript/(src/.*\.ts|tsconfig\.json)$
+        files: ^world/typescript/(src/.*\.ts|tsconfig\.json)$
         pass_filenames: false
       - id: py-mypy
         name: Type check (mypy)

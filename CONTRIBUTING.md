@@ -49,10 +49,10 @@ pnpm install
 ```
 
 The Box and Dropbox unit tests on both hosts run against the fake servers
-(`sim/`), which need their generated Prisma clients:
+(`world/`), which need their generated Prisma clients:
 
 ```bash
-cd sim/typescript
+cd world/typescript
 pnpm run prisma:clients
 ```
 

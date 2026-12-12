@@ -34,7 +34,7 @@ REPLACEMENTS = {
         ".github/workflows/test_typescript.yml",
         "pnpm -r --no-bail typecheck",
     ),
-    "sim-typecheck": (
+    "world-typecheck": (
         ".github/workflows/test_typescript.yml",
         "pnpm -r --no-bail typecheck",
     ),

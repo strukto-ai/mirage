@@ -1017,7 +1017,7 @@ def selftest_fake_ports() -> None:
     another fake: a fake started without --port next to one that holds
     its default fails to bind, or answers as the wrong service."""
     defaults: dict[str, int] = {}
-    services = ROOT.parent / "sim" / "typescript" / "src" / "services"
+    services = ROOT.parent / "world" / "typescript" / "src" / "services"
     for config in sorted(services.glob("*/config.ts")):
         found = re.search(r"defaultPort:\s*(\d+)", config.read_text())
         if found is not None:

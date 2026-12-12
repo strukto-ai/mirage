@@ -103,9 +103,9 @@ importers:
       '@struktoai/mirage-server':
         specifier: workspace:*
         version: link:packages/server
-      '@struktoai/miragesim':
+      '@struktoai/mirageworld':
         specifier: workspace:*
-        version: link:../sim/typescript
+        version: link:../world/typescript
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.17
@@ -462,7 +462,7 @@ importers:
         specifier: ^0.1.0
         version: 0.1.0(patch_hash=99469ae5d18239b8df5dca4b9b2a3a292198afc2e16f229263342359c3e68ee7)
 
-  ../sim/typescript:
+  ../world/typescript:
     dependencies:
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.0

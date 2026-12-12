@@ -8,9 +8,9 @@ import {
   ListObjectsV2Command,
   S3Client,
 } from '@aws-sdk/client-s3'
-import { start } from '../../sim/typescript/src/kit/index.ts'
-import { slackFake } from '../../sim/typescript/src/services/slack/fake.ts'
-import type { C } from '../../sim/typescript/src/services/slack/config.ts'
+import { start } from '../../world/typescript/src/kit/index.ts'
+import { slackFake } from '../../world/typescript/src/services/slack/fake.ts'
+import type { C } from '../../world/typescript/src/services/slack/config.ts'
 
 interface Gate {
   entered: boolean

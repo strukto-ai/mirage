@@ -10,12 +10,12 @@ WORKDIR /mocks
 RUN git init -q /tmp/mirage \
   && git -C /tmp/mirage fetch -q --depth 1 https://github.com/strukto-ai/mirage "$MIRAGE_REF" \
   && git -C /tmp/mirage checkout -q FETCH_HEAD \
-  && cp -r /tmp/mirage/sim/typescript/src /tmp/mirage/integ/fixtures . \
+  && cp -r /tmp/mirage/world/typescript/src /tmp/mirage/integ/fixtures . \
   && rm -rf /tmp/mirage \
   && npm init -y && npm pkg set type=module \
   && npm install @prisma/client@6.19.3 prisma@6.19.3 tsx@4.20 moment@2.31.0 \
   && for service in linear airtable hubspot gws; do \
-    MIRAGESIM_DB_URL=file:/tmp/generate.db npx prisma generate --schema "src/services/$service/schema.prisma" || exit 1; \
+    MIRAGEWORLD_DB_URL=file:/tmp/generate.db npx prisma generate --schema "src/services/$service/schema.prisma" || exit 1; \
   done
 
 WORKDIR /app

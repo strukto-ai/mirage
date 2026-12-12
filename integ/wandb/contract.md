@@ -8,7 +8,7 @@ Run `pnpm run wandb:integ` from `integ/` after installing the Python and TypeScr
 workspace dependencies. It starts the mock on a loopback ephemeral port, executes
 `cases.json` in both languages, checks the API contract and streaming behavior,
 and closes the server. Set `MIRAGE_PYTHON` to choose a Python interpreter.
-`pnpm run sim serve wandb` in `sim/typescript` starts the standalone API on port
+`pnpm run world serve wandb` in `world/typescript` starts the standalone API on port
 5093; `--port` chooses another port (0 selects an ephemeral port). `--fixture` selects
 a fixture name and `--fixture-root` selects a root containing `wandb/<name>/`. The shared launcher
 accepts the same settings as `{"wandb":{"port":0,"fixture":"v1"}}`, including

@@ -30,7 +30,7 @@ from services import GOOGLE_KEY, MOCK_PORT
 
 logger = logging.getLogger(__name__)
 
-# Where the image keeps the mocks: sim/typescript of the Mirage repo.
+# Where the image keeps the mocks: world/typescript of the Mirage repo.
 MOCKS = Path(os.environ.get("MIRAGE_MOCKS", "/mocks"))
 
 
@@ -77,7 +77,7 @@ class Mock:
         containers, so an agent's own CLI and mount reach it too.
 
         Args:
-            service (str): the service, as ``miragesim list`` names
+            service (str): the service, as ``mirageworld list`` names
                 it.
             empty (dict): its data before any is loaded.
             port (int): the port it listens on.

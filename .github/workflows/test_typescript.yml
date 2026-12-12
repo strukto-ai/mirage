@@ -19,7 +19,7 @@ permissions:
       - examples/typescript/**
       - examples/browser/**
       - integ/**
-      - sim/**
+      - world/**
       # Pre-commit skips knip and integ-typecheck, so a hook definition
       # changing there has to reach this workflow to be checked at all.
       - .pre-commit-config.yaml
@@ -76,7 +76,7 @@ jobs:
               - 'examples/typescript/**'
               - 'examples/browser/**'
               - 'integ/**'
-              - 'sim/**'
+              - 'world/**'
               - '.pre-commit-config.yaml'
               - '.gitignore'
               - '.github/workflows/test_typescript.yml'
@@ -205,7 +205,7 @@ jobs:
 
       # integ is a workspace member, so `pnpm -r typecheck` reaches it, and its
       # fakes import Prisma clients generated into the gitignored
-      # sim/typescript/src/generated/. Without this every one of those imports is TS2307 and
+      # world/typescript/src/generated/. Without this every one of those imports is TS2307 and
       # the types they carry degrade to implicit any, which reads as dozens of
       # unrelated errors in files nobody touched. The core legs and rest (node's
       # tests) need the clients too: a service's unit tests start its integ
@@ -214,7 +214,7 @@ jobs:
       # `pnpm -C examples/typescript exec tsx ...`.
       - name: Generate the fakes' Prisma clients
         if: matrix.typecheck || startsWith(matrix.leg, 'core-') || matrix.leg == 'rest'
-        working-directory: sim/typescript
+        working-directory: world/typescript
         run: pnpm run prisma:clients
 
       # --no-bail: this is now the only place integ's own

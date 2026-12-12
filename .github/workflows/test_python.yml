@@ -14,7 +14,7 @@ permissions:
       - examples/data/**
       - examples/python/**
       - integ/**
-      - sim/**
+      - world/**
       - plugins/hermes/**
       # mypy reads these now. Without the entry a PR touching only a
       # generator would skip this workflow, which is the only place
@@ -27,7 +27,7 @@ permissions:
       - .github/workflows/test_python.yml
       - .github/actions/setup-uv/action.yml
       - .github/actions/setup-rust/action.yml
-      # The unit tests start the fakes (sim/typescript/), which are
+      # The unit tests start the fakes (world/typescript/), which are
       # installed from this lockfile by this action.
       - typescript/pnpm-lock.yaml
       - .github/actions/setup-node-pnpm/action.yml
@@ -82,7 +82,7 @@ jobs:
               - 'examples/data/**'
               - 'examples/python/**'
               - 'integ/**'
-              - 'sim/**'
+              - 'world/**'
               - 'plugins/hermes/**'
               - 'scripts/**'
               - '.pre-commit-config.yaml'
@@ -232,8 +232,8 @@ jobs:
             exit 1
           fi
 
-      # A service's unit tests run against its fake (sim/typescript/),
-      # which tests/fixtures/kit_fake.py starts through miragesim. The fakes import
+      # A service's unit tests run against its fake (world/typescript/),
+      # which tests/fixtures/kit_fake.py starts through mirageworld. The fakes import
       # no mirage package, so nothing is built: --ignore-scripts skips
       # core's Rust and wasm prepare hook, as the integ battery's own
       # install does when it is handed built packages.
@@ -247,7 +247,7 @@ jobs:
         run: pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Generate the fakes' Prisma clients
-        working-directory: sim/typescript
+        working-directory: world/typescript
         run: pnpm run prisma:clients
 
       - name: Run pytest (main suite)
@@ -272,12 +272,12 @@ jobs:
           # is where to look when a half's last minute runs on one worker.
           uv run pytest -n 4 --dist worksteal --shard=${{ matrix.shard }}/2 --durations=25 --cov --cov-report=json:"$RUNNER_TEMP/coverage.json"
 
-      # The Python half of miragesim: it starts a fake and drives its
+      # The Python half of mirageworld: it starts a fake and drives its
       # control routes. One half of the matrix runs it.
-      - name: Run pytest (miragesim)
+      - name: Run pytest (mirageworld)
         if: matrix.shard == 1
         working-directory: python
-        run: uv run pytest ../sim/python/tests -p no:cacheprovider
+        run: uv run pytest ../world/python/tests -p no:cacheprovider
 
       # Its missing_lines name what is left to test.
       - name: Upload this half's coverage
@@ -553,8 +553,8 @@ jobs:
           HERMES_PYTHON="$RUNNER_TEMP/hermes/.venv/bin/python"
           # hermes resolves a plugin inside its own locked versions, so a pin mirage-ai cannot meet fails here.
           uv export --frozen --project "$RUNNER_TEMP/hermes" --all-extras --no-hashes --no-emit-project -o "$RUNNER_TEMP/hermes-pins.txt"
-          # tests/conftest.py imports miragesim, a dev dependency of python/ that an install of `.` leaves out.
-          uv pip install --python "$HERMES_PYTHON" -c "$RUNNER_TEMP/hermes-pins.txt" . ../sim/python pytest
+          # tests/conftest.py imports mirageworld, a dev dependency of python/ that an install of `.` leaves out.
+          uv pip install --python "$HERMES_PYTHON" -c "$RUNNER_TEMP/hermes-pins.txt" . ../world/python pytest
           "$HERMES_PYTHON" -c "import agent.terminal_env_provider, tools.environments.base, mirage.agents.hermes"
           "$HERMES_PYTHON" - <<'PY'
           import importlib.util
@@ -591,12 +591,12 @@ jobs:
           PYTHONSAFEPATH: "1"
         run: |
           uv venv .venv-openenv
-          uv pip install --python .venv-openenv/bin/python . ../sim/python "openenv==$OPENENV_VERSION" pytest pytest-asyncio
+          uv pip install --python .venv-openenv/bin/python . ../world/python "openenv==$OPENENV_VERSION" pytest pytest-asyncio
           # The tests skip on a failed import, so a broken install fails here instead.
           .venv-openenv/bin/python -c "import openenv.core.env_server.mcp_types, openenv.core.rubrics, fastmcp"
           .venv-openenv/bin/python -m pytest tests/environments/openenv -p no:cacheprovider -rs
           uv venv .venv-antigravity
-          uv pip install --python .venv-antigravity/bin/python . ../sim/python "google-antigravity==$ANTIGRAVITY_VERSION" pytest pytest-asyncio
+          uv pip install --python .venv-antigravity/bin/python . ../world/python "google-antigravity==$ANTIGRAVITY_VERSION" pytest pytest-asyncio
           .venv-antigravity/bin/python -c "import google.antigravity.tools.tool_runner"
           .venv-antigravity/bin/python -m pytest tests/agents/antigravity -p no:cacheprovider -rs
 

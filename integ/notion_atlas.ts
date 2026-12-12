@@ -26,9 +26,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { start, writeFixture } from '../sim/typescript/src/kit/index.ts'
-import type { JsonValue } from '../sim/typescript/src/kit/index.ts'
-import { notionFake } from '../sim/typescript/src/services/notion/fake.ts'
+import { start, writeFixture } from '../world/typescript/src/kit/index.ts'
+import type { JsonValue } from '../world/typescript/src/kit/index.ts'
+import { notionFake } from '../world/typescript/src/services/notion/fake.ts'
 
 type Json = Record<string, JsonValue>
 
