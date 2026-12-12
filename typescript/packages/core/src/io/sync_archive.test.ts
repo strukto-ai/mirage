@@ -162,6 +162,35 @@ describe('encodeArchive', () => {
     expect((await collect(decodeArchive(archive)))[1]).toEqual(entry)
   })
 
+  it.each([70, 200])('refuses a %i KiB header past the frame limit', async (kib) => {
+    const entry = { type: 'symlink', path: 'a', target: 'x'.repeat(kib * 1024) } as const
+    await expect(collect(encodeArchive(control, [{ entry }]))).rejects.toEqual(
+      new SyncArchiveError('header_length'),
+    )
+  })
+
+  it('writes the body bytes it checked when the producer reuses its buffer', async () => {
+    const data = Buffer.alloc(40 * 1024, 7)
+    const sha256 = createHash('sha256').update(data).digest('hex')
+    // eslint-disable-next-line @typescript-eslint/require-await -- The producer yields one ready buffer.
+    async function* reused(): AsyncGenerator<Uint8Array> {
+      yield data
+      data.fill(0)
+    }
+    const entry = {
+      type: 'file',
+      path: 'f',
+      mode: 0o644,
+      mtimeNs: 1n,
+      size: data.byteLength,
+      sha256,
+    } as const
+    const archive = join(await collect(encodeArchive(control, [{ entry, body: reused() }])))
+    const events = await collect(decodeArchive(archive))
+    const body = join(events.flatMap((event) => (event.type === 'body' ? [event.data] : [])))
+    expect(Buffer.compare(body, Buffer.alloc(40 * 1024, 7))).toBe(0)
+  })
+
   it('writes what decodeArchive reads back', async () => {
     const body = enc.encode('hello\n')
     const sha256 = createHash('sha256').update(body).digest('hex')

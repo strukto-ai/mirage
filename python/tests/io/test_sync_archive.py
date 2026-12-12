@@ -126,6 +126,15 @@ async def test_encode_accepts_the_largest_canonical_header():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("kib", [70, 200])
+async def test_encode_refuses_a_header_past_the_frame_limit(kib):
+    entry = ArchiveSymlink(path="a", target="x" * kib * 1024)
+    with pytest.raises(SyncArchiveError) as refused:
+        await _collect(encode_archive(CONTROL, [ArchiveRecord(entry)]))
+    assert refused.value.reason == "header_length"
+
+
+@pytest.mark.asyncio
 async def test_encode_writes_what_decode_reads_back():
     body = b"hello\n"
     records = [

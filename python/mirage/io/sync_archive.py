@@ -25,13 +25,13 @@ from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from mirage.io.cooperative import chunks
+from mirage.io.cooperative import CHUNK_SIZE, chunks
 from mirage.io.errors import SyncArchiveError
-from mirage.io.stream import close_quietly
+from mirage.io.stream import close_quietly, ensure_stream
 from mirage.io.types import ByteSource
 from mirage.io.yield_budget import YieldBudget
 from mirage.rs.errors import StreamRefusal
-from mirage.rs.stream import OpenStream, close_stream, open_stream, run_stream
+from mirage.rs.stream import OpenStream, close_stream, open_stream
 
 # The most entries one archive may hold.
 ARCHIVE_ENTRY_LIMIT = 50_000
@@ -174,7 +174,12 @@ def _entry_of(header: dict[str, Any]) -> ArchiveEntry:
 def _events_in(stream: OpenStream, chunk: bytes) -> list[ArchiveEvent]:
     """Feed ``chunk`` to the decoder in one call and return its events,
     each body sliced out of ``chunk`` at the range the decoder named.
-    Mirrors TypeScript's ``eventsIn``."""
+    Mirrors TypeScript's ``eventsIn``.
+
+    Args:
+        stream (OpenStream): The ``msync_decode`` stream.
+        chunk (bytes): The archive's next bytes.
+    """
     events: list[ArchiveEvent] = []
     for header in json.loads(stream.feed(chunk)):
         kind = header["type"]
@@ -254,76 +259,82 @@ def _header_of(entry: ArchiveEntry) -> dict[str, Any]:
     return {"type": "remove", "path": entry.path}
 
 
-def _framed(header: dict[str, Any]) -> bytes:
+# msync_encode's input for one JSON header per call, the control record first.
+_HEADER_INPUT = 0
+# msync_encode's input for the next bytes of the current file's body.
+_BODY_INPUT = 1
+
+
+def _header_bytes(header: dict[str, Any]) -> bytes:
     try:
-        text = json.dumps(
+        return json.dumps(
             header, ensure_ascii=False, separators=(",", ":"), allow_nan=False
         ).encode()
     except ValueError as err:
         raise SyncArchiveError("field") from err
-    return len(text).to_bytes(4, "big") + text
 
 
-async def _framing(
-    control: ArchiveControl,
+async def _each_record(
     records: Iterable[ArchiveRecord] | AsyncIterable[ArchiveRecord],
-) -> AsyncIterator[bytes]:
-    yield _framed(
-        {
-            "type": "control",
-            "purpose": control.purpose,
-            "root": control.root,
-            "incarnation": control.incarnation,
-            "epoch": control.epoch,
-            "attempt": control.attempt,
-            "base": control.base,
-            "target": control.target,
-        }
-    )
+) -> AsyncGenerator[ArchiveRecord, None]:
+    """Each of ``records``, closing their source however encoding ends.
+
+    Args:
+        records (Iterable[ArchiveRecord] | AsyncIterable[ArchiveRecord]):
+            The entries to encode.
+    """
     if isinstance(records, AsyncIterable):
         async_records = aiter(records)
         try:
             async for record in async_records:
-                async with aclosing(_record_bytes(record)) as chunks:
-                    async for chunk in chunks:
-                        yield chunk
+                yield record
         finally:
             await close_quietly(async_records)
     else:
         sync_records = iter(records)
         try:
             for record in sync_records:
-                async with aclosing(_record_bytes(record)) as chunks:
-                    async for chunk in chunks:
-                        yield chunk
+                yield record
         finally:
             if isinstance(sync_records, Generator):
                 sync_records.close()
 
 
-async def _record_bytes(record: ArchiveRecord) -> AsyncGenerator[bytes, None]:
-    yield _framed(_header_of(record.entry))
+async def _record_bytes(
+    stream: OpenStream, record: ArchiveRecord, budget: YieldBudget
+) -> AsyncGenerator[bytes, None]:
+    """A record's header, then its body a piece at a time, each piece
+    checked by the encoder before it is yielded. Mirrors TypeScript's
+    ``recordBytes``.
+
+    Args:
+        stream (OpenStream): The ``msync_encode`` stream.
+        record (ArchiveRecord): The entry and, for a file, its body.
+        budget (YieldBudget): The encode's cooperative yield budget.
+    """
+    yield stream.feed_input(
+        _HEADER_INPUT, _header_bytes(_header_of(record.entry))
+    )
     remaining = (
         record.entry.size if isinstance(record.entry, ArchiveFile) else 0
     )
     body = record.body
-    if isinstance(body, bytes):
-        if len(body) != remaining:
-            raise SyncArchiveError("size")
-        if body:
-            yield body
-        return
+    if isinstance(body, bytes) and len(body) != remaining:
+        raise SyncArchiveError("size")
     if body is not None:
-        budget = YieldBudget()
-        body_chunks = aiter(body)
+        body_chunks = (
+            ensure_stream(body) if isinstance(body, bytes) else aiter(body)
+        )
         try:
             async for chunk in body_chunks:
                 await budget.run()
                 remaining -= len(chunk)
                 if remaining < 0:
                     raise SyncArchiveError("size")
-                if chunk:
-                    yield chunk
+                for offset in range(0, len(chunk), CHUNK_SIZE):
+                    piece = chunk[offset : offset + CHUNK_SIZE]
+                    stream.feed_input(_BODY_INPUT, piece)
+                    yield piece
         finally:
             await close_quietly(body_chunks)
     if remaining != 0:
@@ -343,11 +354,34 @@ async def encode_archive(
         records (Iterable[ArchiveRecord] | AsyncIterable[ArchiveRecord]):
             Its entries, each file's with its body.
     """
+    stream = open_stream("msync_encode", {})
+    budget = YieldBudget()
     try:
-        async with aclosing(
-            run_stream("msync_encode", {}, _framing(control, records))
-        ) as output:
-            async for chunk in output:
-                yield chunk
+        yield stream.feed_input(
+            _HEADER_INPUT,
+            _header_bytes(
+                {
+                    "type": "control",
+                    "purpose": control.purpose,
+                    "root": control.root,
+                    "incarnation": control.incarnation,
+                    "epoch": control.epoch,
+                    "attempt": control.attempt,
+                    "base": control.base,
+                    "target": control.target,
+                }
+            ),
+        )
+        async with aclosing(_each_record(records)) as each:
+            async for record in each:
+                await budget.run()
+                async with aclosing(
+                    _record_bytes(stream, record, budget)
+                ) as pieces:
+                    async for piece in pieces:
+                        yield piece
+        yield stream.finish()
     except StreamRefusal as err:
         raise _refusal_of(err) from err
+    finally:
+        await close_stream(stream)

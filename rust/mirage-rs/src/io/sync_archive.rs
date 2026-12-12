@@ -10,10 +10,11 @@
 //! known good once the stream finishes; `finish` then writes the archive's
 //! own SHA-256 in hex, its transfer digest.
 //!
-//! `msync_encode` reads records in a framing: each is a four-byte big-endian
-//! length, a JSON header, and for a file the body bytes its `size` counts,
-//! the control record first. It writes the archive, its end record on
-//! `finish`.
+//! `msync_encode` reads two inputs through `feed_input`: `HEADER_INPUT`, one
+//! JSON header per call, the control record first; and `BODY_INPUT`, the
+//! next bytes of the current file's body, which it checks and the host
+//! writes itself. A call on the wrong input is refused by the archive's
+//! rules. It writes each header's record, and the end record on `finish`.
 
 use std::io::Write;
 
@@ -86,110 +87,68 @@ impl Stream for Decode {
     }
 }
 
+/// `msync_encode`'s input for one JSON header per call, the control record first.
+const HEADER_INPUT: usize = 0;
+/// `msync_encode`'s input for the next bytes of the current file's body.
+const BODY_INPUT: usize = 1;
+
 pub(crate) fn open_encode(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     no_options(config)?;
-    Ok(Box::new(Encode {
-        state: State::Length,
-        pending: Vec::new(),
-        encoder: None,
-    }))
+    Ok(Box::new(Encode(None)))
 }
 
-enum State {
-    Length,
-    Header(usize),
-    Body(u64),
-}
-
-struct Encode {
-    state: State,
-    pending: Vec<u8>,
-    encoder: Option<Encoder>,
-}
-
-impl Encode {
-    fn record(&mut self, raw: &[u8], out: &mut Vec<u8>) -> Result<(), StreamError> {
-        let header: Value =
-            serde_json::from_slice(raw).map_err(|_| malformed("a header is not JSON"))?;
-        let header = header
-            .as_object()
-            .ok_or_else(|| malformed("a header is not an object"))?;
-        match &mut self.encoder {
-            None => {
-                let control = control_of(header)?;
-                self.encoder = Some(Encoder::new(&control, out).map_err(refused)?);
-                self.state = State::Length;
-            }
-            Some(encoder) => {
-                let entry = entry_of(header)?;
-                encoder.entry(&entry, out).map_err(refused)?;
-                self.state = match entry {
-                    Entry::File(file) if file.size > 0 => State::Body(file.size),
-                    _ => State::Length,
-                };
-            }
-        }
-        Ok(())
-    }
-}
+/// The archive being written, from its control record on.
+struct Encode(Option<Encoder>);
 
 impl Stream for Encode {
-    fn feed(&mut self, mut input: &[u8], out: &mut Vec<u8>) -> Result<(), StreamError> {
-        while !input.is_empty() {
-            match self.state {
-                State::Length => {
-                    let take = (4 - self.pending.len()).min(input.len());
-                    self.pending.extend_from_slice(&input[..take]);
-                    input = &input[take..];
-                    if self.pending.len() == 4 {
-                        let length = u32::from_be_bytes([
-                            self.pending[0],
-                            self.pending[1],
-                            self.pending[2],
-                            self.pending[3],
-                        ]) as usize;
-                        if length == 0 || length > msync::FRAME_BYTES as usize {
-                            return Err(refused(Reason::HeaderLength));
-                        }
-                        self.pending.clear();
-                        self.state = State::Header(length);
-                    }
-                }
-                State::Header(length) => {
-                    let take = (length - self.pending.len()).min(input.len());
-                    self.pending.extend_from_slice(&input[..take]);
-                    input = &input[take..];
-                    if self.pending.len() == length {
-                        let raw = std::mem::take(&mut self.pending);
-                        self.record(&raw, out)?;
-                    }
-                }
-                State::Body(left) => {
-                    let take = (left.min(input.len() as u64)) as usize;
-                    let chunk = &input[..take];
-                    input = &input[take..];
-                    let encoder = self.encoder.as_mut().ok_or(refused(Reason::Order))?;
-                    encoder.body(chunk).map_err(refused)?;
-                    out.extend_from_slice(chunk);
-                    let left = left - take as u64;
-                    self.state = if left == 0 {
-                        State::Length
-                    } else {
-                        State::Body(left)
-                    };
-                }
+    fn feed(&mut self, _input: &[u8], _out: &mut Vec<u8>) -> Result<(), StreamError> {
+        Err(StreamError::new(
+            "msync_encode reads a header or a body through feed_input",
+        ))
+    }
+
+    fn feed_input(
+        &mut self,
+        index: usize,
+        input: &[u8],
+        out: &mut Vec<u8>,
+    ) -> Result<(), StreamError> {
+        match (index, &mut self.0) {
+            (HEADER_INPUT, None) => {
+                let control = control_of(&header_of(input)?)?;
+                self.0 = Some(Encoder::new(&control, out).map_err(refused)?);
+            }
+            (HEADER_INPUT, Some(encoder)) => {
+                let entry = entry_of(&header_of(input)?)?;
+                encoder.entry(&entry, out).map_err(refused)?;
+            }
+            (BODY_INPUT, Some(encoder)) => encoder.body(input).map_err(refused)?,
+            (BODY_INPUT, None) => return Err(refused(Reason::Order)),
+            _ => {
+                return Err(StreamError::new(format!(
+                    "msync_encode has no input {index}"
+                )));
             }
         }
         Ok(())
     }
 
     fn finish(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
-        if !matches!(self.state, State::Length) || !self.pending.is_empty() {
-            return Err(refused(Reason::Truncated));
-        }
-        let encoder = self.encoder.take().ok_or(refused(Reason::Truncated))?;
+        let encoder = self.0.take().ok_or(refused(Reason::Truncated))?;
         encoder.finish(out).map_err(refused)?;
         Ok(())
+    }
+}
+
+/// One header input, at most `FRAME_BYTES` of JSON naming an object.
+fn header_of(input: &[u8]) -> Result<Map<String, Value>, StreamError> {
+    if !(1..=msync::FRAME_BYTES as usize).contains(&input.len()) {
+        return Err(refused(Reason::HeaderLength));
+    }
+    match serde_json::from_slice(input) {
+        Ok(Value::Object(header)) => Ok(header),
+        Ok(_) => Err(malformed("a header is not an object")),
+        Err(_) => Err(malformed("a header is not JSON")),
     }
 }
 
@@ -356,39 +315,38 @@ mod tests {
     const INCARNATION: &str = "0123456789abcdef0123456789abcdef";
     const EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
-    fn framed(header: &[u8]) -> Vec<u8> {
-        let mut out = (header.len() as u32).to_be_bytes().to_vec();
-        out.extend_from_slice(header);
-        out
-    }
+    type Record = (String, Vec<u8>);
 
-    fn record(header: &str, body: &[u8]) -> Vec<u8> {
-        let mut out = framed(header.as_bytes());
-        out.extend_from_slice(body);
-        out
+    fn record(header: &str, body: &[u8]) -> Record {
+        (header.to_owned(), body.to_vec())
     }
 
     fn sha(bytes: &[u8]) -> String {
         Digest::of(bytes).to_string()
     }
 
-    fn encode(records: &[Vec<u8>], chunk: usize) -> Result<Vec<u8>, StreamError> {
+    /// Encodes `records` as a host does: each header in one call, each body
+    /// in `chunk`-byte calls, the host writing the body bytes itself.
+    fn encode(records: &[Record], chunk: usize) -> Result<Vec<u8>, StreamError> {
         let mut stream = open_encode(b"{}")?;
-        let input: Vec<u8> = records.concat();
         let mut out = Vec::new();
-        for piece in input.chunks(chunk.max(1)) {
-            stream.feed(piece, &mut out)?;
+        for (header, body) in records {
+            stream.feed_input(HEADER_INPUT, header.as_bytes(), &mut out)?;
+            for piece in body.chunks(chunk.max(1)) {
+                stream.feed_input(BODY_INPUT, piece, &mut out)?;
+                out.extend_from_slice(piece);
+            }
         }
         stream.finish(&mut out)?;
         Ok(out)
     }
 
-    /// Decodes `archive` fed in `chunk`-byte pieces into the framed records
-    /// it holds, each body's bytes taken from the piece at the range its
-    /// event names, and its transfer digest.
-    fn decode(archive: &[u8], chunk: usize) -> Result<(Vec<u8>, String), StreamError> {
+    /// Decodes `archive` fed in `chunk`-byte pieces into the records it
+    /// holds, each body's bytes taken from the piece at the range its event
+    /// names, and its transfer digest.
+    fn decode(archive: &[u8], chunk: usize) -> Result<(Vec<Record>, String), StreamError> {
         let mut stream = open_decode(b"{}")?;
-        let mut records = Vec::new();
+        let mut records: Vec<Record> = Vec::new();
         for piece in archive.chunks(chunk.max(1)) {
             let mut out = Vec::new();
             stream.feed(piece, &mut out)?;
@@ -398,10 +356,11 @@ mod tests {
                     Some("body") => {
                         let offset = event["offset"].as_u64().unwrap() as usize;
                         let length = event["length"].as_u64().unwrap() as usize;
-                        records.extend_from_slice(&piece[offset..offset + length]);
+                        let (_, body) = records.last_mut().expect("a body after its file");
+                        body.extend_from_slice(&piece[offset..offset + length]);
                     }
                     Some("end") => {}
-                    _ => records.extend(framed(&serde_json::to_vec(&event).unwrap())),
+                    _ => records.push((event.to_string(), Vec::new())),
                 }
             }
         }
@@ -410,7 +369,7 @@ mod tests {
         Ok((records, String::from_utf8(digest).unwrap()))
     }
 
-    fn apply_records() -> Vec<Vec<u8>> {
+    fn apply_records() -> Vec<Record> {
         let control = format!(
             r#"{{"type":"control","purpose":"apply","root":"{ROOT}","incarnation":"{INCARNATION}","base":3,"target":4}}"#
         );
@@ -447,7 +406,7 @@ mod tests {
             assert_eq!(encode(&records, chunk).expect("encodes"), archive);
             let (decoded, digest) = decode(&archive, chunk).expect("decodes");
             assert_eq!(digest, sha(&archive), "chunk {chunk}");
-            assert_eq!(encode(&[decoded], 4096).unwrap(), archive, "chunk {chunk}");
+            assert_eq!(encode(&decoded, 4096).unwrap(), archive, "chunk {chunk}");
         }
     }
 
@@ -523,6 +482,55 @@ mod tests {
             decode(&trailing, 16).unwrap_err().message,
             "msync: trailing"
         );
+    }
+
+    /// An encoder that took the headers of `apply_records` through `a/f`,
+    /// whose six body bytes are now due.
+    fn awaiting_a_body() -> Box<dyn Stream> {
+        let mut stream = open_encode(b"{}").unwrap();
+        for (header, _) in &apply_records()[..3] {
+            stream
+                .feed_input(HEADER_INPUT, header.as_bytes(), &mut Vec::new())
+                .unwrap();
+        }
+        stream
+    }
+
+    #[test]
+    fn a_call_on_the_wrong_input_is_refused() {
+        let refusal = |result: Result<(), StreamError>| result.unwrap_err().message;
+        let out = &mut Vec::new();
+        let next = apply_records()[3].0.clone();
+        let mut fresh = open_encode(b"{}").unwrap();
+        assert_eq!(
+            refusal(fresh.feed_input(BODY_INPUT, b"x", out)),
+            "msync: order"
+        );
+        assert_eq!(
+            refusal(awaiting_a_body().feed_input(HEADER_INPUT, next.as_bytes(), out)),
+            "msync: size"
+        );
+        assert_eq!(
+            refusal(awaiting_a_body().feed_input(BODY_INPUT, b"hello\n!", out)),
+            "msync: size"
+        );
+        assert_eq!(refusal(awaiting_a_body().finish(out)), "msync: size");
+        assert_eq!(
+            refusal(awaiting_a_body().feed_input(2, b"x", out)),
+            "msync_encode has no input 2"
+        );
+        assert!(refusal(awaiting_a_body().feed(b"x", out)).contains("feed_input"));
+    }
+
+    #[test]
+    fn a_header_past_the_frame_limit_is_refused() {
+        let out = &mut Vec::new();
+        let long = vec![b' '; msync::FRAME_BYTES as usize + 1];
+        for header in [&long[..], b""] {
+            let mut stream = open_encode(b"{}").unwrap();
+            let err = stream.feed_input(HEADER_INPUT, header, out).unwrap_err();
+            assert_eq!(err.message, "msync: header_length");
+        }
     }
 
     #[test]

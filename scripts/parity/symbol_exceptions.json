@@ -2147,6 +2147,11 @@
     "loggers": "The loggers handed out, one per name. Python's standard logging module provides this: logging's manager keeps them.",
     "settings": "The level, per-name levels and sink in force. Python's standard logging module provides this: they live on the loggers and their handlers."
    }
+  },
+  "io/sync_archive": {
+   "python_only": {
+    "_each_record": "Closes the records' source, an async iterator or a sync generator, however encoding ends; TypeScript's for-await closes either on its own."
+   }
   }
  }
 }

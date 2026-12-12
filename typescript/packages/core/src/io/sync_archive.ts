@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { StreamRefusal } from '../rs/errors.ts'
-import { closeStream, openStream, type OpenStream, runStream } from '../rs/stream.ts'
-import { chunks } from './cooperative.ts'
+import { closeStream, openStream, type OpenStream } from '../rs/stream.ts'
+import { CHUNK_SIZE, chunks } from './cooperative.ts'
 import { SyncArchiveError } from './errors.ts'
 import { YieldBudget } from './yield_budget.ts'
 
@@ -233,44 +233,45 @@ function headerOf(entry: ArchiveEntry): Record<string, string | number> {
   }
 }
 
-function framed(header: Record<string, string | number | null>): Uint8Array {
-  const text = encoder.encode(
+/** `msync_encode`'s input for one JSON header per call, the control record first. */
+const HEADER_INPUT = 0
+
+/** `msync_encode`'s input for the next bytes of the current file's body. */
+const BODY_INPUT = 1
+
+function headerBytes(header: Record<string, string | number | null>): Uint8Array {
+  return encoder.encode(
     JSON.stringify(header, (_key, value: unknown) => {
       if (typeof value === 'number' && !Number.isFinite(value)) throw new SyncArchiveError('field')
       return value
     }),
   )
-  const out = new Uint8Array(4 + text.byteLength)
-  new DataView(out.buffer).setUint32(0, text.byteLength)
-  out.set(text, 4)
-  return out
 }
 
-async function* framing(
-  control: ArchiveControl,
-  records: Iterable<ArchiveRecord> | AsyncIterable<ArchiveRecord>,
+/**
+ * A record's header, then its body a piece at a time: each piece is copied
+ * before the encoder checks it, so the bytes yielded are the bytes it
+ * checked whatever the producer does with its buffer afterwards.
+ */
+async function* recordBytes(
+  stream: OpenStream,
+  record: ArchiveRecord,
+  budget: YieldBudget,
 ): AsyncGenerator<Uint8Array> {
-  yield framed({ ...control })
-  for await (const record of records) yield* recordBytes(record)
-}
-
-async function* recordBytes(record: ArchiveRecord): AsyncGenerator<Uint8Array> {
-  yield framed(headerOf(record.entry))
+  yield stream.feedInput(HEADER_INPUT, headerBytes(headerOf(record.entry)))
   let remaining = record.entry.type === 'file' ? record.entry.size : 0
   const body = record.body
-  if (body instanceof Uint8Array) {
-    if (body.byteLength !== remaining) throw new SyncArchiveError('size')
-    if (body.byteLength > 0) yield body
-    return
-  }
-  if (body !== undefined) {
-    const budget = new YieldBudget()
-    for await (const chunk of body) {
-      const turn = budget.run()
-      if (turn !== undefined) await turn
-      remaining -= chunk.byteLength
-      if (remaining < 0) throw new SyncArchiveError('size')
-      if (chunk.byteLength > 0) yield chunk
+  if (body instanceof Uint8Array && body.byteLength !== remaining)
+    throw new SyncArchiveError('size')
+  for await (const chunk of body instanceof Uint8Array ? [body] : (body ?? [])) {
+    const turn = budget.run()
+    if (turn !== undefined) await turn
+    remaining -= chunk.byteLength
+    if (remaining < 0) throw new SyncArchiveError('size')
+    for (let offset = 0; offset < chunk.byteLength; offset += CHUNK_SIZE) {
+      const piece = new Uint8Array(chunk.subarray(offset, offset + CHUNK_SIZE))
+      stream.feedInput(BODY_INPUT, piece)
+      yield piece
     }
   }
   if (remaining !== 0) throw new SyncArchiveError('size')
@@ -289,9 +290,19 @@ export async function* encodeArchive(
   control: ArchiveControl,
   records: Iterable<ArchiveRecord> | AsyncIterable<ArchiveRecord>,
 ): AsyncGenerator<Uint8Array> {
+  const stream = await openStream('msync_encode', {})
+  const budget = new YieldBudget()
   try {
-    yield* runStream('msync_encode', {}, framing(control, records))
+    yield stream.feedInput(HEADER_INPUT, headerBytes({ ...control }))
+    for await (const record of records) {
+      const turn = budget.run()
+      if (turn !== undefined) await turn
+      yield* recordBytes(stream, record, budget)
+    }
+    yield stream.finish()
   } catch (err) {
     throw refusalOf(err)
+  } finally {
+    await closeStream(stream)
   }
 }
