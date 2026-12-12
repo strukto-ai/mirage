@@ -35,7 +35,7 @@ class MirageEnvGroupBuilder(EnvGroupBuilder):
 
     Args:
         task (MirageTask): Harbor-compatible Mirage task definition.
-        servers (ServerPool): Shared pool of ``mirage-sim`` backends.
+        servers (ServerPool): Shared pool of ``miragesim`` backends.
         model_name (str): Target Tinker model identifier.
         renderer_name (str | None): Optional renderer override.
         max_turns (int): Maximum agent turns per episode.

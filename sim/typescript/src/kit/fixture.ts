@@ -127,7 +127,7 @@ export function writeFixture(
 // A root of its own holding one world with no tables, so a fake started
 // without a root reads its fixture as every other does. The caller removes it.
 export function emptyRoot(service: string): string {
-  const root = mkdtempSync(join(tmpdir(), 'mirage-sim-empty-'))
+  const root = mkdtempSync(join(tmpdir(), 'miragesim-empty-'))
   mkdirSync(join(root, service, DEFAULT_FIXTURE), { recursive: true })
   return root
 }

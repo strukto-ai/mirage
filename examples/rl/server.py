@@ -20,7 +20,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import aiohttp
-import mirage_sim
+import miragesim
 
 from examples.rl.constants import (
     ANNOUNCE_RE,
@@ -39,7 +39,7 @@ def announce_token(service: str) -> str:
     """Map an ``integ`` service name to its ``<SERVICE>_URL`` env key.
 
     Args:
-        service (str): Service name, as ``mirage-sim list`` prints it.
+        service (str): Service name, as ``miragesim list`` prints it.
 
     Returns:
         str: Uppercase environment variable name ending in ``_URL``.
@@ -68,7 +68,7 @@ def parse_endpoints(entries: Sequence[str]) -> dict[str, str]:
 
 
 class ServerPool:
-    """Pool of ``mirage-sim`` backends allocating isolated per-run endpoints.
+    """Pool of ``miragesim`` backends allocating isolated per-run endpoints.
 
     Supports multiple backend services within a single episode. When a
     service is not open yet, callers wait for it to boot (or become healthy
@@ -160,8 +160,8 @@ class ServerPool:
         self, service: str, fixture: str, expected_token: str
     ) -> str:
         proc = await asyncio.create_subprocess_exec(
-            *mirage_sim.command(service, self._fixture_root, fixture=fixture),
-            cwd=mirage_sim.home(),
+            *miragesim.command(service, self._fixture_root, fixture=fixture),
+            cwd=miragesim.home(),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )

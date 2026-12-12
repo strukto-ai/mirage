@@ -19,8 +19,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, TypeVar
 
-import mirage_sim
-from mirage_sim import Run, run_token
+import miragesim
+from miragesim import Run, run_token
 
 FIXTURES = Path(__file__).resolve().parents[3] / "integ" / "fixtures"
 T = TypeVar("T")
@@ -39,12 +39,12 @@ def serve(service: str) -> Iterator[str]:
     cannot carry a run's path; any other token routes as before.
 
     Args:
-        service (str): the service, as ``mirage-sim list`` names it.
+        service (str): the service, as ``miragesim list`` names it.
     """
-    with mirage_sim.serve(
+    with miragesim.serve(
         service,
         FIXTURES,
-        env={mirage_sim.RUN_TOKEN_ENV: mirage_sim.RUN_TOKENS},
+        env={miragesim.RUN_TOKEN_ENV: miragesim.RUN_TOKENS},
     ) as origin:
         yield origin
 

@@ -233,7 +233,7 @@ jobs:
           fi
 
       # A service's unit tests run against its fake (sim/typescript/),
-      # which tests/fixtures/kit_fake.py starts through mirage-sim. The fakes import
+      # which tests/fixtures/kit_fake.py starts through miragesim. The fakes import
       # no mirage package, so nothing is built: --ignore-scripts skips
       # core's Rust and wasm prepare hook, as the integ battery's own
       # install does when it is handed built packages.
@@ -272,9 +272,9 @@ jobs:
           # is where to look when a half's last minute runs on one worker.
           uv run pytest -n 4 --dist worksteal --shard=${{ matrix.shard }}/2 --durations=25 --cov --cov-report=json:"$RUNNER_TEMP/coverage.json"
 
-      # The Python half of mirage-sim: it starts a fake and drives its
+      # The Python half of miragesim: it starts a fake and drives its
       # control routes. One half of the matrix runs it.
-      - name: Run pytest (mirage-sim)
+      - name: Run pytest (miragesim)
         if: matrix.shard == 1
         working-directory: python
         run: uv run pytest ../sim/python/tests -p no:cacheprovider
@@ -553,7 +553,7 @@ jobs:
           HERMES_PYTHON="$RUNNER_TEMP/hermes/.venv/bin/python"
           # hermes resolves a plugin inside its own locked versions, so a pin mirage-ai cannot meet fails here.
           uv export --frozen --project "$RUNNER_TEMP/hermes" --all-extras --no-hashes --no-emit-project -o "$RUNNER_TEMP/hermes-pins.txt"
-          # tests/conftest.py imports mirage-sim, a dev dependency of python/ that an install of `.` leaves out.
+          # tests/conftest.py imports miragesim, a dev dependency of python/ that an install of `.` leaves out.
           uv pip install --python "$HERMES_PYTHON" -c "$RUNNER_TEMP/hermes-pins.txt" . ../sim/python pytest
           "$HERMES_PYTHON" -c "import agent.terminal_env_provider, tools.environments.base, mirage.agents.hermes"
           "$HERMES_PYTHON" - <<'PY'

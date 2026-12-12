@@ -98,7 +98,7 @@ async def create_mirage_rollout(
     Args:
         task (MirageTask): Task definition pointing at ``environment/`` and
             ``tests/``.
-        servers (ServerPool): Shared pool of ``mirage-sim`` backends.
+        servers (ServerPool): Shared pool of ``miragesim`` backends.
 
     Returns:
         MirageRollout: Seeded Mirage workspace on its default session.
@@ -134,7 +134,7 @@ async def create_episode_workspace(
     Args:
         task (MirageTask): Task definition pointing at ``environment/`` and
             ``tests/``.
-        servers (ServerPool): Shared pool of ``mirage-sim`` backends.
+        servers (ServerPool): Shared pool of ``miragesim`` backends.
 
     Returns:
         Workspace: Seeded Mirage workspace ready for ``MirageOpenEnv``.

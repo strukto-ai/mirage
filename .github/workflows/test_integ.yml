@@ -734,7 +734,7 @@ jobs:
       - name: Generate the Slack fixture client
         working-directory: sim/typescript
         env:
-          MIRAGE_SIM_DB_URL: file:/tmp/mirage-hosting-schema.db
+          MIRAGESIM_DB_URL: file:/tmp/mirage-hosting-schema.db
         run: pnpm exec prisma generate --schema src/services/slack/schema.prisma
       - name: Start MinIO
         run: |
@@ -2262,7 +2262,7 @@ jobs:
         if: env.NEEDS_GDRIVE == '1'
         working-directory: sim/typescript
         env:
-          MIRAGE_SIM_DB_URL: file:/tmp/mirage-generate.db
+          MIRAGESIM_DB_URL: file:/tmp/mirage-generate.db
         run: |
           pnpm exec prisma generate --schema src/services/gws/schema.prisma
           nohup pnpm exec tsx src/cli.ts serve gws --port 19999 \

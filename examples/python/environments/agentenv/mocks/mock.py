@@ -77,7 +77,7 @@ class Mock:
         containers, so an agent's own CLI and mount reach it too.
 
         Args:
-            service (str): the service, as ``mirage-sim list`` names
+            service (str): the service, as ``miragesim list`` names
                 it.
             empty (dict): its data before any is loaded.
             port (int): the port it listens on.

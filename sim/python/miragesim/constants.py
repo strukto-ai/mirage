@@ -12,18 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage_sim.constants import RUN_TOKEN_ENV, RUN_TOKENS
-from mirage_sim.process import command, home, serve, start, stop
-from mirage_sim.run import Run, run_token
+import re
 
-__all__ = [
-    "RUN_TOKENS",
-    "RUN_TOKEN_ENV",
-    "Run",
-    "command",
-    "home",
-    "run_token",
-    "serve",
-    "start",
-    "stop",
-]
+HOME_ENV = "MIRAGESIM_HOME"
+RUN_TOKEN_ENV = "MIRAGE_RUN_TOKEN_PATTERN"
+RUN_TOKENS = "^run:(?<run>[^:]+):(?<tenant>[^:]+)$"
+ANNOUNCE_RE = re.compile(r"^([A-Z0-9_]+_URL)=(\S+)$")
+START_SECONDS = 20
+STOP_SECONDS = 5
+SETUP_HEADER = "X-Kit-Setup"

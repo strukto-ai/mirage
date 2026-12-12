@@ -43,7 +43,7 @@ export interface PoolOptions<C extends MinimalClient> {
   ctor: ClientCtor<C>
 }
 
-const SCHEMA_ENV = 'MIRAGE_SIM_DB_URL'
+const SCHEMA_ENV = 'MIRAGESIM_DB_URL'
 
 function prismaBin(): string {
   return createRequire(import.meta.url).resolve('prisma/build/index.js')

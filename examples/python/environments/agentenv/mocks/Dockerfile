@@ -15,7 +15,7 @@ RUN git init -q /tmp/mirage \
   && npm init -y && npm pkg set type=module \
   && npm install @prisma/client@6.19.3 prisma@6.19.3 tsx@4.20 moment@2.31.0 \
   && for service in linear airtable hubspot gws; do \
-    MIRAGE_SIM_DB_URL=file:/tmp/generate.db npx prisma generate --schema "src/services/$service/schema.prisma" || exit 1; \
+    MIRAGESIM_DB_URL=file:/tmp/generate.db npx prisma generate --schema "src/services/$service/schema.prisma" || exit 1; \
   done
 
 WORKDIR /app

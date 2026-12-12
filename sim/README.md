@@ -1,4 +1,4 @@
-# mirage-sim
+# miragesim
 
 Fake servers of the services Mirage mounts: GitHub, Slack, Google Workspace,
 Notion, Linear and others, 24 in all. Each one answers the vendor's own HTTP
@@ -9,10 +9,10 @@ real service, with no account and no network.
 Mirage's unit tests and its `integ/` battery run on these. Nothing in here
 imports Mirage, so any client of the same APIs can use them.
 
-| Folder        | Package                 | What it holds                                            |
-| ------------- | ----------------------- | -------------------------------------------------------- |
-| `typescript/` | `@struktoai/mirage-sim` | The servers, the kit they are built on, the command line |
-| `python/`     | `mirage-sim`            | Starts a fake from Python and drives its control routes  |
+| Folder        | Package                | What it holds                                            |
+| ------------- | ---------------------- | -------------------------------------------------------- |
+| `typescript/` | `@struktoai/miragesim` | The servers, the kit they are built on, the command line |
+| `python/`     | `miragesim`            | Starts a fake from Python and drives its control routes  |
 
 ## Set up
 
@@ -137,12 +137,12 @@ account field) picks the tenant inside it.
 ## From Python
 
 ```python
-import mirage_sim
+import miragesim
 
 
 async def main(world: dict) -> None:
-    with mirage_sim.serve("trello") as origin:
-        run = mirage_sim.Run(origin, {"Authorization": "Bearer tenant-a"})
+    with miragesim.serve("trello") as origin:
+        run = miragesim.Run(origin, {"Authorization": "Bearer tenant-a"})
         await run.replace_rows(world)
         await run.answer_next("GET", "/boards/:board", 503)
         await run.close()
@@ -153,7 +153,7 @@ async pair, and a fixture root as the second argument starts it on a world
 from disk. `Run` is one run of it, a world of its own: `replace_rows`,
 `reset` and `run_clock` seed it, `call` reaches the vendor's routes, and
 `record_requests`, `answer_next`, `before_next` and `execute` are for tests.
-`MIRAGE_SIM_HOME` names the `typescript/` folder for a caller outside a
+`MIRAGESIM_HOME` names the `typescript/` folder for a caller outside a
 Mirage checkout.
 
 ## From TypeScript
@@ -168,7 +168,7 @@ await fake.close()
 ```
 
 `start` takes no fixture root for an empty world.
-`@struktoai/mirage-sim/client` exports the same `Run` (`replaceRows`,
+`@struktoai/miragesim/client` exports the same `Run` (`replaceRows`,
 `reset`, `runClock`) and the `command` that serves a fake as a process.
 
 ## Add a service

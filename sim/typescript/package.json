@@ -1,5 +1,5 @@
 {
-  "name": "@struktoai/mirage-sim",
+  "name": "@struktoai/miragesim",
   "version": "0.0.0",
   "private": true,
   "description": "Fake servers of the services Mirage mounts, for tests and agent environments",
@@ -10,7 +10,7 @@
   },
   "scripts": {
     "sim": "tsx src/cli.ts",
-    "prisma:clients": "export MIRAGE_SIM_DB_URL=file:/tmp/mirage-sim-generate.db; set -- $(find src -name schema.prisma | sort); prisma generate --schema \"$1\" && printf '%s\\n' \"$@\" | xargs -P 4 -n 1 prisma generate --schema",
+    "prisma:clients": "export MIRAGESIM_DB_URL=file:/tmp/miragesim-generate.db; set -- $(find src -name schema.prisma | sort); prisma generate --schema \"$1\" && printf '%s\\n' \"$@\" | xargs -P 4 -n 1 prisma generate --schema",
     "selftest": "tsx src/selftest.ts",
     "hf-mcp:capture": "tsx src/services/hf_hub/capture.ts",
     "typecheck": "node ../../typescript/node_modules/typescript7/bin/tsc -p tsconfig.json",

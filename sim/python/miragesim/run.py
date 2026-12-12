@@ -27,7 +27,7 @@ from urllib.parse import parse_qsl
 
 import aiohttp
 
-from mirage_sim.constants import SETUP_HEADER
+from miragesim.constants import SETUP_HEADER
 
 
 def run_token(run: str, tenant: str) -> str:

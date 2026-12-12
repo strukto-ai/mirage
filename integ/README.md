@@ -787,7 +787,7 @@ MinIO, and Slack uses the existing Web API fixture; no real Slack credentials
 are needed. Redis here is a VFS mount, not execution tracking.
 
 For this expanded run, install Python's `monty`, `s3` and `redis` extras,
-generate the Slack Prisma client (`pnpm exec prisma generate --schema src/services/slack/schema.prisma` from `sim/typescript`, with `MIRAGE_SIM_DB_URL=file:/tmp/hosting.db`),
+generate the Slack Prisma client (`pnpm exec prisma generate --schema src/services/slack/schema.prisma` from `sim/typescript`, with `MIRAGESIM_DB_URL=file:/tmp/hosting.db`),
 and provide disposable services through `S3_ENDPOINT`, `REDIS_URL`,
 `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. Run `pnpm exec tsx hosting/run.ts --mounts`. Missing services or Monty fail the run; the suite
 does not silently skip them. Each run uses a unique S3 bucket and Redis key

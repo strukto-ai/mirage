@@ -39,7 +39,7 @@ import asyncpg
 import boto3
 import chromadb
 import lancedb
-import mirage_sim
+import miragesim
 from bson import Binary, DatetimeMS, DBRef, Decimal128, Int64
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -433,13 +433,13 @@ async def start_kit_fake(
     environment, which is what keeps a single-target run free of CI setup.
 
     Args:
-        service (str): the service, as ``mirage-sim list`` names it.
+        service (str): the service, as ``miragesim list`` names it.
 
     Returns:
         tuple[str, asyncio.subprocess.Process]: the endpoint and the process.
     """
     fixtures = Path(__file__).resolve().parents[3] / "fixtures"
-    return await mirage_sim.start(service, fixtures)
+    return await miragesim.start(service, fixtures)
 
 
 async def stop_kit_fake(process: asyncio.subprocess.Process) -> None:
@@ -448,7 +448,7 @@ async def stop_kit_fake(process: asyncio.subprocess.Process) -> None:
     Args:
         process (asyncio.subprocess.Process): the running fake.
     """
-    await mirage_sim.stop(process)
+    await miragesim.stop(process)
 
 
 def _load_module(path: Path) -> ModuleType:

@@ -39,7 +39,7 @@ class OpenEnvHarness:
 
     Args:
         task (MirageTask): Harbor-compatible Mirage task definition.
-        servers (ServerPool): Shared pool of ``mirage-sim`` backends.
+        servers (ServerPool): Shared pool of ``miragesim`` backends.
         max_steps (int): Maximum OpenEnv actions allowed per episode.
         timeout_s (float): Per-step action timeout in seconds.
     """

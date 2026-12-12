@@ -34,7 +34,7 @@ export interface CommandOptions {
  * The command line that serves one fake: the program, then its arguments.
  * Run it from `PACKAGE`; the first line it prints is `<SERVICE>_URL=<origin>`.
  *
- * @param service the service, as `mirage-sim list` names it.
+ * @param service the service, as `miragesim list` names it.
  * @param fixtureRoot the folder the fake reads its fixtures from,
  *   `<root>/<service>/<name>/`; with none it starts on an empty world.
  */
