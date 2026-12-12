@@ -30,6 +30,7 @@ import { ManualClock } from '@struktoai/mirage-core/utils/clock'
 import { rstripSlash, stripSlash } from '@struktoai/mirage-core/utils/slash'
 import { DiscordConfig } from '@struktoai/mirage-core/vfs/discord/config'
 import { GCalConfig } from '@struktoai/mirage-core/vfs/gcal/config'
+import { GoogleDriveConfig } from '@struktoai/mirage-core/vfs/gdrive/config'
 import { MongoDBConfig } from '@struktoai/mirage-core/vfs/mongodb/config'
 import { PostgresConfig } from '@struktoai/mirage-core/vfs/postgres/config'
 import { parseConfigWithSchema } from '@struktoai/mirage-core/vfs/secrets'
@@ -2219,13 +2220,16 @@ async function openGws(target: Target, options?: OpenOptions): Promise<Open> {
       if (m.vfs === 'ram') mounts[m.path] = new RAMVFS()
       else if (m.vfs !== 'gdrive') mounts[m.path] = gwsNativeVfs(m.vfs, base, m.config)
       else {
-        const vfs = new GoogleDriveVFS({
-          clientId: 'integ',
-          clientSecret: 'integ',
-          refreshToken: GWS_TOKEN,
-          apiBase: base,
-          folderId: folderIds[m.path] as string,
-        })
+        const vfs = new GoogleDriveVFS(
+          parseConfigWithSchema(GoogleDriveConfig, {
+            client_id: 'integ',
+            client_secret: 'integ',
+            refresh_token: GWS_TOKEN,
+            api_base: base,
+            folder_id: folderIds[m.path],
+            ...m.config,
+          }),
+        )
         mounts[m.path] =
           m.mode === 'read'
             ? [vfs, MountMode.READ]

@@ -12,9 +12,15 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import * as z from 'zod'
 import { GoogleConfig } from '../../core/google/config.ts'
 import type { ConfigOf } from '../secrets.ts'
 
-export const GoogleDriveConfig = GoogleConfig
+export const GoogleDriveConfig = GoogleConfig.safeExtend({
+  readableViews: z
+    .boolean()
+    .optional()
+    .describe('Add read-only plain text for Docs and one JSON Lines file per Sheet tab.'),
+})
 
 export type GoogleDriveConfig = ConfigOf<typeof GoogleDriveConfig>

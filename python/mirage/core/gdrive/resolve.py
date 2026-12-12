@@ -149,6 +149,8 @@ async def parent_folder(
         return await root_context(accessor)
     if parent is None:
         raise enoent(path.virtual)
+    if "drive_view" in parent.extra:
+        raise eacces(path.virtual)
     if parent.type is not FileType.DIRECTORY:
         raise enotdir(path.virtual)
     return parent.extra["file_id"], parent.extra.get("drive_id")

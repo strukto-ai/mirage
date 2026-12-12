@@ -25,10 +25,15 @@ from mirage.core.gdrive.fingerprint import drive_fingerprint
 from mirage.core.gdrive.resolve import root_context
 from mirage.core.google.client import GoogleApiError
 from mirage.core.google.drive import FOLDER_MIME, MIME_TO_EXT, DriveFile
-from mirage.errors.fs import enoent, enotdir
+from mirage.errors.fs import eacces, enoent, enotdir
 from mirage.types import DirListing, FileStat, FileType, PathSpec
 from mirage.utils.filetype import content_type_for_path
-from mirage.utils.sanitize import NAME_MAX_BYTES, byte_length, truncate_bytes
+from mirage.utils.sanitize import (
+    NAME_MAX_BYTES,
+    byte_length,
+    path_safe_name,
+    truncate_bytes,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -311,6 +316,8 @@ async def live_row(
         path (PathSpec): the path about to change.
         entry (FileStat | None): what its folder's listing named there.
     """
+    if entry is not None and "drive_view" in entry.extra:
+        raise eacces(path.virtual)
     folders = None if entry is None else entry.extra.get("parents")
     if entry is None or not folders:
         return entry
@@ -335,10 +342,65 @@ async def live_row(
     )
 
 
+def _view_name(name: str, source: str, taken: set[str]) -> str:
+    if name in taken or byte_length(name) > NAME_MAX_BYTES:
+        name = _alias({"id": source}, name, taken)
+    taken.add(name)
+    return name
+
+
+def add_views(rows: list[FileStat]) -> None:
+    """Reserve every real filename before assigning read-only views."""
+    taken = {row.name for row in rows}
+    for row in rows.copy():
+        kind = row.extra.get("resource_type")
+        if kind not in ("gdrive/gdoc", "gdrive/gsheet"):
+            continue
+        doc = kind == "gdrive/gdoc"
+        base = row.name.removesuffix(".json")
+        name = _view_name(
+            base + ".txt" if doc else base, row.extra["file_id"], taken
+        )
+        rows.append(
+            replace(
+                row,
+                name=name,
+                type=FileType.FILE if doc else FileType.DIRECTORY,
+                content=content_type_for_path(name) if doc else None,
+                extra={**row.extra, "drive_view": "text" if doc else "tabs"},
+            )
+        )
+
+
+async def tab_rows(
+    accessor: GDriveAccessor, entry: FileStat
+) -> list[FileStat]:
+    tabs = await accessor.sheets.list_tabs(entry.extra["file_id"])
+    taken: set[str] = set()
+    rows = []
+    for tab_id, title in tabs:
+        name = _view_name(path_safe_name(title) + ".jsonl", str(tab_id), taken)
+        rows.append(
+            replace(
+                entry,
+                name=name,
+                type=FileType.FILE,
+                content=content_type_for_path(name),
+                extra={
+                    **entry.extra,
+                    "drive_view": "rows",
+                    "tab_title": title,
+                },
+            )
+        )
+    return sorted(rows, key=lambda row: row.name)
+
+
 async def readdir(
     accessor: GDriveAccessor,
     path_spec: PathSpec,
     entry: FileStat | None = None,
+    readable_views: bool = False,
 ) -> list[FileStat] | DirListing:
     """A folder's children, each as ``stat`` answers it.
 
@@ -350,6 +412,7 @@ async def readdir(
         accessor (GDriveAccessor): Drive accessor.
         path_spec (PathSpec): the folder.
         entry (FileStat | None): what is at the folder.
+        readable_views (bool): list text and tab views alongside native files.
     """
     target = path_spec.dir if path_spec.pattern else path_spec
     if not target.vfs_path.strip("/"):
@@ -361,6 +424,8 @@ async def readdir(
         # an error, so the listing that named it decides: opendir(2) says
         # ENOTDIR for `ls /data/a.txt/x`.
         raise enotdir(path_spec.virtual)
+    elif entry.extra.get("drive_view") == "tabs":
+        return await tab_rows(accessor, entry)
     else:
         folder_id = entry.extra["file_id"]
         drive_id = entry.extra.get("drive_id")
@@ -395,6 +460,8 @@ async def readdir(
                     },
                 )
             )
+    if readable_views:
+        add_views(rows)
     # Deterministic vfs order: glob expansion and walkers follow readdir
     # order, so sort by rendered filename (Drive returns modifiedTime desc).
     rows.sort(key=lambda row: row.name)

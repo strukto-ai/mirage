@@ -17,10 +17,14 @@ import json
 import pytest
 
 from mirage import MountMode, Workspace
+from mirage.cache.file.config import CacheConfig
 from mirage.cache.index import IndexCacheStore
-from mirage.types import FileStat, FileType
+from mirage.commands.cli.builtin.gws import GWS
+from mirage.types import FileStat, FileType, ReadPolicy, ReadSpec
+from mirage.utils.clock import ManualClock
 from mirage.vfs.gdrive import GoogleDriveConfig, GoogleDriveVFS
 from mirage.workspace.files import Files
+from tests.fixtures.google_account import TOKEN
 
 DOC = "application/vnd.google-apps.document"
 
@@ -90,3 +94,154 @@ async def test_readdir(google_account):
     result = await ops.readdir("/gdrive/docs")
     assert "/gdrive/docs/report.gdoc.json" in result
     assert await google_account.log() == []
+
+
+@pytest.mark.asyncio
+async def test_readable_views_refresh_with_cli_and_external_writes(
+    google_account,
+):
+    account = google_account
+    folder = await account.folder("team")
+    await account.create("Memo", DOC, folder)
+    sheet = await account.create(
+        "Budget", "application/vnd.google-apps.spreadsheet", folder
+    )
+    url = f"/v4/spreadsheets/{sheet}"
+    title = "Sam's #1"
+    await account.run.call(
+        "POST",
+        url + ":batchUpdate",
+        json={
+            "requests": [{"addSheet": {"properties": {"title": title}}}],
+        },
+    )
+    await account.run.call(
+        "POST",
+        url + "/values:batchUpdate",
+        json={
+            "valueInputOption": "RAW",
+            "data": [
+                {
+                    "range": "'Sam''s #1'!A1",
+                    "values": [["one\nline", "a,b"], [], [42]],
+                }
+            ],
+        },
+    )
+    clock = ManualClock(start=1700000000)
+    vfs = GoogleDriveVFS(
+        account.config(GoogleDriveConfig, readable_views=True)
+    )
+    ws = Workspace(
+        {"/gd": vfs},
+        mode=MountMode.WRITE,
+        cache=CacheConfig(),
+        clock=clock,
+        read=ReadSpec(policy=ReadPolicy.BOUNDED, ttl=1),
+    )
+    ws.register_cli(
+        "gws", GWS, config={"access_token": TOKEN, "api_base": account.run.url}
+    )
+
+    async def out(command: str) -> str:
+        result = await ws.shell(command)
+        assert result.exit_code == 0, await result.stderr_str()
+        return await result.stdout_str()
+
+    try:
+        await account.run.record_requests()
+        assert await out("ls /gd/team") == (
+            "Budget.gsheet\nBudget.gsheet.json\nMemo.gdoc.json\nMemo.gdoc.txt\n"
+        )
+        calls = await account.run.requests()
+        assert calls and all("/drive/" in r for r in calls)
+        await account.run.record_requests()
+        read = f'cat "/gd/team/Budget.gsheet/{title}.jsonl"'
+        content = '["one\\nline","a,b"]\n[]\n["42"]\n'
+        assert await out(read) == content
+        calls = await account.run.requests()
+        assert len(calls) == 2 and "/values/" in calls[1]
+        assert await account.run.params("GET", "/v4/spreadsheets/:id") == [
+            {"fields": "sheets(properties(sheetId,title,sheetType))"}
+        ]
+        await account.run.record_requests()
+        assert await out(read) == content
+        assert await account.run.requests() == []
+        first = "cat /gd/team/Budget.gsheet/Sheet1.jsonl"
+        assert await out(first) == ""
+        native = "cat /gd/team/Budget.gsheet.json"
+        assert json.loads(await out(native))["spreadsheetId"] == sheet
+        params = json.dumps(
+            {
+                "spreadsheetId": sheet,
+                "range": "Sheet1!A1",
+                "valueInputOption": "RAW",
+            }
+        )
+        await out(
+            f"gws sheets spreadsheets values update --params '{params}' "
+            """--json '{"values":[["cli"]]}'"""
+        )
+        assert await out(first) == '["cli"]\n'
+        assert '"formattedValue":"cli"' in await out(native)
+        await account.run.call(
+            "PUT",
+            url + "/values/A1?valueInputOption=RAW",
+            json={"values": [["other"]]},
+        )
+        assert await out(first) == '["cli"]\n'
+        clock.advance(1.01)
+        assert await out(first) == '["other"]\n'
+        assert '"formattedValue":"other"' in await out(native)
+        path = f"/gd/team/Budget.gsheet/{title}.jsonl"
+        assert path in (await out("find /gd -type f")).splitlines()
+        matches = await out("grep -rlw other /gd")
+        assert "/gd/team/Budget.gsheet/Sheet1.jsonl" in matches.splitlines()
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_readable_view_collisions_and_mutations(google_account):
+    account = google_account
+    doc = await account.create("Report", DOC)
+    await account.upload("Report.gdoc.txt", b"real")
+    await account.create("Budget", "application/vnd.google-apps.spreadsheet")
+    await account.run.call(
+        "POST",
+        f"/v1/documents/{doc}:batchUpdate",
+        json={
+            "requests": [
+                {"insertText": {"location": {"index": 1}, "text": "view"}}
+            ],
+        },
+    )
+    vfs = GoogleDriveVFS(
+        account.config(GoogleDriveConfig, readable_views=True)
+    )
+    ws = Workspace({"/gd": vfs}, mode=MountMode.WRITE)
+    try:
+        view = f"/gd/Report.gdoc__{doc}.txt"
+        assert (
+            await (await ws.shell("cat /gd/Report.gdoc.txt")).stdout_str()
+            == "real"
+        )
+        assert await (await ws.shell(f"cat {view}")).stdout_str() == "view"
+        for cmd in (
+            f"rm {view}",
+            f"echo x > {view}",
+            f"mv {view} /gd/dst",
+            f"mv /gd/Report.gdoc.txt {view}",
+            f"cp {view} /gd/copy",
+            "mkdir /gd/Budget.gsheet/bad",
+            "rm -r /gd/Budget.gsheet",
+            "touch /gd/Budget.gsheet/Sheet1.jsonl",
+        ):
+            assert (await ws.shell(cmd)).exit_code != 0, cmd
+        assert await (await ws.shell(f"cat {view}")).stdout_str() == "view"
+        assert (
+            await (await ws.shell("ls /gd/Budget.gsheet")).stdout_str()
+            == "Sheet1.jsonl\n"
+        )
+    finally:
+        await ws.close()

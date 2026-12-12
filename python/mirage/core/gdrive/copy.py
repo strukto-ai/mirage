@@ -164,6 +164,8 @@ async def copy(
     """
     if entry is None:
         raise enoent(src.virtual)
+    if "drive_view" in entry.extra:
+        raise eacces(src.virtual)
     drive = accessor.drive
     dst_entry = await live_row(accessor, dst, dst_entry)
     src_node = node_of(entry)

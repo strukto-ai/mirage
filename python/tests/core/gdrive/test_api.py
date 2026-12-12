@@ -61,6 +61,7 @@ DELEGATIONS = [
     Delegation("get_file", ("f1",), ("f1", ITEM_FIELDS)),
     Delegation("storage_quota", (), ()),
     Delegation("delete_file", ("f1",), ("f1",)),
+    Delegation("export_text", ("f1",), ("f1",)),
     Delegation("download_file", ("f1", WINDOW), ("f1", WINDOW)),
     Delegation("download_file_stream", ("f1",), ("f1",)),
     Delegation("create_folder", ("n", "p"), ("n", "p")),

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { sheetsBase, type TokenManager, googleGet } from '../google/client.ts'
-import { compactJsonBytes } from '../render/json.ts'
+import { compactJsonBytes, compactJsonText } from '../render/json.ts'
 
 const GRID_DATA_PARAM = 'true'
 // The fields vfs/gsheets/prompt.ts documents. Without a mask every cell also
@@ -30,6 +30,8 @@ const SPREADSHEET_FIELDS =
  */
 export interface SheetsApi {
   readSpreadsheet(spreadsheetId: string): Promise<Uint8Array>
+  listTabs(spreadsheetId: string): Promise<[number, string][]>
+  readTab(spreadsheetId: string, title: string): Promise<Uint8Array>
   readValues(spreadsheetId: string, range: string): Promise<Uint8Array>
 }
 
@@ -44,11 +46,9 @@ export class SheetsClient implements SheetsApi {
   /**
    * Fetch spreadsheet JSON, cell values included and formats left out.
    *
-   * `spreadsheets.get` returns no grid data unless asked, so without
-   * `includeGridData` the rendered `.gsheet.json` is tab metadata and nothing
-   * an agent can read a cell from. The `fields` mask then keeps the structure
-   * the VFS prompt documents; formatting stays reachable through
-   * `gws sheets spreadsheets get`.
+   * The `fields` mask selects cell data and takes precedence over
+   * `includeGridData`. The native JSON keeps the structure the VFS prompt
+   * documents. Use `gws sheets spreadsheets get` for formatting.
    */
   async readSpreadsheet(spreadsheetId: string): Promise<Uint8Array> {
     const url = `${sheetsBase(this.tokenManager)}/spreadsheets/${spreadsheetId}`
@@ -61,11 +61,32 @@ export class SheetsClient implements SheetsApi {
 
   /** Read cell values via the Values API. */
   async readValues(spreadsheetId: string, range: string): Promise<Uint8Array> {
-    const base = sheetsBase(this.tokenManager)
-    const data = await googleGet(
-      this.tokenManager,
-      `${base}/spreadsheets/${spreadsheetId}/values/${range}`,
+    return compactJsonBytes(await this.values(spreadsheetId, range))
+  }
+
+  async listTabs(spreadsheetId: string): Promise<[number, string][]> {
+    const url = `${sheetsBase(this.tokenManager)}/spreadsheets/${spreadsheetId}`
+    const data = (await googleGet(this.tokenManager, url, {
+      fields: 'sheets(properties(sheetId,title,sheetType))',
+    })) as { sheets?: { properties: { sheetId: number; title: string; sheetType?: string } }[] }
+    return (data.sheets ?? [])
+      .map((sheet) => sheet.properties)
+      .filter((props) => props.sheetType !== 'OBJECT')
+      .map((props) => [props.sheetId, props.title])
+  }
+
+  async readTab(spreadsheetId: string, title: string): Promise<Uint8Array> {
+    const quoted = "'" + title.replaceAll("'", "''") + "'"
+    const data = await this.values(spreadsheetId, quoted)
+    return new TextEncoder().encode(
+      (data.values ?? []).map((row) => compactJsonText(row) + '\n').join(''),
     )
-    return compactJsonBytes(data)
+  }
+
+  private async values(spreadsheetId: string, range: string): Promise<{ values?: unknown[][] }> {
+    const base = sheetsBase(this.tokenManager)
+    const segment = encodeURIComponent(range).replaceAll('%3A', ':')
+    const url = `${base}/spreadsheets/${spreadsheetId}/values/${segment}`
+    return (await googleGet(this.tokenManager, url)) as { values?: unknown[][] }
   }
 }

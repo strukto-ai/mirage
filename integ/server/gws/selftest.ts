@@ -913,6 +913,15 @@ async function gridRangesHttp(at: string): Promise<void> {
     Object.keys(obj(masked.body)).join(','),
     'spreadsheetId,sheets',
   )
+  for (const flag of ['', 'includeGridData=false&']) {
+    const projected = await get(`${flag}fields=${encodeURIComponent(mask)}`)
+    eq('fields: the mask alone selects grid data', projected.body, masked.body)
+  }
+  const titles = 'sheets(properties(sheetId,title,sheetType))'
+  const metadata = await get(`includeGridData=true&fields=${encodeURIComponent(titles)}`)
+  eq('fields: tab discovery omits cells and grid properties', obj(sheetsOf(metadata.body)[0]), {
+    properties: { sheetId: 0, title: 'Sheet1', sheetType: 'GRID' },
+  })
   const maskedGrid = obj(arr(sheetsOf(masked.body)[0]?.data)[0])
   eq(
     'fields: down to the cell',

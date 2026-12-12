@@ -48,6 +48,7 @@ export interface DriveApi {
   getFile(fileId: string, fields?: string): Promise<DriveFile>
   storageQuota(): Promise<{ limit?: string; usage?: string }>
   deleteFile(fileId: string): Promise<void>
+  exportText(fileId: string): Promise<Uint8Array>
   downloadFile(fileId: string, window?: ByteWindow): Promise<Uint8Array>
   downloadFileStream(fileId: string): AsyncGenerator<Uint8Array, void>
   createFolder(name: string, parentId: string): Promise<DriveFile>
@@ -130,6 +131,10 @@ export class DriveClient implements DriveApi {
 
   downloadFileStream(fileId: string): AsyncGenerator<Uint8Array, void> {
     return drive.downloadFileStream(this.tokenManager, fileId)
+  }
+
+  exportText(fileId: string): Promise<Uint8Array> {
+    return drive.exportText(this.tokenManager, fileId)
   }
 
   createFolder(name: string, parentId: string): Promise<DriveFile> {

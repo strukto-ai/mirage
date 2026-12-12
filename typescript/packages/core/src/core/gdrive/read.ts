@@ -137,7 +137,10 @@ export async function read(
     return readFileVersioned(accessor.drive, fileId, path.virtual, found, offset, size)
   const timer = startOp()
   let rendered: Uint8Array
-  if (rt === 'gdrive/gdoc') rendered = await accessor.docs.readDoc(fileId)
+  if (found.extra.drive_view === 'text') rendered = await accessor.drive.exportText(fileId)
+  else if (found.extra.drive_view === 'rows')
+    rendered = await accessor.sheets.readTab(fileId, found.extra.tab_title as string)
+  else if (rt === 'gdrive/gdoc') rendered = await accessor.docs.readDoc(fileId)
   else if (rt === 'gdrive/gsheet') rendered = await accessor.sheets.readSpreadsheet(fileId)
   else rendered = await accessor.slides.readPresentation(fileId)
   const sliced = sliceWindow(rendered, offset, size)
