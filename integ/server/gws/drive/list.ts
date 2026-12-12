@@ -109,8 +109,6 @@ export function listFiles(st: GwsState, query: URLSearchParams): Reply {
     } catch (err) {
       return googleError(400, err instanceof Error ? err.message : String(err), 'INVALID_ARGUMENT')
     }
-  } else {
-    items = items.filter((item) => !item.trashed)
   }
   const order = orderOf(query.get('orderBy'))
   if (order === null) {

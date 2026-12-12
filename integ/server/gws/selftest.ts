@@ -2751,6 +2751,14 @@ async function testSharedWorld(): Promise<void> {
       (await as(ana, 'GET', '/drive/v3/changes/startPageToken')).body.startPageToken,
     )
     assert.equal((await as(ana, 'PATCH', '/drive/v3/files/own', { trashed: true })).status, 200)
+    assert.ok((await names(ana)).includes('Diary'), 'files.list includes trash by default')
+    assert.ok(!(await names(ben)).includes('Diary'), 'trash keeps its access rules')
+    const active = await as(ana, 'GET', '/drive/v3/files?q=trashed%3Dfalse')
+    assert.equal(active.status, 200)
+    assert.ok(!field(active.body.files, 'name').includes('Diary'))
+    const trash = await as(ana, 'GET', '/drive/v3/files?q=trashed%3Dtrue')
+    assert.equal(trash.status, 200)
+    assert.deepEqual(field(trash.body.files, 'name'), ['Diary'])
     assert.equal((await as(ben, 'DELETE', '/drive/v3/files/trash')).status, 204)
     assert.equal(
       (await as(ana, 'GET', '/drive/v3/files/own')).status,
