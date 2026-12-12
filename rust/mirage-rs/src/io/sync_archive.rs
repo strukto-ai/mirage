@@ -30,8 +30,9 @@ fn refused(reason: Reason) -> StreamError {
     StreamError::new(format!("msync: {reason}"))
 }
 
-fn malformed(message: &str) -> StreamError {
-    StreamError::new(format!("msync: field: {message}"))
+/// A header field the archive's rules refuse, named as the codec names it.
+fn bad_field() -> StreamError {
+    refused(Reason::Field)
 }
 
 fn no_options(config: &[u8]) -> Result<(), StreamError> {
@@ -147,15 +148,15 @@ fn header_of(input: &[u8]) -> Result<Map<String, Value>, StreamError> {
     }
     match serde_json::from_slice(input) {
         Ok(Value::Object(header)) => Ok(header),
-        Ok(_) => Err(malformed("a header is not an object")),
-        Err(_) => Err(malformed("a header is not JSON")),
+        Ok(_) => Err(bad_field()),
+        Err(_) => Err(bad_field()),
     }
 }
 
 /// The header's fields, which must be exactly `keys`.
 fn fields<'a>(header: &'a Map<String, Value>, keys: &[&str]) -> Result<Fields<'a>, StreamError> {
     if header.len() != keys.len() || keys.iter().any(|key| !header.contains_key(*key)) {
-        return Err(malformed("unexpected or missing fields"));
+        return Err(bad_field());
     }
     Ok(Fields(header))
 }
@@ -168,7 +169,7 @@ impl Fields<'_> {
             .get(key)
             .and_then(Value::as_str)
             .map(str::to_owned)
-            .ok_or_else(|| malformed(key))
+            .ok_or_else(bad_field)
     }
 
     fn integer(&self, key: &str) -> Result<u64, StreamError> {
@@ -176,7 +177,7 @@ impl Fields<'_> {
             .get(key)
             .and_then(Value::as_u64)
             .filter(|n| *n <= msync::MAX_INT)
-            .ok_or_else(|| malformed(key))
+            .ok_or_else(bad_field)
     }
 
     fn optional_integer(&self, key: &str) -> Result<Option<u64>, StreamError> {
@@ -187,7 +188,7 @@ impl Fields<'_> {
     }
 
     fn mode(&self) -> Result<u16, StreamError> {
-        u16::try_from(self.integer("mode")?).map_err(|_| malformed("mode"))
+        u16::try_from(self.integer("mode")?).map_err(|_| bad_field())
     }
 
     fn mtime_ns(&self) -> Result<u64, StreamError> {
@@ -195,19 +196,19 @@ impl Fields<'_> {
             .parse::<u64>()
             .ok()
             .filter(|n| *n <= msync::MAX_MTIME)
-            .ok_or_else(|| malformed("mtimeNs"))
+            .ok_or_else(bad_field)
     }
 
     fn digest(&self, key: &str) -> Result<Digest, StreamError> {
         let text = self.text(key)?;
         let digits = text.as_bytes();
         if digits.len() != 64 {
-            return Err(malformed(key));
+            return Err(bad_field());
         }
         let mut bytes = [0u8; 32];
         for (byte, pair) in bytes.iter_mut().zip(digits.chunks(2)) {
-            let high = nibble(pair[0]).ok_or_else(|| malformed(key))?;
-            let low = nibble(pair[1]).ok_or_else(|| malformed(key))?;
+            let high = nibble(pair[0]).ok_or_else(bad_field)?;
+            let low = nibble(pair[1]).ok_or_else(bad_field)?;
             *byte = (high << 4) | low;
         }
         Ok(Digest(bytes))
@@ -238,7 +239,7 @@ fn control_of(header: &Map<String, Value>) -> Result<Control, StreamError> {
         "type",
     ];
     if keys.iter().any(|key| !allowed.contains(key)) {
-        return Err(malformed("unexpected control fields"));
+        return Err(bad_field());
     }
     let fields = Fields(header);
     let purpose = match fields.text("purpose")?.as_str() {
@@ -246,7 +247,7 @@ fn control_of(header: &Map<String, Value>) -> Result<Control, StreamError> {
         "apply" => Purpose::Apply,
         "capture" => Purpose::Capture,
         "image" => Purpose::Image,
-        _ => return Err(malformed("purpose")),
+        _ => return Err(bad_field()),
     };
     let attempt = match header.get("attempt") {
         None | Some(Value::Null) => None,

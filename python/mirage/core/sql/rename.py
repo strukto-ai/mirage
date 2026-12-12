@@ -92,7 +92,7 @@ async def rename(accessor: SqlAccessor, src: PathSpec, dst: PathSpec) -> None:
         )
     )
     if there is not None:
-        statements += drop_inodes([there.ino])
+        statements += drop_inodes(accessor, [there.ino])
     now = now_stamp(accessor)
     statements += [
         touched(by_ino(ino), now)

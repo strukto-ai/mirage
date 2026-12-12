@@ -49,7 +49,7 @@ async def rmdir(accessor: SqlAccessor, path: PathSpec) -> None:
                 f" {by_ino(node.ino).sql})",
                 (parent.ino, leaf(w)),
             ),
-            *drop_inodes([node.ino]),
+            *drop_inodes(accessor, [node.ino]),
             touched(by_ino(parent.ino), now_stamp(accessor)),
         ]
     )

@@ -318,24 +318,35 @@ def _unnamed(table: str) -> str:
     return f"NOT EXISTS (SELECT 1 FROM fs_dentry d WHERE d.ino = {table}.ino)"
 
 
-def drop_inodes(inos: Sequence[int]) -> list[SqlStatement]:
+def drop_inodes(
+    accessor: SqlAccessor, inos: Sequence[int]
+) -> list[SqlStatement]:
     """After the entries naming ``inos`` were removed: each inode no
-    entry names any more, and its bytes. One an entry still names keeps
-    everything: a directory something was written under since, whose
-    guarded removal kept its entry, or a file another writer moved, whose
-    entry the removal missed."""
+    entry names any more, its bytes, and on a synced database its
+    ``sync_attr`` row. One an entry still names keeps everything: a
+    directory something was written under since, whose guarded removal
+    kept its entry, or a file another writer moved, whose entry the
+    removal missed.
+
+    Args:
+        accessor (SqlAccessor): the database the entries were removed
+            from.
+        inos (Sequence[int]): the inodes the removed entries named.
+    """
+    tables = (
+        ("fs_data", "sync_attr", "fs_inode")
+        if accessor.synced()
+        else ("fs_data", "fs_inode")
+    )
     out: list[SqlStatement] = []
     for i in range(0, len(inos), 500):
         listed = ", ".join(by_ino(ino).sql for ino in inos[i : i + 500])
         out += [
             SqlStatement(
-                f"DELETE FROM fs_data WHERE ino IN ({listed})"
-                f" AND {_unnamed('fs_data')}"
-            ),
-            SqlStatement(
-                f"DELETE FROM fs_inode WHERE ino IN ({listed})"
-                f" AND {_unnamed('fs_inode')}"
-            ),
+                f"DELETE FROM {table} WHERE ino IN ({listed})"
+                f" AND {_unnamed(table)}"
+            )
+            for table in tables
         ]
     return out
 

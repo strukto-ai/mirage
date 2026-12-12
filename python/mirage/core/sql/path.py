@@ -245,6 +245,10 @@ _PATHS_BELOW = """WITH RECURSIVE below (ino, rel) AS (
 # The longest name, in UTF-8 bytes, a Linux replica holds (NAME_MAX).
 _REPLICA_NAME_BYTES = 255
 
+# The longest link target, in UTF-8 bytes, a Linux replica holds
+# (PATH_MAX less its NUL).
+_REPLICA_TARGET_BYTES = 4095
+
 
 def _utf8_bytes(text: str) -> int:
     return len(text.encode())
@@ -278,6 +282,17 @@ def fits_archive(names: Sequence[str]) -> bool:
         and _utf8_bytes(name) <= _REPLICA_NAME_BYTES
         for name in names
     )
+
+
+def fits_link_target(target: str) -> bool:
+    """Whether a replica can hold a link to ``target``: one that is not
+    empty and is at most 4095 UTF-8 bytes. Mirrors TypeScript's
+    ``fitsLinkTarget``.
+
+    Args:
+        target (str): the link's target.
+    """
+    return target != "" and _utf8_bytes(target) <= _REPLICA_TARGET_BYTES
 
 
 def _archive_path_bytes(accessor: SqlAccessor, w: Walk) -> int:

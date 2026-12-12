@@ -37,8 +37,9 @@ from mirage.core.sql.constants import (
 )
 from mirage.core.sql.data import read_bytes
 from mirage.core.sql.inode import Inode, drop_inodes
-from mirage.core.sql.path import fits_archive, paths_below
+from mirage.core.sql.path import fits_archive, fits_link_target, paths_below
 from mirage.core.sql.stream import read_inode_stream
+from mirage.io.errors import SyncArchiveError
 from mirage.io.stream import close_quietly
 from mirage.io.sync_archive import (
     ARCHIVE_ENTRY_LIMIT,
@@ -499,11 +500,12 @@ def _compare_paths(a: str, b: str) -> int:
 
 
 def _predicate(condition: _Condition) -> SqlStatement:
-    """``UPDATE`` that voids the batch unless ``condition`` holds:
-    ``phase`` would become NULL, which its column refuses."""
+    """``INSERT`` that voids the batch unless the state row holds
+    ``condition``: it would add a second row 1, or a row with no phase
+    where the row is gone, and the table refuses both."""
     return SqlStatement(
-        "UPDATE sync_state SET phase = CASE WHEN "
-        f"{condition.sql} THEN phase ELSE NULL END WHERE id = 1",
+        "INSERT INTO sync_state (id, phase) SELECT 1, NULL WHERE NOT EXISTS"
+        f" (SELECT 1 FROM sync_state WHERE id = 1 AND ({condition.sql}))",
         condition.params,
     )
 
@@ -535,6 +537,22 @@ def _per_inodes(table: str, inos: Sequence[int]) -> list[SqlStatement]:
             SqlStatement(f"DELETE FROM {table} WHERE ino IN ({slots})", batch)
         )
     return out
+
+
+def _check_replica_entry(entry: ArchiveEntry) -> None:
+    """Refuse, by the rule the replica's own check names, an entry no
+    replica can hold: a name past 255 bytes, or a link target that is
+    empty or past 4095 bytes. The archive's rules allow both.
+
+    Args:
+        entry (ArchiveEntry): the entry a capture names.
+    """
+    if not fits_archive(entry.path.split("/")):
+        raise SyncArchiveError("path")
+    if isinstance(entry, ArchiveSymlink) and not fits_link_target(
+        entry.target
+    ):
+        raise SyncArchiveError("field")
 
 
 def _same_control(a: ArchiveControl, b: ArchiveControl) -> bool:
@@ -723,11 +741,15 @@ class SqlSync:
         Args:
             accessor (SqlAccessor): the mount's database, served from
                 ``/``.
-            driver (SyncSqlDriver): the same database's driver, proven its
+            driver (SyncSqlDriver): the accessor's own driver, proven its
                 exclusive owner.
             capacity (int | None): the most bytes the named tree's files
                 may hold, or None.
         """
+        if driver is not accessor.driver:
+            raise SyncIntegrityError(
+                "the sync driver is not the accessor's own"
+            )
         self.accessor = accessor
         self.driver = driver
         self.capacity = capacity
@@ -737,6 +759,7 @@ class SqlSync:
     ) -> SyncState:
         """Make the sync tables and the state row, or check the ones
         there, and reclaim what an interrupted publication left. The
+        driver proves it owns the database before anything changes. The
         accessor's ops then read and write permission bits, links and
         mtime generations.
 
@@ -754,6 +777,7 @@ class SqlSync:
                 "a synced mount serves the whole"
                 f" database, not {self.accessor.root}"
             )
+        await run_blocking(self.driver.sync)
         seconds, nanoseconds = _split_ns(MAX_SYNC_MTIME_NS)
         invalid = await self.accessor.query(
             "SELECT 1 FROM fs_dentry d JOIN fs_inode i ON i.ino = d.ino"
@@ -775,6 +799,11 @@ class SqlSync:
             for rel in await paths_below(self.accessor, ROOT_INO)
         ):
             raise SyncIntegrityError("the tree has an invalid archive path")
+        aliased = await self.accessor.query(
+            "SELECT 1 FROM fs_dentry GROUP BY ino HAVING COUNT(*) > 1 LIMIT 1"
+        )
+        if aliased:
+            raise SyncIntegrityError("the tree names an inode twice")
         await self.accessor.batch(
             [
                 *(SqlStatement(sql) for sql in SYNC_TABLES),
@@ -1218,8 +1247,10 @@ class SqlSync:
     ) -> tuple[list[ArchiveEntry], dict[str, _TreeNode], int]:
         """Decode the archive into unnamed inodes, numbered past every
         inode the database ever gave, in bounded batches; check its
-        control record and that its bytes are the ones the seal names. A
-        failed stage drops what it made."""
+        control record, that a replica can hold each entry, and that its
+        bytes are the ones the seal names. A failed stage drops what it
+        made. The decoder closes the archive's source when decoding stops
+        early; the stage closes it once decoding has drained it."""
         chunk_size = await self.accessor.chunk_size()
         rows = await self.accessor.query(TOP_INO)
         next_ino = int(rows[0]["top"] or 0) + 1 if rows else 1
@@ -1255,6 +1286,7 @@ class SqlSync:
             landed += len(data)
 
         in_file = False
+        drained = False
         source = archive if isinstance(archive, bytes) else aiter(archive)
         decoded = decode_archive(source, take_digest)
         try:
@@ -1279,6 +1311,7 @@ class SqlSync:
                     if in_file and carry:
                         land(carry)
                     in_file, carry = False, b""
+                    _check_replica_entry(event)
                     entries.append(event)
                     if not isinstance(event, ArchiveFile):
                         continue
@@ -1309,6 +1342,7 @@ class SqlSync:
                     in_file = event.size > 0
                     if len(pending) >= MAX_PARAMS:
                         await flush()
+            drained = True
             if in_file and carry:
                 land(carry)
             await flush()
@@ -1321,7 +1355,8 @@ class SqlSync:
             raise
         finally:
             await close_quietly(decoded)
-            await close_quietly(source)
+            if drained:
+                await close_quietly(source)
         return entries, staged, next_ino
 
     async def _drop_failed_stage(self, staged: dict[str, _TreeNode]) -> None:
@@ -1402,17 +1437,7 @@ class SqlSync:
     async def _drop(self, inos: Sequence[int]) -> None:
         """Delete ``inos`` where no entry names them, with their bodies and
         attributes."""
-        attrs: list[SqlStatement] = []
-        for i in range(0, len(inos), 500):
-            listed = ", ".join(str(int(ino)) for ino in inos[i : i + 500])
-            attrs.append(
-                SqlStatement(
-                    f"DELETE FROM sync_attr WHERE ino IN ({listed}) AND NOT"
-                    " EXISTS (SELECT 1 FROM fs_inode i WHERE i.ino = sync_attr.ino)"
-                )
-            )
-        if inos:
-            await self.accessor.batch([*drop_inodes(inos), *attrs])
+        await self.accessor.batch(drop_inodes(self.accessor, inos))
 
     async def _reclaim(self) -> None:
         """Delete, in bounded batches, every inode no entry names, its

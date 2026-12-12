@@ -301,21 +301,25 @@ function unnamed(table: string): string {
 
 /**
  * After the entries naming `inos` were removed: each inode no entry names any
- * more, and its bytes. One an entry still names keeps everything: a directory
- * something was written under since, whose guarded removal kept its entry, or
- * a file another writer moved, whose entry the removal missed.
+ * more, its bytes, and on a synced database its `sync_attr` row. One an entry
+ * still names keeps everything: a directory something was written under
+ * since, whose guarded removal kept its entry, or a file another writer
+ * moved, whose entry the removal missed.
+ *
+ * @param accessor the database the entries were removed from
+ * @param inos the inodes the removed entries named
  */
-export function dropInodes(inos: readonly number[]): SqlStatement[] {
+export function dropInodes(accessor: SqlAccessor, inos: readonly number[]): SqlStatement[] {
+  const tables = accessor.synced() ? ['fs_data', 'sync_attr', 'fs_inode'] : ['fs_data', 'fs_inode']
   const out: SqlStatement[] = []
   for (let i = 0; i < inos.length; i += 500) {
     const list = inos
       .slice(i, i + 500)
       .map((ino) => byIno(ino).sql)
       .join(', ')
-    out.push(
-      { sql: `DELETE FROM fs_data WHERE ino IN (${list}) AND ${unnamed('fs_data')}` },
-      { sql: `DELETE FROM fs_inode WHERE ino IN (${list}) AND ${unnamed('fs_inode')}` },
-    )
+    for (const table of tables) {
+      out.push({ sql: `DELETE FROM ${table} WHERE ino IN (${list}) AND ${unnamed(table)}` })
+    }
   }
   return out
 }

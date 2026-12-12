@@ -281,6 +281,24 @@ async def test_encode_refuses_a_non_finite_control_field(epoch):
     assert refused.value.reason == "field"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", [-1, 0o10000, 65536])
+async def test_encode_refuses_a_directory_mode_as_the_field_rule(mode):
+    records = [ArchiveRecord(ArchiveDirectory("d", mode, 1))]
+    with pytest.raises(SyncArchiveError) as refused:
+        await _collect(encode_archive(CONTROL, records))
+    assert refused.value.reason == "field"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sha256", ["abc", "G" * 64])
+async def test_encode_refuses_a_file_digest_as_the_field_rule(sha256):
+    records = [ArchiveRecord(ArchiveFile("f", 0o644, 1, 0, sha256), b"")]
+    with pytest.raises(SyncArchiveError) as refused:
+        await _collect(encode_archive(CONTROL, records))
+    assert refused.value.reason == "field"
+
+
 HYDRATE = ArchiveControl(
     purpose="hydrate",
     root="main",

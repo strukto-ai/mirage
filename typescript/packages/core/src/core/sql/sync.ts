@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { SqlAccessor } from '../../accessor/sql.ts'
+import { SyncArchiveError } from '../../io/errors.ts'
 import {
   ARCHIVE_ENTRY_LIMIT,
   ARCHIVE_HEADER_BYTES,
@@ -41,7 +42,7 @@ import {
 } from './constants.ts'
 import { readBytes } from './data.ts'
 import { dropInodes, type Inode } from './inode.ts'
-import { fitsArchive, pathsBelow } from './path.ts'
+import { fitsArchive, fitsLinkTarget, pathsBelow } from './path.ts'
 import { readInodeStream } from './stream.ts'
 
 const logger = getLogger('mirage.core.sql.sync')
@@ -462,10 +463,15 @@ function comparePaths(a: string, b: string): number {
   return left.length - right.length
 }
 
-/** `UPDATE` that voids the batch unless `condition` holds: `phase` would become NULL, which its column refuses. */
+/**
+ * `INSERT` that voids the batch unless the state row holds `condition`: it
+ * would add a second row 1, or a row with no phase where the row is gone,
+ * and the table refuses both.
+ */
 function predicate(condition: Condition): SqlStatement {
   return {
-    sql: `UPDATE sync_state SET phase = CASE WHEN ${condition.sql} THEN phase ELSE NULL END WHERE id = 1`,
+    sql: `INSERT INTO sync_state (id, phase) SELECT 1, NULL
+      WHERE NOT EXISTS (SELECT 1 FROM sync_state WHERE id = 1 AND (${condition.sql}))`,
     params: condition.params,
   }
 }
@@ -509,19 +515,24 @@ function perInodes(table: string, inos: readonly number[]): SqlStatement[] {
 export class SqlSync {
   /**
    * @param accessor the mount's database, served from `/`
-   * @param driver the same database's driver, proven its exclusive owner
+   * @param driver the accessor's own driver, proven its exclusive owner
    * @param capacity the most bytes the named tree's files may hold, or null
    */
   constructor(
     readonly accessor: SqlAccessor,
     readonly driver: SyncSqlDriver,
     readonly capacity: number | null = null,
-  ) {}
+  ) {
+    if (driver !== accessor.driver) {
+      throw new SyncIntegrityError("the sync driver is not the accessor's own")
+    }
+  }
 
   /**
    * Make the sync tables and the state row, or check the ones there, and
-   * reclaim what an interrupted publication left. The accessor's ops then
-   * read and write permission bits, links and mtime generations.
+   * reclaim what an interrupted publication left. The driver proves it owns
+   * the database before anything changes. The accessor's ops then read and
+   * write permission bits, links and mtime generations.
    *
    * @param rootId the root's identity, fixed when the row is first made
    * @param mode the trigger that publishes it
@@ -536,6 +547,7 @@ export class SqlSync {
         `a synced mount serves the whole database, not ${this.accessor.root}`,
       )
     }
+    await this.driver.sync()
     const [seconds, nanoseconds] = splitNs(MAX_SYNC_MTIME_NS)
     const invalid = await this.accessor.query(
       `SELECT 1 FROM fs_dentry d JOIN fs_inode i ON i.ino = d.ino
@@ -556,6 +568,10 @@ export class SqlSync {
     ) {
       throw new SyncIntegrityError('the tree has an invalid archive path')
     }
+    const aliased = await this.accessor.query(
+      'SELECT 1 FROM fs_dentry GROUP BY ino HAVING COUNT(*) > 1 LIMIT 1',
+    )
+    if (aliased.length > 0) throw new SyncIntegrityError('the tree names an inode twice')
     await this.accessor.batch([
       ...SYNC_TABLES.map((sql) => ({ sql })),
       {
@@ -802,13 +818,14 @@ export class SqlSync {
    * hydrate archive or the capacity is refused, and its run released with
    * the seal to discard.
    *
-   * @param seal the seal as the guest recorded it
+   * @param recorded the seal as the guest recorded it, read once on entry
    * @param archive the seal's archive bytes
    */
   async publish(
-    seal: SealRecord,
+    recorded: SealRecord,
     archive: Uint8Array | AsyncIterable<Uint8Array>,
   ): Promise<Publication> {
+    const seal: SealRecord = { ...recorded }
     const state = await this.state()
     const replayed = state.lastReceipt
     if (replayed !== null && replayed.attempt === seal.attempt) {
@@ -905,9 +922,9 @@ export class SqlSync {
 
   /**
    * Decode the archive into unnamed inodes, numbered past every inode the
-   * database ever gave, in bounded batches; check its control record and
-   * that its bytes are the ones the seal names. A failed stage drops what
-   * it made.
+   * database ever gave, in bounded batches; check its control record, that
+   * a replica can hold each entry, and that its bytes are the ones the seal
+   * names. A failed stage drops what it made.
    */
   private async stage(
     expected: ArchiveControl,
@@ -961,6 +978,7 @@ export class SqlSync {
         } else if (event.type !== 'end') {
           if (file !== null && file.carry.byteLength > 0) land(file.carry)
           file = null
+          checkReplicaEntry(event)
           entries.push(event)
           if (event.type !== 'file') continue
           const ino = next
@@ -1066,18 +1084,7 @@ export class SqlSync {
 
   /** Delete `inos` where no entry names them, with their bodies and attributes. */
   private async drop(inos: readonly number[]): Promise<void> {
-    const attrs: SqlStatement[] = []
-    for (let i = 0; i < inos.length; i += 500) {
-      const list = inos
-        .slice(i, i + 500)
-        .map((ino) => String(Math.trunc(ino)))
-        .join(', ')
-      attrs.push({
-        sql: `DELETE FROM sync_attr WHERE ino IN (${list})
-          AND NOT EXISTS (SELECT 1 FROM fs_inode i WHERE i.ino = sync_attr.ino)`,
-      })
-    }
-    await this.accessor.batch([...dropInodes(inos), ...attrs])
+    await this.accessor.batch(dropInodes(this.accessor, inos))
   }
 
   /**
@@ -1251,6 +1258,18 @@ export class SqlSync {
         }
       }
     }
+  }
+}
+
+/**
+ * Refuse, by the rule the replica's own check names, an entry no replica
+ * can hold: a name past 255 bytes, or a link target that is empty or past
+ * 4095 bytes. The archive's rules allow both.
+ */
+function checkReplicaEntry(entry: ArchiveEntry): void {
+  if (!fitsArchive(entry.path.split('/'))) throw new SyncArchiveError('path')
+  if (entry.type === 'symlink' && !fitsLinkTarget(entry.target)) {
+    throw new SyncArchiveError('field')
   }
 }
 

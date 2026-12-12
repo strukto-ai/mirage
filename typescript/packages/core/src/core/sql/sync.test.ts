@@ -18,6 +18,7 @@ import { join } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SqlAccessor } from '../../accessor/sql.ts'
+import { SyncArchiveError } from '../../io/errors.ts'
 import { MemoryBudget, runWithMemory } from '../../io/memory.ts'
 import {
   type ArchiveControl,
@@ -300,6 +301,40 @@ describe('SqlSync', () => {
     expect(DEC.decode(await read(accessor, path))).toBe('old')
   })
 
+  it('refuses activation for a tree that names one inode twice', async () => {
+    const driver = fileDriver()
+    const accessor = new SqlAccessor(driver)
+    await write(accessor, at('/a'), ENC.encode('x'))
+    driver.db.exec(
+      "INSERT INTO fs_dentry (name, parent_ino, ino) SELECT 'b', parent_ino, ino FROM fs_dentry WHERE name = 'a'",
+    )
+    const sync = new SqlSync(accessor, driver)
+
+    await expect(sync.activate('root-1', 'command', '{}')).rejects.toThrow('names an inode twice')
+    expect(accessor.synced()).toBe(false)
+  })
+
+  it("refuses a sync driver other than the accessor's own", () => {
+    const accessor = new SqlAccessor(fileDriver())
+    expect(() => new SqlSync(accessor, fileDriver())).toThrow(SyncIntegrityError)
+  })
+
+  it('leaves a database its driver cannot own without sync tables', async () => {
+    const owned = fileDriver()
+    const driver: TestDriver = {
+      ...owned,
+      sync: () => Promise.reject(new Error('requires exclusive owner mode')),
+    }
+    const accessor = new SqlAccessor(driver)
+    const sync = new SqlSync(accessor, driver)
+
+    await expect(sync.activate('root-1', 'command', '{}')).rejects.toThrow('exclusive owner')
+    expect(accessor.synced()).toBe(false)
+    expect(
+      owned.db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name LIKE 'sync_%'").get(),
+    ).toEqual({ n: 0 })
+  })
+
   it.each(['', '.', '..', 'a/b', 'a\0b', 'é'.repeat(128)])(
     'refuses activation for invalid dentry name %j',
     async (name) => {
@@ -534,6 +569,90 @@ describe('SqlSync', () => {
     expect(await listing(sync)).toEqual([])
     expect((await sync.state()).headRev).toBe(0)
     expect(inodeCount(driver)).toBe(before)
+  })
+
+  it('fences a batch whose state row is gone, changing nothing', async () => {
+    const driver = fileDriver()
+    const sync = await hydrated(driver)
+    const before = inodeCount(driver)
+    const { seal, bytes } = await sealed(sync, 'r1', [await file('a', 'x')])
+    driver.hook = (statements) => {
+      if (statements.some((s) => s.sql.includes('last_receipt = ?'))) {
+        driver.hook = null
+        driver.db.exec('DELETE FROM sync_state')
+      }
+    }
+    await expect(sync.publish(seal, bytes)).rejects.toBeInstanceOf(SyncFenced)
+    expect(await listing(sync)).toEqual([])
+    expect(driver.db.prepare('SELECT COUNT(*) AS n FROM sync_token').get()).toEqual({ n: 0 })
+    expect(inodeCount(driver)).toBe(before)
+  })
+
+  it('publishes the seal as it was on entry, whatever its caller changes later', async () => {
+    const sync = await hydrated()
+    const kept = await sealed(sync, 'r1', [directory('keep')])
+    receiptOf(await sync.publish(kept.seal, kept.bytes))
+    const { seal, bytes } = await sealed(sync, 'r2', [])
+    const recorded: { -readonly [K in keyof SealRecord]: SealRecord[K] } = { ...seal }
+
+    async function* stream(): AsyncGenerator<Uint8Array, void> {
+      yield await Promise.resolve(bytes)
+      recorded.image = true
+      recorded.sha256 = '0'.repeat(64)
+    }
+
+    const publication = await sync.publish(recorded, stream())
+    expect(publication).toMatchObject({
+      outcome: 'noop',
+      receipt: { attempt: 'r2', image: false, sha256: seal.sha256 },
+    })
+    expect(await listing(sync)).toEqual(['keep'])
+  })
+
+  it.each(
+    [false, true].flatMap((image) => [
+      { image, reason: 'path', record: () => file('n'.repeat(256), 'x') },
+      { image, reason: 'path', record: () => file(`${'é'.repeat(127)}xy`, 'x') },
+      {
+        image,
+        reason: 'field',
+        record: (): Promise<ArchiveRecord> =>
+          Promise.resolve({ entry: { type: 'symlink', path: 'link', target: '' } }),
+      },
+      {
+        image,
+        reason: 'field',
+        record: (): Promise<ArchiveRecord> =>
+          Promise.resolve({ entry: { type: 'symlink', path: 'link', target: 't'.repeat(4096) } }),
+      },
+    ]),
+  )(
+    'refuses a capture (image $image) with an entry no replica holds ($reason), keeping the tree',
+    async ({ image, reason, record }) => {
+      const driver = fileDriver()
+      const sync = await hydrated(driver)
+      const kept = await sealed(sync, 'r1', [directory('keep')])
+      const receipt = receiptOf(await sync.publish(kept.seal, kept.bytes))
+      const before = inodeCount(driver)
+      const entries = image ? [directory('keep'), await record()] : [await record()]
+      const { seal, bytes } = await sealed(sync, 'r2', entries, 'empty', image)
+
+      await expect(sync.publish(seal, bytes)).rejects.toEqual(new SyncArchiveError(reason))
+      expect(await listing(sync)).toEqual(['keep'])
+      expect((await sync.state()).lastReceipt).toEqual(receipt)
+      expect(inodeCount(driver)).toBe(before)
+    },
+  )
+
+  it('accepts a 255-byte name and a 4095-byte link target', async () => {
+    const sync = await hydrated()
+    const name = `${'é'.repeat(127)}x`
+    const { seal, bytes } = await sealed(sync, 'r1', [
+      { entry: { type: 'symlink', path: 'link', target: 't'.repeat(4095) } },
+      await file(name, 'x'),
+    ])
+    receiptOf(await sync.publish(seal, bytes))
+    expect(await listing(sync)).toEqual(['link', name].sort())
   })
 
   it('rejects an unparented capture without charging its files', async () => {
@@ -1048,6 +1167,42 @@ describe('SqlSync', () => {
     }
     expect(DEC.decode(await materialize(await vfs.read(target)))).toBe('original')
     expect(await vfs.exists(at('/copy'))).toBe(false)
+  })
+
+  it('drops the sync attributes of the entries host ops remove', async () => {
+    const driver = fileDriver()
+    const sync = await hydrated(driver)
+    const { seal, bytes } = await sealed(sync, 'r1', [
+      directory('d'),
+      await file('d/f', 'x', 0o600),
+      await file('g', 'y', 0o640),
+      await file('h', 'z', 0o600),
+      { entry: { type: 'symlink', path: 'link', target: 'g' } },
+    ])
+    receiptOf(await sync.publish(seal, bytes))
+    const vfs = new SqlVFS(driver)
+
+    await vfs.unlink(at('/link'))
+    await rename(sync.accessor, at('/g'), at('/h'))
+    await rmR(sync.accessor, at('/d'))
+
+    expect(await listing(sync)).toEqual(['h'])
+    expect((await vfs.stat(at('/h'))).mode).toBe(0o640)
+    expect(driver.db.prepare('SELECT COUNT(*) AS n FROM sync_attr').get()).toEqual({ n: 1 })
+  })
+
+  it('refuses a snapshot or restore of a synced database, changing nothing', async () => {
+    const driver = fileDriver()
+    const sync = await hydrated(driver)
+    const { seal, bytes } = await sealed(sync, 'r1', [await file('a', 'x')])
+    receiptOf(await sync.publish(seal, bytes))
+    const vfs = new SqlVFS(driver)
+
+    await expect(vfs.getState()).rejects.toThrow('synced SQL database')
+    await expect(
+      vfs.loadState({ type: 'sql', files: {}, dirs: ['/'], modified: {} }),
+    ).rejects.toThrow('synced SQL database')
+    expect(await listing(sync)).toEqual(['a'])
   })
 
   it('keeps quota charged after unlinking a published symlink', async () => {

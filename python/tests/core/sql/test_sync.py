@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import errno
 import hashlib
 import sqlite3
@@ -52,6 +53,7 @@ from mirage.core.sql.sync import (
 )
 from mirage.core.sql.write import write
 from mirage.errors.types import QuotaExceededError
+from mirage.io.errors import SyncArchiveError
 from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.sync_archive import (
     ARCHIVE_ENTRY_LIMIT,
@@ -101,6 +103,38 @@ class HookedDriver:
 
     def sync(self) -> None:
         self.inner.sync()
+
+
+class UnownedDriver(HookedDriver):
+    """A driver that cannot prove it owns its database."""
+
+    def sync(self) -> None:
+        raise RuntimeError("requires exclusive owner mode")
+
+
+class CountedSource:
+    """An archive source that counts its ``aclose`` calls; with ``hold``
+    it yields all but the archive's last byte, then waits."""
+
+    def __init__(self, data: bytes, hold: bool = False) -> None:
+        self.parts = [data[:-1], data[-1:]] if hold else [data]
+        self.hold = hold
+        self.waiting = asyncio.Event()
+        self.closes = 0
+
+    def __aiter__(self) -> "CountedSource":
+        return self
+
+    async def __anext__(self) -> bytes:
+        if self.hold and len(self.parts) == 1:
+            self.waiting.set()
+            await asyncio.Event().wait()
+        if not self.parts:
+            raise StopAsyncIteration
+        return self.parts.pop(0)
+
+    async def aclose(self) -> None:
+        self.closes += 1
 
 
 @pytest.fixture
@@ -260,6 +294,55 @@ async def test_activation_refuses_an_existing_tree_with_an_unrepresentable_mtime
         await sync.activate("root-1", "command", SCRATCH)
     assert not accessor.synced()
     assert await read(accessor, path) == b"old"
+
+
+@pytest.mark.asyncio
+async def test_activation_refuses_a_tree_naming_one_inode_twice(driver):
+    accessor = SqlAccessor(driver)  # type: ignore[arg-type]
+    await write(accessor, at("/a"), b"x")
+    driver.inner.batch(
+        [
+            SqlStatement(
+                "INSERT INTO fs_dentry (name, parent_ino, ino)"
+                " SELECT 'b', parent_ino, ino FROM fs_dentry WHERE name = 'a'"
+            )
+        ]
+    )
+    sync = SqlSync(accessor, driver)  # type: ignore[arg-type]
+
+    with pytest.raises(SyncIntegrityError, match="names an inode twice"):
+        await sync.activate("root-1", "command", "{}")
+    assert not accessor.synced()
+
+
+def test_refuses_a_sync_driver_other_than_the_accessors_own(
+    driver, tmp_path: Path
+):
+    other = HookedDriver(tmp_path / "other.sqlite")
+    try:
+        with pytest.raises(SyncIntegrityError, match="accessor's own"):
+            SqlSync(SqlAccessor(driver), other)  # type: ignore[arg-type]
+    finally:
+        other.inner.close()
+
+
+@pytest.mark.asyncio
+async def test_leaves_a_database_its_driver_cannot_own_without_sync_tables(
+    tmp_path: Path,
+):
+    driver = UnownedDriver(tmp_path / "db.sqlite")
+    try:
+        accessor = SqlAccessor(driver)  # type: ignore[arg-type]
+        sync = SqlSync(accessor, driver)  # type: ignore[arg-type]
+        with pytest.raises(RuntimeError, match="exclusive owner"):
+            await sync.activate("root-1", "command", "{}")
+        assert not accessor.synced()
+        tables = driver.inner.query(
+            "SELECT COUNT(*) AS n FROM sqlite_master WHERE name LIKE 'sync_%'"
+        )
+        assert tables[0]["n"] == 0
+    finally:
+        driver.inner.close()
 
 
 @pytest.mark.asyncio
@@ -573,6 +656,104 @@ async def test_fences_a_batch_whose_lease_moved_after_it_was_read(driver):
     assert await listing(sync) == []
     assert (await sync.state()).head_rev == 0
     assert inode_count(driver) == before
+
+
+@pytest.mark.asyncio
+async def test_fences_a_batch_whose_state_row_is_gone(driver):
+    sync = await hydrated(driver)
+    before = inode_count(driver)
+    seal, data = await sealed(sync, "r1", [file("a", "x")])
+
+    def drop_row(statements: Sequence[SqlStatement]) -> None:
+        if any("last_receipt = ?" in s.sql for s in statements):
+            driver.hook = None
+            driver.inner.batch([SqlStatement("DELETE FROM sync_state")])
+
+    driver.hook = drop_row
+    with pytest.raises(SyncFenced):
+        await sync.publish(seal, data)
+    assert await listing(sync) == []
+    tokens = driver.inner.query("SELECT COUNT(*) AS n FROM sync_token")
+    assert tokens[0]["n"] == 0
+    assert inode_count(driver) == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("image", [False, True])
+@pytest.mark.parametrize(
+    ("record", "reason"),
+    [
+        (file("n" * 256, "x"), "path"),
+        (file("é" * 127 + "xy", "x"), "path"),
+        (ArchiveRecord(ArchiveSymlink("link", "")), "field"),
+        (ArchiveRecord(ArchiveSymlink("link", "t" * 4096)), "field"),
+    ],
+)
+async def test_refuses_a_capture_with_an_entry_no_replica_holds(
+    driver, image, record, reason
+):
+    sync = await hydrated(driver)
+    seal, data = await sealed(sync, "r1", [directory("keep")])
+    receipt = receipt_of(await sync.publish(seal, data))
+    before = inode_count(driver)
+    records = [directory("keep"), record] if image else [record]
+    seal, data = await sealed(sync, "r2", records, image=image)
+
+    with pytest.raises(SyncArchiveError) as refused:
+        await sync.publish(seal, data)
+    assert refused.value.reason == reason
+    assert await listing(sync) == ["keep"]
+    assert (await sync.state()).last_receipt == receipt
+    assert inode_count(driver) == before
+
+
+@pytest.mark.asyncio
+async def test_accepts_a_255_byte_name_and_a_4095_byte_link_target(driver):
+    sync = await hydrated(driver)
+    name = "é" * 127 + "x"
+    seal, data = await sealed(
+        sync,
+        "r1",
+        [ArchiveRecord(ArchiveSymlink("link", "t" * 4095)), file(name, "x")],
+    )
+    receipt_of(await sync.publish(seal, data))
+    assert await listing(sync) == sorted(["link", name])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ending", ["eof", "fenced", "cancelled"])
+async def test_stage_closes_the_archive_source_once(driver, ending):
+    sync = await hydrated(driver)
+    seal, data = await sealed(sync, "r1", [file("a", "x")])
+    if ending == "fenced":
+        data = await gathered(
+            encode_archive(
+                ArchiveControl(
+                    "capture",
+                    "another-root",
+                    REPLICA.incarnation,
+                    epoch=seal.epoch,
+                    attempt="r1",
+                    base=seal.base,
+                ),
+                [],
+            )
+        )
+        seal = replace(seal, sha256=hashlib.sha256(data).hexdigest())
+    source = CountedSource(data, hold=ending == "cancelled")
+
+    if ending == "eof":
+        receipt_of(await sync.publish(seal, source))
+    elif ending == "fenced":
+        with pytest.raises(SyncFenced):
+            await sync.publish(seal, source)
+    else:
+        task = asyncio.create_task(sync.publish(seal, source))
+        await source.waiting.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert source.closes == 1
 
 
 @pytest.mark.asyncio
@@ -1099,6 +1280,47 @@ async def test_refuses_file_data_operations_on_a_published_symlink(driver):
         )
     assert await materialize(await vfs.read(target)) == b"original"
     assert not await vfs.exists(at("/copy"))
+
+
+@pytest.mark.asyncio
+async def test_host_ops_drop_the_sync_attributes_of_removed_entries(driver):
+    sync = await hydrated(driver)
+    seal, data = await sealed(
+        sync,
+        "r1",
+        [
+            directory("d"),
+            file("d/f", "x", 0o600),
+            file("g", "y", 0o640),
+            file("h", "z", 0o600),
+            ArchiveRecord(ArchiveSymlink("link", "g")),
+        ],
+    )
+    receipt_of(await sync.publish(seal, data))
+    vfs = SqlVFS(driver=driver)
+
+    await vfs.unlink(at("/link"))
+    await rename(sync.accessor, at("/g"), at("/h"))
+    await rm_r(sync.accessor, at("/d"))
+
+    assert await listing(sync) == ["h"]
+    assert (await vfs.stat(at("/h"))).mode == 0o640
+    rows = driver.inner.query("SELECT COUNT(*) AS n FROM sync_attr")
+    assert rows[0]["n"] == 1
+
+
+@pytest.mark.asyncio
+async def test_refuses_a_snapshot_or_restore_of_a_synced_database(driver):
+    sync = await hydrated(driver)
+    seal, data = await sealed(sync, "r1", [file("a", "x")])
+    receipt_of(await sync.publish(seal, data))
+    vfs = SqlVFS(driver=driver)
+
+    with pytest.raises(RuntimeError, match="synced SQL database"):
+        vfs.get_state()
+    with pytest.raises(RuntimeError, match="synced SQL database"):
+        vfs.load_state({"type": "sql", "files": {}, "dirs": ["/"]})
+    assert await listing(sync) == ["a"]
 
 
 @pytest.mark.asyncio

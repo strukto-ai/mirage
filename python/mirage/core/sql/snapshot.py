@@ -55,10 +55,24 @@ def depth(p: str) -> int:
     return p.count("/")
 
 
+def _refuse_synced(accessor: SqlAccessor) -> None:
+    """Refuse a synced database, whose links, permission bits and
+    replica baseline a snapshot does not carry: a round trip would lose
+    the first two and leave the baseline naming inodes the restore
+    replaced.
+
+    Args:
+        accessor (SqlAccessor): the mount's database.
+    """
+    if accessor.synced():
+        raise RuntimeError("a synced SQL database is not snapshot or restored")
+
+
 def snapshot(accessor: SqlAccessor) -> SqlSnapshot:
     """Every file and directory of the mount's folder, read in one walk
-    of the tree. Blocking, as ``get_state`` is: it calls the driver
-    itself. Mirrors TypeScript's ``snapshot``."""
+    of the tree. A synced database is refused. Blocking, as ``get_state``
+    is: it calls the driver itself. Mirrors TypeScript's ``snapshot``."""
+    _refuse_synced(accessor)
     cs = accessor.ready()
     files: dict[str, bytes] = {}
     dirs = ["/"]
@@ -93,8 +107,9 @@ def restore(
     database gives first, so an entry names its parent by number however
     deep the tree, and an op that read an inode before the restore
     reaches none it made. Outside the folder, the database keeps what it
-    holds. Blocking, as ``load_state`` is. Mirrors TypeScript's
-    ``restore``."""
+    holds. A synced database is refused before anything changes.
+    Blocking, as ``load_state`` is. Mirrors TypeScript's ``restore``."""
+    _refuse_synced(accessor)
     cs = accessor.ready()
     now = now_stamp(accessor)
     root = accessor.root_ino()

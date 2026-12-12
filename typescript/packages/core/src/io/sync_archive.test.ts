@@ -355,6 +355,24 @@ describe('encodeArchive', () => {
       new SyncArchiveError('field'),
     )
   })
+
+  it.each([-1, 0o10000, 65536])('refuses directory mode %i as the field rule', async (mode) => {
+    const records: ArchiveRecord[] = [
+      { entry: { type: 'directory', path: 'd', mode, mtimeNs: 1n } },
+    ]
+    await expect(collect(encodeArchive(control, records))).rejects.toEqual(
+      new SyncArchiveError('field'),
+    )
+  })
+
+  it.each(['abc', 'G'.repeat(64)])('refuses file digest %s as the field rule', async (sha256) => {
+    const records: ArchiveRecord[] = [
+      { entry: { type: 'file', path: 'f', mode: 0o644, mtimeNs: 1n, size: 0, sha256 } },
+    ]
+    await expect(collect(encodeArchive(control, records))).rejects.toEqual(
+      new SyncArchiveError('field'),
+    )
+  })
 })
 
 describe('decodeArchive', () => {

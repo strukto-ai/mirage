@@ -227,6 +227,10 @@ const PATHS_BELOW = `WITH RECURSIVE below (ino, rel) AS (
 // The longest name, in UTF-8 bytes, a Linux replica holds (NAME_MAX).
 const REPLICA_NAME_BYTES = 255
 
+// The longest link target, in UTF-8 bytes, a Linux replica holds (PATH_MAX
+// less its NUL).
+const REPLICA_TARGET_BYTES = 4095
+
 function utf8Bytes(text: string): number {
   return new TextEncoder().encode(text).byteLength
 }
@@ -255,6 +259,14 @@ export function fitsArchive(names: readonly string[]): boolean {
         utf8Bytes(name) <= REPLICA_NAME_BYTES,
     )
   )
+}
+
+/**
+ * Whether a replica can hold a link to `target`: one that is not empty and
+ * is at most 4095 UTF-8 bytes. Mirrors Python's `fits_link_target`.
+ */
+export function fitsLinkTarget(target: string): boolean {
+  return target !== '' && utf8Bytes(target) <= REPLICA_TARGET_BYTES
 }
 
 // The UTF-8 byte length of the path from the database's root, as a sync
