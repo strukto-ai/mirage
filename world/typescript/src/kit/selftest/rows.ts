@@ -14,6 +14,8 @@
 
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { command } from '../../client/process.ts'
 import { Run } from '../../client/run.ts'
 import { ROWS_PATH } from '../reset.ts'
 import { start } from '../serve.ts'
@@ -22,6 +24,12 @@ import type { JsonValue } from '../types.ts'
 import { FIXTURES, selftestFake } from './fake.ts'
 
 export async function runRowsTests(): Promise<void> {
+  const [, argv] = command('selftest', 'worlds')
+  assert.equal(
+    argv[argv.indexOf('--fixture-root') + 1],
+    resolve('worlds'),
+    "a relative fixture root is the caller's, whatever folder the fake runs in",
+  )
   const started = await start(selftestFake, { fixtureRoot: FIXTURES })
   const at = `${started.endpoint}/_run/a`
   const put = (body: JsonValue, method = 'PUT'): Promise<Response> =>

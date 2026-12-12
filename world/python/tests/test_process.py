@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import subprocess
+import sys
 from pathlib import Path
 
 import aiohttp
@@ -43,6 +45,24 @@ def test_the_environment_names_another_home(
     assert mirageworld.home() == tmp_path
 
 
+def test_a_relative_home_is_the_callers(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MIRAGEWORLD_HOME", "fakes")
+    assert mirageworld.home() == Path.cwd() / "fakes"
+
+
+def test_importing_one_module_loads_no_client() -> None:
+    code = (
+        "import sys, mirageworld.constants; "
+        "assert 'mirageworld.run' not in sys.modules; "
+        "assert 'aiohttp' not in sys.modules; "
+        "import mirageworld; assert mirageworld.Run.__name__ == 'Run'"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
 def test_command_serves_the_service_on_its_fixture_root(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -70,6 +90,14 @@ def test_command_leaves_the_fixture_to_the_fake_when_none_is_named(
 ) -> None:
     monkeypatch.setenv("MIRAGEWORLD_HOME", str(tmp_path))
     assert "--fixture" not in mirageworld.command("box", tmp_path)
+
+
+def test_command_resolves_a_relative_fixture_root(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    argv = mirageworld.command("box", "worlds")
+    assert argv[argv.index("--fixture-root") + 1] == str(Path.cwd() / "worlds")
 
 
 def test_command_names_no_fixture_root_for_an_empty_world(
@@ -137,6 +165,39 @@ async def test_a_run_fills_an_empty_world_and_resets_it() -> None:
             await run.reset()
             async with run.http.get(f"{run.url}/v1/memories/mem-one") as resp:
                 assert resp.status == 404
+        finally:
+            await run.close()
+
+
+@pytest.mark.asyncio
+async def test_serve_reads_a_relative_fixture_root_from_the_callers_folder(
+    monkeypatch: pytest.MonkeyPatch, worlds: Path
+) -> None:
+    monkeypatch.chdir(worlds.parent)
+    with mirageworld.serve("box", worlds.name) as origin:
+        async with aiohttp.ClientSession() as http:
+            async with http.get(f"{origin}/_kit/health") as resp:
+                assert (await resp.json())["service"] == "box"
+
+
+@pytest.mark.asyncio
+async def test_rows_loaded_into_trello_name_each_boards_people() -> None:
+    ada = {"id": "m1", "boardId": "b1", "username": "ada", "fullName": "Ada"}
+    bo = {"id": "m2", "boardId": "b1", "username": "bo", "fullName": "Bo"}
+    rows = {
+        "workspaces": [{"id": "w1", "displayName": "Acme", "name": "acme"}],
+        "boards": [{"id": "b1", "workspaceId": "w1", "name": "Roadmap"}],
+        "members": [ada, bo],
+    }
+    with mirageworld.serve("trello") as origin:
+        run = mirageworld.Run(origin, {})
+        try:
+            await run.replace_rows(rows)
+            people = await run.call("GET", "/boards/b1/members")
+            assert [person["username"] for person in people] == ["ada", "bo"]
+            await run.replace_rows({"members": [bo]})
+            people = await run.call("GET", "/boards/b1/members")
+            assert [person["username"] for person in people] == ["bo"]
         finally:
             await run.close()
 

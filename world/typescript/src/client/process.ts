@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { PACKAGE } from '../paths.ts'
 
 /** The environment variable a fake reads a bearer-token pattern from. */
@@ -36,7 +36,9 @@ export interface CommandOptions {
  *
  * @param service the service, as `mirageworld list` names it.
  * @param fixtureRoot the folder the fake reads its fixtures from,
- *   `<root>/<service>/<name>/`; with none it starts on an empty world.
+ *   `<root>/<service>/<name>/`; with none it starts on an empty world. A
+ *   relative one is the caller's, so it is resolved before `PACKAGE` becomes
+ *   the working directory.
  */
 export function command(
   service: string,
@@ -51,7 +53,7 @@ export function command(
       service,
       '--port',
       String(options.port ?? 0),
-      ...(fixtureRoot === undefined ? [] : ['--fixture-root', fixtureRoot]),
+      ...(fixtureRoot === undefined ? [] : ['--fixture-root', resolve(fixtureRoot)]),
       ...(options.fixture === undefined ? [] : ['--fixture', options.fixture]),
       ...(options.flags ?? []),
     ],

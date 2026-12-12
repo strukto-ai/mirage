@@ -31,13 +31,14 @@ from mirageworld.constants import (
 def home() -> Path:
     """The folder of the TypeScript package that holds the fakes.
 
-    ``MIRAGEWORLD_HOME`` names it. Without one it is the folder beside
-    this package in a Mirage checkout, ``world/typescript``. It needs
-    ``pnpm install`` and ``pnpm run prisma:clients`` run in it once.
+    ``MIRAGEWORLD_HOME`` names it, from the caller's working directory
+    when relative. Without one it is the folder beside this package in a
+    Mirage checkout, ``world/typescript``. It needs ``pnpm install`` and
+    ``pnpm run prisma:clients`` run in it once.
     """
     named = os.environ.get(HOME_ENV)
     if named:
-        return Path(named)
+        return Path(os.path.abspath(named))
     return Path(__file__).resolve().parents[2] / "typescript"
 
 
@@ -54,7 +55,9 @@ def command(
         service (str): the service, as ``mirageworld list`` names it.
         fixture_root (str | Path | None): the folder the fake reads its
             fixtures from, ``<root>/<service>/<name>/``; if None it
-            starts on an empty world.
+            starts on an empty world. A relative one is the caller's, so
+            it is resolved before the fake's folder becomes the working
+            directory.
         port (int): the port it listens on; 0 picks a free one.
         fixture (str | None): the fixture it starts with; ``v1`` if None.
         flags (Sequence[str]): the service's own flags and their values,
@@ -70,7 +73,7 @@ def command(
         str(port),
     ]
     if fixture_root is not None:
-        argv += ["--fixture-root", str(fixture_root)]
+        argv += ["--fixture-root", os.path.abspath(fixture_root)]
     if fixture is not None:
         argv += ["--fixture", fixture]
     return [*argv, *flags]

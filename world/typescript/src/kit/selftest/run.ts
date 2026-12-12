@@ -1082,6 +1082,18 @@ async function main(): Promise<void> {
         schemaDigest(rewired) !== schemaDigest(join(HERE, 'schema.prisma')),
         schemaDigest(rewired),
       )
+      const spaced = (note: string): string => {
+        writeFileSync(
+          rewired,
+          source.replace('model Board {', `model Board {\n  note String @default("${note}")`),
+        )
+        return schemaDigest(rewired)
+      }
+      check(
+        'and a quoted default that gains a space is another schema',
+        spaced('needs review') !== spaced('needs  review'),
+        spaced('needs  review'),
+      )
     } finally {
       rooted.child.kill('SIGTERM')
       rmSync(rootDir, { recursive: true, force: true })

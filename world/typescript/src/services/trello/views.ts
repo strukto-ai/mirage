@@ -13,12 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync } from 'node:sqlite'
-import type { Prisma } from '../../generated/trello/index.js'
-import { all, exec, idWhere, one } from '../../kit/index.ts'
+import { all, exec, one } from '../../kit/index.ts'
 import type { JsonValue, Reply } from '../../kit/index.ts'
-import { config } from './config.ts'
-
-const KIND = config.tenantKind
 
 // The run's file over node:sqlite (kit sql.ts), on the tables
 // prisma/trello.prisma declares, booleans read back as booleans.
@@ -251,10 +247,6 @@ export function boardJson(b: BoardRow): JsonValue {
 export function parseIds(raw: string): string[] {
   const parsed = JSON.parse(raw) as JsonValue
   return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : []
-}
-
-export function memberWhere(tenant: string, id: string): Prisma.TrelloMemberWhereUniqueInput {
-  return idWhere<Prisma.TrelloMemberWhereUniqueInput>(tenant, id, KIND)
 }
 
 export async function cardMemberIds(db: Db, tenant: string, cardId: string): Promise<string[]> {

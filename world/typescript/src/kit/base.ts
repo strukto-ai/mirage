@@ -81,7 +81,9 @@ export interface Fake<C extends MinimalClient> {
   afterReset?: (db: C, tenants: readonly string[], sql: DatabaseSync) => void
   // What a fake has to forget when PUT /_kit/rows has replaced some of a
   // tenant's tables underneath it: what it caches of those rows, and nothing
-  // a reset would also clear, since every other table keeps its rows.
+  // a reset would also clear, since every other table keeps its rows. It is
+  // also where a fake derives again the rows `afterSeed` derives from those
+  // tables (trello's people), because a replacement never runs `afterSeed`.
   afterRows?: (db: C, tenants: readonly string[], sql: DatabaseSync) => void
   defaultTenants?: string[]
   requestToken?: (

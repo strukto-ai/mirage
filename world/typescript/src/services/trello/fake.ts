@@ -13,12 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { Prisma, PrismaClient } from '../../generated/trello/index.js'
-import { tenantWhere } from '../../kit/index.ts'
+import { exec, one, transaction } from '../../kit/index.ts'
 import type { Dmmf, Fake } from '../../kit/index.ts'
 import { config } from './config.ts'
 import type { C } from './config.ts'
 import { trelloRoutes } from './routes.ts'
-import { memberWhere } from './views.ts'
+import type { Db } from './views.ts'
 
 // seedFixture returns its counts sorted so the /reset body is byte-stable, and
 // a row this hook adds after the fact would land at the end of that order. The
@@ -32,31 +32,29 @@ function resort(counts: Record<string, number>): void {
 
 // Board membership is stated per board in the fixture and the same person sits
 // on two of them, so the global member table an id lookup reads is derived
-// from the link rows rather than restated. Upserting in pk order keeps the
-// last statement of a person's name, which is what the hand-written seeder's
-// upsert-per-occurrence did.
-//
-// The derived rows are counted into the seed report too. seedFixture can only
-// count what it creates, so without this the one model no fixture key names
-// read back as an empty table in the /reset body.
-async function deriveMembers(db: C, tenant: string, counts: Record<string, number>): Promise<void> {
-  const links = await db.trelloBoardMember.findMany({
-    where: tenantWhere<Prisma.TrelloBoardMemberWhereInput>(tenant, config.tenantKind),
-    orderBy: { pk: 'asc' },
+// from the link rows rather than restated. It is rebuilt whole, in pk order,
+// which keeps the last statement of a person's name as the hand-written
+// seeder's upsert-per-occurrence did, and drops a person whose last link a
+// row replacement took. Answers how many people the tenant has.
+function deriveMembers(db: Db, tenant: string): number {
+  return transaction(db, () => {
+    exec(db, 'DELETE FROM TrelloMember WHERE tenant = ?', tenant)
+    exec(
+      db,
+      'INSERT INTO TrelloMember (tenant, id, username, fullName) ' +
+        'SELECT tenant, id, username, fullName FROM TrelloBoardMember ' +
+        'WHERE tenant = ? ORDER BY pk ' +
+        'ON CONFLICT (tenant, id) DO UPDATE SET ' +
+        'username = excluded.username, fullName = excluded.fullName',
+      tenant,
+    )
+    const counted = one<{ members: number }>(
+      db,
+      'SELECT COUNT(*) AS members FROM TrelloMember WHERE tenant = ?',
+      tenant,
+    )
+    return counted?.members ?? 0
   })
-  const seen = new Set<string>()
-  for (const link of links) {
-    await db.trelloMember.upsert({
-      where: memberWhere(tenant, link.id),
-      update: { username: link.username, fullName: link.fullName },
-      create: { tenant, id: link.id, username: link.username, fullName: link.fullName },
-    })
-    seen.add(link.id)
-  }
-  if (seen.size > 0) {
-    counts.TrelloMember = seen.size
-    resort(counts)
-  }
 }
 
 export const trelloFake: Fake<C> = {
@@ -74,6 +72,20 @@ export const trelloFake: Fake<C> = {
     cards: 'TrelloCard',
     comments: 'TrelloComment',
   },
-  afterSeed: deriveMembers,
+  // The derived rows are counted into the seed report too. seedFixture can
+  // only count what it creates, so without this the one model no fixture key
+  // names read back as an empty table in the /reset body.
+  afterSeed: (_db, tenant, counts, _extras, _fixtureRoot, _epoch, sql) => {
+    const members = deriveMembers(sql, tenant)
+    if (members > 0) {
+      counts.TrelloMember = members
+      resort(counts)
+    }
+    return Promise.resolve()
+  },
+  // PUT /_kit/rows writes the link rows and never runs afterSeed.
+  afterRows: (_db, tenants, sql) => {
+    for (const tenant of tenants) deriveMembers(sql, tenant)
+  },
   routes: trelloRoutes,
 }

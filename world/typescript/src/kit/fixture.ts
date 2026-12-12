@@ -143,12 +143,19 @@ export function schemaBeside(moduleUrl: string): string {
 // it and the service's README states it. It is the sha256 of the schema's
 // models and enums, without comment lines, blank lines and column alignment.
 // An edit to those, to where the client is generated or to the variable that
-// names the database leaves every snapshot and pinned world loadable.
+// names the database leaves every snapshot and pinned world loadable. A
+// quoted value keeps its spaces: a default of two words is not one of them.
+const QUOTED = /("(?:[^"\\]|\\.)*")/
+
 export function schemaDigest(schema: string): string {
   const lines: string[] = []
   let wiring = false
   for (const raw of readFileSync(schema, 'utf8').split('\n')) {
-    const line = raw.trim().replace(/\s+/g, ' ')
+    const line = raw
+      .trim()
+      .split(QUOTED)
+      .map((part, index) => (index % 2 === 1 ? part : part.replace(/\s+/g, ' ')))
+      .join('')
     if (line === '' || line.startsWith('//')) continue
     if (/^(generator|datasource) /.test(line)) wiring = true
     if (!wiring) lines.push(line)
