@@ -117,8 +117,8 @@ function recordsOf(events: readonly ArchiveEvent[]): [ArchiveControl, ArchiveRec
 }
 
 describe('sync archive corpus', () => {
-  it('holds the 64 cases at their digests', () => {
-    expect(CORPUS).toHaveLength(64)
+  it('holds the 65 cases at their digests', () => {
+    expect(CORPUS).toHaveLength(65)
     for (const c of CORPUS) {
       expect(createHash('sha256').update(bytesOf(c)).digest('hex'), c.name).toBe(c.sha256)
     }

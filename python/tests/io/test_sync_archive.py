@@ -82,7 +82,7 @@ def _records_of(events: list) -> tuple[ArchiveControl, list[ArchiveRecord]]:
 
 
 def test_corpus_holds_its_cases_at_their_digests():
-    assert len(CORPUS) == 64
+    assert len(CORPUS) == 65
     for case in CORPUS:
         assert hashlib.sha256(_bytes_of(case)).hexdigest() == case["sha256"], (
             case["name"]
