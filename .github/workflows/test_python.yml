@@ -178,6 +178,12 @@ jobs:
         working-directory: python
         run: uv sync --all-extras
 
+      # The machine sync tests drive a real mirage-fuse guest and skip
+      # without one. Run from rust/ so the pinned toolchain builds it.
+      - name: Build mirage-fuse for the machine sync tests
+        working-directory: rust
+        run: cargo build --locked -p mirage-fuse
+
       # Only main saves: the key moves with every source change, so a store
       # saved from a pull request was a 25 MB entry that only that pull
       # request could read. Pull requests restore main's newest store.
@@ -238,6 +244,7 @@ jobs:
       - name: Run pytest (main suite)
         working-directory: python
         env:
+          MIRAGE_FUSE_BIN: ${{ github.workspace }}/rust/target/debug/mirage-fuse
           REDIS_URL: redis://localhost:6379/0
           # The SQL stores' and the sql mount's Postgres legs; each test makes
           # a database of its own (tests/fixtures/postgres.py).

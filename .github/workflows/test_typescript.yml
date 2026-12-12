@@ -247,9 +247,18 @@ jobs:
           gh release download "$QUICKJS_BUILD" -R quickjs-ng/quickjs \
             -p qjs-wasi.wasm -O /tmp/quickjs/qjs-wasi.wasm
 
+      # The machine sync tests in core drive a real mirage-fuse guest and skip
+      # without one. Run from rust/ so the pinned toolchain builds it.
+      - name: Build mirage-fuse for the machine sync tests
+        if: startsWith(matrix.leg, 'core-')
+        working-directory: rust
+        run: cargo build --locked -p mirage-fuse
+
       # include names the files no test loads, which otherwise go unreported.
       - name: Run TypeScript tests
         working-directory: typescript
+        env:
+          MIRAGE_FUSE_BIN: ${{ github.workspace }}/rust/target/debug/mirage-fuse
         run: pnpm run test:leg:${{ matrix.leg }} --coverage.enabled --coverage.reporter=json --coverage.include='src/**/*.ts'
 
       - name: Upload this leg's coverage
