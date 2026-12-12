@@ -129,6 +129,11 @@
     "failure": "fetch rejects a deadline, a cancel and a refused connection alike, so one function tells them apart for the head and the body; httpx raises a distinct exception for each, caught at each await."
    }
   },
+  "core/sql/sync": {
+   "python_only": {
+    "_borrowed": "Python's chunk reader closes its source when it stops early, so the stage hands the decoder a wrapper and closes the source itself, once. A TypeScript iterator needs no close once it ends."
+   }
+  },
   "core/slack/client": {
    "python_only": {
     "upload_bytes": "Python sends an upload's bytes with a module function over the accessor's pool; TypeScript keeps the same request on the transport as uploadBytes, beside downloadFile, so a browser transport can leave it out."

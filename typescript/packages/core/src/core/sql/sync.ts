@@ -165,6 +165,10 @@ export interface SyncReceipt {
   readonly image: boolean
 }
 
+// Why the store refused a seal: `limit` or `quota` for a tree too big,
+// `path` or `field` for an entry no replica holds.
+type Refusal = 'limit' | 'quota' | 'path' | 'field'
+
 /**
  * A seal the store refused, which the next run's `pre` names to drop, and
  * the code it was refused with. Mirrors Python's `SyncDiscard`.
@@ -172,7 +176,7 @@ export interface SyncReceipt {
 export interface SyncDiscard {
   readonly attempt: string
   readonly sha256: string
-  readonly code: 'limit' | 'quota'
+  readonly code: Refusal
 }
 
 /**
@@ -236,7 +240,7 @@ export interface SealRecord {
 /** How a publication ended. Mirrors Python's `Publication`. */
 export type Publication =
   | { readonly outcome: 'published' | 'noop'; readonly receipt: SyncReceipt }
-  | { readonly outcome: 'refused'; readonly code: 'limit' | 'quota' }
+  | { readonly outcome: 'refused'; readonly code: Refusal }
 
 /** An archive that brings a replica from revision `base` (none for a hydrate) to `target`. Mirrors Python's `ReplicaArchive`. */
 export interface ReplicaArchive {
@@ -554,6 +558,13 @@ export class SqlSync {
       )
     }
     await this.driver.sync()
+    if (!this.driver.exclusive) {
+      throw new SyncIntegrityError('the sync driver does not own its database')
+    }
+    const aliased = await this.accessor.query(
+      'SELECT 1 FROM fs_dentry GROUP BY ino HAVING COUNT(*) > 1 LIMIT 1',
+    )
+    if (aliased.length > 0) throw new SyncIntegrityError('the tree names an inode twice')
     const [seconds, nanoseconds] = splitNs(MAX_SYNC_MTIME_NS)
     const invalid = await this.accessor.query(
       `SELECT 1 FROM fs_dentry d JOIN fs_inode i ON i.ino = d.ino
@@ -574,10 +585,6 @@ export class SqlSync {
     ) {
       throw new SyncIntegrityError('the tree has an invalid archive path')
     }
-    const aliased = await this.accessor.query(
-      'SELECT 1 FROM fs_dentry GROUP BY ino HAVING COUNT(*) > 1 LIMIT 1',
-    )
-    if (aliased.length > 0) throw new SyncIntegrityError('the tree names an inode twice')
     await this.accessor.batch([
       ...SYNC_TABLES.map((sql) => ({ sql })),
       {
@@ -820,9 +827,10 @@ export class SqlSync {
    * its image), write its receipt and the lease's next phase from the
    * seal's proof: `clean` after an empty group, `dirty(epoch + 1)` after a
    * frozen one. A capture that changes nothing keeps the head revision. A
-   * replay of a confirmed publication returns its receipt. A tree past one
-   * hydrate archive or the capacity is refused, and its run released with
-   * the seal to discard; a replay of that seal returns the refusal.
+   * replay of a confirmed publication returns its receipt. A capture that
+   * names an entry no replica holds, or a tree past one hydrate archive or
+   * the capacity, is refused, and its run released with the seal to
+   * discard; a replay of that seal returns the refusal.
    *
    * @param recorded the seal as the guest recorded it, read once on entry
    * @param archive the seal's archive bytes
@@ -867,7 +875,14 @@ export class SqlSync {
       base: seal.base,
       target: null,
     }
-    const { entries, staged, next } = await this.stage(expected, seal.sha256, archive)
+    let stage: Awaited<ReturnType<SqlSync['stage']>>
+    try {
+      stage = await this.stage(expected, seal.sha256, archive)
+    } catch (err) {
+      if (!(err instanceof UnholdableEntry)) throw err
+      return this.refuse(seal, err.code)
+    }
+    const { entries, staged, next } = stage
     try {
       const known =
         state.patch === null && state.tokenRev === state.headRev && !seal.image
@@ -884,9 +899,9 @@ export class SqlSync {
           ? 'quota'
           : null
       if (code !== null) {
-        await this.releaseRun(seal.attempt, { attempt: seal.attempt, sha256: seal.sha256, code })
+        const refusal = await this.refuse(seal, code)
         await this.dropFailedStage(staged)
-        return { outcome: 'refused', code }
+        return refusal
       }
       const receipt: SyncReceipt = {
         attempt: seal.attempt,
@@ -933,6 +948,12 @@ export class SqlSync {
       await this.dropFailedStage(staged)
       throw err
     }
+  }
+
+  /** Release the seal's run with the seal to discard, refused as `code`. */
+  private async refuse(seal: SealRecord, code: Refusal): Promise<Publication> {
+    await this.releaseRun(seal.attempt, { attempt: seal.attempt, sha256: seal.sha256, code })
+    return { outcome: 'refused', code }
   }
 
   /**
@@ -1277,14 +1298,23 @@ export class SqlSync {
 }
 
 /**
- * Refuse, by the rule the replica's own check names, an entry no replica
- * can hold: a name past 255 bytes, or a link target that is empty or past
- * 4095 bytes. The archive's rules allow both.
+ * An entry a capture names that no replica can hold, refused by the rule
+ * the replica's own check names. `publish` refuses its seal.
+ */
+class UnholdableEntry extends SyncArchiveError {
+  constructor(readonly code: 'path' | 'field') {
+    super(code)
+  }
+}
+
+/**
+ * Refuse an entry no replica can hold: a name past 255 bytes, or a link
+ * target that is empty or past 4095 bytes. The archive's rules allow both.
  */
 function checkReplicaEntry(entry: ArchiveEntry): void {
-  if (!fitsArchive(entry.path.split('/'))) throw new SyncArchiveError('path')
+  if (!fitsArchive(entry.path.split('/'))) throw new UnholdableEntry('path')
   if (entry.type === 'symlink' && !fitsLinkTarget(entry.target)) {
-    throw new SyncArchiveError('field')
+    throw new UnholdableEntry('field')
   }
 }
 

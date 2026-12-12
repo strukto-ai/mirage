@@ -18,7 +18,6 @@ import { join } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SqlAccessor } from '../../accessor/sql.ts'
-import { SyncArchiveError } from '../../io/errors.ts'
 import { MemoryBudget, runWithMemory } from '../../io/memory.ts'
 import {
   type ArchiveControl,
@@ -335,6 +334,21 @@ describe('SqlSync', () => {
     ).toEqual({ n: 0 })
   })
 
+  it('refuses a driver that confirms durability but does not own its database', async () => {
+    const owned = fileDriver()
+    const driver: TestDriver = { ...owned, exclusive: false }
+    const accessor = new SqlAccessor(driver)
+    const sync = new SqlSync(accessor, driver)
+
+    await expect(sync.activate('root-1', 'command', '{}')).rejects.toThrow(
+      'does not own its database',
+    )
+    expect(accessor.synced()).toBe(false)
+    expect(
+      owned.db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name LIKE 'sync_%'").get(),
+    ).toEqual({ n: 0 })
+  })
+
   it.each(['', '.', '..', 'a/b', 'a\0b', 'é'.repeat(128)])(
     'refuses activation for invalid dentry name %j',
     async (name) => {
@@ -627,7 +641,7 @@ describe('SqlSync', () => {
       },
     ]),
   )(
-    'refuses a capture (image $image) with an entry no replica holds ($reason), keeping the tree',
+    'refuses a capture (image $image) with an entry no replica holds ($reason), releasing its run',
     async ({ image, reason, record }) => {
       const driver = fileDriver()
       const sync = await hydrated(driver)
@@ -637,10 +651,17 @@ describe('SqlSync', () => {
       const entries = image ? [directory('keep'), await record()] : [await record()]
       const { seal, bytes } = await sealed(sync, 'r2', entries, 'empty', image)
 
-      await expect(sync.publish(seal, bytes)).rejects.toEqual(new SyncArchiveError(reason))
+      expect(await sync.publish(seal, bytes)).toEqual({ outcome: 'refused', code: reason })
+      const state = await sync.state()
+      expect([state.attempt, state.lastReceipt, state.discard]).toEqual([
+        null,
+        receipt,
+        { attempt: 'r2', sha256: seal.sha256, code: reason },
+      ])
       expect(await listing(sync)).toEqual(['keep'])
-      expect((await sync.state()).lastReceipt).toEqual(receipt)
       expect(inodeCount(driver)).toBe(before)
+      expect(await sync.publish(seal, bytes)).toEqual({ outcome: 'refused', code: reason })
+      expect((await sync.arm(REPLICA, 'r3', null)).attempt).toBe('r3')
     },
   )
 

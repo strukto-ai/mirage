@@ -17,7 +17,13 @@ import json
 import logging
 import re
 from collections import defaultdict
-from collections.abc import AsyncIterable, AsyncIterator, Iterable, Sequence
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterable,
+    AsyncIterator,
+    Iterable,
+    Sequence,
+)
 from dataclasses import asdict, dataclass, field, replace
 from functools import cmp_to_key
 from typing import Any, Literal
@@ -61,6 +67,10 @@ from mirage.io.sync_archive import (
 from mirage.vfs.sql.types import SqlRow, SqlStatement, SqlValue, SyncSqlDriver
 
 logger = logging.getLogger(__name__)
+
+# Why the store refused a seal: ``limit`` or ``quota`` for a tree too big,
+# ``path`` or ``field`` for an entry no replica holds.
+_Refusal = Literal["limit", "quota", "path", "field"]
 
 # The layout of the sync tables this module reads and writes.
 SYNC_SCHEMA_VERSION = 1
@@ -192,12 +202,13 @@ class SyncReceipt:
 @dataclass(frozen=True)
 class SyncDiscard:
     """A seal the store refused, which the next run's ``pre`` names to
-    drop, and the code it was refused with. Mirrors TypeScript's
-    ``SyncDiscard``."""
+    drop, and the code it was refused with: ``limit`` or ``quota`` for a
+    tree too big, ``path`` or ``field`` for an entry no replica holds.
+    Mirrors TypeScript's ``SyncDiscard``."""
 
     attempt: str
     sha256: str
-    code: Literal["limit", "quota"]
+    code: _Refusal
 
 
 @dataclass(frozen=True)
@@ -273,7 +284,7 @@ class Publication:
 
     outcome: Literal["published", "noop", "refused"]
     receipt: SyncReceipt | None = None
-    code: Literal["limit", "quota"] | None = None
+    code: _Refusal | None = None
 
 
 @dataclass(frozen=True)
@@ -543,20 +554,45 @@ def _per_inodes(table: str, inos: Sequence[int]) -> list[SqlStatement]:
     return out
 
 
+class _UnholdableEntry(SyncArchiveError):
+    """An entry a capture names that no replica can hold, refused by the
+    rule the replica's own check names. ``publish`` refuses its seal."""
+
+    def __init__(self, code: Literal["path", "field"]) -> None:
+        """Args:
+        code (Literal["path", "field"]): the rule the entry breaks.
+        """
+        super().__init__(code)
+        self.code: Literal["path", "field"] = code
+
+
 def _check_replica_entry(entry: ArchiveEntry) -> None:
-    """Refuse, by the rule the replica's own check names, an entry no
-    replica can hold: a name past 255 bytes, or a link target that is
-    empty or past 4095 bytes. The archive's rules allow both.
+    """Refuse an entry no replica can hold: a name past 255 bytes, or a
+    link target that is empty or past 4095 bytes. The archive's rules
+    allow both.
 
     Args:
         entry (ArchiveEntry): the entry a capture names.
     """
     if not fits_archive(entry.path.split("/")):
-        raise SyncArchiveError("path")
+        raise _UnholdableEntry("path")
     if isinstance(entry, ArchiveSymlink) and not fits_link_target(
         entry.target
     ):
-        raise SyncArchiveError("field")
+        raise _UnholdableEntry("field")
+
+
+async def _borrowed(
+    source: AsyncIterator[bytes],
+) -> AsyncGenerator[bytes, None]:
+    """Read ``source`` for a reader that closes what it reads when it
+    stops; ``source`` itself stays open for its owner to close.
+
+    Args:
+        source (AsyncIterator[bytes]): the bytes to read.
+    """
+    async for data in source:
+        yield data
 
 
 def _same_control(a: ArchiveControl, b: ArchiveControl) -> bool:
@@ -782,6 +818,15 @@ class SqlSync:
                 f" database, not {self.accessor.root}"
             )
         await run_blocking(self.driver.sync)
+        if not self.driver.exclusive:
+            raise SyncIntegrityError(
+                "the sync driver does not own its database"
+            )
+        aliased = await self.accessor.query(
+            "SELECT 1 FROM fs_dentry GROUP BY ino HAVING COUNT(*) > 1 LIMIT 1"
+        )
+        if aliased:
+            raise SyncIntegrityError("the tree names an inode twice")
         seconds, nanoseconds = _split_ns(MAX_SYNC_MTIME_NS)
         invalid = await self.accessor.query(
             "SELECT 1 FROM fs_dentry d JOIN fs_inode i ON i.ino = d.ino"
@@ -803,11 +848,6 @@ class SqlSync:
             for rel in await paths_below(self.accessor, ROOT_INO)
         ):
             raise SyncIntegrityError("the tree has an invalid archive path")
-        aliased = await self.accessor.query(
-            "SELECT 1 FROM fs_dentry GROUP BY ino HAVING COUNT(*) > 1 LIMIT 1"
-        )
-        if aliased:
-            raise SyncIntegrityError("the tree names an inode twice")
         await self.accessor.batch(
             [
                 *(SqlStatement(sql) for sql in SYNC_TABLES),
@@ -1125,9 +1165,10 @@ class SqlSync:
         from the seal's proof: ``clean`` after an empty group,
         ``dirty(epoch + 1)`` after a frozen one. A capture that changes
         nothing keeps the head revision. A replay of a confirmed
-        publication returns its receipt. A tree past one hydrate archive
-        or the capacity is refused, and its run released with the seal to
-        discard; a replay of that seal returns the refusal.
+        publication returns its receipt. A capture that names an entry no
+        replica holds, or a tree past one hydrate archive or the capacity,
+        is refused, and its run released with the seal to discard; a
+        replay of that seal returns the refusal.
 
         Args:
             seal (SealRecord): the seal as the guest recorded it.
@@ -1168,9 +1209,12 @@ class SqlSync:
             attempt=seal.attempt,
             base=seal.base,
         )
-        entries, staged, next_ino = await self._stage(
-            expected, seal.sha256, archive
-        )
+        try:
+            entries, staged, next_ino = await self._stage(
+                expected, seal.sha256, archive
+            )
+        except _UnholdableEntry as refused:
+            return await self._refuse(seal, refused.code)
         try:
             known = (
                 state.totals
@@ -1188,7 +1232,7 @@ class SqlSync:
             totals = _totals_after(known or _totals_of(before), before, splice)
             changed = bool(entries) or (seal.image and bool(before))
             revision = state.head_rev + 1 if changed else state.head_rev
-            code: Literal["limit", "quota"] | None = (
+            code: _Refusal | None = (
                 "limit"
                 if not _fits_one_archive(totals, state.root_id, revision)
                 else "quota"
@@ -1196,11 +1240,9 @@ class SqlSync:
                 else None
             )
             if code is not None:
-                await self.release_run(
-                    seal.attempt, SyncDiscard(seal.attempt, seal.sha256, code)
-                )
+                refusal = await self._refuse(seal, code)
                 await self._drop_failed_stage(staged)
-                return Publication("refused", code=code)
+                return refusal
             receipt = SyncReceipt(
                 attempt=seal.attempt,
                 epoch=seal.epoch,
@@ -1252,6 +1294,19 @@ class SqlSync:
             await self._drop_failed_stage(staged)
             raise
 
+    async def _refuse(self, seal: SealRecord, code: _Refusal) -> Publication:
+        """Release the seal's run with the seal to discard, refused as
+        ``code``.
+
+        Args:
+            seal (SealRecord): the refused seal.
+            code (_Refusal): the code it is refused with.
+        """
+        await self.release_run(
+            seal.attempt, SyncDiscard(seal.attempt, seal.sha256, code)
+        )
+        return Publication("refused", code=code)
+
     async def _stage(
         self,
         expected: ArchiveControl,
@@ -1262,8 +1317,8 @@ class SqlSync:
         inode the database ever gave, in bounded batches; check its
         control record, that a replica can hold each entry, and that its
         bytes are the ones the seal names. A failed stage drops what it
-        made. The decoder closes the archive's source when decoding stops
-        early; the stage closes it once decoding has drained it."""
+        made. The stage closes the archive's source once, however
+        decoding ends."""
         chunk_size = await self.accessor.chunk_size()
         rows = await self.accessor.query(TOP_INO)
         next_ino = int(rows[0]["top"] or 0) + 1 if rows else 1
@@ -1299,9 +1354,11 @@ class SqlSync:
             landed += len(data)
 
         in_file = False
-        drained = False
         source = archive if isinstance(archive, bytes) else aiter(archive)
-        decoded = decode_archive(source, take_digest)
+        decoded = decode_archive(
+            source if isinstance(source, bytes) else _borrowed(source),
+            take_digest,
+        )
         try:
             async for event in decoded:
                 if isinstance(event, ArchiveControl):
@@ -1355,7 +1412,6 @@ class SqlSync:
                     in_file = event.size > 0
                     if len(pending) >= MAX_PARAMS:
                         await flush()
-            drained = True
             if in_file and carry:
                 land(carry)
             await flush()
@@ -1368,8 +1424,7 @@ class SqlSync:
             raise
         finally:
             await close_quietly(decoded)
-            if drained:
-                await close_quietly(source)
+            await close_quietly(source)
         return entries, staged, next_ino
 
     async def _drop_failed_stage(self, staged: dict[str, _TreeNode]) -> None:

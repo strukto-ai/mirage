@@ -112,6 +112,14 @@ class UnownedDriver(HookedDriver):
         raise RuntimeError("requires exclusive owner mode")
 
 
+class SharedDriver(HookedDriver):
+    """A driver that confirms durability but does not own its database."""
+
+    @property
+    def exclusive(self) -> bool:
+        return False
+
+
 class CountedSource:
     """An archive source that counts its ``aclose`` calls; with ``hold``
     it yields all but the archive's last byte, then waits."""
@@ -335,6 +343,23 @@ async def test_leaves_a_database_its_driver_cannot_own_without_sync_tables(
         accessor = SqlAccessor(driver)  # type: ignore[arg-type]
         sync = SqlSync(accessor, driver)  # type: ignore[arg-type]
         with pytest.raises(RuntimeError, match="exclusive owner"):
+            await sync.activate("root-1", "command", "{}")
+        assert not accessor.synced()
+        tables = driver.inner.query(
+            "SELECT COUNT(*) AS n FROM sqlite_master WHERE name LIKE 'sync_%'"
+        )
+        assert tables[0]["n"] == 0
+    finally:
+        driver.inner.close()
+
+
+@pytest.mark.asyncio
+async def test_refuses_a_driver_that_does_not_own_its_database(tmp_path):
+    driver = SharedDriver(tmp_path / "db.sqlite")
+    try:
+        accessor = SqlAccessor(driver)  # type: ignore[arg-type]
+        sync = SqlSync(accessor, driver)  # type: ignore[arg-type]
+        with pytest.raises(SyncIntegrityError, match="does not own"):
             await sync.activate("root-1", "command", "{}")
         assert not accessor.synced()
         tables = driver.inner.query(
@@ -699,12 +724,18 @@ async def test_refuses_a_capture_with_an_entry_no_replica_holds(
     records = [directory("keep"), record] if image else [record]
     seal, data = await sealed(sync, "r2", records, image=image)
 
-    with pytest.raises(SyncArchiveError) as refused:
-        await sync.publish(seal, data)
-    assert refused.value.reason == reason
+    refused = Publication("refused", code=reason)
+    assert await sync.publish(seal, data) == refused
+    state = await sync.state()
+    assert (state.attempt, state.last_receipt, state.discard) == (
+        None,
+        receipt,
+        SyncDiscard("r2", seal.sha256, reason),
+    )
     assert await listing(sync) == ["keep"]
-    assert (await sync.state()).last_receipt == receipt
     assert inode_count(driver) == before
+    assert await sync.publish(seal, data) == refused
+    assert (await sync.arm(REPLICA, "r3", None)).attempt == "r3"
 
 
 @pytest.mark.asyncio
@@ -721,7 +752,7 @@ async def test_accepts_a_255_byte_name_and_a_4095_byte_link_target(driver):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("ending", ["eof", "fenced", "cancelled"])
+@pytest.mark.parametrize("ending", ["eof", "fenced", "truncated", "cancelled"])
 async def test_stage_closes_the_archive_source_once(driver, ending):
     sync = await hydrated(driver)
     seal, data = await sealed(sync, "r1", [file("a", "x")])
@@ -740,12 +771,17 @@ async def test_stage_closes_the_archive_source_once(driver, ending):
             )
         )
         seal = replace(seal, sha256=hashlib.sha256(data).hexdigest())
+    if ending == "truncated":
+        data = data[:-1]
     source = CountedSource(data, hold=ending == "cancelled")
 
     if ending == "eof":
         receipt_of(await sync.publish(seal, source))
     elif ending == "fenced":
         with pytest.raises(SyncFenced):
+            await sync.publish(seal, source)
+    elif ending == "truncated":
+        with pytest.raises(SyncArchiveError):
             await sync.publish(seal, source)
     else:
         task = asyncio.create_task(sync.publish(seal, source))
