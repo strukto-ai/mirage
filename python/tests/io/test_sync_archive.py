@@ -270,3 +270,60 @@ async def test_encode_refuses_a_non_finite_control_field(epoch):
     with pytest.raises(SyncArchiveError) as refused:
         await _collect(encode_archive(replace(CONTROL, epoch=epoch), []))
     assert refused.value.reason == "field"
+
+
+HYDRATE = ArchiveControl(
+    purpose="hydrate",
+    root="main",
+    incarnation="0123456789abcdef0123456789abcdef",
+    target=1,
+)
+
+
+def _noise(length: int) -> bytes:
+    out = bytearray(length)
+    x = 0x9E3779B9
+    for i in range(length):
+        x ^= (x << 13) & 0xFFFFFFFF
+        x ^= x >> 17
+        x ^= (x << 5) & 0xFFFFFFFF
+        out[i] = x & 0xFF
+    return bytes(out)
+
+
+async def _archive_of(body: bytes) -> bytes:
+    entry = ArchiveFile(
+        "f", 0o644, 1, len(body), hashlib.sha256(body).hexdigest()
+    )
+    return b"".join(
+        await _collect(encode_archive(HYDRATE, [ArchiveRecord(entry, body)]))
+    )
+
+
+def _body_of(events: list) -> bytes:
+    return b"".join(e.data for e in events if isinstance(e, ArchiveBody))
+
+
+@pytest.mark.asyncio
+async def test_decode_reports_the_transfer_digest_once_the_whole_archive_decodes():
+    archive = await _archive_of(b"hello\n")
+    digests: list[str] = []
+    await _collect(decode_archive(archive, digests.append))
+    assert digests == [hashlib.sha256(archive).hexdigest()]
+
+    for damaged in (archive[:-1], archive + b"\0"):
+        seen: list[str] = []
+        with pytest.raises(SyncArchiveError):
+            await _collect(decode_archive(damaged, seen.append))
+        assert seen == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "size", [96 * 1024 - 1, 96 * 1024, 96 * 1024 + 1, None]
+)
+async def test_decode_takes_each_body_from_large_chunks(size):
+    body = _noise(3 * 96 * 1024)
+    archive = await _archive_of(body)
+    source = archive if size is None else _chunked(archive, size)
+    assert _body_of(await _collect(decode_archive(source))) == body

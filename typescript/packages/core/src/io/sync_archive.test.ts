@@ -15,6 +15,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { openStream } from '../rs/stream.ts'
 import { SyncArchiveError } from './errors.ts'
 import {
   type ArchiveControl,
@@ -324,5 +325,86 @@ describe('encodeArchive', () => {
     await expect(collect(encodeArchive({ ...control, epoch }, []))).rejects.toEqual(
       new SyncArchiveError('field'),
     )
+  })
+})
+
+describe('decodeArchive', () => {
+  const control: ArchiveControl = {
+    type: 'control',
+    purpose: 'hydrate',
+    root: 'main',
+    incarnation: '0123456789abcdef0123456789abcdef',
+    epoch: null,
+    attempt: null,
+    base: null,
+    target: 1,
+  }
+
+  function noise(length: number): Uint8Array {
+    const out = new Uint8Array(length)
+    let x = 0x9e3779b9
+    for (let i = 0; i < length; i += 1) {
+      x ^= x << 13
+      x ^= x >>> 17
+      x ^= x << 5
+      out[i] = x & 0xff
+    }
+    return out
+  }
+
+  async function archiveOf(body: Uint8Array): Promise<Uint8Array> {
+    const sha256 = createHash('sha256').update(body).digest('hex')
+    const entry = {
+      type: 'file',
+      path: 'f',
+      mode: 0o644,
+      mtimeNs: 1n,
+      size: body.byteLength,
+      sha256,
+    } as const
+    return join(await collect(encodeArchive(control, [{ entry, body }])))
+  }
+
+  function bodyOf(events: readonly ArchiveEvent[]): Uint8Array {
+    return join(events.flatMap((event) => (event.type === 'body' ? [event.data] : [])))
+  }
+
+  it('reports the transfer digest only once the whole archive decodes', async () => {
+    const archive = await archiveOf(enc.encode('hello\n'))
+    const digests: string[] = []
+    await collect(decodeArchive(archive, (digest) => digests.push(digest)))
+    expect(digests).toEqual([createHash('sha256').update(archive).digest('hex')])
+
+    for (const damaged of [archive.subarray(0, -1), join([archive, new Uint8Array(1)])]) {
+      const seen: string[] = []
+      await expect(
+        collect(decodeArchive(damaged, (digest) => seen.push(digest))),
+      ).rejects.toBeInstanceOf(SyncArchiveError)
+      expect(seen).toEqual([])
+    }
+  })
+
+  it('copies each body out of chunks around the input window', async () => {
+    const probe = await openStream('msync_decode', {})
+    const window = probe.capacity
+    probe.close()
+    const body = noise(3 * window)
+    const archive = await archiveOf(body)
+    expect(Buffer.compare(bodyOf(await collect(decodeArchive(archive))), body)).toBe(0)
+    for (const size of [window - 1, window, window + 1]) {
+      const events = await collect(decodeArchive(chunked(archive, size)))
+      expect(Buffer.compare(bodyOf(events), body), String(size)).toBe(0)
+    }
+  })
+
+  it('keeps the bodies it yielded when the producer reuses its buffer', async () => {
+    const body = noise(40 * 1024)
+    const buffer = Buffer.from(await archiveOf(body))
+    // eslint-disable-next-line @typescript-eslint/require-await -- The producer yields one ready buffer.
+    async function* reused(): AsyncGenerator<Uint8Array> {
+      yield buffer
+      buffer.fill(0)
+    }
+    expect(Buffer.compare(bodyOf(await collect(decodeArchive(reused()))), body)).toBe(0)
   })
 })

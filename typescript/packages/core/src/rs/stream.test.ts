@@ -142,6 +142,20 @@ describe('openStream', () => {
     expect(Buffer.compare((refused as StreamRefusal).output, data)).toBe(0)
   })
 
+  it('feeds a chunk of exactly the input window in one call and refuses a larger one untouched', async () => {
+    const stream = await openStream('base64', DECODE)
+    try {
+      const data = Uint8Array.from({ length: (stream.capacity / 4) * 3 }, (_, i) => (i * 7) % 251)
+      const text = new TextEncoder().encode(encodeBase64(data))
+      expect(text.byteLength).toBe(stream.capacity)
+      expect(() => stream.feedWindow(new Uint8Array(stream.capacity + 1))).toThrow(RangeError)
+      const out = Buffer.concat([stream.feedWindow(text), stream.finish()])
+      expect(Buffer.compare(out, data)).toBe(0)
+    } finally {
+      stream.close()
+    }
+  })
+
   it('moves matchers off an instance a large search grew', async () => {
     const small = new PosixRegex('b')
     const glob = new GlobMatcher('a*b')

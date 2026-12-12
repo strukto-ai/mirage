@@ -498,21 +498,6 @@ function perInodes(table: string, inos: readonly number[]): SqlStatement[] {
   return out
 }
 
-async function* hashed(
-  source: Uint8Array | AsyncIterable<Uint8Array>,
-  digest: Digest,
-): AsyncGenerator<Uint8Array> {
-  if (source instanceof Uint8Array) {
-    digest.update(source)
-    yield source
-    return
-  }
-  for await (const chunk of source) {
-    digest.update(chunk)
-    yield chunk
-  }
-}
-
 /**
  * The publication engine of one synced SQLite database rooted at `/`: its
  * sync tables, the lease, the guarded batch that splices a sealed capture
@@ -931,7 +916,7 @@ export class SqlSync {
   ): Promise<{ entries: ArchiveEntry[]; staged: Map<string, TreeNode>; next: number }> {
     const chunkSize = await this.accessor.chunkSize()
     let next = Number((await this.accessor.query(TOP_INO))[0]?.top ?? 0) + 1
-    const digest = new Digest('sha256')
+    let got: string | undefined
     const entries: ArchiveEntry[] = []
     const staged = new Map<string, TreeNode>()
     let pending: SqlStatement[] = []
@@ -952,7 +937,10 @@ export class SqlSync {
       bytes += data.byteLength
     }
     try {
-      for await (const event of decodeArchive(hashed(archive, digest))) {
+      const decoded = decodeArchive(archive, (digest) => {
+        got = digest
+      })
+      for await (const event of decoded) {
         if (event.type === 'control') {
           if (!sameControl(event, expected)) {
             throw new SyncFenced(`archive control ${JSON.stringify(event)} is not the seal's`)
@@ -1001,14 +989,11 @@ export class SqlSync {
       }
       if (file !== null && file.carry.byteLength > 0) land(file.carry)
       await flush()
-      const got = digest.digest()
       if (got !== sha256)
-        throw new SyncIntegrityError(`archive digest ${got} is not the seal's ${sha256}`)
+        throw new SyncIntegrityError(`archive digest ${String(got)} is not the seal's ${sha256}`)
     } catch (err) {
       await this.dropFailedStage(staged)
       throw err
-    } finally {
-      digest.close()
     }
     return { entries, staged, next }
   }

@@ -101,7 +101,8 @@ fn split<'a>(mut bytes: &'a [u8], sizes: &[usize]) -> Vec<&'a [u8]> {
 }
 
 /// Decodes `bytes` fed in chunks of the given sizes, in turn. Each file
-/// must end with exactly one `BodyEnd`, right after its last body byte.
+/// must end with exactly one `BodyEnd`, right after its last body byte, and
+/// a whole archive's transfer digest must be the SHA-256 of `bytes`.
 fn decode(bytes: &[u8], sizes: &[usize]) -> Result<Decoded, msync::Reason> {
     let mut decoder = Decoder::new();
     let mut decoded = Decoded::default();
@@ -131,7 +132,8 @@ fn decode(bytes: &[u8], sizes: &[usize]) -> Result<Decoded, msync::Reason> {
             }
         }
     }
-    decoder.finish()?;
+    let transfer = decoder.transfer_digest()?;
+    assert_eq!(transfer, msync::Digest::of(bytes), "transfer digest");
     assert_eq!(open, None, "file without BodyEnd");
     Ok(decoded)
 }

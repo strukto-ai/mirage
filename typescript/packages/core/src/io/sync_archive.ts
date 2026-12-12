@@ -13,7 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { StreamRefusal } from '../rs/errors.ts'
-import { runStream } from '../rs/stream.ts'
+import { closeStream, openStream, type OpenStream, runStream } from '../rs/stream.ts'
+import { chunks } from './cooperative.ts'
 import { SyncArchiveError } from './errors.ts'
 import { YieldBudget } from './yield_budget.ts'
 
@@ -158,68 +159,66 @@ function entryOf(header: Record<string, string | number | null>): ArchiveEntry {
 }
 
 /**
+ * Feed `chunk` to the decoder in one call and return its events, each
+ * body copied out of `chunk` at the range the decoder named, before any is
+ * yielded. A chunk on a shared buffer is copied first, so the bytes the
+ * decoder checked are the bytes the bodies hold.
+ */
+function eventsIn(stream: OpenStream, chunk: Uint8Array): ArchiveEvent[] {
+  const held = chunk.buffer instanceof ArrayBuffer ? chunk : new Uint8Array(chunk)
+  const headers = JSON.parse(decoder.decode(stream.feedWindow(held))) as Record<
+    string,
+    string | number | null
+  >[]
+  return headers.map((header): ArchiveEvent => {
+    switch (header.type) {
+      case 'control':
+        return controlOf(header)
+      case 'body': {
+        const offset = Number(header.offset)
+        return {
+          type: 'body',
+          data: new Uint8Array(held.subarray(offset, offset + Number(header.length))),
+        }
+      }
+      case 'end':
+        return {
+          type: 'end',
+          count: Number(header.count),
+          bytes: Number(header.bytes),
+          sha256: String(header.sha256),
+        }
+      default:
+        return entryOf(header)
+    }
+  })
+}
+
+/**
  * Decode an `MSYNC1` archive, checked by the guest's rules: canonical
  * headers, path order, parents, limits and every digest. A refusal throws
- * `SyncArchiveError` with the rule it broke. Mirrors Python's `decode_archive`.
+ * `SyncArchiveError` with the rule it broke. Once the whole archive has
+ * passed, `onDigest` receives its SHA-256, the transfer digest, before the
+ * generator returns. Mirrors Python's `decode_archive`.
  *
  * @param source the archive's bytes
+ * @param onDigest receives the archive's SHA-256 once it has decoded whole
  */
 export async function* decodeArchive(
   source: Uint8Array | AsyncIterable<Uint8Array>,
+  onDigest?: (sha256: string) => void,
 ): AsyncGenerator<ArchiveEvent> {
-  let pending = new Uint8Array()
-  let body = 0
-  let first = true
+  const stream = await openStream('msync_decode', {})
   try {
-    for await (const chunk of runStream('msync_decode', {}, source)) {
-      let at = 0
-      while (at < chunk.byteLength) {
-        if (body > 0) {
-          const take = Math.min(body, chunk.byteLength - at)
-          yield { type: 'body', data: chunk.slice(at, at + take) }
-          body -= take
-          at += take
-          continue
-        }
-        const joined = new Uint8Array(pending.byteLength + chunk.byteLength - at)
-        joined.set(pending)
-        joined.set(chunk.subarray(at), pending.byteLength)
-        at = chunk.byteLength
-        let used = 0
-        while (body === 0 && joined.byteLength - used >= 4) {
-          const length = new DataView(joined.buffer, joined.byteOffset + used, 4).getUint32(0)
-          if (joined.byteLength - used - 4 < length) break
-          const header = JSON.parse(
-            decoder.decode(joined.subarray(used + 4, used + 4 + length)),
-          ) as Record<string, string | number | null>
-          used += 4 + length
-          if (first) {
-            first = false
-            yield controlOf(header)
-          } else if (header.type === 'end') {
-            yield {
-              type: 'end',
-              count: Number(header.count),
-              bytes: Number(header.bytes),
-              sha256: String(header.sha256),
-            }
-          } else {
-            const entry = entryOf(header)
-            yield entry
-            if (entry.type === 'file') body = entry.size
-          }
-          if (body > 0) {
-            const take = Math.min(body, joined.byteLength - used)
-            if (take > 0) yield { type: 'body', data: joined.slice(used, used + take) }
-            body -= take
-            used += take
-          }
-        }
-        pending = joined.slice(used)
-      }
+    for await (const chunk of chunks(source)) {
+      for (const event of eventsIn(stream, chunk)) yield event
     }
+    const digest = decoder.decode(stream.finish())
+    onDigest?.(digest)
   } catch (err) {
     throw refusalOf(err)
+  } finally {
+    await closeStream(stream)
   }
 }
 

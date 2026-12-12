@@ -537,22 +537,6 @@ def _per_inodes(table: str, inos: Sequence[int]) -> list[SqlStatement]:
     return out
 
 
-async def _hashed(
-    source: bytes | AsyncIterable[bytes], digest: Any
-) -> AsyncIterator[bytes]:
-    if isinstance(source, bytes):
-        digest.update(source)
-        yield source
-        return
-    iterator = aiter(source)
-    try:
-        async for chunk in iterator:
-            digest.update(chunk)
-            yield chunk
-    finally:
-        await close_quietly(iterator)
-
-
 def _same_control(a: ArchiveControl, b: ArchiveControl) -> bool:
     return a == b
 
@@ -1239,7 +1223,7 @@ class SqlSync:
         chunk_size = await self.accessor.chunk_size()
         rows = await self.accessor.query(TOP_INO)
         next_ino = int(rows[0]["top"] or 0) + 1 if rows else 1
-        digest = hashlib.sha256()
+        transfer_digest: str | None = None
         entries: list[ArchiveEntry] = []
         staged: dict[str, _TreeNode] = {}
         pending: list[SqlStatement] = []
@@ -1247,6 +1231,10 @@ class SqlSync:
         ino = 0
         index = 0
         carry = b""
+
+        def take_digest(digest: str) -> None:
+            nonlocal transfer_digest
+            transfer_digest = digest
 
         async def flush() -> None:
             nonlocal pending, landed
@@ -1267,7 +1255,8 @@ class SqlSync:
             landed += len(data)
 
         in_file = False
-        decoded = decode_archive(_hashed(archive, digest))
+        source = archive if isinstance(archive, bytes) else aiter(archive)
+        decoded = decode_archive(source, take_digest)
         try:
             async for event in decoded:
                 if isinstance(event, ArchiveControl):
@@ -1323,16 +1312,16 @@ class SqlSync:
             if in_file and carry:
                 land(carry)
             await flush()
-            got = digest.hexdigest()
-            if got != sha256:
+            if transfer_digest != sha256:
                 raise SyncIntegrityError(
-                    f"archive digest {got} is not the seal's {sha256}"
+                    f"archive digest {transfer_digest} is not the seal's {sha256}"
                 )
         except BaseException:
             await self._drop_failed_stage(staged)
             raise
         finally:
             await close_quietly(decoded)
+            await close_quietly(source)
         return entries, staged, next_ino
 
     async def _drop_failed_stage(self, staged: dict[str, _TreeNode]) -> None:

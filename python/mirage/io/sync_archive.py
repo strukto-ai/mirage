@@ -17,6 +17,7 @@ from collections.abc import (
     AsyncGenerator,
     AsyncIterable,
     AsyncIterator,
+    Callable,
     Generator,
     Iterable,
 )
@@ -24,12 +25,13 @@ from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from mirage.io.cooperative import chunks
 from mirage.io.errors import SyncArchiveError
 from mirage.io.stream import close_quietly
 from mirage.io.types import ByteSource
 from mirage.io.yield_budget import YieldBudget
 from mirage.rs.errors import StreamRefusal
-from mirage.rs.stream import run_stream
+from mirage.rs.stream import OpenStream, close_stream, open_stream, run_stream
 
 # The most entries one archive may hold.
 ARCHIVE_ENTRY_LIMIT = 50_000
@@ -169,7 +171,36 @@ def _entry_of(header: dict[str, Any]) -> ArchiveEntry:
     return ArchiveRemove(path=header["path"])
 
 
-async def decode_archive(source: ByteSource) -> AsyncIterator[ArchiveEvent]:
+def _events_in(stream: OpenStream, chunk: bytes) -> list[ArchiveEvent]:
+    """Feed ``chunk`` to the decoder in one call and return its events,
+    each body sliced out of ``chunk`` at the range the decoder named.
+    Mirrors TypeScript's ``eventsIn``."""
+    events: list[ArchiveEvent] = []
+    for header in json.loads(stream.feed(chunk)):
+        kind = header["type"]
+        if kind == "control":
+            events.append(_control_of(header))
+        elif kind == "body":
+            offset = header["offset"]
+            events.append(
+                ArchiveBody(chunk[offset : offset + header["length"]])
+            )
+        elif kind == "end":
+            events.append(
+                ArchiveEnd(
+                    count=header["count"],
+                    bytes=header["bytes"],
+                    sha256=header["sha256"],
+                )
+            )
+        else:
+            events.append(_entry_of(header))
+    return events
+
+
+async def decode_archive(
+    source: ByteSource, on_digest: Callable[[str], None] | None = None
+) -> AsyncIterator[ArchiveEvent]:
     """Decode an ``MSYNC1`` archive, checked by the guest's rules:
     canonical headers, path order, parents, limits and every digest.
 
@@ -177,61 +208,28 @@ async def decode_archive(source: ByteSource) -> AsyncIterator[ArchiveEvent]:
     ``ArchiveBody`` chunks after it, then the end. A body's bytes are
     checked against its digest only once decoding finishes, so a reader
     keeps what it reads provisional until the end arrives and the
-    generator returns. A refusal raises ``SyncArchiveError``.
+    generator returns. A refusal raises ``SyncArchiveError``. Once the
+    whole archive has passed, ``on_digest`` receives its SHA-256, the
+    transfer digest, before the generator returns.
 
     Args:
         source (ByteSource): The archive's bytes.
+        on_digest (Callable[[str], None] | None): Receives the archive's
+            SHA-256 once it has decoded whole.
     """
-    pending = b""
-    body = 0
-    first = True
+    stream = open_stream("msync_decode", {})
     try:
-        async with aclosing(run_stream("msync_decode", {}, source)) as output:
-            async for chunk in output:
-                at = 0
-                while at < len(chunk):
-                    if body > 0:
-                        take = min(body, len(chunk) - at)
-                        yield ArchiveBody(bytes(chunk[at : at + take]))
-                        body -= take
-                        at += take
-                        continue
-                    joined = pending + chunk[at:]
-                    at = len(chunk)
-                    used = 0
-                    while body == 0 and len(joined) - used >= 4:
-                        length = int.from_bytes(joined[used : used + 4], "big")
-                        if len(joined) - used - 4 < length:
-                            break
-                        header = json.loads(
-                            joined[used + 4 : used + 4 + length]
-                        )
-                        used += 4 + length
-                        if first:
-                            first = False
-                            yield _control_of(header)
-                        elif header["type"] == "end":
-                            yield ArchiveEnd(
-                                count=header["count"],
-                                bytes=header["bytes"],
-                                sha256=header["sha256"],
-                            )
-                        else:
-                            entry = _entry_of(header)
-                            yield entry
-                            if isinstance(entry, ArchiveFile):
-                                body = entry.size
-                        if body > 0:
-                            take = min(body, len(joined) - used)
-                            if take > 0:
-                                yield ArchiveBody(
-                                    bytes(joined[used : used + take])
-                                )
-                            body -= take
-                            used += take
-                    pending = bytes(joined[used:])
+        async with aclosing(chunks(source)) as bounded:
+            async for chunk in bounded:
+                for event in _events_in(stream, chunk):
+                    yield event
+        digest = stream.finish().decode("ascii")
+        if on_digest is not None:
+            on_digest(digest)
     except StreamRefusal as err:
         raise _refusal_of(err) from err
+    finally:
+        await close_stream(stream)
 
 
 def _header_of(entry: ArchiveEntry) -> dict[str, Any]:

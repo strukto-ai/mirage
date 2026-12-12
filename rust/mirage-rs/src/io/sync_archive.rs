@@ -2,18 +2,24 @@
 //! or written for a host through `rust/msync`, so both hosts accept and
 //! write archives by the guest's rules.
 //!
-//! Both streams speak one framing with the host: each record is a four-byte
-//! big-endian length, a JSON header, and for a file the body bytes its
-//! `size` counts. `msync_decode` reads an archive and writes its records in
-//! that framing, each header in its canonical spelling and the end record
-//! last; a body's bytes pass through as they arrive, so its digest, and the
-//! archive's, are only known good once the stream finishes. `msync_encode`
-//! reads records in that framing, the control record first, and writes the
-//! archive, its end record on `finish`.
+//! `msync_decode` reads an archive and writes, for each chunk it is fed, a
+//! JSON array of the events in that chunk: each header in its canonical
+//! spelling, the end record last, and for a run of body bytes
+//! `{"type":"body","offset":o,"length":n}`, where the run lies in the chunk
+//! the host fed and still holds. A body's digest, and the archive's, are only
+//! known good once the stream finishes; `finish` then writes the archive's
+//! own SHA-256 in hex, its transfer digest.
+//!
+//! `msync_encode` reads records in a framing: each is a four-byte big-endian
+//! length, a JSON header, and for a file the body bytes its `size` counts,
+//! the control record first. It writes the archive, its end record on
+//! `finish`.
+
+use std::io::Write;
 
 use msync::{
-    Control, Decoder, Digest, Directory, Encoder, Entry, Event, File, Purpose, Reason, Remove,
-    Symlink, canonical,
+    Canonical, Control, Decoder, Digest, Directory, Encoder, Entry, Event, File, Purpose, Reason,
+    Remove, Symlink,
 };
 use serde_json::{Map, Value};
 
@@ -34,11 +40,6 @@ fn no_options(config: &[u8]) -> Result<(), StreamError> {
     }
 }
 
-fn frame(out: &mut Vec<u8>, header: &[u8]) {
-    out.extend_from_slice(&(header.len() as u32).to_be_bytes());
-    out.extend_from_slice(header);
-}
-
 pub(crate) fn open_decode(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     no_options(config)?;
     Ok(Box::new(Decode(Decoder::new())))
@@ -49,20 +50,39 @@ struct Decode(Decoder);
 impl Stream for Decode {
     fn feed(&mut self, input: &[u8], out: &mut Vec<u8>) -> Result<(), StreamError> {
         let mut rest = input;
+        out.push(b'[');
+        let mut first = true;
         while let Some(event) = self.0.next(&mut rest).map_err(refused)? {
+            if matches!(event, Event::BodyEnd) {
+                continue;
+            }
+            if !std::mem::take(&mut first) {
+                out.push(b',');
+            }
             match event {
-                Event::Control(control) => frame(out, &canonical(&control)),
-                Event::Entry(entry) => frame(out, &canonical(&entry)),
-                Event::Body(bytes) => out.extend_from_slice(bytes),
+                Event::Control(control) => control.write_json(out),
+                Event::Entry(entry) => entry.write_json(out),
+                Event::Body(bytes) => {
+                    let offset = input.len() - rest.len() - bytes.len();
+                    let length = bytes.len();
+                    write!(
+                        out,
+                        r#"{{"type":"body","offset":{offset},"length":{length}}}"#
+                    )
+                    .expect("writing to a Vec cannot fail");
+                }
+                Event::End(end) => end.write_json(out),
                 Event::BodyEnd => {}
-                Event::End(end) => frame(out, &canonical(&end)),
             }
         }
+        out.push(b']');
         Ok(())
     }
 
-    fn finish(&mut self, _out: &mut Vec<u8>) -> Result<(), StreamError> {
-        self.0.finish().map_err(refused)
+    fn finish(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
+        let digest = self.0.transfer_digest().map_err(refused)?;
+        write!(out, "{digest}").expect("writing to a Vec cannot fail");
+        Ok(())
     }
 }
 
@@ -336,9 +356,14 @@ mod tests {
     const INCARNATION: &str = "0123456789abcdef0123456789abcdef";
     const EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
+    fn framed(header: &[u8]) -> Vec<u8> {
+        let mut out = (header.len() as u32).to_be_bytes().to_vec();
+        out.extend_from_slice(header);
+        out
+    }
+
     fn record(header: &str, body: &[u8]) -> Vec<u8> {
-        let mut out = Vec::new();
-        frame(&mut out, header.as_bytes());
+        let mut out = framed(header.as_bytes());
         out.extend_from_slice(body);
         out
     }
@@ -358,14 +383,31 @@ mod tests {
         Ok(out)
     }
 
-    fn decode(archive: &[u8], chunk: usize) -> Result<Vec<u8>, StreamError> {
+    /// Decodes `archive` fed in `chunk`-byte pieces into the framed records
+    /// it holds, each body's bytes taken from the piece at the range its
+    /// event names, and its transfer digest.
+    fn decode(archive: &[u8], chunk: usize) -> Result<(Vec<u8>, String), StreamError> {
         let mut stream = open_decode(b"{}")?;
-        let mut out = Vec::new();
+        let mut records = Vec::new();
         for piece in archive.chunks(chunk.max(1)) {
+            let mut out = Vec::new();
             stream.feed(piece, &mut out)?;
+            let events: Vec<Value> = serde_json::from_slice(&out).expect("a JSON array");
+            for event in events {
+                match event["type"].as_str() {
+                    Some("body") => {
+                        let offset = event["offset"].as_u64().unwrap() as usize;
+                        let length = event["length"].as_u64().unwrap() as usize;
+                        records.extend_from_slice(&piece[offset..offset + length]);
+                    }
+                    Some("end") => {}
+                    _ => records.extend(framed(&serde_json::to_vec(&event).unwrap())),
+                }
+            }
         }
-        stream.finish(&mut out)?;
-        Ok(out)
+        let mut digest = Vec::new();
+        stream.finish(&mut digest)?;
+        Ok((records, String::from_utf8(digest).unwrap()))
     }
 
     fn apply_records() -> Vec<Vec<u8>> {
@@ -403,49 +445,30 @@ mod tests {
         let archive = encode(&records, 4096).expect("encodes");
         for chunk in [1, 2, 3, 7, 64, archive.len()] {
             assert_eq!(encode(&records, chunk).expect("encodes"), archive);
-            let decoded = decode(&archive, chunk).expect("decodes");
-            let mut again = open_encode(b"{}").unwrap();
-            let mut rebuilt = Vec::new();
-            let end_at = decoded.len() - end_length(&decoded);
-            again.feed(&decoded[..end_at], &mut rebuilt).unwrap();
-            again.finish(&mut rebuilt).unwrap();
-            assert_eq!(rebuilt, archive, "chunk {chunk}");
+            let (decoded, digest) = decode(&archive, chunk).expect("decodes");
+            assert_eq!(digest, sha(&archive), "chunk {chunk}");
+            assert_eq!(encode(&[decoded], 4096).unwrap(), archive, "chunk {chunk}");
         }
-    }
-
-    fn end_length(decoded: &[u8]) -> usize {
-        let mut at = 0;
-        let mut last = 0;
-        let mut body = 0usize;
-        while at < decoded.len() {
-            if body > 0 {
-                at += body;
-                body = 0;
-                continue;
-            }
-            let length = u32::from_be_bytes(decoded[at..at + 4].try_into().unwrap()) as usize;
-            let header: Value = serde_json::from_slice(&decoded[at + 4..at + 4 + length]).unwrap();
-            last = 4 + length;
-            at += last;
-            if header["type"] == "file" {
-                body = header["size"].as_u64().unwrap() as usize;
-            }
-        }
-        last
     }
 
     #[test]
     fn decode_writes_canonical_headers() {
         let archive = encode(&apply_records(), 4096).unwrap();
-        let decoded = decode(&archive, 5).unwrap();
-        let first = u32::from_be_bytes(decoded[..4].try_into().unwrap()) as usize;
-        let control = std::str::from_utf8(&decoded[4..4 + first]).unwrap();
+        let mut stream = open_decode(b"{}").unwrap();
+        let mut out = Vec::new();
+        stream
+            .feed(&archive[..archive.len() - 1], &mut out)
+            .unwrap();
+        let text = std::str::from_utf8(&out).unwrap();
+        assert!(text.starts_with(&format!(
+            r#"[{{"attempt":null,"base":3,"epoch":null,"incarnation":"{INCARNATION}","purpose":"apply","root":"{ROOT}","target":4,"type":"control"}},"#
+        )));
+        let mut digest = Vec::new();
         assert_eq!(
-            control,
-            format!(
-                r#"{{"attempt":null,"base":3,"epoch":null,"incarnation":"{INCARNATION}","purpose":"apply","root":"{ROOT}","target":4,"type":"control"}}"#
-            )
+            stream.finish(&mut digest).unwrap_err().message,
+            "msync: truncated"
         );
+        assert!(digest.is_empty());
     }
 
     #[test]
