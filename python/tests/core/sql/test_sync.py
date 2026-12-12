@@ -739,6 +739,31 @@ async def test_refuses_a_capture_with_an_entry_no_replica_holds(
 
 
 @pytest.mark.asyncio
+async def test_keeps_the_run_armed_when_a_bad_transfer_names_an_unholdable_entry(
+    driver,
+):
+    sync = await hydrated(driver)
+    seal, data = await sealed(sync, "r1", [file("ok", "x")])
+    state = await sync.state()
+    control = ArchiveControl(
+        "capture",
+        state.root_id,
+        REPLICA.incarnation,
+        epoch=seal.epoch,
+        attempt="r1",
+        base=seal.base,
+    )
+    corrupt = await gathered(encode_archive(control, [file("n" * 256, "x")]))
+
+    with pytest.raises(SyncIntegrityError, match="archive digest"):
+        await sync.publish(seal, corrupt)
+    armed = await sync.state()
+    assert (armed.attempt, armed.discard) == ("r1", None)
+    receipt_of(await sync.publish(seal, data))
+    assert await listing(sync) == ["ok"]
+
+
+@pytest.mark.asyncio
 async def test_accepts_a_255_byte_name_and_a_4095_byte_link_target(driver):
     sync = await hydrated(driver)
     name = "é" * 127 + "x"

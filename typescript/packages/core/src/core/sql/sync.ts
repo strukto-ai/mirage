@@ -960,7 +960,9 @@ export class SqlSync {
    * Decode the archive into unnamed inodes, numbered past every inode the
    * database ever gave, in bounded batches; check its control record, that
    * a replica can hold each entry, and that its bytes are the ones the seal
-   * names. A failed stage drops what it made.
+   * names. An entry no replica holds is refused only once the bytes prove
+   * to be the seal's, so a bad transfer leaves the run to retry. A failed
+   * stage drops what it made.
    */
   private async stage(
     expected: ArchiveControl,
@@ -980,6 +982,7 @@ export class SqlSync {
       bytes = 0
     }
     let file: { ino: number; index: number; carry: Uint8Array } | null = null
+    let refusal: 'path' | 'field' | null = null
     const land = (data: Uint8Array): void => {
       if (file === null) return
       pending.push({
@@ -994,6 +997,7 @@ export class SqlSync {
         got = digest
       })
       for await (const event of decoded) {
+        if (refusal !== null) continue
         if (event.type === 'control') {
           if (!sameControl(event, expected)) {
             throw new SyncFenced(`archive control ${JSON.stringify(event)} is not the seal's`)
@@ -1014,7 +1018,8 @@ export class SqlSync {
         } else if (event.type !== 'end') {
           if (file !== null && file.carry.byteLength > 0) land(file.carry)
           file = null
-          checkReplicaEntry(event)
+          refusal = replicaRefusal(event)
+          if (refusal !== null) continue
           entries.push(event)
           if (event.type !== 'file') continue
           const ino = next
@@ -1045,6 +1050,7 @@ export class SqlSync {
       await flush()
       if (got !== sha256)
         throw new SyncIntegrityError(`archive digest ${String(got)} is not the seal's ${sha256}`)
+      if (refusal !== null) throw new UnholdableEntry(refusal)
     } catch (err) {
       await this.dropFailedStage(staged)
       throw err
@@ -1308,14 +1314,14 @@ class UnholdableEntry extends SyncArchiveError {
 }
 
 /**
- * Refuse an entry no replica can hold: a name past 255 bytes, or a link
- * target that is empty or past 4095 bytes. The archive's rules allow both.
+ * The rule an entry no replica can hold breaks, or null: `path` for a name
+ * past 255 bytes, `field` for a link target that is empty or past 4095
+ * bytes. The archive's rules allow both.
  */
-function checkReplicaEntry(entry: ArchiveEntry): void {
-  if (!fitsArchive(entry.path.split('/'))) throw new UnholdableEntry('path')
-  if (entry.type === 'symlink' && !fitsLinkTarget(entry.target)) {
-    throw new UnholdableEntry('field')
-  }
+function replicaRefusal(entry: ArchiveEntry): 'path' | 'field' | null {
+  if (!fitsArchive(entry.path.split('/'))) return 'path'
+  if (entry.type === 'symlink' && !fitsLinkTarget(entry.target)) return 'field'
+  return null
 }
 
 function sameControl(a: ArchiveControl, b: ArchiveControl): boolean {

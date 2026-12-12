@@ -566,20 +566,21 @@ class _UnholdableEntry(SyncArchiveError):
         self.code: Literal["path", "field"] = code
 
 
-def _check_replica_entry(entry: ArchiveEntry) -> None:
-    """Refuse an entry no replica can hold: a name past 255 bytes, or a
-    link target that is empty or past 4095 bytes. The archive's rules
-    allow both.
+def _replica_refusal(entry: ArchiveEntry) -> Literal["path", "field"] | None:
+    """The rule an entry no replica can hold breaks, or None: ``path``
+    for a name past 255 bytes, ``field`` for a link target that is empty
+    or past 4095 bytes. The archive's rules allow both.
 
     Args:
         entry (ArchiveEntry): the entry a capture names.
     """
     if not fits_archive(entry.path.split("/")):
-        raise _UnholdableEntry("path")
+        return "path"
     if isinstance(entry, ArchiveSymlink) and not fits_link_target(
         entry.target
     ):
-        raise _UnholdableEntry("field")
+        return "field"
+    return None
 
 
 async def _borrowed(
@@ -1316,7 +1317,9 @@ class SqlSync:
         """Decode the archive into unnamed inodes, numbered past every
         inode the database ever gave, in bounded batches; check its
         control record, that a replica can hold each entry, and that its
-        bytes are the ones the seal names. A failed stage drops what it
+        bytes are the ones the seal names. An entry no replica holds is
+        refused only once the bytes prove to be the seal's, so a bad
+        transfer leaves the run to retry. A failed stage drops what it
         made. The stage closes the archive's source once, however
         decoding ends."""
         chunk_size = await self.accessor.chunk_size()
@@ -1354,6 +1357,7 @@ class SqlSync:
             landed += len(data)
 
         in_file = False
+        refusal: Literal["path", "field"] | None = None
         source = archive if isinstance(archive, bytes) else aiter(archive)
         decoded = decode_archive(
             source if isinstance(source, bytes) else _borrowed(source),
@@ -1361,6 +1365,8 @@ class SqlSync:
         )
         try:
             async for event in decoded:
+                if refusal is not None:
+                    continue
                 if isinstance(event, ArchiveControl):
                     if not _same_control(event, expected):
                         raise SyncFenced(
@@ -1381,7 +1387,9 @@ class SqlSync:
                     if in_file and carry:
                         land(carry)
                     in_file, carry = False, b""
-                    _check_replica_entry(event)
+                    refusal = _replica_refusal(event)
+                    if refusal is not None:
+                        continue
                     entries.append(event)
                     if not isinstance(event, ArchiveFile):
                         continue
@@ -1419,6 +1427,8 @@ class SqlSync:
                 raise SyncIntegrityError(
                     f"archive digest {transfer_digest} is not the seal's {sha256}"
                 )
+            if refusal is not None:
+                raise _UnholdableEntry(refusal)
         except BaseException:
             await self._drop_failed_stage(staged)
             raise

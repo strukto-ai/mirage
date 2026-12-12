@@ -665,6 +665,29 @@ describe('SqlSync', () => {
     },
   )
 
+  it('keeps the run armed when a bad transfer names an entry no replica holds', async () => {
+    const sync = await hydrated()
+    const { seal, bytes } = await sealed(sync, 'r1', [await file('ok', 'x')])
+    const state = await sync.state()
+    const control: ArchiveControl = {
+      type: 'control',
+      purpose: 'capture',
+      root: state.rootId,
+      incarnation: REPLICA.incarnation,
+      epoch: seal.epoch,
+      attempt: 'r1',
+      base: seal.base,
+      target: null,
+    }
+    const corrupt = await gathered(encodeArchive(control, [await file('n'.repeat(256), 'x')]))
+
+    await expect(sync.publish(seal, corrupt)).rejects.toThrow(SyncIntegrityError)
+    const armed = await sync.state()
+    expect([armed.attempt, armed.discard]).toEqual(['r1', null])
+    receiptOf(await sync.publish(seal, bytes))
+    expect(await listing(sync)).toEqual(['ok'])
+  })
+
   it('accepts a 255-byte name and a 4095-byte link target', async () => {
     const sync = await hydrated()
     const name = `${'é'.repeat(127)}x`
