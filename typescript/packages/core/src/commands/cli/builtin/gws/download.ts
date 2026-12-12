@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { followedTarget } from '../../../builtin/utils/paths.ts'
 import { render } from './format.ts'
 import type { Context } from '../../../config.ts'
 import { googleGetStream, type TokenManager } from '../../../../core/google/client.ts'
@@ -61,13 +62,14 @@ export function outputPath(ctx: Context, output: string | undefined): PathSpec |
   const path = PathSpec.fromStrPath(output, undefined, ctx.cwd)
   if (ctx.vfs === undefined) return path
   const reader = readerOf(ctx.vfs)
-  const cwd = reader.follow(ctx.cwd.virtual)
-  const resolved = reader.follow(path.virtual)
+  const follow = reader.follow.bind(reader)
+  const cwd = followedTarget(ctx.cwd, follow)
+  const resolved = followedTarget(path, follow)
   if (resolved !== cwd && !resolved.startsWith(cwd === '/' ? '/' : cwd + '/'))
     throw new Error(
       `--output '${output}' resolves to '${resolved}' which is outside the current directory`,
     )
-  return PathSpec.fromStrPath(resolved)
+  return path
 }
 
 /** Save a non-JSON response in the calling session's filesystem. */
@@ -107,7 +109,11 @@ export async function download(
         return [ENC.encode(text + '\n'), new IOResult()]
       }
     }
-    const name = path?.virtual ?? `download.${extension(mime)}`
+    const reader = readerOf(ctx.vfs)
+    const name =
+      path === undefined
+        ? `download.${extension(mime)}`
+        : followedTarget(path, reader.follow.bind(reader))
     const target = path ?? PathSpec.fromStrPath(name, undefined, ctx.cwd)
     try {
       await ctx.vfs.write(target, counted())

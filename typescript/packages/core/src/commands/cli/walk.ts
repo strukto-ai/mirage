@@ -23,6 +23,8 @@ import {
   usageLine,
 } from '../spec/help.ts'
 import { CommandSpec, type CommandSpecInit, UsageStyle, Argument, WordKind } from '../spec/types.ts'
+import { flagFacts } from '../../policy/match/grammar.ts'
+import type { FlagFact } from '../../policy/types.ts'
 import { PathSpec } from '../../types.ts'
 
 import { COBRA_EXIT, cobraRefusal, groupMessage, unknownCommand } from './cobra.ts'
@@ -401,10 +403,13 @@ export function leafOptions(
   result: WalkResult,
   cwd: string,
   env: Readonly<Record<string, string>> | null = null,
-): string[] {
+): FlagFact[] {
   const prog = [cli.spec.name, ...result.path].join(' ')
   const parsed = parseLeaf(cli, result, cwd, prog, env)
-  return [...result.present, ...parsed.typedDests, ...parsed.envDests]
+  return [
+    ...flagFacts(result.groupFlags, result.present),
+    ...flagFacts(parsed.flags, [...parsed.typedDests, ...parsed.envDests]),
+  ]
 }
 
 /**

@@ -124,6 +124,12 @@ to 10 pages with a 100 ms delay between pages. Set `--page-limit` and
 `--page-delay` to change those defaults. Use `--format` to select `json`,
 `table`, `yaml` or `csv`.
 
+For scripts, prefer JSON. As in `gws` 0.22.5, CSV columns are recomputed
+on each page, but only the first page has a header. If a field disappears,
+later values can shift columns. YAML leaves keys unquoted and prints empty
+collections without a space after the colon, so a parser can reject the
+output or read it as a different type.
+
 ### Download a file
 
 Run `gws` in a writable workspace directory. To export a Google Doc or

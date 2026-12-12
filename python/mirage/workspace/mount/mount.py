@@ -444,7 +444,7 @@ def _tree_command(cli: CLI) -> Command:
         filetype=None,
         fn=_tree_root,
         write=any(
-            handler.write or handler.write_when
+            handler.write or handler.write_when or handler.write_if is not None
             for handler in cli.handlers.values()
         ),
     )

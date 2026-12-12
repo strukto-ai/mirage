@@ -399,8 +399,7 @@ function treeWrites(
   session: SessionState,
 ): boolean {
   if (reading.read !== null && reading.grammar?.spec === cli.spec) {
-    const options = reading.read.flags.map((flag) => flag.name)
-    return cli.handlers[reading.program.slice(1).join(' ')]?.writes(options) === true
+    return cli.handlers[reading.program.slice(1).join(' ')]?.writes(reading.read.flags) === true
   }
   const env = envSnapshot(session)
   const result = walk(name, cli.spec, [...args], session.cwd, env)

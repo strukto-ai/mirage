@@ -222,6 +222,32 @@
       }
     },
     {
+      "id": "gw_export_missing_before_dotdot",
+      "seq": 563011,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "cd /scratch && printf keep > protected.txt && gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}' -o missing/../protected.txt >/dev/null 2>&1; echo $?; cat protected.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "5\nkeep",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_export_symlink_before_dotdot",
+      "seq": 563011,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "cd /scratch && mkdir -p inner/deep && ln -s /scratch/inner/deep alias && gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}' -o alias/../linkout.txt | jq -r .saved_file && cat /scratch/inner/linkout.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "/scratch/inner/linkout.txt\nhello gdoc",
+        "stderr": ""
+      }
+    },
+    {
       "id": "gw_list_default",
       "seq": 563011,
       "targets": [
@@ -2138,6 +2164,45 @@
       "expect": {
         "exit": 0,
         "stdout": "1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_csv_page_local_columns",
+      "seq": 110000510,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws drive files create --json '{\"name\":\"SchemaProbe-a.txt\",\"mimeType\":\"text/plain\"}' >/dev/null && gws drive files create --json '{\"name\":\"SchemaProbe-b\",\"mimeType\":\"application/vnd.google-apps.folder\"}' >/dev/null && gws drive files list --page-all --page-delay 0 --format csv --params \"{\\\"q\\\":\\\"name contains 'SchemaProbe-'\\\",\\\"orderBy\\\":\\\"name\\\",\\\"pageSize\\\":1,\\\"fields\\\":\\\"nextPageToken,files(fileExtension,name)\\\"}\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "fileExtension,name\ntxt,SchemaProbe-a.txt\n\nSchemaProbe-b\n\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_yaml_unquoted_property_keys",
+      "seq": 110000511,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws drive files create --dry-run --format yaml --json '{\"appProperties\":{\"a: b\":\"v\",\"true\":\"s\"}}' | grep '^    '",
+      "expect": {
+        "exit": 0,
+        "stdout": "    a: b: \"v\"\n    true: \"s\"\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_yaml_inline_empty_collections",
+      "seq": 110000512,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws drive files create --dry-run --format yaml --json '{\"parents\":[],\"appProperties\":{}}' | grep '^  '",
+      "expect": {
+        "exit": 0,
+        "stdout": "  appProperties:{}\n  parents:[]\n",
         "stderr": ""
       }
     }

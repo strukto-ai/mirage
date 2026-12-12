@@ -44,6 +44,11 @@ const cases = [
   'gw_export_preview',
   'gw_export_missing_folder',
   'gw_export_outside_cwd',
+  // gws 0.22.5 recomputes CSV columns on each page and prints YAML keys
+  // verbatim, with no space before an empty collection. Compare raw text.
+  'gw_csv_page_local_columns',
+  'gw_yaml_unquoted_property_keys',
+  'gw_yaml_inline_empty_collections',
 ]
 
 // Seed only the Drive routes under test in the CLI's discovery cache. Both
@@ -53,6 +58,13 @@ function discovery(base: string) {
   const mimeType = { type: 'string', location: 'query', required: true }
   const query = { type: 'string', location: 'query' }
   const methods = {
+    create: {
+      id: 'drive.files.create',
+      httpMethod: 'POST',
+      path: 'files',
+      parameters: {},
+      request: { $ref: 'File' },
+    },
     export: {
       id: 'drive.files.export',
       httpMethod: 'GET',
@@ -74,6 +86,7 @@ function discovery(base: string) {
       httpMethod: 'GET',
       path: 'files',
       parameters: {
+        q: query,
         fields: query,
         orderBy: query,
         pageToken: query,
@@ -88,6 +101,18 @@ function discovery(base: string) {
     rootUrl: base + '/',
     servicePath: 'drive/v3/',
     baseUrl: base + '/drive/v3/',
+    schemas: {
+      File: {
+        id: 'File',
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          mimeType: { type: 'string' },
+          parents: { type: 'array', items: { type: 'string' } },
+          appProperties: { type: 'object', additionalProperties: { type: 'string' } },
+        },
+      },
+    },
     resources: { files: { methods } },
   }
 }

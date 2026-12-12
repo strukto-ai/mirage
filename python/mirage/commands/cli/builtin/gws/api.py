@@ -14,6 +14,7 @@
 
 import functools
 import json as json_lib
+from collections.abc import Collection
 from typing import Any
 from urllib.parse import quote, urlencode
 
@@ -46,6 +47,7 @@ from mirage.core.google.client import (
 from mirage.core.google.config import GoogleConfig
 from mirage.io.memory import check_memory
 from mirage.io.types import ByteSource, IOResult
+from mirage.policy.types import FlagFact
 from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 
@@ -457,12 +459,31 @@ def api_groups(service: str) -> tuple[CommandSpec, ...]:
     return tuple(_build_group(name, sub) for name, sub in root.items())
 
 
+def _downloads(method: GwsMethod, flags: Collection[FlagFact]) -> bool:
+    """Whether a GET can save a file, before the command is admitted."""
+    if any(flag.name == "--dry-run" for flag in flags):
+        return False
+    if method.raw_bytes:
+        return True
+    for flag in flags:
+        if flag.name == "--params" and flag.values:
+            try:
+                params = _parse_json_flag(flag.values[-1], "--params")
+            except UsageError:
+                return False
+            return params.get("alt") == "media"
+    return False
+
+
 def api_handlers() -> dict[str, CLIHandler]:
     """Bind Discovery methods by their canonical paths below gws."""
     return {
         f"{method.service} {method.resource} {method.method}": CLIHandler(
             fn=functools.partial(run_gws_method, method),
             write=method.http != "GET",
+            write_if=functools.partial(_downloads, method)
+            if method.http == "GET"
+            else None,
         )
         for method in GWS_METHODS
     }

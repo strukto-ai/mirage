@@ -31,6 +31,8 @@ import { concat } from '../../../../utils/bytes.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import type { PathSpec } from '../../../../types.ts'
 
+import type { FlagFact } from '../../../../policy/types.ts'
+import { UsageError } from '../../../errors.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { Argument } from '../../../spec/types.ts'
 import { render } from './format.ts'
@@ -62,17 +64,17 @@ const API_OPTIONS: readonly Argument[] = [
 
 function parseJsonFlag(value: unknown, flag: string): Record<string, unknown> {
   if (value === undefined || value === null || value === '') return {}
-  if (typeof value !== 'string') throw new Error(`${flag} must be a JSON string`)
+  if (typeof value !== 'string') throw new UsageError(`${flag} must be a JSON string`)
   let parsed: unknown
   try {
     parsed = JSON.parse(value)
   } catch {
     // One wording in both languages: the engines' own parse messages
     // ("Expecting value" vs "Unexpected token") can never agree.
-    throw new Error(`${flag} must be valid JSON`)
+    throw new UsageError(`${flag} must be valid JSON`)
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error(`${flag} must be a JSON object`)
+    throw new UsageError(`${flag} must be a JSON object`)
   }
   return parsed as Record<string, unknown>
 }
@@ -414,6 +416,19 @@ export function apiGroups(service: GwsMethod['service']): CommandSpec[] {
   return [...root.entries()].map(([name, node]) => buildGroup(name, node))
 }
 
+function downloads(method: GwsMethod, flags: readonly FlagFact[]): boolean {
+  if (flags.some((flag) => flag.name === '--dry-run')) return false
+  if (method.rawBytes === true) return true
+  const params = flags.find((flag) => flag.name === '--params')?.values.at(-1)
+  if (params === undefined) return false
+  try {
+    return parseJsonFlag(params, '--params').alt === 'media'
+  } catch (error) {
+    if (!(error instanceof UsageError)) throw error
+    return false
+  }
+}
+
 export function apiHandlers(): Record<string, CLIHandler> {
   return Object.fromEntries(
     GWS_METHODS.map((method) => [
@@ -422,6 +437,9 @@ export function apiHandlers(): Record<string, CLIHandler> {
         fn: (accessor: GoogleApiAccessor, paths: PathSpec[], texts: string[], ctx: Context) =>
           runGwsMethod(method, accessor, paths, texts, ctx),
         write: method.http !== 'GET',
+        ...(method.http === 'GET'
+          ? { writeIf: (flags: readonly FlagFact[]) => downloads(method, flags) }
+          : {}),
       }),
     ]),
   )

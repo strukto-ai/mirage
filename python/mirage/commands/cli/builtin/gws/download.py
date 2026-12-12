@@ -16,6 +16,7 @@ import json
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 
+from mirage.commands.builtin.utils.paths import followed_target
 from mirage.commands.cli.builtin.gws.format import render
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
@@ -74,14 +75,14 @@ def output_path(ctx: Context, output: str | None) -> PathSpec | None:
     if ctx.vfs is None:
         return path
     reader = reader_of(ctx.vfs)
-    cwd = reader.follow(ctx.cwd.virtual)
-    resolved = reader.follow(path.virtual)
+    cwd = followed_target(ctx.cwd, reader.follow)
+    resolved = followed_target(path, reader.follow)
     if resolved != cwd and not resolved.startswith(cwd.rstrip("/") + "/"):
         raise UsageError(
             f"--output '{output}' resolves to '{resolved}' "
             "which is outside the current directory"
         )
-    return PathSpec.from_str_path(resolved)
+    return path
 
 
 async def download(
@@ -120,7 +121,7 @@ async def download(
                 return raw + b"\n", IOResult()
             return render(parsed, fmt), IOResult()
         name = (
-            path.virtual
+            followed_target(path, reader_of(ctx.vfs).follow)
             if path is not None
             else f"download.{_extension(mime)}"
         )

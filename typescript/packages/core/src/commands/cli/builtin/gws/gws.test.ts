@@ -27,6 +27,8 @@ vi.mock('../../../../core/google/client.ts', async () => {
 })
 
 import * as client from '../../../../core/google/client.ts'
+import type { Action } from '../../../../policy/index.ts'
+import type { CommandContext } from '../../../../policy/types.ts'
 import { MountMode } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
@@ -220,6 +222,11 @@ describe('gws tree', () => {
 describe('gws api passthrough', () => {
   it.each([
     [{ files: [] }, 'csv', '{"files":[]}\n'],
+    [
+      { appProperties: { 'a: b': 'v', true: 's', empty: {} } },
+      'yaml',
+      '\nappProperties:\n  a: b: "v"\n  empty:{}\n  true: "s"\n',
+    ],
     [{ files: [] }, 'yaml', '\nfiles:[]\n'],
     [{ files: [] }, 'table', 'files  \n\n'],
     [
@@ -245,6 +252,29 @@ describe('gws api passthrough', () => {
     [{ items: ['one', 'two'] }, 'csv', 'one\ntwo\n\n'],
   ] as const)('formats %j as %s', (data, fmt, expected) => {
     expect(DEC.decode(render(data, fmt))).toBe(expected)
+  })
+
+  it('uses each CSV page’s own fields like gws', async () => {
+    vi.mocked(client.googleGet)
+      .mockReset()
+      .mockResolvedValueOnce({ files: [{ fileExtension: 'txt', id: 'a' }], nextPageToken: 'next' })
+      .mockResolvedValueOnce({ files: [{ id: 'b' }] })
+    const flags = { page_all: true, page_delay: '0', format: 'csv' }
+    const result = await runGwsMethod(
+      method('drive.files.list'),
+      ACCESSOR,
+      [],
+      [],
+      context({ flags }),
+    )
+    if (result === null) throw new Error('expected result')
+    expect(result[1].exitCode).toBe(0)
+    expect(DEC.decode(await materialize(result[0]))).toBe('fileExtension,id\ntxt,a\n\nb\n\n')
+  })
+
+  it('preserves document and header boundaries for paged formats', () => {
+    expect(DEC.decode(render([{ id: 'b' }], 'table', true, false))).toBe('b \n\n')
+    expect(DEC.decode(render({ files: [] }, 'yaml', true, false))).toBe('---\n\nfiles:[]\n')
   })
 
   it('fillPath percent-encodes a reserved character', () => {
@@ -483,6 +513,23 @@ describe('gws api passthrough', () => {
     })
   })
 
+  it.each(['18446744073709551616', '100000000000000000000'])(
+    'returns a validation error for --page-delay overflow %s',
+    async (raw) => {
+      const result = await runGwsMethod(
+        method('drive.files.list'),
+        ACCESSOR,
+        [],
+        [],
+        context({ flags: { page_delay: raw } }),
+      )
+      if (result === null) throw new Error('expected result')
+      expect(result[1].exitCode).toBe(3)
+      expect(DEC.decode(result[0] as Uint8Array)).toContain('--page-delay <MS>')
+      expect(DEC.decode(result[0] as Uint8Array)).toContain('number too large')
+    },
+  )
+
   it('caps --page-all at ten pages by default', async () => {
     let i = 0
     const get = vi
@@ -664,6 +711,31 @@ describe('gws api passthrough', () => {
     expect(call?.[3]?.json).toEqual({ role: 'reader', type: 'anyone' })
   })
 
+  it('previews an encoded export with sorted query parameters without a workspace', async () => {
+    const flags = {
+      dry_run: true,
+      output: 'test.pdf',
+      params: '{"fileId":"a-b","mimeType":"application/pdf","fields":"id"}',
+    }
+    const exportMethod = method('drive.files.export')
+    const result = await runGwsMethod(exportMethod, ACCESSOR, [], [], context({ flags }))
+    if (result === null) throw new Error('expected result')
+    expect(result[1].exitCode).toBe(0)
+    const preview = JSON.parse(DEC.decode(result[0] as Uint8Array)) as {
+      url: string
+      query_params: string[][]
+    }
+    expect(preview.url).toMatch(/\/files\/a%2Db\/export$/)
+    expect(preview.query_params).toEqual([
+      ['fields', 'id'],
+      ['mimeType', 'application/pdf'],
+    ])
+    flags.dry_run = false
+    await expect(runGwsMethod(exportMethod, ACCESSOR, [], [], context({ flags }))).rejects.toThrow(
+      'gws download needs a workspace',
+    )
+  })
+
   it('requires a MIME type to export', async () => {
     const result = await runGwsMethod(
       method('drive.files.export'),
@@ -749,14 +821,15 @@ describe('gws api passthrough', () => {
     },
   )
   it.each([
-    ['{"z":1}', '{\n  "z": 1\n}\n'],
-    ['oops', 'oops\n'],
-    ['', ''],
-  ])('keeps a JSON response on stdout (%j)', async (data, expected) => {
+    [null, '{"z":1}', '{\n  "z": 1\n}\n'],
+    ['application/json', '{"z":1}', '{\n  "z": 1\n}\n'],
+    ['application/json', 'oops', 'oops\n'],
+    ['application/json', '', ''],
+  ] as const)('keeps a JSON response on stdout (%j, %j)', async (mime, data, expected) => {
     vi.mocked(client.googleGetStream)
       .mockReset()
       .mockImplementation(async function* (_tm, _url, onResponse) {
-        onResponse?.({ 'content-type': 'application/json' })
+        onResponse?.(mime === null ? {} : { 'content-type': mime })
         if (data) yield await Promise.resolve(new TextEncoder().encode(data))
       })
     const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
@@ -805,6 +878,78 @@ describe('gws api passthrough', () => {
       expect(result[1].exitCode).toBe(code)
       expect(JSON.parse(DEC.decode(result[0] as Uint8Array))).toMatchObject({ error: { reason } })
       expect(DEC.decode(await ws.vfs.read('/same.pdf'))).toBe('keep\n')
+    } finally {
+      await ws.close()
+    }
+  })
+})
+
+describe('gws downloads through the shell', () => {
+  const exportCmd = `gws drive files export --params '{"fileId":"f","mimeType":"application/pdf"}'`
+
+  it('blocks implicit and explicit downloads under a read-only command policy', async () => {
+    const stream = vi.mocked(client.googleGetStream).mockReset()
+    const get = vi.mocked(client.googleGet).mockReset().mockResolvedValue({})
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      {
+        mode: MountMode.WRITE,
+        policies: [
+          {
+            preCommand: (ctx: CommandContext): Action | null =>
+              ctx.write === true ? { kind: 'deny', reason: 'read only' } : null,
+          },
+        ],
+      },
+    )
+    ws.registerCli('gws', GWS, { accessToken: 'fixture' })
+    const media = `gws drive files get --params='{"alt":"media","fileId":"f"}'`
+    try {
+      for (const line of [exportCmd, exportCmd + ' -o saved', media, media + ' --output saved']) {
+        const result = await ws.shell(line)
+        expect(result.exitCode).toBe(126)
+        expect(result.stderrText).toContain('Permission denied')
+      }
+      expect(stream).not.toHaveBeenCalled()
+      expect(get).not.toHaveBeenCalled()
+      expect((await ws.shell(exportCmd + ' --dry-run')).exitCode).toBe(0)
+      const meta = `gws drive files get --params '{"fileId":"f"}' -o unused`
+      expect((await ws.shell(meta)).exitCode).toBe(0)
+      expect(get).toHaveBeenCalledTimes(1)
+      expect((await ws.shell('gws drive files list')).exitCode).toBe(0)
+      expect((await ws.shell('gws drive files list --params bad')).exitCode).not.toBe(0)
+      expect(get).toHaveBeenCalledTimes(2)
+      expect(stream).not.toHaveBeenCalled()
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('preserves output path checks and follows links before dotdot', async () => {
+    vi.mocked(client.googleGetStream)
+      .mockReset()
+      .mockImplementation(async function* (_tm, _url, onResponse) {
+        onResponse?.({ 'content-type': 'application/pdf' })
+        yield await Promise.resolve(new TextEncoder().encode('new'))
+      })
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+    ws.registerCli('gws', GWS, { accessToken: 'fixture' })
+    try {
+      const setup = await ws.shell(
+        'mkdir -p /work/sub/dir /else/dir && cd /work && ln -s /work/sub/dir link && ln -s /else/dir out && echo keep > saved',
+      )
+      expect(setup.exitCode).toBe(0)
+      for (const path of ['missing/../saved', 'saved/', "''"]) {
+        expect((await ws.shell(`${exportCmd} -o ${path}`)).exitCode).toBe(5)
+      }
+      expect((await ws.shell(`${exportCmd} -o out/../saved`)).exitCode).toBe(3)
+      expect(DEC.decode(await ws.vfs.read('/work/saved'))).toBe('keep\n')
+      expect((await ws.shell('test ! -e /else/saved')).exitCode).toBe(0)
+      const result = await ws.shell(`${exportCmd} -o link/../saved`)
+      expect(result.exitCode).toBe(0)
+      expect(JSON.parse(result.stdoutText)).toMatchObject({ saved_file: '/work/sub/saved' })
+      expect(DEC.decode(await ws.vfs.read('/work/sub/saved'))).toBe('new')
+      expect(DEC.decode(await ws.vfs.read('/work/saved'))).toBe('keep\n')
     } finally {
       await ws.close()
     }

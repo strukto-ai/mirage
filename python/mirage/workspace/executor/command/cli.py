@@ -44,6 +44,8 @@ from mirage.io import IOResult
 from mirage.io.stream import materialize
 from mirage.io.types import ByteSource, CommandOutput
 from mirage.policy import resolve_limit
+from mirage.policy.match.grammar import flag_facts
+from mirage.policy.types import FlagFact
 from mirage.runtime.base import Runtime
 from mirage.runtime.language import LanguageRuntime
 from mirage.runtime.routing import runtime_for_script
@@ -313,9 +315,9 @@ class LeafCall:
         texts (list[str]): the text operands.
         warnings (list[str]): what the parse warned about, said ahead of
             the leaf's own stderr.
-        options (tuple[str, ...]): the options the line carries at every
-            level, by canonical spelling, typed or filled from the
-            environment, which the handler's ``write_when`` reads.
+        options (tuple[str | FlagFact, ...]): the options the line carries
+            at every level, by canonical spelling, typed or filled from the
+            environment. Include values only for a ``write_if`` predicate.
     """
 
     head: str
@@ -329,7 +331,7 @@ class LeafCall:
     paths: list[PathSpec]
     texts: list[str]
     warnings: list[str]
-    options: tuple[str, ...] = ()
+    options: tuple[str | FlagFact, ...] = ()
 
 
 async def walk_leaf(
@@ -507,6 +509,8 @@ async def walk_leaf(
         # Only the injected flag is dropped; a leaf that declared
         # --help itself is handed the value it asked for.
         kw.pop("help", None)
+    handler = cli.handlers[" ".join(result.path)]
+    options = (*result.present, *parsed.typed_dests, *parsed.env_dests)
     return LeafCall(
         head=name,
         cmd_str=cmd_str,
@@ -514,12 +518,21 @@ async def walk_leaf(
         prog=prog,
         path=result.path,
         leaf=leaf,
-        handler=cli.handlers[" ".join(result.path)],
+        handler=handler,
         flags=kw,
         paths=list(parsed.paths),
         texts=list(parsed.texts),
         warnings=list(parsed.warnings),
-        options=(*result.present, *parsed.typed_dests, *parsed.env_dests),
+        options=options
+        if handler.write_if is None
+        else flag_facts(
+            {
+                key: kw[flag_kwarg_name(key)]
+                for key in options
+                if flag_kwarg_name(key) in kw
+            },
+            options,
+        ),
     )
 
 
