@@ -85,6 +85,10 @@ class BaseVFS:
     # Companion-CLI notes keyed by program; ``{cli}`` is the installed head.
     cli_md: Mapping[str, str] = MappingProxyType({})
 
+    # Read-only names looked up in FileStat.extra on explicit request.
+    # These identify the source, so dumps and copies omit them.
+    stat_xattrs: Mapping[str, str] = MappingProxyType({})
+
     # How long the mount's index keeps a listing or a stat, in seconds,
     # when no index config says otherwise.
     index_ttl: float = 600

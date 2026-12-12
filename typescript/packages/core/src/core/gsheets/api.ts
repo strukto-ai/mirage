@@ -44,11 +44,9 @@ export class SheetsClient implements SheetsApi {
   /**
    * Fetch spreadsheet JSON, cell values included and formats left out.
    *
-   * `spreadsheets.get` returns no grid data unless asked, so without
-   * `includeGridData` the rendered `.gsheet.json` is tab metadata and nothing
-   * an agent can read a cell from. The `fields` mask then keeps the structure
-   * the VFS prompt documents; formatting stays reachable through
-   * `gws sheets spreadsheets get`.
+   * The `fields` mask selects cell data and takes precedence over
+   * `includeGridData`. The native JSON keeps the structure the VFS prompt
+   * documents. Use `gws sheets spreadsheets get` for formatting.
    */
   async readSpreadsheet(spreadsheetId: string): Promise<Uint8Array> {
     const url = `${sheetsBase(this.tokenManager)}/spreadsheets/${spreadsheetId}`
@@ -62,9 +60,10 @@ export class SheetsClient implements SheetsApi {
   /** Read cell values via the Values API. */
   async readValues(spreadsheetId: string, range: string): Promise<Uint8Array> {
     const base = sheetsBase(this.tokenManager)
+    const segment = encodeURIComponent(range).replaceAll('%3A', ':')
     const data = await googleGet(
       this.tokenManager,
-      `${base}/spreadsheets/${spreadsheetId}/values/${range}`,
+      `${base}/spreadsheets/${spreadsheetId}/values/${segment}`,
     )
     return compactJsonBytes(data)
   }

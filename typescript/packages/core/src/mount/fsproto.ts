@@ -589,8 +589,8 @@ export class FsprotoServer {
   }
 
   /**
-   * A path's attributes as fsproto carries them, with `x` when a caller set
-   * an extended attribute on it, as `getxattr` finds it: a client keeping
+   * A path's attributes as fsproto carries them, with `x` if `getxattr`
+   * could find a stored or backend-provided attribute. A client keeping
    * the attributes answers "none" for the rest itself. Mirrors Python's
    * `_wired`.
    */

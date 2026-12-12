@@ -268,8 +268,7 @@ class NamespaceReader:
         }
 
     def has_xattrs(self, path: str) -> bool:
-        """Whether a caller set an extended attribute on a path the
-        session sees.
+        """Whether a visible path may have extended attributes.
 
         Args:
             path (str): absolute virtual path, already followed.

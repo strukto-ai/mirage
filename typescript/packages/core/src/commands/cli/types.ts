@@ -14,6 +14,7 @@
 
 import type { ZodObject, ZodRawShape } from 'zod'
 import { type Accessor, NOOPAccessor } from '../../accessor/base.ts'
+import type { FlagFact } from '../../policy/types.ts'
 import { HOST, IN_PROCESS, SCRIPT_MACHINES } from '../../runtime/constants.ts'
 import { type ScriptSource } from '../../runtime/types.ts'
 import type { Limit, PathSpec } from '../../types.ts'
@@ -135,6 +136,8 @@ export class CLIHandler {
   readonly limit: Limit | null
   /** Options, by canonical spelling, that make a read-only leaf a writer on the line that carries them. */
   readonly writeWhen: readonly string[]
+  /** Additional write condition when an option's value determines the effect. */
+  readonly writeIf: ((flags: readonly FlagFact[]) => boolean) | null
 
   constructor(
     init: {
@@ -143,12 +146,14 @@ export class CLIHandler {
       write?: boolean
       limit?: Limit | null
       writeWhen?: readonly string[]
+      writeIf?: (flags: readonly FlagFact[]) => boolean
     } = {},
   ) {
     this.fn = (init.fn ?? null) as CLIVerbFn | null
     this.write = init.write ?? false
     this.limit = init.limit ?? null
     this.writeWhen = init.writeWhen ?? []
+    this.writeIf = init.writeIf ?? null
     Object.freeze(this)
   }
 
@@ -156,8 +161,17 @@ export class CLIHandler {
    * Whether this invocation may mutate state, given the options the line
    * carries by canonical spelling (`leafOptions`).
    */
-  writes(options: readonly string[]): boolean {
-    return this.write || this.writeWhen.some((option) => options.includes(option))
+  writes(options: readonly (string | FlagFact)[]): boolean {
+    if (this.write) return true
+    if (
+      this.writeWhen.length &&
+      options.some((o) => this.writeWhen.includes(typeof o === 'string' ? o : o.name))
+    )
+      return true
+    return (
+      this.writeIf?.(options.map((o) => (typeof o === 'string' ? { name: o, values: [] } : o))) ??
+      false
+    )
   }
 }
 

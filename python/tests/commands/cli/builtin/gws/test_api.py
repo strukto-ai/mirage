@@ -17,20 +17,83 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from mirage.commands.cli.builtin.gws import google_api_accessor
+from mirage import RAMVFS, MountMode, Workspace
+from mirage.commands.cli.builtin.gws import GWS, google_api_accessor
 from mirage.commands.cli.builtin.gws.api import fill_path, run_gws_method
+from mirage.commands.cli.builtin.gws.format import render
 from mirage.commands.cli.builtin.gws.methods import GWS_METHODS
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
+from mirage.core.google.client import GoogleApiError
 from mirage.core.google.config import GoogleConfig
-from mirage.io.cooperative import read_prefix
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.stream import materialize
+from mirage.policy import Action, Deny, Policy
+from mirage.policy.types import CommandContext
 
 METHODS = {(m.service, m.resource, m.method): m for m in GWS_METHODS}
 
 GOOGLE = google_api_accessor(GoogleConfig(client_id="cid", refresh_token="rt"))
+
+
+@pytest.mark.parametrize(
+    ("data", "fmt", "expected"),
+    [
+        ({"files": []}, "csv", '{"files":[]}\n'),
+        (
+            {"appProperties": {"a: b": "v", "true": "s", "empty": {}}},
+            "yaml",
+            '\nappProperties:\n  a: b: "v"\n  empty:{}\n  true: "s"\n',
+        ),
+        ({"files": []}, "yaml", "\nfiles:[]\n"),
+        ({"files": []}, "table", "files  \n\n"),
+        ({"values": [["a", "b"], [1, 2]]}, "csv", "a,b\n1,2\n\n"),
+        (
+            {"values": [["a", "b"], [1, 2]]},
+            "table",
+            "    \n────\na, b\n1, 2\n\n",
+        ),
+        ({"items": ["one", "two"]}, "csv", "one\ntwo\n\n"),
+    ],
+)
+def test_format_empty_and_nested_lists(data, fmt, expected):
+    assert render(data, fmt).decode() == expected
+
+
+@pytest.mark.asyncio
+async def test_csv_uses_each_pages_own_fields_like_gws():
+    pages = [
+        {
+            "files": [{"fileExtension": "txt", "id": "a"}],
+            "nextPageToken": "next",
+        },
+        {"files": [{"id": "b"}]},
+    ]
+    with patch(
+        "mirage.commands.cli.builtin.gws.api.google_get",
+        new_callable=AsyncMock,
+        side_effect=pages,
+    ):
+        out, io = await run_gws_method(
+            METHODS[("drive", "files", "list")],
+            GOOGLE,
+            [],
+            [],
+            Context(
+                flags={"page_all": True, "page_delay": "0", "format": "csv"}
+            ),
+        )
+    assert io.exit_code == 0
+    assert await materialize(out) == b"fileExtension,id\ntxt,a\n\nb\n\n"
+
+
+def test_paged_formats_preserve_document_and_header_boundaries():
+    assert render([{"id": "b"}], "table", paged=True, first=False) == b"b \n\n"
+    assert (
+        render({"files": []}, "yaml", paged=True, first=False)
+        == b"---\n\nfiles:[]\n"
+    )
 
 
 def test_fill_path():
@@ -43,7 +106,7 @@ def test_fill_path():
     )
     assert path == "/files/f1/permissions"
     assert query == {"pageSize": 5}
-    with pytest.raises(UsageError, match="must contain fileId"):
+    with pytest.raises(UsageError, match="path parameter fileId is missing"):
         fill_path("/files/{fileId}", {})
 
 
@@ -113,7 +176,7 @@ async def test_documents_get_hits_docs_api():
 
 
 @pytest.mark.asyncio
-async def test_files_list_follows_next_page_token_by_default():
+async def test_files_list_follows_next_page_token_with_page_all():
     method = METHODS[("drive", "files", "list")]
     pages = [
         {"files": [{"id": "a"}], "nextPageToken": "t1"},
@@ -125,7 +188,13 @@ async def test_files_list_follows_next_page_token_by_default():
         new_callable=AsyncMock,
         side_effect=pages,
     ) as get:
-        out, io = await run_gws_method(method, GOOGLE, [], [], Context())
+        out, io = await run_gws_method(
+            method,
+            GOOGLE,
+            [],
+            [],
+            Context(flags={"page_all": True, "page_delay": "0"}),
+        )
     assert io.exit_code == 0
     assert get.await_count == 3
     tokens = [c.kwargs["params"].get("pageToken") for c in get.await_args_list]
@@ -139,7 +208,7 @@ async def test_files_list_follows_next_page_token_by_default():
 
 
 @pytest.mark.asyncio
-async def test_single_page_output_has_no_trailing_newline():
+async def test_single_page_output_is_pretty_json():
     method = METHODS[("drive", "files", "list")]
     with patch(
         "mirage.commands.cli.builtin.gws.api.google_get",
@@ -147,7 +216,7 @@ async def test_single_page_output_has_no_trailing_newline():
         return_value={"files": []},
     ):
         out, _io = await run_gws_method(method, GOOGLE, [], [], Context())
-    assert await materialize(out) == b'{"files":[]}'
+    assert await materialize(out) == b'{\n  "files": []\n}\n'
 
 
 @pytest.mark.asyncio
@@ -164,7 +233,13 @@ async def test_page_limit_stops_early():
         side_effect=pages,
     ) as get:
         out, _io = await run_gws_method(
-            method, GOOGLE, [], [], Context(flags={"page_limit": "2"})
+            method,
+            GOOGLE,
+            [],
+            [],
+            Context(
+                flags={"page_all": True, "page_limit": "2", "page_delay": "0"}
+            ),
         )
     assert get.await_count == 2
     assert len((await materialize(out)).decode().splitlines()) == 2
@@ -176,12 +251,133 @@ async def test_rejects_a_non_numeric_page_limit(raw):
     # Non-ASCII digits are rejected too, so the flag accepts exactly what
     # TypeScript's /^\d+$/ accepts.
     method = METHODS[("drive", "files", "list")]
-    with pytest.raises(
-        UsageError, match="--page-limit must be a whole number"
-    ):
-        await run_gws_method(
-            method, GOOGLE, [], [], Context(flags={"page_limit": raw})
+    out, io = await run_gws_method(
+        method, GOOGLE, [], [], Context(flags={"page_limit": raw})
+    )
+    assert io.exit_code == 3
+    assert (
+        json.loads(await materialize(out))["error"]["reason"]
+        == "validationError"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "raw", ["18446744073709551616", "100000000000000000000"]
+)
+async def test_page_delay_overflow_returns_validation_error(raw):
+    out, io = await run_gws_method(
+        METHODS[("drive", "files", "list")],
+        GOOGLE,
+        [],
+        [],
+        Context(flags={"page_delay": raw}),
+    )
+    assert io.exit_code == 3
+    message = json.loads(await materialize(out))["error"]["message"]
+    assert "--page-delay <MS>" in message
+    assert "number too large" in message
+
+
+@pytest.mark.asyncio
+async def test_page_all_caps_at_ten_pages_by_default():
+    pages = [{"files": [], "nextPageToken": str(i)} for i in range(1, 12)]
+    with patch(
+        "mirage.commands.cli.builtin.gws.api.google_get",
+        new_callable=AsyncMock,
+        side_effect=pages,
+    ) as get:
+        out, io = await run_gws_method(
+            METHODS[("drive", "files", "list")],
+            GOOGLE,
+            [],
+            [],
+            Context(flags={"page_all": True, "page_delay": "0"}),
         )
+    assert io.exit_code == 0
+    assert get.await_count == 10
+    assert len((await materialize(out)).splitlines()) == 10
+
+
+@pytest.mark.asyncio
+async def test_preview_does_not_create_a_file():
+    with patch(
+        "mirage.commands.cli.builtin.gws.api.google_request",
+        new_callable=AsyncMock,
+    ) as post:
+        out, io = await run_gws_method(
+            METHODS[("drive", "files", "create")],
+            GOOGLE,
+            [],
+            [],
+            Context(flags={"dry_run": True, "json": "{}"}),
+        )
+    assert io.exit_code == 0
+    preview = json.loads(await materialize(out))
+    assert preview["body"] == {}
+    assert preview["method"] == "POST"
+    assert preview["dry_run"] is True
+    post.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("fmt", "expected"),
+    [
+        (
+            "csv",
+            "id,name,owner,ts\n"
+            '123,"Alpha, new","{""name"":""x""}",\n'
+            "456,Beta,,true\n"
+            "\n",
+        ),
+        (
+            "yaml",
+            "\n"
+            "files:\n"
+            "  - \n"
+            '    id: "123"\n'
+            '    name: "Alpha, new"\n'
+            "    owner:\n"
+            '      name: "x"\n'
+            "  - \n"
+            '    id: "456"\n'
+            '    name: "Beta"\n'
+            "    ts: true\n"
+            'nextPageToken: "z"\n',
+        ),
+        (
+            "table",
+            "id   name        owner.name  ts  \n"
+            "───  ──────────  ──────────  ────\n"
+            "123  Alpha, new  x               \n"
+            "456  Beta                    true\n"
+            "\n",
+        ),
+    ],
+)
+async def test_list_formats_match_gws(fmt, expected):
+    data = {
+        "files": [
+            {"name": "Alpha, new", "id": "123", "owner": {"name": "x"}},
+            {"name": "Beta", "id": "456", "ts": True},
+        ],
+        "nextPageToken": "z",
+    }
+    with patch(
+        "mirage.commands.cli.builtin.gws.api.google_get",
+        new_callable=AsyncMock,
+        return_value=data,
+    ):
+        out, io = await run_gws_method(
+            METHODS[("drive", "files", "list")],
+            GOOGLE,
+            [],
+            [],
+            Context(flags={"format": fmt}),
+        )
+    assert io.exit_code == 0
+    assert (await materialize(out)).decode() == expected
 
 
 @pytest.mark.asyncio
@@ -239,7 +435,7 @@ async def test_permissions_create_posts_body():
                 }
             ),
         )
-    assert await materialize(out) == b'{"id":"p1"}'
+    assert json.loads(await materialize(out)) == {"id": "p1"}
     assert post.await_args.args[2].endswith("/files/f1/permissions")
     assert post.await_args.kwargs["json_body"] == {
         "role": "reader",
@@ -248,37 +444,67 @@ async def test_permissions_create_posts_body():
 
 
 @pytest.mark.asyncio
-async def test_an_export_with_no_query_asks_the_bare_path():
-    method = METHODS[("drive", "files", "export")]
-    with patch(
-        "mirage.commands.cli.builtin.gws.api.google_get_stream",
-        return_value=None,
-    ) as get_stream:
+async def test_export_preview_encodes_id_and_sorts_query_without_a_workspace():
+    flags = {
+        "dry_run": True,
+        "output": "test.pdf",
+        "params": '{"fileId":"a-b","mimeType":"application/pdf","fields":"id"}',
+    }
+    out, io = await run_gws_method(
+        METHODS[("drive", "files", "export")],
+        GOOGLE,
+        [],
+        [],
+        Context(flags=flags),
+    )
+    assert io.exit_code == 0
+    preview = json.loads(await materialize(out))
+    assert preview["url"].endswith("/files/a%2Db/export")
+    assert preview["query_params"] == [
+        ["fields", "id"],
+        ["mimeType", "application/pdf"],
+    ]
+    flags["dry_run"] = False
+    with pytest.raises(ValueError, match="gws download needs a workspace"):
         await run_gws_method(
-            method,
+            METHODS[("drive", "files", "export")],
             GOOGLE,
             [],
             [],
-            Context(flags={"params": '{"fileId": "f1"}'}),
+            Context(flags=flags),
         )
-    assert get_stream.call_args.args[1].endswith("/files/f1/export")
 
 
 @pytest.mark.asyncio
-async def test_a_media_download_streams_the_file():
+async def test_an_export_requires_a_mime_type():
+    out, io = await run_gws_method(
+        METHODS[("drive", "files", "export")],
+        GOOGLE,
+        [],
+        [],
+        Context(flags={"params": '{"fileId":"f1"}'}),
+    )
+    assert io.exit_code == 3
+    assert (
+        json.loads(await materialize(out))["error"]["reason"]
+        == "validationError"
+    )
+
+
+@pytest.mark.asyncio
+async def test_files_list_stops_after_the_first_page_by_default():
+    page = {"files": [], "nextPageToken": "second"}
     with patch(
-        "mirage.commands.cli.builtin.gws.api.google_get_stream",
-        return_value=b"%PDF",
-    ) as get_stream:
-        out, _io = await run_gws_method(
-            METHODS[("drive", "files", "get")],
-            GOOGLE,
-            [],
-            [],
-            Context(flags={"params": '{"fileId": "f1", "alt": "media"}'}),
+        "mirage.commands.cli.builtin.gws.api.google_get",
+        new_callable=AsyncMock,
+        return_value=page,
+    ) as get:
+        out, io = await run_gws_method(
+            METHODS[("drive", "files", "list")], GOOGLE, [], [], Context()
         )
-    assert out == b"%PDF"
-    assert get_stream.call_args.args[1].endswith("/files/f1?alt=media")
+    assert io.exit_code == 0
+    assert json.loads(await materialize(out)) == page
+    assert get.await_count == 1
 
 
 @pytest.mark.asyncio
@@ -289,7 +515,7 @@ async def test_a_write_asking_for_media_is_still_sent():
     }
     with (
         patch(
-            "mirage.commands.cli.builtin.gws.api.google_get_stream"
+            "mirage.commands.cli.builtin.gws.download.google_get_stream"
         ) as get_stream,
         patch(
             "mirage.commands.cli.builtin.gws.api.google_request",
@@ -310,52 +536,287 @@ async def test_a_write_asking_for_media_is_still_sent():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("count", [None, 4])
-async def test_files_export_streams_and_closes(count):
-    method = METHODS[("drive", "files", "export")]
+@pytest.mark.parametrize("media", [True, False])
+async def test_download_streams_to_the_workspace_and_closes(media):
     events = []
 
-    async def exported():
+    async def exported(tm, url, *, on_response):
+        events.append(url)
+        on_response({"content-type": "application/pdf"})
         try:
-            for part in (b"%PDF", b"-1.4"):
-                events.append("pull")
-                yield part
+            yield b"%PDF"
+            yield b"-1.4"
         finally:
-            events.append("close")
+            events.append("closed")
 
-    with patch(
-        "mirage.commands.cli.builtin.gws.api.google_get_stream",
-        return_value=exported(),
-    ) as get_stream:
-        out, io = await run_gws_method(
-            method,
-            GOOGLE,
-            [],
-            [],
-            Context(
-                flags={
-                    "params": '{"fileId": "f1", "mimeType": "application/pdf"}'
-                }
-            ),
-        )
-    assert io.exit_code == 0
-    assert events == []
-    assert out is not None
-    if count is None:
-        assert await materialize(out) == b"%PDF-1.4"
-        assert events == ["pull", "pull", "close"]
-    else:
-        assert await read_prefix(out, count) == b"%PDF"
-        assert events == ["pull", "close"]
-    assert (
-        "/files/f1/export?mimeType=application%2Fpdf"
-        in get_stream.call_args.args[1]
+    flags = (
+        {"params": '{"fileId":"f1","alt":"media"}'}
+        if media
+        else {
+            "params": '{"fileId":"f1","mimeType":"application/pdf"}',
+            "output": "custom.pdf",
+        }
     )
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        with patch(
+            "mirage.commands.cli.builtin.gws.download.google_get_stream",
+            exported,
+        ):
+            out, io = await run_gws_method(
+                METHODS[("drive", "files", "get" if media else "export")],
+                GOOGLE,
+                [],
+                [],
+                Context(vfs=ws.vfs, flags=flags),
+            )
+        assert io.exit_code == 0
+        assert events[0].endswith(
+            "/files/f1?alt=media"
+            if media
+            else "/files/f1/export?mimeType=application%2Fpdf"
+        )
+        assert events[1:] == ["closed"]
+        name = "download.pdf" if media else "/custom.pdf"
+        assert json.loads(await materialize(out)) == {
+            "bytes": 8,
+            "mimeType": "application/pdf",
+            "saved_file": name,
+            "status": "success",
+        }
+        assert await ws.vfs.read("/" + name.lstrip("/")) == b"%PDF-1.4"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("mime", "data", "expected"),
+    [
+        (None, b'{"z":1}', b'{\n  "z": 1\n}\n'),
+        ("application/json", b'{"z":1}', b'{\n  "z": 1\n}\n'),
+        ("application/json", b"oops", b"oops\n"),
+        ("application/json", b"", b""),
+    ],
+)
+async def test_media_json_and_empty_responses_stay_on_stdout(
+    mime, data, expected
+):
+    async def exported(tm, url, *, on_response):
+        on_response({"content-type": mime} if mime else {})
+        if data:
+            yield data
+
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        with patch(
+            "mirage.commands.cli.builtin.gws.download.google_get_stream",
+            exported,
+        ):
+            out, io = await run_gws_method(
+                METHODS[("drive", "files", "get")],
+                GOOGLE,
+                [],
+                [],
+                Context(
+                    vfs=ws.vfs,
+                    flags={
+                        "params": '{"fileId":"f","alt":"media"}',
+                        "output": "unused.json",
+                    },
+                ),
+            )
+        assert io.exit_code == 0
+        assert await materialize(out) == expected
+        assert (await ws.shell("test ! -e /unused.json")).exit_code == 0
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("target", "code", "reason"),
+    [
+        ("missing/out.pdf", 5, "internalError"),
+        ("bad\nfile", 3, "validationError"),
+        ("same.pdf", 1, "notFound"),
+    ],
+)
+async def test_download_errors_are_structured(target, code, reason):
+    async def exported(tm, url, *, on_response):
+        if code == 1:
+            raise GoogleApiError("File not found", 404, "notFound")
+        on_response({"content-type": "application/pdf"})
+        yield b"%PDF"
+
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("echo keep > /same.pdf")
+        with patch(
+            "mirage.commands.cli.builtin.gws.download.google_get_stream",
+            exported,
+        ):
+            out, io = await run_gws_method(
+                METHODS[("drive", "files", "export")],
+                GOOGLE,
+                [],
+                [],
+                Context(
+                    vfs=ws.vfs,
+                    flags={
+                        "params": '{"fileId":"f","mimeType":"application/pdf"}',
+                        "output": target,
+                    },
+                ),
+            )
+        assert io.exit_code == code
+        assert json.loads(await materialize(out))["error"]["reason"] == reason
+        assert await ws.vfs.read("/same.pdf") == b"keep\n"
+    finally:
+        await ws.close()
 
 
 SCOPED = google_api_accessor(
     GoogleConfig(client_id="cid", refresh_token="rt", folder_id="F1")
 )
+
+
+class DenyWrites(Policy):
+    async def pre_command(self, ctx: CommandContext) -> Action | None:
+        return Deny("read only") if ctx.write else None
+
+
+EXPORT = (
+    "gws drive files export --params "
+    """'{"fileId":"f","mimeType":"application/pdf"}'"""
+)
+
+
+@pytest.mark.asyncio
+async def test_read_only_command_policy_blocks_implicit_and_explicit_downloads():
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.WRITE, policies=[DenyWrites()]
+    )
+    ws.register_cli("gws", GWS, config={"access_token": "test"})
+    media = """gws drive files get --params='{"alt":"media","fileId":"f"}'"""
+    try:
+        with (
+            patch(
+                "mirage.commands.cli.builtin.gws.download.google_get_stream"
+            ) as stream,
+            patch(
+                "mirage.commands.cli.builtin.gws.api.google_get",
+                new_callable=AsyncMock,
+                return_value={},
+            ) as get,
+        ):
+            for line in (
+                EXPORT,
+                EXPORT + " -o saved",
+                media,
+                media + " --output saved",
+            ):
+                result = await ws.shell(line)
+                assert result.exit_code == 126
+                assert "Permission denied" in await result.stderr_str()
+            stream.assert_not_called()
+            get.assert_not_called()
+            assert (await ws.shell(EXPORT + " --dry-run")).exit_code == 0
+            meta = (
+                """gws drive files get --params '{"fileId":"f"}' -o unused"""
+            )
+            assert (await ws.shell(meta)).exit_code == 0
+            get.assert_awaited_once()
+            assert (await ws.shell("gws drive files list")).exit_code == 0
+            assert (
+                await ws.shell("gws drive files list --params bad")
+            ).exit_code != 0
+            assert get.await_count == 2
+            stream.assert_not_called()
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("output", "link", "replacement"),
+    [
+        (" -o link", "/work/link", "/other/keep.pdf"),
+        (" -o link", "/work/link", "/work/keep.pdf"),
+        (" -o link/../keep.pdf", "/work/link", "/other/sub"),
+        ("", "/work/download.pdf", "/other/keep.pdf"),
+    ],
+)
+async def test_export_refuses_a_redirected_download(output, link, replacement):
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    ws.register_cli("gws", GWS, config={"access_token": "test"})
+
+    async def exported(tm, url, *, on_response):
+        await ws.vfs.unlink(link)
+        await ws.vfs.symlink(link, replacement)
+        on_response({"content-type": "application/pdf"})
+        yield b"new"
+
+    try:
+        setup = await ws.shell(
+            "mkdir -p /work/inner/sub /other/sub && cd /work"
+            " && echo original > inside.pdf && echo keep > keep.pdf"
+            " && echo outside > /other/keep.pdf"
+        )
+        assert setup.exit_code == 0
+        await ws.vfs.symlink(
+            link, "/work/inner/sub" if ".." in output else "/work/inside.pdf"
+        )
+        with patch(
+            "mirage.commands.cli.builtin.gws.download.google_get_stream",
+            exported,
+        ):
+            result = await ws.shell(EXPORT + output)
+        assert result.exit_code == 5
+        assert "Permission denied" in await result.stdout_str()
+        assert await ws.vfs.read("/work/inside.pdf") == b"original\n"
+        assert await ws.vfs.read("/work/keep.pdf") == b"keep\n"
+        assert await ws.vfs.read("/other/keep.pdf") == b"outside\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_export_preserves_path_checks_and_follows_links_before_dotdot():
+    data = b"new"
+
+    async def exported(tm, url, *, on_response):
+        on_response({"content-type": "application/pdf"})
+        yield data
+
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    ws.register_cli("gws", GWS, config={"access_token": "test"})
+    try:
+        setup = await ws.shell(
+            "mkdir -p /work/sub/dir /else/dir && cd /work"
+            " && ln -s /work/sub/dir link && ln -s /else/dir out"
+            " && echo keep > saved"
+        )
+        assert setup.exit_code == 0
+        with patch(
+            "mirage.commands.cli.builtin.gws.download.google_get_stream",
+            exported,
+        ):
+            for path in ("missing/../saved", "saved/", "''"):
+                assert (await ws.shell(f"{EXPORT} -o {path}")).exit_code == 5
+            assert (await ws.shell(f"{EXPORT} -o out/../saved")).exit_code == 3
+            assert await ws.vfs.read("/work/saved") == b"keep\n"
+            assert (await ws.shell("test ! -e /else/saved")).exit_code == 0
+            result = await ws.shell(f"{EXPORT} -o link/../saved")
+            assert result.exit_code == 0
+            assert (
+                json.loads(await result.stdout_str())["saved_file"]
+                == "/work/sub/saved"
+            )
+            assert await ws.vfs.read("/work/sub/saved") == data
+            assert await ws.vfs.read("/work/saved") == b"keep\n"
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio
@@ -493,28 +954,31 @@ def test_fill_path_leaves_an_ordinary_id_addressable():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "key,flags,message",
-    [
-        (
-            ("drive", "files", "create"),
-            {"json": "[1]"},
-            "--json must be a JSON object",
-        ),
-        (
-            ("docs", "documents", "get"),
-            {"params": "{}"},
-            "--params must contain documentId",
-        ),
-    ],
-)
-async def test_a_json_flag_that_is_no_object_or_a_missing_placeholder_is_a_usage_error(
-    key, flags, message
-):
-    with pytest.raises(UsageError, match=f"^{message}$"):
+async def test_non_object_body_is_a_usage_error():
+    with pytest.raises(UsageError, match="--json must be a JSON object"):
         await run_gws_method(
-            METHODS[key], GOOGLE, [], [], Context(flags=flags)
+            METHODS[("drive", "files", "create")],
+            GOOGLE,
+            [],
+            [],
+            Context(flags={"json": "[1]"}),
         )
+
+
+@pytest.mark.asyncio
+async def test_missing_path_parameter_is_a_validation_error():
+    out, io = await run_gws_method(
+        METHODS[("docs", "documents", "get")],
+        GOOGLE,
+        [],
+        [],
+        Context(flags={"params": "{}"}),
+    )
+    assert io.exit_code == 3
+    assert (
+        "path parameter documentId is missing"
+        in json.loads(await materialize(out))["error"]["message"]
+    )
 
 
 @pytest.mark.asyncio
@@ -525,7 +989,13 @@ async def test_paging_stops_on_an_empty_page_token():
         new_callable=AsyncMock,
         side_effect=[{"files": [{"id": "a"}], "nextPageToken": ""}],
     ) as get:
-        _out, io = await run_gws_method(method, GOOGLE, [], [], Context())
+        _out, io = await run_gws_method(
+            method,
+            GOOGLE,
+            [],
+            [],
+            Context(flags={"page_all": True, "page_delay": "0"}),
+        )
     assert (get.await_count, io.exit_code) == (1, 0)
 
 
@@ -542,7 +1012,13 @@ async def test_paging_stops_on_a_token_it_has_already_followed():
         new_callable=AsyncMock,
         side_effect=pages,
     ) as get:
-        out, io = await run_gws_method(method, GOOGLE, [], [], Context())
+        out, io = await run_gws_method(
+            method,
+            GOOGLE,
+            [],
+            [],
+            Context(flags={"page_all": True, "page_delay": "0"}),
+        )
     assert get.await_count == 2
     assert (io.exit_code, io.stderr) == (1, b"gws: next page repeats t1\n")
     lines = (await materialize(out)).decode().splitlines()
@@ -562,7 +1038,13 @@ async def test_paging_holds_its_pages_to_the_workspace_budget():
         with pytest.raises(MemoryExhausted):
             await run_with_memory(
                 MemoryBudget(2000, lambda: 0),
-                run_gws_method(method, GOOGLE, [], [], Context()),
+                run_gws_method(
+                    method,
+                    GOOGLE,
+                    [],
+                    [],
+                    Context(flags={"page_all": True, "page_delay": "0"}),
+                ),
             )
     assert next(calls) < 10
 
@@ -580,7 +1062,13 @@ async def test_paging_stops_on_the_page_token_it_was_given():
             GOOGLE,
             [],
             [],
-            Context(flags={"params": '{"pageToken": "t1"}'}),
+            Context(
+                flags={
+                    "page_all": True,
+                    "page_delay": "0",
+                    "params": '{"pageToken": "t1"}',
+                }
+            ),
         )
     assert get.await_count == 1
     assert (io.exit_code, io.stderr) == (1, b"gws: next page repeats t1\n")
@@ -595,7 +1083,7 @@ async def test_a_single_page_that_fits_the_room_exactly_is_kept():
         return_value={},
     ):
         out, io = await run_with_memory(
-            MemoryBudget(2, lambda: 0),
+            MemoryBudget(3, lambda: 0),
             run_gws_method(method, GOOGLE, [], [], Context()),
         )
-    assert (io.exit_code, await materialize(out)) == (0, b"{}")
+    assert (io.exit_code, await materialize(out)) == (0, b"{}\n")

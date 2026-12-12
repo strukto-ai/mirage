@@ -17,21 +17,26 @@ import { CLIHandler } from '../../types.ts'
 import type { GoogleApiAccessor } from '../../../../accessor/google_api.ts'
 import type { TokenManager } from '../../../../core/google/client.ts'
 import {
+  GoogleApiError,
   driveBase,
   googleGet,
-  googleGetStream,
   googlePatch,
   googleRequest,
 } from '../../../../core/google/client.ts'
 import type { GoogleConfig } from '../../../../core/google/config.ts'
 import { checkMemory } from '../../../../io/memory.ts'
 import { IOResult } from '../../../../io/types.ts'
+import { compareCodePoints } from '../../../../utils/sort.ts'
 import { concat } from '../../../../utils/bytes.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import type { PathSpec } from '../../../../types.ts'
 
+import type { FlagFact } from '../../../../policy/types.ts'
+import { UsageError } from '../../../errors.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { Argument } from '../../../spec/types.ts'
+import { render } from './format.ts'
+import { download, outputPath, validationError } from './download.ts'
 import type { GwsMethod } from './methods.ts'
 import { GWS_METHODS, SERVICE_BASES, gwsMethodDescription } from './methods.ts'
 
@@ -39,30 +44,37 @@ const ENC = new TextEncoder()
 
 const PARAMS_HELP = 'JSON object of path and query parameters, e.g. \'{"fileId":"abc"}\''
 const JSON_HELP = 'JSON request body, the API resource for this method'
-const PAGE_ALL_HELP =
-  'Follow nextPageToken to the end (the default); pages print as one JSON response per line'
-const PAGE_LIMIT_HELP = 'Stop after this many pages instead of reading them all'
+const PAGE_ALL_HELP = 'Follow nextPageToken, printing one JSON line per page'
+const PAGE_LIMIT_HELP = 'Maximum pages to fetch with --page-all (default: 10)'
+const PAGE_DELAY_HELP = 'Delay between pages in milliseconds (default: 100)'
 
 const API_OPTIONS: readonly Argument[] = [
   new Argument('--params', { help: PARAMS_HELP }),
   new Argument('--json', { help: JSON_HELP }),
   new Argument('--page-all', { action: 'store_true', help: PAGE_ALL_HELP }),
   new Argument('--page-limit', { help: PAGE_LIMIT_HELP }),
+  new Argument('--page-delay', { help: PAGE_DELAY_HELP }),
+  new Argument('--dry-run', {
+    action: 'store_true',
+    help: 'Preview the request without sending it',
+  }),
+  new Argument(['-o', '--output'], { help: 'Output file path for binary responses' }),
+  new Argument('--format', { help: 'Response format (json, table, yaml, csv)' }),
 ]
 
 function parseJsonFlag(value: unknown, flag: string): Record<string, unknown> {
   if (value === undefined || value === null || value === '') return {}
-  if (typeof value !== 'string') throw new Error(`${flag} must be a JSON string`)
+  if (typeof value !== 'string') throw new UsageError(`${flag} must be a JSON string`)
   let parsed: unknown
   try {
     parsed = JSON.parse(value)
   } catch {
     // One wording in both languages: the engines' own parse messages
     // ("Expecting value" vs "Unexpected token") can never agree.
-    throw new Error(`${flag} must be valid JSON`)
+    throw new UsageError(`${flag} must be valid JSON`)
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error(`${flag} must be a JSON object`)
+    throw new UsageError(`${flag} must be a JSON object`)
   }
   return parsed as Record<string, unknown>
 }
@@ -74,6 +86,7 @@ function parseJsonFlag(value: unknown, flag: string): Record<string, unknown> {
 export function fillPath(
   template: string,
   params: Record<string, unknown>,
+  preview = false,
 ): [string, Record<string, unknown>] {
   const consumed = new Set<string>()
   let path = template
@@ -83,7 +96,8 @@ export function fillPath(
     const end = path.indexOf('}', start)
     const token = path.slice(start + 1, end)
     const name = token.replace(/^\+/, '')
-    if (!(name in params)) throw new Error(`--params must contain ${name}`)
+    if (!(name in params))
+      throw new Error(`Required path parameter ${name} is missing. Provide it via --params`)
     const value = String(params[name])
     const segments = token === name ? [value] : value.split('/')
     if (token !== name && segments.includes('..')) {
@@ -95,7 +109,13 @@ export function fillPath(
     // ("en.usa#holiday@group.v.calendar.google.com") is the sharp case,
     // since "#" opens a fragment and the request would reach
     // /calendars/en.usa instead.
-    path = path.slice(0, start) + segments.map(encodeURIComponent).join('/') + path.slice(end + 1)
+    let encoded = segments.map(encodeURIComponent).join('/')
+    if (preview)
+      encoded = encoded.replace(
+        /[-_.~!'()*]/g,
+        (ch) => '%' + ch.charCodeAt(0).toString(16).toUpperCase(),
+      )
+    path = path.slice(0, start) + encoded + path.slice(end + 1)
     consumed.add(name)
   }
   const query = Object.fromEntries(Object.entries(params).filter(([k]) => !consumed.has(k)))
@@ -196,6 +216,23 @@ export async function runGwsMethod(
   _texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
+  try {
+    return await executeMethod(method, accessor, ctx)
+  } catch (err) {
+    if (!(err instanceof GoogleApiError)) throw err
+    const error = { code: err.status, message: err.message, reason: err.reason }
+    return [
+      render({ error }),
+      new IOResult({ exitCode: 1, stderr: ENC.encode(`error[api]: ${err.message}\n`) }),
+    ]
+  }
+}
+
+async function executeMethod(
+  method: GwsMethod,
+  accessor: GoogleApiAccessor,
+  ctx: Context,
+): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
   let params: Record<string, unknown>
   let body: Record<string, unknown>
@@ -206,39 +243,54 @@ export async function runGwsMethod(
     const msg = err instanceof Error ? err.message : String(err)
     return [null, new IOResult({ exitCode: 2, stderr: ENC.encode(`${msg}\n`) })]
   }
-  if (method.needsBody === true && Object.keys(body).length === 0) {
+  const dryRun = fl.asBool('dry_run')
+  if (method.needsBody === true && Object.keys(body).length === 0 && !dryRun) {
     return [null, new IOResult({ exitCode: 2, stderr: ENC.encode('--json is required\n') })]
   }
   ;[body, params] = scopeRequest(method, accessor.tokenManager.config, body, params)
   const tm = accessor.tokenManager
+  const transfer = method.rawBytes === true || (method.http === 'GET' && params.alt === 'media')
+  const fmt = fl.asStr('format', 'json')
   let path: string
+  let output: ReturnType<typeof outputPath>
   let query: Record<string, unknown>
+  let pageLimit: number
+  let pageDelay: number
   try {
-    ;[path, query] = fillPath(method.path, params)
+    ;[path, query] = fillPath(method.path, params, dryRun)
+    output = outputPath(ctx, fl.asStr('output'))
+    pageLimit = pageNumber(fl, 'page_limit', 10)
+    pageDelay = pageNumber(fl, 'page_delay', 100)
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
-    return [null, new IOResult({ exitCode: 2, stderr: ENC.encode(`${msg}\n`) })]
+    return validationError(err instanceof Error ? err.message : String(err))
   }
-  const url = withQuery(SERVICE_BASES[method.service](tm) + path, repeated(query))
+  if (method.rawBytes === true && !('mimeType' in params))
+    return validationError("Required parameter 'mimeType' is missing. Provide it via --params")
+  const base = SERVICE_BASES[method.service](tm)
+  const url = withQuery(base + path, repeated(query))
   const queryParams = queryStr(query)
-  const download = method.http === 'GET' && query.alt === 'media'
-  if (method.rawBytes === true || download) {
-    const data = googleGetStream(tm, withQuery(url, Object.entries(queryParams)))
-    return [data, new IOResult()]
+  if (dryRun) {
+    const pairs = [...repeated(query), ...Object.entries(queryParams)].sort(([a], [b]) =>
+      compareCodePoints(a, b),
+    )
+    return [
+      render(
+        {
+          body: Object.keys(body).length || fl.asStr('json') ? body : null,
+          dry_run: true,
+          is_multipart_upload: false,
+          method: method.http,
+          query_params: pairs,
+          url: base + path,
+        },
+        fmt,
+      ),
+      new IOResult(),
+    ]
   }
+  if (transfer) return download(ctx, tm, withQuery(url, Object.entries(queryParams)), output, fmt)
   if (method.http === 'GET') {
-    let pageLimit: number | null
-    try {
-      pageLimit = parsePageLimit(fl.asStr('page_limit'))
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      return [null, new IOResult({ exitCode: 2, stderr: ENC.encode(`${msg}\n`) })]
-    }
-    // Deliberate divergence from the official gws CLI, which stops at one
-    // page unless --page-all is passed: a truncated listing is
-    // indistinguishable from a complete one, so mirage follows the token by
-    // default and --page-limit is how you opt out.
-    return paginate(tm, url, queryParams, pageLimit)
+    return paginate(tm, url, queryParams, fl.asBool('page_all'), pageLimit, pageDelay, fmt)
   }
   const deleting = method.http === 'DELETE'
   const result = await googleRequest(tm, method.http, url, {
@@ -249,23 +301,33 @@ export async function runGwsMethod(
   if (method.placement === 'relocate' && typeof result === 'object' && !Array.isArray(result)) {
     await placeInScope(method, tm, result as Record<string, unknown>)
   }
-  return [ENC.encode(JSON.stringify(result)), new IOResult()]
+  return [render(result, fmt), new IOResult()]
 }
 
-function parsePageLimit(raw: unknown): number | null {
-  if (typeof raw !== 'string' || raw === '') return null
-  if (!/^\d+$/.test(raw)) throw new Error(`--page-limit must be a whole number, got '${raw}'`)
-  return Number(raw)
+function pageNumber(fl: FlagView, name: string, fallback: number): number {
+  const raw = fl.asStr(name)
+  if (raw === undefined) return fallback
+  const digits = raw.replace(/^\+?0*/, '') || '0'
+  let reason: string
+  if (!/^\+?\d+$/.test(raw)) reason = 'invalid digit found in string'
+  else if (digits.length > 20 || BigInt(digits) > 18446744073709551615n)
+    reason = 'number too large to fit in target type'
+  else return Number(digits)
+  const flag = name === 'page_limit' ? '--page-limit <N>' : '--page-delay <MS>'
+  throw new Error(
+    `error: invalid value '${raw}' for '${flag}': ${reason}\n\nFor more information, try '--help'.\n`,
+  )
 }
 
-// Google list methods cap a page and hand back a token; a single call
-// silently returns a partial listing. Pages are emitted as NDJSON so a
-// caller can pipe straight into `jq`, which evaluates per document.
+/** Fetch one page or follow tokens up to the requested page limit. */
 async function paginate(
   tm: TokenManager,
   url: string,
   query: Record<string, string>,
-  pageLimit: number | null,
+  pageAll: boolean,
+  pageLimit: number,
+  pageDelay: number,
+  fmt: string,
 ): Promise<[Uint8Array, IOResult]> {
   const pages: Uint8Array[] = []
   let token: string | null = null
@@ -279,12 +341,12 @@ async function paginate(
     const params = { ...query }
     if (token !== null) params.pageToken = token
     const result = await googleGet(tm, url, params)
-    const page = ENC.encode(JSON.stringify(result))
+    const page = render(result, fmt, pageAll, fetched === 0)
     pages.push(page)
     held += page.byteLength
-    checkMemory(held + (pages.length > 1 ? pages.length : 0))
+    checkMemory(held)
     fetched += 1
-    if (pageLimit !== null && fetched >= pageLimit) break
+    if (!pageAll || fetched >= pageLimit) break
     const next =
       result !== null && typeof result === 'object'
         ? (result as Record<string, unknown>).nextPageToken
@@ -300,13 +362,9 @@ async function paginate(
       break
     }
     followed.add(token)
+    if (pageDelay > 0) await tm.clock.sleep(pageDelay / 1000)
   }
-  // A single response keeps the exact bytes an unpaginated call produced, so
-  // every non-list GET is unchanged. Only a real multi-page stream is
-  // newline-terminated, per the NDJSON convention.
-  const newline = ENC.encode('\n')
-  const out = concat(pages.flatMap((page, i) => (i === 0 ? [page] : [newline, page])))
-  return [pages.length > 1 ? concat([out, newline]) : out, io]
+  return [concat(pages), io]
 }
 
 function methodLeaf(method: GwsMethod): CommandSpec {
@@ -358,6 +416,19 @@ export function apiGroups(service: GwsMethod['service']): CommandSpec[] {
   return [...root.entries()].map(([name, node]) => buildGroup(name, node))
 }
 
+function downloads(method: GwsMethod, flags: readonly FlagFact[]): boolean {
+  if (flags.some((flag) => flag.name === '--dry-run')) return false
+  if (method.rawBytes === true) return true
+  const params = flags.find((flag) => flag.name === '--params')?.values.at(-1)
+  if (params === undefined) return false
+  try {
+    return parseJsonFlag(params, '--params').alt === 'media'
+  } catch (error) {
+    if (!(error instanceof UsageError)) throw error
+    return false
+  }
+}
+
 export function apiHandlers(): Record<string, CLIHandler> {
   return Object.fromEntries(
     GWS_METHODS.map((method) => [
@@ -366,6 +437,9 @@ export function apiHandlers(): Record<string, CLIHandler> {
         fn: (accessor: GoogleApiAccessor, paths: PathSpec[], texts: string[], ctx: Context) =>
           runGwsMethod(method, accessor, paths, texts, ctx),
         write: method.http !== 'GET',
+        ...(method.http === 'GET'
+          ? { writeIf: (flags: readonly FlagFact[]) => downloads(method, flags) }
+          : {}),
       }),
     ]),
   )

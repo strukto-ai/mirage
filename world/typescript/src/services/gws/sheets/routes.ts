@@ -281,13 +281,18 @@ export function sheetsRoutes(): KitRoute<C>[] {
           if (range === null) return unparseable(rangeStr)
           ranges.push(range)
         }
-        const body = fmtSpreadsheet(sheet, id, ctx.query.get('includeGridData') === 'true', ranges)
         const fields = ctx.query.get('fields')
-        if (fields === null) return ok(body)
+        if (fields === null)
+          return ok(fmtSpreadsheet(sheet, id, ctx.query.get('includeGridData') === 'true', ranges))
         const paths = parseMask(fields, true)
         if (badField(paths, SPREADSHEET, true) !== null)
           return googleError(400, 'Request contains an invalid argument.', 'INVALID_ARGUMENT')
-        return ok(pickMask(body, paths))
+        const grid = paths.some(
+          ([head, part]) =>
+            head === '*' ||
+            (head === 'sheets' && (part === undefined || part === '*' || part === 'data')),
+        )
+        return ok(pickMask(fmtSpreadsheet(sheet, id, grid, ranges), paths))
       },
       ID,
     ),

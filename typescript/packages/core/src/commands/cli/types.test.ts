@@ -47,6 +47,17 @@ describe('CLI registration', () => {
     expect(new CLIHandler({ write: true }).writes([])).toBe(true)
   })
 
+  it('can decide whether a command writes from an option value', () => {
+    const handler = new CLIHandler({
+      writeWhen: ['--force'],
+      writeIf: (flags) => flags.some((flag) => flag.name === '--mode' && flag.values[0] === 'save'),
+    })
+    expect(handler.writes(['--mode'])).toBe(false)
+    expect(handler.writes([{ name: '--mode', values: ['show'] }])).toBe(false)
+    expect(handler.writes([{ name: '--mode', values: ['save'] }])).toBe(true)
+    expect(handler.writes([{ name: '--force', values: [] }])).toBe(true)
+  })
+
   it('freezes registrations and copies their handler mappings', () => {
     const handlers: Record<string, CLIHandler> = { '': new CLIHandler({ fn: verb }) }
     const cli = new CLI({ spec: new CommandSpec({ name: 'tool' }), handlers })

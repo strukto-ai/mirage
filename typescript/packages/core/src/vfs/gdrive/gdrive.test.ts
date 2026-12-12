@@ -207,3 +207,39 @@ describe('VFS_MD', () => {
     expect(rendered).toContain('no `owned/` and `shared/` split')
   })
 })
+
+describe('Drive file IDs', () => {
+  it('resolves read-only IDs from listings without downloading content', async () => {
+    const doc = await account.create('Plan', 'application/vnd.google-apps.document')
+    const sheet = await account.create('Budget', 'application/vnd.google-apps.spreadsheet')
+    const folder = await account.folder('team')
+    const vfs = new GoogleDriveVFS(account.config())
+    const ws = new Workspace({ '/gd': vfs }, { mode: MountMode.WRITE })
+    const path = '/gd/Plan.gdoc.json'
+    const attr = 'user.gdrive.id'
+    try {
+      await account.run.recordRequests()
+      const result = await ws.shell(`getfattr --absolute-names --only-values -n ${attr} ${path}`)
+      expect([result.exitCode, DEC.decode(result.stderr)]).toEqual([0, ''])
+      expect(DEC.decode(result.stdout)).toBe(doc)
+      const calls = await account.run.requests()
+      expect(calls.sort()).toEqual(['GET /drive/v3/drives', 'GET /drive/v3/files'])
+      await account.run.recordRequests()
+      expect(DEC.decode(await ws.vfs.getxattr('/gd/Budget.gsheet.json', attr))).toBe(sheet)
+      expect(DEC.decode(await ws.vfs.getxattr('/gd/team', attr))).toBe(folder)
+      const listing = await ws.shell('ls /gd')
+      expect(DEC.decode(listing.stdout)).toBe('Budget.gsheet.json\nPlan.gdoc.json\nteam\n')
+      expect(await account.run.requests()).toEqual([])
+      await expect(ws.vfs.setxattr(path, attr, ENC.encode('another-id'))).rejects.toMatchObject({
+        code: 'EACCES',
+      })
+      await expect(ws.vfs.removexattr(path, attr)).rejects.toMatchObject({ code: 'EACCES' })
+      await ws.vfs.setxattr(path, 'user.label', ENC.encode('kept'))
+      expect(await ws.vfs.listxattr(path)).toEqual(['user.label'])
+      expect(DEC.decode(await ws.vfs.getxattr(path, attr))).toBe(doc)
+      expect((await ws.shell(`getfattr -n ${attr} /gd`)).exitCode).toBe(1)
+    } finally {
+      await ws.close()
+    }
+  })
+})

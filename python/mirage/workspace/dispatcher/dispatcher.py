@@ -2800,7 +2800,9 @@ class Dispatcher:
         writes its destination as a write does, through a link at the
         final name; a rename moves the name itself. A copy whose two ends
         then name one file is refused: a backend that replaces its
-        destination would delete the source first.
+        destination would delete the source first. A write can pin an
+        ``expected_target`` across an await. Compare it to the final
+        destination of this same walk, after checking the typed path.
 
         Args:
             call (_Call): the walked op; its ``path`` becomes the target.
@@ -2831,6 +2833,10 @@ class Dispatcher:
             # The walk checked the link's own name; the link reaches a
             # path a machine may have changed.
             self._refuse_machine_changed(call.path.virtual)
+        if call.name == "write":
+            expected = call.kwargs.pop("expected_target", None)
+            if expected is not None and call.path.virtual != expected:
+                raise eacces(call.typed.virtual)
         if call.dst is not None:
             call.dst = call.kwargs["dst"] = call.slots[WHICH_DST][2]
             self._refuse_machine_changed(call.dst.virtual)
@@ -5822,9 +5828,17 @@ class Dispatcher:
         boundary = self._boundary(mount, caller)
         write = name in POLICY_WRITE_OPS
         await boundary.admit(CALLS[name], path, write)
-        await self._xattr_target(mount, path, caller.visibility)
+        stat = await self._xattr_target(mount, path, caller.visibility)
         stored = self._namespace.xattrs(path.virtual)
         attr = str(kwargs.get("name", ""))
+        if mount is not None and attr in mount.vfs.stat_xattrs:
+            if write:
+                raise eacces(path.virtual)
+            field = mount.vfs.stat_xattrs[attr]
+            value = stat.extra.get(field) if stat is not None else None
+            if not isinstance(value, str) or not value:
+                raise no_xattr(path)
+            stored[attr] = value.encode()
         result: bytes | list[str] | None = None
         if name == "listxattr":
             result = sorted(stored)
@@ -5888,8 +5902,8 @@ class Dispatcher:
 
     async def _xattr_target(
         self, mount: MountEntry | None, path: PathSpec, vis: Visibility | None
-    ) -> None:
-        """Settle that an attribute op's path exists, which it answers first.
+    ) -> FileStat | None:
+        """Check that an attribute target exists and return its backend stat.
 
         A link node's own attributes and a directory that exists only in
         the namespace have no backend behind them; anything else the
@@ -5901,7 +5915,7 @@ class Dispatcher:
             vis (Visibility | None): the session's view.
         """
         if self._namespace.is_link(path.virtual):
-            return
+            return None
         stat: FileStat | None = None
         missing: OSError | None = None
         if mount is not None:
@@ -5914,7 +5928,7 @@ class Dispatcher:
         if stat is not None or isinstance(
             self._namespace_result("stat", path.virtual, vis), FileStat
         ):
-            return
+            return stat
         if mount is None:
             raise no_mount(path.virtual)
         if isinstance(missing, NotADirectoryError):

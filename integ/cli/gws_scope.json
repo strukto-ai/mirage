@@ -181,18 +181,18 @@
       "id": "gw_scoped_download",
       "seq": 110000520,
       "targets": ["cli-gws-scoped"],
-      "command": "printf 'one\\ntwo\\n' > /data/down.txt; F=$(gws drive files list --params \"{\\\"q\\\":\\\"name = 'down.txt'\\\"}\" | jq -r '.files[0].id'); gws drive files get --params \"{\\\"fileId\\\":\\\"$F\\\",\\\"alt\\\":\\\"media\\\"}\"; gws drive files get --params '{\"fileId\":\"nope\",\"alt\":\"media\"}'",
+      "command": "printf 'one\\ntwo\\n' > /data/down.txt; F=$(gws drive files list --params \"{\\\"q\\\":\\\"name = 'down.txt'\\\"}\" | jq -r '.files[0].id'); gws drive files get --params \"{\\\"fileId\\\":\\\"$F\\\",\\\"alt\\\":\\\"media\\\"}\" -o /data/saved.txt >/dev/null && cat /data/saved.txt; gws drive files get --params '{\"fileId\":\"nope\",\"alt\":\"media\"}' -o /data/saved.txt; rc=$?; cat /data/saved.txt; exit \"$rc\"",
       "expect": {
         "exit": 1,
-        "stdout": "one\ntwo\n",
-        "stderr": "gws drive files get: File not found: nope.\n"
+        "stdout": "one\ntwo\n{\n  \"error\": {\n    \"code\": 404,\n    \"message\": \"File not found: nope.\",\n    \"reason\": \"notFound\"\n  }\n}\none\ntwo\n",
+        "stderr": "error[api]: File not found: nope.\n"
       }
     },
     {
       "id": "gw_scoped_export_to_pdf_and_markdown",
       "seq": 110000521,
       "targets": ["cli-gws-scoped"],
-      "command": "D=$(gws docs documents create --json '{\"title\":\"Berth plan\"}' | jq -r .documentId); gws docs write --document $D --text 'The crane moves on Friday' > /dev/null; gws drive files export --params \"{\\\"fileId\\\":\\\"$D\\\",\\\"mimeType\\\":\\\"text/markdown\\\"}\"; echo; gws drive files export --params \"{\\\"fileId\\\":\\\"$D\\\",\\\"mimeType\\\":\\\"application/pdf\\\"}\" > /data/berth.pdf; head -c 5 /data/berth.pdf; echo; gws drive files list --params \"{\\\"q\\\":\\\"fullText contains 'crane' and mimeType = 'application/pdf'\\\"}\" | jq -r '.files[].name'",
+      "command": "D=$(gws docs documents create --json '{\"title\":\"Berth plan\"}' | jq -r .documentId); gws docs write --document $D --text 'The crane moves on Friday' > /dev/null; gws drive files export --params \"{\\\"fileId\\\":\\\"$D\\\",\\\"mimeType\\\":\\\"text/markdown\\\"}\" --output /data/berth.md >/dev/null && cat /data/berth.md; echo; gws drive files export --params \"{\\\"fileId\\\":\\\"$D\\\",\\\"mimeType\\\":\\\"application/pdf\\\"}\" -o /data/berth.pdf >/dev/null; head -c 5 /data/berth.pdf; echo; gws drive files list --params \"{\\\"q\\\":\\\"fullText contains 'crane' and mimeType = 'application/pdf'\\\"}\" | jq -r '.files[].name'",
       "expect": {
         "exit": 0,
         "stdout": "The crane moves on Friday\n%PDF-\nberth.pdf\n",
