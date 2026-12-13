@@ -164,7 +164,7 @@ function schemaPrisma(dir: string, model: string): string {
 
 datasource db {
   provider     = "sqlite"
-  url          = env("MIRAGEWORLD_DB_URL")
+  url          = env("SIMWORLD_DB_URL")
   relationMode = "prisma"
 }
 

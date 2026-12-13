@@ -20,7 +20,7 @@ import { launch } from './launcher/launch.ts'
 import { knownFakes, loadService, staleReadmes } from './launcher/registry.ts'
 import { scaffold } from './scaffold.ts'
 
-const USAGE = `usage: mirageworld <command>
+const USAGE = `usage: simworld <command>
 
   serve <service> [--fixture-root <dir>] [--port <n>] [--fixture <name>]
       Run one fake. Prints <SERVICE>_URL=<origin> once it listens. With no

@@ -103,7 +103,7 @@ importers:
       '@struktoai/mirage-server':
         specifier: workspace:*
         version: link:packages/server
-      '@struktoai/mirageworld':
+      '@struktoai/simworld':
         specifier: workspace:*
         version: link:../world/typescript
       '@types/node':

@@ -2913,7 +2913,6 @@ dev = [
     { name = "aioresponses" },
     { name = "fakeredis", extra = ["lua"] },
     { name = "google-auth-oauthlib" },
-    { name = "mirageworld" },
     { name = "moto", extra = ["s3", "server"] },
     { name = "mypy" },
     { name = "opentelemetry-sdk" },
@@ -2924,6 +2923,7 @@ dev = [
     { name = "pytest-httpx" },
     { name = "pytest-xdist" },
     { name = "python-dotenv" },
+    { name = "simworld" },
     { name = "typesafe-sdk" },
     { name = "vulture" },
     { name = "websockets" },
@@ -3043,7 +3043,6 @@ dev = [
     { name = "aioresponses", specifier = ">=0.7.6" },
     { name = "fakeredis", extras = ["lua"], specifier = ">=2.35.1" },
     { name = "google-auth-oauthlib", specifier = ">=1.3.1" },
-    { name = "mirageworld", editable = "../world/python" },
     { name = "moto", extras = ["s3", "server"], specifier = ">=5.1.22" },
     { name = "mypy", specifier = ">=2.3.0" },
     { name = "opentelemetry-sdk", specifier = ">=1.45.2" },
@@ -3054,21 +3053,11 @@ dev = [
     { name = "pytest-httpx", specifier = ">=0.36.0" },
     { name = "pytest-xdist", specifier = ">=3.8.0" },
     { name = "python-dotenv", specifier = ">=1.2.2" },
+    { name = "simworld", editable = "../world/python" },
     { name = "typesafe-sdk", specifier = ">=0.7.5" },
     { name = "vulture", specifier = ">=2.16" },
     { name = "websockets", specifier = ">=15.0.1" },
 ]
-
-[[package]]
-name = "mirageworld"
-version = "0.0.0"
-source = { editable = "../world/python" }
-dependencies = [
-    { name = "aiohttp" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "aiohttp", specifier = ">=3.14.4" }]
 
 [[package]]
 name = "moto"
@@ -5324,6 +5313,17 @@ sdist = { url = "https://files.pythonhosted.org/packages/b0/d4/bfa032f961103eba9
 wheels = [
     { url = "https://files.pythonhosted.org/packages/52/59/0782e51887ac6b07ffd1570e0364cf901ebc36345fea669969d2084baebb/simple_websocket-1.1.0-py3-none-any.whl", hash = "sha256:4af6069630a38ed6c561010f0e11a5bc0d4ca569b36306eb257cd9a192497c8c", size = 13842, upload-time = "2024-10-10T22:39:29.645Z" },
 ]
+
+[[package]]
+name = "simworld"
+version = "0.0.0"
+source = { editable = "../world/python" }
+dependencies = [
+    { name = "aiohttp" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "aiohttp", specifier = ">=3.14.4" }]
 
 [[package]]
 name = "six"

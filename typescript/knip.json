@@ -4,7 +4,7 @@
   "workspaces": {
     ".": {
       "entry": [],
-      "ignoreDependencies": ["@struktoai/mirageworld"]
+      "ignoreDependencies": ["@struktoai/simworld"]
     },
     "scripts": {
       "entry": ["*.ts"]

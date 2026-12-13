@@ -18,10 +18,10 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { inject } from 'vitest'
-import { PACKAGE, RUN_TOKENS, RUN_TOKEN_ENV, command } from '@struktoai/mirageworld/client'
+import { PACKAGE, RUN_TOKENS, RUN_TOKEN_ENV, command } from '@struktoai/simworld/client'
 
-export { Run, runToken } from '@struktoai/mirageworld/client'
-export type { JsonValue } from '@struktoai/mirageworld/client'
+export { Run, runToken } from '@struktoai/simworld/client'
+export type { JsonValue } from '@struktoai/simworld/client'
 
 declare module 'vitest' {
   export interface ProvidedContext {

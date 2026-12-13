@@ -17,14 +17,14 @@ import sys
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from mirageworld.constants import RUN_TOKEN_ENV, RUN_TOKENS
-    from mirageworld.process import command, home, serve, start, stop
-    from mirageworld.run import Run, run_token
+    from simworld.constants import RUN_TOKEN_ENV, RUN_TOKENS
+    from simworld.process import command, home, serve, start, stop
+    from simworld.run import Run, run_token
 
 _EXPORTS: dict[str, tuple[str, ...]] = {
-    "mirageworld.constants": ("RUN_TOKENS", "RUN_TOKEN_ENV"),
-    "mirageworld.process": ("command", "home", "serve", "start", "stop"),
-    "mirageworld.run": ("Run", "run_token"),
+    "simworld.constants": ("RUN_TOKENS", "RUN_TOKEN_ENV"),
+    "simworld.process": ("command", "home", "serve", "start", "stop"),
+    "simworld.run": ("Run", "run_token"),
 }
 
 __all__ = [

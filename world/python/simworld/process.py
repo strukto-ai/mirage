@@ -20,7 +20,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
-from mirageworld.constants import (
+from simworld.constants import (
     ANNOUNCE_RE,
     HOME_ENV,
     START_SECONDS,
@@ -31,7 +31,7 @@ from mirageworld.constants import (
 def home() -> Path:
     """The folder of the TypeScript package that holds the fakes.
 
-    ``MIRAGEWORLD_HOME`` names it, from the caller's working directory
+    ``SIMWORLD_HOME`` names it, from the caller's working directory
     when relative. Without one it is the folder beside this package in a
     Mirage checkout, ``world/typescript``. It needs ``pnpm install`` and
     ``pnpm run prisma:clients`` run in it once.
@@ -52,7 +52,7 @@ def command(
     """The command line that serves one fake.
 
     Args:
-        service (str): the service, as ``mirageworld list`` names it.
+        service (str): the service, as ``simworld list`` names it.
         fixture_root (str | Path | None): the folder the fake reads its
             fixtures from, ``<root>/<service>/<name>/``; if None it
             starts on an empty world. A relative one is the caller's, so
@@ -108,7 +108,7 @@ def serve(
     or more.
 
     Args:
-        service (str): the service, as ``mirageworld list`` names it.
+        service (str): the service, as ``simworld list`` names it.
         fixture_root (str | Path | None): the folder the fake reads its
             fixtures from; if None it starts on an empty world.
         port (int): the port it listens on; 0 picks a free one.
@@ -170,7 +170,7 @@ async def start(
     process; :func:`stop` ends it.
 
     Args:
-        service (str): the service, as ``mirageworld list`` names it.
+        service (str): the service, as ``simworld list`` names it.
         fixture_root (str | Path | None): the folder the fake reads its
             fixtures from; if None it starts on an empty world.
         port (int): the port it listens on; 0 picks a free one.

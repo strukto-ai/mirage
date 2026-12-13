@@ -17,9 +17,9 @@ import sys
 from pathlib import Path
 
 import aiohttp
-import mirageworld
 import pytest
-from mirageworld.process import origin_of
+import simworld
+from simworld.process import origin_of
 
 
 @pytest.fixture
@@ -33,32 +33,32 @@ def worlds(tmp_path: Path) -> Path:
 def test_home_is_the_folder_beside_the_package(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delenv("MIRAGEWORLD_HOME", raising=False)
-    package = Path(mirageworld.__file__).resolve().parent
-    assert mirageworld.home() == package.parents[1] / "typescript"
+    monkeypatch.delenv("SIMWORLD_HOME", raising=False)
+    package = Path(simworld.__file__).resolve().parent
+    assert simworld.home() == package.parents[1] / "typescript"
 
 
 def test_the_environment_names_another_home(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setenv("MIRAGEWORLD_HOME", str(tmp_path))
-    assert mirageworld.home() == tmp_path
+    monkeypatch.setenv("SIMWORLD_HOME", str(tmp_path))
+    assert simworld.home() == tmp_path
 
 
 def test_a_relative_home_is_the_callers(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("MIRAGEWORLD_HOME", "fakes")
-    assert mirageworld.home() == Path.cwd() / "fakes"
+    monkeypatch.setenv("SIMWORLD_HOME", "fakes")
+    assert simworld.home() == Path.cwd() / "fakes"
 
 
 def test_importing_one_module_loads_no_client() -> None:
     code = (
-        "import sys, mirageworld.constants; "
-        "assert 'mirageworld.run' not in sys.modules; "
+        "import sys, simworld.constants; "
+        "assert 'simworld.run' not in sys.modules; "
         "assert 'aiohttp' not in sys.modules; "
-        "import mirageworld; assert mirageworld.Run.__name__ == 'Run'"
+        "import simworld; assert simworld.Run.__name__ == 'Run'"
     )
     subprocess.run([sys.executable, "-c", code], check=True)
 
@@ -66,8 +66,8 @@ def test_importing_one_module_loads_no_client() -> None:
 def test_command_serves_the_service_on_its_fixture_root(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setenv("MIRAGEWORLD_HOME", str(tmp_path))
-    assert mirageworld.command(
+    monkeypatch.setenv("SIMWORLD_HOME", str(tmp_path))
+    assert simworld.command(
         "hf-hub", "/worlds", port=7, fixture="cli", flags=("--mcp-port", "0")
     ) == [
         str(tmp_path / "node_modules" / ".bin" / "tsx"),
@@ -88,23 +88,23 @@ def test_command_serves_the_service_on_its_fixture_root(
 def test_command_leaves_the_fixture_to_the_fake_when_none_is_named(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setenv("MIRAGEWORLD_HOME", str(tmp_path))
-    assert "--fixture" not in mirageworld.command("box", tmp_path)
+    monkeypatch.setenv("SIMWORLD_HOME", str(tmp_path))
+    assert "--fixture" not in simworld.command("box", tmp_path)
 
 
 def test_command_resolves_a_relative_fixture_root(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    argv = mirageworld.command("box", "worlds")
+    argv = simworld.command("box", "worlds")
     assert argv[argv.index("--fixture-root") + 1] == str(Path.cwd() / "worlds")
 
 
 def test_command_names_no_fixture_root_for_an_empty_world(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setenv("MIRAGEWORLD_HOME", str(tmp_path))
-    assert "--fixture-root" not in mirageworld.command("box")
+    monkeypatch.setenv("SIMWORLD_HOME", str(tmp_path))
+    assert "--fixture-root" not in simworld.command("box")
 
 
 def test_only_an_announce_line_names_an_origin() -> None:
@@ -118,7 +118,7 @@ def test_only_an_announce_line_names_an_origin() -> None:
 async def test_serve_runs_the_fake_while_the_context_lasts(
     worlds: Path,
 ) -> None:
-    with mirageworld.serve("box", worlds) as origin:
+    with simworld.serve("box", worlds) as origin:
         async with aiohttp.ClientSession() as http:
             async with http.get(f"{origin}/_kit/health") as resp:
                 assert (await resp.json())["service"] == "box"
@@ -131,16 +131,16 @@ async def test_serve_runs_the_fake_while_the_context_lasts(
 async def test_start_answers_the_origin_and_stop_ends_the_fake(
     worlds: Path,
 ) -> None:
-    origin, process = await mirageworld.start("box", worlds)
+    origin, process = await simworld.start("box", worlds)
     try:
-        run = mirageworld.Run(origin, {"Authorization": "Bearer one"})
+        run = simworld.Run(origin, {"Authorization": "Bearer one"})
         try:
             await run.record_requests()
             assert await run.requests() == []
         finally:
             await run.close()
     finally:
-        await mirageworld.stop(process)
+        await simworld.stop(process)
     assert process.returncode is not None
 
 
@@ -155,8 +155,8 @@ async def test_a_run_fills_an_empty_world_and_resets_it() -> None:
         "updatedAt": "2026-01-01T10:00:00Z",
         "score": 0.9,
     }
-    with mirageworld.serve("mem0") as origin:
-        run = mirageworld.Run(origin, {"Authorization": "Token one"})
+    with simworld.serve("mem0") as origin:
+        run = simworld.Run(origin, {"Authorization": "Token one"})
         try:
             await run.replace_rows({"memories": [memory]})
             await run.run_clock("2030-01-01T00:00:00.000Z")
@@ -174,7 +174,7 @@ async def test_serve_reads_a_relative_fixture_root_from_the_callers_folder(
     monkeypatch: pytest.MonkeyPatch, worlds: Path
 ) -> None:
     monkeypatch.chdir(worlds.parent)
-    with mirageworld.serve("box", worlds.name) as origin:
+    with simworld.serve("box", worlds.name) as origin:
         async with aiohttp.ClientSession() as http:
             async with http.get(f"{origin}/_kit/health") as resp:
                 assert (await resp.json())["service"] == "box"
@@ -189,8 +189,8 @@ async def test_rows_loaded_into_trello_name_each_boards_people() -> None:
         "boards": [{"id": "b1", "workspaceId": "w1", "name": "Roadmap"}],
         "members": [ada, bo],
     }
-    with mirageworld.serve("trello") as origin:
-        run = mirageworld.Run(origin, {})
+    with simworld.serve("trello") as origin:
+        run = simworld.Run(origin, {})
         try:
             await run.replace_rows(rows)
             people = await run.call("GET", "/boards/b1/members")
@@ -216,8 +216,8 @@ async def test_rows_loaded_into_trello_keep_a_person_on_no_board() -> None:
             {"id": "a1", "cardId": "c1", "memberId": "m9", "text": "done"}
         ],
     }
-    with mirageworld.serve("trello") as origin:
-        run = mirageworld.Run(origin, {})
+    with simworld.serve("trello") as origin:
+        run = simworld.Run(origin, {})
         try:
             await run.replace_rows(rows)
             for members in ([ada], []):
@@ -232,5 +232,5 @@ def test_a_fake_that_cannot_start_fails_with_its_status(
     tmp_path: Path,
 ) -> None:
     with pytest.raises(RuntimeError, match="before it announced"):
-        with mirageworld.serve("no-such-service", tmp_path):
+        with simworld.serve("no-such-service", tmp_path):
             pass

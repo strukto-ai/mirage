@@ -639,7 +639,7 @@ The TypeScript battery's `integ/**` filter includes `integ/gws_conformance.ts`.
 It runs the Drive listing and download cases from `integ/cli/gws.json` with
 Google Workspace CLI 0.22.5 against the same local Google service.
 For a local run, set `GWS_BIN` to the absolute path of the pinned binary.
-From `typescript/`, run `pnpm --filter @struktoai/mirageworld run prisma:clients`
+From `typescript/`, run `pnpm --filter @struktoai/simworld run prisma:clients`
 and then `pnpm --filter @struktoai/mirage-integ exec tsx gws_conformance.ts`.
 The Cloudflare filter includes the Wasm build scripts in both the core and Cloudflare packages.
 
@@ -793,7 +793,7 @@ MinIO, and Slack uses the existing Web API fixture; no real Slack credentials
 are needed. Redis here is a VFS mount, not execution tracking.
 
 For this expanded run, install Python's `monty`, `s3` and `redis` extras,
-generate the Slack Prisma client (`pnpm exec prisma generate --schema src/services/slack/schema.prisma` from `world/typescript`, with `MIRAGEWORLD_DB_URL=file:/tmp/hosting.db`),
+generate the Slack Prisma client (`pnpm exec prisma generate --schema src/services/slack/schema.prisma` from `world/typescript`, with `SIMWORLD_DB_URL=file:/tmp/hosting.db`),
 and provide disposable services through `S3_ENDPOINT`, `REDIS_URL`,
 `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. Run `pnpm exec tsx hosting/run.ts --mounts`. Missing services or Monty fail the run; the suite
 does not silently skip them. Each run uses a unique S3 bucket and Redis key
