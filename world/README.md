@@ -25,6 +25,27 @@ The first command installs the workspace, which this package is a member of;
 the second moves into this package, where the commands below run. Node 24.15
 or later: the sims keep their rows in the SQLite Node ships.
 
+## Build the packages
+
+```bash
+pnpm run build
+```
+
+This writes what a user installs, with nothing else to set up on their side:
+
+| Package               | What the build makes                                   | An install runs it on |
+| --------------------- | ------------------------------------------------------ | --------------------- |
+| `@struktoai/simworld` | `dist/`: the `simworld` command, the client, its types | The user's Node 24    |
+| `simworld` (Python)   | `../python/simworld/server/`, the same server          | Node from PyPI        |
+
+The server is one bundle that holds its dependencies, so the npm package has
+none and the wheel needs only `aiohttp` and `nodejs-wheel-binaries`.
+`SIMWORLD_NODE` names another Node for the wheel. A checkout keeps running
+the source: the commands below, and Python when this package sits beside
+`typescript/` or `SIMWORLD_HOME` names it.
+`scripts/check_simworld_install.py` packs both, installs each into an empty
+folder and serves a sim from there.
+
 ## Run one
 
 ```bash

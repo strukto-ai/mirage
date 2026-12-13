@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { join, resolve } from 'node:path'
-import { PACKAGE } from '../paths.ts'
+import { BUILT, CLI, SRC, TSX } from '../paths.ts'
 
 /** The environment variable a sim reads a bearer-token pattern from. */
 export const RUN_TOKEN_ENV = 'SIMWORLD_RUN_TOKEN_PATTERN'
@@ -32,7 +32,9 @@ export interface CommandOptions {
 
 /**
  * The command line that serves one sim: the program, then its arguments.
- * Run it from `PACKAGE`; the first line it prints is `<SERVICE>_URL=<origin>`.
+ * The first line it prints is `<SERVICE>_URL=<origin>`. An installed package
+ * runs its built command on this process's Node; a checkout runs its source,
+ * from `PACKAGE`.
  *
  * @param service the service, as `simworld list` names it.
  * @param fixtureRoot the folder the sim reads its fixtures from,
@@ -46,9 +48,9 @@ export function command(
   options: CommandOptions = {},
 ): [string, string[]] {
   return [
-    join(PACKAGE, 'node_modules', '.bin', 'tsx'),
+    BUILT ? process.execPath : TSX,
     [
-      join(PACKAGE, 'src', 'cli.ts'),
+      BUILT ? join(SRC, 'cli.mjs') : CLI,
       'serve',
       service,
       '--port',

@@ -23,6 +23,9 @@ export const SRC = dirname(fileURLToPath(import.meta.url))
 export const PACKAGE = dirname(SRC)
 export const TSX = join(PACKAGE, 'node_modules', '.bin', 'tsx')
 export const CLI = join(SRC, 'cli.ts')
+// The package as it is installed: built to JavaScript by scripts/build.mjs,
+// its modules under dist/ where a checkout has them under src/.
+export const BUILT = !import.meta.url.endsWith('.ts')
 
 // The fixture root a selftest was run with (`--fixture-root`): the worlds it
 // asserts against are the caller's, as every sim's are.

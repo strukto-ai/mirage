@@ -17,8 +17,16 @@ import { emit } from './engine/index.ts'
 import type { JsonValue } from './engine/index.ts'
 import { SimworldError } from './engine/errors.ts'
 import { launch } from './launcher/launch.ts'
+import { BUILT } from './paths.ts'
 import { knownSims, loadService, staleReadmes } from './launcher/registry.ts'
 import { scaffold } from './scaffold.ts'
+
+// What a checkout adds to the command: the two that write into its source.
+const CHECKOUT = `  new <service> --fixture-root <dir>
+      Write a new service and its first fixture.
+  readme
+      Write each service's README.md, its data format, from its schema.
+`
 
 const USAGE = `usage: simworld <command>
 
@@ -29,11 +37,7 @@ const USAGE = `usage: simworld <command>
       Run several sims in one process, each on its own port.
   list
       Print the services.
-  new <service> --fixture-root <dir>
-      Write a new service and its first fixture.
-  readme
-      Write each service's README.md, its data format, from its schema.
-`
+${BUILT ? '' : CHECKOUT}`
 
 // The value a flag names, by position; undefined when the flag is absent.
 function valueOf(argv: string[], flag: string): string | undefined {
@@ -115,8 +119,8 @@ const [command, ...argv] = process.argv.slice(2)
 if (command === 'serve') await serveOne(argv)
 else if (command === 'launch') await launchAll(argv)
 else if (command === 'list') process.stdout.write(`${knownSims().join('\n')}\n`)
-else if (command === 'new') create(argv)
-else if (command === 'readme') await writeReadmes(argv)
+else if (command === 'new' && !BUILT) create(argv)
+else if (command === 'readme' && !BUILT) await writeReadmes(argv)
 else if (command === '--help' || command === '-h') process.stdout.write(USAGE)
 else {
   process.stderr.write(USAGE)
