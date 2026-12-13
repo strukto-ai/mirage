@@ -386,7 +386,7 @@ jobs:
     timeout-minutes: 30
     env:
       WASI_BUILD: python-3.14.7-wasi_sdk-24
-      QUICKJS_BUILD: v0.16.2
+      QUICKJS_BUILD: v0.18.0
     steps:
       - uses: actions/checkout@v7
 

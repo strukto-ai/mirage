@@ -274,17 +274,23 @@ class MontyExecution:
         module = load_monty_module()
         prints = _Prints(output, errors)
         try:
-            code, note = await self._feed(
-                program, cwd, fs, prints, external_lookup
-            )
-        except (
-            module.MontyRefusedError,
-            module.MontyConnectError,
-            module.MontyDisconnectError,
-            module.MontyShutdown,
-        ) as exc:
-            code = 1
-            note = f"{self.name}: remote server: {self._error_message(exc)}\n".encode()
+            try:
+                code, note = await self._feed(
+                    program, cwd, fs, prints, external_lookup
+                )
+            except (
+                module.MontyRefusedError,
+                module.MontyConnectError,
+                module.MontyDisconnectError,
+                module.MontyShutdown,
+            ) as exc:
+                code = 1
+                said = self._error_message(exc)
+                note = f"{self.name}: remote server: {said}\n".encode()
+            await prints.end()
+        except BaseException:
+            await prints.stop()
+            raise
         if note:
             await errors(note)
         return RunResult(exit_code=code)
@@ -382,9 +388,6 @@ class MontyExecution:
                     )
                 except asyncio.CancelledError:
                     _kill_worker(worker_pid)
-                    # The checkout's exit waits for the turn, which may be
-                    # waiting on a print its sink holds: release it first.
-                    await prints.stop()
                     raise
                 finally:
                     let_go()
@@ -475,12 +478,10 @@ class _Prints:
     """What a program prints, in the order it printed it: each write
     handed to its stream's sink as it comes.
 
-    Monty calls back from a thread of its own and goes on only once the
-    callback returns, so a write waits there until the loop has handed
-    it on: a reader that falls behind holds the program back, as a full
-    pipe would. One write waits at a time, and ``stop`` cancels it when
-    the run is cancelled, so neither it nor the callback outlives the
-    run.
+    Monty calls back on the loop without waiting, so a write for a sink
+    is chained behind the one before it; the first that fails stops the
+    rest, and ``end`` reports it. ``stop`` cancels the write a sink
+    still holds when the run is cancelled, so none outlives the run.
 
     Args:
         output (OutputFn): where stdout goes.
@@ -489,9 +490,7 @@ class _Prints:
 
     def __init__(self, output: OutputFn, errors: OutputFn) -> None:
         self._sinks = {"stdout": output, "stderr": errors}
-        self._loop = asyncio.get_running_loop()
-        self._writing: concurrent.futures.Future[None] | None = None
-        self._handing: asyncio.Task[Any] | None = None
+        self._writing: asyncio.Task[None] | None = None
         self._stopped = False
 
     def __call__(self, stream: str, text: str) -> None:
@@ -499,21 +498,29 @@ class _Prints:
         if sink is None:
             logger.debug("monty print to unknown stream %r dropped", stream)
             return
-        self._writing = asyncio.run_coroutine_threadsafe(
-            self._hand(sink, text.encode()), self._loop
+        self._writing = asyncio.ensure_future(
+            self._hand(self._writing, sink, text.encode())
         )
-        if self._stopped:
-            self._writing.cancel()
-        self._writing.result()
 
-    async def _hand(self, sink: OutputFn, data: bytes) -> None:
-        self._handing = asyncio.current_task()
-        await sink(data)
+    async def _hand(
+        self, before: asyncio.Task[None] | None, sink: OutputFn, data: bytes
+    ) -> None:
+        if before is not None:
+            await before
+        if not self._stopped:
+            await sink(data)
+
+    async def end(self) -> None:
+        """Wait until every write has been handed on."""
+        if self._writing is not None:
+            await self._writing
 
     async def stop(self) -> None:
-        """Cancel the write still waiting on its sink, then wait for it."""
+        """Skip the writes still queued and cancel the one its sink
+        holds, unless a cancel already reached it, then wait for it."""
         self._stopped = True
-        if self._writing is not None:
+        if self._writing is None:
+            return
+        if not self._writing.cancelling():
             self._writing.cancel()
-        if self._handing is not None:
-            await asyncio.gather(self._handing, return_exceptions=True)
+        await asyncio.gather(self._writing, return_exceptions=True)

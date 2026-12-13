@@ -33,7 +33,7 @@
   },
   "type": "module",
   "engines": {
-    "node": ">=20.19.0 <21 || >=22"
+    "node": "^22.20 || ^24.12 || >=25"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

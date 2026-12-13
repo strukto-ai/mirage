@@ -12,8 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-// The test Worker with every CLI installed: the API tests and the integ
-// corpus run each CLI's cases against it.
+// The test Worker with every CLI installed and Monty: the API tests and
+// the integ corpus run each CLI's cases and `python3` against it.
+import '../src/monty.ts'
 import '../src/clis/airtable.ts'
 import '../src/clis/ast_grep.ts'
 import '../src/clis/discord.ts'

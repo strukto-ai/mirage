@@ -174,7 +174,7 @@ jobs:
       REDIS_URL: redis://localhost:6379/0
       # The sql mount's and the SQL state store's Postgres suites.
       POSTGRES_URL: postgres://mirage:mirage@localhost:5432/mirage_test
-      QUICKJS_BUILD: v0.16.2
+      QUICKJS_BUILD: v0.18.0
       MIRAGE_QUICKJS_HOME: /tmp/quickjs
 
     steps:

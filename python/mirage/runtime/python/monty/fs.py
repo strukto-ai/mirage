@@ -14,8 +14,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time as _time
+from dataclasses import replace
 from datetime import date, datetime, tzinfo
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
@@ -75,12 +77,11 @@ class MontyFs(AbstractOS):
     once) and nothing else, and each write after it ships only its own
     bytes.
 
-    The callbacks are synchronous, so the file API's hop parks the
-    tokio worker for the whole I/O wait. That caps concurrent
-    I/O-waiting runs at Monty's worker pool size, which is the core
-    count by default; TOKIO_WORKER_THREADS raises it, and parked
-    workers cost stack pages, not CPU (measured: 100 concurrent 1s-I/O
-    runs finish in ~2s at 64 workers versus ~8s at 14).
+    The callbacks are synchronous and the file API's hop waits on the
+    loop, while Monty calls a handler on that loop and awaits a
+    coroutine answer. So each call runs on a thread of the loop's
+    default executor, which caps the calls waiting on I/O at once at
+    that pool's size.
 
     Args:
         files (RuntimeFiles | None): the execution's file API, built with
@@ -96,12 +97,42 @@ class MontyFs(AbstractOS):
         self._environ = dict(environ)
         self._files = files
         # The workspace's system clock the run starts on, None for the
-        # engine's own: the engine calls back from its own threads, which
-        # the line's binding does not reach.
+        # engine's own.
         self.clock = bound_system_clock()
         # Whether the engine's own clock, UTC at the host's time, would
         # answer wrong: a session's TZ or a workspace's system_time.
         self.answers_clock = self.clock is not None or TZ_VAR in environ
+
+    def __call__(
+        self,
+        *,
+        name: str,
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+        is_async: bool,
+        **future: Any,
+    ) -> Any:
+        """Answer one OS call, on a thread when the engine awaits it.
+
+        Args:
+            name (str): the OS function the guest called.
+            args (tuple[Any, ...]): its positional arguments.
+            kwargs (dict[str, Any]): its keyword arguments.
+            is_async (bool): whether the engine awaits a coroutine answer.
+            future (Any): keywords a later engine adds.
+        """
+        if not is_async:
+            return super().__call__(
+                name=name, args=args, kwargs=kwargs, is_async=False, **future
+            )
+        return asyncio.to_thread(
+            super().__call__,
+            name=name,
+            args=args,
+            kwargs=kwargs,
+            is_async=False,
+            **future,
+        )
 
     def datetime_now(self, tz: tzinfo | None = None) -> datetime:
         # A naive now is the session's wall clock, its TZ or UTC.
@@ -384,6 +415,38 @@ class MontyFs(AbstractOS):
         files = self._files_for(target)
         with as_guest_error(str(target)):
             files.append(str(target), bytes(data))
+        return len(data)
+
+    def path_write_bytes_at(
+        self, path: PurePosixPath | MontyFileHandle, offset: int, data: bytes
+    ) -> int:
+        """Write only these bytes, where monty says they go.
+
+        Monty hands a binary write its position and nothing else, and
+        resending the file for each turns a write loop quadratic. Bytes
+        that start past the end are refused, as the engine asks, or one
+        byte at a huge offset would grow the file by the whole offset;
+        an empty write lands nowhere, so it is never refused for where
+        it starts.
+
+        Args:
+            path (PurePosixPath | MontyFileHandle): the file.
+            offset (int): where the bytes go.
+            data (bytes): the bytes to write there.
+        """
+        target = path_from_arg(path)
+        files = self._files_for(target)
+        mode = replace(parse_mode("wb"), truncate=False, create=False)
+        with as_guest_error(str(target)):
+            fh = files.open(str(target), mode)
+            try:
+                past = bool(data) and offset > files.fstat(fh).size
+                if data and not past:
+                    files.pwrite(fh, offset, bytes(data))
+            finally:
+                files.close(fh)
+        if past:
+            raise ValueError("write offset is past the end of the file")
         return len(data)
 
     def path_mkdir(

@@ -177,6 +177,111 @@
           }
         }
       ]
+    },
+    {
+      "id": "binary_write_at_a_position",
+      "world": {
+        "machines": {
+          "monty": {
+            "provider": "in_process",
+            "runtime": "monty"
+          }
+        },
+        "mounts": {
+          "/data": {
+            "vfs": "ram",
+            "files": {
+              "f.txt": "abc"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "python3 -c 'f = open(\"/data/b\",\"wb\")\nf.write(b\"hello\")\nf.seek(1)\nprint(f.write(b\"E\"))\nf.close()\nprint(open(\"/data/b\",\"rb\").read())'",
+          "expect": {
+            "exit": 0,
+            "stdout": "1\nb'hEllo'\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "binary_update_mode_reads_what_it_wrote",
+      "note": "w+b is the one update mode monty opens.",
+      "world": {
+        "machines": {
+          "monty": {
+            "provider": "in_process",
+            "runtime": "monty"
+          }
+        },
+        "mounts": {
+          "/data": {
+            "vfs": "ram",
+            "files": {
+              "f.txt": "abc"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "python3 -c 'f = open(\"/data/u\",\"w+b\")\nf.write(b\"abc\")\nf.seek(0)\nprint(f.read())\nf.seek(1)\nprint(f.write(b\"Z\"))\nf.close()\nprint(open(\"/data/u\",\"rb\").read())'",
+          "expect": {
+            "exit": 0,
+            "stdout": "b'abc'\n1\nb'aZc'\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'for mode in [\"r+\", \"r+b\", \"w+\", \"a+\", \"a+b\"]:\n try:\n  open(\"/data/f.txt\", mode)\n except ValueError:\n  print(mode, \"refused\")'; cat /data/f.txt",
+          "expect": {
+            "exit": 0,
+            "stdout": "r+ refused\nr+b refused\nw+ refused\na+ refused\na+b refused\nabc",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "binary_write_past_the_end",
+      "note": "CPython fills the gap with zero bytes; monty refuses the write, and an empty one writes nothing.",
+      "world": {
+        "machines": {
+          "monty": {
+            "provider": "in_process",
+            "runtime": "monty"
+          }
+        },
+        "mounts": {
+          "/data": {
+            "vfs": "ram",
+            "files": {
+              "f.txt": "abc"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "python3 -c 'f = open(\"/data/p\",\"wb\")\nf.write(b\"ab\")\nf.seek(5)\ntry:\n f.write(b\"c\")\nexcept NotImplementedError:\n print(\"refused\")\nf.close()\nprint(open(\"/data/p\",\"rb\").read())'",
+          "expect": {
+            "exit": 0,
+            "stdout": "refused\nb'ab'\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'f = open(\"/data/q\",\"wb\")\nf.write(b\"ab\")\nf.seek(5)\nprint(f.write(b\"\"))\nf.close()\nprint(open(\"/data/q\",\"rb\").read())'",
+          "expect": {
+            "exit": 0,
+            "stdout": "0\nb'ab'\n",
+            "stderr": ""
+          }
+        }
+      ]
     }
   ]
 }

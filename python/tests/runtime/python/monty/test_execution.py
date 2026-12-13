@@ -163,8 +163,9 @@ async def test_close_survives_a_pool_that_fails_while_it_waits(monkeypatch):
     await closing
 
 
-# A sink that has not taken a print yet holds the program back, as a
-# full pipe would: the program asks nothing more of the host until then.
+# Monty calls back without waiting, so a sink that has not taken a print
+# does not hold the program back: its prints are handed on in order, and
+# the run ends once the sink has taken the last.
 class _Asking(MontyFs):
     def __init__(self) -> None:
         super().__init__(None, {})
@@ -180,7 +181,7 @@ async def _no_errors(data: bytes) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_sink_that_waits_holds_the_program_back():
+async def test_a_sink_that_waits_takes_the_prints_in_order():
     execution = MontyExecution()
     fs = _Asking()
     taken: list[bytes] = []
@@ -195,14 +196,13 @@ async def test_a_sink_that_waits_holds_the_program_back():
         run = asyncio.ensure_future(
             execution.run(Program(code=code), None, fs, output, _no_errors)
         )
-        while not taken:
+        while fs.asked != ["X"]:
             await asyncio.sleep(0.01)
-        await asyncio.sleep(0.3)
-        assert fs.asked == []
+        assert taken == [b"1\n"]
+        assert not run.done()
         gate.set()
         result = await asyncio.wait_for(run, 30)
         assert result.exit_code == 0
-        assert fs.asked == ["X"]
         assert b"".join(taken) == b"1\n2\n"
     finally:
         await execution.close()

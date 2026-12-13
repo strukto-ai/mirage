@@ -102,7 +102,7 @@ export function sharesThread(): boolean {
 export async function loadMontyModule(): Promise<MontyModuleLike> {
   if (provided !== undefined) return provided()
   try {
-    return (await import('@pydantic/monty')) as unknown as MontyModuleLike
+    return (await import('#monty')) as unknown as MontyModuleLike
   } catch (err) {
     if (!isMissingPeer(err, '@pydantic/monty')) throw err
     throw new MontyUnavailableError(MISSING_PACKAGE_HINT, { cause: err })

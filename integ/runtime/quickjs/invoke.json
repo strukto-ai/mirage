@@ -231,7 +231,7 @@
           "expect": {
             "exit": 1,
             "stdout": "",
-            "stderr": "js: cannot start within max_memory (204800 bytes): memory minimum size of 4 pages exceeds memory limits\n"
+            "stderr": "js: cannot start within max_memory (204800 bytes): memory minimum size of 35 pages exceeds memory limits\n"
           }
         }
       ]

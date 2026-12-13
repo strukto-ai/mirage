@@ -65,6 +65,7 @@ const CONTENT = new Set([
   'Path.write_bytes',
   'Path.append_text',
   'Path.append_bytes',
+  'Path.write_bytes_at',
   'Path.rmdir',
   'Path.unlink',
   'Path.rename',
@@ -273,6 +274,8 @@ export class MontyFs {
       case 'Path.append_bytes':
       case 'Path.append_text':
         return this.append(path, args[1], files)
+      case 'Path.write_bytes_at':
+        return this.writeAt(path, Number(args[1]), args[2], files)
       case 'Path.mkdir':
         return this.mkdir(path, kwargs, files)
       case 'Path.rmdir':
@@ -478,6 +481,39 @@ export class MontyFs {
     const tail = payloadBytes(data)
     await files.append(path, tail)
     return typeof data === 'string' ? Array.from(data).length : tail.length
+  }
+
+  /**
+   * Write only these bytes, where monty says they go: it hands a binary
+   * write its position and nothing else, and resending the file for each
+   * turns a write loop quadratic. Bytes that start past the end are
+   * refused, as the engine asks, or one byte at a huge offset would grow
+   * the file by the whole offset; an empty write lands nowhere, so it is
+   * never refused for where it starts. Mirrors Python's
+   * `path_write_bytes_at`.
+   */
+  private async writeAt(
+    path: string,
+    offset: number,
+    data: unknown,
+    files: RuntimeFiles,
+  ): Promise<number> {
+    const bytes = payloadBytes(data)
+    const fd = await files.open(path, { ...parseMode('wb'), truncate: false, create: false })
+    let past: boolean
+    try {
+      past = bytes.length > 0 && offset > (await files.fstat(fd)).size
+      if (bytes.length > 0 && !past) await files.pwrite(fd, offset, bytes)
+    } finally {
+      await files.close(fd)
+    }
+    if (past) {
+      throw Object.assign(new Error('write offset is past the end of the file'), {
+        name: 'ValueError',
+        guestCondition: 'value',
+      })
+    }
+    return bytes.length
   }
 
   /**

@@ -90,7 +90,8 @@ has left, 96 MB by default.
 - Mirage runs each program in one of four worker processes that every
   workspace in the process shares, so an idle workspace holds none. A run
   past four waits for a free one. On Cloudflare Workers, which start no
-  processes, Monty runs inside the isolate.
+  processes, Monty runs inside the isolate, once the Worker
+  [imports it](/typescript/cloudflare-quickstart#run-a-workspace).
 - A timeout or `kill` stops the worker running the program, and
   `kill -STOP` pauses it.
 - `ps` lists each run under its machine, such as `in_process:monty`, with
@@ -179,7 +180,7 @@ Modes and modifiers are listed separately; for example, `rb` combines `r` and `b
     | API or behavior | Limitation |
     | --- | --- |
     | `x` | Exclusive creation is not supported. |
-    | `+` | Read/write update modes (`r+`, `w+`, `a+`) are not supported. |
+    | `+` | Of the read/write update modes only `w+b` is supported; `r+`, `w+` and `a+` are not. |
   </Accordion>
 </AccordionGroup>
 

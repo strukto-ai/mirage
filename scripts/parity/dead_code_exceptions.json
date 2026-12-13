@@ -149,6 +149,7 @@
       "path_rmdir",
       "path_scan",
       "path_unlink",
+      "path_write_bytes_at",
       "path_write_text"
     ]
   },
