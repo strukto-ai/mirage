@@ -13,7 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync } from 'node:sqlite'
-import { all, insert, one, update } from '../../engine/index.ts'
+import { all, exec, insert, one, update } from '../../engine/index.ts'
+import type { RowsWritten } from '../../engine/index.ts'
 import type { JsonValue } from '../../engine/types.ts'
 import { BASE_TOKEN, isObject } from './wire.ts'
 
@@ -174,11 +175,13 @@ function seedChannelMessages(
 // list whose rows are handed back verbatim, and `messages` is a MAP keyed by
 // channel id hanging off the guild rather than off the channel it belongs to.
 // Both arrive as staging JSON on the guild row and are cleared once expanded.
-export function materialize(
-  db: DatabaseSync,
-  tenant: string,
-  counts: Record<string, number>,
-): void {
+//
+// A rows call writes beside the rows the tenant holds, so a guild it states
+// members for takes those in place of the members it had, a channel it states
+// messages for takes those in place of its own, and every other member and
+// message stays.
+export function materialize(db: DatabaseSync, tenant: string, written: RowsWritten): void {
+  const { counts, reset } = written
   const guilds = all<{ id: string; members: string | null; messages: string | null }>(
     db,
     'SELECT id, members, messages FROM DiscordGuild WHERE tenant = ? ORDER BY seq',
@@ -187,6 +190,9 @@ export function materialize(
   for (const guild of guilds) {
     const where = { tenant, id: guild.id }
     update(db, 'DiscordGuild', { idNum: asBigInt(guild.id) }, where)
+    if (guild.members !== null) {
+      exec(db, 'DELETE FROM DiscordMember WHERE tenant = ? AND guildId = ?', tenant, guild.id)
+    }
     seedMembers(db, tenant, guild.id, guild.members, counts)
     const parsed = guild.messages === null ? {} : (JSON.parse(guild.messages) as JsonValue)
     const byChannel = asRow(parsed)
@@ -197,14 +203,10 @@ export function materialize(
       guild.id,
     )
     for (const channel of channels) {
-      const last = seedChannelMessages(
-        db,
-        tenant,
-        guild.id,
-        channel.id,
-        byChannel[channel.id] ?? [],
-        counts,
-      )
+      const stated = byChannel[channel.id]
+      if (!reset && stated === undefined) continue
+      exec(db, 'DELETE FROM DiscordMessage WHERE tenant = ? AND channelId = ?', tenant, channel.id)
+      const last = seedChannelMessages(db, tenant, guild.id, channel.id, stated ?? [], counts)
       update(db, 'DiscordChannel', { lastMessageId: last }, { tenant, id: channel.id })
     }
     update(db, 'DiscordGuild', { members: null, messages: null }, where)

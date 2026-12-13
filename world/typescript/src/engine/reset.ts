@@ -122,7 +122,13 @@ export async function applyReset(
         tenantKind: sim.config.tenantKind,
         ...(sim.seedRoots === undefined ? {} : { roots: sim.seedRoots }),
       })
-      await sim.afterSeed?.(sql, tenant, rows, req.extras, fixtureRoot, req.epoch)
+      await sim.afterRows?.(sql, tenant, {
+        reset: true,
+        counts: rows,
+        extras: req.extras,
+        epoch: req.epoch,
+        fixtureRoot,
+      })
       out.push({ tenant, rows })
       onSeeded?.(tenant)
     }
@@ -186,8 +192,8 @@ export async function applyReset(
 
 // Everything a seed can depend on, and nothing else. The fixture NAME rather
 // than its content because a fixture file is fixed on disk; the tenants
-// because every seeded row carries the tenant column and afterSeed is handed
-// the name; extras because afterSeed reads them; the epoch because afterSeed
+// because every seeded row carries the tenant column and afterRows is handed
+// the name; extras because afterRows reads them; the epoch because afterRows
 // is handed that too and a seed that stamps it into a row would otherwise
 // serve the FIRST caller's clock to every later run that shared the template.
 //

@@ -31,7 +31,9 @@ export const outlookSim: Sim = {
   },
   routes: outlookRoutes,
   afterReset: forgetCounters,
-  afterRows: advanceCounters,
+  afterRows: (db, tenant, written) => {
+    if (!written.reset) advanceCounters(db, [tenant])
+  },
   // Graph over HTTP, and IMAP and SMTP over the same mailboxes, as Exchange
   // Online serves all three.
   arms: {

@@ -69,16 +69,12 @@ export const trelloSim: Sim = {
   // The derived rows are counted into the seed report too. seedFixture can
   // only count what it creates, so without this the one model no fixture key
   // names read back as an empty table in the /reset body.
-  afterSeed: (sql, tenant, counts) => {
+  afterRows: (sql, tenant, written) => {
     const members = deriveMembers(sql, tenant)
     if (members > 0) {
-      counts.TrelloMember = members
-      resort(counts)
+      written.counts.TrelloMember = members
+      resort(written.counts)
     }
-  },
-  // PUT /_world/rows writes the link rows and never runs afterSeed.
-  afterRows: (sql, tenants) => {
-    for (const tenant of tenants) deriveMembers(sql, tenant)
   },
   routes: trelloRoutes,
 }

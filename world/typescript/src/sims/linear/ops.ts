@@ -468,7 +468,7 @@ function searchFinds(text: string, term: string): boolean {
 // as filtering and slicing.
 //
 // The row order is the GLOBAL insertion order (Issue.seq, renumbered across
-// teams by afterSeed), not the per-team one: the old sim paged out of one
+// teams by afterRows), not the per-team one: the old sim paged out of one
 // insertion-ordered dict, so a newly created issue is last overall and `first`
 // therefore selects a different SET of rows than a team-major order would.
 export const issueSearch: Op = async (ctx, vars) => {

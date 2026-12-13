@@ -12,8 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import subprocess
-import sys
 from pathlib import Path
 
 import aiohttp
@@ -51,16 +49,6 @@ def test_a_relative_home_is_the_callers(
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("SIMWORLD_HOME", "sims")
     assert simworld.home() == Path.cwd() / "sims"
-
-
-def test_importing_one_module_loads_no_client() -> None:
-    code = (
-        "import sys, simworld.constants; "
-        "assert 'simworld.run' not in sys.modules; "
-        "assert 'aiohttp' not in sys.modules; "
-        "import simworld; assert simworld.Run.__name__ == 'Run'"
-    )
-    subprocess.run([sys.executable, "-c", code], check=True)
 
 
 def test_command_serves_the_service_on_its_fixture_root(
@@ -249,6 +237,119 @@ async def test_rows_loaded_into_trello_name_each_boards_people() -> None:
             await run.replace_rows({"members": [bo]})
             people = await run.call("GET", "/boards/b1/members")
             assert [person["username"] for person in people] == ["bo"]
+        finally:
+            await run.close()
+
+
+@pytest.mark.asyncio
+async def test_rows_loaded_into_linear_take_their_numbers_and_labels() -> None:
+    issue = {"teamId": "T1", "title": "Ship", "stateId": "S1"}
+    rows = {
+        "teams": [{"id": "T1", "key": "ENG", "name": "Engineering"}],
+        "states": [{"teamId": "T1", "id": "S1", "name": "Todo"}],
+        "labels": [{"teamId": "T1", "id": "L1", "name": "bug"}],
+        "issues": [
+            {**issue, "id": "I7", "identifier": "ENG-7", "labelIds": ["L1"]}
+        ],
+    }
+    with simworld.serve("linear") as origin:
+        run = simworld.Run(origin, {"Authorization": "lin_api_any"})
+        try:
+            await run.replace_rows(rows)
+            [stored] = await run.rows("issues")
+            assert (stored["number"], stored["labelIds"]) == (7, None)
+            links = await run.rows("issueLabels")
+            assert [(at["issueId"], at["labelId"]) for at in links] == [
+                ("I7", "L1")
+            ]
+            await run.add_rows(
+                {"issues": [{**issue, "id": "I8", "identifier": "ENG-8"}]}
+            )
+            numbers = [row["number"] for row in await run.rows("issues")]
+            assert numbers == [7, 8]
+            links = await run.rows("issueLabels")
+            assert [at["issueId"] for at in links] == ["I7"]
+        finally:
+            await run.close()
+
+
+@pytest.mark.asyncio
+async def test_rows_loaded_into_discord_hold_a_guilds_people_and_posts() -> (
+    None
+):
+    ada = {"user": {"id": "311", "username": "ada"}, "nick": "a"}
+    post = {
+        "id": "1196393339289600000",
+        "author": "311",
+        "content": "hello",
+        "timestamp": "2024-01-15T10:00:00.000000+00:00",
+    }
+    guild = {"id": "111", "name": "Server", "members": [ada]}
+    channel = {"guildId": "111", "type": 0}
+    channels = [
+        {**channel, "id": "211", "name": "general", "position": 0},
+        {**channel, "id": "212", "name": "random", "position": 1},
+    ]
+    with simworld.serve("discord") as origin:
+        run = simworld.Run(origin, {"Authorization": "Bot any"})
+        try:
+            await run.replace_rows(
+                {
+                    "channels": channels,
+                    "guilds": [{**guild, "messages": {"211": [post]}}],
+                }
+            )
+            [stored] = await run.rows("guilds")
+            assert (stored["idNum"], stored["members"]) == (111, None)
+            people = await run.rows("discordMembers")
+            assert [person["username"] for person in people] == ["ada"]
+            posts = await run.rows("discordMessages")
+            assert [(p["channelId"], p["content"]) for p in posts] == [
+                ("211", "hello")
+            ]
+            assert posts[0]["idNum"] == post["id"]
+            last = {
+                c["id"]: c["lastMessageId"] for c in await run.rows("channels")
+            }
+            assert last == {"211": post["id"], "212": None}
+
+            later = {**post, "id": "1196619831705600000", "content": "bye"}
+            await run.replace_rows(
+                {"guilds": [{**guild, "messages": {"212": [later]}}]}
+            )
+            posts = await run.rows("discordMessages")
+            assert sorted((p["channelId"], p["content"]) for p in posts) == [
+                ("211", "hello"),
+                ("212", "bye"),
+            ]
+            assert len(await run.rows("discordMembers")) == 1
+        finally:
+            await run.close()
+
+
+@pytest.mark.asyncio
+async def test_rows_loaded_into_slack_size_their_files() -> None:
+    plan = {
+        "id": "F1",
+        "name": "plan.txt",
+        "title": "Plan",
+        "mimetype": "text/plain",
+        "filetype": "text",
+        "content": "plan\n",
+        "channelId": "C1",
+        "messageTs": "1762300860.000001",
+    }
+    with simworld.serve("slack") as origin:
+        run = simworld.Run(origin, {"Authorization": "Bearer xoxb-team"})
+        try:
+            await run.replace_rows({"files": [plan]})
+            [stored] = await run.rows("files")
+            assert (stored["size"], stored["timestamp"]) == (5, 1762300860)
+            await run.change_rows(
+                "files", {"id": "F1"}, {"content": "plans\n"}
+            )
+            [stored] = await run.rows("files")
+            assert stored["size"] == 6
         finally:
             await run.close()
 

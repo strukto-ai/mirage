@@ -37,7 +37,9 @@ export const githubSim: Sim = {
   // A repository's files come from the directory its row names, which is not
   // stateable in a fixture, so that happens here, along with registering the
   // workflow files each repository holds.
-  afterSeed: seedRepos,
+  afterRows: async (sql, tenant, written) => {
+    if (written.reset) await seedRepos(sql, tenant, written.counts, written.fixtureRoot)
+  },
   afterReset: (sql, tenants) => {
     forgetKept(sql, tenants)
   },

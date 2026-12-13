@@ -22,8 +22,7 @@ import type { SeedPlan } from './seed.ts'
 import { all, exec, one, select, transaction, update } from './sql.ts'
 import type { Cell } from './sql.ts'
 import { RUN_QUERY, TENANT_FIELD, TENANT_QUERY } from './tenant.ts'
-import type { Sim } from './base.ts'
-import type { RunPool } from './db.ts'
+import type { Runtime, Sim } from './base.ts'
 import type { JsonValue } from './types.ts'
 
 export const ROWS_PATH = '/_world/rows'
@@ -34,14 +33,27 @@ interface Scope {
   sim: Sim
   sql: DatabaseSync
   tenant: string
+  fixtureRoot: string
 }
 
 function quoted(name: string): string {
   return `"${name.replaceAll('"', '""')}"`
 }
 
-function scopeOf(sim: Sim, pool: RunPool, run: string, tenant: string): Scope {
-  return { sim, sql: pool.sql(run), tenant }
+function scopeOf(rt: Runtime, run: string, tenant: string): Scope {
+  return { sim: rt.sim, sql: rt.pool.sql(run), tenant, fixtureRoot: rt.fixtureRoot }
+}
+
+// The sim's own step after rows it did not write itself: what they imply.
+// Handed its own count of them, so what it adds stays out of the answer.
+async function derive(scope: Scope, counts: Record<string, number>): Promise<void> {
+  await scope.sim.afterRows?.(scope.sql, scope.tenant, {
+    reset: false,
+    counts: { ...counts },
+    extras: {},
+    epoch: undefined,
+    fixtureRoot: scope.fixtureRoot,
+  })
 }
 
 // The table a call names, by the name its world file has or by its own.
@@ -131,14 +143,13 @@ function written<T>(body: () => T): T {
  * world file states it: every column but `tenant`.
  */
 export function readRows(
-  sim: Sim,
-  pool: RunPool,
+  rt: Runtime,
   run: string,
   tenant: string,
   key: string,
   where: URLSearchParams,
 ): Record<string, JsonValue>[] {
-  const scope = scopeOf(sim, pool, run, tenant)
+  const scope = scopeOf(rt, run, tenant)
   const table = tableOf(scope, key)
   const [terms, params] = matching(scope, table, where)
   const ordered = table.columns.some((c) => c.name === SEQ_FIELD) ? `${quoted(SEQ_FIELD)}, ` : ''
@@ -185,20 +196,17 @@ function planned(scope: Scope, rows: Record<string, JsonValue>, after: boolean):
  * which keep the rows they hold. Answers how many rows each table took. A row
  * whose key a stored row already has is refused, and then none is added.
  */
-export function addRows(
-  sim: Sim,
-  pool: RunPool,
+export async function addRows(
+  rt: Runtime,
   run: string,
   tenant: string,
   rows: Record<string, JsonValue>,
-): Record<string, number> {
-  const scope = scopeOf(sim, pool, run, tenant)
+): Promise<Record<string, number>> {
+  const scope = scopeOf(rt, run, tenant)
   const plan = planned(scope, rows, true)
-  try {
-    return written(() => transaction(scope.sql, () => writePlan(scope.sql, plan)))
-  } finally {
-    sim.afterRows?.(scope.sql, [tenant])
-  }
+  const counts = written(() => transaction(scope.sql, () => writePlan(scope.sql, plan)))
+  await derive(scope, counts)
+  return counts
 }
 
 /**
@@ -208,44 +216,40 @@ export function addRows(
  * naming another tenant is refused; a sim with no tenant column has its
  * tables replaced whole.
  */
-export function replaceRows(
-  sim: Sim,
-  pool: RunPool,
+export async function replaceRows(
+  rt: Runtime,
   run: string,
   tenant: string,
   rows: Record<string, JsonValue>,
-): Record<string, number> {
-  const scope = scopeOf(sim, pool, run, tenant)
+): Promise<Record<string, number>> {
+  const scope = scopeOf(rt, run, tenant)
   // Checked whole before anything goes, then cleared and written as one
   // transaction: a bad row leaves the tables as they were.
   const plan = planned(scope, rows, false)
-  try {
-    return written(() =>
-      transaction(scope.sql, () => {
-        if (sim.config.tenantKind === 'none') clearTables(scope.sql, plan.named)
-        else clearTenants(scope.sql, [tenant], plan.named)
-        return writePlan(scope.sql, plan)
-      }),
-    )
-  } finally {
-    sim.afterRows?.(scope.sql, [tenant])
-  }
+  const counts = written(() =>
+    transaction(scope.sql, () => {
+      if (rt.sim.config.tenantKind === 'none') clearTables(scope.sql, plan.named)
+      else clearTenants(scope.sql, [tenant], plan.named)
+      return writePlan(scope.sql, plan)
+    }),
+  )
+  await derive(scope, counts)
+  return counts
 }
 
 /**
  * Set the columns `values` states on the tenant's rows of the table `key`
  * names that `where` matches, answering how many rows changed.
  */
-export function changeRows(
-  sim: Sim,
-  pool: RunPool,
+export async function changeRows(
+  rt: Runtime,
   run: string,
   tenant: string,
   key: string,
   where: URLSearchParams,
   values: Record<string, JsonValue>,
-): number {
-  const scope = scopeOf(sim, pool, run, tenant)
+): Promise<number> {
+  const scope = scopeOf(rt, run, tenant)
   const table = tableOf(scope, key)
   const set: Record<string, Cell> = {}
   for (const [name, value] of Object.entries(values)) {
@@ -256,41 +260,36 @@ export function changeRows(
     set[name] = cell(table, column, value)
   }
   const [terms, params] = matching(scope, table, where)
-  try {
-    return written(() =>
-      transaction(scope.sql, () => {
-        const found = all<{ rowid: number }>(
-          scope.sql,
-          `SELECT rowid FROM ${quoted(table.name)} WHERE ${terms}`,
-          ...params,
-        )
-        for (const { rowid } of found) update(scope.sql, table.name, set, { rowid })
-        return found.length
-      }),
-    )
-  } finally {
-    sim.afterRows?.(scope.sql, [tenant])
-  }
+  const changed = written(() =>
+    transaction(scope.sql, () => {
+      const found = all<{ rowid: number }>(
+        scope.sql,
+        `SELECT rowid FROM ${quoted(table.name)} WHERE ${terms}`,
+        ...params,
+      )
+      for (const { rowid } of found) update(scope.sql, table.name, set, { rowid })
+      return found.length
+    }),
+  )
+  await derive(scope, { [table.name]: changed })
+  return changed
 }
 
 /**
  * Delete the tenant's rows of the table `key` names that `where` matches,
  * every one when it asks for nothing, answering how many went.
  */
-export function removeRows(
-  sim: Sim,
-  pool: RunPool,
+export async function removeRows(
+  rt: Runtime,
   run: string,
   tenant: string,
   key: string,
   where: URLSearchParams,
-): number {
-  const scope = scopeOf(sim, pool, run, tenant)
+): Promise<number> {
+  const scope = scopeOf(rt, run, tenant)
   const table = tableOf(scope, key)
   const [terms, params] = matching(scope, table, where)
-  try {
-    return exec(scope.sql, `DELETE FROM ${quoted(table.name)} WHERE ${terms}`, ...params)
-  } finally {
-    sim.afterRows?.(scope.sql, [tenant])
-  }
+  const removed = exec(scope.sql, `DELETE FROM ${quoted(table.name)} WHERE ${terms}`, ...params)
+  await derive(scope, { [table.name]: removed })
+  return removed
 }

@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { all, update } from '../../engine/index.ts'
+import type { RowsWritten } from '../../engine/index.ts'
 import { identifierNumber } from './nodes.ts'
 import { writeLabelLinks } from './world.ts'
 import type { Db } from './world.ts'
@@ -40,7 +41,11 @@ function parseLabelIds(raw: string | null): string[] {
 // Issue.seq is renumbered across teams into one global ordinal, because the
 // old sim held every issue in one insertion-ordered dict and IssueSearch
 // pages out of it. The seeder can only count within a team's nested list.
-export async function afterSeed(sql: Db, tenant: string): Promise<void> {
+//
+// A rows call writes beside the issues the tenant holds, so it resolves only
+// what a row still states that way: a label list, and a number left at 0.
+// Every other issue keeps its links, its number and its place.
+export async function afterRows(sql: Db, tenant: string, written: RowsWritten): Promise<void> {
   const teams = all<{ id: string }>(
     sql,
     'SELECT id FROM Team WHERE tenant = ? ORDER BY seq',
@@ -48,20 +53,20 @@ export async function afterSeed(sql: Db, tenant: string): Promise<void> {
   )
   let ordinal = 0
   for (const team of teams) {
-    const issues = all<{ id: string; identifier: string; labelIds: string | null }>(
+    const issues = all<{ id: string; identifier: string; number: number; labelIds: string | null }>(
       sql,
-      'SELECT id, identifier, labelIds FROM Issue WHERE tenant = ? AND teamId = ? ORDER BY seq',
+      'SELECT id, identifier, number, labelIds FROM Issue WHERE tenant = ? AND teamId = ? ORDER BY seq',
       tenant,
       team.id,
     )
     for (const issue of issues) {
-      update(
-        sql,
-        'Issue',
-        { number: identifierNumber(issue.identifier), labelIds: null, seq: ordinal },
-        { tenant, id: issue.id },
-      )
+      const where = { tenant, id: issue.id }
+      const number = identifierNumber(issue.identifier)
+      if (written.reset) update(sql, 'Issue', { number, labelIds: null, seq: ordinal }, where)
+      else if (issue.number === 0) update(sql, 'Issue', { number }, where)
       ordinal += 1
+      if (!written.reset && issue.labelIds === null) continue
+      update(sql, 'Issue', { labelIds: null }, where)
       await writeLabelLinks(sql, tenant, issue.id, parseLabelIds(issue.labelIds))
     }
   }

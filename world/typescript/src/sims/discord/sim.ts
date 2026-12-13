@@ -622,7 +622,7 @@ export const discordSim: Sim = {
   // `bot_user` and `guilds` are named, not derived: neither de-pluralization
   // reaches a model whose name is prefixed with the service.
   seedRoots: { bot_user: 'DiscordBot', guilds: 'DiscordGuild', channels: 'DiscordChannel' },
-  afterSeed: materialize,
+  afterRows: materialize,
   routes: (): Route[] => [
     route('GET', '/api/v10/users/@me/guilds', currentUserGuilds),
     route('GET', '/api/v10/guilds/:guild_id/channels', guildChannels),

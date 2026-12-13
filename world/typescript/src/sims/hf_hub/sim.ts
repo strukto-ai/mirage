@@ -66,7 +66,8 @@ export const hfHubSim: Sim = {
   // corpus under integ/fixtures/files/ is shared with every other target:
   // inlining it would make a second copy that drifts, and the bytes have to
   // be real for `wc -c` and a ranged read to mean anything.
-  afterSeed: (sql, tenant, _counts, _extras, fixtureRoot) => {
+  afterRows: (sql, tenant, { reset, fixtureRoot }) => {
+    if (!reset) return
     let seq = 0
     for (const repo of select<SeededRepo>(sql, 'HfRepo', 'tenant = ?', tenant)) {
       if (repo.sourceDir === '') continue

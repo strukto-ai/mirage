@@ -165,6 +165,15 @@ export async function runRowsTests(): Promise<void> {
       } finally {
         await other.close(false)
       }
+
+      const asking = [{ id: 'crd_d', boardId: 'brd_1', title: 'derive me' }]
+      const added = await mine.request('POST', ROWS_PATH, { json: { cards: asking } })
+      assert.deepEqual(await added.json(), { Card: 1 }, 'what the sim derives is not in the answer')
+      assert.deepEqual(
+        (await mine.rows('cards')).map((row) => row.createdAt),
+        ['derived'],
+        "a rows call runs the sim's own step on what it wrote",
+      )
     } finally {
       await mine.close(false)
     }

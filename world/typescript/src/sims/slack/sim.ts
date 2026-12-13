@@ -37,12 +37,15 @@ export const slackSim: Sim = {
   // cannot go stale: timestamp is the message ts floored, and size is the byte
   // length of the content, which for a contentPath row lives on disk and would
   // silently disagree with a number baked into the fixture.
-  afterSeed: (sql, tenant, _counts, _extras, fixtureRoot) => {
+  afterRows: (sql, tenant, written) => {
     for (const f of select<FileRow>(sql, 'SlackFile', 'tenant = ?', tenant)) {
       update(
         sql,
         'SlackFile',
-        { size: fileBytes(f, fixtureRoot).length, timestamp: Math.floor(Number(f.messageTs)) },
+        {
+          size: fileBytes(f, written.fixtureRoot).length,
+          timestamp: Math.floor(Number(f.messageTs)),
+        },
         { tenant, id: f.id },
       )
     }

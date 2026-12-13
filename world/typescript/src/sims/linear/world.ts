@@ -99,7 +99,7 @@ export async function loadTeams(db: Db, tenant: string): Promise<Team[]> {
 }
 
 // The next GLOBAL issue ordinal in the tenant. The seeder stamps seq per
-// nested list, so afterSeed renumbers issues across teams and a create takes
+// nested list, so afterRows renumbers issues across teams and a create takes
 // MAX + 1 from there; taking it per team would file a new issue among its own
 // team's rows instead of at the end of the world, which is the order
 // IssueSearch pages in.

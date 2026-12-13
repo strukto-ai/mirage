@@ -345,7 +345,7 @@ function clockEndpoint(clock: Clock, method: string, raw: Buffer): Reply {
 // adds them to what those tables hold. On /_world/rows/<table>, GET answers
 // the rows, PATCH sets the columns its body states on them and DELETE removes
 // them; a query of `<column>=<value>` keeps each to the rows that match.
-function rowsEndpoint(
+async function rowsEndpoint(
   rt: Runtime,
   run: string,
   tenant: string,
@@ -353,7 +353,7 @@ function rowsEndpoint(
   path: string,
   where: URLSearchParams,
   raw: Buffer,
-): Reply {
+): Promise<Reply> {
   const refused: Reply = {
     status: 405,
     body: { error: 'method_not_allowed', method, path: ROWS_PATH },
@@ -362,12 +362,12 @@ function rowsEndpoint(
   try {
     if (table !== undefined) {
       if (method === 'GET') {
-        return { status: 200, body: { rows: readRows(rt.sim, rt.pool, run, tenant, table, where) } }
+        return { status: 200, body: { rows: readRows(rt, run, tenant, table, where) } }
       }
       if (method === 'DELETE') {
         return {
           status: 200,
-          body: { removed: removeRows(rt.sim, rt.pool, run, tenant, table, where) },
+          body: { removed: await removeRows(rt, run, tenant, table, where) },
         }
       }
       if (method !== 'PATCH') return refused
@@ -380,11 +380,11 @@ function rowsEndpoint(
     if (table !== undefined) {
       return {
         status: 200,
-        body: { changed: changeRows(rt.sim, rt.pool, run, tenant, table, where, body) },
+        body: { changed: await changeRows(rt, run, tenant, table, where, body) },
       }
     }
     const write = method === 'PUT' ? replaceRows : addRows
-    const seeded = write(rt.sim, rt.pool, run, tenant, body)
+    const seeded = await write(rt, run, tenant, body)
     // Its rows are the tenant's world now, served as a seeded one's are.
     rt.state(run).markSeeded(tenant)
     return { status: 200, body: seeded }
