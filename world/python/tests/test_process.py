@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import json
 from pathlib import Path
 
 import aiohttp
@@ -323,6 +324,48 @@ async def test_rows_loaded_into_discord_hold_a_guilds_people_and_posts() -> (
                 ("212", "bye"),
             ]
             assert len(await run.rows("discordMembers")) == 1
+            named = {"nick": "countess"}
+            assert await run.change_rows("discordMembers", {}, named) == 1
+            [person] = await run.rows("discordMembers")
+            assert person["nick"] == "countess"
+        finally:
+            await run.close()
+
+
+@pytest.mark.asyncio
+async def test_a_discord_world_keeps_the_posts_it_states_itself(
+    tmp_path: Path,
+) -> None:
+    world = tmp_path / "discord" / "v1"
+    world.mkdir(parents=True)
+    tables = {
+        "guilds": {"id": "111", "name": "Server"},
+        "channels": {
+            "id": "211",
+            "guildId": "111",
+            "name": "general",
+            "type": 0,
+            "position": 0,
+        },
+        "discordMessages": {
+            "id": "1196393339289600000",
+            "idNum": "1196393339289600000",
+            "channelId": "211",
+            "guildId": "111",
+            "content": "hello",
+            "timestamp": "2024-01-15T10:00:00.000000+00:00",
+            "authorJson": "{}",
+            "attachmentsJson": "[]",
+        },
+    }
+    for table, row in tables.items():
+        (world / f"{table}.jsonl").write_text(json.dumps(row) + "\n")
+    with simworld.serve("discord", tmp_path) as origin:
+        run = simworld.Run(origin, {"Authorization": "Bot any"})
+        try:
+            await run.reset()
+            posts = await run.rows("discordMessages")
+            assert [post["content"] for post in posts] == ["hello"]
         finally:
             await run.close()
 

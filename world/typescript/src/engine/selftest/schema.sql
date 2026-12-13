@@ -35,3 +35,12 @@ CREATE TABLE "Owner" (
   CONSTRAINT "owner" FOREIGN KEY ("tenant", "boardId") REFERENCES "Board" ("tenant", "id")
 );
 CREATE UNIQUE INDEX "Owner_tenant_boardId_key" ON "Owner" ("tenant", "boardId");
+
+-- Keyed by a number of its own rather than by (tenant, id), with a column
+-- wider than a JavaScript number carries: the rows calls reach both.
+CREATE TABLE "Tally" (
+  "pk" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+  "tenant" TEXT NOT NULL,
+  "cardId" TEXT NOT NULL,
+  "votes" BIGINT NOT NULL
+);

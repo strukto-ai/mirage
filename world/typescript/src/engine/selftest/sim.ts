@@ -193,6 +193,11 @@ export const selftestSim: Sim = {
     // the count added here stays out of the call's own answer.
     if (!reset) {
       counts.Stamped = update(sql, 'Card', { createdAt: 'derived' }, { tenant, title: 'derive me' })
+      // And refused, on demand and after the write above, which is what a
+      // rows call has to take back with its own.
+      if (count(sql, 'Card', 'tenant = ? AND title = ?', tenant, 'refuse me') > 0) {
+        throw new Error('selftest sim: afterRows refused a card')
+      }
       return
     }
     if (tenant === 'boom') throw new Error('selftest sim: afterRows refused tenant boom')

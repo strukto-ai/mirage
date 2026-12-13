@@ -30,8 +30,10 @@ export interface SeedOptions {
   // Refuse a row, nested ones too, that names a tenant other than `tenant`:
   // a load into one tenant writes that tenant's rows alone.
   sameTenant?: boolean
-  // The `seq` the first row of a table takes when it states none: 0 unless
-  // given, which is a table loaded whole.
+  // Given for a load beside the rows the tables hold: the `seq` a table's
+  // next row takes when it states none, counted on from there over every row
+  // of that table the load states, nested ones too. A table loaded whole
+  // counts each list from 0.
   first?: (table: Table) => number
 }
 
@@ -65,6 +67,19 @@ export function rootTable(
 
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
 
+const INT64_MIN = -(2n ** 63n)
+const INT64_MAX = 2n ** 63n - 1n
+
+/**
+ * The whole number `text` states as its digits, or null when it states none
+ * or one past the 64 bits SQLite holds, which a statement refuses to bind.
+ */
+export function int64(text: string): bigint | null {
+  if (!/^-?\d+$/.test(text)) return null
+  const value = BigInt(text)
+  return value >= INT64_MIN && value <= INT64_MAX ? value : null
+}
+
 // A row's value as its column stores it. A JSONL row has no bytes and no
 // structure a column could hold, so a BLOB is stated as base64 text and a TEXT
 // column given an object or a list keeps it as JSON text. A BIGINT past what
@@ -91,8 +106,10 @@ export function cell(table: Table, column: Column, value: JsonValue): Cell {
     if (typeof value === 'string' && BASE64.test(value)) return Buffer.from(value, 'base64')
     throw refuse('base64 text')
   }
-  if (column.type === 'BIGINT' && typeof value === 'string' && /^-?\d+$/.test(value)) {
-    return BigInt(value)
+  if (column.type === 'BIGINT' && typeof value === 'string') {
+    const whole = int64(value)
+    if (whole === null) throw refuse('a whole number of 64 bits')
+    return whole
   }
   if (typeof value !== 'number') throw refuse('a number')
   if (column.type === 'REAL') return value
@@ -122,6 +139,8 @@ interface Building {
   inserts: [string, Record<string, Cell>][]
   counts: Record<string, number>
   named: Set<string>
+  // The `seq` each table's next row takes in a load beside the rows it holds.
+  next: Map<string, number>
   opts: SeedOptions
 }
 
@@ -138,13 +157,24 @@ function nestsOf(tables: readonly Table[]): Map<string, Map<string, Nest>> {
   return out
 }
 
-// One row and the rows nested under it, the row first. `given` holds what the
-// row it sits under states for it; a top-level row is given nothing.
+// The `seq` of a row that states none: its place in the list that states it,
+// or the table's next in a load beside the rows the table holds.
+function seqOf(plan: Building, table: Table, at: number): number {
+  const { first } = plan.opts
+  if (first === undefined) return at
+  const next = plan.next.get(table.name) ?? first(table)
+  plan.next.set(table.name, next + 1)
+  return next
+}
+
+// One row and the rows nested under it, the row first. `at` is its place in
+// the list that states it, and `given` holds what the row it sits under states
+// for it; a top-level row is given nothing.
 function add(
   plan: Building,
   table: Table,
   row: Row,
-  seq: number,
+  at: number,
   given: Record<string, Cell>,
 ): void {
   const { opts } = plan
@@ -160,7 +190,7 @@ function add(
   // A table is read back in the order its fixture states, so every listable
   // one carries seq and the seeder stamps it in that order. A row that states
   // its own seq keeps it.
-  if (columns.has(SEQ_FIELD) && !(SEQ_FIELD in row)) out[SEQ_FIELD] = seq
+  if (columns.has(SEQ_FIELD) && !(SEQ_FIELD in row)) out[SEQ_FIELD] = seqOf(plan, table, at)
   const nested: [Nest, string, JsonValue][] = []
   for (const [key, value] of Object.entries(row)) {
     const column = columns.get(key)
@@ -208,15 +238,21 @@ export function planFixture(
 ): SeedPlan {
   if (!isRow(fixture)) throw new SeedError('fixture root must be an object')
   const roots = opts.roots ?? {}
-  const plan: Building = { nests: nestsOf(tables), inserts: [], counts: {}, named: new Set(), opts }
+  const plan: Building = {
+    nests: nestsOf(tables),
+    inserts: [],
+    counts: {},
+    named: new Set(),
+    next: new Map(),
+    opts,
+  }
   for (const [key, value] of Object.entries(fixture)) {
     const table = rootTable(tables, key, roots)
     plan.named.add(table.name)
     const rows = Array.isArray(value) ? value : [value]
-    const first = opts.first?.(table) ?? 0
-    rows.forEach((row, seq) => {
-      if (!isRow(row)) throw new SeedError(`fixture ${key}[${String(seq)}] is not an object`)
-      add(plan, table, row, first + seq, {})
+    rows.forEach((row, at) => {
+      if (!isRow(row)) throw new SeedError(`fixture ${key}[${String(at)}] is not an object`)
+      add(plan, table, row, at, {})
     })
   }
   return { inserts: plan.inserts, counts: plan.counts, named: [...plan.named] }

@@ -122,6 +122,31 @@ export async function runRowsTests(): Promise<void> {
       assert.equal(again.status, 400, 'a row whose key is taken is refused')
       assert.deepEqual(await titles(), ['zebra', 'apple', 'mango', 'kiwi'], 'and none is added')
 
+      // Rows nested under an added row go after their own table's last too,
+      // on one count over every row of that table the call states.
+      const later = {
+        id: 'brd_9',
+        name: 'Later',
+        cards: [
+          { id: 'crd_x', title: 'x' },
+          { id: 'crd_y', title: 'y' },
+        ],
+      }
+      await mine.addRows({
+        boards: [later],
+        cards: [{ id: 'crd_w', boardId: 'brd_9', title: 'w' }],
+      })
+      assert.deepEqual(
+        (await mine.rows('cards', { boardId: 'brd_9' })).map((row) => [row.id, row.seq]),
+        [
+          ['crd_x', 4],
+          ['crd_y', 5],
+          ['crd_w', 6],
+        ],
+      )
+      assert.equal(await mine.removeRows('cards', { boardId: 'brd_9' }), 3)
+      assert.equal(await mine.removeRows('boards', { id: 'brd_9' }), 1)
+
       assert.equal(
         await mine.changeRows('cards', { id: 'crd_k' }, { title: 'kumquat', seq: -1 }),
         1,
@@ -174,6 +199,54 @@ export async function runRowsTests(): Promise<void> {
         ['derived'],
         "a rows call runs the sim's own step on what it wrote",
       )
+
+      // Rows the sim refuses take the whole call back, with what the sim had
+      // derived from them by then.
+      const refused = [
+        { id: 'crd_e', boardId: 'brd_1', title: 'derive me' },
+        { id: 'crd_r', boardId: 'brd_1', title: 'refuse me' },
+      ]
+      const held = await mine.rows('cards')
+      for (const method of ['POST', 'PUT']) {
+        const answer = await mine.request(method, ROWS_PATH, { json: { cards: refused } })
+        assert.equal(answer.status, 500)
+        assert.deepEqual(await mine.rows('cards'), held, `${method} of refused rows writes none`)
+      }
+      const retitled = await mine.request('PATCH', `${ROWS_PATH}/cards?id=crd_d`, {
+        json: { title: 'refuse me' },
+      })
+      assert.equal(retitled.status, 500)
+      assert.deepEqual(await mine.rows('cards'), held, 'a refused change is not made')
+      const stuck = await mine.call<{ id: string }>('POST', '/boards/brd_1/cards', {
+        json: { title: 'refuse me' },
+      })
+      const both = await mine.rows('cards')
+      assert.equal((await mine.request('DELETE', `${ROWS_PATH}/cards?id=crd_d`)).status, 500)
+      assert.deepEqual(await mine.rows('cards'), both, 'a refused removal removes none')
+      assert.equal(await mine.removeRows('cards', { id: stuck.id }), 1)
+
+      // A table keyed by a number of its own is changed like any other, and a
+      // whole number past the 64 bits SQLite holds is the caller's mistake.
+      await mine.addRows({
+        tallies: [
+          { cardId: 'crd_d', votes: '9007199254740993' },
+          { cardId: 'crd_z', votes: 2 },
+        ],
+      })
+      const most = '9223372036854775807'
+      assert.equal(await mine.changeRows('tallies', { cardId: 'crd_d' }, { votes: most }), 1)
+      assert.deepEqual(await mine.rows('tallies', { votes: most }), [
+        { pk: 1, cardId: 'crd_d', votes: most },
+      ])
+      for (const past of ['9223372036854775808', '-9223372036854775809']) {
+        const asked = await mine.request('GET', `${ROWS_PATH}/tallies?votes=${past}`)
+        assert.equal(asked.status, 400, `no row is asked for by ${past}`)
+        const stating = await mine.request('POST', ROWS_PATH, {
+          json: { tallies: [{ cardId: 'crd_p', votes: past }] },
+        })
+        assert.equal(stating.status, 400, `no row states ${past}`)
+      }
+      assert.equal(await mine.removeRows('tallies'), 2)
     } finally {
       await mine.close(false)
     }

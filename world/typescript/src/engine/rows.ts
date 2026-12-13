@@ -17,9 +17,9 @@ import { clearTables, clearTenants } from './clear.ts'
 import { SeedError } from './errors.ts'
 import { tablesOf } from './schema.ts'
 import type { Column, Table } from './schema.ts'
-import { SEQ_FIELD, cell, planFixture, rootTable, writePlan } from './seed.ts'
+import { SEQ_FIELD, cell, int64, planFixture, rootTable, writePlan } from './seed.ts'
 import type { SeedPlan } from './seed.ts'
-import { all, exec, one, select, transaction, update } from './sql.ts'
+import { all, exec, one, select, update } from './sql.ts'
 import type { Cell } from './sql.ts'
 import { RUN_QUERY, TENANT_FIELD, TENANT_QUERY } from './tenant.ts'
 import type { Runtime, Sim } from './base.ts'
@@ -44,16 +44,46 @@ function scopeOf(rt: Runtime, run: string, tenant: string): Scope {
   return { sim: rt.sim, sql: rt.pool.sql(run), tenant, fixtureRoot: rt.fixtureRoot }
 }
 
-// The sim's own step after rows it did not write itself: what they imply.
-// Handed its own count of them, so what it adds stays out of the answer.
-async function derive(scope: Scope, counts: Record<string, number>): Promise<void> {
-  await scope.sim.afterRows?.(scope.sql, scope.tenant, {
-    reset: false,
-    counts: { ...counts },
-    extras: {},
-    epoch: undefined,
-    fixtureRoot: scope.fixtureRoot,
-  })
+// SQLite's refusal of a row another row's key already names is the caller's
+// mistake, like any other row the schema will not take.
+function written<T>(body: () => T): T {
+  try {
+    return body()
+  } catch (err: unknown) {
+    if (err instanceof Error && err.message.includes('constraint failed')) {
+      throw new SeedError(err.message)
+    }
+    throw err
+  }
+}
+
+// One rows call whole: `write`, then the sim's own step on rows it did not
+// write itself, which is what they imply. The two are one transaction, so rows
+// the schema or the sim refuses leave the tenant as it was, and the run's
+// queue keeps every other request off the database while the sim is waited
+// on. The sim is handed its own count of the rows, so what it adds stays out
+// of the answer.
+async function writing<T>(
+  scope: Scope,
+  write: () => T,
+  counted: (wrote: T) => Record<string, number>,
+): Promise<T> {
+  scope.sql.exec('BEGIN')
+  try {
+    const wrote = written(write)
+    await scope.sim.afterRows?.(scope.sql, scope.tenant, {
+      reset: false,
+      counts: { ...counted(wrote) },
+      extras: {},
+      epoch: undefined,
+      fixtureRoot: scope.fixtureRoot,
+    })
+    scope.sql.exec('COMMIT')
+    return wrote
+  } catch (err: unknown) {
+    if (scope.sql.isTransaction) scope.sql.exec('ROLLBACK')
+    throw err
+  }
 }
 
 // The table a call names, by the name its world file has or by its own.
@@ -79,8 +109,9 @@ function asked(table: Table, column: Column, text: string): SQLInputValue {
     throw refuse('true or false')
   }
   if (column.type === 'BIGINT') {
-    if (/^-?\d+$/.test(text)) return BigInt(text)
-    throw refuse('a whole number')
+    const whole = int64(text)
+    if (whole === null) throw refuse('a whole number of 64 bits')
+    return whole
   }
   const value = Number(text)
   if (text.trim() === '' || !Number.isFinite(value)) throw refuse('a number')
@@ -123,19 +154,6 @@ function stated(value: Cell | bigint): JsonValue {
       : value.toString()
   }
   return value
-}
-
-// SQLite's refusal of a row another row's key already names is the caller's
-// mistake, like any other row the schema will not take.
-function written<T>(body: () => T): T {
-  try {
-    return body()
-  } catch (err: unknown) {
-    if (err instanceof Error && err.message.includes('constraint failed')) {
-      throw new SeedError(err.message)
-    }
-    throw err
-  }
 }
 
 /**
@@ -204,9 +222,11 @@ export async function addRows(
 ): Promise<Record<string, number>> {
   const scope = scopeOf(rt, run, tenant)
   const plan = planned(scope, rows, true)
-  const counts = written(() => transaction(scope.sql, () => writePlan(scope.sql, plan)))
-  await derive(scope, counts)
-  return counts
+  return writing(
+    scope,
+    () => writePlan(scope.sql, plan),
+    (counts) => counts,
+  )
 }
 
 /**
@@ -223,18 +243,18 @@ export async function replaceRows(
   rows: Record<string, JsonValue>,
 ): Promise<Record<string, number>> {
   const scope = scopeOf(rt, run, tenant)
-  // Checked whole before anything goes, then cleared and written as one
-  // transaction: a bad row leaves the tables as they were.
+  // Checked whole before anything goes, then cleared and written as one: a
+  // bad row leaves the tables as they were.
   const plan = planned(scope, rows, false)
-  const counts = written(() =>
-    transaction(scope.sql, () => {
+  return writing(
+    scope,
+    () => {
       if (rt.sim.config.tenantKind === 'none') clearTables(scope.sql, plan.named)
       else clearTenants(scope.sql, [tenant], plan.named)
       return writePlan(scope.sql, plan)
-    }),
+    },
+    (counts) => counts,
   )
-  await derive(scope, counts)
-  return counts
 }
 
 /**
@@ -260,19 +280,21 @@ export async function changeRows(
     set[name] = cell(table, column, value)
   }
   const [terms, params] = matching(scope, table, where)
-  const changed = written(() =>
-    transaction(scope.sql, () => {
+  return writing(
+    scope,
+    () => {
+      // Named, because SQLite answers a bare `rowid` under the name of the
+      // table's own INTEGER PRIMARY KEY column when it has one.
       const found = all<{ rowid: number }>(
         scope.sql,
-        `SELECT rowid FROM ${quoted(table.name)} WHERE ${terms}`,
+        `SELECT rowid AS rowid FROM ${quoted(table.name)} WHERE ${terms}`,
         ...params,
       )
       for (const { rowid } of found) update(scope.sql, table.name, set, { rowid })
       return found.length
-    }),
+    },
+    (changed) => ({ [table.name]: changed }),
   )
-  await derive(scope, { [table.name]: changed })
-  return changed
 }
 
 /**
@@ -289,7 +311,9 @@ export async function removeRows(
   const scope = scopeOf(rt, run, tenant)
   const table = tableOf(scope, key)
   const [terms, params] = matching(scope, table, where)
-  const removed = exec(scope.sql, `DELETE FROM ${quoted(table.name)} WHERE ${terms}`, ...params)
-  await derive(scope, { [table.name]: removed })
-  return removed
+  return writing(
+    scope,
+    () => exec(scope.sql, `DELETE FROM ${quoted(table.name)} WHERE ${terms}`, ...params),
+    (removed) => ({ [table.name]: removed }),
+  )
 }
