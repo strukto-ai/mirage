@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Ctx, Headers, JsonValue, KitHandler, Reply } from '../../kit/index.ts'
+import type { Ctx, Headers, JsonValue, Handler, Reply } from '../../engine/index.ts'
 import { JSON_TYPE } from './config.ts'
 
 export interface JsonObject {
@@ -35,7 +35,7 @@ export function refuse(reply: Reply): never {
   throw new Refusal(reply)
 }
 
-export function guard(fn: KitHandler): KitHandler {
+export function guard(fn: Handler): Handler {
   return async (ctx: Ctx): Promise<Reply> => {
     try {
       return await fn(ctx)

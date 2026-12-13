@@ -41,8 +41,8 @@ and runs conformance after.
   needs.
 - `../world/`: the fake services (github, slack, box, dropbox, onedrive, gws,
   mail, gcs, ...), a package of its own that imports nothing from here
-  (`world/README.md`). Each stores per run in SQLite through its kit
-  (`world/typescript/src/kit/`); its launcher hosts all of them in one
+  (`world/README.md`). Each stores per run in SQLite through the engine they share
+  (`world/typescript/src/engine/`); its launcher hosts all of them in one
   process, one pinned port each from `ci/fakes.json`, and announces one
   `NAME_URL=...` line per arm. They read their worlds from `fixtures/` here,
   which every start names (`--fixture-root`). Some fakes carry a selftest
@@ -259,7 +259,7 @@ collide.
 - The mail fake speaks IMAP and SMTP, where no path exists: the username's
   local part is the tenant and the password is the run, so two runs log in at
   one address and see different mail.
-- Kit storage is one SQLite file per run under a per-process temp root;
+- Engine storage is one SQLite file per run under a per-process temp root;
   `POST /reset` seeds or recreates one run.
 
 For unmodified vendor clients that only accept a base URL and credential, opt
@@ -274,7 +274,7 @@ Seed with `POST /reset {"run":"a","tenants":["ws"],"fixture":"v1"}`,
 then use `Authorization: Bearer draw:a:ws` with the ordinary vendor base URL.
 The pattern's named `run` capture is required; `tenant` is optional and keeps
 an account/namespace independent of its run. `Authorization: token ...` is
-also accepted for run selection. Embedders can set `KitConfig.runTokenPattern`
+also accepted for run selection. Embedders can set `FakeConfig.runTokenPattern`
 instead of the environment variable. Without a matching pattern, existing
 routing is unchanged. Precedence is path, run header, run query, credential;
 explicit tenant headers/queries take precedence over the credential tenant.
@@ -288,19 +288,19 @@ token also works as a bearer as it is. An API request with no credential is
 refused with 403, and one whose bearer was never exchanged with 401. HF Hub
 REST and MCP share run routing and request scheduling.
 
-`DELETE /_kit/runs/<run>` waits for that run's requests, disconnects its client,
+`DELETE /_world/runs/<run>` waits for that run's requests, disconnects its client,
 deletes its SQLite files and forgets its clocks, counters and remembered
 fixture. It is idempotent; a later reset can reuse the name. Other runs are
 unaffected. A bare reset remembers the last successful fixture **for that
 run**; a new or deleted run starts from the process's `--fixture` choice.
-`GET /_kit/health` reports `runs` as a count, never run identifiers.
+`GET /_world/health` reports `runs` as a count, never run identifiers.
 
-`GET /_kit/runs/<run>/snapshot` answers the run's world as one JSON document:
+`GET /_world/runs/<run>/snapshot` answers the run's world as one JSON document:
 its SQLite file whole (`db`, base64, taken with `VACUUM INTO` so the latest
 commits are in), each tenant's clock, id counters, armed fault plans and
 whether a reset seeded it, the fixture a bare reset of the run reseeds from,
 and the `service` and `schema` (the digest of the fake's `schema.sql`) that
-can load it. `POST /_kit/runs/<run>/load` with that document makes the run
+can load it. `POST /_world/runs/<run>/load` with that document makes the run
 that world, replacing it or making it: the next id and timestamp it hands out
 are the ones the snapshotted run would have. A document of another fake or
 schema, one that names a fixture the fake has not, one whose clock stamps past
@@ -308,13 +308,13 @@ the `Date` range, one whose database fails SQLite's `integrity_check`, or one
 that does not parse, is refused with 400 and the run left as it was. A load's
 body is bounded by the longest string Node holds, the largest document a
 snapshot can answer, not by `maxBodyBytes`, since a run's database may hold
-many requests' bodies. `POST /_kit/runs/<run>/clone {"run": "<new>"}` loads the
+many requests' bodies. `POST /_world/runs/<run>/clone {"run": "<new>"}` loads the
 run's snapshot into a new run (201), which then diverges on a file of its own;
 an existing `<new>` is refused with 409, and an unknown `<run>` with 404. Each
 waits for that run's requests, as a reset does, and a load fires the fake's
 `afterReset`.
 
-`/_kit/faults` arms fault plans on the tenant a request resolves to, under the
+`/_world/faults` arms fault plans on the tenant a request resolves to, under the
 same run prefix and tenant selectors as an API call. `POST {"plans": [...]}`
 appends plans; each names a `method` and a declared `route` (`/drive/v3/files`,
 `/v1/documents/:id`) and answers the next `times` (default 1) matching requests
@@ -334,18 +334,18 @@ on the run it leaves. A reset of the tenant disarms them too. A case's
 when one is left unspent; only gws targets wire it today
 (`vfs/google/retry.json`).
 
-`POST /_kit/clock {"now": "<ISO time>"}` sets a tenant's clock running from that
+`POST /_world/clock {"now": "<ISO time>"}` sets a tenant's clock running from that
 time at real speed, for a fake that stands in a simulated world with a time of
 its own. Until then, and after a reset, it moves a second a write.
 
-`PUT /_kit/rows {"<table>": [<row>, ...]}` replaces a tenant's rows of the tables
+`PUT /_world/rows {"<table>": [<row>, ...]}` replaces a tenant's rows of the tables
 it names, spelled as a fixture spells them, and leaves the others, so callers
 that each hold a part of one world load it in any order. Children nested in a
 row replace their own table's rows as well. The body is checked whole before
 anything changes, a row naming another tenant is refused, and the tenant is
 served as seeded afterwards.
 
-`/_kit/requests` lists the requests a tenant made, under the same run prefix
+`/_world/requests` lists the requests a tenant made, under the same run prefix
 and tenant selectors. `POST` starts the list, emptying what an earlier start
 kept, and a body of `{"headers": [name, ...]}` names the request headers to
 keep; `GET` lists the requests the tenant made since, in the order they
@@ -353,24 +353,24 @@ arrived, each as its `method`, the declared `route` a fault plan would name,
 the `path` the client sent (no run prefix), its `query` string, the named
 `headers` it carried, by lower-case name, and its `body` when that is JSON
 (null otherwise); `DELETE` stops the list and returns it. Nothing is kept before a start, a faulted request is
-listed, a request to `/_kit/` is not, and a reset of the tenant stops the
+listed, a request to `/_world/` is not, and a reset of the tenant stops the
 list. A snapshot does not carry it.
 
-`/_kit/holds` makes another client's write land between the lookup a client
+`/_world/holds` makes another client's write land between the lookup a client
 made and the request it acts on, under the same run prefix and tenant
 selectors. `POST {"routes": [[method, route], ...]}` arms a hold and answers
 `{"hold": n}`; the next request to one of those routes waits, ahead of the
 fault plans, the run's queue and the handler. A `query` in the body, as a
 fault plan's, catches only a request asked with exactly that query string.
-`GET /_kit/holds/<n>` waits until
+`GET /_world/holds/<n>` waits until
 the hold catches a request and answers its `method`, `route` and `path`, or 404
-once the hold is gone. `DELETE /_kit/holds/<n>` releases it: with no body the
+once the hold is gone. `DELETE /_world/holds/<n>` releases it: with no body the
 request is served, so it meets whatever the test changed meanwhile, and with
 `{"status", "body"}` it is answered with them instead; it answers
 `{"caught": bool}`. A reset, a drop or a load of the run leaves held requests
 unanswered.
 
-A request that carries `X-Kit-Setup` is a test's own: it is never listed, held
+A request that carries `X-Simworld-Setup` is a test's own: it is never listed, held
 or faulted, so a test arranges and reads the world through the same routes as
 the client under test without touching what that client is measured by.
 
@@ -646,7 +646,7 @@ The Cloudflare filter includes the Wasm build scripts in both the core and Cloud
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
 | python or typescript source, except the runtime drop list below                                                                                                             | runtime                                             |
 | `integ/runtime/`, `integ/fixtures/runtime/`, `integ/server/monty_remote/`, `integ/tsconfig.json`                                                                            | runtime                                             |
-| Google Workspace fake and the shared server kit (`world/typescript/src/{kit,launcher,services/gws}/`, `world/python/`), `integ/fixtures/gws/`                               | runtime                                             |
+| Google Workspace fake and the shared server engine (`world/typescript/src/{engine,launcher,services/gws}/`, `world/python/`), `integ/fixtures/gws/`                         | runtime                                             |
 | `integ/package.json`                                                                                                                                                        | runtime, fuse                                       |
 | the python mongodb, postgres, chroma and qdrant layers and the `search` CLI; their `integ/vfs/` cases                                                                       | database                                            |
 | the langfuse and jaeger layers in either language; `integ/vfs/observability/`; the langfuse and jaeger seeds                                                                | observability                                       |

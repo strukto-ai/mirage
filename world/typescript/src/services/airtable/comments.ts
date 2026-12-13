@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { all, exec } from '../../kit/index.ts'
-import type { Ctx, JsonValue, Reply } from '../../kit/index.ts'
+import { all, exec } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
 import { authenticate, baseFor, onlyQuery, requireComment, requireIds, tableOf } from './access.ts'
 import type { Principal } from './access.ts'
 import { MAX_PAGE_SIZE } from './config.ts'

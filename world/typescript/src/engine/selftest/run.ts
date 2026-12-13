@@ -218,8 +218,8 @@ async function main(): Promise<void> {
     )
 
     process.stdout.write('\n2. health\n')
-    const health = await call(fake, '/_kit/health')
-    check('GET /_kit/health is 200', health.status === 200, JSON.stringify(health.json))
+    const health = await call(fake, '/_world/health')
+    check('GET /_world/health is 200', health.status === 200, JSON.stringify(health.json))
 
     process.stdout.write('\n3. run isolation\n')
     const ra = await call(fake, '/reset', { method: 'POST', body: { run: 'a' } })
@@ -571,12 +571,12 @@ async function main(): Promise<void> {
       alt.child.kill('SIGTERM')
     }
 
-    // A flag the kit does not implement must stop the process, not be skipped.
+    // A flag the engine does not implement must stop the process, not be skipped.
     // Every fake here parses argv by scanning for its own flags, so an ignored
     // one meant a caller asked for one world and silently got the default: the
     // github fake replaced one that took --repo/--metadata/--commits, and a
     // launch line carrying those announced a healthy server seeded with v1.
-    process.stdout.write('\n15. an argument the kit does not implement is refused\n')
+    process.stdout.write('\n15. an argument the engine does not implement is refused\n')
     let refusedArgv = ''
     try {
       const bad = await launch({}, ['--repo', 'integ/x=dir', '--no-create-repos'])
@@ -590,7 +590,7 @@ async function main(): Promise<void> {
       refusedArgv === '' ? 'launched ANYWAY' : (refusedArgv.split('\n')[0] ?? ''),
     )
     check(
-      'and it names the flags the kit does take',
+      'and it names the flags the engine does take',
       refusedArgv.includes('--fixture') && refusedArgv.includes('--port'),
       refusedArgv.split('\n')[0] ?? '',
     )
@@ -709,7 +709,7 @@ async function main(): Promise<void> {
     )
     // decodeURIComponent throws a URIError on this, which is not a TenantError
     // and so reached the 500 envelope: a typed URL reported as a fake bug.
-    // The kit keeps internal files under names a run cannot spell, and the
+    // The engine keeps internal files under names a run cannot spell, and the
     // seeded templates now live in their own directory as well. Both rest on
     // checkName refusing a leading underscore, so that refusal is pinned here:
     // loosening the name rule would otherwise let a reset overwrite a cached
@@ -900,11 +900,11 @@ async function main(): Promise<void> {
       })
       // Into the middle of the seed, which tenant `slow` holds open for 300ms.
       await new Promise((ok) => setTimeout(ok, 100))
-      // /_kit/health describes the caller's own worlds, so the throwaway the
+      // /_world/health describes the caller's own worlds, so the throwaway the
       // template is built in must never appear among them. It used to, for the
       // length of the seed, because it was registered in the same client map
       // runs() reads.
-      const mid = await call(lazy, '/_kit/health')
+      const mid = await call(lazy, '/_world/health')
       check(
         'health counts no internal build while one is running',
         (mid.json as { runs: number }).runs === 1,
@@ -1069,7 +1069,7 @@ async function main(): Promise<void> {
     process.stdout.write('\n21. an idle keep-alive socket outlives the python pool reuse window\n')
     const advertised = await keepAliveHeader(fake.endpoint)
     eq(
-      'the server advertises the kit keep-alive timeout',
+      'the server advertises the engine keep-alive timeout',
       advertised,
       `timeout=${String(KEEP_ALIVE_TIMEOUT_MS / 1000)}`,
     )

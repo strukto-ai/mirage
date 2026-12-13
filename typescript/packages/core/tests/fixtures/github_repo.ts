@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { createHash } from 'node:crypto'
-import { Run, type JsonValue } from './kit_fake.ts'
+import { Run, type JsonValue } from './simworld_server.ts'
 
 export const TOKEN = 'unit'
 export const OWNER = 'integ-user'
@@ -306,7 +306,7 @@ export class GitHubRepo {
    * named by its method and route.
    */
   async log(): Promise<[string, string][]> {
-    const listed = await this.run.call<{ requests: Listed[] }>('GET', '/_kit/requests')
+    const listed = await this.run.call<{ requests: Listed[] }>('GET', '/_world/requests')
     const named: [string, string][] = []
     for (const r of listed.requests) {
       const params = new URLSearchParams(r.query)

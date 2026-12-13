@@ -16,7 +16,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { ContentType, FileType, type FileStat } from '../../types.ts'
 import { AirtableVFS } from '../../vfs/airtable/airtable.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { AirtableAccount } from '../../../tests/fixtures/airtable_account.ts'
 
 let origin = ''

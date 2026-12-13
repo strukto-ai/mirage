@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { RUN_QUERY, rangeHeaderOf, stripSlash } from '../../kit/index.ts'
-import type { Ctx, Headers, JsonValue, Reply } from '../../kit/index.ts'
+import { RUN_QUERY, rangeHeaderOf, stripSlash } from '../../engine/index.ts'
+import type { Ctx, Headers, JsonValue, Reply } from '../../engine/index.ts'
 import { serveHash } from './xet.ts'
 
 export interface HfObject {
@@ -40,7 +40,7 @@ export function notFound(): Reply {
 /**
  * A body reply for a content route, clamping a `Range` instead of refusing it.
  *
- * This is the one place a fake in this repo does NOT use the kit's `rangeReply`,
+ * This is the one place a fake in this repo does NOT use the engine's `rangeReply`,
  * and the difference is the whole reason it exists: `rangeReply` answers 416
  * when the first byte asked for is at or past EOF, which is what RFC 7233 says
  * and what a real CDN does, and opendal's hf service reads that 416 as a

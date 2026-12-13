@@ -15,7 +15,7 @@
 import { NotionAccessor } from '../../../src/accessor/notion.ts'
 import { HttpNotionTransport } from '../../../src/core/notion/client.ts'
 import { NotionConfig } from '../../../src/core/notion/config.ts'
-import { Run, type JsonValue } from '../../fixtures/kit_fake.ts'
+import { Run, type JsonValue } from '../../fixtures/simworld_server.ts'
 
 export const TOKEN = 'ntn_unit'
 const FIXTURE = 'unit'
@@ -98,7 +98,7 @@ export class NotionWorkspace {
 
   /** The path of each request to `route` since recording started. */
   async paths(route: string, method = 'GET'): Promise<string[]> {
-    const listed = await this.run.call<Listed>('GET', '/_kit/requests')
+    const listed = await this.run.call<Listed>('GET', '/_world/requests')
     return listed.requests
       .filter((r) => r.method === method && r.route === route)
       .map((r) => r.path)

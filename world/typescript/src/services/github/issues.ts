@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { first, insert, select, update } from '../../kit/index.ts'
+import { first, insert, select, update } from '../../engine/index.ts'
 import { type Db } from './store.ts'
-import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
+import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { API_PREFIXES, DEFAULT_LOGIN } from './config.ts'
 import { isPinned, lockReason, nextCommentId, nextNumber } from './store.ts'
 import type { RepoRow } from './store.ts'
@@ -510,7 +510,7 @@ export async function issueConnection(
   return { ...connection, nodes: await Promise.all(connection.nodes.map(nodes)) }
 }
 
-export function issueRoutes(): KitRoute[] {
+export function issueRoutes(): Route[] {
   return everywhere(API_PREFIXES, (p) => [
     route('GET', `${p}/repos/:owner/:repo/issues`, authedRoute(withRepo(listIssues))),
     route('POST', `${p}/repos/:owner/:repo/issues`, authedRoute(withRepo(createIssue)), {

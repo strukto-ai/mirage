@@ -22,8 +22,8 @@ import {
   select,
   stripSlash,
   transaction,
-} from '../../kit/index.ts'
-import type { JsonValue } from '../../kit/index.ts'
+} from '../../engine/index.ts'
+import type { JsonValue } from '../../engine/index.ts'
 import { DEFAULT_LOGIN, REPO_DATE, SEARCH_SIZE_LIMIT, config } from './config.ts'
 import { languagesOf } from './languages.ts'
 import {
@@ -55,8 +55,8 @@ import type {
   GithubTagRef,
 } from './rows.ts'
 
-// The run's file over node:sqlite (kit sql.ts), on the tables the schema
-// declares; the kit's `select` types every column from it.
+// The run's file over node:sqlite (engine sql.ts), on the tables the schema
+// declares; the engine's `select` types every column from it.
 export type Db = DatabaseSync
 
 export interface RepoRow {

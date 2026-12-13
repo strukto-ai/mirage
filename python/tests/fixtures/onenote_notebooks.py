@@ -16,7 +16,7 @@ import uuid
 from typing import Any
 
 from mirage.accessor.onenote import OneNoteAccessor, OneNoteConfig
-from tests.fixtures.kit_fake import Run
+from tests.fixtures.simworld_server import Run
 
 # The routes a notebook read reaches, as the fake declares them.
 NOTEBOOKS = "/me/onenote/notebooks"
@@ -84,5 +84,5 @@ class OneNoteNotebooks:
     async def routes(self) -> list[str]:
         """The route of each request made since recording started, as
         ``METHOD route``."""
-        listed = await self.run.call("GET", "/_kit/requests")
+        listed = await self.run.call("GET", "/_world/requests")
         return [f"{r['method']} {r['route']}" for r in listed["requests"]]

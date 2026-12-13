@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Ctx } from '../../kit/index.ts'
+import type { Ctx } from '../../engine/index.ts'
 
 export interface Part {
   text: string
@@ -28,7 +28,7 @@ export interface Part {
 export async function readMultipart(ctx: Ctx): Promise<Record<string, Part>> {
   const raw = ctx.headers['content-type']
   const contentType = (Array.isArray(raw) ? raw[0] : raw) ?? ''
-  const req = new Request('http://kit.invalid/upload', {
+  const req = new Request('http://simworld.invalid/upload', {
     method: 'POST',
     headers: { 'content-type': contentType },
     // A Buffer is a Uint8Array, but its ArrayBufferLike backing does not

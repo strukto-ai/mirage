@@ -12,13 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-export class KitError extends Error {}
-export class ResetBodyError extends KitError {}
-export class TenantError extends KitError {}
-export class SeedError extends KitError {}
-export class FixtureError extends KitError {}
-export class RouteError extends KitError {}
-export class FaultError extends KitError {}
-export class SnapshotError extends KitError {}
-export class NoRunError extends KitError {}
-export class RunExistsError extends KitError {}
+export class SimworldError extends Error {}
+export class ResetBodyError extends SimworldError {}
+export class TenantError extends SimworldError {}
+export class SeedError extends SimworldError {}
+export class FixtureError extends SimworldError {}
+export class RouteError extends SimworldError {}
+export class FaultError extends SimworldError {}
+export class SnapshotError extends SimworldError {}
+export class NoRunError extends SimworldError {}
+export class RunExistsError extends SimworldError {}

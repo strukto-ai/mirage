@@ -22,7 +22,7 @@ from urllib.parse import unquote
 
 import pytest_asyncio
 
-from tests.fixtures.kit_fake import Run, run_token
+from tests.fixtures.simworld_server import Run, run_token
 
 TENANT = "hub"
 REPO_ID = "acme/widget"
@@ -291,7 +291,7 @@ class HubRepo:
         path, revision, query)``: ``tree``, ``paths_info``, ``revision``,
         ``resolve`` and ``bridge``; a paths-info request's path is its
         body."""
-        listed = await self.run.call("GET", "/_kit/requests")
+        listed = await self.run.call("GET", "/_world/requests")
         out: list[tuple[str, str, str, str]] = []
         for r in listed["requests"]:
             name = NAMES.get(r["route"])

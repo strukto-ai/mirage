@@ -13,12 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync } from 'node:sqlite'
-import { BYTES, all, bytes, exec, one } from '../../kit/index.ts'
-import type { Clock, JsonValue, Minter } from '../../kit/index.ts'
+import { BYTES, all, bytes, exec, one } from '../../engine/index.ts'
+import type { Clock, JsonValue, Minter } from '../../engine/index.ts'
 import { DEFAULT_DRIVE, ENRICH_MARKER, OFFICE_EXTENSIONS } from './config.ts'
 import { baseName, dirName, joinPath, norm } from './paths.ts'
 
-// The run's file over node:sqlite (kit sql.ts). The tables are the ones
+// The run's file over node:sqlite (engine sql.ts). The tables are the ones
 // schema.sql declares.
 export type Db = DatabaseSync
 

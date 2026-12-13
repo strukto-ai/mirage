@@ -12,18 +12,18 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { SeedError } from './kit/errors.ts'
-import { SCHEMA_PIN, TABLE_SUFFIX, schemaDigest } from './kit/fixture.ts'
-import { counted, readSchema } from './kit/schema.ts'
-import type { Column, Table } from './kit/schema.ts'
-import { SEQ_FIELD, rootTable } from './kit/seed.ts'
-import { TENANT_FIELD } from './kit/tenant.ts'
-import type { KitConfig } from './kit/config.ts'
+import { SeedError } from './engine/errors.ts'
+import { SCHEMA_PIN, TABLE_SUFFIX, schemaDigest } from './engine/fixture.ts'
+import { counted, readSchema } from './engine/schema.ts'
+import type { Column, Table } from './engine/schema.ts'
+import { SEQ_FIELD, rootTable } from './engine/seed.ts'
+import { TENANT_FIELD } from './engine/tenant.ts'
+import type { FakeConfig } from './engine/config.ts'
 
 // What a service's README.md is written from: its schema, and the names its
 // fake gives the tables.
 export interface Described {
-  config: KitConfig
+  config: FakeConfig
   seedRoots?: Record<string, string>
 }
 

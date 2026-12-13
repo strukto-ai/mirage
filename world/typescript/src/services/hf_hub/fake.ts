@@ -14,8 +14,8 @@
 
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { first, insert, select } from '../../kit/index.ts'
-import type { Fake } from '../../kit/index.ts'
+import { first, insert, select } from '../../engine/index.ts'
+import type { Fake } from '../../engine/index.ts'
 import { startHubArms } from './arms.ts'
 import { config } from './config.ts'
 import { hfHubRoutes } from './routes.ts'

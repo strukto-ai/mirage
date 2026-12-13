@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { JsonValue, Reply } from '../../kit/index.ts'
-import { stripSlash } from '../../kit/index.ts'
+import type { JsonValue, Reply } from '../../engine/index.ts'
+import { stripSlash } from '../../engine/index.ts'
 
 export function norm(path: string): string {
   return stripSlash(path)

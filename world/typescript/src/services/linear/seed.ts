@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { all, update } from '../../kit/index.ts'
+import { all, update } from '../../engine/index.ts'
 import { identifierNumber } from './nodes.ts'
 import { writeLabelLinks } from './world.ts'
 import type { Db } from './world.ts'

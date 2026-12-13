@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { select } from '../../kit/index.ts'
-import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
+import { select } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { API_PREFIXES } from './config.ts'
 import { combinedStatus } from './actions.ts'
 import { issueJson } from './issues.ts'
@@ -414,7 +414,7 @@ function validatedSearch(handler: Handler): Handler {
   }
 }
 
-export function searchRoutes(): KitRoute[] {
+export function searchRoutes(): Route[] {
   return everywhere(API_PREFIXES, (p) => [
     route('GET', `${p}/meta`, async () => ({ status: 200, body: { installed_version: '3.16.0' } })),
     route('GET', `${p}/search/issues`, authedRoute(validatedSearch(searchIssues))),

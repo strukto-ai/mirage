@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { rangeReply, route } from '../../kit/index.ts'
-import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
+import { rangeReply, route } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { ALLOCATED_BYTES, LIST_LIMIT, SEARCH_LIMIT } from './config.ts'
 import {
   addFolder,
@@ -140,7 +140,7 @@ async function listFolder(ctx: Ctx): Promise<Reply> {
   const path = str(body.path)
   const recursive = body.recursive === true
   // The watermark is read BEFORE the rows, not after. A read does not join
-  // the kit's write queue, so an upload can land between these two awaits;
+  // the engine's write queue, so an upload can land between these two awaits;
   // taking the watermark first re-reports that write on the next continue,
   // where taking it last would swallow the row the listing had already
   // passed and leave the file invisible until something else touched it.
@@ -207,7 +207,7 @@ async function getMetadata(ctx: Ctx): Promise<Reply> {
 // The Range arm is the reason this fake had to stop existing twice: its python
 // twin served 206/416 here and this one served 200 with the whole file, so a
 // windowed read was a full transfer on the TypeScript host and the push-down
-// was never exercised. rangeReply is the kit's, so neither can drift again.
+// was never exercised. rangeReply is the engine's, so neither can drift again.
 // Dropbox-API-Result carries the file's metadata, content_hash included, on
 // a full download and on a ranged one (206), as the real service sends it;
 // a read stamps that hash.
@@ -358,7 +358,7 @@ async function spaceUsage(ctx: Ctx): Promise<Reply> {
   }
 }
 
-export function dropboxRoutes(): KitRoute[] {
+export function dropboxRoutes(): Route[] {
   return [
     route('POST', '/oauth2/token', token),
     route('POST', '/2/files/list_folder', listFolder),

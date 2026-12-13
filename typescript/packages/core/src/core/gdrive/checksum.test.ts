@@ -17,7 +17,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { currentCaller, bindCaller } from '../../context/session_context.ts'
 import { recordingScope } from '../../observe/context.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { FILE, GoogleAccount } from '../../../tests/core/google/account.ts'
 import { checksum } from './checksum.ts'
 

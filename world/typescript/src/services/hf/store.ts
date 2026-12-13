@@ -13,13 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync } from 'node:sqlite'
-import { BYTES, all, bytes, exec, one } from '../../kit/index.ts'
-import type { Minter } from '../../kit/index.ts'
+import { BYTES, all, bytes, exec, one } from '../../engine/index.ts'
+import type { Minter } from '../../engine/index.ts'
 import { CAS_TENANT } from './config.ts'
 import type { HfObject, TreeRow } from './wire.ts'
 import { decodeXorb, parseShardFiles, serveHash } from './xet.ts'
 
-// The run's file over node:sqlite (kit sql.ts), on the tables schema.sql
+// The run's file over node:sqlite (engine sql.ts), on the tables schema.sql
 // declares.
 type Db = DatabaseSync
 

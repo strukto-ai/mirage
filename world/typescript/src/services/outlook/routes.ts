@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { route } from '../../kit/index.ts'
-import type { Ctx, KitHandler, KitRoute, Reply } from '../../kit/index.ts'
+import { route } from '../../engine/index.ts'
+import type { Ctx, Handler, Route, Reply } from '../../engine/index.ts'
 import {
   QueryError,
   badRequest,
@@ -68,7 +68,7 @@ function page(ctx: Ctx, items: Json[]): Reply {
   return { status: 200, body, headers: applied(ctx) }
 }
 
-function guarded(handler: KitHandler): KitHandler {
+function guarded(handler: Handler): Handler {
   return async (ctx) => {
     try {
       return await handler(ctx)
@@ -188,8 +188,8 @@ function attachmentValue(ctx: Ctx): Reply {
   }
 }
 
-export function outlookRoutes(): KitRoute[] {
-  const shapes: [string, KitHandler][] = [
+export function outlookRoutes(): Route[] {
+  const shapes: [string, Handler][] = [
     ['/mailFolders', listTop],
     ['/mailFolders/:folder', getFolder],
     ['/mailFolders/:folder/childFolders', listChildren],

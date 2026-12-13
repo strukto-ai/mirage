@@ -25,13 +25,13 @@ export {
 export { clearTenants, untenanted } from './clear.ts'
 export { Clock, TICK_MS } from './clock.ts'
 export { parseConfig } from './config.ts'
-export type { KitConfig } from './config.ts'
+export type { FakeConfig } from './config.ts'
 export { RunPool } from './db.ts'
 export type { PoolOptions } from './db.ts'
 export {
   FaultError,
   FixtureError,
-  KitError,
+  SimworldError,
   ResetBodyError,
   RouteError,
   TenantError,
@@ -52,7 +52,7 @@ export {
   HEALTH_PATH,
   KEEP_ALIVE_TIMEOUT_MS,
   RESET_PATH,
-  createKitServer,
+  createHttpServer,
   makeRuntime,
   parseBody,
 } from './http.ts'
@@ -61,7 +61,7 @@ export { checkArgv, parseFixture, parseFixtureRoot, parseFlagPort, parsePort } f
 export { parseRange, rangeHeaderOf, rangeReply } from './range.ts'
 export type { ByteRange } from './range.ts'
 export { Router, compilePath, route } from './route.ts'
-export type { Ctx, KitHandler, KitRoute, Matched } from './route.ts'
+export type { Ctx, Handler, Route, Matched } from './route.ts'
 export { applyReset, defaultTenantsOf, parseResetBody, withPathRun } from './reset.ts'
 export {
   DEFAULT_RUN,

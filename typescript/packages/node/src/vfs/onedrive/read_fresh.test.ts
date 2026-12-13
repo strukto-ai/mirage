@@ -29,7 +29,7 @@ import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { DRIVE_NAME, GraphDrive } from '../../../../core/tests/fixtures/graph_drive.ts'
-import { serve } from '../../../../core/tests/fixtures/kit_fake.ts'
+import { serve } from '../../../../core/tests/fixtures/simworld_server.ts'
 import { Workspace } from '../../workspace.ts'
 import { buildVfs } from '../registry.ts'
 

@@ -146,7 +146,7 @@ import {
   installFakeNavigator,
   makeMockRoot,
 } from '../../../../typescript/packages/browser/tests/test-utils.ts'
-import { start as startKitFake } from '../../../../world/typescript/src/kit/index.ts'
+import { start as startFake } from '../../../../world/typescript/src/engine/index.ts'
 import type { ExecWorkspace } from '../execution.ts'
 import type { Mount, Target } from '../harness.ts'
 import { integRoot, walkFiles } from '../harness.ts'
@@ -157,7 +157,7 @@ import { buildSecretsEnv } from './secrets.ts'
 export interface Open {
   ws: ExecWorkspace
   cleanup: () => Promise<void>
-  // The target's kit fake for this run, where a case arms fault plans: gws's
+  // The target's fake for this run, where a case arms fault plans: gws's
   // run world, or the account a bearer-tenanted fake (box, dropbox, onedrive,
   // sharepoint) reads off the first mount's token, as a `_tenant` query. A
   // case naming faults on any other target is refused rather than run
@@ -296,7 +296,7 @@ const NEXTCLOUD_PASSWORD = process.env.NEXTCLOUD_PASSWORD ?? 'admin123'
  * one id. Every backend builds its world out of this -- a `/_run/<id>`
  * path on gws, an s3 key prefix, a gridfs database, a dropbox account --
  * so a shared id is two targets seeding and resetting each other. Same
- * shape as python's `uuid4().hex[:8]` and as the kit's own `runId`.
+ * shape as python's `uuid4().hex[:8]` and as the engine's own `runId`.
  */
 export function runId(): string {
   return randomUUID().replace(/-/g, '').slice(0, 8)
@@ -380,7 +380,7 @@ async function installMcpClis(ws: Workspace, target: Target): Promise<void> {
 }
 
 /**
- * Install `tvly` against the Tavily kit fake, which this starts and the
+ * Install `tvly` against the Tavily fake, which this starts and the
  * opener's cleanup stops, so a cli-tvly run needs no CI setup.
  */
 async function installTavily(ws: Workspace): Promise<{ close: () => Promise<void> }> {
@@ -388,16 +388,16 @@ async function installTavily(ws: Workspace): Promise<{ close: () => Promise<void
   // loaded for every target. See the eslint rule in integ/eslint.config.js.
   const { tavilyFake } = await import('../../../../world/typescript/src/services/tavily/fake.ts')
   const { API_KEY } = await import('../../../../world/typescript/src/services/tavily/config.ts')
-  const server = await startKitFake(tavilyFake, { fixtureRoot: join(integRoot(), 'fixtures') })
+  const server = await startFake(tavilyFake, { fixtureRoot: join(integRoot(), 'fixtures') })
   ws.registerCli('tvly', TVLY, { api_key: API_KEY, base_url: server.endpoint })
   return server
 }
 
-/** Install `hubspot` against the HubSpot kit fake, as `tvly` above. */
+/** Install `hubspot` against the HubSpot fake, as `tvly` above. */
 async function installHubSpot(ws: Workspace): Promise<{ close: () => Promise<void> }> {
   const { hubspotFake } = await import('../../../../world/typescript/src/services/hubspot/fake.ts')
   const { TOKEN } = await import('../../../../world/typescript/src/services/hubspot/config.ts')
-  const server = await startKitFake(hubspotFake, { fixtureRoot: join(integRoot(), 'fixtures') })
+  const server = await startFake(hubspotFake, { fixtureRoot: join(integRoot(), 'fixtures') })
   ws.registerCli('hubspot', HUBSPOT, { token: TOKEN, base_url: server.endpoint })
   return server
 }
@@ -701,7 +701,7 @@ async function openGridfs(target: Target, options?: OpenOptions): Promise<Open> 
   return { ws: opened.ws, shadow: opened.shadow, cleanup }
 }
 
-// No subprocess and no CI setup: the fake is a kit fake now and this host is
+// No subprocess and no CI setup: the fake is a fake now and this host is
 // already a node process, so it starts in-process on an ephemeral port. The
 // token is per-run because the fake reads it as its tenant.
 async function openDatabricksVolume(target: Target): Promise<Open> {
@@ -709,7 +709,7 @@ async function openDatabricksVolume(target: Target): Promise<Open> {
   // loaded for every target. See the eslint rule in integ/eslint.config.js.
   const { databricksFake } =
     await import('../../../../world/typescript/src/services/databricks/fake.ts')
-  const server = await startKitFake(databricksFake, { fixtureRoot: join(integRoot(), 'fixtures') })
+  const server = await startFake(databricksFake, { fixtureRoot: join(integRoot(), 'fixtures') })
   const endpoint = server.endpoint
   const id = runId()
   const token = `integ-${id}`
@@ -1987,7 +1987,7 @@ async function seedPostgres(dsn: string): Promise<void> {
     await client.query('CREATE VIEW recent_books AS SELECT * FROM books WHERE year >= 2022')
     await client.query('ANALYZE books')
     await client.query('ANALYZE authors')
-    // A quoted dot-prefixed schema is legal; the kit must keep it out of
+    // A quoted dot-prefixed schema is legal; the engine must keep it out of
     // listings, not advertise a path stat reports absent.
     await client.query('DROP SCHEMA IF EXISTS ".hidden" CASCADE')
     await client.query('CREATE SCHEMA ".hidden"')
@@ -2054,7 +2054,7 @@ async function openPostgres(target: Target): Promise<Open> {
   return { ws: ws as unknown as ExecWorkspace, cleanup }
 }
 
-// No subprocess: the fake is a kit fake now and this host is already a node
+// No subprocess: the fake is a fake now and this host is already a node
 // process, so it starts in-process on an ephemeral port. That is one fewer
 // interpreter hop than spawning it, and `close` disposes the SQLite pool too.
 async function openMem0(target: Target): Promise<Open> {
@@ -2062,7 +2062,7 @@ async function openMem0(target: Target): Promise<Open> {
   // loaded for every target. Any future in-process fake belongs behind the
   // same lazy import.
   const { mem0Fake } = await import('../../../../world/typescript/src/services/mem0/fake.ts')
-  const server = await startKitFake(mem0Fake, { fixtureRoot: join(integRoot(), 'fixtures') })
+  const server = await startFake(mem0Fake, { fixtureRoot: join(integRoot(), 'fixtures') })
   const mounts: Record<string, Mem0VFS | [Mem0VFS, MountMode]> = {}
   for (const mount of target.mounts) {
     const vfs = new Mem0VFS({
@@ -2438,13 +2438,13 @@ async function openGitHub(target: Target, options?: OpenOptions): Promise<Open> 
   return { ws: opened.ws, shadow: opened.shadow, mutate, remove, cleanup: opened.closeAll }
 }
 
-// In-process for the reason openMem0 is: the fake is a kit fake and this host
+// In-process for the reason openMem0 is: the fake is a fake and this host
 // is already a node process, so the target needs no CI setup at all.
 async function openDify(target: Target): Promise<Open> {
   // Imported here rather than at the top of the file, because this module is
   // loaded for every target. See the eslint rule in integ/eslint.config.js.
   const { difyFake } = await import('../../../../world/typescript/src/services/dify/fake.ts')
-  const server = await startKitFake(difyFake, { fixtureRoot: join(integRoot(), 'fixtures') })
+  const server = await startFake(difyFake, { fixtureRoot: join(integRoot(), 'fixtures') })
   const mounts: Record<string, DifyVFS> = {}
   for (const m of target.mounts) {
     mounts[m.path] = new DifyVFS({
@@ -2659,7 +2659,7 @@ async function openHttp(target: Target): Promise<Open> {
   // Imported here rather than at the top of the file, because this module is
   // loaded for every target. See the eslint rule in integ/eslint.config.js.
   const { httpFake } = await import('../../../../world/typescript/src/services/http/fake.ts')
-  const server = await startKitFake(httpFake, { fixtureRoot: join(integRoot(), 'fixtures') })
+  const server = await startFake(httpFake, { fixtureRoot: join(integRoot(), 'fixtures') })
   process.env.HTTP_ENDPOINT = server.endpoint
   const mounts: Record<string, RAMVFS | [RAMVFS, MountMode]> = {}
   for (const m of target.mounts) {

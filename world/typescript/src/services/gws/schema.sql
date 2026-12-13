@@ -39,7 +39,7 @@
 -- untenanted table, because rows every tenant shares would survive one
 -- tenant's reset and its next seed would read the previous run's state.
 
--- gws's clock, persisted rather than held in memory like the kit's. It has to
+-- gws's clock, persisted rather than held in memory like the engine's. It has to
 -- be: a fresh run is served by COPYING an already-seeded template file, and
 -- the seed advances the clock once per timestamped row. An in-memory clock
 -- would restart at the epoch in the copy while the copied rows already carry
@@ -47,7 +47,7 @@
 -- already exists. Same argument as Counter below, one field over.
 --
 -- `ticks` is the count, not the time: nowMs() is epochMs + ticks * TICK_MS,
--- which keeps the arithmetic identical to the kit's Clock and makes the stored
+-- which keeps the arithmetic identical to the engine's Clock and makes the stored
 -- value the thing that actually has to survive.
 --
 -- See rule 1 above for why the key is the tenant and not a literal 1.
@@ -58,7 +58,7 @@ CREATE TABLE "Meta" (
 );
 
 -- One counter per (tenant, kind): gws mints per-kind, so a new Doc does not
--- advance the next file id. A row rather than the kit's in-memory Minter for
+-- advance the next file id. A row rather than the engine's in-memory Minter for
 -- the reason Meta gives: a run served from a seeded template copy starts with
 -- the template's rows and would otherwise mint `f0001` a second time.
 CREATE TABLE "Counter" (

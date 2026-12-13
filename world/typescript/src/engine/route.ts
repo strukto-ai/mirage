@@ -34,14 +34,14 @@ export interface Ctx extends RouteMatch {
   json: () => JsonValue
 }
 
-export type KitHandler = (ctx: Ctx) => Promise<Reply> | Reply
+export type Handler = (ctx: Ctx) => Promise<Reply> | Reply
 
-export interface KitRoute {
+export interface Route {
   method: string
   path: string
   pattern: RegExp
   params: string[]
-  handler: KitHandler
+  handler: Handler
   write: boolean
 }
 
@@ -73,7 +73,7 @@ export function compilePath(path: string): { pattern: RegExp; params: string[] }
       return '([^/]+)'
     })
   // No `/?` here. A vendor API answers the path it documents, not that path
-  // with a trailing slash, and the fakes this kit replaces 404'd on one. The
+  // with a trailing slash, and the fakes this engine replaces 404'd on one. The
   // permissive spelling made every route match both, which is a divergence on
   // every service at once (discord's /users/@me/guilds/ was 200 here and 404
   // on the python fake). A fake that genuinely wants both declares both.
@@ -83,9 +83,9 @@ export function compilePath(path: string): { pattern: RegExp; params: string[] }
 export function route(
   method: string,
   path: string,
-  handler: KitHandler,
+  handler: Handler,
   opts: { write?: boolean } = {},
-): KitRoute {
+): Route {
   const { pattern, params } = compilePath(path)
   return {
     method: method.toUpperCase(),
@@ -98,16 +98,16 @@ export function route(
 }
 
 export interface Matched {
-  spec: KitRoute
+  spec: Route
   params: Record<string, string>
 }
 
 export class Router {
-  private readonly routes: KitRoute[]
+  private readonly routes: Route[]
   private readonly queues = new Map<string, Promise<unknown>>()
   private readonly readers = new Map<string, Set<Promise<unknown>>>()
 
-  constructor(routes: KitRoute[]) {
+  constructor(routes: Route[]) {
     this.routes = routes
   }
 
@@ -138,7 +138,7 @@ export class Router {
   }
 
   // Generalizes the per-workspace serialize() the notion fake carried before
-  // it moved onto the kit. One event loop answers every
+  // it moved onto the engine. One event loop answers every
   // request, so two writes to the same rows interleave at any await: both
   // read, both write back, the later one silently drops the earlier change.
   //

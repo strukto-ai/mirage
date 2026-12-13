@@ -15,7 +15,7 @@
 import { DropboxAccessor } from '../../../src/accessor/dropbox.ts'
 import { DropboxTokenManager } from '../../../src/core/dropbox/client.ts'
 import type { JsonValue } from '../../../src/types.ts'
-import { Run } from '../../fixtures/kit_fake.ts'
+import { Run } from '../../fixtures/simworld_server.ts'
 
 const TOKEN = 'unit'
 

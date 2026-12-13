@@ -12,14 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Fake } from '../../kit/index.ts'
+import type { Fake } from '../../engine/index.ts'
 import { config } from './config.ts'
 import { httpRoutes } from './routes.ts'
 
 export const httpFake: Fake = {
   config,
   // `responses` de-pluralizes to `response`, which is not what the model is
-  // called: every kit schema carries the vendor prefix.
+  // called: every engine schema carries the vendor prefix.
   seedRoots: { responses: 'HttpResponse' },
   routes: httpRoutes,
 }

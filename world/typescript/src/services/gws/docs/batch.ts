@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { JsonValue, Reply } from '../../../kit/index.ts'
+import type { JsonValue, Reply } from '../../../engine/index.ts'
 import { touchNative } from '../drive/item.ts'
 import type { GwsState } from '../store/state.ts'
 import { asBool, asNum, asObj, asStr, asStrArr } from '../wire/json.ts'

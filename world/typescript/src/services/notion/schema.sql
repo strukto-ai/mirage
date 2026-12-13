@@ -1,6 +1,6 @@
 -- Schema for the notion fake (world/typescript/src/services/notion/, fixtures/notion/v1/).
 -- One SQLite file per run, one `tenant` column per row, exactly as every other
--- kit schema: a tenant here is a Notion WORKSPACE, reached with its own token.
+-- schema: a tenant here is a Notion WORKSPACE, reached with its own token.
 --
 -- The tables are flat columns with no foreign key on purpose. A Notion
 -- page's parent may be a page, a database, a data source or the workspace

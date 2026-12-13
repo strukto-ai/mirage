@@ -12,9 +12,18 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { count, create, first, insert, matched, remove, select, update } from '../../kit/index.ts'
+import {
+  count,
+  create,
+  first,
+  insert,
+  matched,
+  remove,
+  select,
+  update,
+} from '../../engine/index.ts'
 import { type Db } from './store.ts'
-import type { Ctx, JsonValue, KitRoute } from '../../kit/index.ts'
+import type { Ctx, JsonValue, Route } from '../../engine/index.ts'
 import { API_PREFIXES, DEFAULT_LOGIN, INSTALLATION_ACCOUNT, REPO_DATE } from './config.ts'
 import { commitHistory } from './compare.ts'
 import {
@@ -521,7 +530,7 @@ async function nextRepoSeq(db: Db, tenant: string): Promise<number> {
   return rows.length === 0 ? 0 : Math.max(...rows.map((r) => r.seq)) + 1
 }
 
-export function repoRoutes(): KitRoute[] {
+export function repoRoutes(): Route[] {
   return everywhere(API_PREFIXES, (p) => [
     route(
       'GET',
@@ -548,7 +557,7 @@ export function repoRoutes(): KitRoute[] {
     // The API root, so a client probing it gets "this is a GitHub API" rather
     // than a 404, which reads as the host not being there at all.
     // The python fake registers the root as "/" bare and as "/api/v3/" with a
-    // trailing slash, and the kit router matches a path exactly, so the two
+    // trailing slash, and the engine router matches a path exactly, so the two
     // spellings are not interchangeable.
     // The URL map is built from the bare origin at BOTH spellings: the python
     // fake answers its own base URL, which never carried the Enterprise prefix,
@@ -996,7 +1005,7 @@ async function dropRepo(db: Db, tenant: string, repo: RepoRow): Promise<void> {
   await handOff(db, tenant, repo)
   const fullName = repo.fullName
   const where = { tenant, repo: fullName }
-  // In dependency order, deepest first, for the same reason the kit's own
+  // In dependency order, deepest first, for the same reason the engine's own
   // scoped reset derives its order rather than declaring one. A staged entry
   // and a staged directory carry their repository, so the walk reaches them
   // too, and never another repository's rows under the same tree sha.

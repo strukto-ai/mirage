@@ -15,7 +15,7 @@
 import { BoxAccessor } from '../../../src/accessor/box.ts'
 import { BoxTokenManager } from '../../../src/core/box/client.ts'
 import type { JsonValue } from '../../../src/types.ts'
-import { Run } from '../../fixtures/kit_fake.ts'
+import { Run } from '../../fixtures/simworld_server.ts'
 
 const TOKEN = 'unit'
 

@@ -18,7 +18,7 @@ import type { GoogleApiAccessor } from '../../accessor/google_api.ts'
 import { DirListing, FileStat, FileType, PathSpec } from '../../types.ts'
 import { ManualClock } from '../../utils/clock.ts'
 import { DOCS_WORDS } from '../../utils/generated/google_vocabulary.ts'
-import { serve, type JsonValue } from '../../../tests/fixtures/kit_fake.ts'
+import { serve, type JsonValue } from '../../../tests/fixtures/simworld_server.ts'
 import { FILES, GoogleAccount, UNTIL_CLEARED } from '../../../tests/core/google/account.ts'
 import { driveQueries, filesContaining } from './search.ts'
 

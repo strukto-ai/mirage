@@ -18,7 +18,7 @@ import { mountKey } from '@struktoai/mirage-core/utils/key_prefix'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import type { HfBucketsAccessor } from '../../accessor/hf_buckets.ts'
 import { HfHubError } from '@struktoai/mirage-core/core/hf_hub/client'
-import { serve } from '../../../../core/tests/fixtures/kit_fake.ts'
+import { serve } from '../../../../core/tests/fixtures/simworld_server.ts'
 import { CDN, HfBucket } from '../../../tests/fixtures/hf_bucket.ts'
 import { read } from './read.ts'
 

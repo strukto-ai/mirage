@@ -21,7 +21,7 @@ import pytest_asyncio
 
 from mirage.accessor.databricks_volume import DatabricksVolumeAccessor
 from mirage.vfs.databricks_volume import DatabricksVolumeConfig
-from tests.fixtures.kit_fake import Run, run_token
+from tests.fixtures.simworld_server import Run, run_token
 
 ROOT = "/Volumes/main/default/agent_files/root"
 FILES = "/api/2.0/fs/files/*tail"
@@ -178,7 +178,7 @@ class DatabricksVolume:
             route (str): ``FILES`` or ``DIRS``.
         """
         prefix = FILES_PREFIX if route == FILES else DIRS_PREFIX
-        listed = await self.run.call("GET", "/_kit/requests")
+        listed = await self.run.call("GET", "/_world/requests")
         return [
             unquote(r["path"]).removeprefix(prefix)
             for r in listed["requests"]

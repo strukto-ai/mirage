@@ -18,13 +18,13 @@ import { join } from 'node:path'
 import type { TestProject } from 'vitest/node'
 
 /**
- * The directory the run's kit fakes are found through, and their end. A run
- * that asks for no fake starts none: `serve` (kit_fake.ts) starts one the
+ * The directory the run's fakes are found through, and their end. A run
+ * that asks for no fake starts none: `serve` (simworld_server.ts) starts one the
  * first time a test file asks, and every other file reads its origin here.
  */
 export default function setup(project: TestProject): () => void {
-  const dir = mkdtempSync(join(tmpdir(), 'kit-fake-'))
-  project.provide('kitFakeDir', dir)
+  const dir = mkdtempSync(join(tmpdir(), 'simworld-server-'))
+  project.provide('simworldDir', dir)
   return () => {
     for (const name of readdirSync(dir)) {
       if (!name.endsWith('.pid')) continue

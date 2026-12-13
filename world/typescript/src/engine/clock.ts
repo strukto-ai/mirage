@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 export const TICK_MS = 1000
-export const CLOCK_PATH = '/_kit/clock'
+export const CLOCK_PATH = '/_world/clock'
 
 // The instants RFC 3339's four-digit years spell, which a running clock may
 // start from: running on from the last of them for longer than any run lasts

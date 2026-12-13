@@ -14,13 +14,13 @@
 
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { KitError } from './kit/errors.ts'
+import { SimworldError } from './engine/errors.ts'
 import { SRC, fixtures } from './paths.ts'
 
-// One runner for every selftest: `selftest kit`, `selftest launcher`, or
+// One runner for every selftest: `selftest engine`, `selftest launcher`, or
 // `selftest <service> --fixture-root <dir>`. A selftest asserts as it loads,
 // so running one is importing it; one that exports `selftest` instead is
-// called with the fixture root. The kit's own carries its fixtures; every
+// called with the fixture root. The engine's own carries its fixtures; every
 // other one reads the fixture root the command line names (paths.ts).
 function selftests(): string[] {
   return readdirSync(join(SRC, 'services'))
@@ -30,7 +30,7 @@ function selftests(): string[] {
 }
 
 const name = process.argv[2]
-if (name === 'kit') await import('./kit/selftest/run.ts')
+if (name === 'engine') await import('./engine/selftest/run.ts')
 else if (name === 'launcher') await import('./launcher/selftest.ts')
 else if (name !== undefined && selftests().includes(name)) {
   const loaded = (await import(`./services/${name.replaceAll('-', '_')}/selftest.ts`)) as {
@@ -38,7 +38,7 @@ else if (name !== undefined && selftests().includes(name)) {
   }
   await loaded.selftest?.(fixtures())
 } else {
-  throw new KitError(
-    `selftest takes one of: kit, launcher, ${selftests().join(', ')}; got ${String(name)}`,
+  throw new SimworldError(
+    `selftest takes one of: engine, launcher, ${selftests().join(', ')}; got ${String(name)}`,
   )
 }

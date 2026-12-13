@@ -23,7 +23,7 @@ import type { Deny, VfsResultContext } from '@struktoai/mirage-core/policy/types
 import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Workspace } from '../workspace.ts'
-import { serve } from '../../../core/tests/fixtures/kit_fake.ts'
+import { serve } from '../../../core/tests/fixtures/simworld_server.ts'
 import { BoxAccount, TOKEN as BOX_TOKEN } from '../../tests/vfs/fixtures/box.ts'
 import { DropboxAccount, TOKEN as DROPBOX_TOKEN } from '../../tests/vfs/fixtures/dropbox.ts'
 import { buildVfs } from './registry.ts'

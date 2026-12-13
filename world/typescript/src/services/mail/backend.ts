@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { checkName } from '../../kit/index.ts'
-import type { Runtime } from '../../kit/index.ts'
+import { checkName } from '../../engine/index.ts'
+import type { Runtime } from '../../engine/index.ts'
 import { INBOX, mailDomain, splitAddress } from './config.ts'
 import {
   appendMessage,

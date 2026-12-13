@@ -14,5 +14,5 @@
 
 import type { DatabaseSync } from 'node:sqlite'
 
-// The run's database (kit sql.ts), which the store reads and writes.
+// The run's database (engine sql.ts), which the store reads and writes.
 export type Db = DatabaseSync

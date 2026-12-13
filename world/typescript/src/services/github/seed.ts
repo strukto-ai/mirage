@@ -15,10 +15,10 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 
-import { SeedError } from '../../kit/index.ts'
-import type { JsonValue } from '../../kit/index.ts'
+import { SeedError } from '../../engine/index.ts'
+import type { JsonValue } from '../../engine/index.ts'
 import type { DatabaseSync } from 'node:sqlite'
-import { count, first, insert, select } from '../../kit/index.ts'
+import { count, first, insert, select } from '../../engine/index.ts'
 import { workflowsOf } from './actions.ts'
 import { addBranch, allRepos, resolveRef } from './store.ts'
 import type { Db, RepoRow } from './store.ts'

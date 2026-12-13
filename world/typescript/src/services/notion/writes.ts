@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { count, exec, first, insert, matched, remove, select, update } from '../../kit/index.ts'
+import { count, exec, first, insert, matched, remove, select, update } from '../../engine/index.ts'
 import { type Db } from './store.ts'
 import {
   BLOCK_TYPES,
@@ -21,7 +21,7 @@ import {
   validatePayload,
   validation,
 } from './blocks.ts'
-import type { Cell, Ctx, Minter, Reply } from '../../kit/index.ts'
+import type { Cell, Ctx, Minter, Reply } from '../../engine/index.ts'
 import { DATA_SOURCE_VERSION, MAX_PAGE_SIZE } from './config.ts'
 import {
   fillSchema,

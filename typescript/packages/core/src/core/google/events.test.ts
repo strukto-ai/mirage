@@ -18,7 +18,7 @@ import { mountKey } from '../../utils/key_prefix.ts'
 import { MIME } from '../gdocs/constants.ts'
 import { makeFilename } from '../../vfs/gdocs/doc_entry.ts'
 import { GDocsVFS } from '../../vfs/gdocs/gdocs.ts'
-import { serve, type JsonValue } from '../../../tests/fixtures/kit_fake.ts'
+import { serve, type JsonValue } from '../../../tests/fixtures/simworld_server.ts'
 import { GoogleAccount } from '../../../tests/core/google/account.ts'
 
 const ROOT = new PathSpec({

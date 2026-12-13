@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { route, unroutedLine } from '../../kit/index.ts'
-import type { Ctx, KitHandler, KitRoute, Reply } from '../../kit/index.ts'
+import { route, unroutedLine } from '../../engine/index.ts'
+import type { Ctx, Handler, Route, Reply } from '../../engine/index.ts'
 import { config } from './config.ts'
 import {
   blockChildren,
@@ -51,31 +51,31 @@ import { apiError } from './wire.ts'
 import { completeUpload, createUpload, getUpload, listUploads, sendUpload } from './uploads.ts'
 
 // Every route is behind the token check, so it is applied once here rather
-// than as a first line in every handler. The kit's tenant fallback is
+// than as a first line in every handler. The engine's tenant fallback is
 // deliberately permissive (an unreadable vendor token asks for nothing and
 // gets the default tenant); Notion is not, and answers 401.
-function guarded(handler: KitHandler): KitHandler {
+function guarded(handler: Handler): Handler {
   return async (ctx: Ctx): Promise<Reply> => unauthorized(ctx) ?? (await handler(ctx))
 }
 
-function get(path: string, handler: KitHandler): KitRoute {
+function get(path: string, handler: Handler): Route {
   return route('GET', path, guarded(handler))
 }
 
-function write(method: string, path: string, handler: KitHandler): KitRoute {
+function write(method: string, path: string, handler: Handler): Route {
   return route(method, path, guarded(handler), { write: true })
 }
 
 // A path no route matches, answered the way live Notion answers one (a
-// trailing-slash `POST /v1/pages/` gets exactly this). The kit's own reply is a
+// trailing-slash `POST /v1/pages/` gets exactly this). The engine's own reply is a
 // 404 in its own shape, which a client reads as "that page does not exist"
 // about a page it has just read. It is behind the token check like every
 // route, so a caller with no token cannot tell a path that exists from one
-// that does not. The stderr line is the kit's `unrouted` line, written here
-// because reaching this route means the kit's `unrouted`, which normally
+// that does not. The stderr line is the engine's `unrouted` line, written here
+// because reaching this route means the engine's `unrouted`, which normally
 // writes it and which CI greps for, never ran. Declared LAST, so every real
 // route wins.
-function catchAll(): KitRoute[] {
+function catchAll(): Route[] {
   return ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((method) =>
     route(
       method,
@@ -88,7 +88,7 @@ function catchAll(): KitRoute[] {
   )
 }
 
-export function notionRoutes(): KitRoute[] {
+export function notionRoutes(): Route[] {
   return [
     get('/v1/users/me', whoami),
     get('/v1/users/:id', retrieveUser),
@@ -106,7 +106,7 @@ export function notionRoutes(): KitRoute[] {
     get('/v1/file_uploads/:id', getUpload),
     // A query is a POST that reads. It carries its filter in a body, which is
     // why it cannot be a GET, but it must not join the write queue either: the
-    // kit already makes a read WAIT for pending writes without queueing behind
+    // engine already makes a read WAIT for pending writes without queueing behind
     // other reads, which is exactly what a query wants.
     route('POST', '/v1/search', guarded(search)),
     route('POST', '/v1/data_sources/:id/query', guarded(queryDataSource)),

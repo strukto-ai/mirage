@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { all, one, route } from '../../kit/index.ts'
-import type { Ctx, JsonValue, KitHandler, KitRoute, Reply } from '../../kit/index.ts'
+import { all, one, route } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Handler, Route, Reply } from '../../engine/index.ts'
 import { DEFAULT_PAGE_SIZE } from './config.ts'
 import { asObject, floatOf, intOf, memoryJson, scoredJson } from './wire.ts'
 import type { MemoryRow } from './wire.ts'
@@ -97,15 +97,15 @@ async function getMemory(ctx: Ctx): Promise<Reply> {
 
 // The mem0 client sends a TRAILING SLASH on every collection URL (`/v1/ping/`,
 // `/v3/memories/`), which the aiohttp fake this replaces absorbed with one
-// `request.path.rstrip("/")`. The kit router matches a route exactly, on
+// `request.path.rstrip("/")`. The engine router matches a route exactly, on
 // purpose -- a vendor answers the path it documents and the permissive
 // spelling made every route match both on every service at once -- so a fake
 // that genuinely wants both declares both, which is what this does.
-function both(method: string, path: string, handler: KitHandler): KitRoute[] {
+function both(method: string, path: string, handler: Handler): Route[] {
   return [route(method, path, handler), route(method, `${path}/`, handler)]
 }
 
-export function mem0Routes(): KitRoute[] {
+export function mem0Routes(): Route[] {
   return [
     ...both('GET', '/v1/ping', ping),
     ...both('POST', '/v3/memories', listMemories),

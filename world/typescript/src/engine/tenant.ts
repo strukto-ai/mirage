@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { randomUUID } from 'node:crypto'
-import type { KitConfig } from './config.ts'
+import type { FakeConfig } from './config.ts'
 import { TenantError } from './errors.ts'
 import type { TenantKind } from './types.ts'
 
@@ -156,7 +156,7 @@ export function resolveTenant(
 // Opt-in credential transport: named captures keep the private run separate
 // from a vendor-visible tenant. Explicit path/header/query selectors win.
 export function resolveIdentity(
-  config: KitConfig,
+  config: FakeConfig,
   headers: Headers,
   url: URL,
   fromPath?: string,

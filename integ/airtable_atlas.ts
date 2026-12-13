@@ -17,8 +17,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { start, writeFixture } from '../world/typescript/src/kit/index.ts'
-import type { JsonValue } from '../world/typescript/src/kit/index.ts'
+import { start, writeFixture } from '../world/typescript/src/engine/index.ts'
+import type { JsonValue } from '../world/typescript/src/engine/index.ts'
 import { airtableFake } from '../world/typescript/src/services/airtable/fake.ts'
 
 type Json = Record<string, JsonValue>

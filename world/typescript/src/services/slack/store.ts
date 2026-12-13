@@ -13,11 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
-import { BYTES, all, bytes, exec, one, transaction } from '../../kit/index.ts'
+import { BYTES, all, bytes, exec, one, transaction } from '../../engine/index.ts'
 import { BOT_USER_ID } from './config.ts'
 import type { ChannelRow, FileRow, UserRow } from './wire.ts'
 
-// The run's file over node:sqlite (kit sql.ts), on the tables schema.sql
+// The run's file over node:sqlite (engine sql.ts), on the tables schema.sql
 // declares. Rows come back with every column, booleans as booleans.
 export type Db = DatabaseSync
 

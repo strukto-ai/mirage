@@ -70,7 +70,7 @@ def _hook(notion: NotionWorkspace) -> NotionEventHook:
 
 async def _lookups(notion: NotionWorkspace) -> list[str]:
     """The id of each page, database and data source the hook looked up."""
-    listed = await notion.run.call("GET", "/_kit/requests")
+    listed = await notion.run.call("GET", "/_world/requests")
     return [
         r["path"].rsplit("/", 1)[-1]
         for r in listed["requests"]

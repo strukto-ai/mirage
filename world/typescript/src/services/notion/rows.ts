@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-// A row of each table, as the kit's `select` reads it (schema.sql).
+// A row of each table, as the engine's `select` reads it (schema.sql).
 
 export interface NotionMeta {
   tenant: string

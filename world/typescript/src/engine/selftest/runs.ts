@@ -101,7 +101,7 @@ export async function runLifecycleTests(): Promise<void> {
     assert.equal((await runtime.reset({ run: 'a', tenants: ['ws'] })).seeded[0]?.rows.Card, 3)
     await assert.rejects(runtime.reset({ run: 'a', fixture: 'missing' }))
     assert.equal((await runtime.reset({ run: 'a', tenants: ['ws'] })).seeded[0]?.rows.Card, 3)
-    const health = await (await fetch(`${endpoint}/_kit/health`)).json()
+    const health = await (await fetch(`${endpoint}/_world/health`)).json()
     assert.deepEqual(health, { ok: true, service: 'selftest', runs: 3 })
 
     const oldState = runtime.state('a')
@@ -134,11 +134,11 @@ export async function runLifecycleTests(): Promise<void> {
       'drop forgets fixture',
     )
     assert.notEqual(runtime.pool.sql('a'), oldDb)
-    const deleted = await fetch(`${endpoint}/_kit/runs/a`, { method: 'DELETE' })
+    const deleted = await fetch(`${endpoint}/_world/runs/a`, { method: 'DELETE' })
     assert.equal(deleted.status, 204)
-    assert.equal((await fetch(`${endpoint}/_kit/runs/a`, { method: 'DELETE' })).status, 204)
+    assert.equal((await fetch(`${endpoint}/_world/runs/a`, { method: 'DELETE' })).status, 204)
     assert.equal(
-      (await fetch(`${endpoint}/_kit/runs/bad%2Fname`, { method: 'DELETE' })).status,
+      (await fetch(`${endpoint}/_world/runs/bad%2Fname`, { method: 'DELETE' })).status,
       400,
     )
     assert.equal(count(runtime.pool.sql('b'), 'Card', 'tenant = ?', 'ws'), 1)

@@ -28,14 +28,14 @@
 --     does not exist until the last one, so the partial bytes have to live
 --     somewhere between them. They live here rather than in a module-level Map
 --     because state in memory is what stops a fake from having per-run
---     persistence -- the same reason gws is being moved onto this kit.
+--     persistence -- the same reason gws is being moved onto this engine.
 --
 -- `tenant` is a constant here: Cloud Storage reached through
 -- STORAGE_EMULATOR_HOST is unauthenticated, so there is no credential to read
--- an account off and no `tenantFromBearer`. Runs separate on the kit's
+-- an account off and no `tenantFromBearer`. Runs separate on the engine's
 -- `/_run/<id>` path prefix instead, which survives the trip because it is part
 -- of the base URL the client is handed. The column is still present on every
--- table, because a table without one blocks a scoped /reset outright (see kit
+-- table, because a table without one blocks a scoped /reset outright (see engine
 -- `untenanted`).
 
 CREATE TABLE "GcsBucket" (

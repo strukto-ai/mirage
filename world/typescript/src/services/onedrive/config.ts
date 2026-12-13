@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { parseConfig, schemaBeside } from '../../kit/index.ts'
+import { parseConfig, schemaBeside } from '../../engine/index.ts'
 
 export const config = parseConfig({
   service: 'onedrive',
@@ -21,7 +21,7 @@ export const config = parseConfig({
   tenantKind: 'pk-column',
   tenantFromBearer: true,
   // Real Graph accepts simple PUTs up to 4 MiB and a session above that; the
-  // kit's default already clears both.
+  // engine's default already clears both.
   mintFormat: '{kind}{n}',
 })
 

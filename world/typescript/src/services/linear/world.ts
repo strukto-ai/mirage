@@ -13,11 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
-import { all, exec, one } from '../../kit/sql.ts'
+import { all, exec, one } from '../../engine/sql.ts'
 import type { Refs } from './nodes.ts'
 import type { Cycle, Label, Project, Team, User, WorkflowState } from './rows.ts'
 
-// The run's file over node:sqlite (kit sql.ts), on the tables schema.sql
+// The run's file over node:sqlite (engine sql.ts), on the tables schema.sql
 // declares. Every read states its WHERE and ORDER BY, so rows that tie on seq
 // come back in one order.
 export type Db = DatabaseSync

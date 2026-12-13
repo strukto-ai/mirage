@@ -13,10 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { SQLInputValue } from 'node:sqlite'
-import { all, exec, one } from '../../kit/sql.ts'
-import { stem } from '../../kit/words.ts'
-import type { Ctx } from '../../kit/route.ts'
-import type { JsonValue, Reply } from '../../kit/types.ts'
+import { all, exec, one } from '../../engine/sql.ts'
+import { stem } from '../../engine/words.ts'
+import type { Ctx } from '../../engine/route.ts'
+import type { JsonValue, Reply } from '../../engine/types.ts'
 import { URL_KEY, WRITE_STAMP } from './config.ts'
 import { slugOf } from './slug.ts'
 import {

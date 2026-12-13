@@ -25,7 +25,7 @@ export type { JsonValue } from '@struktoai/simworld/client'
 
 declare module 'vitest' {
   export interface ProvidedContext {
-    kitFakeDir: string
+    simworldDir: string
   }
 }
 
@@ -39,13 +39,13 @@ const START_MS = 20_000
  *
  * The fake is the one the integ battery runs against, on a port of its own.
  * The first test file to ask starts it and every file reads the line it
- * announces; the run's teardown (kit_fake_setup.ts) stops it. A bearer token of
+ * announces; the run's teardown (simworld_server_setup.ts) stops it. A bearer token of
  * `runToken`'s shape names its run and tenant; any other routes as before.
  * A fake that exits before it announces fails every asker at once, with its
  * status; one still starting after `START_MS` fails as slow, not as missing.
  */
 export async function serve(service: string): Promise<string> {
-  const dir = inject('kitFakeDir')
+  const dir = inject('simworldDir')
   const announced = join(dir, `${service}.out`)
   const ended = join(dir, `${service}.exit`)
   try {

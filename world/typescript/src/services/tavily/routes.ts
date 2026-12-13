@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { all, one, route } from '../../kit/index.ts'
-import type { Ctx, JsonValue, KitHandler, KitRoute, Reply } from '../../kit/index.ts'
+import { all, one, route } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Handler, Route, Reply } from '../../engine/index.ts'
 import { API_KEY } from './config.ts'
 import {
   RESPONSE_TIME,
@@ -57,7 +57,7 @@ function authorized(ctx: Ctx): boolean {
   return ctx.headers.authorization === `Bearer ${API_KEY}`
 }
 
-function guarded(handler: KitHandler): KitHandler {
+function guarded(handler: Handler): Handler {
   return (ctx) => (authorized(ctx) ? handler(ctx) : { status: 401, body: errorBody(UNAUTHORIZED) })
 }
 
@@ -259,7 +259,7 @@ function getResearch(ctx: Ctx): Reply {
   return { status: 200, body: reply }
 }
 
-export function tavilyRoutes(): KitRoute[] {
+export function tavilyRoutes(): Route[] {
   return [
     route('POST', '/search', guarded(search)),
     route('POST', '/extract', guarded(extract)),

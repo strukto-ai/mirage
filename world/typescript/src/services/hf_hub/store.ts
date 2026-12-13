@@ -13,13 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync } from 'node:sqlite'
-import { BYTES, all, bytes, exec, one } from '../../kit/index.ts'
-import type { Minter } from '../../kit/index.ts'
+import { BYTES, all, bytes, exec, one } from '../../engine/index.ts'
+import type { Minter } from '../../engine/index.ts'
 import { DEFAULT_REVISION } from './config.ts'
 import { gitOid, repoKey, type Blob, type Ref, type Repo } from './wire.ts'
-import { rstripSlash } from '../../kit/index.ts'
+import { rstripSlash } from '../../engine/index.ts'
 
-// The run's file over node:sqlite (kit sql.ts), on the tables schema.sql
+// The run's file over node:sqlite (engine sql.ts), on the tables schema.sql
 // declares. Rows come back with every column.
 export type Db = DatabaseSync
 

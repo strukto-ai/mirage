@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { all, exec, one, resolveIdentity, TenantError } from '../../kit/index.ts'
-import type { Runtime } from '../../kit/index.ts'
+import { all, exec, one, resolveIdentity, TenantError } from '../../engine/index.ts'
+import type { Runtime } from '../../engine/index.ts'
 import type { Identity, MailBackend, MailStore, Voice } from '../mail/backend.ts'
 import type { MailboxRow, MessageRow as MailRow } from '../mail/store.ts'
 import { INBOX } from '../mail/config.ts'

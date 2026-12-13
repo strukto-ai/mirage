@@ -25,7 +25,7 @@ import type { StaleWriteError } from '../../errors/types.ts'
 import { PathSpec } from '../../types.ts'
 import type { JsonValue } from '../../types.ts'
 import { DropboxAccount } from '../../../tests/core/dropbox/account.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import {
   MAX_SEARCH_MATCHES,
   SEARCH_PAGE,

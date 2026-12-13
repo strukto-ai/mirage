@@ -12,14 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Fake } from '../../kit/index.ts'
+import type { Fake } from '../../engine/index.ts'
 import { config } from './config.ts'
 import { difyRoutes } from './routes.ts'
 
 export const difyFake: Fake = {
   config,
   // `documents` de-pluralizes to `document` and `retrievalRules` to
-  // `retrievalRule`; neither is what the model is called, because every kit
+  // `retrievalRule`; neither is what the model is called, because every engine
   // schema carries the vendor prefix.
   seedRoots: {
     documents: 'DifyDocument',

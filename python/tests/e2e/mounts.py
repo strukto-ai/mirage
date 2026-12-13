@@ -22,7 +22,7 @@ from mirage.vfs.redis import RedisVFS
 from mirage.vfs.s3 import S3VFS, S3Config
 from mirage.vfs.ssh import SSHVFS, SSHConfig
 from tests.fixtures.google_account import GoogleAccount
-from tests.fixtures.kit_fake import LoopThread
+from tests.fixtures.simworld_server import LoopThread
 from tests.fixtures.ssh_run import sftp_only_connection
 from tests.vfs.ssh.test_ssh_commands import MockSFTPClient
 

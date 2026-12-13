@@ -13,11 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync } from 'node:sqlite'
-import { BYTES, all, bytes, exec, one } from '../../kit/index.ts'
-import type { Minter } from '../../kit/index.ts'
+import { BYTES, all, bytes, exec, one } from '../../engine/index.ts'
+import type { Minter } from '../../engine/index.ts'
 import { dirname, type Item } from './wire.ts'
 
-// The run's file over node:sqlite (kit sql.ts), on the tables schema.sql
+// The run's file over node:sqlite (engine sql.ts), on the tables schema.sql
 // declares. A BOOLEAN column holds 0 or 1.
 type Db = DatabaseSync
 

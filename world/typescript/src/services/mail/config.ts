@@ -12,28 +12,28 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { KitError, parseConfig, schemaBeside } from '../../kit/index.ts'
+import { SimworldError, parseConfig, schemaBeside } from '../../engine/index.ts'
 
 // This fake serves no HTTP routes of its own: it speaks IMAP and SMTP on two
-// sockets of their own, and the kit's server answers only /reset and health.
-// Everything else the kit gives -- the per-run SQLite file, the tenant column,
+// sockets of their own, and the engine's server answers only /reset and health.
+// Everything else the engine gives -- the per-run SQLite file, the tenant column,
 // the seeder, the write queue -- applies unchanged, which is the whole reason
 // the line protocol is worth writing rather than running GreenMail.
 export const config = parseConfig({
   service: 'mail',
   schema: schemaBeside(import.meta.url),
-  // The kit's HTTP port. IMAP and SMTP take their own, below.
+  // The engine's HTTP port. IMAP and SMTP take their own, below.
   defaultPort: 5085,
   tenantKind: 'pk-column',
 })
 
-// The two line-protocol ports, which are separate from the kit's HTTP one and
+// The two line-protocol ports, which are separate from the engine's HTTP one and
 // are moved together with it by --imap-port / --smtp-port. The defaults are
 // GreenMail's, so a harness that already points at 3143/3025 keeps working.
 export const DEFAULT_IMAP_PORT = 3143
 export const DEFAULT_SMTP_PORT = 3025
 
-// The one flag this fake reads beyond the kit's own and its arms' ports. The
+// The one flag this fake reads beyond the engine's own and its arms' ports. The
 // fake declares it (`flags`), so a launch that names it is accepted and one
 // that misspells it is refused.
 export const MAIL_DOMAIN_FLAG = '--mail-domain'
@@ -49,7 +49,7 @@ export const DEFAULT_MAILBOXES = ['INBOX', 'Sent']
 export const INBOX = 'INBOX'
 
 // An account is addressed as `<local>@<domain>` on the wire and stored under
-// `<local>` as the kit's tenant, because the kit's names are
+// `<local>` as the engine's tenant, because the engine's names are
 // `[A-Za-z0-9][A-Za-z0-9._-]{0,63}` and an `@` is not in that set. Widening the
 // shared pattern for one fake would be the wrong repair: run and tenant names
 // ride URLs and path segments everywhere else.
@@ -83,7 +83,7 @@ export function mailDomain(argv: string[] = process.argv.slice(2)): string {
   const named =
     i === -1 ? (process.env.MIRAGE_MAIL_DOMAIN ?? DEFAULT_MAIL_DOMAIN) : (argv[i + 1] ?? '')
   if (!DOMAIN_RE.test(named)) {
-    throw new KitError(`${MAIL_DOMAIN_FLAG} takes a domain, got ${JSON.stringify(named)}`)
+    throw new SimworldError(`${MAIL_DOMAIN_FLAG} takes a domain, got ${JSON.stringify(named)}`)
   }
   return named
 }

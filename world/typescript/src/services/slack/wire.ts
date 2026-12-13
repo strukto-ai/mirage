@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Ctx, JsonValue } from '../../kit/index.ts'
+import type { Ctx, JsonValue } from '../../engine/index.ts'
 
 export interface Reaction {
   name: string

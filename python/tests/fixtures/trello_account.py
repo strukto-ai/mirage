@@ -19,7 +19,7 @@ import pytest_asyncio
 
 from mirage.accessor.trello import TrelloAccessor
 from mirage.core.trello.config import TrelloConfig
-from tests.fixtures.kit_fake import Run
+from tests.fixtures.simworld_server import Run
 
 KEY = "unit-key"
 TOKEN = "unit-token"
@@ -153,7 +153,7 @@ class TrelloAccount:
     async def lookups(self) -> list[str]:
         """Each workspace, board, card and list lookup since recording
         started: ``workspaces``, or ``board <id>`` and the like."""
-        listed = await self.run.call("GET", "/_kit/requests")
+        listed = await self.run.call("GET", "/_world/requests")
         named = []
         for r in listed["requests"]:
             name = LOOKUPS.get(r["route"]) if r["method"] == "GET" else None
@@ -170,7 +170,7 @@ class TrelloAccount:
             route (str): the route as the fake declares it.
             method (str): the HTTP method.
         """
-        listed = await self.run.call("GET", "/_kit/requests")
+        listed = await self.run.call("GET", "/_world/requests")
         return [
             r["path"]
             for r in listed["requests"]

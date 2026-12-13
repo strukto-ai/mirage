@@ -19,7 +19,7 @@
 --
 -- Every table carries `tenant` in its key (tenantKind 'pk-column'), although
 -- callers isolate by RUN (`/_run/<id>`, one SQLite file each), not by tenant:
--- the column is what buys a scoped /reset and the kit's seeded-template copy
+-- the column is what buys a scoped /reset and the engine's seeded-template copy
 -- for a fresh run.
 
 -- One row per tenant: the knobs a fixture sets for the whole world. pageCap is

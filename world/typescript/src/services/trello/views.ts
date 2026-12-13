@@ -13,10 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync } from 'node:sqlite'
-import { all, exec, one } from '../../kit/index.ts'
-import type { JsonValue, Reply } from '../../kit/index.ts'
+import { all, exec, one } from '../../engine/index.ts'
+import type { JsonValue, Reply } from '../../engine/index.ts'
 
-// The run's file over node:sqlite (kit sql.ts), on the tables schema.sql
+// The run's file over node:sqlite (engine sql.ts), on the tables schema.sql
 // declares, booleans read back as booleans.
 export type Db = DatabaseSync
 

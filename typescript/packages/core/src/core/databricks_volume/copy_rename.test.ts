@@ -21,7 +21,7 @@ import {
   ROOT,
   spec,
 } from '../../../tests/fixtures/databricks_volume.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { type FileStat, PathSpec } from '../../types.ts'
 import { makeResolveGlob } from '../../utils/glob_walk.ts'
 import { mountKey } from '../../utils/key_prefix.ts'

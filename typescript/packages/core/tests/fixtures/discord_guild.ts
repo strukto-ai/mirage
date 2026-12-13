@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { type JsonValue, Run } from './kit_fake.ts'
+import { type JsonValue, Run } from './simworld_server.ts'
 
 export const TOKEN = 'unit-bot-token'
 const FIXTURE = 'unit'
@@ -90,7 +90,7 @@ export interface DiscordFields extends DiscordOptions {
 /**
  * One Discord server on the integ Discord fake, in the world the unit fixture
  * seeds, as the bot reaches it, and the reads a test checks it by. Twin of
- * python/tests/fixtures/discord_guild.py. Kit-only, so node's tests use it
+ * python/tests/fixtures/discord_guild.py. It reaches only the fake, so node's tests use it
  * too; core's tests/core/discord/guild.ts adds a Mirage accessor.
  *
  * The world (integ/fixtures/discord/unit/): My Server (111) with general
@@ -118,7 +118,7 @@ export class DiscordGuild {
   }
 
   private async listed(): Promise<Listed['requests']> {
-    return (await this.run.call<Listed>('GET', '/_kit/requests')).requests
+    return (await this.run.call<Listed>('GET', '/_world/requests')).requests
   }
 
   /** A channel's messages of one UTC day, oldest first, as Discord answers. */

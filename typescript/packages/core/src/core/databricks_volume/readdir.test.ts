@@ -21,7 +21,7 @@ import {
   ROOT,
   spec,
 } from '../../../tests/fixtures/databricks_volume.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { DirListing, type FileStat, FileType } from '../../types.ts'
 import { readdir } from './readdir.ts'
 

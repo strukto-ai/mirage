@@ -14,7 +14,7 @@
 
 import type { JsonValue, Reply } from './types.ts'
 
-export const HOLDS_PATH = '/_kit/holds'
+export const HOLDS_PATH = '/_world/holds'
 
 export class HoldsBodyError extends Error {}
 

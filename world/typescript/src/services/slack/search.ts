@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Ctx, JsonValue, Reply } from '../../kit/index.ts'
+import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
 import { matchesWords, parseQuery, withinDates } from './query.ts'
 import type { ParsedQuery } from './query.ts'
 import { channels, filesSharedIn, messagesBy, sharesOf, users } from './store.ts'

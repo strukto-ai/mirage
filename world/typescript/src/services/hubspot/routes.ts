@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { all, exec, insert, one, route, transaction } from '../../kit/index.ts'
-import type { Ctx, JsonValue, KitHandler, KitRoute, Reply } from '../../kit/index.ts'
+import { all, exec, insert, one, route, transaction } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Handler, Route, Reply } from '../../engine/index.ts'
 import { PORTAL, TOKEN } from './config.ts'
 import { createdName, isRecord, KINDS, LINK_TYPES, modifiedName, PRIMARY, urlOf } from './kinds.ts'
 import type { LinkType } from './kinds.ts'
@@ -69,7 +69,7 @@ function invalid(message: string, more: Fields = {}): Reply {
 const unknownType = (kind: string): Reply =>
   refused(400, `Unable to infer object type from: ${kind}`)
 
-function guarded(handler: KitHandler): KitHandler {
+function guarded(handler: Handler): Handler {
   return (ctx) => {
     const sent = ctx.headers['content-type']
     if (sent !== undefined && !String(sent).startsWith('application/json')) return { status: 415 }
@@ -83,7 +83,7 @@ function guarded(handler: KitHandler): KitHandler {
   }
 }
 
-function typed(handler: KitHandler): KitHandler {
+function typed(handler: Handler): Handler {
   return guarded((ctx) => {
     const kind = [ctx.params.kind, ctx.params.to].find((k) => k !== undefined && !(k in KINDS))
     return kind === undefined ? handler(ctx) : unknownType(kind)
@@ -516,7 +516,7 @@ function property(ctx: Ctx): Reply {
   })
 }
 
-function pipelines(answer: (held: JsonValue[], ctx: Ctx) => Reply): KitHandler {
+function pipelines(answer: (held: JsonValue[], ctx: Ctx) => Reply): Handler {
   return typed((ctx) => {
     const kind = ctx.params.kind ?? ''
     if (PIPELINE_KINDS.includes(kind)) return answer(settings(ctx, `pipelines/${kind}`), ctx)
@@ -533,7 +533,7 @@ function pipelineOf(held: JsonValue[], ctx: Ctx): (Fields & { stages: JsonValue[
   return (held as (Fields & { stages: JsonValue[] })[]).find((row) => row.id === ctx.params.id)
 }
 
-export function hubspotRoutes(): KitRoute[] {
+export function hubspotRoutes(): Route[] {
   const objects = '/crm/v3/objects/:kind'
   const links = '/crm/v4/objects/:kind/:id/associations'
   const write = { write: true }

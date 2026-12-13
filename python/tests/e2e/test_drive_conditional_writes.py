@@ -116,7 +116,7 @@ class Drive:
 
     async def count(self, kind: str) -> int:
         """How many requests of ``kind`` Mirage has made."""
-        listed = await self.account.run.call("GET", "/_kit/requests")
+        listed = await self.account.run.call("GET", "/_world/requests")
         routes = set(ROUTES[self.kind][kind])
         return sum(
             (r["method"], r["route"]) in routes for r in listed["requests"]

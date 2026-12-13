@@ -12,10 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { route } from '../../kit/route.ts'
-import type { Ctx, KitRoute } from '../../kit/route.ts'
-import type { Fake } from '../../kit/base.ts'
-import type { Reply } from '../../kit/types.ts'
+import { route } from '../../engine/route.ts'
+import type { Ctx, Route } from '../../engine/route.ts'
+import type { Fake } from '../../engine/base.ts'
+import type { Reply } from '../../engine/types.ts'
 import { config } from './config.ts'
 import { OPS, errorsReply } from './ops.ts'
 import { PyError, pyDict, pyStrOr } from './pyval.ts'
@@ -36,7 +36,7 @@ const OP_RE = /(?:query|mutation)\s+([\p{L}\p{N}_]+)/u
 const graphql = async (ctx: Ctx): Promise<Reply> => {
   // A body the old fake could not read was a crash, not a refusal: it called
   // request.json() and then .get() on the result, so an empty body, a
-  // malformed one, and a JSON array all answered 500. The kit's envelope is
+  // malformed one, and a JSON array all answered 500. The engine's envelope is
   // that 500; only its body differs, and aiohttp's crash page is not JSON at
   // all so no shape could match it.
   if (ctx.body.length === 0) throw new PyError('request body is not JSON')
@@ -60,5 +60,5 @@ export const linearFake: Fake = {
   defaultTenants: ['default'],
   seedRoots: { states: 'WorkflowState', members: 'User' },
   afterSeed,
-  routes: (): KitRoute[] => [route('POST', '/graphql', graphql, { write: true })],
+  routes: (): Route[] => [route('POST', '/graphql', graphql, { write: true })],
 }

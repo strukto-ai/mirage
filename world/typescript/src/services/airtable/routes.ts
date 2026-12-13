@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { all, route, unroutedLine } from '../../kit/index.ts'
-import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
+import { all, route, unroutedLine } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { authenticate, baseFor, granted, onlyQuery, requireIds } from './access.ts'
 import { createComment, deleteComment, listComments, updateComment } from './comments.ts'
 import { BASES_PAGE, config } from './config.ts'
@@ -139,10 +139,10 @@ const baseSchema = guard(async (ctx: Ctx): Promise<Reply> => {
 })
 
 // A path no route matches, answered the vendor's way. The stderr line is the
-// kit's own `unrouted` line, written here because reaching this route means
-// the kit's `unrouted` -- which normally writes it, and which CI greps for --
+// engine's own `unrouted` line, written here because reaching this route means
+// the engine's `unrouted` -- which normally writes it, and which CI greps for --
 // never ran. Declared LAST, so every real route wins.
-function catchAll(): KitRoute[] {
+function catchAll(): Route[] {
   return ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].map((method) =>
     route(method, '/*rest', (ctx: Ctx) => {
       process.stderr.write(`${unroutedLine(config.service, method, ctx.url.pathname)}\n`)
@@ -154,7 +154,7 @@ function catchAll(): KitRoute[] {
 // Order matters twice: /v0/meta/... and /v0/bases/... must precede
 // /v0/:base/:table, which would otherwise read `meta` or `bases` as a base id
 // (and 404 it), and the catch-all must come last.
-export function airtableRoutes(): KitRoute[] {
+export function airtableRoutes(): Route[] {
   return [
     route('GET', '/v0/meta/whoami', whoami),
     route('GET', '/v0/meta/bases', listBases),

@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { parseConfig, schemaBeside } from '../../kit/index.ts'
+import { parseConfig, schemaBeside } from '../../engine/index.ts'
 
-// mintSharing and mintFormat are the kit defaults on purpose: this fake drew
+// mintSharing and mintFormat are the engine defaults on purpose: this fake drew
 // card and comment ids from ONE counter (crd_new_1 then cmt_new_2), so a
 // create-then-comment sequence numbers the same way on both hosts.
 export const config = parseConfig({

@@ -15,7 +15,7 @@
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 
-// A service's schema is its schema.sql and nothing beside it. What the kit
+// A service's schema is its schema.sql and nothing beside it. What the engine
 // needs to know of the tables (the seeder, a reset, a typed read, the README)
 // it asks SQLite, which has parsed that file already.
 

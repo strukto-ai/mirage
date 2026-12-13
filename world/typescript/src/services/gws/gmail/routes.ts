@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { JsonValue, KitRoute, Reply } from '../../../kit/index.ts'
+import type { JsonValue, Route, Reply } from '../../../engine/index.ts'
 import { route } from '../wire/route.ts'
 import { SYSTEM_LABELS } from '../store/state.ts'
 import type { GwsState } from '../store/state.ts'
@@ -238,7 +238,7 @@ function deleteMessage(ctx: GwsCtx): Reply {
   return noContent()
 }
 
-export function gmailRoutes(): KitRoute[] {
+export function gmailRoutes(): Route[] {
   return [
     ...threadRoutes(),
     route('GET', '/gmail/v1/users/me/labels', (ctx) =>

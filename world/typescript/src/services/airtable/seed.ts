@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { ResetBodyError, SeedError, all, insert, one, update } from '../../kit/index.ts'
-import type { JsonValue } from '../../kit/index.ts'
+import { ResetBodyError, SeedError, all, insert, one, update } from '../../engine/index.ts'
+import type { JsonValue } from '../../engine/index.ts'
 import { COMPUTED, DERIVED, coerce, compileIn } from './cells.ts'
 import type { WriteCtx } from './cells.ts'
 import { DEFAULT_PAGE_CAP } from './config.ts'
@@ -46,7 +46,7 @@ function need(ok: boolean, what: string): void {
 
 // `extras.pageCap` overrides the fixture's for one reset, so a battery can
 // page a table one record at a time without a second fixture. A bad extras
-// key is the caller's mistake, so it is the kit's 400, not a seed failure.
+// key is the caller's mistake, so it is the engine's 400, not a seed failure.
 function applyMeta(
   sql: Db,
   tenant: string,

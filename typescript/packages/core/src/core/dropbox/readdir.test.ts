@@ -24,7 +24,7 @@ vi.mock('./paths.ts', async (original) => {
 import { mountKey } from '../../utils/key_prefix.ts'
 import { type FileStat, FileType, PathSpec } from '../../types.ts'
 import { DropboxAccount } from '../../../tests/core/dropbox/account.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { checkPath } from './paths.ts'
 import { readdir } from './readdir.ts'
 

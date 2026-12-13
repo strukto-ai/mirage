@@ -20,4 +20,4 @@ RUN_TOKENS = "^run:(?<run>[^:]+):(?<tenant>[^:]+)$"
 ANNOUNCE_RE = re.compile(r"^([A-Z0-9_]+_URL)=(\S+)$")
 START_SECONDS = 20
 STOP_SECONDS = 5
-SETUP_HEADER = "X-Kit-Setup"
+SETUP_HEADER = "X-Simworld-Setup"

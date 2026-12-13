@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { exec, one } from '../../kit/index.ts'
-import type { Fake } from '../../kit/index.ts'
+import { exec, one } from '../../engine/index.ts'
+import type { Fake } from '../../engine/index.ts'
 import { config } from './config.ts'
 import { trelloRoutes } from './routes.ts'
 import type { Db } from './views.ts'
@@ -76,7 +76,7 @@ export const trelloFake: Fake = {
       resort(counts)
     }
   },
-  // PUT /_kit/rows writes the link rows and never runs afterSeed.
+  // PUT /_world/rows writes the link rows and never runs afterSeed.
   afterRows: (sql, tenants) => {
     for (const tenant of tenants) deriveMembers(sql, tenant)
   },

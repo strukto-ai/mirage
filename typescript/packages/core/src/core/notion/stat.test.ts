@@ -32,7 +32,7 @@ import {
   SOURCE_DIR,
   TOP,
 } from '../../../tests/core/notion/workspace.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { rowsOf } from '../hierarchy/probe.ts'
 import { readdir } from './readdir.ts'
 import { stat } from './stat.ts'

@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { one, route } from '../../kit/index.ts'
-import type { Ctx, KitRoute, Reply } from '../../kit/index.ts'
+import { one, route } from '../../engine/index.ts'
+import type { Ctx, Route, Reply } from '../../engine/index.ts'
 import { TEXT } from './config.ts'
 
 interface ResponseRow {
@@ -138,7 +138,7 @@ function jar(ctx: Ctx): Reply {
   return text(200, `cookie=${sent}\n`, headers)
 }
 
-export function httpRoutes(): KitRoute[] {
+export function httpRoutes(): Route[] {
   const paths = ['/hello', '/data.json', '/bytes.bin', '/missing', '/boom']
   return [
     ...paths.map((p) => route('GET', p, fixed)),

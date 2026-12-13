@@ -14,7 +14,7 @@
 
 import { buildSchema, graphql } from 'graphql'
 
-import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
+import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { DEFAULT_LOGIN } from './config.ts'
 import { authedRoute, everywhere, jsonBodyOf, route, str } from './http.ts'
 import { adminRoot, gistPage, MUTATIONS } from './admin.ts'
@@ -429,7 +429,7 @@ async function answer(ctx: Ctx): Promise<Reply> {
   return { status: 200, body: JSON.parse(JSON.stringify(result)) as JsonValue }
 }
 
-export function graphqlRoutes(): KitRoute[] {
+export function graphqlRoutes(): Route[] {
   return everywhere(['', '/api'], (p) => [
     route('POST', `${p}/graphql`, authedRoute(answer), { write: true }),
   ])

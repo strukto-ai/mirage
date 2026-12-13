@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { type Db } from './store.ts'
-import type { JsonValue, KitRoute, Reply } from '../../kit/index.ts'
+import type { JsonValue, Route, Reply } from '../../engine/index.ts'
 import { API_PREFIXES } from './config.ts'
 import { commitChanges } from './compare.ts'
 import { changeJson } from './diff.ts'
@@ -63,7 +63,7 @@ import {
   select,
   stripSlash,
   update,
-} from '../../kit/index.ts'
+} from '../../engine/index.ts'
 import type { GithubCommit, GithubFile } from './rows.ts'
 
 function fileJson(path: string, data: Buffer): JsonValue {
@@ -486,7 +486,7 @@ function wrapped(data: Buffer): string {
   return `${lines.join('\n')}\n`
 }
 
-export function contentRoutes(): KitRoute[] {
+export function contentRoutes(): Route[] {
   return everywhere(API_PREFIXES, (p) => [
     // Both spellings of the repository root: GitHub serves `/contents` as well
     // as `/contents/`, and a caller listing the root picks either.

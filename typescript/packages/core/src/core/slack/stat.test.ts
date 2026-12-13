@@ -17,7 +17,7 @@ import { ContentType, FileStat, FileType, PathSpec } from '../../types.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
 import { SlackVFS } from '../../vfs/slack/slack.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { HISTORY, LISTING, SlackWorkspace } from '../../../tests/core/slack/workspace.ts'
 import { stat } from './stat.ts'
 

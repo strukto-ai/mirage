@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { select } from '../../kit/index.ts'
-import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
+import { select } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { API_PREFIXES, DEFAULT_LOGIN, REPO_DATE, WRITE_COMMIT_DATE } from './config.ts'
 import { issueJson } from './issues.ts'
 import type { IssueRow } from './issues.ts'
@@ -299,7 +299,7 @@ function rateLimit(ctx: Ctx): Reply {
   }
 }
 
-export function insightRoutes(): KitRoute[] {
+export function insightRoutes(): Route[] {
   return everywhere(API_PREFIXES, (p) => [
     route('GET', `${p}/rate_limit`, rateLimit),
     route('GET', `${p}/repos/:owner/:repo/languages`, authedRoute(withRepo(languages))),

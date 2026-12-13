@@ -20,7 +20,7 @@ import pytest_asyncio
 
 from mirage.accessor.linear import LinearAccessor
 from mirage.core.linear.config import LinearConfig
-from tests.fixtures.kit_fake import Run
+from tests.fixtures.simworld_server import Run
 
 KEY = "lin_api_unit"
 FIXTURE = "unit"

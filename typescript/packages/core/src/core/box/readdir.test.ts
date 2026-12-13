@@ -16,7 +16,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { FileType, PathSpec } from '../../types.ts'
 import type { JsonValue, FileStat } from '../../types.ts'
 import { BoxAccount } from '../../../tests/core/box/account.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { entryAt } from '../../../tests/workspace/fixtures/handed.ts'
 import { readdir } from './readdir.ts'
 

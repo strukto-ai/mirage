@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { KitRoute, Reply } from '../../../kit/index.ts'
+import type { Route, Reply } from '../../../engine/index.ts'
 import type { GwsState } from '../store/state.ts'
 import type { Person, PersonSource } from '../store/types.ts'
 import { asObj, asObjArr, asStr, asStrArr } from '../wire/json.ts'
@@ -334,7 +334,7 @@ function copyOther(ctx: GwsCtx, person: Person): Reply {
 
 // A verb ends the path's last segment (`people:searchContacts`), which the
 // route reads as a parameter and peels here.
-export function peopleRoutes(): KitRoute[] {
+export function peopleRoutes(): Route[] {
   const reads = (ctx: GwsCtx): Reply => {
     const op = ctx.params.op ?? ''
     if (op === ':searchContacts') return search(ctx, 'CONTACT')

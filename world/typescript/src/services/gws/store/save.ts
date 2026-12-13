@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { SQLInputValue } from 'node:sqlite'
-import { BYTES, bytes, counted, stmt, tablesOf, transaction } from '../../../kit/index.ts'
-import type { Table } from '../../../kit/index.ts'
+import { BYTES, bytes, counted, stmt, tablesOf, transaction } from '../../../engine/index.ts'
+import type { Table } from '../../../engine/index.ts'
 import type { Db } from './client.ts'
 import type { GwsState } from './state.ts'
 import type { DocTab } from './types.ts'

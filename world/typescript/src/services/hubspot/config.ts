@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { parseConfig, schemaBeside } from '../../kit/index.ts'
+import { parseConfig, schemaBeside } from '../../engine/index.ts'
 
 export const TOKEN = 'pat-integ'
 export const PORTAL = 123456

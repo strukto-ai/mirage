@@ -12,13 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { Router } from '../../kit/index.ts'
+import { Router } from '../../engine/index.ts'
 
 // ONE per-run write queue for every mail arm. The queue lives on the Router
 // INSTANCE, so a `new Router([])` per module was three independent queues:
 // an IMAP APPEND and an SMTP delivery into the same run could both read the
 // same `uidNext` and insert the same UID. IMAP and SMTP share this one.
-// The HTTP arm's /reset still serializes on the kit's own router queue,
+// The HTTP arm's /reset still serializes on the engine's own router queue,
 // which is fine for the one thing that arm does: a reset issued beside an
 // in-flight IMAP write is a harness contradicting itself, not a race any
 // queue could repair.

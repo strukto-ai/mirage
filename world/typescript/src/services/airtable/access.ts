@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { RUN_QUERY, TENANT_QUERY, one } from '../../kit/index.ts'
-import type { Ctx } from '../../kit/index.ts'
+import { RUN_QUERY, TENANT_QUERY, one } from '../../engine/index.ts'
+import type { Ctx } from '../../engine/index.ts'
 import { loadWorld, parseJson } from './store.ts'
 import type { TableRow, UserRow, World } from './store.ts'
 import {
@@ -103,7 +103,7 @@ export function requireComment(world: World): void {
   if (!['comment', 'edit', 'create'].includes(world.base.permissionLevel)) refuse(notPermitted())
 }
 
-// The query parameters a route documents, plus the kit's own run and tenant
+// The query parameters a route documents, plus the engine's own run and tenant
 // selectors. Anything else fails validation rather than being ignored.
 export function onlyQuery(ctx: Ctx, allowed: (key: string) => boolean): void {
   for (const key of ctx.query.keys()) {

@@ -16,7 +16,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { FileChangeKind, PathSpec, type JsonValue } from '../../types.ts'
 import { LinearAccount } from '../../../tests/core/linear/account.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { LinearEventHook } from './events.ts'
 
 const { CREATE: C, UPDATE: U, DELETE: D, UNKNOWN: X } = FileChangeKind

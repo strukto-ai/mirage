@@ -14,7 +14,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { OutlookAccessor, type OutlookConfig } from '../../src/accessor/outlook.ts'
-import { Run } from './kit_fake.ts'
+import { Run } from './simworld_server.ts'
 
 // The routes a mailbox read reaches, as the fake declares them.
 export const FOLDERS = '/me/mailFolders'
@@ -64,7 +64,7 @@ export class OutlookMailbox {
   async routes(): Promise<string[]> {
     const listed = await this.run.call<{ requests: { method: string; route: string }[] }>(
       'GET',
-      '/_kit/requests',
+      '/_world/requests',
     )
     return listed.requests.map((r) => `${r.method} ${r.route}`)
   }

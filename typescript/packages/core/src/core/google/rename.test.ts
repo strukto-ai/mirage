@@ -17,7 +17,7 @@ import { GDocsAccessor } from '../../accessor/gdocs.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
 import { rename } from '../gdocs/rename.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { FILE, GoogleAccount } from '../../../tests/core/google/account.ts'
 import { appTitle } from './rename.ts'
 

@@ -71,7 +71,7 @@ export async function runRequestTests(): Promise<void> {
     assert.deepEqual(
       await requests('a'),
       [{ ...CARDS, query: 'limit=1' }, BOARDS],
-      'a tenant lists its own routed requests in order, the query apart, and none to the kit',
+      'a tenant lists its own routed requests in order, the query apart, and none to the engine',
     )
     assert.deepEqual(await requests('a', 's2'), [], 'another tenant started nothing')
 
@@ -168,7 +168,7 @@ export async function runRequestTests(): Promise<void> {
     assert.equal(
       (await ask('a', REQUESTS_PATH, 's1', 'PUT')).status,
       405,
-      'another method on the hook is refused by the kit, not the fake',
+      'another method on the hook is refused by the engine, not the fake',
     )
   } finally {
     await started.close()

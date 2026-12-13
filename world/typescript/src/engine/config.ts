@@ -12,10 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { KitError } from './errors.ts'
+import { SimworldError } from './errors.ts'
 import type { MintSharing, TenantKind } from './types.ts'
 
-export interface KitConfig {
+export interface FakeConfig {
   service: string
   defaultPort: number
   schema: string
@@ -42,27 +42,28 @@ const DEFAULTS = {
 const REQUIRED = ['service', 'schema'] as const
 const KNOWN = new Set<string>([...Object.keys(DEFAULTS), ...REQUIRED])
 
-export function parseConfig(raw: Record<string, unknown>): KitConfig {
+export function parseConfig(raw: Record<string, unknown>): FakeConfig {
   const unknown = Object.keys(raw).filter((k) => !KNOWN.has(k))
   if (unknown.length > 0) {
-    throw new KitError(`unknown KitConfig fields: ${unknown.sort().join(', ')}`)
+    throw new SimworldError(`unknown FakeConfig fields: ${unknown.sort().join(', ')}`)
   }
   for (const k of REQUIRED) {
     if (typeof raw[k] !== 'string' || raw[k] === '') {
-      throw new KitError(`KitConfig.${k} is required`)
+      throw new SimworldError(`FakeConfig.${k} is required`)
     }
   }
   const pattern = raw.runTokenPattern === undefined ? DEFAULTS.runTokenPattern : raw.runTokenPattern
-  if (typeof pattern !== 'string') throw new KitError('KitConfig.runTokenPattern must be a string')
+  if (typeof pattern !== 'string')
+    throw new SimworldError('FakeConfig.runTokenPattern must be a string')
   if (pattern !== '') {
     try {
       new RegExp(pattern)
     } catch {
-      throw new KitError('KitConfig.runTokenPattern must be a valid regular expression')
+      throw new SimworldError('FakeConfig.runTokenPattern must be a valid regular expression')
     }
     const groups = new RegExp(`(?:${pattern})|`).exec('')?.groups
     if (groups === undefined || !Object.hasOwn(groups, 'run')) {
-      throw new KitError('KitConfig.runTokenPattern needs a named run capture')
+      throw new SimworldError('FakeConfig.runTokenPattern needs a named run capture')
     }
   }
   return {

@@ -19,8 +19,8 @@ import { Holds } from './hold.ts'
 import { Requests } from './request.ts'
 import { Minter } from './mint.ts'
 import { RunPool } from './db.ts'
-import type { KitConfig } from './config.ts'
-import type { KitRoute, Router } from './route.ts'
+import type { FakeConfig } from './config.ts'
+import type { Route, Router } from './route.ts'
 import type { RunSnapshot } from './snapshot.ts'
 import type { Announce, JsonValue, MintSharing, Reply, ResetResponse } from './types.ts'
 
@@ -31,15 +31,15 @@ export interface Arm {
   close: () => Promise<void>
 }
 
-// What a service implements. Everything else in the kit is machinery around
+// What a service implements. Everything else in the engine is machinery around
 // these members: there is no base class to extend and no lifecycle to
 // override, because a fake that can only declare things cannot drift from the
 // others in how it resets, tenants, seeds or serializes.
 export interface Fake {
-  config: KitConfig
-  routes: () => KitRoute[]
+  config: FakeConfig
+  routes: () => Route[]
   // Fixture-shape hooks, both optional. `seedRoots` names the tables: a
-  // world's `<name>.jsonl`, and the key `PUT /_kit/rows` takes, to the table
+  // world's `<name>.jsonl`, and the key `PUT /_world/rows` takes, to the table
   // its rows are, for the cases the plural derivation cannot reach. They are
   // the names the service's README.md lists. `afterSeed` runs once per seeded
   // tenant, for state a fixture cannot state (a mint counter primed past the
@@ -64,14 +64,14 @@ export interface Fake {
     epoch: string | undefined,
   ) => Promise<void> | void
   // What a fake has to FORGET when a /reset has replaced a tenant's rows
-  // underneath it -- today gws and its cached tenant world. A KIT hook because
+  // underneath it -- today gws and its cached tenant world. An engine hook because
   // there is no other way in: /reset is answered in `answer()` before the router
   // matches, so no route can see one. It is handed the run's database because
   // that is what such a cache is keyed by, and fires for every reset that
   // reached one, successful or not: a reset that threw has already cleared
   // rows, so a view built before it is stale either way.
   afterReset?: (sql: DatabaseSync, tenants: readonly string[]) => void
-  // What a fake has to forget when PUT /_kit/rows has replaced some of a
+  // What a fake has to forget when PUT /_world/rows has replaced some of a
   // tenant's tables underneath it: what it caches of those rows, and nothing
   // a reset would also clear, since every other table keeps its rows. It is
   // also where a fake derives again the rows `afterSeed` derives from those
@@ -86,7 +86,7 @@ export interface Fake {
   // How this fake refuses a tenant it was never seeded with, and by being
   // present, THAT it refuses one at all. Declaring it is opt-in for the same
   // reason tenantFromBearer is: what an unseeded tenant means is the vendor's
-  // question, not the kit's. Notion hands an integration one workspace that
+  // question, not the engine's. Notion hands an integration one workspace that
   // has to exist, so an unknown one is a bad token. Dropbox mints an account
   // per mount and never resets it, so an unseeded tenant there is an ordinary
   // EMPTY account and refusing it broke every dropbox case. A fake that says
@@ -102,7 +102,7 @@ export interface Fake {
     ports: Record<string, number>
     start: (runtime: Runtime, ports: Record<string, number>) => Promise<Arm>
   }
-  // Launch flags beyond the kit's own and its arms' that this fake reads
+  // Launch flags beyond the engine's own and its arms' that this fake reads
   // itself, each taking one value.
   flags?: string[]
 }
@@ -185,7 +185,7 @@ export class RunState {
 
   // Marking makes the tenant's state too, keeping any it has, so a snapshot,
   // which keeps the tenants `names` lists, keeps one whose rows came by
-  // `PUT /_kit/rows` before any request made its state.
+  // `PUT /_world/rows` before any request made its state.
   markSeeded(tenant: string): void {
     this.of(tenant)
     this.seeded.add(tenant)

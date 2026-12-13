@@ -27,7 +27,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { start } from '../world/typescript/src/kit/index.ts'
+import { start } from '../world/typescript/src/engine/index.ts'
 import { notionFake } from '../world/typescript/src/services/notion/fake.ts'
 
 const HERE = fileURLToPath(new URL('.', import.meta.url))

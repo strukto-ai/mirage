@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { RouteError } from '../../../kit/index.ts'
-import type { Ctx, KitHandler, KitRoute, Reply } from '../../../kit/index.ts'
+import { RouteError } from '../../../engine/index.ts'
+import type { Ctx, Handler, Route, Reply } from '../../../engine/index.ts'
 import { refuseAccess } from '../drive/access.ts'
 import { dropState, flushedRows, installFlushed, withState } from '../store/cache.ts'
 import { loadState } from '../store/load.ts'
@@ -21,28 +21,28 @@ import { saveState } from '../store/save.ts'
 import type { GwsState } from '../store/state.ts'
 import { header } from './reply.ts'
 
-// A handler's context: the kit's, with the tenant's world as `db`.
+// A handler's context: the engine's, with the tenant's world as `db`.
 export interface GwsCtx extends Ctx {
   db: GwsState
 }
 
 export type GwsHandler = (ctx: GwsCtx) => Promise<Reply> | Reply
 
-// gws's own path compiler, because the kit's differs from the regexes this
+// gws's own path compiler, because the engine's differs from the regexes this
 // fake is a port of in two ways that are both observable.
 //
-// 1. The kit compiles `^...\/?$`, so every route also answers with a trailing
+// 1. The engine compiles `^...\/?$`, so every route also answers with a trailing
 //    slash: `GET /drive/v3/files/` returned the whole file list where the old
 //    regex (a bare `$`) answered `Unknown route`. A fake that answers a URL
 //    the real API does not is a fake that hides a client bug.
-// 2. Every kit parameter is `([^/]+)`, where the old fake used two classes on
+// 2. Every engine parameter is `([^/]+)`, where the old fake used two classes on
 //    purpose. A resource id was `[^/:]+` so that a path holding an in-segment
 //    verb could never be read as an id, and only the segments that really can
 //    hold a colon (an A1 range, a `<id>:batchUpdate` target) were wider. A
 //    Sheets range was wider still, `(.+)`, because the range is the rest of
 //    the path.
 //
-// So a route names the class per parameter and the default is the kit's.
+// So a route names the class per parameter and the default is the engine's.
 export type ParamClass = 'id' | 'seg' | 'rest'
 
 const CLASSES: Record<ParamClass, string> = {
@@ -78,7 +78,7 @@ export interface RouteOpts {
 // true of every route today, and it is checked rather than trusted. Cached,
 // such a mutation would survive in a world that never reaches the file, so a
 // mismatch evicts as well as complaining.
-function stateful(method: string, path: string, handler: GwsHandler, write: boolean): KitHandler {
+function stateful(method: string, path: string, handler: GwsHandler, write: boolean): Handler {
   return async (ctx: Ctx): Promise<Reply> => {
     const st = await withState(ctx.sql, ctx.tenant, () => loadState(ctx.sql, ctx.tenant))
     // Set beside the handler, which runs to its end before another request's.
@@ -149,7 +149,7 @@ export function route(
   path: string,
   handler: GwsHandler,
   opts: RouteOpts = {},
-): KitRoute {
+): Route {
   if (!path.startsWith('/')) throw new RouteError(`route path must start with /: ${path}`)
   const params: string[] = []
   const classes = opts.classes ?? {}

@@ -60,7 +60,7 @@ ITEMS_ROUTE = "/2.0/folders/:folder_id/items"
 SEARCH_ROUTE = "/2.0/search"
 EVENTS_ROUTE = "/2.0/events"
 # Box spells a stream position as a JSON number near 1.15e18, past the 2**53
-# a JavaScript number holds exactly; the kit parses a plan in JavaScript, so
+# a JavaScript number holds exactly; simworld parses a plan in JavaScript, so
 # an answer carrying one is sent as written.
 POSITION = "1152922976252290886"
 

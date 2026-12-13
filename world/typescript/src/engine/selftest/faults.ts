@@ -184,7 +184,7 @@ export async function runFaultTests(): Promise<void> {
     assert.equal(
       (await fetch(under('a', FAULTS_PATH), { method: 'PUT' })).status,
       405,
-      'another method on the hook is refused by the kit, not the fake',
+      'another method on the hook is refused by the engine, not the fake',
     )
   } finally {
     await started.close()

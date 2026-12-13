@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { JsonValue } from '../../kit/types.ts'
+import type { JsonValue } from '../../engine/types.ts'
 
 // The live fake put every variable straight into a Python expression and never
 // checked its type, so Python's own rules ARE the fake's contract for anything

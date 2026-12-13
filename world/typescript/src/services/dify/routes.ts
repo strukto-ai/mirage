@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { all, one, route } from '../../kit/index.ts'
-import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
+import { all, one, route } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { documentDetail, documentSummary, recordJson } from './views.ts'
 import type { DocumentRow, HitRow } from './views.ts'
 
@@ -114,7 +114,7 @@ async function retrieve(ctx: Ctx): Promise<Reply> {
   return { status: 200, body: { records } }
 }
 
-export function difyRoutes(): KitRoute[] {
+export function difyRoutes(): Route[] {
   return [
     route('GET', DOCS, listDocuments),
     route('GET', SEGMENTS, listSegments),

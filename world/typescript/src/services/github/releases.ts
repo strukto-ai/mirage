@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { insert, select } from '../../kit/index.ts'
-import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
+import { insert, select } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { API_PREFIXES } from './config.ts'
 import type { RepoRow } from './store.ts'
 import {
@@ -111,7 +111,7 @@ async function releaseByTag(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   return row === undefined ? fail(404, 'Not Found') : { status: 200, body: releaseJson(repo, row) }
 }
 
-export function releaseRoutes(): KitRoute[] {
+export function releaseRoutes(): Route[] {
   return everywhere(API_PREFIXES, (p) => [
     route('GET', `${p}/repos/:owner/:repo/releases`, authedRoute(withRepo(listReleases))),
     route('POST', `${p}/repos/:owner/:repo/releases`, authedRoute(withRepo(createRelease)), {

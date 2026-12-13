@@ -12,13 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Fake } from '../../kit/index.ts'
+import type { Fake } from '../../engine/index.ts'
 import { config } from './config.ts'
 import { tavilyRoutes } from './routes.ts'
 
 export const tavilyFake: Fake = {
   config,
-  // Every kit schema carries the vendor prefix, so no fixture key
+  // Every engine schema carries the vendor prefix, so no fixture key
   // de-pluralizes to its model's name.
   seedRoots: {
     searchRules: 'TavilySearchRule',

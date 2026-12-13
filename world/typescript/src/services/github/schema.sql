@@ -1,5 +1,5 @@
 -- Schema for the github fake (world/typescript/src/services/github/). It is the largest of the
--- kit services and the only one whose fixture is a DIRECTORY rather than a JSON
+-- services and the only one whose fixture is a DIRECTORY rather than a JSON
 -- document: a repository's contents are 120 files of sample source, which read
 -- and diff as source and would be unreviewable inlined into JSON. So
 -- fixtures/github/v1/ is a MANIFEST naming directories under
@@ -7,7 +7,7 @@
 --
 -- A manifest row carries what the python fake's `--repo owner/name=<dir>` flag
 -- carried, but it is NOT that flag: the command line takes only --port and
--- --fixture, and the kit refuses anything else rather than seeding the default
+-- --fixture, and the engine refuses anything else rather than seeding the default
 -- and announcing a healthy server. A caller that used --repo, --metadata,
 -- --commits or --no-create-repos names a fixture instead, and fixtures/github/
 -- already holds three (v1, cli, empty).

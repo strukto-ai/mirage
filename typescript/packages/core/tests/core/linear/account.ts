@@ -15,7 +15,7 @@
 import { LinearAccessor } from '../../../src/accessor/linear.ts'
 import { HttpLinearTransport } from '../../../src/core/linear/client.ts'
 import { LinearConfig } from '../../../src/core/linear/config.ts'
-import { Run, type JsonValue } from '../../fixtures/kit_fake.ts'
+import { Run, type JsonValue } from '../../fixtures/simworld_server.ts'
 
 export const KEY = 'lin_api_unit'
 const FIXTURE = 'unit'

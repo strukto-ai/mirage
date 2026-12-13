@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { Router, rangeReply, route } from '../../kit/index.ts'
-import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
+import { Router, rangeReply, route } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { DEFAULT_DRIVE, DRIVE_BYTES, SITE_ID, SITE_NAME } from './config.ts'
 import {
   baseName,
@@ -96,7 +96,7 @@ function baseOf(ctx: Ctx): string {
 // That is right -- real Graph pre-authenticates all three -- so the account
 // they belong to has to be baked into the URL, exactly as the vendor bakes a
 // signature into its own. Reading `ctx.tenant` in these handlers would read
-// the default account and answer another caller's data. The kit's `_tenant`
+// the default account and answer another caller's data. The engine's `_tenant`
 // names it too, so a test's request list sees the request under the account
 // that minted it.
 function minted(ctx: Ctx, kind: string, rest: string): string {
@@ -525,11 +525,11 @@ async function batch(ctx: Ctx): Promise<Reply> {
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
 
-// The kit dispatches by (method, path) and Graph puts five methods on the same
+// The engine dispatches by (method, path) and Graph puts five methods on the same
 // item URL, so each shape is registered once per method with the method closed
 // over. The alternative -- one catch-all route -- would give up the router's
 // own 405/404 distinction and its per-route write queueing.
-function driveShape(path: string, driveOf: (ctx: Ctx) => string): KitRoute[] {
+function driveShape(path: string, driveOf: (ctx: Ctx) => string): Route[] {
   return METHODS.map((method) =>
     route(method, path, async (ctx) => driveOp(ctx, method, driveOf(ctx), ctx.params.rest ?? ''), {
       write: method !== 'GET',
@@ -537,7 +537,7 @@ function driveShape(path: string, driveOf: (ctx: Ctx) => string): KitRoute[] {
   )
 }
 
-export function onedriveRoutes(): KitRoute[] {
+export function onedriveRoutes(): Route[] {
   return [
     route('GET', '/sites', sites),
     route('POST', '/$batch', batch),

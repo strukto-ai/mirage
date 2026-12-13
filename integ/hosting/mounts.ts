@@ -8,7 +8,7 @@ import {
   ListObjectsV2Command,
   S3Client,
 } from '@aws-sdk/client-s3'
-import { start } from '../../world/typescript/src/kit/index.ts'
+import { start } from '../../world/typescript/src/engine/index.ts'
 import { slackFake } from '../../world/typescript/src/services/slack/fake.ts'
 
 interface Gate {

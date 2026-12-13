@@ -20,7 +20,7 @@ import type { Announce } from './types.ts'
 import type { Arm, Fake, Runtime } from './base.ts'
 import { bindHost } from './bind.ts'
 import { emptyRoot } from './fixture.ts'
-import { createKitServer, makeRuntime } from './http.ts'
+import { createHttpServer, makeRuntime } from './http.ts'
 import { checkArgv, parseFixture, parseFixtureRoot, parseFlagPort, parsePort } from './port.ts'
 
 export interface StartOptions {
@@ -61,9 +61,9 @@ export async function start(fake: Fake, opts: StartOptions): Promise<Started> {
     if (empty !== undefined) rmSync(empty, { recursive: true, force: true })
   }
   const runtime = makeRuntime(fake, empty ?? resolve(opts.fixtureRoot ?? ''), opts.fixture)
-  // Seed the default run BEFORE listening. Every fake this kit replaces called
+  // Seed the default run BEFORE listening. Every fake this engine replaces called
   // seed() inside its own startServer, so it answered the fixture the instant
-  // the socket opened; a kit fake that served nothing until the first /reset
+  // the socket opened; a fake that served nothing until the first /reset
   // would be empty for any caller that does not reset first, which is a
   // behaviour change no test asks for. Seeding before listen also means there
   // is no window where the port is open and the data is not there.
@@ -73,7 +73,7 @@ export async function start(fake: Fake, opts: StartOptions): Promise<Started> {
     dropEmpty()
     throw err
   }
-  const server = createKitServer(runtime)
+  const server = createHttpServer(runtime)
   await new Promise<void>((done) => {
     server.listen(opts.port ?? 0, bindHost(), () => {
       done()
@@ -133,7 +133,7 @@ export async function start(fake: Fake, opts: StartOptions): Promise<Started> {
 // From a command line: parse the flags, listen, announce on stdout, and tear
 // down on the signals a supervisor sends. The announce lines are the only
 // thing a runner parses, so they are written after every listener is up and
-// never before. An argument outside the kit's flags, the fake's arms' and the
+// never before. An argument outside the engine's flags, the fake's arms' and the
 // fake's own is refused before any port is taken, so a bad launch fails
 // without ever announcing.
 export async function serve(fake: Fake, argv: string[] = process.argv.slice(2)): Promise<Started> {

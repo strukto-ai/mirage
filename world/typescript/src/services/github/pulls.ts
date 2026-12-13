@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { first, insert, select, update } from '../../kit/index.ts'
+import { first, insert, select, update } from '../../engine/index.ts'
 import { type Db } from './store.ts'
-import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
+import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { API_PREFIXES, DEFAULT_LOGIN } from './config.ts'
 import { combinedStatus } from './actions.ts'
 import { commitHistory, rangeOf } from './compare.ts'
@@ -1148,7 +1148,7 @@ export async function pullRequestConnection(
   return { ...connection, nodes: built, edges: built.map((node) => ({ node })) }
 }
 
-export function pullRoutes(): KitRoute[] {
+export function pullRoutes(): Route[] {
   return everywhere(API_PREFIXES, (p) => [
     route('GET', `${p}/repos/:owner/:repo/pulls`, authedRoute(withRepo(listPulls))),
     route('POST', `${p}/repos/:owner/:repo/pulls`, authedRoute(withRepo(createPull)), {

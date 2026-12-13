@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { JsonValue } from '../../kit/index.ts'
+import type { JsonValue } from '../../engine/index.ts'
 import { MAX_DEPTH } from './config.ts'
 import { FormulaSyntaxError, UnknownFieldsError, compile, evaluate, toText } from './formula.ts'
 import type { FValue } from './formula.ts'

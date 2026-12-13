@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { JsonValue, Reply } from '../../../kit/index.ts'
+import type { JsonValue, Reply } from '../../../engine/index.ts'
 import { may } from './access.ts'
 import { docPlainText } from '../docs/body.ts'
 import type { GwsState } from '../store/state.ts'

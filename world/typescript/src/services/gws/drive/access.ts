@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Reply } from '../../../kit/index.ts'
+import type { Reply } from '../../../engine/index.ts'
 import type { GwsState } from '../store/state.ts'
 import type { DriveItem, Permission } from '../store/types.ts'
 import { driveError, fileNotFound, googleError } from '../wire/reply.ts'

@@ -16,7 +16,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { FileChangeKind, PathSpec, type JsonValue } from '../../types.ts'
 import { TrelloAccount, type ScopeOptions } from '../../../tests/core/trello/account.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { TrelloEventHook } from './events.ts'
 
 const { CREATE: C, UPDATE: U, DELETE: D, MOVE: M, UNKNOWN: X } = FileChangeKind

@@ -18,7 +18,7 @@ import { tablesOf } from './schema.ts'
 import type { Column, Table } from './schema.ts'
 
 /**
- * The database at `path`, opened the one way the kit opens any. A schema's
+ * The database at `path`, opened the one way the engine opens any. A schema's
  * FOREIGN KEY states which columns name another table's row, for the reader
  * and the service's README; SQLite is told not to enforce it, so a service
  * keeps or removes a child row as its vendor does.
@@ -126,7 +126,7 @@ function castName(name: string): string {
 // The SELECT list for one table, worked out once per connection.
 function shapeOf(db: DatabaseSync, name: string): Shape {
   const table = tablesOf(db).find((t) => t.name === name)
-  if (table === undefined) throw new Error(`kit sql: no table ${name} in the schema`)
+  if (table === undefined) throw new Error(`engine sql: no table ${name} in the schema`)
   const known = SHAPES.get(table)
   if (known !== undefined) return known
   const columns = table.columns.map((c) => ({ name: c.name, read: readOf(c) }))
@@ -226,7 +226,7 @@ export function transaction<T>(db: DatabaseSync, body: () => T): T {
 
 /** Throw unless a write changed a row. */
 export function matched(changed: number): void {
-  if (changed === 0) throw new Error('kit sql: no row matched the write')
+  if (changed === 0) throw new Error('engine sql: no row matched the write')
 }
 
 /** The first row `select` would answer, or null. */
@@ -281,7 +281,7 @@ export function insert(
 export function create<T>(db: DatabaseSync, table: string, row: Readonly<Record<string, Cell>>): T {
   const rowid = insert(db, table, row)
   const made = first<T>(db, table, 'rowid = ?', rowid)
-  if (made === null) throw new Error(`kit sql: a ${table} row vanished as it was written`)
+  if (made === null) throw new Error(`engine sql: a ${table} row vanished as it was written`)
   return made
 }
 

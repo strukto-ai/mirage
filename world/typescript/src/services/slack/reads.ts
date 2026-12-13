@@ -14,8 +14,8 @@
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { rangeReply } from '../../kit/index.ts'
-import type { Ctx, JsonValue, Reply } from '../../kit/index.ts'
+import { rangeReply } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
 import { BOT_ID, BOT_USER_ID, BOT_USER_NAME, TEAM_ID, TEAM_NAME } from './config.ts'
 import {
   channelById,
@@ -468,7 +468,7 @@ export function emojiList(): Reply {
 // Slack serves files from a CDN that honours Range. The fake this replaces
 // hand-rolled the parse and read `bytes=-5` as the FIRST six bytes rather than
 // the last five, which is the same defect the dropbox and box fakes each had
-// independently; rangeReply is the kit's, so there is one implementation now.
+// independently; rangeReply is the engine's, so there is one implementation now.
 export async function download(ctx: Ctx): Promise<Reply> {
   const file = await fileById(ctx.sql, ctx.tenant, ctx.params.id ?? '')
   if (file === null) return { status: 404, body: { error: 'not_found' } }

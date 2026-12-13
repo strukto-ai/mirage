@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { JsonValue, KitRoute, Reply } from '../../../kit/index.ts'
+import type { JsonValue, Route, Reply } from '../../../engine/index.ts'
 import { route } from '../wire/route.ts'
 import type { RouteOpts } from '../wire/route.ts'
 import { parseMultipartRelated } from '../gmail/mime.ts'
@@ -425,7 +425,7 @@ function findPermission(ctx: GwsCtx): [DriveItem, Permission] | Reply {
   return [item, permission]
 }
 
-export function driveRoutes(): KitRoute[] {
+export function driveRoutes(): Route[] {
   return [
     route('POST', '/upload/drive/v3/files', fieldsFirst(FILE, uploadCreate), { write: true }),
     route('PATCH', '/upload/drive/v3/files/:id', fieldsFirst(FILE, uploadPatch), { write: true }),

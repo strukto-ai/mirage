@@ -15,7 +15,7 @@
 import { FaultError } from './errors.ts'
 import type { JsonValue, Reply } from './types.ts'
 
-export const FAULTS_PATH = '/_kit/faults'
+export const FAULTS_PATH = '/_world/faults'
 
 const BODY_FIELDS = new Set(['plans'])
 const PLAN_FIELDS = new Set([
@@ -43,7 +43,7 @@ const PLAN_FIELDS = new Set([
 // with none it is never answered at all, and the socket closes after
 // `delayMs`: a hang past the client's timeout when that is long, a reset
 // connection when it is zero. `text` is a body sent as written, as JSON
-// unless `headers` name another type: the kit parses a plan in JavaScript,
+// unless `headers` name another type: the engine parses a plan in JavaScript,
 // so a number past 2**53 in `body` reaches the client already rounded.
 export interface FaultPlan {
   method: string
@@ -135,7 +135,7 @@ export class Faults {
     this.armed.length = 0
   }
 
-  // The armed plans as POST /_kit/faults takes them, and how many requests
+  // The armed plans as POST /_world/faults takes them, and how many requests
   // each has served, for a run's snapshot. A load parses the plans back
   // through parseFaultBody, so it holds them to the routes the fake declares.
   snapshot(): { plans: JsonValue[]; served: number[] } {

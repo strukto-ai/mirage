@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { select, update } from '../../kit/index.ts'
-import type { Fake } from '../../kit/index.ts'
+import { select, update } from '../../engine/index.ts'
+import type { Fake } from '../../engine/index.ts'
 import { config } from './config.ts'
 import { fileBytes } from './reads.ts'
 import { slackRoutes } from './routes.ts'

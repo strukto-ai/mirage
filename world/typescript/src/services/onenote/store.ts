@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync } from 'node:sqlite'
-import { all, one } from '../../kit/index.ts'
+import { all, one } from '../../engine/index.ts'
 
 export type Db = DatabaseSync
 

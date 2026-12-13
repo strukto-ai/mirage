@@ -18,7 +18,7 @@
 -- per account left whichever host went second committing a file whose bytes the
 -- fake had filed under the other. Those two tables carry a constant `tenant`
 -- instead of no column, because a table with no tenant blocks a scoped /reset
--- outright (see kit `untenanted`); a constant no run ever names means a reset
+-- outright (see engine `untenanted`); a constant no run ever names means a reset
 -- drops one run's names and leaves the content, which is the real behaviour.
 
 -- One named file in one bucket. `bucket` is the vendor's full `namespace/name`

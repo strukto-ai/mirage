@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { createHash } from 'node:crypto'
-import type { JsonValue, Reply } from '../../kit/index.ts'
+import type { JsonValue, Reply } from '../../engine/index.ts'
 
 // CRC32C (Castagnoli), which is NOT the crc32 node has anywhere. It is here
 // because the python client VALIDATES it: a resumable upload compares the

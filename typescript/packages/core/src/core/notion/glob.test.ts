@@ -25,7 +25,7 @@ import {
   NotionWorkspace,
   TOP,
 } from '../../../tests/core/notion/workspace.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { rowsOf } from '../hierarchy/probe.ts'
 import { formatSegment } from './pathing.ts'
 import { readdir as notionReaddir } from './readdir.ts'

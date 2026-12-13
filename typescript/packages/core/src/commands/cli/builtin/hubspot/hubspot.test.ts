@@ -14,7 +14,7 @@
 
 import { beforeAll, expect, it, vi } from 'vitest'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
-import { Run, serve } from '../../../../../tests/fixtures/kit_fake.ts'
+import { Run, serve } from '../../../../../tests/fixtures/simworld_server.ts'
 import type { HubSpotAccessor } from '../../../../accessor/hubspot.ts'
 import type { Row } from '../../../../core/hubspot/client.ts'
 import type { IOResult } from '../../../../io/types.ts'

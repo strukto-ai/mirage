@@ -12,12 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { matched, update } from '../../kit/index.ts'
+import { matched, update } from '../../engine/index.ts'
 import { type Db } from './store.ts'
 import { validation } from './blocks.ts'
 import { plainTextOf } from './text.ts'
 import { normalizeRichText } from './text.ts'
-import type { JsonValue, Minter, Reply } from '../../kit/index.ts'
+import type { JsonValue, Minter, Reply } from '../../engine/index.ts'
 import type { DatabaseRow, Json, MetaRow } from './types.ts'
 import { asObject } from './wire.ts'
 

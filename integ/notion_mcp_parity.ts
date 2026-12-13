@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url'
 import { NotionVFS as BrowserNotionVFS } from '@struktoai/mirage-browser'
 import { MemoryOAuthClientProvider } from '@struktoai/mirage-core'
 import { MountMode, NotionVFS, Workspace } from '@struktoai/mirage-node'
-import { start } from '../world/typescript/src/kit/index.ts'
+import { start } from '../world/typescript/src/engine/index.ts'
 import { CASES, EXIT_CODE_CASES } from '../world/typescript/src/services/notion/cases.ts'
 import { notionFake } from '../world/typescript/src/services/notion/fake.ts'
 import { startMockMcpServer } from '../world/typescript/src/services/notion/mcp.ts'
@@ -88,7 +88,7 @@ async function main(): Promise<void> {
   } finally {
     await restWs.close()
     await mcpWs.close()
-    // Both closes dispose their kit runtime, so the SQLite files go too.
+    // Both closes dispose their engine runtime, so the SQLite files go too.
     await rest.close()
     await mcp.close()
   }

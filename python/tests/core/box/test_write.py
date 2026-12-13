@@ -834,14 +834,14 @@ async def test_write_records_the_reply_token(
 ):
     await _data(account)
     # Posted whole rather than through answer_next, whose None is the
-    # kit's own body: the empty reply is a JSON null.
+    # simworld's own body: the empty reply is a JSON null.
     plan = {
         "method": "POST",
         "route": route,
         "status": 201,
         "body": reply,
     }
-    await account.run.call("POST", "/_kit/faults", json={"plans": [plan]})
+    await account.run.call("POST", "/_world/faults", json={"plans": [plan]})
     scope = RecordingScope()
     try:
         await call(write, readdir, account.accessor(), _spec(virtual), HELLO)

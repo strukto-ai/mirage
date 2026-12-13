@@ -203,7 +203,7 @@ export class RunPool {
 
   // The throwaway is NOT a run, so it is built without ever entering the run
   // registry or the run directory: `runs()` then never reports an internal
-  // build to whoever is polling /_kit/health.
+  // build to whoever is polling /_world/health.
   private async buildTemplate(
     seed: (sql: DatabaseSync) => Promise<SeedReport[]>,
   ): Promise<SeededTemplate> {

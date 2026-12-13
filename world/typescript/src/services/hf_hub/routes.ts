@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { load as yamlLoad } from 'js-yaml'
-import { RUN_QUERY, TENANT_QUERY, rangeReply, route, stripSlash } from '../../kit/index.ts'
-import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
+import { RUN_QUERY, TENANT_QUERY, rangeReply, route, stripSlash } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { DEFAULT_LIMIT, DEFAULT_REVISION, KINDS, MAX_LIMIT, MAX_LIMIT_EXPANDED } from './config.ts'
 import {
   blobAt,
@@ -392,7 +392,7 @@ async function refs(ctx: Ctx): Promise<Reply> {
  * The cursor is the index of the next row, base64'd the way the Hub's own is
  * opaque. Paging by index rather than by path is only safe because the page is
  * cut from one ordered snapshot; a fake that re-queried per page would skip a
- * row that a concurrent write inserted, and the kit's write queue is what makes
+ * row that a concurrent write inserted, and the engine's write queue is what makes
  * that impossible here.
  */
 function pageOf(
@@ -516,7 +516,7 @@ async function blobFor(ctx: Ctx): Promise<Found | Reply> {
   const revision = ctx.params.rev ?? DEFAULT_REVISION
   const sha = await resolveRevision(ctx.sql, ctx.tenant, key, revision)
   if (sha === null) return revisionNotFound(revision)
-  // Not decoded here. The kit router already decodes every captured
+  // Not decoded here. The engine router already decodes every captured
   // parameter, `*path` included, so a second pass is a second decode:
   // `100%.txt` is requested as `100%25.txt`, arrives as `100%.txt`, and
   // `decodeURIComponent` throws on the bare `%` -- a 500 where the file
@@ -618,7 +618,7 @@ async function resolve(ctx: Ctx): Promise<Reply> {
     'X-Linked-Size': String(body.length),
     'X-Linked-Etag': `"${etag}"`,
   }
-  // The kit serves the window and owns the 206/416 wording; the vendor's own
+  // The engine serves the window and owns the 206/416 wording; the vendor's own
   // headers above ride along on whichever status comes back, because a client
   // reads `X-Repo-Commit` off a partial response exactly as off a whole one.
   const windowed = rangeReply(ctx.headers, body)
@@ -665,7 +665,7 @@ async function raw(ctx: Ctx): Promise<Reply> {
     ETag: `"${blob.oid}"`,
     'X-Repo-Commit': sha,
   }
-  // The content type is the kit's to state rather than this map's: it owns the
+  // The content type is the engine's to state rather than this map's: it owns the
   // 200, the 206 and the 416 and writes the header on all three, so one set
   // here is the single header the spread below overwrites.
   const windowed = rangeReply(ctx.headers, body, 'text/plain; charset=utf-8')
@@ -1024,7 +1024,7 @@ function repoRoute(
   suffix: string,
   handler: (ctx: Ctx) => Promise<Reply> | Reply,
   opts: { write?: boolean } = {},
-): KitRoute[] {
+): Route[] {
   return [
     route(method, `/api/${KIND}/:ns/:name${suffix}`, handler, opts),
     route(method, `/api/${KIND}/:name${suffix}`, handler, opts),
@@ -1041,7 +1041,7 @@ async function xetBridge(ctx: Ctx): Promise<Reply> {
   return { ...windowed, headers: { ...windowed.headers, ETag: `"${hash}"` } }
 }
 
-function resolveRoutes(kind: string, prefix: string): KitRoute[] {
+function resolveRoutes(kind: string, prefix: string): Route[] {
   const bind = (ctx: Ctx): Promise<Reply> => resolve({ ...ctx, params: { ...ctx.params, kind } })
   const bindRaw = (ctx: Ctx): Promise<Reply> => raw({ ...ctx, params: { ...ctx.params, kind } })
   return [
@@ -1052,7 +1052,7 @@ function resolveRoutes(kind: string, prefix: string): KitRoute[] {
   ]
 }
 
-export function hfHubRoutes(): KitRoute[] {
+export function hfHubRoutes(): Route[] {
   return [
     route('GET', '/api/whoami-v2', whoami),
     // Two segments, where every repo route has three or more, so these cannot

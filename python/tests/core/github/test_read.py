@@ -338,6 +338,6 @@ async def test_cat_reads_a_public_repository_with_no_credential(
         await repo.count("graphql"),
         await repo.count("raw"),
     ) == (0, 0, 4)
-    listed = await repo.run.call("GET", "/_kit/requests")
+    listed = await repo.run.call("GET", "/_world/requests")
     assert listed["requests"]
     assert all(r["headers"] == {} for r in listed["requests"])

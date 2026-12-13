@@ -28,7 +28,7 @@ import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { GWS_TOKEN, seedGwsWorld } from './runners/typescript/adapters/gws.ts'
 import { integRoot, loadTargets } from './runners/typescript/harness.ts'
-import { start } from '../world/typescript/src/kit/index.ts'
+import { start } from '../world/typescript/src/engine/index.ts'
 import { gwsFake } from '../world/typescript/src/services/gws/fake.ts'
 
 const run = promisify(execFile)

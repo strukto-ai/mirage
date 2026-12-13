@@ -23,7 +23,7 @@ import { Workspace } from '../../workspace/workspace/workspace.ts'
 import { detectScope } from '../gdocs/scope.ts'
 import { GoogleApiError } from './client.ts'
 import { resolveAppEntry } from './entry.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { FILE, FILES, GoogleAccount, UNTIL_CLEARED } from '../../../tests/core/google/account.ts'
 
 const MIME = 'application/vnd.google-apps.document'

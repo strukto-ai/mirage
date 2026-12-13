@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { first, select } from '../../kit/index.ts'
-import type { Ctx, JsonValue, Reply } from '../../kit/index.ts'
+import { first, select } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
 import { DEFAULT_API_VERSION, MAX_PAGE_SIZE } from './config.ts'
 import { databaseRows, filterRefusal, keepProperties, propByRef, searchResults } from './search.ts'
 import { childrenOf, dataSourceOwner, markdownOf, metaOf } from './store.ts'
@@ -35,11 +35,11 @@ import {
 } from './wire.ts'
 import type { NotionBlock, NotionDatabase, NotionPage, NotionUser } from './rows.ts'
 
-// The kit resolves a tenant from the bearer with a FALLBACK to the default
+// The engine resolves a tenant from the bearer with a FALLBACK to the default
 // one, because an unreadable vendor token has asked for nothing. Notion asks
 // for something: a call with no token at all is a 401 in its own words, and
 // the fake this replaces answered that. So presence is checked here rather
-// than in the kit, where a fallback is the right answer for every other fake.
+// than in the engine, where a fallback is the right answer for every other fake.
 export function unauthorized(ctx: Ctx): Reply | null {
   const raw = ctx.headers.authorization
   const auth = Array.isArray(raw) ? (raw[0] ?? '') : (raw ?? '')

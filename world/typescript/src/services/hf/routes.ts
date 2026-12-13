@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { randomUUID } from 'node:crypto'
-import { parseRange, rangeHeaderOf, route } from '../../kit/index.ts'
-import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
+import { parseRange, rangeHeaderOf, route } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import {
   deleteFolder,
   deleteObject,
@@ -73,7 +73,7 @@ async function tree(ctx: Ctx): Promise<Reply> {
 }
 
 // The vendor's stat probe. It answers the Xet hash and the content's real
-// length in its own headers, and the kit fills Content-Length from the body it
+// length in its own headers, and the engine fills Content-Length from the body it
 // is handed -- which is why the whole content is returned here even though a
 // HEAD never sends it. A `body: undefined` would answer Content-Length: 0.
 function resolveHead(row: { content: Uint8Array }): Reply {
@@ -303,7 +303,7 @@ async function casData(ctx: Ctx): Promise<Reply> {
   return clampedReply(ctx.headers, serializeChunks(content), false)
 }
 
-export function hfRoutes(): KitRoute[] {
+export function hfRoutes(): Route[] {
   return [
     // HEAD is declared ahead of the GET it shares a path with, because the
     // router falls back to a GET route for a HEAD and these two answer

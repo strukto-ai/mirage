@@ -9,10 +9,10 @@ real service, with no account and no network.
 Mirage's unit tests and its `integ/` battery run on these. Nothing in here
 imports Mirage, so any client of the same APIs can use them.
 
-| Folder        | Package               | What it holds                                            |
-| ------------- | --------------------- | -------------------------------------------------------- |
-| `typescript/` | `@struktoai/simworld` | The servers, the kit they are built on, the command line |
-| `python/`     | `simworld`            | Starts a fake from Python and drives its control routes  |
+| Folder        | Package               | What it holds                                               |
+| ------------- | --------------------- | ----------------------------------------------------------- |
+| `typescript/` | `@struktoai/simworld` | The servers, the engine they are built on, the command line |
+| `python/`     | `simworld`            | Starts a fake from Python and drives its control routes     |
 
 ## Set up
 
@@ -91,15 +91,15 @@ and their columns, and is written from its `schema.sql` by
 
 Three ways to give a fake a world:
 
-| Way              | How                                                                                    |
-| ---------------- | -------------------------------------------------------------------------------------- |
-| A fixture folder | `<fixture root>/<service>/<name>/`, then `--fixture <name>` or `POST /reset`           |
-| Rows over HTTP   | `PUT /_kit/rows` with `{"<table>": [rows]}`: no file, and other tables keep their rows |
-| The vendor's API | Start empty and create things as a client would, with the real SDK pointed at the fake |
+| Way              | How                                                                                      |
+| ---------------- | ---------------------------------------------------------------------------------------- |
+| A fixture folder | `<fixture root>/<service>/<name>/`, then `--fixture <name>` or `POST /reset`             |
+| Rows over HTTP   | `PUT /_world/rows` with `{"<table>": [rows]}`: no file, and other tables keep their rows |
+| The vendor's API | Start empty and create things as a client would, with the real SDK pointed at the fake   |
 
 ```bash
 pnpm run world serve mem0 --port 5102
-curl -X PUT localhost:5102/_kit/rows -H 'content-type: application/json' -d '{
+curl -X PUT localhost:5102/_world/rows -H 'content-type: application/json' -d '{
   "memories": [{"id": "m1", "userId": "ada", "memory": "Planning is on Tuesday.",
     "metadataJson": {}, "createdAt": "2026-01-01T10:00:00Z",
     "updatedAt": "2026-01-01T10:00:00Z", "score": 0.9}]}'
@@ -109,8 +109,8 @@ curl localhost:5102/v1/memories/m1
 The package ships no world: with no `--fixture-root` a fake starts empty.
 Mirage's own worlds are in `integ/fixtures/`, one folder per service, and are
 the nearest examples of each shape. To keep a world built through the API,
-`GET /_kit/runs/<run>/snapshot` returns it as one document that
-`POST /_kit/runs/<run>/load` puts back.
+`GET /_world/runs/<run>/snapshot` returns it as one document that
+`POST /_world/runs/<run>/load` puts back.
 
 ## Runs, tenants and control routes
 
@@ -118,17 +118,17 @@ One process serves many isolated worlds. A request under `/_run/<id>/` reads
 and writes run `<id>` alone, and the bearer token (or the vendor's own
 account field) picks the tenant inside it.
 
-| Route                           | What it does                                         |
-| ------------------------------- | ---------------------------------------------------- |
-| `POST /reset`                   | Seed a run's tenants from a named fixture            |
-| `GET /_kit/health`              | Liveness and the count of runs                       |
-| `PUT /_kit/rows`                | Replace a tenant's rows of the named tables          |
-| `POST /_kit/faults`             | Answer the next requests to a route with a status    |
-| `POST /_kit/holds`              | Hold a request so another write lands before it      |
-| `POST /_kit/requests`           | Record the requests a tenant makes                   |
-| `POST /_kit/clock`              | Set a tenant's clock                                 |
-| `GET /_kit/runs/<run>/snapshot` | A run's whole world as one document; `load`, `clone` |
-| `DELETE /_kit/runs/<run>`       | Drop a run                                           |
+| Route                             | What it does                                         |
+| --------------------------------- | ---------------------------------------------------- |
+| `POST /reset`                     | Seed a run's tenants from a named fixture            |
+| `GET /_world/health`              | Liveness and the count of runs                       |
+| `PUT /_world/rows`                | Replace a tenant's rows of the named tables          |
+| `POST /_world/faults`             | Answer the next requests to a route with a status    |
+| `POST /_world/holds`              | Hold a request so another write lands before it      |
+| `POST /_world/requests`           | Record the requests a tenant makes                   |
+| `POST /_world/clock`              | Set a tenant's clock                                 |
+| `GET /_world/runs/<run>/snapshot` | A run's whole world as one document; `load`, `clone` |
+| `DELETE /_world/runs/<run>`       | Drop a run                                           |
 
 `integ/README.md` (Runs and tenants) states each one in full.
 
@@ -157,7 +157,7 @@ Mirage checkout.
 ## From TypeScript
 
 ```ts
-import { start } from './src/kit/index.ts'
+import { start } from './src/engine/index.ts'
 import { trelloFake } from './src/services/trello/fake.ts'
 
 const fake = await start(trelloFake, { fixtureRoot: '../../integ/fixtures' })
@@ -185,7 +185,7 @@ vendor's own:
 | `src/services/acme/schema.sql` | The tables, as the SQL that makes them. Every table carries `tenant` and, if listed in order, `seq` |
 | `src/services/acme/config.ts`  | The service name, default port and how a tenant is found                                            |
 | `src/services/acme/routes.ts`  | One handler per vendor route; a route that writes says `write: true`                                |
-| `src/services/acme/fake.ts`    | What the kit needs: config, routes, seed hooks                                                      |
+| `src/services/acme/fake.ts`    | What the engine needs: config, routes, seed hooks                                                   |
 | `src/launcher/registry.ts`     | One line that makes the service startable                                                           |
 | `<fixture root>/acme/v1/`      | Its first world, one `notes.jsonl`                                                                  |
 | `src/services/acme/README.md`  | Its data format, written by `readme` and checked by the launcher test                               |
@@ -194,7 +194,7 @@ A handler takes one `ctx`: `params`, `query`, `body`, `json()`, `tenant`,
 the run's database (`sql`), a `clock` and a `minter` for ids. It returns
 `{ status, body, headers }`. Follow the real service: its paths, status
 codes, error bodies, paging and id shapes. `src/services/trello/` is a
-small complete example; `src/kit/base.ts` lists every optional hook.
+small complete example; `src/engine/base.ts` lists every optional hook.
 
 A service with a second protocol declares it as `arms` on its fake
 (`src/services/mail/fake.ts`), and every way of starting it opens, announces
@@ -203,11 +203,11 @@ and closes that listener.
 ## Selftests
 
 ```bash
-pnpm run selftest kit
+pnpm run selftest engine
 pnpm run selftest launcher --fixture-root ../../integ/fixtures
 pnpm run selftest github --fixture-root ../../integ/fixtures
 ```
 
-`kit` checks the kit's own promises (run and tenant isolation, the seeder,
+`engine` checks the engine's own promises (run and tenant isolation, the seeder,
 the write queue). A service's selftest pins its fake to shapes measured on
 the real service.

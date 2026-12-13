@@ -14,7 +14,7 @@
 
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { AirtableAccount, BASES, TABLES } from '../../../tests/fixtures/airtable_account.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { type Delta, FileChangeKind, PathSpec } from '../../types.ts'
 import type { AirtableConfig } from './config.ts'
 import { AirtableDeltaHook } from './events.ts'

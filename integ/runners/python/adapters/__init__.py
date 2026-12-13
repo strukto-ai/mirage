@@ -375,9 +375,9 @@ class GridFSService:
 
 
 class DatabricksVolumeService:
-    """Points databricks mounts at the kit fake for volume files.
+    """Points databricks mounts at the fake for volume files.
 
-    The fake is a TypeScript kit service now, so the adapter spawns it the way
+    The fake is a TypeScript service now, so the adapter spawns it the way
     the mem0 one does instead of importing an aiohttp app. The volume root is
     created over HTTP rather than by reaching into the server's own store,
     which is the same PUT the TypeScript host already sends and the only way
@@ -402,7 +402,7 @@ class DatabricksVolumeService:
 
     @classmethod
     async def create(cls, run_id: str) -> "DatabricksVolumeService":
-        base, process = await start_kit_fake("databricks")
+        base, process = await start_simworld_server("databricks")
         return cls(run_id, base, process)
 
     async def vfs(self, mount: dict) -> DatabricksVolumeVFS:
@@ -420,10 +420,10 @@ class DatabricksVolumeService:
         return vfs
 
     async def teardown(self) -> None:
-        await stop_kit_fake(self.process)
+        await stop_simworld_server(self.process)
 
 
-async def start_kit_fake(
+async def start_simworld_server(
     service: str,
 ) -> tuple[str, asyncio.subprocess.Process]:
     """Start one fake on the integ fixtures and read the endpoint it
@@ -442,8 +442,8 @@ async def start_kit_fake(
     return await simworld.start(service, fixtures)
 
 
-async def stop_kit_fake(process: asyncio.subprocess.Process) -> None:
-    """Terminate a fake started by :func:`start_kit_fake`.
+async def stop_simworld_server(process: asyncio.subprocess.Process) -> None:
+    """Terminate a fake started by :func:`start_simworld_server`.
 
     Args:
         process (asyncio.subprocess.Process): the running fake.
@@ -720,8 +720,8 @@ class GwsService:
         # Secondary calendars and seeded form responses are declared to
         # /reset rather than inserted: a calendar's accessRole and a form
         # response are both states no API call can produce. They ride
-        # `extras`, which is the kit's channel for exactly this and is what
-        # the gws fake reads now that it seeds through the kit; the base
+        # `extras`, which is the engine's channel for exactly this and is what
+        # the gws fake reads now that it seeds through the engine; the base
         # world (system labels, the primary calendar) is fixture rows.
         extras: dict = {}
         calendar = cls._manifest(target.get("calendar"))
@@ -1223,7 +1223,7 @@ class Mem0Service:
 
     @classmethod
     async def create(cls) -> "Mem0Service":
-        """Start the kit fake and read the port it announces.
+        """Start the fake and read the port it announces.
 
         The adapter owns the process rather than reading a URL from the
         environment, which is what keeps ``--facet mem0`` free of CI setup.
@@ -1231,7 +1231,7 @@ class Mem0Service:
         Returns:
             Mem0Service: the running fake.
         """
-        endpoint, process = await start_kit_fake("mem0")
+        endpoint, process = await start_simworld_server("mem0")
         return cls(endpoint, process)
 
     def vfs(self, mount: dict) -> Mem0VFS:
@@ -1245,7 +1245,7 @@ class Mem0Service:
         )
 
     async def teardown(self) -> None:
-        await stop_kit_fake(self.process)
+        await stop_simworld_server(self.process)
 
 
 class HttpService:
@@ -1254,7 +1254,7 @@ class HttpService:
     Exported through ``HTTP_ENDPOINT`` rather than a mount, because the cases
     name it as a URL in the command text (the ``{http}`` token) instead of a
     path. Owning the process here means ``--facet http`` needs no CI setup.
-    The fake is a TypeScript kit service, so the interpreter is tsx.
+    The fake is a TypeScript service, so the interpreter is tsx.
     """
 
     def __init__(
@@ -1265,13 +1265,13 @@ class HttpService:
 
     @classmethod
     async def create(cls) -> "HttpService":
-        endpoint, process = await start_kit_fake("http")
+        endpoint, process = await start_simworld_server("http")
         os.environ["HTTP_ENDPOINT"] = endpoint
         return cls(endpoint, process)
 
     async def teardown(self) -> None:
         os.environ.pop("HTTP_ENDPOINT", None)
-        await stop_kit_fake(self.process)
+        await stop_simworld_server(self.process)
 
 
 class DropboxService:
@@ -1738,10 +1738,10 @@ class GitHubService:
 
 
 class DifyService:
-    """Points dify mounts at the kit fake for the knowledge base.
+    """Points dify mounts at the fake for the knowledge base.
 
     The adapter owns the process for the reason the mem0 one does: the fake is
-    a TypeScript kit service now, and spawning it here keeps ``--facet dify``
+    a TypeScript service now, and spawning it here keeps ``--facet dify``
     free of CI setup.
 
     Args:
@@ -1759,7 +1759,7 @@ class DifyService:
 
     @classmethod
     async def create(cls, target: dict) -> "DifyService":
-        base, process = await start_kit_fake("dify")
+        base, process = await start_simworld_server("dify")
         return cls(base, target.get("dataset", "kb-7f3a"), process)
 
     def vfs(self, mount: dict) -> DifyVFS:
@@ -1772,11 +1772,11 @@ class DifyService:
         )
 
     async def teardown(self) -> None:
-        await stop_kit_fake(self.process)
+        await stop_simworld_server(self.process)
 
 
 class TavilyService:
-    """Points the tvly install at the Tavily kit fake.
+    """Points the tvly install at the Tavily fake.
 
     The adapter owns the process, as the dify one does, so ``--facet cli``
     runs ``cli-tvly`` with no CI setup. The fake answers from canned rows and
@@ -1796,7 +1796,7 @@ class TavilyService:
 
     @classmethod
     async def create(cls) -> "TavilyService":
-        base, process = await start_kit_fake("tavily")
+        base, process = await start_simworld_server("tavily")
         return cls(base, process)
 
     def cli_installs(self) -> dict[str, tuple[CLI, dict[str, JsonValue]]]:
@@ -1808,11 +1808,11 @@ class TavilyService:
         }
 
     async def teardown(self) -> None:
-        await stop_kit_fake(self.process)
+        await stop_simworld_server(self.process)
 
 
 class HubSpotService:
-    """Points the hubspot install at the HubSpot kit fake, which it owns.
+    """Points the hubspot install at the HubSpot fake, which it owns.
 
     Args:
         base (str): the fake's origin.
@@ -1825,7 +1825,7 @@ class HubSpotService:
 
     @classmethod
     async def create(cls) -> "HubSpotService":
-        base, process = await start_kit_fake("hubspot")
+        base, process = await start_simworld_server("hubspot")
         return cls(base, process)
 
     def cli_installs(self) -> dict[str, tuple[CLI, dict[str, JsonValue]]]:
@@ -1834,7 +1834,7 @@ class HubSpotService:
         return {"hubspot": (cli_spec_for("hubspot"), config)}
 
     async def teardown(self) -> None:
-        await stop_kit_fake(self.process)
+        await stop_simworld_server(self.process)
 
 
 class TrelloService:
@@ -2894,7 +2894,7 @@ class PostgresService:
             )
             await conn.execute("ANALYZE books")
             await conn.execute("ANALYZE authors")
-            # A quoted dot-prefixed schema is legal; the kit must keep it
+            # A quoted dot-prefixed schema is legal; the engine must keep it
             # out of listings, not advertise a path stat reports absent.
             await conn.execute('DROP SCHEMA IF EXISTS ".hidden" CASCADE')
             await conn.execute('CREATE SCHEMA ".hidden"')
@@ -3730,7 +3730,7 @@ async def teardown_target(
 
 
 def fault_base(service: "Service | None", target: dict) -> str | None:
-    """Where a case arms fault plans: the target's kit fake, scoped to this
+    """Where a case arms fault plans: the target's fake, scoped to this
     run's world (gws), or to the account the target's first mount signs in
     as, for a fake that tenants by bearer token. None for any other target,
     whose faulting case is refused rather than run unfaulted.

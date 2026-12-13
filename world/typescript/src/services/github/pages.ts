@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { matched, update } from '../../kit/index.ts'
+import { matched, update } from '../../engine/index.ts'
 import { type Db } from './store.ts'
-import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
+import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { API_PREFIXES, DEFAULT_LOGIN, REPO_DATE } from './config.ts'
 import { simpleUser } from './repos.ts'
 import { accountOf, branchFor, metaOf, repoByName, visibleHeadOf } from './store.ts'
@@ -247,7 +247,7 @@ async function oneBuild(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   return { status: 200, body: await buildJson(ctx, repo, build, id) }
 }
 
-export function pageRoutes(): KitRoute[] {
+export function pageRoutes(): Route[] {
   return everywhere(API_PREFIXES, (p) => {
     const pages = `${p}/repos/:owner/:repo/pages`
     return [

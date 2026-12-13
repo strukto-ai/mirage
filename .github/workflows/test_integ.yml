@@ -376,7 +376,7 @@ jobs:
               - 'integ/runtime/**'
               - 'integ/fixtures/runtime/**'
               - 'integ/server/monty_remote/**'
-              - 'world/typescript/src/{kit,launcher,services/gws}/**'
+              - 'world/typescript/src/{engine,launcher,services/gws}/**'
               - 'world/typescript/src/*.ts'
               - 'world/typescript/package.json'
               - 'world/python/**'
@@ -1230,7 +1230,7 @@ jobs:
       # those), and prints each target's time at the end, which is what to
       # read before changing --procs, the shard count or that table. The
       # http facet rides the same split: its fixture server is a TypeScript
-      # kit fake the adapter starts, and this python-host job already has
+      # fake the adapter starts, and this python-host job already has
       # node for it.
       - name: Run declarative battery (python hosts)
         env:
@@ -2817,16 +2817,16 @@ jobs:
             'cd integ && pnpm run airtable:atlas'
 
       # The same argument one level down. gate_selftest asserts the runner
-      # fails when it tests nothing; this asserts the kit the fakes are built
+      # fails when it tests nothing; this asserts the engine the fakes are built
       # on still keeps its promises, none of which the battery can reach: no
       # corpus case sends a run or tenant header, and the runner awaits one
       # case at a time within a target, so tenant isolation and the write
       # queue are what keep two concurrent targets from reading each other
       # once --target-jobs is above one, and no corpus case can reach them
       # from the inside.
-      - name: Assert the mock-server kit (run/tenant isolation, seeder, queue)
+      - name: Assert the engine (run/tenant isolation, seeder, queue)
         working-directory: world/typescript
-        run: pnpm run selftest kit
+        run: pnpm run selftest engine
 
       # Same reason one fake down. Listing and search are HTTP surface with no
       # client inside mirage: the `hf` CLI has no `models ls` verb and a mount
@@ -2890,7 +2890,7 @@ jobs:
 
       # gws is the opposite case: the battery drives its seven surfaces harder
       # than anything else here, and sees none of what this asserts. Everything
-      # below the surfaces changed when gws moved onto the kit's store -- state
+      # below the surfaces changed when gws moved onto the engine's store -- state
       # between requests, a /reset scoped to the tenants it names, a fresh run
       # served by copying a seeded template -- and the corpus, which resets once
       # and then talks to one run as one tenant, cannot tell any of it apart.

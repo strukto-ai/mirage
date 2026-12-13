@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { type Db } from './store.ts'
-import { stripSlash } from '../../kit/index.ts'
-import type { Ctx, KitRoute, Reply } from '../../kit/index.ts'
+import { stripSlash } from '../../engine/index.ts'
+import type { Ctx, Route, Reply } from '../../engine/index.ts'
 import { API_PREFIXES } from './config.ts'
 import { changeJson, diffTrees } from './diff.ts'
 import type { FileChange } from './diff.ts'
@@ -239,7 +239,7 @@ async function compare(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   }
 }
 
-export function compareRoutes(): KitRoute[] {
+export function compareRoutes(): Route[] {
   return everywhere(API_PREFIXES, (p) => [
     route('GET', `${p}/repos/:owner/:repo/compare/:basehead`, authedRoute(withRepo(compare))),
   ])

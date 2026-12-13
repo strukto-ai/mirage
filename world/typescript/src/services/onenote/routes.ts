@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { route } from '../../kit/index.ts'
-import type { Ctx, KitHandler, KitRoute, Reply } from '../../kit/index.ts'
+import { route } from '../../engine/index.ts'
+import type { Ctx, Handler, Route, Reply } from '../../engine/index.ts'
 import { PAGES_MAX_TOP, PAGES_TOP } from './config.ts'
 import {
   QueryError,
@@ -72,7 +72,7 @@ function page(ctx: Ctx, items: Json[], fallback: number | null, most: number | n
   return { status: 200, body }
 }
 
-function guarded(handler: KitHandler): KitHandler {
+function guarded(handler: Handler): Handler {
   return async (ctx) => {
     try {
       return await handler(ctx)
@@ -135,7 +135,7 @@ function getGroup(ctx: Ctx): Reply {
 
 // The sections or section groups directly inside a notebook or a section
 // group, named by the route's own param.
-function childList(kind: (typeof CHILDREN)[number], under: 'notebook' | 'group'): KitHandler {
+function childList(kind: (typeof CHILDREN)[number], under: 'notebook' | 'group'): Handler {
   return (ctx) => {
     const id = ctx.params[under] ?? ''
     const holder =
@@ -208,8 +208,8 @@ function pageContent(ctx: Ctx): Reply {
   }
 }
 
-export function onenoteRoutes(): KitRoute[] {
-  const shapes: [string, KitHandler][] = [
+export function onenoteRoutes(): Route[] {
+  const shapes: [string, Handler][] = [
     ['/notebooks', listNotebooks],
     ['/notebooks/:notebook', getNotebook],
     ['/notebooks/:notebook/sections', childList('sections', 'notebook')],

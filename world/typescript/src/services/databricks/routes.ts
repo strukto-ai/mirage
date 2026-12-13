@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { route } from '../../kit/index.ts'
-import type { Ctx, KitRoute, Reply } from '../../kit/index.ts'
+import { route } from '../../engine/index.ts'
+import type { Ctx, Route, Reply } from '../../engine/index.ts'
 import { SIZELESS_IN_LISTINGS } from './config.ts'
 import {
   bytesOf,
@@ -83,7 +83,7 @@ async function readFile(ctx: Ctx): Promise<Reply> {
 // HEAD is registered rather than left to the router's GET fallback, because a
 // GET is the one that honours Range: the python fake answered a HEAD 200 with
 // the whole length whatever the caller asked for, and falling through would
-// have answered 206 instead. The kit suppresses the body and keeps the length.
+// have answered 206 instead. The engine suppresses the body and keeps the length.
 async function headFile(ctx: Ctx): Promise<Reply> {
   const remote = remoteOf(ctx)
   const row = await fileAt(ctx.sql, ctx.tenant, norm(remote))
@@ -160,7 +160,7 @@ async function removeDir(ctx: Ctx): Promise<Reply> {
   return { status: 200, body: {} }
 }
 
-export function databricksRoutes(): KitRoute[] {
+export function databricksRoutes(): Route[] {
   return [
     route('HEAD', FILES, headFile),
     route('GET', FILES, readFile),

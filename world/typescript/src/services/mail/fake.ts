@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { readFileSync } from 'node:fs'
-import { fixturePath } from '../../kit/index.ts'
-import type { Fake } from '../../kit/index.ts'
+import { fixturePath } from '../../engine/index.ts'
+import type { Fake } from '../../engine/index.ts'
 import { startMailArms } from './arms.ts'
 import { mailBackend } from './backend.ts'
 import {
@@ -35,7 +35,7 @@ import { appendMessage, canonicalName, createMailbox, mailboxOf } from './store.
 // same file the GreenMail seeder already reads, written in terms a person can
 // edit (from, subject, body, attachments), and it is expanded into RFC822 here
 // by the one builder both paths use. Restating those messages as rows of
-// base64 in a kit fixture would fork the corpus.
+// base64 in an engine fixture would fork the corpus.
 export const MANIFEST_DIR = 'email'
 
 export const mailFake: Fake = {
@@ -94,7 +94,7 @@ export const mailFake: Fake = {
     }
   },
   routes: () => [],
-  // Three listeners, one world. The kit's own HTTP server answers /reset
+  // Three listeners, one world. The engine's own HTTP server answers /reset
   // and health; IMAP and SMTP are the surface every consumer actually uses.
   // `mailDomain` runs once eagerly: it validates its value, and a bad domain
   // must refuse the launch, not bounce every LOGIN after the ports are

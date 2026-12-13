@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Ctx, JsonValue, Reply } from '../../kit/index.ts'
+import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
 import { BOT_ID, BOT_USER_ID } from './config.ts'
 import {
   addConversation,

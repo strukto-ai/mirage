@@ -18,7 +18,7 @@ import { PathSpec } from '../../src/types.ts'
 import { mountKey } from '../../src/utils/key_prefix.ts'
 import { DatabricksVolumeConfig } from '../../src/vfs/databricks_volume/config.ts'
 import { parseConfigWithSchema } from '../../src/vfs/secrets.ts'
-import { Run, runToken } from './kit_fake.ts'
+import { Run, runToken } from './simworld_server.ts'
 
 export const ROOT = '/Volumes/main/default/agent_files/root'
 export const FILES = '/api/2.0/fs/files/*tail'
@@ -145,7 +145,7 @@ export class DatabricksVolume {
     const prefix = route === FILES ? FILES_PREFIX : DIRS_PREFIX
     const listed = await this.run.call<{
       requests: { method: string; route: string; path: string }[]
-    }>('GET', '/_kit/requests')
+    }>('GET', '/_world/requests')
     return listed.requests
       .filter((r) => r.method === method && r.route === route)
       .map((r) => decodeURIComponent(r.path).slice(prefix.length))

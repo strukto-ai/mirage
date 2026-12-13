@@ -13,13 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { SQLInputValue } from 'node:sqlite'
-import { parseConfig } from '../../kit/config.ts'
-import { schemaBeside } from '../../kit/fixture.ts'
-import { route } from '../../kit/route.ts'
-import type { Ctx, KitRoute } from '../../kit/route.ts'
-import { BYTES, all, bytes, exec, one } from '../../kit/sql.ts'
-import type { Fake } from '../../kit/base.ts'
-import type { JsonValue, Reply } from '../../kit/types.ts'
+import { parseConfig } from '../../engine/config.ts'
+import { schemaBeside } from '../../engine/fixture.ts'
+import { route } from '../../engine/route.ts'
+import type { Ctx, Route } from '../../engine/route.ts'
+import { BYTES, all, bytes, exec, one } from '../../engine/sql.ts'
+import type { Fake } from '../../engine/base.ts'
+import type { JsonValue, Reply } from '../../engine/types.ts'
 import { readMultipart } from '../box/multipart.ts'
 import { materialize } from './seed.ts'
 import { pyField } from './pyvalue.ts'
@@ -63,7 +63,7 @@ function authed(ctx: Ctx): boolean {
   return typeof one === 'string' && one.startsWith('Bot ')
 }
 
-// The run's file over node:sqlite (kit sql.ts), on the tables schema.sql
+// The run's file over node:sqlite (engine sql.ts), on the tables schema.sql
 // declares. A BIGINT column holds a snowflake past 2^53, which node:sqlite will not read
 // as a number, so it is read as text and parsed.
 const GUILD =
@@ -623,7 +623,7 @@ export const discordFake: Fake = {
   // reaches a model whose name is prefixed with the service.
   seedRoots: { bot_user: 'DiscordBot', guilds: 'DiscordGuild', channels: 'DiscordChannel' },
   afterSeed: materialize,
-  routes: (): KitRoute[] => [
+  routes: (): Route[] => [
     route('GET', '/api/v10/users/@me/guilds', currentUserGuilds),
     route('GET', '/api/v10/guilds/:guild_id/channels', guildChannels),
     route('GET', '/api/v10/guilds/:guild_id/members/search', searchMembers),

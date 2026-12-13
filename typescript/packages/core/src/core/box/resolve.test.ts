@@ -14,7 +14,7 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { BoxAccount } from '../../../tests/core/box/account.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { mountRelativeKey, resolveChain, resolveItem } from './resolve.ts'
 
 let origin: string

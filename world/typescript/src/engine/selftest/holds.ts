@@ -30,7 +30,7 @@ export async function runHoldTests(): Promise<void> {
   const started = await start(selftestFake, { fixtureRoot: FIXTURES })
   const { runtime, endpoint } = started
   const under = (run: string, path: string): string => `${endpoint}/_run/${run}${path}`
-  const kit = (
+  const control = (
     run: string,
     path: string,
     method: string,
@@ -43,14 +43,14 @@ export async function runHoldTests(): Promise<void> {
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     })
   const hold = async (run: string, ...routes: [string, string][]): Promise<number> => {
-    const res = await kit(run, HOLDS_PATH, 'POST', { routes })
+    const res = await control(run, HOLDS_PATH, 'POST', { routes })
     assert.equal(res.status, 200)
     return ((await res.json()) as { hold: number }).hold
   }
   const caught = async (run: string, id: number): Promise<JsonValue> =>
-    (await kit(run, `${HOLDS_PATH}/${String(id)}`, 'GET')).json() as Promise<JsonValue>
+    (await control(run, `${HOLDS_PATH}/${String(id)}`, 'GET')).json() as Promise<JsonValue>
   const release = (run: string, id: number, body?: JsonValue): Promise<Response> =>
-    kit(run, `${HOLDS_PATH}/${String(id)}`, 'DELETE', body)
+    control(run, `${HOLDS_PATH}/${String(id)}`, 'DELETE', body)
   const titles = async (run: string, tenant = 's1'): Promise<string[]> => {
     const res = await fetch(under(run, '/boards/brd_1/cards'), {
       headers: { 'x-mirage-tenant': tenant, [SETUP_HEADER]: '1' },
@@ -108,7 +108,7 @@ export async function runHoldTests(): Promise<void> {
     await release('a', either)
     assert.equal((await listing).status, 200)
 
-    const queryHold = await kit('a', HOLDS_PATH, 'POST', { routes: [CARDS], query: 'limit=1' })
+    const queryHold = await control('a', HOLDS_PATH, 'POST', { routes: [CARDS], query: 'limit=1' })
     const byQuery = ((await queryHold.json()) as { hold: number }).hold
     const plain = await fetch(under('a', '/boards/brd_1/cards'), {
       headers: { 'x-mirage-tenant': 's1' },
@@ -125,7 +125,7 @@ export async function runHoldTests(): Promise<void> {
     await release('a', byQuery)
     assert.equal((await limited).status, 200)
     assert.equal(
-      (await kit('a', HOLDS_PATH, 'POST', { routes: [CARDS], query: '?limit=1' })).status,
+      (await control('a', HOLDS_PATH, 'POST', { routes: [CARDS], query: '?limit=1' })).status,
       400,
       'a hold query spelled with its ? is refused',
     )
@@ -133,7 +133,7 @@ export async function runHoldTests(): Promise<void> {
     const faulted = await hold('a', CARDS)
     const late = fetch(under('a', '/boards/brd_1/cards'), { headers: { 'x-mirage-tenant': 's1' } })
     await caught('a', faulted)
-    await kit('a', FAULTS_PATH, 'POST', {
+    await control('a', FAULTS_PATH, 'POST', {
       plans: [{ method: 'GET', route: CARDS[1], status: 503 }],
     })
     await release('a', faulted)
@@ -149,10 +149,10 @@ export async function runHoldTests(): Promise<void> {
       { caught: false },
       'a release of a hold that caught nothing disarms it',
     )
-    assert.equal((await kit('a', `${HOLDS_PATH}/${String(unused)}`, 'GET')).status, 404)
+    assert.equal((await control('a', `${HOLDS_PATH}/${String(unused)}`, 'GET')).status, 404)
 
     const waiting = await hold('a', CARDS)
-    const wait = kit('a', `${HOLDS_PATH}/${String(waiting)}`, 'GET')
+    const wait = control('a', `${HOLDS_PATH}/${String(waiting)}`, 'GET')
     await runtime.reset({ run: 'a', tenants: ['s1'] })
     assert.equal((await wait).status, 404, 'a reset ends a wait on a hold it forgot')
 
@@ -176,19 +176,19 @@ export async function runHoldTests(): Promise<void> {
     assert.equal(setup.status, 200, 'a setup request is never held')
     assert.deepEqual(await (await release('a', armed)).json(), { caught: false })
 
-    await kit('a', REQUESTS_PATH, 'POST', {})
-    await kit('a', FAULTS_PATH, 'POST', {
+    await control('a', REQUESTS_PATH, 'POST', {})
+    await control('a', FAULTS_PATH, 'POST', {
       plans: [{ method: 'GET', route: CARDS[1], status: 503 }],
     })
     assert.equal((await titles('a')).length > 0, true, 'a setup request is never faulted')
-    const listed = (await (await kit('a', REQUESTS_PATH, 'GET')).json()) as {
+    const listed = (await (await control('a', REQUESTS_PATH, 'GET')).json()) as {
       requests: RequestReport[]
     }
     assert.deepEqual(listed.requests, [], 'nor listed')
 
     const text = '{"position":1152922976252290886}'
-    await kit('a', FAULTS_PATH, 'DELETE')
-    await kit('a', FAULTS_PATH, 'POST', {
+    await control('a', FAULTS_PATH, 'DELETE')
+    await control('a', FAULTS_PATH, 'POST', {
       plans: [{ method: 'GET', route: CARDS[1], status: 200, text }],
     })
     const raw = await fetch(under('a', '/boards/brd_1/cards'), {
@@ -196,7 +196,7 @@ export async function runHoldTests(): Promise<void> {
     })
     assert.equal(await raw.text(), text, 'a fault text is sent as written')
     assert.equal(raw.headers.get('content-type'), 'application/json')
-    await kit('a', FAULTS_PATH, 'POST', {
+    await control('a', FAULTS_PATH, 'POST', {
       plans: [
         {
           method: 'GET',
@@ -217,7 +217,7 @@ export async function runHoldTests(): Promise<void> {
       "a plan's own type replaces the default in any case",
     )
 
-    await kit('a', FAULTS_PATH, 'POST', {
+    await control('a', FAULTS_PATH, 'POST', {
       plans: [
         { method: 'GET', route: CARDS[1], path: '/boards/brd_2/cards', status: 403, times: 9 },
       ],
@@ -229,15 +229,17 @@ export async function runHoldTests(): Promise<void> {
       [200, 403, 403],
       'a plan that names a path answers only requests to it',
     )
-    const scoped = (await (await kit('a', FAULTS_PATH, 'GET')).json()) as { plans: FaultReport[] }
+    const scoped = (await (await control('a', FAULTS_PATH, 'GET')).json()) as {
+      plans: FaultReport[]
+    }
     assert.deepEqual(
       scoped.plans.at(-1),
       { method: 'GET', route: CARDS[1], path: '/boards/brd_2/cards', times: 9, served: 2 },
       'the report names the path a plan answers',
     )
 
-    await kit('a', FAULTS_PATH, 'DELETE')
-    await kit('a', FAULTS_PATH, 'POST', {
+    await control('a', FAULTS_PATH, 'DELETE')
+    await control('a', FAULTS_PATH, 'POST', {
       plans: [{ method: 'GET', route: CARDS[1], query: '', status: 403, times: 9 }],
     })
     const asked = (query: string): Promise<Response> =>
@@ -247,7 +249,7 @@ export async function runHoldTests(): Promise<void> {
       [200, 403],
       'a plan that names a query answers only requests asked with exactly it',
     )
-    const queried = (await (await kit('a', FAULTS_PATH, 'GET')).json()) as {
+    const queried = (await (await control('a', FAULTS_PATH, 'GET')).json()) as {
       plans: FaultReport[]
     }
     assert.deepEqual(
@@ -257,7 +259,7 @@ export async function runHoldTests(): Promise<void> {
     )
     assert.equal(
       (
-        await kit('a', FAULTS_PATH, 'POST', {
+        await control('a', FAULTS_PATH, 'POST', {
           plans: [{ method: 'GET', route: CARDS[1], query: '?limit=1', status: 403 }],
         })
       ).status,
@@ -271,7 +273,7 @@ export async function runHoldTests(): Promise<void> {
       [{ routes: [['GET']] }, 'a pair that is not one'],
     ]
     for (const [body, why] of badBodies) {
-      assert.equal((await kit('a', HOLDS_PATH, 'POST', body)).status, 400, why)
+      assert.equal((await control('a', HOLDS_PATH, 'POST', body)).status, 400, why)
     }
     const kept = await hold('a', CARDS)
     assert.equal(
@@ -281,7 +283,7 @@ export async function runHoldTests(): Promise<void> {
     )
     assert.equal(
       (
-        await kit('a', FAULTS_PATH, 'POST', {
+        await control('a', FAULTS_PATH, 'POST', {
           plans: [{ method: 'GET', route: CARDS[1], status: 200, text, body: {} }],
         })
       ).status,

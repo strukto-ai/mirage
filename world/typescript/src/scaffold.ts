@@ -15,12 +15,12 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { KitError } from './kit/errors.ts'
+import { SimworldError } from './engine/errors.ts'
 
 const SRC = dirname(fileURLToPath(import.meta.url))
 const REGISTRY = join(SRC, 'launcher', 'registry.ts')
 const NAME_RE = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/
-const KIT_LINE = /^ {2}['a-z0-9-]+: async \(\) => kit\(/
+const ENTRY_LINE = /^ {2}['a-z0-9-]+: async \(\) => serviceOf\(/
 
 const HEADER = [
   '// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========',
@@ -48,7 +48,7 @@ function pascal(name: string): string {
 function configTs(name: string): string {
   return `${HEADER}
 
-import { parseConfig, schemaBeside } from '../../kit/index.ts'
+import { parseConfig, schemaBeside } from '../../engine/index.ts'
 
 export const config = parseConfig({
   service: '${name}',
@@ -61,7 +61,7 @@ export const config = parseConfig({
 function fakeTs(model: string, camel: string): string {
   return `${HEADER}
 
-import type { Fake } from '../../kit/index.ts'
+import type { Fake } from '../../engine/index.ts'
 import { config } from './config.ts'
 import { ${camel}Routes } from './routes.ts'
 
@@ -76,8 +76,8 @@ export const ${camel}Fake: Fake = {
 function routesTs(model: string, camel: string): string {
   return `${HEADER}
 
-import { all, exec, one, route } from '../../kit/index.ts'
-import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
+import { all, exec, one, route } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 
 interface NoteRow {
   id: string
@@ -138,7 +138,7 @@ function createNote(ctx: Ctx): Reply {
   return { status: 201, body: noteJson(note) }
 }
 
-export function ${camel}Routes(): KitRoute[] {
+export function ${camel}Routes(): Route[] {
   return [
     route('GET', '/notes', listNotes),
     route('GET', '/notes/:id', getNote),
@@ -166,14 +166,14 @@ function register(name: string, dir: string, camel: string): void {
   const lines = readFileSync(REGISTRY, 'utf8').split('\n')
   let last = -1
   lines.forEach((line, at) => {
-    if (KIT_LINE.test(line)) last = at
+    if (ENTRY_LINE.test(line)) last = at
   })
-  if (last === -1) throw new KitError(`no service line found in ${REGISTRY}`)
+  if (last === -1) throw new SimworldError(`no service line found in ${REGISTRY}`)
   const key = name.includes('-') ? `'${name}'` : name
   lines.splice(
     last + 1,
     0,
-    `  ${key}: async () => kit((await import('../services/${dir}/fake.ts')).${camel}Fake),`,
+    `  ${key}: async () => serviceOf((await import('../services/${dir}/fake.ts')).${camel}Fake),`,
   )
   writeFileSync(REGISTRY, lines.join('\n'))
 }
@@ -184,13 +184,13 @@ function register(name: string, dir: string, camel: string): void {
 // by route with the vendor's own.
 export function scaffold(name: string, fixtureRoot: string): string[] {
   if (!NAME_RE.test(name)) {
-    throw new KitError(
+    throw new SimworldError(
       `invalid service name ${JSON.stringify(name)}: lower-case words joined by hyphens`,
     )
   }
   const dir = name.replaceAll('-', '_')
   const target = join(SRC, 'services', dir)
-  if (existsSync(target)) throw new KitError(`${target} already exists`)
+  if (existsSync(target)) throw new SimworldError(`${target} already exists`)
   const model = pascal(name)
   const camel = model.charAt(0).toLowerCase() + model.slice(1)
   const fixture = join(resolve(fixtureRoot), name, 'v1', 'notes.jsonl')

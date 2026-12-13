@@ -13,7 +13,7 @@
 -- ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 -- Schema for the mail fake (world/typescript/src/services/mail/), which serves IMAP and SMTP
--- rather than HTTP and so uses the kit for storage, tenanting and /reset only.
+-- rather than HTTP and so uses the engine for storage, tenanting and /reset only.
 --
 -- Two tables, and the second is not optional. A mailbox cannot be derived from
 -- the messages in it: CREATE makes an EMPTY one that LIST must then show, and

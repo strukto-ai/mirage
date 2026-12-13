@@ -1,4 +1,4 @@
-import type { JsonValue, Reply } from '../../kit/index.ts'
+import type { JsonValue, Reply } from '../../engine/index.ts'
 import type { BlockSpec, Json } from './types.ts'
 import { apiError } from './wire.ts'
 

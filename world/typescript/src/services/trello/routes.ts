@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { SQLInputValue } from 'node:sqlite'
-import { exec, plainWords, route } from '../../kit/index.ts'
-import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
+import { exec, plainWords, route } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { WRITE_STAMP } from './config.ts'
 import {
   allCards,
@@ -347,7 +347,7 @@ async function updateComment(ctx: Ctx): Promise<Reply> {
   }
 }
 
-export function trelloRoutes(): KitRoute[] {
+export function trelloRoutes(): Route[] {
   return [
     route('GET', '/members/me/organizations', listWorkspaces),
     route('GET', '/organizations/:workspace/boards', workspaceBoards),

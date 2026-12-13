@@ -26,7 +26,7 @@ import type { JsonValue } from './types.ts'
 // Whoever starts a fake names the root (`--fixture-root`,
 // `StartOptions.fixtureRoot`), and the value travels on the Runtime from
 // there. A fake started with no root has an empty world (`emptyRoot`), for a
-// caller that loads its rows over `PUT /_kit/rows` or makes them through the
+// caller that loads its rows over `PUT /_world/rows` or makes them through the
 // vendor's own API.
 //
 // A request never chooses the root. `/reset` supplies a NAME, that name is

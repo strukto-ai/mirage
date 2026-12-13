@@ -20,8 +20,8 @@ import { join } from 'node:path'
 import type { Readable } from 'node:stream'
 import { ImapFlow } from 'imapflow'
 import { createTransport } from 'nodemailer'
-import { writeFixture } from '../../kit/fixture.ts'
-import type { JsonValue } from '../../kit/types.ts'
+import { writeFixture } from '../../engine/fixture.ts'
+import type { JsonValue } from '../../engine/types.ts'
 import { PACKAGE, TSX, serveArgv } from '../../paths.ts'
 
 // This fake has no corpus case at all yet, and even once the email battery
@@ -754,7 +754,7 @@ async function dies(args: string[]): Promise<string> {
   })
 }
 
-// The kit's port scan is strict on the arm flags too: parseInt's tolerated
+// The engine's port scan is strict on the arm flags too: parseInt's tolerated
 // suffix used to read `3025junk` as 3025, and a flag typed with no value
 // silently took the fallback, so the process announced a healthy listener on
 // a port the launch line never asked for.

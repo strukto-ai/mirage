@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { count, first, insert, matched, select, update } from '../../kit/index.ts'
+import { count, first, insert, matched, select, update } from '../../engine/index.ts'
 import { readMultipart } from '../box/multipart.ts'
-import type { Ctx, JsonValue, Reply } from '../../kit/index.ts'
+import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
 import { apiError, mintId, notFound } from './wire.ts'
 import type { NotionFileUpload } from './rows.ts'
 

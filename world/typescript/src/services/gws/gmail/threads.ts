@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { JsonValue, KitRoute, Reply } from '../../../kit/index.ts'
+import type { JsonValue, Route, Reply } from '../../../engine/index.ts'
 import type { GwsState } from '../store/state.ts'
 import type { GmailMessage } from '../store/types.ts'
 import type { JsonObj } from '../wire/json.ts'
@@ -140,7 +140,7 @@ function batchModify(ctx: GwsCtx): Reply {
   return noContent()
 }
 
-export function threadRoutes(): KitRoute[] {
+export function threadRoutes(): Route[] {
   const base = '/gmail/v1/users/me'
   return [
     route('POST', `${base}/messages/batchModify`, batchModify, { write: true }),

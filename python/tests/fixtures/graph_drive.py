@@ -20,7 +20,7 @@ from urllib.parse import quote, unquote
 
 import pytest_asyncio
 
-from tests.fixtures.kit_fake import Run
+from tests.fixtures.simworld_server import Run
 
 # The drive /me/drive names on the fake, and the one SharePoint mounts
 # declare and name.
@@ -179,7 +179,7 @@ class GraphDrive:
         return str((await self.item(path))["cTag"])
 
     async def _listed(self) -> list[dict[str, Any]]:
-        listed = await self.run.call("GET", "/_kit/requests")
+        listed = await self.run.call("GET", "/_world/requests")
         requests: list[dict[str, Any]] = listed["requests"]
         return requests
 
@@ -190,7 +190,7 @@ class GraphDrive:
         path the one it names in the drive."""
         out: list[tuple[str, str, str]] = []
         for r in await self._listed():
-            # A minted URL names its tenant for the kit; Graph's own query is
+            # A minted URL names its tenant for simworld; Graph's own query is
             # the rest.
             query = unquote(re.sub(r"(^|&)_tenant=[^&]*", "", r["query"]))
             query = query.lstrip("&")

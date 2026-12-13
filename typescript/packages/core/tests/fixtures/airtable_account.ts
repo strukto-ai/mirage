@@ -14,7 +14,7 @@
 
 import { AirtableAccessor } from '../../src/accessor/airtable.ts'
 import type { AirtableConfig } from '../../src/core/airtable/config.ts'
-import { type JsonValue, Run } from './kit_fake.ts'
+import { type JsonValue, Run } from './simworld_server.ts'
 
 export const TOKEN = 'patTest0000000001.secret'
 export const ROADMAP = 'appRoadmapBase001'
@@ -183,7 +183,7 @@ export class AirtableAccount {
   }
 
   private async recorded(): Promise<Listed['requests']> {
-    return (await this.run.call<Listed>('GET', '/_kit/requests')).requests
+    return (await this.run.call<Listed>('GET', '/_world/requests')).requests
   }
 
   /** Each request since recording started, the ones before a reload included. */

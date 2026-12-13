@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { all, exec, one, transaction } from '../../kit/index.ts'
+import { all, exec, one, transaction } from '../../engine/index.ts'
 import type { Db } from './store.ts'
 import type { JsonObject } from './wire.ts'
 import type { AirtableWebhook } from './rows.ts'

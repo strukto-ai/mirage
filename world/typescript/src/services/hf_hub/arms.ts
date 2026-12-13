@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { authorityHost, advertiseHost } from '../../kit/index.ts'
-import type { Arm, Runtime } from '../../kit/index.ts'
+import { authorityHost, advertiseHost } from '../../engine/index.ts'
+import type { Arm, Runtime } from '../../engine/index.ts'
 import { MCP_PATH, listenMcp, mcpServerFor } from './mcp.ts'
 
 // The MCP arm, over the SAME runtime the REST arm serves. The announced URL

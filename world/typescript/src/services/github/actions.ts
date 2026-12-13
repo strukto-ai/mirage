@@ -12,11 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { count, create, first, insert, select, update } from '../../kit/index.ts'
+import { count, create, first, insert, select, update } from '../../engine/index.ts'
 import { type Db } from './store.ts'
 import { crc32 } from 'node:zlib'
 import { YAMLException, load as yamlLoad } from 'js-yaml'
-import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
+import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { API_PREFIXES, DEFAULT_LOGIN, WRITE_COMMIT_DATE } from './config.ts'
 import { branchFor, resolveRef, treeOfBranch, visibleHeadOf } from './store.ts'
 import type { RepoRow, Tree } from './store.ts'
@@ -725,7 +725,7 @@ async function createStatus(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   }
 }
 
-export function actionRoutes(): KitRoute[] {
+export function actionRoutes(): Route[] {
   return everywhere(API_PREFIXES, (p) => {
     const actions = `${p}/repos/:owner/:repo/actions`
     return [

@@ -130,7 +130,7 @@ class Mock:
             url (str): the mock's address.
         """
         try:
-            return httpx.get(f"{url}/_kit/health").is_success
+            return httpx.get(f"{url}/_world/health").is_success
         except httpx.TransportError as exc:
             logger.debug("no mock answered at %s yet (%s)", url, exc)
             return False
@@ -159,7 +159,7 @@ class Mock:
             rows (dict): each table's rows.
         """
         response = await self.http.put(
-            "/_kit/rows", json=rows, timeout=LOAD_SECONDS
+            "/_world/rows", json=rows, timeout=LOAD_SECONDS
         )
         response.raise_for_status()
 
@@ -169,5 +169,5 @@ class Mock:
         Args:
             now (str): the time, with its offset.
         """
-        response = await self.http.post("/_kit/clock", json={"now": now})
+        response = await self.http.post("/_world/clock", json={"now": now})
         response.raise_for_status()

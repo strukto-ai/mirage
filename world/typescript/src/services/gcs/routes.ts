@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { rangeReply, route } from '../../kit/index.ts'
-import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
+import { rangeReply, route } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { DEFAULT_CONTENT_TYPE, DEFAULT_PROJECT } from './config.ts'
 import { boundaryOf, parseRelated } from './multipart.ts'
 import {
@@ -318,7 +318,7 @@ async function resumableChunk(ctx: Ctx): Promise<Reply> {
 // A name is a PATH, so every object route takes it as a wildcard. The clients
 // here escape it whole (`out-*.csv` arrives as `out-%2A.csv`), but a caller
 // that leaves the slashes in is spelling the same object and must reach it.
-export function gcsRoutes(): KitRoute[] {
+export function gcsRoutes(): Route[] {
   return [
     route('GET', '/storage/v1/b', listBuckets),
     route('POST', '/storage/v1/b', createBucket, { write: true }),

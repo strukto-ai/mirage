@@ -13,10 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync } from 'node:sqlite'
-import { BYTES, all, bytes, exec, one } from '../../kit/index.ts'
-import type { Clock } from '../../kit/index.ts'
+import { BYTES, all, bytes, exec, one } from '../../engine/index.ts'
+import type { Clock } from '../../engine/index.ts'
 
-// The run's file over node:sqlite (kit sql.ts), on the tables schema.sql
+// The run's file over node:sqlite (engine sql.ts), on the tables schema.sql
 // declares. Rows come back with every column.
 type Db = DatabaseSync
 
@@ -65,7 +65,7 @@ function changeOne(db: Db, sql: string, ...params: (string | number | Uint8Array
 // The vendor's generation is a 64-bit number rendered as a string, and
 // fake-gcs-server mints it from the wall clock in MICROseconds. The python
 // client sends it straight back as `?generation=` on a delete, so it only has
-// to be stable and to look like a number. Minted off the kit clock rather than
+// to be stable and to look like a number. Minted off the engine clock rather than
 // Date.now() so a /reset that pins an epoch pins these too.
 export function nextGeneration(clock: Clock): string {
   return String(clock.nowMs() * 1000)

@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { advertiseHost, authorityHost } from '../../kit/bind.ts'
-import { DEFAULT_RUN, DEFAULT_TENANT, RUN_QUERY, TENANT_QUERY } from '../../kit/tenant.ts'
-import type { JsonValue, Reply } from '../../kit/types.ts'
+import { advertiseHost, authorityHost } from '../../engine/bind.ts'
+import { DEFAULT_RUN, DEFAULT_TENANT, RUN_QUERY, TENANT_QUERY } from '../../engine/tenant.ts'
+import type { JsonValue, Reply } from '../../engine/types.ts'
 
 export const DISCORD_EPOCH = 1420070400000n
 // 2026-06-03T00:00:00Z, one day past the newest fixture message and the day
@@ -99,7 +99,7 @@ export function isObject(v: JsonValue): v is { [key: string]: JsonValue } {
 }
 
 // aiohttp's request.json() raises on an empty body and on a non-object top
-// level once the handler indexes it, and both come back as a 500. The kit
+// level once the handler indexes it, and both come back as a 500. The engine
 // reads an empty body as {}, so the check is restated here.
 export function bodyObject(raw: JsonValue): { [key: string]: JsonValue } {
   if (!isObject(raw)) throw new BodyError('request body must be a JSON object')

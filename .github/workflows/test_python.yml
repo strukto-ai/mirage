@@ -233,7 +233,7 @@ jobs:
           fi
 
       # A service's unit tests run against its fake (world/typescript/),
-      # which tests/fixtures/kit_fake.py starts through simworld. The fakes import
+      # which tests/fixtures/simworld_server.py starts through simworld. The fakes import
       # no mirage package, so nothing is built: --ignore-scripts skips
       # core's Rust and wasm prepare hook, as the integ battery's own
       # install does when it is handed built packages.

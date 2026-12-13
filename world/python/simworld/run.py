@@ -43,7 +43,7 @@ def run_token(run: str, tenant: str) -> str:
 
 
 class Run:
-    """One run of a kit fake: a world of its own, reached under ``url``.
+    """One run of a fake: a world of its own, reached under ``url``.
 
     Every request it sends is marked as the test's own setup, so the fake
     lists, holds and faults only the requests of the code under test.
@@ -107,13 +107,13 @@ class Run:
             *headers (str): the headers to keep from each request.
         """
         await self.call(
-            "POST", "/_kit/requests", json={"headers": list(headers)}
+            "POST", "/_world/requests", json={"headers": list(headers)}
         )
 
     async def requests(self) -> list[str]:
         """The requests made since recording started, as ``METHOD path``
         and then ``name=value`` for each kept header a request carried."""
-        listed = await self.call("GET", "/_kit/requests")
+        listed = await self.call("GET", "/_world/requests")
         return [
             " ".join(
                 [
@@ -132,7 +132,7 @@ class Run:
             method (str): the HTTP method.
             route (str): the route as the fake declares it.
         """
-        listed = await self.call("GET", "/_kit/requests")
+        listed = await self.call("GET", "/_world/requests")
         return [
             dict(parse_qsl(r["query"], keep_blank_values=True))
             for r in listed["requests"]
@@ -146,7 +146,7 @@ class Run:
             method (str): the HTTP method.
             route (str): the route as the fake declares it.
         """
-        listed = await self.call("GET", "/_kit/requests")
+        listed = await self.call("GET", "/_world/requests")
         return [
             r["headers"]
             for r in listed["requests"]
@@ -160,7 +160,7 @@ class Run:
             method (str): the HTTP method.
             route (str): the route as the fake declares it.
         """
-        listed = await self.call("GET", "/_kit/requests")
+        listed = await self.call("GET", "/_world/requests")
         return [
             r["body"]
             for r in listed["requests"]
@@ -187,7 +187,7 @@ class Run:
             status (int | None): the status to answer; None closes the
                 connection instead, after ``delay_ms``.
             body (Any): the JSON body to answer, bytes to send as written;
-                the kit's own if None.
+                the engine's own if None.
             times (int): how many requests it answers.
             path (str | None): the one request path it answers; any the
                 route serves if None.
@@ -215,11 +215,11 @@ class Run:
             plan["text"] = body.decode()
         elif body is not None:
             plan["body"] = body
-        await self.call("POST", "/_kit/faults", json={"plans": [plan]})
+        await self.call("POST", "/_world/faults", json={"plans": [plan]})
 
     async def clear_answers(self) -> None:
         """Disarm every answer :meth:`answer_next` armed."""
-        await self.call("DELETE", "/_kit/faults")
+        await self.call("DELETE", "/_world/faults")
 
     async def before_next(
         self,
@@ -247,8 +247,8 @@ class Run:
         body: dict[str, Any] = {"routes": [list(r) for r in routes]}
         if query is not None:
             body["query"] = query
-        armed = await self.call("POST", "/_kit/holds", json=body)
-        hold = f"/_kit/holds/{armed['hold']}"
+        armed = await self.call("POST", "/_world/holds", json=body)
+        hold = f"/_world/holds/{armed['hold']}"
         self.changes.append(
             asyncio.create_task(self._change_when_held(hold, change, status))
         )
@@ -319,7 +319,7 @@ class Run:
             rows (dict[str, Any]): each table's rows, spelled as a fixture
                 spells them.
         """
-        await self.call("PUT", "/_kit/rows", json=rows)
+        await self.call("PUT", "/_world/rows", json=rows)
 
     async def run_clock(self, now: str) -> None:
         """Set the tenant's clock running from ``now`` at real speed.
@@ -327,20 +327,20 @@ class Run:
         Args:
             now (str): the ISO time.
         """
-        await self.call("POST", "/_kit/clock", json={"now": now})
+        await self.call("POST", "/_world/clock", json={"now": now})
 
     async def execute(self, sql: str, *params: Any) -> None:
         """Run one SQL statement on the run's database, for a stored state
         no vendor request makes.
 
-        The run is loaded back from the result, which starts its kit state
+        The run is loaded back from the result, which starts its engine state
         afresh: a recording of its requests stops.
 
         Args:
             sql (str): the statement.
             *params (Any): its parameters.
         """
-        ops = f"/_kit/runs/{self.name}"
+        ops = f"/_world/runs/{self.name}"
         snapshot = await self.call("GET", f"{ops}/snapshot")
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "run.db"
@@ -364,7 +364,7 @@ class Run:
         done = await asyncio.gather(*self.changes, return_exceptions=True)
         if drop:
             async with self.http.delete(
-                f"{self.origin}/_kit/runs/{self.name}"
+                f"{self.origin}/_world/runs/{self.name}"
             ) as resp:
                 assert resp.status == 204, await resp.text()
         await self.http.close()

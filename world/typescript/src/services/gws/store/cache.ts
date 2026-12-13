@@ -23,7 +23,7 @@ import type { GwsState } from './state.ts'
 //
 // Two boundaries make it safe. Only `wire/route.ts` reads through here, so
 // `loadState` and `saveState` stay pure functions of the rows and the seed
-// path still reads the file -- `afterSeed` runs against a tenant the kit has
+// path still reads the file -- `afterSeed` runs against a tenant the engine has
 // just cleared, and answering that from a cached world would hand the reset
 // back what it was replacing. And the key is the run's CLIENT, not its name,
 // so a closed or recreated run loses its world with no eviction hook, and two

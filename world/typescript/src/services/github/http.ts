@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { route } from '../../kit/index.ts'
-import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
+import { route } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { unifiedDiff } from './diff.ts'
 import type { FileChange } from './diff.ts'
 import { errorBody } from './wire.ts'
@@ -181,12 +181,12 @@ export function str(body: Record<string, JsonValue>, key: string, fallback = '')
 }
 
 // The same handler is registered once per API prefix, because the Enterprise
-// mount serves every route again under /api/v3 and the kit router matches a
+// mount serves every route again under /api/v3 and the engine router matches a
 // path exactly.
 export function everywhere(
   prefixes: readonly string[],
-  make: (prefix: string) => KitRoute[],
-): KitRoute[] {
+  make: (prefix: string) => Route[],
+): Route[] {
   return prefixes.flatMap(make)
 }
 

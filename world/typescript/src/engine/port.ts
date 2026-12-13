@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { resolve } from 'node:path'
-import { KitError } from './errors.ts'
+import { SimworldError } from './errors.ts'
 
 // One --port contract, replacing four: argparse-required, argparse default 0,
 // hand-rolled process.argv.indexOf with an in-file DEFAULT_PORT, and none.
@@ -24,13 +24,13 @@ export function parsePort(argv: string[] = process.argv.slice(2), fallback = 0):
 
 // The fixture a standalone fake seeds at startup, so one server binary can
 // serve two scenarios without two launch scripts editing a config. `/reset`
-// has taken a fixture name since the kit existed; this is the same name asked
+// has taken a fixture name since the engine existed; this is the same name asked
 // for once, before the socket opens.
 export function parseFixture(argv: string[] = process.argv.slice(2)): string | undefined {
   const i = argv.indexOf('--fixture')
   if (i === -1) return undefined
   const raw = argv[i + 1]
-  if (raw === undefined) throw new KitError('--fixture requires a value')
+  if (raw === undefined) throw new SimworldError('--fixture requires a value')
   return raw
 }
 
@@ -45,11 +45,11 @@ export function parseFixtureRoot(argv: string[] = process.argv.slice(2)): string
   const i = argv.indexOf('--fixture-root')
   if (i === -1) return undefined
   const raw = argv[i + 1]
-  if (raw === undefined) throw new KitError('--fixture-root requires a value')
+  if (raw === undefined) throw new SimworldError('--fixture-root requires a value')
   return resolve(raw)
 }
 
-// Every flag the kit itself understands. An argument outside this set is a
+// Every flag the engine itself understands. An argument outside this set is a
 // caller asking for something the fake will not do.
 // The flags EVERY fake takes. A fake that serves a second protocol on a second
 // socket declares its own beside these rather than adding them here, because a
@@ -83,7 +83,7 @@ export function checkArgv(argv: string[] = process.argv.slice(2), extra: string[
     unexpected.push(arg)
   }
   if (unexpected.length > 0) {
-    throw new KitError(
+    throw new SimworldError(
       `unexpected argument${unexpected.length > 1 ? 's' : ''}: ${unexpected.join(', ')}. ` +
         `This fake takes only ${[...known].sort().join(' and ')}; ` +
         `seed a scenario by naming a fixture under <fixture root>/<service>/.`,
@@ -106,10 +106,10 @@ export function parseFlagPort(
   const at = argv.indexOf(flag)
   if (at === -1) return fallback
   const raw = argv[at + 1]
-  if (raw === undefined) throw new KitError(`${flag} requires a value`)
+  if (raw === undefined) throw new SimworldError(`${flag} requires a value`)
   const port = Number(raw)
   if (!/^\d+$/.test(raw) || !Number.isInteger(port) || port > 65535) {
-    throw new KitError(`${flag} must be a port number, got ${raw}`)
+    throw new SimworldError(`${flag} must be a port number, got ${raw}`)
   }
   return port
 }

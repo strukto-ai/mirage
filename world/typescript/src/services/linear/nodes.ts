@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { JsonValue } from '../../kit/types.ts'
+import type { JsonValue } from '../../engine/types.ts'
 import { pyKey, pyList } from './pyval.ts'
 import { readRaw, refValue, verbatim } from './raw.ts'
 import type {

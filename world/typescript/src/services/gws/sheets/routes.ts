@@ -14,7 +14,7 @@
 
 import { route } from '../wire/route.ts'
 import type { RouteOpts } from '../wire/route.ts'
-import type { KitRoute, Reply } from '../../../kit/index.ts'
+import type { Route, Reply } from '../../../engine/index.ts'
 import { may } from '../drive/access.ts'
 import { createDriveItem, touchNative } from '../drive/item.ts'
 import type { SheetTab } from '../store/types.ts'
@@ -227,7 +227,7 @@ function askedTabs(asked: JsonObj[]): SheetTab[] | Reply {
   })
 }
 
-export function sheetsRoutes(): KitRoute[] {
+export function sheetsRoutes(): Route[] {
   return [
     route(
       'POST',

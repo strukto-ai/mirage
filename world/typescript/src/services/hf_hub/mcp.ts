@@ -20,8 +20,8 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import type { CallToolRequest, Tool } from '@modelcontextprotocol/sdk/types.js'
 import { Server as McpServer } from '@modelcontextprotocol/sdk/server/index.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import { DEFAULT_TENANT, resolveIdentity, splitRunPath, bindHost } from '../../kit/index.ts'
-import type { Ctx, JsonValue, Reply, Runtime } from '../../kit/index.ts'
+import { DEFAULT_TENANT, resolveIdentity, splitRunPath, bindHost } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Reply, Runtime } from '../../engine/index.ts'
 import { KINDS } from './config.ts'
 import {
   FS_INVALID,

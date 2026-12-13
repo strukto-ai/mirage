@@ -29,7 +29,7 @@ const TENANT_FIELDS = ['clock', 'counters', 'faults', 'seeded']
 
 // One tenant of a run's snapshot: whether a reset seeded it, its clock, its
 // id counters (by kind, '' for a global one) and its armed fault plans as
-// POST /_kit/faults takes them, with how many requests each has served.
+// POST /_world/faults takes them, with how many requests each has served.
 export type TenantSnapshot = {
   seeded: boolean
   // `running` only for a clock that runs on at real speed.
@@ -38,8 +38,8 @@ export type TenantSnapshot = {
   faults: { plans: JsonValue[]; served: number[] }
 }
 
-// A run's world, as GET /_kit/runs/<run>/snapshot answers it and POST
-// /_kit/runs/<run>/load takes it back: the run's SQLite file whole (base64),
+// A run's world, as GET /_world/runs/<run>/snapshot answers it and POST
+// /_world/runs/<run>/load takes it back: the run's SQLite file whole (base64),
 // the state each tenant keeps beside it, and the fixture a bare /reset of the
 // run would reseed from. `service` and `schema` (the digest of the fake's
 // schema.sql) name what can load it, so a snapshot of another fake, or of

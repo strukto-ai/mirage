@@ -23,7 +23,7 @@ import type { Clock } from './clock.ts'
 import {
   FaultError,
   FixtureError,
-  KitError,
+  SimworldError,
   NoRunError,
   ResetBodyError,
   RunExistsError,
@@ -55,20 +55,20 @@ import type { Headers } from './tenant.ts'
 import { unrouted } from './unrouted.ts'
 import type { JsonValue, Reply } from './types.ts'
 
-export const HEALTH_PATH = '/_kit/health'
+export const HEALTH_PATH = '/_world/health'
 export const RESET_PATH = '/reset'
 // A request a test sends to set its world up rather than one from the code
 // under test: it is served like any other, and no request list, hold or
 // fault plan counts it.
-export const SETUP_HEADER = 'x-kit-setup'
+export const SETUP_HEADER = 'x-simworld-setup'
 const HOLD_PATH = new RegExp(`^${HOLDS_PATH}/([1-9][0-9]*)$`)
 // A run's snapshot, load and clone, each with the method it answers.
-const RUN_OP = /^\/_kit\/runs\/([^/]+)\/(snapshot|load|clone)$/
+const RUN_OP = /^\/_world\/runs\/([^/]+)\/(snapshot|load|clone)$/
 const RUN_OP_METHOD: Record<string, string> = { snapshot: 'GET', load: 'POST', clone: 'POST' }
 // maxBodyBytes bounds one API request, and a snapshot is a run's whole
 // database, which may hold many such requests' bodies: a load takes any
 // document the snapshot can answer, whose JSON is one string at most.
-const LOAD_PATH = new RegExp(`^(?:/${RUN_PREFIX}/[^/]+)?/_kit/runs/[^/]+/load$`)
+const LOAD_PATH = new RegExp(`^(?:/${RUN_PREFIX}/[^/]+)?/_world/runs/[^/]+/load$`)
 const SNAPSHOT_BYTES = constants.MAX_STRING_LENGTH
 
 // How long an idle keep-alive socket stays open, and the one number in this
@@ -82,7 +82,7 @@ const SNAPSHOT_BYTES = constants.MAX_STRING_LENGTH
 // `grep -rl` died in CI with `Server disconnected`. Holding the socket well past
 // the pool's reuse window is what a vendor's edge does too; undici, the
 // TypeScript host's client, reads the advertised value and stays under it
-// either way. Pinned by the kit selftest.
+// either way. Pinned by the engine selftest.
 export const KEEP_ALIVE_TIMEOUT_MS = 60_000
 
 export function makeRuntime(
@@ -213,7 +213,7 @@ export function parseBody(raw: Buffer): JsonValue {
 // /reset reads its body itself rather than through parseBody, because a
 // malformed one is the caller's mistake and belongs in the same 400 envelope
 // as an unknown field. JSON.parse raises a SyntaxError, which is not a
-// KitError, so it fell past the catch below and answered the 500 envelope --
+// SimworldError, so it fell past the catch below and answered the 500 envelope --
 // a typo'd curl read as a crashed fake. A malformed body on an ordinary route
 // still throws, which is what the fakes' originals did.
 function parseResetRequest(raw: Buffer): JsonValue {
@@ -234,9 +234,9 @@ function parseFaultRequest(raw: Buffer): JsonValue {
   }
 }
 
-// GET /_kit/runs/<run>/snapshot answers the run's world as one document;
-// POST /_kit/runs/<run>/load makes the run that world, replacing it; POST
-// /_kit/runs/<run>/clone {"run": <new>} makes a new run of it. Under a run
+// GET /_world/runs/<run>/snapshot answers the run's world as one document;
+// POST /_world/runs/<run>/load makes the run that world, replacing it; POST
+// /_world/runs/<run>/clone {"run": <new>} makes a new run of it. Under a run
 // prefix the path must name the same run, as DELETE's must.
 async function runOp(
   rt: Runtime,
@@ -284,7 +284,7 @@ async function runOp(
   }
 }
 
-// The fault-plan hook every kit fake gets, on the tenant the request resolves
+// The fault-plan hook every fake gets, on the tenant the request resolves
 // to exactly as an API request would. POST arms the listed plans after any
 // already armed, GET lists them with how many requests each has served, and
 // DELETE disarms them and answers that same list, so a harness clears a
@@ -314,7 +314,7 @@ function faultsEndpoint(router: Router, faults: Faults, method: string, raw: Buf
   return { status: 200, body: { plans: faults.report() } }
 }
 
-// A kit endpoint's body, or undefined where it is not JSON, which the endpoint
+// An engine endpoint's body, or undefined where it is not JSON, which the endpoint
 // answers 400 as the caller's mistake, the way /reset answers one.
 function endpointBody(raw: Buffer): JsonValue | undefined {
   try {
@@ -373,12 +373,12 @@ function rowsEndpoint(
   }
 }
 
-// The list of requests every kit fake keeps, on the tenant the request
+// The list of requests every fake keeps, on the tenant the request
 // resolves to exactly as an API request would. POST starts it, emptying what
 // an earlier start kept, and keeps the headers its body names; GET lists the
 // requests the tenant made since, in the order they arrived; DELETE stops it
 // and answers that same list. A /reset of the tenant stops it too. A request
-// to /_kit/ itself is never listed.
+// to /_world/ itself is never listed.
 function requestsEndpoint(requests: Requests, method: string, raw: Buffer): Reply {
   if (method === 'GET') return { status: 200, body: { requests: requests.report() } }
   if (method === 'DELETE') {
@@ -400,10 +400,10 @@ function requestsEndpoint(requests: Requests, method: string, raw: Buffer): Repl
   return { status: 200, body: { requests: [] } }
 }
 
-// The holds every kit fake has, on the tenant the request resolves to exactly
+// The holds every fake has, on the tenant the request resolves to exactly
 // as an API request would. POST arms one on the routes its body names and
-// answers its number; GET /_kit/holds/<n> waits until that hold has caught a
-// request and answers which; DELETE /_kit/holds/<n> lets the request go, run
+// answers its number; GET /_world/holds/<n> waits until that hold has caught a
+// request and answers which; DELETE /_world/holds/<n> lets the request go, run
 // as it would have been or, with a status in the body, answered with that
 // instead, and answers whether it had caught one. None of the three waits on
 // the run's queue: a test waiting for a hold, or a request held, must not
@@ -459,7 +459,7 @@ function send(res: ServerResponse, reply: Reply, head: boolean): void {
     if (!typed) headers['Content-Type'] = 'application/json'
   }
   // RFC 7230 forbids Content-Length on a 204 or a 304, and every aiohttp fake
-  // this kit replaces omitted it there, so a caller diffing the two sees the
+  // this engine replaces omitted it there, so a caller diffing the two sees the
   // same headers. A HEAD still carries the length its GET would have.
   if (reply.status !== 204 && reply.status !== 304) {
     headers['Content-Length'] = String(payload.length)
@@ -473,12 +473,12 @@ function send(res: ServerResponse, reply: Reply, head: boolean): void {
 // is indistinguishable from a slow backend.
 function envelope(service: string, err: unknown): Reply {
   const message = err instanceof Error ? err.message : String(err)
-  const kind = err instanceof KitError ? err.constructor.name : 'Error'
+  const kind = err instanceof SimworldError ? err.constructor.name : 'Error'
   process.stderr.write(`${service} fake: ${kind}: ${message}\n`)
   return { status: 500, body: { error: 'internal_error', kind, message } }
 }
 
-// The kit knows a tenant is unknown; only the fake knows how its vendor says
+// The engine knows a tenant is unknown; only the fake knows how its vendor says
 // so, so the body is the fake's whenever it declares one. The fallback is a
 // 401 rather than a 404 because the tenant is reached through a credential in
 // every fake that has one, and refusing the credential is what the vendor does.
@@ -526,9 +526,9 @@ async function answer(
   if (op !== null && RUN_OP_METHOD[op[2] ?? ''] === method) {
     return runOp(rt, op[1] ?? '', op[2] ?? '', pathRun, raw)
   }
-  if (path.startsWith('/_kit/runs/') && method === 'DELETE') {
+  if (path.startsWith('/_world/runs/') && method === 'DELETE') {
     try {
-      const name = splitRunPath(`/_run/${path.slice('/_kit/runs/'.length)}`)
+      const name = splitRunPath(`/_run/${path.slice('/_world/runs/'.length)}`)
       if (name.path !== '/' || name.run === undefined) throw new TenantError('invalid run path')
       if (pathRun !== undefined && pathRun !== name.run)
         throw new TenantError('contradictory run path')
@@ -555,7 +555,7 @@ async function answer(
       const done = await rt.reset(body)
       return { status: 200, body: JSON.parse(JSON.stringify(done)) as JsonValue }
     } catch (err: unknown) {
-      // A body the kit will not interpret is the caller's mistake, so it is a
+      // A body the engine will not interpret is the caller's mistake, so it is a
       // 400 naming the field. Only a failure inside the seed falls through to
       // the 500 envelope, where it belongs.
       if (
@@ -670,7 +670,7 @@ async function answer(
   return router.run(run, hit.spec.write, work)
 }
 
-export function createKitServer(rt: Runtime): Server {
+export function createHttpServer(rt: Runtime): Server {
   const { service, maxBodyBytes } = rt.fake.config
   const router = rt.router
   let arrivals = 0

@@ -14,7 +14,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { OneNoteAccessor, type OneNoteConfig } from '../../src/accessor/onenote.ts'
-import { Run } from './kit_fake.ts'
+import { Run } from './simworld_server.ts'
 
 // The routes a notebook read reaches, as the fake declares them.
 export const NOTEBOOKS = '/me/onenote/notebooks'
@@ -66,7 +66,7 @@ export class OneNoteNotebooks {
   async routes(): Promise<string[]> {
     const listed = await this.run.call<{ requests: { method: string; route: string }[] }>(
       'GET',
-      '/_kit/requests',
+      '/_world/requests',
     )
     return listed.requests.map((r) => `${r.method} ${r.route}`)
   }

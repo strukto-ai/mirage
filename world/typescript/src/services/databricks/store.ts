@@ -13,12 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync } from 'node:sqlite'
-import { BYTES, all, bytes, exec, one, stmt } from '../../kit/index.ts'
+import { BYTES, all, bytes, exec, one, stmt } from '../../engine/index.ts'
 
 export interface NodeRow {
   path: string
   isDirectory: boolean
-  // SQLite reads a BLOB back as a Uint8Array, not a Buffer, and the kit only
+  // SQLite reads a BLOB back as a Uint8Array, not a Buffer, and the engine only
   // recognizes a Buffer as a raw body: typing this as Buffer made every file
   // read answer a JSON object of byte values. `bytesOf` is the one place that
   // conversion happens.
@@ -55,7 +55,7 @@ export function nameOf(path: string): string {
   return path.slice(path.lastIndexOf('/') + 1)
 }
 
-// The run's file over node:sqlite (kit sql.ts), on the table schema.sql
+// The run's file over node:sqlite (engine sql.ts), on the table schema.sql
 // declares.
 type Db = DatabaseSync
 

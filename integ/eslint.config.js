@@ -30,7 +30,7 @@ export default tseslint.config(
   },
   {
     // The adapters package is loaded once per battery run whatever the target
-    // is, and a static import of a kit fake here loads that fake for every
+    // is, and a static import of a fake here loads that fake for every
     // target. Load an in-process fake with `await import(...)` inside its
     // opener.
     files: ['runners/typescript/adapters/**/*.ts'],
@@ -40,7 +40,7 @@ export default tseslint.config(
         {
           selector: String.raw`ImportDeclaration[source.value=/^(\.\.\/)+world\/typescript\/src\/services\/.*\/fake\.ts$/]`,
           message:
-            'Import a kit fake lazily (await import(...)) inside its opener; a static import here loads that fake for every target.',
+            'Import a fake lazily (await import(...)) inside its opener; a static import here loads that fake for every target.',
         },
       ],
     },

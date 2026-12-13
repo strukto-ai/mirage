@@ -1,5 +1,5 @@
 import { resolve } from 'node:path'
-import { loadFixture as loadTables } from '../../kit/fixture.ts'
+import { loadFixture as loadTables } from '../../engine/fixture.ts'
 
 export const API_KEY = '0123456789abcdef0123456789abcdef01234567'
 

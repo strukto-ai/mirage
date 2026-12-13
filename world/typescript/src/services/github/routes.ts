@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Ctx, KitRoute, Reply } from '../../kit/index.ts'
+import type { Ctx, Route, Reply } from '../../engine/index.ts'
 import { treeOf } from './store.ts'
 import type { RepoRow } from './store.ts'
 import { fail, param, publicRead, route, withRepo } from './http.ts'
@@ -29,7 +29,7 @@ import { compareRoutes } from './compare.ts'
 import { pageRoutes } from './pages.ts'
 import { searchRoutes } from './search.ts'
 import { insightRoutes } from './insights.ts'
-import { stripSlash } from '../../kit/index.ts'
+import { stripSlash } from '../../engine/index.ts'
 
 // A client reading one file fetches it from the raw host rather than the API,
 // and decides text from binary by the Content-Type it gets back, so serving
@@ -52,12 +52,12 @@ async function rawContent(ctx: Ctx, repo: RepoRow): Promise<Reply> {
 // The raw host is not the API host on github.com, but an Enterprise install
 // serves both from one origin, under /raw/. It is registered once rather than
 // once per API prefix, because it is not an API route.
-export function githubRoutes(): KitRoute[] {
+export function githubRoutes(): Route[] {
   return [
     ...repoRoutes(),
     ...graphqlRoutes(),
     ...adminRoutes(),
-    // Before contentRoutes, and that is load-bearing. The kit router takes the
+    // Before contentRoutes, and that is load-bearing. The engine router takes the
     // first registered match, not the most specific one, and contents claims
     // `commits/*ref` for a commit whose ref may itself contain a slash. That
     // splat swallows `commits/<sha>/status` and `commits/<sha>/check-runs`, so

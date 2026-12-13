@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import assert from 'node:assert/strict'
-import { start } from '../../kit/serve.ts'
-import { count } from '../../kit/sql.ts'
+import { start } from '../../engine/serve.ts'
+import { count } from '../../engine/sql.ts'
 import { fixtures } from '../../paths.ts'
 import { hfHubFake } from './fake.ts'
 import { listenMcp, mcpServerFor } from './mcp.ts'

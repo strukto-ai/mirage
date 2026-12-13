@@ -76,9 +76,9 @@ import type { IndexCacheStore } from '@struktoai/mirage-core/cache/index/store'
 import { checkReadCapability } from '@struktoai/mirage-core/workspace/mount/read_policy'
 import { DEFAULT_READ_TTL, ReadPolicy } from '@struktoai/mirage-core/types'
 import { compactJsonBytes } from '@struktoai/mirage-core/core/render/json'
-import { serve } from '../../../core/tests/fixtures/kit_fake.ts'
+import { serve } from '../../../core/tests/fixtures/simworld_server.ts'
 import { FILES, GoogleAccount } from '../../../core/tests/fixtures/google_account.ts'
-import type { Run } from '../../../core/tests/fixtures/kit_fake.ts'
+import type { Run } from '../../../core/tests/fixtures/simworld_server.ts'
 import { BoxAccount, TOKEN as BOX_TOKEN } from '../../tests/vfs/fixtures/box.ts'
 import { DropboxAccount, TOKEN as DROPBOX_TOKEN } from '../../tests/vfs/fixtures/dropbox.ts'
 import {
@@ -548,7 +548,7 @@ interface Fake {
   // How many Drive listings the mount has asked, for a Google app, whose
   // listing is a Drive search.
   searched?: () => Promise<number>
-  // What the reads reached that they should not, where a kit fake's request
+  // What the reads reached that they should not, where a fake's request
   // list shows it; the in-process fakes push into H.reach as it happens.
   reached?: () => Promise<string[]>
   // What Graph answers for the key's item now, for a Graph row: a test reads

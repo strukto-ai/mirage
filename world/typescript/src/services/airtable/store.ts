@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync } from 'node:sqlite'
-import { all, exec, one } from '../../kit/index.ts'
-import type { JsonValue } from '../../kit/index.ts'
+import { all, exec, one } from '../../engine/index.ts'
+import type { JsonValue } from '../../engine/index.ts'
 import { DEFAULT_PAGE_CAP } from './config.ts'
 import { isObject } from './wire.ts'
 import type { JsonObject } from './wire.ts'
@@ -26,7 +26,7 @@ import type {
   AirtableView,
 } from './rows.ts'
 
-// The run's file over node:sqlite (kit sql.ts), on the tables schema.sql
+// The run's file over node:sqlite (engine sql.ts), on the tables schema.sql
 // declares.
 export type Db = DatabaseSync
 

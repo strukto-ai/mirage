@@ -17,11 +17,11 @@ import { spawn } from 'node:child_process'
 import { isDeepStrictEqual } from 'node:util'
 import type { ChildProcessByStdio } from 'node:child_process'
 import type { Readable } from 'node:stream'
-import { ANNOUNCE_RE } from '../../kit/announce.ts'
-import { start } from '../../kit/serve.ts'
-import { count, select } from '../../kit/sql.ts'
-import { DEFAULT_RUN, DEFAULT_TENANT } from '../../kit/tenant.ts'
-import type { JsonValue } from '../../kit/types.ts'
+import { ANNOUNCE_RE } from '../../engine/announce.ts'
+import { start } from '../../engine/serve.ts'
+import { count, select } from '../../engine/sql.ts'
+import { DEFAULT_RUN, DEFAULT_TENANT } from '../../engine/tenant.ts'
+import type { JsonValue } from '../../engine/types.ts'
 import { gwsFake, gwsRoutes } from './fake.ts'
 import { cachedState, dropState, flushedRows, withState } from './store/cache.ts'
 import { loadState } from './store/load.ts'
@@ -49,7 +49,7 @@ const FIXTURES = fixtures()
 // The corpus exercises the SURFACES of this fake heavily -- seven vendor APIs
 // across the gdrive, gdocs, gsheets, gslides, gmail and gcal targets -- so this
 // battery deliberately does not re-test them. What it holds is everything the
-// corpus cannot see, which is the whole of what moving gws onto the kit's store
+// corpus cannot see, which is the whole of what moving gws onto the engine's store
 // bought: state that survives between requests because it is in SQLite rather
 // than in a Map, a /reset scoped to the tenants it names, a fresh run served by
 // copying an already-seeded template, and mint counters that survive that copy.
@@ -2057,7 +2057,7 @@ async function main(): Promise<void> {
     const colon = await post(`${at}/v1/documents/a:b:batchUpdate`, 't1', { requests: [] })
     check('an id holding a colon is not read as one', colon.status === 404, String(colon.status))
     // One 404 shape, google's, whether the path matched no route at all or
-    // matched one whose in-segment verb is not served. The kit's own `unrouted`
+    // matched one whose in-segment verb is not served. The engine's own `unrouted`
     // body would have been a second shape for the same condition.
     eq(
       'an unrouted path answers in google envelope',
@@ -2477,7 +2477,7 @@ async function main(): Promise<void> {
       await bulk.runtime.reset({ tenants: ['t1'], fixture: 'v1' })
       const counted = bulk.runtime.pool.sql(DEFAULT_RUN)
       check(
-        'reset clears a large workbook through the shared kit',
+        'reset clears a large workbook through the shared engine',
         count(counted, 'SheetCell', 'tenant = ?', 't1') === 0,
       )
       check('reset retains another tenant', count(counted, 'Meta', 'tenant = ?', 't2') === 1)
@@ -2659,7 +2659,7 @@ async function testSharedWorld(): Promise<void> {
       docs: [{ id: 'doc', title: 'Budget' }],
       docTabs: [{ documentId: 'doc', tabId: 't.0', title: 'Tab 1', text: 'rent\n' }],
     }
-    const loaded = await fetch(`${home.endpoint}/_kit/rows`, {
+    const loaded = await fetch(`${home.endpoint}/_world/rows`, {
       method: 'PUT',
       body: JSON.stringify(rows),
     })
@@ -2692,7 +2692,7 @@ async function testSharedWorld(): Promise<void> {
     assert.equal(shared.status, 200)
     const bens = String(shared.body.id)
     const now = '2026-07-01T17:00:00.000Z'
-    await fetch(`${home.endpoint}/_kit/clock`, { method: 'POST', body: JSON.stringify({ now }) })
+    await fetch(`${home.endpoint}/_world/clock`, { method: 'POST', body: JSON.stringify({ now }) })
     assert.equal((await as(ben, 'POST', edit, insert)).status, 200)
     assert.equal((await as(ben, 'DELETE', '/drive/v3/files/doc')).status, 403)
     assert.equal((await as(ben, 'DELETE', '/drive/v3/files/%64oc')).status, 403, 'however spelled')
@@ -2701,7 +2701,10 @@ async function testSharedWorld(): Promise<void> {
     assert.equal(obj(body.lastModifyingUser).displayName, 'Ben Low')
     assert.equal(body.ownedByMe, true)
     assert.equal(body.shared, true, "shared through its folder's domain permission")
-    assert.ok(String(body.modifiedTime) >= now, `on the kit's clock: ${String(body.modifiedTime)}`)
+    assert.ok(
+      String(body.modifiedTime) >= now,
+      `on the engine's clock: ${String(body.modifiedTime)}`,
+    )
     const made = await as(ben, 'POST', '/drive/v3/files', { name: 'Notes', mimeType: 'text/plain' })
     assert.equal(made.status, 200)
     assert.ok(!(await names(ana)).includes('Notes'), 'a new file is its maker alone')

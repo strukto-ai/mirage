@@ -1,5 +1,5 @@
--- Schema for the kit selftest fake (world/typescript/src/kit/selftest/). It exists to
--- exercise the kit's generic seeder and tenant mechanism, not to imitate any
+-- Schema for the engine selftest fake (world/typescript/src/engine/selftest/). It exists to
+-- exercise the engine's generic seeder and tenant mechanism, not to imitate any
 -- vendor: a root table, a child of many rows and a child of one, each of
 -- which a row of the root may hold under the name its link carries. Every
 -- table carries the tenant column in its key and a seq column, which is what

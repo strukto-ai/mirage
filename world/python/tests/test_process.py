@@ -120,11 +120,11 @@ async def test_serve_runs_the_fake_while_the_context_lasts(
 ) -> None:
     with simworld.serve("box", worlds) as origin:
         async with aiohttp.ClientSession() as http:
-            async with http.get(f"{origin}/_kit/health") as resp:
+            async with http.get(f"{origin}/_world/health") as resp:
                 assert (await resp.json())["service"] == "box"
     async with aiohttp.ClientSession() as http:
         with pytest.raises(aiohttp.ClientConnectionError):
-            await http.get(f"{origin}/_kit/health")
+            await http.get(f"{origin}/_world/health")
 
 
 @pytest.mark.asyncio
@@ -176,7 +176,7 @@ async def test_serve_reads_a_relative_fixture_root_from_the_callers_folder(
     monkeypatch.chdir(worlds.parent)
     with simworld.serve("box", worlds.name) as origin:
         async with aiohttp.ClientSession() as http:
-            async with http.get(f"{origin}/_kit/health") as resp:
+            async with http.get(f"{origin}/_world/health") as resp:
                 assert (await resp.json())["service"] == "box"
 
 

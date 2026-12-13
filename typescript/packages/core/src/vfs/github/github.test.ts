@@ -27,7 +27,7 @@ vi.mock('../../core/github/constants.ts', async () => {
   }
 })
 
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import {
   GitHubRepo,
   TOKEN,

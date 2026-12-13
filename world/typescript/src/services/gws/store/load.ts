@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { select } from '../../../kit/index.ts'
-import type { JsonValue } from '../../../kit/index.ts'
+import { select } from '../../../engine/index.ts'
+import type { JsonValue } from '../../../engine/index.ts'
 import { isObj } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
 import type { Db } from './client.ts'
@@ -114,7 +114,7 @@ function eventTime(
   }
 }
 
-// One tenant's rows of one table, every column typed (kit `select`). Read
+// One tenant's rows of one table, every column typed (engine `select`). Read
 // with no await, so the tables come from one consistent
 // moment of a connection a write may share.
 function rowsOf<T>(db: Db, model: string, tenant: string, bySeq: boolean): T[] {

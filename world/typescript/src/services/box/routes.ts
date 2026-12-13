@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { rangeReply, route } from '../../kit/index.ts'
-import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
+import { rangeReply, route } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { DEFAULT_LIMIT, ROOT_ID, SPACE_BYTES } from './config.ts'
 import { readMultipart } from './multipart.ts'
 import {
@@ -60,7 +60,7 @@ function str(v: JsonValue | undefined, fallback = ''): string {
   return typeof v === 'string' ? v : fallback
 }
 
-// The tenant is resolved from this same header by the kit, but a MISSING one
+// The tenant is resolved from this same header by the engine, but a MISSING one
 // still has to be the vendor's 401 rather than a silent fall back to the
 // default account: a client that forgot to authenticate must be told.
 function authed(ctx: Ctx): boolean {
@@ -500,7 +500,7 @@ function realtime(ctx: Ctx): Reply {
   }
 }
 
-export function boxRoutes(): KitRoute[] {
+export function boxRoutes(): Route[] {
   return [
     route('POST', '/oauth2/token', token),
     route('GET', '/2.0/folders/:folder_id/items', listItems),

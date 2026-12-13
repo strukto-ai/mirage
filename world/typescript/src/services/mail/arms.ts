@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { authorityHost, advertiseHost } from '../../kit/index.ts'
-import type { Arm } from '../../kit/index.ts'
+import { authorityHost, advertiseHost } from '../../engine/index.ts'
+import type { Arm } from '../../engine/index.ts'
 import type { MailBackend } from './backend.ts'
 import { startImapServer } from './imap.ts'
 import { startSmtpServer } from './smtp.ts'

@@ -83,7 +83,7 @@ async def search_query(account: GoogleAccount, word: str) -> str:
 
 async def served(account: GoogleAccount) -> list[int]:
     """How many requests each answer armed on the fake has served."""
-    listed = await account.run.call("GET", "/_kit/faults")
+    listed = await account.run.call("GET", "/_world/faults")
     return [plan["served"] for plan in listed["plans"]]
 
 

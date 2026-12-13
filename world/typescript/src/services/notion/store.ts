@@ -12,15 +12,15 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { first, select } from '../../kit/index.ts'
+import { first, select } from '../../engine/index.ts'
 import type { DatabaseSync } from 'node:sqlite'
 import { blockToMd } from './text.ts'
 import type { BlockRow, DatabaseRow, MetaRow } from './types.ts'
 import { databaseIdOf } from './wire.ts'
 import type { NotionBlock, NotionDatabase, NotionMeta } from './rows.ts'
 
-// The run's file over node:sqlite (kit sql.ts), on the tables schema.sql
-// declares; the kit's `select` types every column from it.
+// The run's file over node:sqlite (engine sql.ts), on the tables schema.sql
+// declares; the engine's `select` types every column from it.
 export type Db = DatabaseSync
 
 export async function metaOf(db: Db, tenant: string): Promise<MetaRow> {

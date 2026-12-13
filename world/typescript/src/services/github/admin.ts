@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { first, insert, remove, select, update } from '../../kit/index.ts'
+import { first, insert, remove, select, update } from '../../engine/index.ts'
 import { type Db } from './store.ts'
-import type { Cell, Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
+import type { Cell, Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { API_PREFIXES, DEFAULT_LOGIN } from './config.ts'
 import { createIssue as createIssueRow, issueRow } from './issues.ts'
 import type { IssueRow } from './issues.ts'
@@ -1033,7 +1033,7 @@ function secrets(ctx: Ctx, repo: RepoRow): Map<string, Record<string, JsonValue>
   return kept(ctx, `secrets\0${repo.fullName}`)
 }
 
-export function adminRoutes(): KitRoute[] {
+export function adminRoutes(): Route[] {
   const repoRoute =
     (
       method: string,

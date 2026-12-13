@@ -17,12 +17,12 @@ import { fileURLToPath } from 'node:url'
 import { parseConfig } from '../config.ts'
 import { schemaBeside } from '../fixture.ts'
 import { route } from '../route.ts'
-import type { Ctx, KitRoute } from '../route.ts'
+import type { Ctx, Route } from '../route.ts'
 import { all, count, create, first, insert, remove, update } from '../sql.ts'
 import type { Fake } from '../base.ts'
 import type { JsonValue, Reply } from '../types.ts'
 
-// The fixtures every kit selftest reads: this folder's own.
+// The fixtures every engine selftest reads: this folder's own.
 export const FIXTURES = fileURLToPath(new URL('./fixtures', import.meta.url))
 
 const config = parseConfig({
@@ -229,7 +229,7 @@ export const selftestFake: Fake = {
   afterReset: (sql, tenants): void => {
     RESETS.push({ tenants: [...tenants], run: RUN_OF.get(sql) ?? 'unknown' })
   },
-  routes: (): KitRoute[] => [
+  routes: (): Route[] => [
     route('GET', '/_selftest/resets', (ctx) => {
       RUN_OF.set(ctx.sql, ctx.run)
       return { status: 200, body: RESETS }

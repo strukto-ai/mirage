@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { createHash } from 'node:crypto'
-import type { JsonValue } from '../../kit/index.ts'
+import type { JsonValue } from '../../engine/index.ts'
 import { DEFAULT_LOGIN, ROOT_COMMIT_DATE, WRITE_COMMIT_DATE } from './config.ts'
 
 // Real git object ids, so shas look plausible and stay stable across runs.

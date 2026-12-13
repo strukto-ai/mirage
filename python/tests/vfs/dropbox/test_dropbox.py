@@ -28,7 +28,7 @@ from mirage import Mount, MountMode, PathSpec, Workspace
 from mirage.vfs.dropbox import DropboxConfig, DropboxVFS
 from mirage.vfs.registry import build_vfs
 from tests.core.dropbox.conftest import TOKEN, DropboxAccount
-from tests.fixtures.kit_fake import Run
+from tests.fixtures.simworld_server import Run
 
 FOLDED = ("path", "from_path", "to_path")
 WRITES = ("upload", "delete_v2", "move_v2", "copy_v2", "create_folder_v2")

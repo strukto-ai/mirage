@@ -24,7 +24,7 @@ from mirage.accessor.discord import DiscordAccessor
 from mirage.core.discord.history import DISCORD_EPOCH, snowflake_at
 from mirage.core.time_range import TimeRange
 from mirage.vfs.discord.config import DiscordConfig
-from tests.fixtures.kit_fake import Run
+from tests.fixtures.simworld_server import Run
 
 TOKEN = "unit-bot-token"
 FIXTURE = "unit"
@@ -264,7 +264,7 @@ class DiscordGuild:
         """Each channel day fetched since recording started, as
         ``(channel, YYYY-MM-DD)``: a messages request whose ``after`` is
         the eve of a day, the first page of that day's walk."""
-        listed = await self.run.call("GET", "/_kit/requests")
+        listed = await self.run.call("GET", "/_world/requests")
         fetched = []
         for r in listed["requests"]:
             if r["method"] != "GET" or r["route"] != MESSAGES:
@@ -286,7 +286,7 @@ class DiscordGuild:
             route (str): the route as the fake declares it.
             method (str): the HTTP method.
         """
-        listed = await self.run.call("GET", "/_kit/requests")
+        listed = await self.run.call("GET", "/_world/requests")
         return sum(
             1
             for r in listed["requests"]

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { type Db } from './store.ts'
-import type { Ctx, JsonValue, KitRoute } from '../../kit/index.ts'
+import type { Ctx, JsonValue, Route } from '../../engine/index.ts'
 import { API_PREFIXES } from './config.ts'
 import {
   INVALID_PERSON,
@@ -67,7 +67,7 @@ import {
 } from './http.ts'
 import { base64Bytes, recordCommit, writeFile } from './contents.ts'
 import { rebuildOnPush } from './pages.ts'
-import { count, first, insert, remove, stripSlash, update } from '../../kit/index.ts'
+import { count, first, insert, remove, stripSlash, update } from '../../engine/index.ts'
 import type { GithubCommit } from './rows.ts'
 
 // A blob is written on its own, before any tree names it, which is how a
@@ -552,7 +552,7 @@ const listRefs = withRepo(async (ctx, repo) => {
   return { status: 200, body: items }
 })
 
-export function gitRoutes(): KitRoute[] {
+export function gitRoutes(): Route[] {
   return everywhere(API_PREFIXES, (p) => [
     route('POST', `${p}/repos/:owner/:repo/git/blobs`, authedRoute(createBlob), { write: true }),
     route('POST', `${p}/repos/:owner/:repo/git/trees`, authedRoute(createTree), { write: true }),

@@ -21,7 +21,7 @@ import {
   NotionWorkspace,
   PAGE,
 } from '../../../tests/core/notion/workspace.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { NotionEventHook } from './events.ts'
 
 const { CREATE: C, UPDATE: U, DELETE: D, UNKNOWN: X } = FileChangeKind
@@ -67,7 +67,7 @@ async function lookups(): Promise<string[]> {
   const routes = [PAGE, DATABASE, DATA_SOURCE]
   const listed = await notion.run.call<{
     requests: { method: string; path: string; route: string }[]
-  }>('GET', '/_kit/requests')
+  }>('GET', '/_world/requests')
   return listed.requests
     .filter((r) => r.method === 'GET' && routes.includes(r.route))
     .map((r) => r.path.split('/').at(-1) ?? '')

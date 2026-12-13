@@ -65,7 +65,7 @@ async def test_tree_requests_encode_reference_once(repo, ref):
     for fetch in (fetch_tree, fetch_dir_page, fetch_dir_tree):
         with pytest.raises(ApiError):
             await fetch(account, repo.owner, repo.name, ref)
-    listed = await repo.run.call("GET", "/_kit/requests")
+    listed = await repo.run.call("GET", "/_world/requests")
     sent = []
     for r in listed["requests"]:
         # A slash sent unencoded would arrive as a slash of the path.

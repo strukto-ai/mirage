@@ -19,8 +19,8 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import type { CallToolRequest } from '@modelcontextprotocol/sdk/types.js'
 import { Server as McpServer } from '@modelcontextprotocol/sdk/server/index.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import { bindHost, DEFAULT_RUN, first, Router, select, start } from '../../kit/index.ts'
-import type { JsonValue, Reply } from '../../kit/index.ts'
+import { bindHost, DEFAULT_RUN, first, Router, select, start } from '../../engine/index.ts'
+import type { JsonValue, Reply } from '../../engine/index.ts'
 import { DEFAULT_API_VERSION, MAX_PAGE_SIZE } from './config.ts'
 import { notionFake } from './fake.ts'
 import { databaseRows, filterRefusal, searchResults } from './search.ts'
@@ -42,7 +42,7 @@ import { deleteBlock } from './writes.ts'
 import type { NotionDatabase, NotionPage } from './rows.ts'
 
 // The tool surface has exactly one mutation, and it takes the same queue every
-// REST mutation takes rather than a second rule. An empty Router is the kit's
+// REST mutation takes rather than a second rule. An empty Router is the engine's
 // queue with no routes attached, which is cheaper than a private copy of the
 // same six lines and cannot drift from it.
 const queue = new Router([])
@@ -145,7 +145,7 @@ function buildMcpServer(db: Db, tenant: string): McpServer {
   return server
 }
 
-// One kit runtime, serving MCP instead of REST. The tenant is the fake's own
+// One engine runtime, serving MCP instead of REST. The tenant is the fake's own
 // default, which is the token both this and the REST arm authenticate with, so
 // a parity run compares two views of ONE seeded workspace.
 export async function startMockMcpServer(fixtureRoot: string): Promise<{

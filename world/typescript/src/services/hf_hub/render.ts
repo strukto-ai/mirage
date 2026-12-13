@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { JsonValue } from '../../kit/index.ts'
+import type { JsonValue } from '../../engine/index.ts'
 
 // The markdown the Hugging Face MCP server answers with. Every shape here was
 // captured from the live server (huggingface.co/mcp 0.4.15) rather than

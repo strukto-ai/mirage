@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync } from 'node:sqlite'
-import { all, insert, one, update } from '../../kit/index.ts'
-import type { JsonValue } from '../../kit/types.ts'
+import { all, insert, one, update } from '../../engine/index.ts'
+import type { JsonValue } from '../../engine/types.ts'
 import { BASE_TOKEN, isObject } from './wire.ts'
 
 type Row = { [key: string]: JsonValue }

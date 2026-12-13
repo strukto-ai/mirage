@@ -17,7 +17,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GitHubAccessor, GitHubAccount } from '../../accessor/github.ts'
 import { PathSpec } from '../../types.ts'
-import { serve, type JsonValue } from '../../../tests/fixtures/kit_fake.ts'
+import { serve, type JsonValue } from '../../../tests/fixtures/simworld_server.ts'
 import { GitHubRepo, SEARCH, blobSha } from '../../../tests/core/github/repo.ts'
 import type { GitHubTransport } from './client.ts'
 import { SCOPE_WARN } from './constants.ts'

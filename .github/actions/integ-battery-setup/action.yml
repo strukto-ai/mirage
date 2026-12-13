@@ -132,7 +132,7 @@ runs:
           --host http://localhost:16686 --otlp http://localhost:4318
         echo "JAEGER_URL=http://localhost:16686" >> "$GITHUB_ENV"
 
-    # ONE process hosting every kit fake, each still on its OWN port and on the
+    # ONE process hosting every fake, each still on its OWN port and on the
     # SAME port number the eleven separate steps used. Only the process count
     # changes; ci/fakes.json says why every port stays pinned rather than
     # becoming ephemeral, which is a trap this suite falls into hard.
@@ -145,7 +145,7 @@ runs:
     # mode, so every write commit fsyncs twice; one box run commits about
     # 18,000 times. The process dies with the job, so tmpfs loses nothing,
     # the same trade the nextcloud service makes for its data dir.
-    - name: Start the kit fakes
+    - name: Start the fakes
       if: ${{ inputs.start-services == 'true' }}
       working-directory: world/typescript
       shell: bash

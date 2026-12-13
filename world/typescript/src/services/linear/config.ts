@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { parseConfig } from '../../kit/config.ts'
-import { schemaBeside } from '../../kit/fixture.ts'
+import { parseConfig } from '../../engine/config.ts'
+import { schemaBeside } from '../../engine/fixture.ts'
 
 // linear_server.py line 38. Every issue and comment a mutation writes renders
 // this exact string as createdAt and updatedAt, and it never advances: the

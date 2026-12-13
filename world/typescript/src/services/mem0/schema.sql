@@ -1,7 +1,7 @@
 -- Schema for the mem0 fake (world/typescript/src/services/mem0/, fixtures/mem0/v1/). The
 -- memories and their search scores were module constants in the python fake
 -- this replaces; holding them as rows makes them a fixture edit rather than a
--- code edit, and gives the fake the tenant column every other kit fake has.
+-- code edit, and gives the fake the tenant column every other fake has.
 
 CREATE TABLE "Mem0Memory" (
   "tenant" TEXT NOT NULL,

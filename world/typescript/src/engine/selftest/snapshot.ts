@@ -52,14 +52,14 @@ export async function runSnapshotTests(): Promise<void> {
     return ((await res.json()) as { cards: Card[] }).cards.map((c) => c.title)
   }
   const snapshot = async (run: string): Promise<RunSnapshot> => {
-    const res = await send(`/_kit/runs/${run}/snapshot`)
+    const res = await send(`/_world/runs/${run}/snapshot`)
     assert.equal(res.status, 200)
     return (await res.json()) as RunSnapshot
   }
   const load = (run: string, body: JsonValue): Promise<Response> =>
-    send(`/_kit/runs/${run}/load`, 'POST', body)
+    send(`/_world/runs/${run}/load`, 'POST', body)
   const clone = (run: string, into: JsonValue): Promise<Response> =>
-    send(`/_kit/runs/${run}/clone`, 'POST', { run: into })
+    send(`/_world/runs/${run}/clone`, 'POST', { run: into })
   try {
     await runtime.reset({ run: 'a', tenants: ['s1', 's2'] })
     await create('a', 'one')
@@ -99,9 +99,9 @@ export async function runSnapshotTests(): Promise<void> {
     assert.equal((await clone('a', 'b')).status, 409, 'a clone never replaces a run')
     assert.equal((await clone('a', 'a')).status, 409)
     assert.equal((await clone('nope', 'c')).status, 404)
-    assert.equal((await send('/_kit/runs/nope/snapshot')).status, 404)
+    assert.equal((await send('/_world/runs/nope/snapshot')).status, 404)
     assert.equal((await clone('a', '../x')).status, 400)
-    assert.equal((await send('/_kit/runs/a/clone', 'POST', { into: 'c' })).status, 400)
+    assert.equal((await send('/_world/runs/a/clone', 'POST', { into: 'c' })).status, 400)
 
     assert.equal((await load('c', taken as unknown as JsonValue)).status, 200, 'a load makes a run')
     assert.deepEqual(await titles('c'), at)
@@ -205,10 +205,10 @@ export async function runSnapshotTests(): Promise<void> {
       'and is armed on the loaded run',
     )
 
-    assert.equal((await send('/_run/x/_kit/runs/a/snapshot')).status, 400, 'contradictory run')
-    assert.equal((await send('/_kit/runs/a/snapshot', 'POST')).status, 404, 'snapshot is a GET')
+    assert.equal((await send('/_run/x/_world/runs/a/snapshot')).status, 400, 'contradictory run')
+    assert.equal((await send('/_world/runs/a/snapshot', 'POST')).status, 404, 'snapshot is a GET')
     await runtime.drop('c')
-    assert.equal((await send('/_kit/runs/c/snapshot')).status, 404, 'a dropped run has none')
+    assert.equal((await send('/_world/runs/c/snapshot')).status, 404, 'a dropped run has none')
     process.stdout.write('  ok   snapshot, load and clone\n')
   } finally {
     await started.close()

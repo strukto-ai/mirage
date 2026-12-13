@@ -13,9 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { readFileSync, writeFileSync } from 'node:fs'
-import { emit } from './kit/index.ts'
-import type { JsonValue } from './kit/index.ts'
-import { KitError } from './kit/errors.ts'
+import { emit } from './engine/index.ts'
+import type { JsonValue } from './engine/index.ts'
+import { SimworldError } from './engine/errors.ts'
 import { launch } from './launcher/launch.ts'
 import { knownFakes, loadService, staleReadmes } from './launcher/registry.ts'
 import { scaffold } from './scaffold.ts'
@@ -40,17 +40,19 @@ function valueOf(argv: string[], flag: string): string | undefined {
   const at = argv.indexOf(flag)
   if (at === -1) return undefined
   const value = argv[at + 1]
-  if (value === undefined) throw new KitError(`${flag} requires a value`)
+  if (value === undefined) throw new SimworldError(`${flag} requires a value`)
   return value
 }
 
 // Every argument is one of `flags` followed by its value; anything else is
-// refused, for the reason the kit refuses one (port.ts).
+// refused, for the reason the engine refuses one (port.ts).
 function onlyFlags(argv: string[], flags: string[]): void {
   for (let i = 0; i < argv.length; i += 2) {
     const arg = argv[i] ?? ''
     if (!flags.includes(arg)) {
-      throw new KitError(`unexpected argument: ${arg}. This command takes ${flags.join(' and ')}`)
+      throw new SimworldError(
+        `unexpected argument: ${arg}. This command takes ${flags.join(' and ')}`,
+      )
     }
   }
 }
@@ -58,7 +60,7 @@ function onlyFlags(argv: string[], flags: string[]): void {
 async function serveOne(argv: string[]): Promise<void> {
   const [name, ...rest] = argv
   if (name === undefined || name.startsWith('-')) {
-    throw new KitError(`serve takes a service. Known: ${knownFakes().join(', ')}`)
+    throw new SimworldError(`serve takes a service. Known: ${knownFakes().join(', ')}`)
   }
   const service = await loadService(name)
   await service.serve(rest)
@@ -68,11 +70,11 @@ async function launchAll(argv: string[]): Promise<void> {
   onlyFlags(argv, ['--config', '--fixture-root'])
   const path = valueOf(argv, '--config')
   if (path === undefined) {
-    throw new KitError('--config <path> is required, naming a JSON map of instances')
+    throw new SimworldError('--config <path> is required, naming a JSON map of instances')
   }
   const raw = JSON.parse(readFileSync(path, 'utf8')) as JsonValue
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    throw new KitError('config must be a JSON object mapping instance names to specs')
+    throw new SimworldError('config must be a JSON object mapping instance names to specs')
   }
   const started = await launch(raw, emit, valueOf(argv, '--fixture-root'))
   const bye = (): void => {
@@ -86,11 +88,14 @@ async function launchAll(argv: string[]): Promise<void> {
 
 function create(argv: string[]): void {
   const [name, ...rest] = argv
-  if (name === undefined || name.startsWith('-')) throw new KitError('new takes a service name')
+  if (name === undefined || name.startsWith('-'))
+    throw new SimworldError('new takes a service name')
   onlyFlags(rest, ['--fixture-root'])
   const root = valueOf(rest, '--fixture-root')
   if (root === undefined) {
-    throw new KitError('--fixture-root is required: the folder the first fixture is written under')
+    throw new SimworldError(
+      '--fixture-root is required: the folder the first fixture is written under',
+    )
   }
   for (const path of scaffold(name, root)) process.stdout.write(`wrote ${path}\n`)
   process.stdout.write(
