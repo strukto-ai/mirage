@@ -1249,6 +1249,14 @@
   },
   "redirects": [
     {
+      "source": "/home/agents/acp",
+      "destination": "/home/agents"
+    },
+    {
+      "source": "/home/agents/t3code",
+      "destination": "/home/agents"
+    },
+    {
       "source": "/home/agents/service-access",
       "destination": "/home/examples/claude-code"
     },

@@ -1,7 +1,7 @@
 ---
 title: "Grok Build with a Virtual Filesystem"
 sidebarTitle: "Grok Build"
-description: Connect Grok Build to a Mirage workspace through MCP, a FUSE mount or ACP.
+description: Connect Grok Build to a Mirage workspace through MCP or a FUSE mount.
 icon: /images/grok-logo.svg
 "og:image": "https://docs.mirage.strukto.ai/images/grok-build-og.png"
 "og:image:alt": "Mirage and Grok Build"
@@ -85,58 +85,3 @@ mounts:
 ```bash
 grok plugin install strukto-ai/mirage
 ```
-
-### ACP
-
-From an [ACP client](/home/agents/acp) such as Zed, run Grok Build
-through `mirage acp`, with no machine:
-
-```bash
-mirage workspace create .mirage/workspace.yaml --id demo
-mirage acp -w demo -- grok agent stdio
-```
-
-### On another machine
-
-Above, Mirage runs on the machine that hosts Grok Build. It can run on a
-[server](/home/access/http#launch-a-server) on another machine instead, and
-only the address changes. A `disk` mount is then a folder of that server.
-
-<Steps>
-  <Step title="Log in">
-    ```bash
-    mirage login https://mirage.example.com \
-      --token "$MIRAGE_TOKEN" --name remote
-    ```
-
-    `mirage` commands then go to that server, saved under the name `remote`.
-    A server with browser sign-in needs no `--token`.
-    `mirage context use local` switches back to this computer.
-  </Step>
-  <Step title="Create the workspace">
-    ```yaml workspace.yaml
-    mounts:
-      /data: { vfs: ram, mode: write }
-    ```
-
-    ```bash
-    mirage workspace create workspace.yaml --id demo
-    ```
-  </Step>
-  <Step title="Connect Grok Build">
-    Give an [ACP client](/home/agents/acp#on-another-machine) this command:
-
-    ```bash
-    mirage --context remote acp -w demo -- grok agent stdio
-    ```
-  </Step>
-  <Step title="Check it">
-    Ask Grok Build to run this with the `shell` tool of `mirage`:
-
-    ```bash
-    echo hello-remote > /data/hi.txt && cat /data/hi.txt
-    ```
-
-    It prints `hello-remote`.
-  </Step>
-</Steps>

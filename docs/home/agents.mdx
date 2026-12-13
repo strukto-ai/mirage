@@ -59,11 +59,10 @@ These send more of an agent's work to the workspace:
 | Shell | The agent's shell becomes [`mirage-bash`](/home/access/cli#mirage-bash), a program that passes each command to the workspace. | Every command the agent runs |
 | [SSH](/home/access/ssh) | The agent works on the workspace as it would on a remote computer, through Mirage's SSH server. | Every command and file call |
 | [FUSE](/home/setup/fuse) | The workspace becomes an ordinary folder on the computer, which the agent's own tools open. | File reads and writes |
-| [ACP](/home/agents/acp) | ACP is the protocol editors such as Zed use to run a coding agent. `mirage acp` sits between the two. | File reads and writes, and calls to Mirage's tools |
 | Adapter | A package hands the workspace to an agent framework in code. | Every call |
 
-To put everything an agent runs under the workspace's rules, use its shell or
-SSH. To let the agent's own file tools open the files, use FUSE.
+To put every command an agent runs under the workspace's rules, use its shell
+or SSH. To let the agent's own file tools open the files, use FUSE.
 
 ## Agent guides
 
@@ -71,7 +70,7 @@ SSH. To let the agent's own file tools open the files, use FUSE.
 | --- | --- |
 | [Claude Code](/home/agents/claude-code) | its shell, MCP or a FUSE folder |
 | [OpenAI Codex](/home/agents/codex) | SSH, MCP or a FUSE folder |
-| [Grok Build](/home/agents/grok-build) | MCP, a FUSE folder or ACP |
+| [Grok Build](/home/agents/grok-build) | MCP or a FUSE folder |
 | [Google Antigravity](/home/agents/antigravity) | MCP or a FUSE folder |
 | [Hermes Agent](/home/agents/hermes) | a terminal backend, MCP or a FUSE folder |
 | [OpenClaw](/home/agents/openclaw) | MCP |
