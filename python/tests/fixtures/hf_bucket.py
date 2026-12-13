@@ -22,7 +22,7 @@ import pytest_asyncio
 
 from mirage.accessor.hf_buckets import HfBucketsAccessor
 from mirage.vfs.hf_buckets.config import HfBucketsConfig
-from tests.fixtures.kit_fake import Run
+from tests.fixtures.simworld_server import Run
 
 BUCKET = "o/b"
 # The run the fake's Xet storage lives in. Content addressed by hash is
@@ -218,7 +218,7 @@ class HfBucket:
         ``resolve``, ``cdn`` and ``opendal_read`` (Xet's read token and
         reconstructions, how opendal reads); ``path`` is the key a resolve
         names. Any other request is named by its method and route."""
-        listed = await self.run.call("GET", "/_kit/requests")
+        listed = await self.run.call("GET", "/_world/requests")
         out: list[tuple[str, str, str]] = []
         for r in listed["requests"]:
             route, method = r["route"], r["method"]

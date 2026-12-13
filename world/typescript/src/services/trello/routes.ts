@@ -13,10 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { SQLInputValue } from 'node:sqlite'
-import { exec, plainWords, route } from '../../kit/index.ts'
-import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
+import { exec, plainWords, route } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { WRITE_STAMP } from './config.ts'
-import type { C } from './config.ts'
 import {
   allCards,
   boardById,
@@ -42,7 +41,7 @@ import {
   workspacesOf,
 } from './views.ts'
 
-async function listWorkspaces(ctx: Ctx<C>): Promise<Reply> {
+async function listWorkspaces(ctx: Ctx): Promise<Reply> {
   const rows = workspacesOf(ctx.sql, ctx.tenant)
   return {
     status: 200,
@@ -50,7 +49,7 @@ async function listWorkspaces(ctx: Ctx<C>): Promise<Reply> {
   }
 }
 
-async function workspaceBoards(ctx: Ctx<C>): Promise<Reply> {
+async function workspaceBoards(ctx: Ctx): Promise<Reply> {
   const workspaceId = ctx.params.workspace ?? ''
   const ws = workspaceById(ctx.sql, ctx.tenant, workspaceId)
   if (ws === null) return notFound('organization')
@@ -58,12 +57,12 @@ async function workspaceBoards(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: rows.map(boardJson) }
 }
 
-async function getBoard(ctx: Ctx<C>): Promise<Reply> {
+async function getBoard(ctx: Ctx): Promise<Reply> {
   const board = boardById(ctx.sql, ctx.tenant, ctx.params.board ?? '')
   return board === null ? notFound('board') : { status: 200, body: boardJson(board) }
 }
 
-async function boardLists(ctx: Ctx<C>): Promise<Reply> {
+async function boardLists(ctx: Ctx): Promise<Reply> {
   const boardId = ctx.params.board ?? ''
   const board = boardById(ctx.sql, ctx.tenant, boardId)
   if (board === null) return notFound('board')
@@ -80,7 +79,7 @@ async function boardLists(ctx: Ctx<C>): Promise<Reply> {
   }
 }
 
-async function getList(ctx: Ctx<C>): Promise<Reply> {
+async function getList(ctx: Ctx): Promise<Reply> {
   const list = listById(ctx.sql, ctx.tenant, ctx.params.list ?? '')
   return list === null
     ? notFound('list')
@@ -96,7 +95,7 @@ async function getList(ctx: Ctx<C>): Promise<Reply> {
       }
 }
 
-async function boardMembers(ctx: Ctx<C>): Promise<Reply> {
+async function boardMembers(ctx: Ctx): Promise<Reply> {
   const boardId = ctx.params.board ?? ''
   const board = boardById(ctx.sql, ctx.tenant, boardId)
   if (board === null) return notFound('board')
@@ -110,7 +109,7 @@ async function boardMembers(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: rows }
 }
 
-async function boardLabels(ctx: Ctx<C>): Promise<Reply> {
+async function boardLabels(ctx: Ctx): Promise<Reply> {
   const boardId = ctx.params.board ?? ''
   const board = boardById(ctx.sql, ctx.tenant, boardId)
   if (board === null) return notFound('board')
@@ -121,7 +120,7 @@ async function boardLabels(ctx: Ctx<C>): Promise<Reply> {
   }
 }
 
-async function listCards(ctx: Ctx<C>): Promise<Reply> {
+async function listCards(ctx: Ctx): Promise<Reply> {
   const listId = ctx.params.list ?? ''
   const list = listById(ctx.sql, ctx.tenant, listId)
   if (list === null) return notFound('list')
@@ -131,12 +130,12 @@ async function listCards(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: views }
 }
 
-async function getCard(ctx: Ctx<C>): Promise<Reply> {
+async function getCard(ctx: Ctx): Promise<Reply> {
   const view = await cardView(ctx.sql, ctx.tenant, ctx.params.card ?? '')
   return view === null ? notFound('card') : { status: 200, body: view }
 }
 
-async function cardActions(ctx: Ctx<C>): Promise<Reply> {
+async function cardActions(ctx: Ctx): Promise<Reply> {
   const cardId = ctx.params.card ?? ''
   const card = cardById(ctx.sql, ctx.tenant, cardId)
   if (card === null) return notFound('card')
@@ -146,7 +145,7 @@ async function cardActions(ctx: Ctx<C>): Promise<Reply> {
 // Trello's search, cards only: the cards whose name or description holds
 // every word of the query among its plain words, case folded, up to
 // cards_limit.
-async function search(ctx: Ctx<C>): Promise<Reply> {
+async function search(ctx: Ctx): Promise<Reply> {
   const words = (ctx.query.get('query') ?? '')
     .toLowerCase()
     .split(/\s+/)
@@ -164,7 +163,7 @@ async function search(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: { cards } }
 }
 
-async function createCard(ctx: Ctx<C>): Promise<Reply> {
+async function createCard(ctx: Ctx): Promise<Reply> {
   const listId = ctx.query.get('idList')
   if (listId === null || listId === '') return notFound('list')
   const list = listById(ctx.sql, ctx.tenant, listId)
@@ -186,7 +185,7 @@ async function createCard(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: await cardView(ctx.sql, ctx.tenant, cardId) }
 }
 
-async function updateCard(ctx: Ctx<C>): Promise<Reply> {
+async function updateCard(ctx: Ctx): Promise<Reply> {
   const cardId = ctx.params.card ?? ''
   const card = cardById(ctx.sql, ctx.tenant, cardId)
   if (card === null) return notFound('card')
@@ -242,7 +241,7 @@ async function updateCard(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: await cardView(ctx.sql, ctx.tenant, cardId) }
 }
 
-async function addMember(ctx: Ctx<C>): Promise<Reply> {
+async function addMember(ctx: Ctx): Promise<Reply> {
   const cardId = ctx.params.card ?? ''
   const card = cardById(ctx.sql, ctx.tenant, cardId)
   if (card === null) return notFound('card')
@@ -263,7 +262,7 @@ async function addMember(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: await cardMemberIds(ctx.sql, ctx.tenant, cardId) }
 }
 
-async function addLabel(ctx: Ctx<C>): Promise<Reply> {
+async function addLabel(ctx: Ctx): Promise<Reply> {
   const cardId = ctx.params.card ?? ''
   const card = cardById(ctx.sql, ctx.tenant, cardId)
   if (card === null) return notFound('card')
@@ -284,7 +283,7 @@ async function addLabel(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: await cardLabelIds(ctx.sql, ctx.tenant, cardId) }
 }
 
-async function removeLabel(ctx: Ctx<C>): Promise<Reply> {
+async function removeLabel(ctx: Ctx): Promise<Reply> {
   const cardId = ctx.params.card ?? ''
   const card = cardById(ctx.sql, ctx.tenant, cardId)
   if (card === null) return notFound('card')
@@ -300,7 +299,7 @@ async function removeLabel(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: kept }
 }
 
-async function addComment(ctx: Ctx<C>): Promise<Reply> {
+async function addComment(ctx: Ctx): Promise<Reply> {
   const cardId = ctx.params.card ?? ''
   const card = cardById(ctx.sql, ctx.tenant, cardId)
   if (card === null) return notFound('card')
@@ -329,7 +328,7 @@ async function addComment(ctx: Ctx<C>): Promise<Reply> {
   }
 }
 
-async function updateComment(ctx: Ctx<C>): Promise<Reply> {
+async function updateComment(ctx: Ctx): Promise<Reply> {
   const cardId = ctx.params.card ?? ''
   const commentId = ctx.params.comment ?? ''
   const comment = commentIn(ctx.sql, ctx.tenant, cardId, commentId)
@@ -348,7 +347,7 @@ async function updateComment(ctx: Ctx<C>): Promise<Reply> {
   }
 }
 
-export function trelloRoutes(): KitRoute<C>[] {
+export function trelloRoutes(): Route[] {
   return [
     route('GET', '/members/me/organizations', listWorkspaces),
     route('GET', '/organizations/:workspace/boards', workspaceBoards),

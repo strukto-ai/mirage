@@ -12,154 +12,158 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { SeedError } from './kit/errors.ts'
-import { SCHEMA_PIN, TABLE_SUFFIX, schemaDigest } from './kit/fixture.ts'
-import { SEQ_FIELD, rootModel } from './kit/seed.ts'
-import type { Dmmf, DmmfField, DmmfModel } from './kit/seed.ts'
-import { TENANT_FIELD } from './kit/tenant.ts'
-import type { KitConfig } from './kit/config.ts'
+import { SeedError } from './engine/errors.ts'
+import { SCHEMA_PIN, TABLE_SUFFIX, schemaDigest } from './engine/fixture.ts'
+import { counted, readSchema } from './engine/schema.ts'
+import type { Column, Table } from './engine/schema.ts'
+import { SEQ_FIELD, rootTable } from './engine/seed.ts'
+import { TENANT_FIELD } from './engine/tenant.ts'
+import type { FakeConfig } from './engine/config.ts'
 
 // What a service's README.md is written from: its schema, and the names its
 // fake gives the tables.
 export interface Described {
-  config: KitConfig
-  dmmf: Dmmf
+  config: FakeConfig
   seedRoots?: Record<string, string>
 }
 
 // A column's type as a Hugging Face dataset card names it. A binary column is
 // base64 text in a JSONL row, so the card types it as a string.
 const TYPES: Record<string, [string, string]> = {
-  String: ['string', 'string'],
-  Int: ['int64', 'int64'],
-  BigInt: ['int64', 'int64'],
-  Float: ['float64', 'float64'],
-  Boolean: ['bool', 'bool'],
-  Bytes: ['binary', 'string'],
+  TEXT: ['string', 'string'],
+  INTEGER: ['int64', 'int64'],
+  BIGINT: ['int64', 'int64'],
+  REAL: ['float64', 'float64'],
+  BOOLEAN: ['bool', 'bool'],
+  BLOB: ['binary', 'string'],
 }
 
-function typeOf(field: DmmfField): [string, string] {
-  const known = TYPES[field.type]
-  if (known === undefined) throw new SeedError(`no data type for a ${field.type} column`)
+function typeOf(column: Column): [string, string] {
+  const known = TYPES[column.type]
+  if (known === undefined) throw new SeedError(`no data type for a ${column.type} column`)
   return known
 }
 
-function resolves(fake: Described, key: string, model: DmmfModel): boolean {
+function resolves(fake: Described, tables: readonly Table[], key: string, table: Table): boolean {
   try {
-    return rootModel(fake.dmmf, key, fake.seedRoots ?? {}).name === model.name
+    return rootTable(tables, key, fake.seedRoots ?? {}).name === table.name
   } catch (err: unknown) {
     if (err instanceof SeedError) return false
     throw err
   }
 }
 
-// The tables a model's rows are read from: the names its fake declares, or
-// the model's own name in the plural.
-function tablesOf(fake: Described, model: DmmfModel): string[] {
+// The files a table's rows are read from: the names its fake declares, or the
+// table's own name in the plural.
+function filesOf(fake: Described, tables: readonly Table[], table: Table): string[] {
   const declared = Object.entries(fake.seedRoots ?? {})
-    .filter(([, name]) => name === model.name)
+    .filter(([, name]) => name === table.name)
     .map(([key]) => key)
   if (declared.length > 0) return declared
-  const base = model.name.charAt(0).toLowerCase() + model.name.slice(1)
+  const base = table.name.charAt(0).toLowerCase() + table.name.slice(1)
   const plural = base.endsWith('y') ? `${base.slice(0, -1)}ies` : `${base}s`
-  return [[plural, `${base}s`, base].find((key) => resolves(fake, key, model)) ?? base]
+  return [[plural, `${base}s`, base].find((key) => resolves(fake, tables, key, table)) ?? base]
 }
 
-function modelOf(dmmf: Dmmf, name: string): DmmfModel {
-  const found = dmmf.datamodel.models.find((m) => m.name === name)
-  if (found === undefined) throw new SeedError(`no model ${name} in schema`)
-  return found
+function columns(table: Table): Column[] {
+  return table.columns.filter((c) => c.name !== TENANT_FIELD)
 }
 
-function columns(model: DmmfModel): DmmfField[] {
-  return model.fields.filter((f) => f.kind !== 'object' && f.name !== TENANT_FIELD)
+function keyOf(table: Table): string[] {
+  return table.key.filter((name) => name !== TENANT_FIELD)
 }
 
-function keyOf(model: DmmfModel): string[] {
-  const named =
-    model.primaryKey?.fields ?? model.fields.filter((f) => f.isId === true).map((f) => f.name)
-  return named.filter((name) => name !== TENANT_FIELD)
-}
-
-function defaultOf(field: DmmfField): string {
-  if (field.hasDefaultValue !== true) return ''
-  const value = field.default
-  if (typeof value === 'object' && 'name' in value) return `\`${value.name}()\``
-  return `\`${JSON.stringify(value)}\``
+// A column's default as a JSONL row would state it: a text in quotes, bytes
+// (X'..') as the base64 text a row gives them, anything else as it is.
+function defaultOf(column: Column): string {
+  const stated = column.default
+  if (stated === null) return ''
+  const bytes = /^X'([0-9A-Fa-f]*)'$/.exec(stated)
+  if (bytes !== null)
+    return `\`${JSON.stringify(Buffer.from(bytes[1] ?? '', 'hex').toString('base64'))}\``
+  if (!stated.startsWith("'")) return `\`${stated}\``
+  return `\`${JSON.stringify(stated.slice(1, -1).replaceAll("''", "'"))}\``
 }
 
 function file(table: string): string {
   return `\`${table}${TABLE_SUFFIX}\``
 }
 
-// Each column that names a row of another table, with the table and column
-// it names.
-function links(fake: Described, model: DmmfModel): Map<string, string> {
+// Each column that names a row of another table, with the file and column it
+// names.
+function links(fake: Described, tables: readonly Table[], table: Table): Map<string, string> {
   const out = new Map<string, string>()
-  for (const field of model.fields) {
-    const from = field.relationFromFields ?? []
-    if (field.kind !== 'object' || from.length === 0) continue
-    const [table] = tablesOf(fake, modelOf(fake.dmmf, field.type))
-    from.forEach((name, at) => {
-      const to = field.relationToFields?.[at]
-      if (name !== TENANT_FIELD && to !== undefined && table !== undefined) {
-        out.set(name, `${file(table)} \`${to}\``)
+  for (const link of table.links) {
+    const parent = tables.find((t) => t.name === link.table)
+    if (parent === undefined) throw new SeedError(`${table.name} names no table ${link.table}`)
+    const [named] = filesOf(fake, tables, parent)
+    link.from.forEach((name, at) => {
+      const to = link.to[at]
+      if (name !== TENANT_FIELD && to !== undefined && named !== undefined) {
+        out.set(name, `${file(named)} \`${to}\``)
       }
     })
   }
   return out
 }
 
-// The tables whose rows may sit in a list under this model's row instead of
+// The tables whose rows may sit in a list under this table's row instead of
 // in a file of their own.
-function nests(fake: Described, model: DmmfModel): string[] {
+function nests(fake: Described, tables: readonly Table[], table: Table): string[] {
   const out: string[] = []
-  for (const field of model.fields) {
-    if (field.kind !== 'object' || (field.relationFromFields ?? []).length > 0) continue
-    const [table] = tablesOf(fake, modelOf(fake.dmmf, field.type))
-    if (table !== undefined) out.push(`\`${field.name}\` (${file(table)})`)
+  for (const child of tables) {
+    for (const link of child.links) {
+      if (link.table !== table.name || link.name === null) continue
+      const [named] = filesOf(fake, tables, child)
+      if (named !== undefined) out.push(`\`${link.name}\` (${file(named)})`)
+    }
   }
   return out
 }
 
-function section(fake: Described, model: DmmfModel): string[] {
-  const [table, ...others] = tablesOf(fake, model)
-  const linked = links(fake, model)
-  const key = keyOf(model)
-  const lines = [`## ${file(table ?? model.name)}`, '']
-  const facts = [`Table \`${model.name}\``]
+function noteOf(table: Table, column: Column, linked: Map<string, string>): string {
+  if (column.name === SEQ_FIELD) return 'its line number unless stated'
+  if (counted(table, column)) return 'numbered when left out'
+  return linked.get(column.name) ?? ''
+}
+
+function section(fake: Described, tables: readonly Table[], table: Table): string[] {
+  const [named, ...others] = filesOf(fake, tables, table)
+  const linked = links(fake, tables, table)
+  const key = keyOf(table)
+  const lines = [`## ${file(named ?? table.name)}`, '']
+  const facts = [`Table \`${table.name}\``]
   if (key.length > 0) facts.push(`key ${key.map((name) => `\`${name}\``).join(', ')}`)
   if (others.length > 0) facts.push(`also read from ${others.map(file).join(', ')}`)
   lines.push(`${facts.join('; ')}.`, '')
   lines.push('| Column | Type | Required | Default | Notes |', '| --- | --- | --- | --- | --- |')
-  for (const field of columns(model)) {
-    const required = field.isRequired === true && field.hasDefaultValue !== true
-    const filled = field.name === SEQ_FIELD
-    const note = filled ? 'its line number unless stated' : (linked.get(field.name) ?? '')
+  for (const column of columns(table)) {
+    const filled = column.name === SEQ_FIELD || counted(table, column)
+    const required = column.required && column.default === null && !filled
     const cells = [
-      `\`${field.name}\``,
-      typeOf(field)[0],
-      required && !filled ? 'yes' : 'no',
-      defaultOf(field),
-      note,
+      `\`${column.name}\``,
+      typeOf(column)[0],
+      required ? 'yes' : 'no',
+      defaultOf(column),
+      noteOf(table, column, linked),
     ]
     lines.push(`| ${cells.join(' | ')} |`)
   }
-  const nested = nests(fake, model)
+  const nested = nests(fake, tables, table)
   if (nested.length > 0) lines.push('', `A row may nest ${nested.join(', ')}.`)
   lines.push('')
   return lines
 }
 
-function card(fake: Described): string[] {
+function card(fake: Described, tables: readonly Table[]): string[] {
   const configs: string[] = ['configs:']
   const info: string[] = ['dataset_info:']
-  for (const model of fake.dmmf.datamodel.models) {
-    for (const table of tablesOf(fake, model)) {
-      configs.push(`  - config_name: ${table}`, `    data_files: ${table}${TABLE_SUFFIX}`)
-      info.push(`  - config_name: ${table}`, '    features:')
-      for (const field of columns(model)) {
-        info.push(`      - name: ${field.name}`, `        dtype: ${typeOf(field)[1]}`)
+  for (const table of tables) {
+    for (const named of filesOf(fake, tables, table)) {
+      configs.push(`  - config_name: ${named}`, `    data_files: ${named}${TABLE_SUFFIX}`)
+      info.push(`  - config_name: ${named}`, '    features:')
+      for (const column of columns(table)) {
+        info.push(`      - name: ${column.name}`, `        dtype: ${typeOf(column)[1]}`)
       }
     }
   }
@@ -169,8 +173,8 @@ function card(fake: Described): string[] {
 // A service's README.md: its data format, a table a section, and the header a
 // world published as a Hugging Face dataset carries.
 export function dataReadme(fake: Described): string {
-  const { service, tenantKind } = fake.config
-  const models = fake.dmmf.datamodel.models
+  const { service, tenantKind, schema } = fake.config
+  const tables = readSchema(schema)
   const rules = [
     'A row states its columns by name; one it leaves out takes its default.',
     ...(tenantKind === 'none'
@@ -183,7 +187,7 @@ export function dataReadme(fake: Described): string {
   const lines = [
     `# ${service} fake data`,
     '',
-    'Generated by `pnpm run world readme` from `schema.prisma`; edit that, not this.',
+    'Generated by `pnpm run world readme` from `schema.sql`; edit that, not this.',
     '',
     'A world is a folder of JSONL files, one file per table and one row per line:',
     '',
@@ -193,22 +197,22 @@ export function dataReadme(fake: Described): string {
     '',
     ...rules.map((rule) => `- ${rule}`),
     '',
-    `Schema sha256: \`${schemaDigest(fake.config.schema)}\`. A world that holds another digest in a`,
+    `Schema sha256: \`${schemaDigest(schema)}\`. A world that holds another digest in a`,
     `\`${SCHEMA_PIN}\` file beside its tables is refused.`,
     '',
     '| File | Table | Key |',
     '| --- | --- | --- |',
   ]
-  for (const model of models) {
-    const key = keyOf(model)
+  for (const table of tables) {
+    const key = keyOf(table)
       .map((name) => `\`${name}\``)
       .join(', ')
-    for (const table of tablesOf(fake, model)) {
-      lines.push(`| ${file(table)} | \`${model.name}\` | ${key} |`)
+    for (const named of filesOf(fake, tables, table)) {
+      lines.push(`| ${file(named)} | \`${table.name}\` | ${key} |`)
     }
   }
   lines.push('')
-  for (const model of models) lines.push(...section(fake, model))
+  for (const table of tables) lines.push(...section(fake, tables, table))
   lines.push(
     '## Dataset card',
     '',
@@ -216,7 +220,7 @@ export function dataReadme(fake: Described): string {
     'between `---` lines, and drop the tables it has no file for.',
     '',
     '```yaml',
-    ...card(fake),
+    ...card(fake, tables),
     '```',
     '',
   )

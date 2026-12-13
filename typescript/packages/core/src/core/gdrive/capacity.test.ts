@@ -14,7 +14,7 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { CapacityState } from '../../types.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { GoogleAccount } from '../../../tests/core/google/account.ts'
 import { capacity } from './capacity.ts'
 

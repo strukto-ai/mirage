@@ -17,7 +17,7 @@ import type { SQLInputValue } from 'node:sqlite'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { LinearAccount } from '../../../tests/core/linear/account.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { HttpLinearTransport, getIssue, listTeamIssues, type LinearTransport } from './client.ts'
 
 let origin = ''

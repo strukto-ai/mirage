@@ -39,7 +39,7 @@ import asyncpg
 import boto3
 import chromadb
 import lancedb
-import mirageworld
+import simworld
 from bson import Binary, DatetimeMS, DBRef, Decimal128, Int64
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -375,9 +375,9 @@ class GridFSService:
 
 
 class DatabricksVolumeService:
-    """Points databricks mounts at the kit fake for volume files.
+    """Points databricks mounts at the fake for volume files.
 
-    The fake is a TypeScript kit service now, so the adapter spawns it the way
+    The fake is a TypeScript service now, so the adapter spawns it the way
     the mem0 one does instead of importing an aiohttp app. The volume root is
     created over HTTP rather than by reaching into the server's own store,
     which is the same PUT the TypeScript host already sends and the only way
@@ -402,7 +402,7 @@ class DatabricksVolumeService:
 
     @classmethod
     async def create(cls, run_id: str) -> "DatabricksVolumeService":
-        base, process = await start_kit_fake("databricks")
+        base, process = await start_simworld_server("databricks")
         return cls(run_id, base, process)
 
     async def vfs(self, mount: dict) -> DatabricksVolumeVFS:
@@ -420,10 +420,10 @@ class DatabricksVolumeService:
         return vfs
 
     async def teardown(self) -> None:
-        await stop_kit_fake(self.process)
+        await stop_simworld_server(self.process)
 
 
-async def start_kit_fake(
+async def start_simworld_server(
     service: str,
 ) -> tuple[str, asyncio.subprocess.Process]:
     """Start one fake on the integ fixtures and read the endpoint it
@@ -433,22 +433,22 @@ async def start_kit_fake(
     environment, which is what keeps a single-target run free of CI setup.
 
     Args:
-        service (str): the service, as ``mirageworld list`` names it.
+        service (str): the service, as ``simworld list`` names it.
 
     Returns:
         tuple[str, asyncio.subprocess.Process]: the endpoint and the process.
     """
     fixtures = Path(__file__).resolve().parents[3] / "fixtures"
-    return await mirageworld.start(service, fixtures)
+    return await simworld.start(service, fixtures)
 
 
-async def stop_kit_fake(process: asyncio.subprocess.Process) -> None:
-    """Terminate a fake started by :func:`start_kit_fake`.
+async def stop_simworld_server(process: asyncio.subprocess.Process) -> None:
+    """Terminate a fake started by :func:`start_simworld_server`.
 
     Args:
         process (asyncio.subprocess.Process): the running fake.
     """
-    await mirageworld.stop(process)
+    await simworld.stop(process)
 
 
 def _load_module(path: Path) -> ModuleType:
@@ -720,8 +720,8 @@ class GwsService:
         # Secondary calendars and seeded form responses are declared to
         # /reset rather than inserted: a calendar's accessRole and a form
         # response are both states no API call can produce. They ride
-        # `extras`, which is the kit's channel for exactly this and is what
-        # the gws fake reads now that it seeds through the kit; the base
+        # `extras`, which is the engine's channel for exactly this and is what
+        # the gws fake reads now that it seeds through the engine; the base
         # world (system labels, the primary calendar) is fixture rows.
         extras: dict = {}
         calendar = cls._manifest(target.get("calendar"))
@@ -1065,7 +1065,7 @@ class EmailService:
 class OneDriveService:
     """Points onedrive mounts at the shared fake Microsoft Graph server.
 
-    The server (the ``onedrive`` fake) is external, Prisma-backed and shared
+    The server (the ``onedrive`` fake) is external and shared
     across both hosts, replacing the per-run aiohttp server this adapter used
     to start in-process (and the TypeScript runner used to start as a PYTHON
     SUBPROCESS). Each target takes its own Graph ACCOUNT: the access token is
@@ -1103,7 +1103,7 @@ class OneDriveService:
 class OneNoteService:
     """Points onenote mounts at the shared fake Microsoft Graph OneNote server.
 
-    The server (the ``onenote`` fake) is external, Prisma-backed and shared
+    The server (the ``onenote`` fake) is external and shared
     across both hosts. Each target takes its own account, read off the
     bearer token the Graph client sends on every call, and a /reset naming
     that token seeds it with integ/fixtures/onenote/v1/: the notebooks,
@@ -1152,7 +1152,7 @@ OUTLOOK_USERNAME = "integ@contoso.com"
 class OutlookService:
     """Points outlook mounts at the shared fake Microsoft Graph mail server.
 
-    The server (the ``outlook`` fake) is external, Prisma-backed and shared
+    The server (the ``outlook`` fake) is external and shared
     across both hosts. Each target takes its own MAILBOX, read off the
     bearer token the Graph client sends on every call, and a /reset naming
     that token seeds it with the fixture the target's `mail` names: the
@@ -1223,7 +1223,7 @@ class Mem0Service:
 
     @classmethod
     async def create(cls) -> "Mem0Service":
-        """Start the kit fake and read the port it announces.
+        """Start the fake and read the port it announces.
 
         The adapter owns the process rather than reading a URL from the
         environment, which is what keeps ``--facet mem0`` free of CI setup.
@@ -1231,7 +1231,7 @@ class Mem0Service:
         Returns:
             Mem0Service: the running fake.
         """
-        endpoint, process = await start_kit_fake("mem0")
+        endpoint, process = await start_simworld_server("mem0")
         return cls(endpoint, process)
 
     def vfs(self, mount: dict) -> Mem0VFS:
@@ -1245,7 +1245,7 @@ class Mem0Service:
         )
 
     async def teardown(self) -> None:
-        await stop_kit_fake(self.process)
+        await stop_simworld_server(self.process)
 
 
 class HttpService:
@@ -1254,7 +1254,7 @@ class HttpService:
     Exported through ``HTTP_ENDPOINT`` rather than a mount, because the cases
     name it as a URL in the command text (the ``{http}`` token) instead of a
     path. Owning the process here means ``--facet http`` needs no CI setup.
-    The fake is a TypeScript kit service, so the interpreter is tsx.
+    The fake is a TypeScript service, so the interpreter is tsx.
     """
 
     def __init__(
@@ -1265,19 +1265,19 @@ class HttpService:
 
     @classmethod
     async def create(cls) -> "HttpService":
-        endpoint, process = await start_kit_fake("http")
+        endpoint, process = await start_simworld_server("http")
         os.environ["HTTP_ENDPOINT"] = endpoint
         return cls(endpoint, process)
 
     async def teardown(self) -> None:
         os.environ.pop("HTTP_ENDPOINT", None)
-        await stop_kit_fake(self.process)
+        await stop_simworld_server(self.process)
 
 
 class DropboxService:
     """Points dropbox mounts at the shared fake Dropbox server.
 
-    The server (the ``dropbox`` fake) is external, Prisma-backed and shared
+    The server (the ``dropbox`` fake) is external and shared
     across both hosts. Mounts sharing a ``bucket`` share one fake ACCOUNT (the
     -root target mounts three root_path subfolders of a single account,
     mirroring s3-prefix's shared bucket); distinct buckets get isolated
@@ -1327,7 +1327,7 @@ class DropboxService:
 class HfService:
     """Points hf mounts at the shared fake Hugging Face hub.
 
-    The server (the ``hf`` fake) is external, Prisma-backed and shared across
+    The server (the ``hf`` fake) is external and shared across
     both hosts. Each run takes its own ACCOUNT: the client sends the user's
     token verbatim on every Hub call, so the token IS the account and the fake
     reads it off `Authorization`. That replaces naming the bucket
@@ -1367,7 +1367,7 @@ class HfService:
 class HfHubService:
     """Points hf_models / hf_datasets / hf_spaces mounts at the fake Hub.
 
-    The server (the ``hf-hub`` fake) is external, Prisma-backed and shared
+    The server (the ``hf-hub`` fake) is external and shared
     across both hosts, and the token IS the tenant: the client sends it
     verbatim on every Hub call and the fake reads it off `Authorization`, so
     a per-run token isolates two runs against one server.
@@ -1439,7 +1439,7 @@ class HfHubService:
 class BoxService:
     """Points box mounts at the shared fake Box API server.
 
-    The server (the ``box`` fake) is external, Prisma-backed and shared
+    The server (the ``box`` fake) is external and shared
     across both hosts. Each run takes its own ACCOUNT: the vendor's
     developer-token flow sends a pre-fetched access token verbatim, so the
     token IS the account and the fake reads it off `Authorization`. That
@@ -1594,7 +1594,7 @@ class BoxService:
 class SlackService:
     """Points slack mounts at the shared fake Slack Web API server.
 
-    The server (the ``slack`` fake) is external, Prisma-backed, and shared
+    The server (the ``slack`` fake) is external and shared
     across both hosts; /reset re-seeds it to the fixture. The mount uses a
     user token (xoxp-) so the grep/rg search push-down runs against the fake's
     search.messages / search.files endpoints.
@@ -1738,10 +1738,10 @@ class GitHubService:
 
 
 class DifyService:
-    """Points dify mounts at the kit fake for the knowledge base.
+    """Points dify mounts at the fake for the knowledge base.
 
     The adapter owns the process for the reason the mem0 one does: the fake is
-    a TypeScript kit service now, and spawning it here keeps ``--facet dify``
+    a TypeScript service now, and spawning it here keeps ``--facet dify``
     free of CI setup.
 
     Args:
@@ -1759,7 +1759,7 @@ class DifyService:
 
     @classmethod
     async def create(cls, target: dict) -> "DifyService":
-        base, process = await start_kit_fake("dify")
+        base, process = await start_simworld_server("dify")
         return cls(base, target.get("dataset", "kb-7f3a"), process)
 
     def vfs(self, mount: dict) -> DifyVFS:
@@ -1772,11 +1772,11 @@ class DifyService:
         )
 
     async def teardown(self) -> None:
-        await stop_kit_fake(self.process)
+        await stop_simworld_server(self.process)
 
 
 class TavilyService:
-    """Points the tvly install at the Tavily kit fake.
+    """Points the tvly install at the Tavily fake.
 
     The adapter owns the process, as the dify one does, so ``--facet cli``
     runs ``cli-tvly`` with no CI setup. The fake answers from canned rows and
@@ -1796,7 +1796,7 @@ class TavilyService:
 
     @classmethod
     async def create(cls) -> "TavilyService":
-        base, process = await start_kit_fake("tavily")
+        base, process = await start_simworld_server("tavily")
         return cls(base, process)
 
     def cli_installs(self) -> dict[str, tuple[CLI, dict[str, JsonValue]]]:
@@ -1808,11 +1808,11 @@ class TavilyService:
         }
 
     async def teardown(self) -> None:
-        await stop_kit_fake(self.process)
+        await stop_simworld_server(self.process)
 
 
 class HubSpotService:
-    """Points the hubspot install at the HubSpot kit fake, which it owns.
+    """Points the hubspot install at the HubSpot fake, which it owns.
 
     Args:
         base (str): the fake's origin.
@@ -1825,7 +1825,7 @@ class HubSpotService:
 
     @classmethod
     async def create(cls) -> "HubSpotService":
-        base, process = await start_kit_fake("hubspot")
+        base, process = await start_simworld_server("hubspot")
         return cls(base, process)
 
     def cli_installs(self) -> dict[str, tuple[CLI, dict[str, JsonValue]]]:
@@ -1834,14 +1834,14 @@ class HubSpotService:
         return {"hubspot": (cli_spec_for("hubspot"), config)}
 
     async def teardown(self) -> None:
-        await stop_kit_fake(self.process)
+        await stop_simworld_server(self.process)
 
 
 class TrelloService:
     """Points trello mounts and the trello install at the shared fake
     Trello REST API server.
 
-    The server (the ``trello`` fake) is external, Prisma-backed, and
+    The server (the ``trello`` fake) is external and
     shared across both hosts; /reset re-seeds it to the fixture, so the
     write cases see the same state on every run and on either host.
 
@@ -2284,7 +2284,7 @@ class SharePointService:
 class AirtableService:
     """Points airtable mounts at the shared fake Airtable Web API.
 
-    The server (the ``airtable`` fake) is external, Prisma-backed and shared
+    The server (the ``airtable`` fake) is external and shared
     across both hosts. Each run takes its own world through a leading
     `/_run/<id>` segment on the base URL, so the hosts reset and read
     concurrently without a shared lane; the token is the fixture's, the same
@@ -2353,7 +2353,7 @@ class AirtableService:
 class NotionService:
     """Points notion mounts at the shared fake Notion REST API.
 
-    The server (the ``notion`` fake) is external, Prisma-backed and shared
+    The server (the ``notion`` fake) is external and shared
     across both hosts. The token doubles as the workspace id, the way a real
     Notion integration token scopes you to one workspace.
 
@@ -2894,7 +2894,7 @@ class PostgresService:
             )
             await conn.execute("ANALYZE books")
             await conn.execute("ANALYZE authors")
-            # A quoted dot-prefixed schema is legal; the kit must keep it
+            # A quoted dot-prefixed schema is legal; the engine must keep it
             # out of listings, not advertise a path stat reports absent.
             await conn.execute('DROP SCHEMA IF EXISTS ".hidden" CASCADE')
             await conn.execute('CREATE SCHEMA ".hidden"')
@@ -3730,7 +3730,7 @@ async def teardown_target(
 
 
 def fault_base(service: "Service | None", target: dict) -> str | None:
-    """Where a case arms fault plans: the target's kit fake, scoped to this
+    """Where a case arms fault plans: the target's fake, scoped to this
     run's world (gws), or to the account the target's first mount signs in
     as, for a fake that tenants by bearer token. None for any other target,
     whose faulting case is refused rather than run unfaulted.

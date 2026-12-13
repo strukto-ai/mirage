@@ -12,10 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { all, one, route } from '../../kit/index.ts'
-import type { Ctx, JsonValue, KitHandler, KitRoute, Reply } from '../../kit/index.ts'
+import { all, one, route } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Handler, Route, Reply } from '../../engine/index.ts'
 import { API_KEY } from './config.ts'
-import type { C } from './config.ts'
 import {
   RESPONSE_TIME,
   asked,
@@ -36,7 +35,7 @@ const DEFAULT_LIMIT = 50
 
 type Body = Record<string, JsonValue>
 
-function bodyOf(ctx: Ctx<C>): Body {
+function bodyOf(ctx: Ctx): Body {
   const body = ctx.json()
   return typeof body === 'object' && body !== null && !Array.isArray(body) ? body : {}
 }
@@ -53,12 +52,12 @@ function countOf(value: JsonValue | undefined, fallback: number, least = 1): num
 
 // A keyed request must carry the one key the fixture accepts; a keyless one
 // (tvly with no key) is let through, as the API lets it through under a cap.
-function authorized(ctx: Ctx<C>): boolean {
+function authorized(ctx: Ctx): boolean {
   if (ctx.headers['x-tavily-access-mode'] === 'keyless') return true
   return ctx.headers.authorization === `Bearer ${API_KEY}`
 }
 
-function guarded(handler: KitHandler<C>): KitHandler<C> {
+function guarded(handler: Handler): Handler {
   return (ctx) => (authorized(ctx) ? handler(ctx) : { status: 401, body: errorBody(UNAUTHORIZED) })
 }
 
@@ -67,7 +66,7 @@ function matching<T extends { keywords: string }>(rows: T[], text: string): T | 
   return rows.find((row) => row.keywords.split(' ').some((k) => k !== '' && lowered.includes(k)))
 }
 
-function search(ctx: Ctx<C>): Reply {
+function search(ctx: Ctx): Reply {
   const body = bodyOf(ctx)
   const query = textOf(body.query)
   const rules = all<RuleRow>(
@@ -116,7 +115,7 @@ function search(ctx: Ctx<C>): Reply {
   }
 }
 
-function extract(ctx: Ctx<C>): Reply {
+function extract(ctx: Ctx): Reply {
   const body = bodyOf(ctx)
   const urls = Array.isArray(body.urls) ? body.urls.map(textOf) : [textOf(body.urls)]
   const images = asked(body.include_images)
@@ -150,7 +149,7 @@ function extract(ctx: Ctx<C>): Reply {
   }
 }
 
-function pagesOf(ctx: Ctx<C>, body: Body): PageRow[] {
+function pagesOf(ctx: Ctx, body: Body): PageRow[] {
   const rows = all<PageRow>(
     ctx.sql,
     'SELECT url, site, rawContent FROM TavilyPage WHERE tenant = ? AND site = ? ORDER BY seq',
@@ -160,7 +159,7 @@ function pagesOf(ctx: Ctx<C>, body: Body): PageRow[] {
   return rows.slice(0, countOf(body.limit, DEFAULT_LIMIT))
 }
 
-function crawl(ctx: Ctx<C>): Reply {
+function crawl(ctx: Ctx): Reply {
   const body = bodyOf(ctx)
   return {
     status: 200,
@@ -176,7 +175,7 @@ function crawl(ctx: Ctx<C>): Reply {
   }
 }
 
-function map(ctx: Ctx<C>): Reply {
+function map(ctx: Ctx): Reply {
   const body = bodyOf(ctx)
   return {
     status: 200,
@@ -192,7 +191,7 @@ function map(ctx: Ctx<C>): Reply {
 const RESEARCH =
   'SELECT id, keywords, status, content, error, steps, createdAt FROM TavilyResearch WHERE tenant = ?'
 
-function sourcesOf(ctx: Ctx<C>, id: string): SourceRow[] {
+function sourcesOf(ctx: Ctx, id: string): SourceRow[] {
   return all<SourceRow>(
     ctx.sql,
     'SELECT title, url FROM TavilyResearchSource WHERE tenant = ? AND researchId = ? ORDER BY seq',
@@ -203,7 +202,7 @@ function sourcesOf(ctx: Ctx<C>, id: string): SourceRow[] {
 
 // The task the input names; a stream replays its steps and report, and a
 // plain request answers it pending so the client polls GET for the result.
-function startResearch(ctx: Ctx<C>): Reply {
+function startResearch(ctx: Ctx): Reply {
   const body = bodyOf(ctx)
   const input = textOf(body.input)
   const task = matching(all<ResearchRow>(ctx.sql, `${RESEARCH} ORDER BY seq`, ctx.tenant), input)
@@ -244,7 +243,7 @@ function startResearch(ctx: Ctx<C>): Reply {
   }
 }
 
-function getResearch(ctx: Ctx<C>): Reply {
+function getResearch(ctx: Ctx): Reply {
   const id = ctx.params.requestId ?? ''
   const task = one<ResearchRow>(ctx.sql, `${RESEARCH} AND id = ?`, ctx.tenant, id)
   if (task === null) return { status: 404, body: errorBody('Research task not found') }
@@ -260,13 +259,13 @@ function getResearch(ctx: Ctx<C>): Reply {
   return { status: 200, body: reply }
 }
 
-export function tavilyRoutes(): KitRoute<C>[] {
+export function tavilyRoutes(): Route[] {
   return [
-    route<C>('POST', '/search', guarded(search)),
-    route<C>('POST', '/extract', guarded(extract)),
-    route<C>('POST', '/crawl', guarded(crawl)),
-    route<C>('POST', '/map', guarded(map)),
-    route<C>('POST', '/research', guarded(startResearch)),
-    route<C>('GET', '/research/:requestId', guarded(getResearch)),
+    route('POST', '/search', guarded(search)),
+    route('POST', '/extract', guarded(extract)),
+    route('POST', '/crawl', guarded(crawl)),
+    route('POST', '/map', guarded(map)),
+    route('POST', '/research', guarded(startResearch)),
+    route('GET', '/research/:requestId', guarded(getResearch)),
   ]
 }

@@ -12,10 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { parseConfig, schemaBeside } from '../../kit/index.ts'
-import type { PrismaClient } from '../../generated/databricks/index.js'
-
-export type C = PrismaClient
+import { parseConfig, schemaBeside } from '../../engine/index.ts'
 
 export const config = parseConfig({
   service: 'databricks',
@@ -27,7 +24,7 @@ export const config = parseConfig({
   // therefore its own tenant, which is what lets one server answer both hosts.
   tenantKind: 'pk-column',
   tenantFromBearer: true,
-  // The kit defaults to 64 MiB; the python fake this replaces set aiohttp's
+  // The engine defaults to 64 MiB; the python fake this replaces set aiohttp's
   // client_max_size to 1 GiB, and a volume is the one backend here a case could
   // plausibly write a large file to. Inheriting the default would have turned
   // an upload the old fake accepted into a 413, with nothing in the battery

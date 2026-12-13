@@ -17,12 +17,12 @@ import { GmailAccessor } from '../../../src/accessor/gmail.ts'
 import { TokenManager } from '../../../src/core/google/client.ts'
 import type { GoogleConfig } from '../../../src/core/google/config.ts'
 import type { Clock } from '../../../src/utils/clock.ts'
-import { GoogleAccount as KitAccount, TOKEN } from '../../fixtures/google_account.ts'
+import { GoogleAccount as BaseAccount, TOKEN } from '../../fixtures/google_account.ts'
 
 export * from '../../fixtures/google_account.ts'
 
 /** An account on the Google Workspace fake, and Mirage's clients signed in to it. */
-export class GoogleAccount extends KitAccount {
+export class GoogleAccount extends BaseAccount {
   /** A Google config signed in to this account, plus `fields`. */
   config(fields: Partial<GoogleConfig> = {}): GoogleConfig {
     return { accessToken: TOKEN, apiBase: this.run.url, ...fields }

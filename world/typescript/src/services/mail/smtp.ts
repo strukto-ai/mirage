@@ -15,7 +15,7 @@
 import type { Socket } from 'node:net'
 import { SMTPServer } from 'smtp-server'
 import type { SMTPServerSession } from 'smtp-server'
-import { bindHost } from '../../kit/index.ts'
+import { bindHost } from '../../engine/index.ts'
 import type { Identity, MailBackend } from './backend.ts'
 import { queue } from './queue.ts'
 

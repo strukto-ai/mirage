@@ -12,23 +12,19 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { first, select } from '../../kit/index.ts'
-import type { NotionBlock, NotionDatabase, NotionMeta } from '../../generated/notion/index.js'
+import { first, select } from '../../engine/index.ts'
 import type { DatabaseSync } from 'node:sqlite'
-import { Prisma } from '../../generated/notion/index.js'
-import type { Dmmf } from '../../kit/index.ts'
 import { blockToMd } from './text.ts'
 import type { BlockRow, DatabaseRow, MetaRow } from './types.ts'
 import { databaseIdOf } from './wire.ts'
+import type { NotionBlock, NotionDatabase, NotionMeta } from './rows.ts'
 
-// The run's file over node:sqlite (kit sql.ts), on the tables
-// prisma/notion.prisma declares; the kit's `select` types every column from
-// this schema, so rows come back as Prisma's findMany returned them.
+// The run's file over node:sqlite (engine sql.ts), on the tables schema.sql
+// declares; the engine's `select` types every column from it.
 export type Db = DatabaseSync
-export const DMMF = Prisma.dmmf as unknown as Dmmf
 
 export async function metaOf(db: Db, tenant: string): Promise<MetaRow> {
-  const row = first<NotionMeta>(db, DMMF, 'NotionMeta', '"tenant" = ?', tenant)
+  const row = first<NotionMeta>(db, 'NotionMeta', '"tenant" = ?', tenant)
   if (row === null) throw new Error(`notion fake: no meta row for tenant ${tenant}`)
   return row
 }
@@ -40,13 +36,7 @@ export async function dataSourceOwner(
   tenant: string,
   dataSourceId: string,
 ): Promise<DatabaseRow | null> {
-  const all = select<NotionDatabase>(
-    db,
-    DMMF,
-    'NotionDatabase',
-    '"tenant" = ?',
-    tenant,
-  ) as DatabaseRow[]
+  const all = select<NotionDatabase>(db, 'NotionDatabase', '"tenant" = ?', tenant) as DatabaseRow[]
   const owner = databaseIdOf(dataSourceId, all)
   return all.find((row) => row.id === owner) ?? null
 }
@@ -54,7 +44,6 @@ export async function dataSourceOwner(
 export async function childrenOf(db: Db, tenant: string, parentId: string): Promise<BlockRow[]> {
   return select<NotionBlock>(
     db,
-    DMMF,
     'NotionBlock',
     '"tenant" = ? AND "parentId" = ? AND "inTrash" = ? ORDER BY "position" ASC',
     tenant,

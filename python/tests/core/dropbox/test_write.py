@@ -164,7 +164,7 @@ async def test_write_records_the_reply_token(account, token):
         "status": 200,
         "body": body,
     }
-    await account.run.call("POST", "/_kit/faults", json={"plans": [plan]})
+    await account.run.call("POST", "/_world/faults", json={"plans": [plan]})
     scope = RecordingScope()
     try:
         await write(

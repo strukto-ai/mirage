@@ -39,7 +39,7 @@ import { ByteSpool } from '../../io/spool.ts'
 import { PathSpec } from '../../types.ts'
 import type { JsonValue } from '../../types.ts'
 import { BoxAccount } from '../../../tests/core/box/account.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import {
   createFolder,
   eventsNow,
@@ -56,7 +56,7 @@ const ITEMS_ROUTE = '/2.0/folders/:folder_id/items'
 const SEARCH_ROUTE = '/2.0/search'
 const EVENTS_ROUTE = '/2.0/events'
 // Box spells a stream position as a JSON number near 1.15e18, past the 2**53
-// a JavaScript number holds exactly; the kit parses a plan in JavaScript, so
+// a JavaScript number holds exactly; simworld parses a plan in JavaScript, so
 // an answer carrying one is sent as written.
 const POSITION = '1152922976252290886'
 const ENC = new TextEncoder()

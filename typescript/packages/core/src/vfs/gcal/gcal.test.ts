@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import type { GoogleAccount } from '../../../tests/fixtures/google_account.ts'
 import { HK, TODAY, calendarAccount, gcalConfig } from '../../../tests/fixtures/gcal_seed.ts'
 import { parseBucket } from '../../core/gcal/day.ts'

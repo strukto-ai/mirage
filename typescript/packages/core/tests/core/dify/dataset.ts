@@ -16,7 +16,7 @@ import type { SQLInputValue } from 'node:sqlite'
 
 import { DifyAccessor } from '../../../src/accessor/dify.ts'
 import { DifyConfig } from '../../../src/vfs/dify/config.ts'
-import { Run, type JsonValue } from '../../fixtures/kit_fake.ts'
+import { Run, type JsonValue } from '../../fixtures/simworld_server.ts'
 
 export const KEY = 'unit-key'
 export const DATASET = 'dataset-1'

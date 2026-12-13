@@ -49,12 +49,7 @@ pnpm install
 ```
 
 The Box and Dropbox unit tests on both hosts run against the fake servers
-(`world/`), which need their generated Prisma clients:
-
-```bash
-cd world/typescript
-pnpm run prisma:clients
-```
+(`world/`), which that install covers.
 
 Examples under `examples/python/` load `.env.development` from the repository
 root. Run them from the root with the Python virtualenv interpreter:

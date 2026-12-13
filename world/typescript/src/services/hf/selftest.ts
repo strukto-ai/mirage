@@ -16,7 +16,7 @@ import { spawn } from 'node:child_process'
 import type { ChildProcessByStdio } from 'node:child_process'
 import type { Readable } from 'node:stream'
 import { HfBucketsVFS } from '@struktoai/mirage-node'
-import { ANNOUNCE_RE } from '../../kit/announce.ts'
+import { ANNOUNCE_RE } from '../../engine/announce.ts'
 import { treeEntries, treeFiles } from './wire.ts'
 import { PACKAGE, TSX, serveArgv } from '../../paths.ts'
 

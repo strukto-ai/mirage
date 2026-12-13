@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { type JsonValue, Run } from './kit_fake.ts'
+import { type JsonValue, Run } from './simworld_server.ts'
 
 export const TEAM = 'unit'
 // The bot, in every conversation the fixture holds.
@@ -71,7 +71,7 @@ export interface SlackFields extends SlackOptions {
 /**
  * One Slack workspace on the integ Slack fake, in the world the unit fixture
  * seeds, and the reads a test checks it by. Twin of
- * python/tests/fixtures/slack_workspace.py. Kit-only, so node's tests use it
+ * python/tests/fixtures/slack_workspace.py. It reaches only the fake, so node's tests use it
  * too; core's tests/core/slack/workspace.ts adds a Mirage accessor.
  *
  * The world (integ/fixtures/slack/unit/): ana (U1) and ben (U2), a bot, a
@@ -104,7 +104,7 @@ export class SlackWorkspace {
   }
 
   private async listed(): Promise<Listed['requests']> {
-    return (await this.run.call<Listed>('GET', '/_kit/requests')).requests
+    return (await this.run.call<Listed>('GET', '/_world/requests')).requests
   }
 
   /** The query of each search since recording started, in order. */

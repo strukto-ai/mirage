@@ -20,7 +20,7 @@ import { mountKey } from '../../utils/key_prefix.ts'
 import { TrelloVFS } from '../../vfs/trello/trello.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 import { BOARD, CARD, TrelloAccount } from '../../../tests/core/trello/account.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { read } from './read.ts'
 
 const FIX_BUG = '/workspaces/Acme__w1/boards/Roadmap__b1/lists/Doing__l1/cards/fix_bug__c1'

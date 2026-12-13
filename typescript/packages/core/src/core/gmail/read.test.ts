@@ -16,7 +16,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { MountMode } from '../../types.ts'
 import { GmailVFS } from '../../vfs/gmail/gmail.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { GoogleAccount } from '../../../tests/core/google/account.ts'
 
 let origin: string

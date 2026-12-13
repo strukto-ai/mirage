@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { advertiseHost, authorityHost } from '../../kit/bind.ts'
-import { DEFAULT_RUN, DEFAULT_TENANT, RUN_QUERY, TENANT_QUERY } from '../../kit/tenant.ts'
-import type { JsonValue, Reply } from '../../kit/types.ts'
+import { advertiseHost, authorityHost } from '../../engine/bind.ts'
+import { DEFAULT_RUN, DEFAULT_TENANT, RUN_QUERY, TENANT_QUERY } from '../../engine/tenant.ts'
+import type { JsonValue, Reply } from '../../engine/types.ts'
 
 export const DISCORD_EPOCH = 1420070400000n
 // 2026-06-03T00:00:00Z, one day past the newest fixture message and the day
@@ -79,8 +79,8 @@ export function pyBigInt(raw: string): bigint {
 // A cursor is only ever compared against a stored snowflake, and every stored
 // snowflake sits strictly inside the 64-bit range, so clamping an out-of-range
 // cursor to the extreme selects the same rows python's arbitrary-precision
-// comparison selected. Passing it through unclamped reached Prisma as an
-// unconvertible BigInt argument and answered 500, where paging from the top
+// comparison selected. Passing it through unclamped reached SQLite as a
+// number it cannot hold and answered 500, where paging from the top
 // with `before=<large sentinel>` is a normal way to walk a snowflake API.
 export function cursor(raw: string): bigint {
   const value = pyBigInt(raw)
@@ -99,7 +99,7 @@ export function isObject(v: JsonValue): v is { [key: string]: JsonValue } {
 }
 
 // aiohttp's request.json() raises on an empty body and on a non-object top
-// level once the handler indexes it, and both come back as a 500. The kit
+// level once the handler indexes it, and both come back as a 500. The engine
 // reads an empty body as {}, so the check is restated here.
 export function bodyObject(raw: JsonValue): { [key: string]: JsonValue } {
   if (!isObject(raw)) throw new BodyError('request body must be a JSON object')

@@ -24,7 +24,7 @@ import { ManualClock } from '../../../src/utils/clock.ts'
 import { mountKey } from '../../../src/utils/key_prefix.ts'
 import type { BaseVFS } from '../../../src/vfs/base.ts'
 import { Workspace } from '../../../src/workspace/workspace/workspace.ts'
-import { serve } from '../../fixtures/kit_fake.ts'
+import { serve } from '../../fixtures/simworld_server.ts'
 import { FILE, FILES, GoogleAccount, UNTIL_CLEARED, type DriveListing } from './account.ts'
 
 interface Editor<A extends GoogleApiAccessor> {

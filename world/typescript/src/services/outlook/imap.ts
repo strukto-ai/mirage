@@ -12,12 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { all, exec, one, resolveIdentity, TenantError } from '../../kit/index.ts'
-import type { Runtime } from '../../kit/index.ts'
+import { all, exec, one, resolveIdentity, TenantError } from '../../engine/index.ts'
+import type { Runtime } from '../../engine/index.ts'
 import type { Identity, MailBackend, MailStore, Voice } from '../mail/backend.ts'
 import type { MailboxRow, MessageRow as MailRow } from '../mail/store.ts'
 import { INBOX } from '../mail/config.ts'
-import type { C } from './config.ts'
 import { receive, renderRfc822, type Received } from './mime.ts'
 import type { Json } from './odata.ts'
 import { attachmentsOf, type Db, type FolderRow, type MessageRow } from './store.ts'
@@ -394,7 +393,7 @@ const OUTLOOK_VOICE: Voice = {
         },
 }
 
-export function outlookBackend(runtime: Runtime<C>): MailBackend {
+export function outlookBackend(runtime: Runtime): MailBackend {
   const sql = (run: string): Db => runtime.pool.sql(run)
   const nowMs = (identity: Identity): number =>
     runtime.state(identity.run).of(identity.tenant).clock.nowMs()

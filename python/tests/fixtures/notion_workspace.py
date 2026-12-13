@@ -19,7 +19,7 @@ import pytest_asyncio
 
 from mirage.accessor.notion import NotionAccessor
 from mirage.core.notion.config import NotionConfig
-from tests.fixtures.kit_fake import Run
+from tests.fixtures.simworld_server import Run
 
 TOKEN = "ntn_unit"
 FIXTURE = "unit"
@@ -125,7 +125,7 @@ class NotionWorkspace:
             route (str): the route as the fake declares it.
             method (str): the HTTP method.
         """
-        listed = await self.run.call("GET", "/_kit/requests")
+        listed = await self.run.call("GET", "/_world/requests")
         return [
             r["path"]
             for r in listed["requests"]

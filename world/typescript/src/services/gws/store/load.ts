@@ -12,13 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { select } from '../../../kit/index.ts'
-import type { Dmmf, JsonValue } from '../../../kit/index.ts'
-import { Prisma } from '../../../generated/gws/index.js'
-import type * as Model from '../../../generated/gws/index.js'
+import { select } from '../../../engine/index.ts'
+import type { JsonValue } from '../../../engine/index.ts'
 import { isObj } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
 import type { Db } from './client.ts'
+import type * as Model from './rows.ts'
 import { DEFAULT_CALENDAR_TZ, GwsState } from './state.ts'
 import type {
   CalendarEvent,
@@ -38,8 +37,8 @@ import type {
 } from './types.ts'
 
 // One tenant's rows, read back into the shapes every handler already speaks.
-// Each table is fetched once, in seq order, and joined in memory: nesting the
-// children under `include` would issue a query per parent, and gws's whole
+// Each table is fetched once, in seq order, and joined in memory: reading the
+// children of each parent would issue a query per parent, and gws's whole
 // world is smaller than the round trips that would cost.
 
 function json(text: string): JsonValue {
@@ -82,7 +81,7 @@ function tabCells(
   return { cells, props }
 }
 
-// Prisma hands Bytes back as a Uint8Array, not a Buffer, and every consumer
+// SQLite hands a BLOB back as a Uint8Array, not a Buffer, and every consumer
 // here calls a Buffer method on it (`toString('utf8')`, `subarray` for a Range,
 // `length` for a Content-Length). Wrapping shares the memory rather than
 // copying it.
@@ -115,13 +114,11 @@ function eventTime(
   }
 }
 
-const DMMF = Prisma.dmmf as unknown as Dmmf
-
-// One tenant's rows of one table as Prisma's findMany returned them (kit
-// `select`). Read with no await, so the tables come from one consistent
+// One tenant's rows of one table, every column typed (engine `select`). Read
+// with no await, so the tables come from one consistent
 // moment of a connection a write may share.
 function rowsOf<T>(db: Db, model: string, tenant: string, bySeq: boolean): T[] {
-  return select<T>(db, DMMF, model, bySeq ? 'tenant = ? ORDER BY seq' : 'tenant = ?', tenant)
+  return select<T>(db, model, bySeq ? 'tenant = ? ORDER BY seq' : 'tenant = ?', tenant)
 }
 
 // `epochMs` is for the one caller that KNOWS the epoch and is writing the Meta

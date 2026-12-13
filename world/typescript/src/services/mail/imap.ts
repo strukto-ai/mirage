@@ -14,7 +14,7 @@
 
 import { createServer } from 'node:net'
 import type { Server, Socket } from 'node:net'
-import { bindHost } from '../../kit/index.ts'
+import { bindHost } from '../../engine/index.ts'
 import type { MailBackend, Mechanism } from './backend.ts'
 import { queue } from './queue.ts'
 import { DEFAULT_MAILBOXES, INBOX } from './config.ts'

@@ -13,14 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync } from 'node:sqlite'
-import { BYTES, all, bytes, exec, one } from '../../kit/index.ts'
-import type { Minter } from '../../kit/index.ts'
+import { BYTES, all, bytes, exec, one } from '../../engine/index.ts'
+import type { Minter } from '../../engine/index.ts'
 import { CAS_TENANT } from './config.ts'
 import type { HfObject, TreeRow } from './wire.ts'
 import { decodeXorb, parseShardFiles, serveHash } from './xet.ts'
 
-// The run's file over node:sqlite (kit sql.ts), on the tables
-// prisma/hf.prisma declares.
+// The run's file over node:sqlite (engine sql.ts), on the tables schema.sql
+// declares.
 type Db = DatabaseSync
 
 const OBJECT = 'SELECT tenant, bucket, path, content, etag, modified, seq FROM HfObject'
@@ -125,7 +125,7 @@ export async function deleteObject(
   )
 }
 
-// `startsWith` as Prisma ran it on SQLite: LIKE with the prefix unescaped, so
+// A prefix match as it has always run here: LIKE with the prefix unescaped, so
 // ASCII case is ignored and `%` or `_` match as wildcards. Kept exactly.
 export async function deleteFolder(
   db: Db,

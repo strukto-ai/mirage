@@ -12,18 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { Prisma, PrismaClient } from '../../generated/notion/index.js'
-import type { Dmmf, Fake } from '../../kit/index.ts'
+import type { Fake } from '../../engine/index.ts'
 import { config } from './config.ts'
-import type { C } from './config.ts'
 import { notionRoutes } from './routes.ts'
 import { apiError } from './wire.ts'
 
-export const notionFake: Fake<C> = {
+export const notionFake: Fake = {
   config,
-  client: PrismaClient,
-  dmmf: Prisma.dmmf as unknown as Dmmf,
-  // Every root key needs one: the kit derives `cards` -> `Card` by stripping an
+  // Every root key needs one: the engine derives `cards` -> `Card` by stripping an
   // English plural, and none of Notion's tables are named after their fixture
   // key once the vendor prefix is on them.
   seedRoots: {

@@ -17,7 +17,7 @@ import { MountMode } from '@struktoai/mirage-core/types'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { Workspace } from '../../workspace.ts'
 import { SlackVFS } from '@struktoai/mirage-core/vfs/direct/slack'
-import { serve } from '../../../../core/tests/fixtures/kit_fake.ts'
+import { serve } from '../../../../core/tests/fixtures/simworld_server.ts'
 import { SlackWorkspace } from '../../../../core/tests/fixtures/slack_workspace.ts'
 
 let origin = ''

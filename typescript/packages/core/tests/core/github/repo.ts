@@ -13,12 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { GitHubAccessor, GitHubAccount } from '../../../src/accessor/github.ts'
-import { GitHubRepo as KitRepo, TOKEN } from '../../fixtures/github_repo.ts'
+import { GitHubRepo as BaseRepo, TOKEN } from '../../fixtures/github_repo.ts'
 
 export * from '../../fixtures/github_repo.ts'
 
 /** A repository on the GitHub fake, and a Mirage accessor onto it. */
-export class GitHubRepo extends KitRepo {
+export class GitHubRepo extends BaseRepo {
   /**
    * A Mirage accessor on this repository with a token, reading `ref`. Its
    * default branch is the repository's, whatever `ref` it reads, so a ref

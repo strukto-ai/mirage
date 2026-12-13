@@ -17,7 +17,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { PathSpec } from '../../types.ts'
 import { unsearchedText } from '../../utils/record_search.ts'
 import { DOING, TrelloAccount } from '../../../tests/core/trello/account.ts'
-import { serve, type JsonValue } from '../../../tests/fixtures/kit_fake.ts'
+import { serve, type JsonValue } from '../../../tests/fixtures/simworld_server.ts'
 import { normalizeCard, SEARCHED_FIELDS } from './normalize.ts'
 import { SEARCH_LIMIT, filesContaining } from './search.ts'
 

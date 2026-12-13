@@ -12,9 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { Prisma, PrismaClient } from '../../generated/box/index.js'
-import type { Dmmf, Fake } from '../../kit/index.ts'
-import { config, type C } from './config.ts'
+import type { Fake } from '../../engine/index.ts'
+import { config } from './config.ts'
 import { boxRoutes } from './routes.ts'
 
 // The fixture is deliberately EMPTY. A Box account starts with nothing but its
@@ -30,10 +29,8 @@ import { boxRoutes } from './routes.ts'
 //
 // `items` names BoxItem explicitly: the seeder de-pluralizes a fixture key to
 // a model name, and `item` is not what the model is called.
-export const boxFake: Fake<C> = {
+export const boxFake: Fake = {
   config,
-  client: PrismaClient,
-  dmmf: Prisma.dmmf as unknown as Dmmf,
   seedRoots: { items: 'BoxItem' },
   routes: boxRoutes,
 }

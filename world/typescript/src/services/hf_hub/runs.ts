@@ -13,9 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import assert from 'node:assert/strict'
-import { start } from '../../kit/serve.ts'
+import { start } from '../../engine/serve.ts'
+import { count } from '../../engine/sql.ts'
 import { fixtures } from '../../paths.ts'
-import type { C } from './config.ts'
 import { hfHubFake } from './fake.ts'
 import { listenMcp, mcpServerFor } from './mcp.ts'
 
@@ -36,7 +36,7 @@ export async function testMcpRuns(): Promise<void> {
   const routedRuns: string[] = []
   // Its own MCP server below, so the arm the fake would open is left out.
   const { arms: _arms, ...restOnly } = hfHubFake
-  const rest = await start<C>(
+  const rest = await start(
     {
       ...restOnly,
       config: { ...hfHubFake.config, runTokenPattern: '^draw:(?<run>[^:]+):(?<tenant>[^:]+)$' },
@@ -123,9 +123,7 @@ export async function testMcpRuns(): Promise<void> {
     await rest.runtime.drop('race')
     await rest.runtime.reset({ run: 'race', tenants: ['integ'] })
     assert.equal(
-      await rest.runtime.pool
-        .client('race')
-        .hfRepo.count({ where: { tenant: 'integ', kind: 'models' } }),
+      count(rest.runtime.pool.sql('race'), 'HfRepo', 'tenant = ? AND kind = ?', 'integ', 'models'),
       3,
     )
     process.stdout.write('hf-hub run/reset regressions passed\n')

@@ -23,7 +23,7 @@ DEFAULT_PROFILE = "default"
 VERIFIER_PROFILE = "_verifier"
 VERIFIER_SESSION_ID = "_verifier"
 ANNOUNCE_RE = re.compile(r"^([A-Z0-9_]+_URL)=(.+)$")
-HEALTH_PATH = "/_kit/health"
+HEALTH_PATH = "/_world/health"
 RESET_PATH = "/reset"
 RUN_PATH_PREFIX = "_run"
 VERIFIER_SCRIPT_PATH = "/tests/test.sh"

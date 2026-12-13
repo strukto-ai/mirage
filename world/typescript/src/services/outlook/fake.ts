@@ -12,10 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { Prisma, PrismaClient } from '../../generated/outlook/index.js'
-import type { Dmmf, Fake } from '../../kit/index.ts'
+import type { Fake } from '../../engine/index.ts'
 import { startMailArms } from '../mail/arms.ts'
-import { config, type C } from './config.ts'
+import { config } from './config.ts'
 import { advanceCounters, forgetCounters, outlookBackend } from './imap.ts'
 import { outlookRoutes } from './routes.ts'
 
@@ -23,18 +22,16 @@ import { outlookRoutes } from './routes.ts'
 // its messages as Graph fields, and their attachments with base64 content, so
 // a mailbox is seeded the way Graph would answer it and the fake serves the
 // rows back through Graph's own query options.
-export const outlookFake: Fake<C> = {
+export const outlookFake: Fake = {
   config,
-  client: PrismaClient,
-  dmmf: Prisma.dmmf as unknown as Dmmf,
   seedRoots: {
     folders: 'OutlookFolder',
     messages: 'OutlookMessage',
     attachments: 'OutlookAttachment',
   },
   routes: outlookRoutes,
-  afterReset: (_db, tenants, sql) => forgetCounters(sql, tenants),
-  afterRows: (_db, tenants, sql) => advanceCounters(sql, tenants),
+  afterReset: forgetCounters,
+  afterRows: advanceCounters,
   // Graph over HTTP, and IMAP and SMTP over the same mailboxes, as Exchange
   // Online serves all three.
   arms: {

@@ -19,7 +19,7 @@ import type { Clock } from '../../src/utils/clock.ts'
 import { GCalConfig } from '../../src/vfs/gcal/config.ts'
 import { parseConfigWithSchema } from '../../src/vfs/secrets.ts'
 import { GoogleAccount } from './google_account.ts'
-import type { JsonValue } from './kit_fake.ts'
+import type { JsonValue } from './simworld_server.ts'
 
 export const HK = 'Asia/Hong_Kong'
 export const TODAY = '2026-08-11'

@@ -70,7 +70,7 @@ function sourceAliases(): Alias[] {
 // ships as is (a wasm module) keeps its dist path. A coverage include matches
 // anywhere in a loaded file's path, so allowExternal reports the other
 // packages' files a test runs; their untested files are not, since only this
-// package's root is searched for those. The mirageworld client a fixture imports
+// package's root is searched for those. The simworld client a fixture imports
 // (world/typescript) is none of these packages, so its files are left out. A
 // console line lost as a worker ends
 // fails no run (unhandled_error.ts), and a pyodide worker thread's wasm

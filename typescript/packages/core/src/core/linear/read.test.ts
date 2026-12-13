@@ -17,7 +17,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { LinearVFS } from '../../vfs/linear/linear.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 import { LinearAccount } from '../../../tests/core/linear/account.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 
 let origin = ''
 let linear: LinearAccount

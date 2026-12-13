@@ -12,10 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { parseConfig, schemaBeside } from '../../kit/index.ts'
-import type { PrismaClient } from '../../generated/mem0/index.js'
-
-export type C = PrismaClient
+import { parseConfig, schemaBeside } from '../../engine/index.ts'
 
 export const config = parseConfig({
   service: 'mem0',

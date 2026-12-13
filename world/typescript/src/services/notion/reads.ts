@@ -12,16 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { first, select } from '../../kit/index.ts'
-import type {
-  NotionBlock,
-  NotionDatabase,
-  NotionPage,
-  NotionUser,
-} from '../../generated/notion/index.js'
-import { DMMF } from './store.ts'
-import type { Ctx, JsonValue, Reply } from '../../kit/index.ts'
-import type { C } from './config.ts'
+import { first, select } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
 import { DEFAULT_API_VERSION, MAX_PAGE_SIZE } from './config.ts'
 import { databaseRows, filterRefusal, keepProperties, propByRef, searchResults } from './search.ts'
 import { childrenOf, dataSourceOwner, markdownOf, metaOf } from './store.ts'
@@ -41,13 +33,14 @@ import {
   pageOf,
   userJson,
 } from './wire.ts'
+import type { NotionBlock, NotionDatabase, NotionPage, NotionUser } from './rows.ts'
 
-// The kit resolves a tenant from the bearer with a FALLBACK to the default
+// The engine resolves a tenant from the bearer with a FALLBACK to the default
 // one, because an unreadable vendor token has asked for nothing. Notion asks
 // for something: a call with no token at all is a 401 in its own words, and
 // the fake this replaces answered that. So presence is checked here rather
-// than in the kit, where a fallback is the right answer for every other fake.
-export function unauthorized(ctx: Ctx<C>): Reply | null {
+// than in the engine, where a fallback is the right answer for every other fake.
+export function unauthorized(ctx: Ctx): Reply | null {
   const raw = ctx.headers.authorization
   const auth = Array.isArray(raw) ? (raw[0] ?? '') : (raw ?? '')
   if (auth.startsWith('Bearer ') && auth.slice(7) !== '') return null
@@ -57,7 +50,7 @@ export function unauthorized(ctx: Ctx<C>): Reply | null {
 // Notion answers each request in the shape of the version it carries, and the
 // two generations disagree about where a database's column schema lives, so
 // the header has to reach the renderer rather than being read once at startup.
-export function apiVersion(ctx: Ctx<C>): string {
+export function apiVersion(ctx: Ctx): string {
   const raw = ctx.headers['notion-version']
   const value = Array.isArray(raw) ? raw[0] : raw
   return value === undefined || value === '' ? DEFAULT_API_VERSION : value
@@ -78,11 +71,10 @@ function markdownReply(id: string, lines: string[]): Reply {
 
 export { markdownReply }
 
-export async function retrievePage(ctx: Ctx<C>): Promise<Reply> {
+export async function retrievePage(ctx: Ctx): Promise<Reply> {
   const id = ctx.params.id ?? ''
   const row = first<NotionPage>(
     ctx.sql,
-    DMMF,
     'NotionPage',
     '"tenant" = ? AND "id" = ?',
     ctx.tenant,
@@ -104,12 +96,11 @@ export async function retrievePage(ctx: Ctx<C>): Promise<Reply> {
 // property's is the same sentence, not probed.
 const LISTED = new Set(['title', 'rich_text', 'people', 'relation'])
 
-export async function retrievePageProperty(ctx: Ctx<C>): Promise<Reply> {
+export async function retrievePageProperty(ctx: Ctx): Promise<Reply> {
   const id = ctx.params.id ?? ''
   const ref = ctx.params.property ?? ''
   const row = first<NotionPage>(
     ctx.sql,
-    DMMF,
     'NotionPage',
     '"tenant" = ? AND "id" = ?',
     ctx.tenant,
@@ -152,17 +143,16 @@ export async function retrievePageProperty(ctx: Ctx<C>): Promise<Reply> {
   return reply
 }
 
-export async function whoami(ctx: Ctx<C>): Promise<Reply> {
+export async function whoami(ctx: Ctx): Promise<Reply> {
   return { status: 200, body: botJson(await metaOf(ctx.sql, ctx.tenant)) }
 }
 
 // Every member and bot the integration can see, the integration's own bot
 // last, which is where both the MCP-Atlas recording and a live probe
 // (2026-09-22) put it.
-async function allUsers(ctx: Ctx<C>): Promise<Json[]> {
+async function allUsers(ctx: Ctx): Promise<Json[]> {
   const rows = select<NotionUser>(
     ctx.sql,
-    DMMF,
     'NotionUser',
     '"tenant" = ? ORDER BY "seq" ASC, "id" ASC',
     ctx.tenant,
@@ -170,12 +160,12 @@ async function allUsers(ctx: Ctx<C>): Promise<Json[]> {
   return [...rows.map(userJson), botJson(await metaOf(ctx.sql, ctx.tenant))]
 }
 
-export async function listUsers(ctx: Ctx<C>): Promise<Reply> {
+export async function listUsers(ctx: Ctx): Promise<Reply> {
   const size = intOr(ctx.query.get('page_size'), MAX_PAGE_SIZE)
   return pageOf(await allUsers(ctx), cursorOf(ctx.query.get('start_cursor')), size, 'user')
 }
 
-export async function retrieveUser(ctx: Ctx<C>): Promise<Reply> {
+export async function retrieveUser(ctx: Ctx): Promise<Reply> {
   const id = ctx.params.id ?? ''
   const user = (await allUsers(ctx)).find((one) => one.id === id)
   if (user !== undefined) return { status: 200, body: user }
@@ -197,13 +187,13 @@ export async function retrieveUser(ctx: Ctx<C>): Promise<Reply> {
 // `filter_properties` is a repeated query parameter
 // (`?filter_properties=a&filter_properties=b`), which is how the API documents
 // it and how @notionhq/notion-mcp-server sends an array.
-function propertyRefs(ctx: Ctx<C>): string[] {
+function propertyRefs(ctx: Ctx): string[] {
   return [...ctx.query]
     .filter(([key]) => key === 'filter_properties' || key === 'filter_properties[]')
     .map(([, value]) => value)
 }
 
-async function queryRows(ctx: Ctx<C>, databaseId: string, body: Json): Promise<Reply> {
+async function queryRows(ctx: Ctx, databaseId: string, body: Json): Promise<Reply> {
   const refused = filterRefusal(body.filter)
   if (refused !== null) return refused
   const version = apiVersion(ctx)
@@ -218,30 +208,23 @@ async function queryRows(ctx: Ctx<C>, databaseId: string, body: Json): Promise<R
   )
 }
 
-export async function pageMarkdown(ctx: Ctx<C>): Promise<Reply> {
+export async function pageMarkdown(ctx: Ctx): Promise<Reply> {
   const id = ctx.params.id ?? ''
-  const row = first<NotionPage>(
-    ctx.sql,
-    DMMF,
-    'NotionPage',
-    '"tenant" = ? AND "id" = ?',
-    ctx.tenant,
-    id,
-  )
+  const row = first<NotionPage>(ctx.sql, 'NotionPage', '"tenant" = ? AND "id" = ?', ctx.tenant, id)
   if (row === null) return notFound('page', id)
   const lines: string[] = []
   await markdownOf(ctx.sql, ctx.tenant, id, 0, lines)
   return markdownReply(id, lines)
 }
 
-export async function retrieveDataSource(ctx: Ctx<C>): Promise<Reply> {
+export async function retrieveDataSource(ctx: Ctx): Promise<Reply> {
   const wanted = ctx.params.id ?? ''
   const row = await dataSourceOwner(ctx.sql, ctx.tenant, wanted)
   if (row === null) return notFound('data source', wanted)
   return { status: 200, body: dataSourceJson(row) }
 }
 
-export async function queryDataSource(ctx: Ctx<C>): Promise<Reply> {
+export async function queryDataSource(ctx: Ctx): Promise<Reply> {
   const wanted = ctx.params.id ?? ''
   const body = asObject(ctx.json())
   const owner = await dataSourceOwner(ctx.sql, ctx.tenant, wanted)
@@ -252,7 +235,7 @@ export async function queryDataSource(ctx: Ctx<C>): Promise<Reply> {
 // The fake models no page templates, so a data source lists none, in the
 // shape the API reference gives. A cursor is refused as any list refuses one
 // it never handed out.
-export async function listTemplates(ctx: Ctx<C>): Promise<Reply> {
+export async function listTemplates(ctx: Ctx): Promise<Reply> {
   const wanted = ctx.params.id ?? ''
   if ((await dataSourceOwner(ctx.sql, ctx.tenant, wanted)) === null) {
     return notFound('data source', wanted)
@@ -263,11 +246,10 @@ export async function listTemplates(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: { templates: [], has_more: false, next_cursor: null } }
 }
 
-export async function retrieveDatabase(ctx: Ctx<C>): Promise<Reply> {
+export async function retrieveDatabase(ctx: Ctx): Promise<Reply> {
   const id = ctx.params.id ?? ''
   const row = first<NotionDatabase>(
     ctx.sql,
-    DMMF,
     'NotionDatabase',
     '"tenant" = ? AND "id" = ?',
     ctx.tenant,
@@ -277,12 +259,11 @@ export async function retrieveDatabase(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: databaseJson(row, apiVersion(ctx)) }
 }
 
-export async function queryDatabase(ctx: Ctx<C>): Promise<Reply> {
+export async function queryDatabase(ctx: Ctx): Promise<Reply> {
   const id = ctx.params.id ?? ''
   const body = asObject(ctx.json())
   const owner = first<NotionDatabase>(
     ctx.sql,
-    DMMF,
     'NotionDatabase',
     '"tenant" = ? AND "id" = ?',
     ctx.tenant,
@@ -292,7 +273,7 @@ export async function queryDatabase(ctx: Ctx<C>): Promise<Reply> {
   return queryRows(ctx, id, body)
 }
 
-export async function blockChildren(ctx: Ctx<C>): Promise<Reply> {
+export async function blockChildren(ctx: Ctx): Promise<Reply> {
   const rows = await childrenOf(ctx.sql, ctx.tenant, ctx.params.id ?? '')
   const size = intOr(ctx.query.get('page_size'), MAX_PAGE_SIZE)
   return pageOf(rows.map(blockJson), cursorOf(ctx.query.get('start_cursor')), size, 'block')
@@ -306,17 +287,10 @@ export async function blockChildren(ctx: Ctx<C>): Promise<Reply> {
 // and the thing it points at share an id; a trashed row still answers with the
 // flag set, the way retrieve serves a trashed page and DELETE reports the block
 // it just trashed.
-export async function retrieveBlock(ctx: Ctx<C>): Promise<Reply> {
+export async function retrieveBlock(ctx: Ctx): Promise<Reply> {
   const id = ctx.params.id ?? ''
   const scope = '"tenant" = ? AND "id" = ?'
-  const block = first<NotionBlock>(
-    ctx.sql,
-    DMMF,
-    'NotionBlock',
-    scope,
-    ctx.tenant,
-    id,
-  ) as BlockRow | null
+  const block = first<NotionBlock>(ctx.sql, 'NotionBlock', scope, ctx.tenant, id) as BlockRow | null
   if (block !== null) {
     return {
       status: 200,
@@ -325,7 +299,6 @@ export async function retrieveBlock(ctx: Ctx<C>): Promise<Reply> {
   }
   const database = first<NotionDatabase>(
     ctx.sql,
-    DMMF,
     'NotionDatabase',
     scope,
     ctx.tenant,
@@ -345,14 +318,7 @@ export async function retrieveBlock(ctx: Ctx<C>): Promise<Reply> {
       },
     }
   }
-  const page = first<NotionPage>(
-    ctx.sql,
-    DMMF,
-    'NotionPage',
-    scope,
-    ctx.tenant,
-    id,
-  ) as PageRow | null
+  const page = first<NotionPage>(ctx.sql, 'NotionPage', scope, ctx.tenant, id) as PageRow | null
   if (page !== null) {
     const kids = await childrenOf(ctx.sql, ctx.tenant, id)
     return {
@@ -371,7 +337,7 @@ export async function retrieveBlock(ctx: Ctx<C>): Promise<Reply> {
   return notFound('block', id)
 }
 
-export async function search(ctx: Ctx<C>): Promise<Reply> {
+export async function search(ctx: Ctx): Promise<Reply> {
   const body = asObject(ctx.json())
   const version = apiVersion(ctx)
   const results = await searchResults(ctx.sql, ctx.tenant, body, version)

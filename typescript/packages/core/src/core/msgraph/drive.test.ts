@@ -4,7 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { resolveOneDriveConfig } from '../../accessor/onedrive.ts'
 import { PathSpec } from '../../types.ts'
 import { GraphDrive } from '../../../tests/fixtures/graph_drive.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { driveLoc } from '../onedrive/client.ts'
 import { GraphError } from './client.ts'
 import { resolveMsGraphConfig } from './config.ts'

@@ -13,10 +13,7 @@ RUN git init -q /tmp/mirage \
   && cp -r /tmp/mirage/world/typescript/src /tmp/mirage/integ/fixtures . \
   && rm -rf /tmp/mirage \
   && npm init -y && npm pkg set type=module \
-  && npm install @prisma/client@6.19.3 prisma@6.19.3 tsx@4.20 moment@2.31.0 \
-  && for service in linear airtable hubspot gws; do \
-    MIRAGEWORLD_DB_URL=file:/tmp/generate.db npx prisma generate --schema "src/services/$service/schema.prisma" || exit 1; \
-  done
+  && npm install tsx@4.20 moment@2.31.0
 
 WORKDIR /app
 COPY pyproject.toml uv.lock ./

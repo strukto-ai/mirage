@@ -16,7 +16,7 @@ import { MountMode } from '@struktoai/mirage-core/types'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { Workspace } from '../../workspace.ts'
 import { DiscordVFS } from '@struktoai/mirage-core/vfs/direct/discord'
-import { serve } from '../../../../core/tests/fixtures/kit_fake.ts'
+import { serve } from '../../../../core/tests/fixtures/simworld_server.ts'
 import { DiscordGuild } from '../../../../core/tests/fixtures/discord_guild.ts'
 
 let origin = ''

@@ -13,24 +13,24 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync } from 'node:sqlite'
+import { all, exec, one } from '../../engine/index.ts'
+import type { JsonValue } from '../../engine/index.ts'
+import { DEFAULT_PAGE_CAP } from './config.ts'
+import { isObject } from './wire.ts'
+import type { JsonObject } from './wire.ts'
 import type {
   AirtableBase,
   AirtableField,
   AirtableRecord,
   AirtableTable,
   AirtableView,
-} from '../../generated/airtable/index.js'
-import { all, exec, one } from '../../kit/index.ts'
-import type { JsonValue } from '../../kit/index.ts'
-import { DEFAULT_PAGE_CAP } from './config.ts'
-import { isObject } from './wire.ts'
-import type { JsonObject } from './wire.ts'
+} from './rows.ts'
 
-// The run's file over node:sqlite (kit sql.ts), on the tables
-// prisma/airtable.prisma declares; rows keep Prisma's generated shapes.
+// The run's file over node:sqlite (engine sql.ts), on the tables schema.sql
+// declares.
 export type Db = DatabaseSync
 
-// Throws when nothing matched, as Prisma's update and delete did.
+// Throws when nothing matched.
 export function changeOne(db: Db, sql: string, ...params: (string | number | null)[]): void {
   if (exec(db, sql, ...params) === 0) throw new Error('airtable fake: no row matched')
 }
@@ -290,8 +290,7 @@ export function optString(field: FieldRow, key: string): string | undefined {
 }
 
 // Everything a write request changed, in one pass per kind. Comments go with
-// their record, because relationMode="prisma" refuses to delete a record that
-// a comment still requires.
+// their record, so none is left naming a record that is gone.
 export async function saveWorld(db: Db, world: World): Promise<void> {
   const tenant = world.tenant
   for (const gone of world.removed) {

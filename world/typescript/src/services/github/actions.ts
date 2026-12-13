@@ -12,19 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { count, create, first, insert, select, update } from '../../kit/index.ts'
-import type {
-  GithubCheck,
-  GithubRun,
-  GithubStatus,
-  GithubWorkflow,
-} from '../../generated/github/index.js'
-import { DMMF, type Db } from './store.ts'
+import { count, create, first, insert, select, update } from '../../engine/index.ts'
+import { type Db } from './store.ts'
 import { crc32 } from 'node:zlib'
 import { YAMLException, load as yamlLoad } from 'js-yaml'
-import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
+import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { API_PREFIXES, DEFAULT_LOGIN, WRITE_COMMIT_DATE } from './config.ts'
-import type { C } from './config.ts'
 import { branchFor, resolveRef, treeOfBranch, visibleHeadOf } from './store.ts'
 import type { RepoRow, Tree } from './store.ts'
 import {
@@ -38,6 +31,7 @@ import {
   str,
   withRepo,
 } from './http.ts'
+import type { GithubCheck, GithubRun, GithubStatus, GithubWorkflow } from './rows.ts'
 
 const DISPATCHED_AT = '2026-01-01T00:04:00Z'
 
@@ -215,13 +209,7 @@ function dispatchable(data: Buffer): boolean {
 }
 
 async function nextWorkflowId(db: Db, tenant: string): Promise<number> {
-  const top = first<GithubWorkflow>(
-    db,
-    DMMF,
-    'GithubWorkflow',
-    '"tenant" = ? ORDER BY "id" DESC',
-    tenant,
-  )
+  const top = first<GithubWorkflow>(db, 'GithubWorkflow', '"tenant" = ? ORDER BY "id" DESC', tenant)
   return Math.max(top?.id ?? 0, 100) + 1
 }
 
@@ -239,7 +227,6 @@ export async function workflowsOf(db: Db, tenant: string, repo: RepoRow): Promis
   const files: Tree = await treeOfBranch(db, tenant, repo, repo.defaultBranch)
   const rows = select<GithubWorkflow>(
     db,
-    DMMF,
     'GithubWorkflow',
     '"tenant" = ? AND "repo" = ?',
     tenant,
@@ -251,7 +238,7 @@ export async function workflowsOf(db: Db, tenant: string, repo: RepoRow): Promis
     let row = known.get(path)
     if (row === undefined) {
       const id = await nextWorkflowId(db, tenant)
-      row = create<GithubWorkflow>(db, DMMF, 'GithubWorkflow', {
+      row = create<GithubWorkflow>(db, 'GithubWorkflow', {
         tenant,
         repo: repo.fullName,
         id,
@@ -268,7 +255,7 @@ export async function workflowsOf(db: Db, tenant: string, repo: RepoRow): Promis
 
 // The REST routes name a workflow by its id or its file's base name, never by
 // its display name: gh resolves a name to an id itself before it asks.
-async function findWorkflow(ctx: Ctx<C>, repo: RepoRow, value: string): Promise<Workflow | null> {
+async function findWorkflow(ctx: Ctx, repo: RepoRow, value: string): Promise<Workflow | null> {
   const rows = await workflowsOf(ctx.sql, ctx.tenant, repo)
   const match = rows.find(
     (r) => value === String(r.id) || value === r.path.slice(r.path.lastIndexOf('/') + 1),
@@ -277,17 +264,16 @@ async function findWorkflow(ctx: Ctx<C>, repo: RepoRow, value: string): Promise<
 }
 
 export async function findWorkflowRow(
-  ctx: Ctx<C>,
+  ctx: Ctx,
   repo: RepoRow,
   value: string,
 ): Promise<Workflow | null> {
   return findWorkflow(ctx, repo, value)
 }
 
-export async function runRow(ctx: Ctx<C>, repo: RepoRow, id: number): Promise<RunRow | null> {
+export async function runRow(ctx: Ctx, repo: RepoRow, id: number): Promise<RunRow | null> {
   return first<GithubRun>(
     ctx.sql,
-    DMMF,
     'GithubRun',
     '"tenant" = ? AND "repo" = ? AND "id" = ?',
     ctx.tenant,
@@ -297,10 +283,9 @@ export async function runRow(ctx: Ctx<C>, repo: RepoRow, id: number): Promise<Ru
 }
 
 // Runs come back newest first, which is where a dispatch inserts itself.
-async function runRows(ctx: Ctx<C>, repo: RepoRow): Promise<RunRow[]> {
+async function runRows(ctx: Ctx, repo: RepoRow): Promise<RunRow[]> {
   return select<GithubRun>(
     ctx.sql,
-    DMMF,
     'GithubRun',
     '"tenant" = ? AND "repo" = ? ORDER BY "seq" DESC',
     ctx.tenant,
@@ -308,10 +293,9 @@ async function runRows(ctx: Ctx<C>, repo: RepoRow): Promise<RunRow[]> {
   ) as RunRow[]
 }
 
-async function runById(ctx: Ctx<C>, repo: RepoRow, id: number): Promise<RunRow | null> {
+async function runById(ctx: Ctx, repo: RepoRow, id: number): Promise<RunRow | null> {
   return first<GithubRun>(
     ctx.sql,
-    DMMF,
     'GithubRun',
     '"tenant" = ? AND "repo" = ? AND "id" = ?',
     ctx.tenant,
@@ -320,10 +304,9 @@ async function runById(ctx: Ctx<C>, repo: RepoRow, id: number): Promise<RunRow |
   ) as RunRow | null
 }
 
-async function topSeq(ctx: Ctx<C>, repo: RepoRow): Promise<number> {
+async function topSeq(ctx: Ctx, repo: RepoRow): Promise<number> {
   const row = first<GithubRun>(
     ctx.sql,
-    DMMF,
     'GithubRun',
     '"tenant" = ? AND "repo" = ? ORDER BY "seq" DESC',
     ctx.tenant,
@@ -332,12 +315,12 @@ async function topSeq(ctx: Ctx<C>, repo: RepoRow): Promise<number> {
   return row === null ? -1 : row.seq
 }
 
-async function listWorkflows(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function listWorkflows(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const rows = await workflowsOf(ctx.sql, ctx.tenant, repo)
   return pagedReply(ctx, rows.map(workflowJson), 'workflows')
 }
 
-async function getWorkflow(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function getWorkflow(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const row = await findWorkflow(ctx, repo, param(ctx, 'workflow'))
   return row === null ? fail(404, 'Not Found') : { status: 200, body: workflowJson(row) }
 }
@@ -346,7 +329,7 @@ async function getWorkflow(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
 // caller polls for afterwards. It runs the workflow as the ref holds it, on
 // that ref's head, and only an enabled workflow whose `on` lists
 // `workflow_dispatch` can be run this way.
-async function dispatchWorkflow(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function dispatchWorkflow(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const workflow = await findWorkflow(ctx, repo, param(ctx, 'workflow'))
   if (workflow === null) return fail(404, 'Not Found')
   const ref = str(jsonBodyOf(ctx), 'ref')
@@ -384,7 +367,7 @@ async function dispatchWorkflow(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
   return { status: 204 }
 }
 
-async function listRuns(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function listRuns(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   let rows = await runRows(ctx, repo)
   const named = param(ctx, 'workflow')
   if (named !== '') {
@@ -409,12 +392,12 @@ async function listRuns(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
   )
 }
 
-function idParam(ctx: Ctx<C>, name: string): number | null {
+function idParam(ctx: Ctx, name: string): number | null {
   const raw = param(ctx, name)
   return /^\d+$/.test(raw) ? Number.parseInt(raw, 10) : null
 }
 
-async function getRun(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function getRun(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const id = idParam(ctx, 'run_id')
   const row = id === null ? null : await runById(ctx, repo, id)
   return row === null ? fail(404, 'Not Found') : { status: 200, body: runJson(repo, row) }
@@ -422,7 +405,7 @@ async function getRun(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
 
 // One attempt of a run. The fake keeps no history of earlier attempts, so
 // each one up to the current reads as the run does now.
-async function attemptOf(ctx: Ctx<C>, repo: RepoRow): Promise<RunRow | null> {
+async function attemptOf(ctx: Ctx, repo: RepoRow): Promise<RunRow | null> {
   const id = idParam(ctx, 'run_id')
   const attempt = idParam(ctx, 'attempt')
   const row = id === null ? null : await runById(ctx, repo, id)
@@ -430,13 +413,13 @@ async function attemptOf(ctx: Ctx<C>, repo: RepoRow): Promise<RunRow | null> {
   return row
 }
 
-async function getAttempt(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function getAttempt(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const row = await attemptOf(ctx, repo)
   if (row === null) return fail(404, 'Not Found')
   return { status: 200, body: runJson(repo, row, idParam(ctx, 'attempt') ?? row.runAttempt) }
 }
 
-async function listArtifacts(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function listArtifacts(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const id = idParam(ctx, 'run_id')
   const run = id === null ? null : await runById(ctx, repo, id)
   if (run === null) return fail(404, 'Not Found')
@@ -445,7 +428,7 @@ async function listArtifacts(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
 }
 
 // A job is the check run of the same id, so its annotations are the job's.
-async function checkRunAnnotations(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function checkRunAnnotations(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const id = idParam(ctx, 'check_run_id')
   for (const run of await runRows(ctx, repo)) {
     const job = jobsOf(run).find((each) => each.id === id)
@@ -484,7 +467,7 @@ function jobJson(repo: RepoRow, run: RunRow, job: Job): JsonValue {
   }
 }
 
-async function listJobs(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function listJobs(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const id = idParam(ctx, 'run_id')
   const run =
     param(ctx, 'attempt') !== ''
@@ -500,7 +483,7 @@ async function listJobs(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
   )
 }
 
-async function getJob(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function getJob(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const id = idParam(ctx, 'job_id')
   for (const run of await runRows(ctx, repo)) {
     const job = jobsOf(run).find((each) => each.id === id)
@@ -522,7 +505,7 @@ function logName(name: string): string {
 // A run's logs as the vendor ships them, one archive: each job's whole log at
 // the top as `<ordinal>_<job>.txt`, and each step's under the job's own
 // directory as `<job>/<number>_<step>.txt`. Only a completed run has one.
-async function runLogs(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function runLogs(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const id = idParam(ctx, 'run_id')
   const run =
     param(ctx, 'attempt') !== ''
@@ -548,7 +531,7 @@ async function runLogs(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
 
 // One job's whole log, plain text, which is where gh turns when the archive
 // holds no entry for a job.
-async function jobLogs(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function jobLogs(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const id = idParam(ctx, 'job_id')
   for (const run of await runRows(ctx, repo)) {
     const job = jobsOf(run).find((each) => each.id === id)
@@ -609,7 +592,7 @@ function storedZip(entries: Array<[string, Buffer]>): Buffer {
 // Rerunning queues the run again under a new attempt. A job id names a job the
 // fake does not model, so that spelling is accepted and changes nothing rather
 // than 404ing on a job the caller can see in a run it just read.
-async function rerun(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function rerun(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const byJob = param(ctx, 'job_id') !== ''
   const id = idParam(ctx, 'run_id')
   const row = id === null ? null : await runById(ctx, repo, id)
@@ -625,22 +608,21 @@ async function rerun(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
 
 // The commit a `commits/{ref}/...` route names: a branch's head, a tag's
 // commit, or a commit by its sha. Null for a ref that names none.
-async function namedCommit(ctx: Ctx<C>, repo: RepoRow): Promise<string | null> {
+async function namedCommit(ctx: Ctx, repo: RepoRow): Promise<string | null> {
   return (await resolveRef(ctx.sql, ctx.tenant, repo, param(ctx, 'sha')))?.history[0]?.sha ?? null
 }
 
-function noCommit(ctx: Ctx<C>): Reply {
+function noCommit(ctx: Ctx): Reply {
   return fail(422, `No commit found for SHA: ${param(ctx, 'sha')}`)
 }
 
 // A commit's check runs, which belong to the commit they ran on, as a
 // fixture states them. The fake runs no checks of its own.
-async function checkRuns(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function checkRuns(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const sha = await namedCommit(ctx, repo)
   if (sha === null) return noCommit(ctx)
   const rows = select<GithubCheck>(
     ctx.sql,
-    DMMF,
     'GithubCheck',
     '"tenant" = ? AND "repo" = ? AND "sha" = ? ORDER BY "seq" ASC',
     ctx.tenant,
@@ -664,7 +646,6 @@ export async function statusesOf(
 ): Promise<StatusRow[]> {
   return select<GithubStatus>(
     ctx.sql,
-    DMMF,
     'GithubStatus',
     '"tenant" = ? AND "repo" IN (SELECT value FROM json_each(?)) AND "sha" = ? ORDER BY "pk" DESC',
     ctx.tenant,
@@ -693,7 +674,7 @@ export async function combinedStatus(
   return { state, rows }
 }
 
-async function commitStatus(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function commitStatus(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const sha = await namedCommit(ctx, repo)
   if (sha === null) return noCommit(ctx)
   const { state, rows } = await combinedStatus(ctx, [repo], sha)
@@ -703,7 +684,7 @@ async function commitStatus(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
   }
 }
 
-async function listStatuses(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function listStatuses(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const sha = await namedCommit(ctx, repo)
   if (sha === null) return noCommit(ctx)
   return pagedReply(ctx, (await statusesOf(ctx, [repo], sha)).map(statusJson))
@@ -714,7 +695,7 @@ const STATUS_STATES = ['error', 'failure', 'pending', 'success']
 // A status is set on one commit and stays with it, whatever the branch does
 // after. A second status in the same context supersedes the first in the
 // rollup, and both stay listed, as on GitHub.
-async function createStatus(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function createStatus(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const sha = await namedCommit(ctx, repo)
   if (sha === null) return noCommit(ctx)
   const body = jsonBodyOf(ctx)
@@ -744,89 +725,80 @@ async function createStatus(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
   }
 }
 
-export function actionRoutes(): KitRoute<C>[] {
-  return everywhere<C>(API_PREFIXES, (p) => {
+export function actionRoutes(): Route[] {
+  return everywhere(API_PREFIXES, (p) => {
     const actions = `${p}/repos/:owner/:repo/actions`
     return [
       // Reading the list registers any workflow file not seen before, so
       // every route that reads it is serialized as a write.
-      route<C>('GET', `${actions}/workflows`, authedRoute(withRepo(listWorkflows)), {
+      route('GET', `${actions}/workflows`, authedRoute(withRepo(listWorkflows)), {
         write: true,
       }),
-      route<C>('GET', `${actions}/workflows/:workflow`, authedRoute(withRepo(getWorkflow)), {
+      route('GET', `${actions}/workflows/:workflow`, authedRoute(withRepo(getWorkflow)), {
         write: true,
       }),
-      route<C>(
+      route(
         'POST',
         `${actions}/workflows/:workflow/dispatches`,
         authedRoute(withRepo(dispatchWorkflow)),
         { write: true },
       ),
-      route<C>('GET', `${actions}/workflows/:workflow/runs`, authedRoute(withRepo(listRuns)), {
+      route('GET', `${actions}/workflows/:workflow/runs`, authedRoute(withRepo(listRuns)), {
         write: true,
       }),
-      route<C>('GET', `${actions}/runs`, authedRoute(withRepo(listRuns))),
-      route<C>('GET', `${actions}/runs/:run_id`, authedRoute(withRepo(getRun))),
-      route<C>('GET', `${actions}/runs/:run_id/jobs`, authedRoute(withRepo(listJobs))),
-      route<C>('GET', `${actions}/runs/:run_id/logs`, authedRoute(withRepo(runLogs))),
-      route<C>('GET', `${actions}/runs/:run_id/artifacts`, authedRoute(withRepo(listArtifacts))),
-      route<C>(
-        'GET',
-        `${actions}/runs/:run_id/attempts/:attempt`,
-        authedRoute(withRepo(getAttempt)),
-      ),
-      route<C>(
+      route('GET', `${actions}/runs`, authedRoute(withRepo(listRuns))),
+      route('GET', `${actions}/runs/:run_id`, authedRoute(withRepo(getRun))),
+      route('GET', `${actions}/runs/:run_id/jobs`, authedRoute(withRepo(listJobs))),
+      route('GET', `${actions}/runs/:run_id/logs`, authedRoute(withRepo(runLogs))),
+      route('GET', `${actions}/runs/:run_id/artifacts`, authedRoute(withRepo(listArtifacts))),
+      route('GET', `${actions}/runs/:run_id/attempts/:attempt`, authedRoute(withRepo(getAttempt))),
+      route(
         'GET',
         `${actions}/runs/:run_id/attempts/:attempt/jobs`,
         authedRoute(withRepo(listJobs)),
       ),
-      route<C>(
+      route(
         'GET',
         `${actions}/runs/:run_id/attempts/:attempt/logs`,
         authedRoute(withRepo(runLogs)),
       ),
-      route<C>(
+      route(
         'GET',
         `${p}/repos/:owner/:repo/check-runs/:check_run_id/annotations`,
         authedRoute(withRepo(checkRunAnnotations)),
       ),
-      route<C>('GET', `${actions}/jobs/:job_id`, authedRoute(withRepo(getJob))),
-      route<C>('GET', `${actions}/jobs/:job_id/logs`, authedRoute(withRepo(jobLogs))),
-      route<C>('POST', `${actions}/runs/:run_id/rerun`, authedRoute(withRepo(rerun)), {
+      route('GET', `${actions}/jobs/:job_id`, authedRoute(withRepo(getJob))),
+      route('GET', `${actions}/jobs/:job_id/logs`, authedRoute(withRepo(jobLogs))),
+      route('POST', `${actions}/runs/:run_id/rerun`, authedRoute(withRepo(rerun)), {
         write: true,
       }),
-      route<C>('POST', `${actions}/runs/:run_id/rerun-failed-jobs`, authedRoute(withRepo(rerun)), {
+      route('POST', `${actions}/runs/:run_id/rerun-failed-jobs`, authedRoute(withRepo(rerun)), {
         write: true,
       }),
-      route<C>('POST', `${actions}/jobs/:job_id/rerun`, authedRoute(withRepo(rerun)), {
+      route('POST', `${actions}/jobs/:job_id/rerun`, authedRoute(withRepo(rerun)), {
         write: true,
       }),
-      route<C>(
+      route(
         'GET',
         `${p}/repos/:owner/:repo/commits/:sha/check-runs`,
         authedRoute(withRepo(checkRuns)),
       ),
-      route<C>(
+      route(
         'GET',
         `${p}/repos/:owner/:repo/commits/:sha/status`,
         authedRoute(withRepo(commitStatus)),
       ),
-      route<C>(
+      route(
         'GET',
         `${p}/repos/:owner/:repo/commits/:sha/statuses`,
         authedRoute(withRepo(listStatuses)),
       ),
-      route<C>(
-        'POST',
-        `${p}/repos/:owner/:repo/statuses/:sha`,
-        authedRoute(withRepo(createStatus)),
-        {
-          write: true,
-        },
-      ),
+      route('POST', `${p}/repos/:owner/:repo/statuses/:sha`, authedRoute(withRepo(createStatus)), {
+        write: true,
+      }),
       // A check run is an app's to create; a personal token is refused, as
       // GitHub refuses it.
-      route<C>(
+      route(
         'POST',
         `${p}/repos/:owner/:repo/check-runs`,
         authedRoute(withRepo(() => fail(403, 'You must authenticate via a GitHub App.'))),

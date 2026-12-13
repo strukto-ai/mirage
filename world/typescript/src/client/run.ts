@@ -17,9 +17,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
-import type { JsonValue } from '../kit/types.ts'
+import type { JsonValue } from '../engine/types.ts'
 
-const SETUP_HEADER = 'X-Kit-Setup'
+const SETUP_HEADER = 'X-Simworld-Setup'
 // Taken when the module loads, so a test that stubs the global fetch to
 // shape what the code under test receives never reshapes its own setup.
 const FETCH = globalThis.fetch
@@ -41,7 +41,7 @@ interface RequestOptions {
 }
 
 /**
- * One run of a kit fake: a world of its own, reached under `url`.
+ * One run of a fake: a world of its own, reached under `url`.
  *
  * Every request it sends is marked as the test's own setup, so the fake
  * lists, holds and faults only the requests of the code under test.
@@ -112,7 +112,7 @@ export class Run {
 
   /** Start listing the tenant's requests, emptying an earlier list, keeping `headers`. */
   async recordRequests(...headers: string[]): Promise<void> {
-    await this.call('POST', '/_kit/requests', { json: { headers } })
+    await this.call('POST', '/_world/requests', { json: { headers } })
   }
 
   /**
@@ -122,7 +122,7 @@ export class Run {
   async requests(): Promise<string[]> {
     const listed = await this.call<{
       requests: { method: string; path: string; headers: Record<string, string> }[]
-    }>('GET', '/_kit/requests')
+    }>('GET', '/_world/requests')
     return listed.requests.map((r) =>
       [r.method, r.path, ...Object.entries(r.headers).map(([k, v]) => `${k}=${v}`)].join(' '),
     )
@@ -132,7 +132,7 @@ export class Run {
   async params(method: string, route: string): Promise<Record<string, string>[]> {
     const listed = await this.call<{
       requests: { method: string; route: string; query: string }[]
-    }>('GET', '/_kit/requests')
+    }>('GET', '/_world/requests')
     return listed.requests
       .filter((r) => r.method === method && r.route === route)
       .map((r) => Object.fromEntries(new URLSearchParams(r.query)))
@@ -142,7 +142,7 @@ export class Run {
   async headers(method: string, route: string): Promise<Record<string, string>[]> {
     const listed = await this.call<{
       requests: { method: string; route: string; headers: Record<string, string> }[]
-    }>('GET', '/_kit/requests')
+    }>('GET', '/_world/requests')
     return listed.requests
       .filter((r) => r.method === method && r.route === route)
       .map((r) => r.headers)
@@ -152,7 +152,7 @@ export class Run {
   async bodies(method: string, route: string): Promise<JsonValue[]> {
     const listed = await this.call<{
       requests: { method: string; route: string; body: JsonValue }[]
-    }>('GET', '/_kit/requests')
+    }>('GET', '/_world/requests')
     return listed.requests
       .filter((r) => r.method === method && r.route === route)
       .map((r) => r.body)
@@ -184,12 +184,12 @@ export class Run {
     if (query !== undefined) plan.query = query
     if (body instanceof Uint8Array) plan.text = new TextDecoder().decode(body)
     else if (body !== undefined) plan.body = body
-    await this.call('POST', '/_kit/faults', { json: { plans: [plan] } })
+    await this.call('POST', '/_world/faults', { json: { plans: [plan] } })
   }
 
   /** Disarm every answer `answerNext` armed. */
   async clearAnswers(): Promise<void> {
-    await this.call('DELETE', '/_kit/faults')
+    await this.call('DELETE', '/_world/faults')
   }
 
   /**
@@ -211,10 +211,10 @@ export class Run {
     status?: number,
     query?: string,
   ): Promise<void> {
-    const armed = await this.call<{ hold: number }>('POST', '/_kit/holds', {
+    const armed = await this.call<{ hold: number }>('POST', '/_world/holds', {
       json: query === undefined ? { routes } : { routes, query },
     })
-    const hold = `/_kit/holds/${String(armed.hold)}`
+    const hold = `/_world/holds/${String(armed.hold)}`
     const changed = this.changeWhenHeld(hold, change, status)
     // Handled here so a change that throws is not an unhandled rejection
     // meanwhile; close() throws it.
@@ -273,7 +273,7 @@ export class Run {
    * @param rows each table's rows, spelled as a fixture spells them.
    */
   async replaceRows(rows: Record<string, JsonValue>): Promise<void> {
-    await this.call('PUT', '/_kit/rows', { json: rows })
+    await this.call('PUT', '/_world/rows', { json: rows })
   }
 
   /**
@@ -282,27 +282,28 @@ export class Run {
    * @param now the ISO time.
    */
   async runClock(now: string): Promise<void> {
-    await this.call('POST', '/_kit/clock', { json: { now } })
+    await this.call('POST', '/_world/clock', { json: { now } })
   }
 
   /**
    * Run one SQL statement on the run's database, for a stored state no
-   * vendor request makes.
+   * vendor request makes. The schema's foreign keys are not enforced, as in
+   * the server.
    *
-   * The run is loaded back from the result, which starts its kit state
+   * The run is loaded back from the result, which starts its engine state
    * afresh: a recording of its requests stops.
    */
   async execute(sql: string, ...params: SQLInputValue[]): Promise<void> {
-    const ops = `/_kit/runs/${this.name}`
+    const ops = `/_world/runs/${this.name}`
     const snapshot = await this.call<{ [key: string]: JsonValue; db: string }>(
       'GET',
       `${ops}/snapshot`,
     )
-    const dir = mkdtempSync(join(tmpdir(), 'kit-run-'))
+    const dir = mkdtempSync(join(tmpdir(), 'simworld-run-'))
     try {
       const file = join(dir, 'run.db')
       writeFileSync(file, Buffer.from(snapshot.db, 'base64'))
-      const db = new DatabaseSync(file)
+      const db = new DatabaseSync(file, { enableForeignKeyConstraints: false })
       try {
         db.prepare(sql).run(...params)
       } finally {
@@ -324,7 +325,7 @@ export class Run {
     this.stop.abort()
     const done = await Promise.allSettled(this.changes)
     if (drop) {
-      const res = await FETCH(`${this.origin}/_kit/runs/${this.name}`, { method: 'DELETE' })
+      const res = await FETCH(`${this.origin}/_world/runs/${this.name}`, { method: 'DELETE' })
       if (res.status !== 204) throw new Error(`drop ${this.name} -> ${String(res.status)}`)
     }
     for (const result of done) if (result.status === 'rejected') throw result.reason

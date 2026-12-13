@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { Run } from '../../../../core/tests/fixtures/kit_fake.ts'
+import { Run } from '../../../../core/tests/fixtures/simworld_server.ts'
 
 export const TOKEN = 'unit'
 
@@ -39,7 +39,7 @@ function placement(path: string): [string, string] {
 }
 
 /**
- * One Box account on the kit's Box fake, and the writes a test arranges it
+ * One Box account on simworld's Box fake, and the writes a test arranges it
  * by, each item named by its path: slash-separated names from All Files.
  */
 export class BoxAccount {

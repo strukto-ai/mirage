@@ -14,7 +14,7 @@
 
 import { DATA_SOURCE_VERSION, DEFAULT_API_VERSION, MAX_PAGE_SIZE } from './config.ts'
 import type { BlockRow, CommentRow, DatabaseRow, Json, MetaRow, PageRow, UserRow } from './types.ts'
-import type { JsonValue, Minter, Reply } from '../../kit/index.ts'
+import type { JsonValue, Minter, Reply } from '../../engine/index.ts'
 
 export function asObject(value: unknown): Json {
   return typeof value === 'object' && value !== null ? (value as Json) : {}
@@ -281,7 +281,7 @@ export function notFound(kind: string, id: string): Reply {
 
 // Created ids are a per-workspace counter rather than a random uuid so the
 // battery can pin them in a golden; the leading group says what was minted.
-// The kit's Minter is configured `global`, which is the same single counter
+// The engine's Minter is configured `global`, which is the same single counter
 // the fake this replaces kept per workspace: creating a page advances the
 // number the next block would get.
 export function idAt(prefix: string, seq: number): string {

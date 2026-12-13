@@ -12,8 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Ctx, JsonValue } from '../../kit/index.ts'
-import type { C } from './config.ts'
+import type { Ctx, JsonValue } from '../../engine/index.ts'
 
 export interface Reaction {
   name: string
@@ -62,7 +61,7 @@ export interface FileRow {
 // Slack takes a method's arguments in the query string or, on a POST, as a form
 // body. slack-go (and so slack-mcp-server) sends every call the second way and
 // mirage's own client reads with the first, so a read method takes both.
-export function argsOf(ctx: Ctx<C>): URLSearchParams {
+export function argsOf(ctx: Ctx): URLSearchParams {
   const out = new URLSearchParams(ctx.query)
   const raw = ctx.headers['content-type']
   const type = Array.isArray(raw) ? raw[0] : raw
@@ -97,7 +96,7 @@ export function requestToken(
 // Search runs as that user, who sees every public channel but only the private
 // channels and DMs they are in. A token naming no one reads as the workspace's
 // installing user, who is in every conversation the fixture holds.
-export function holderOf(ctx: Ctx<C>): string | undefined {
+export function holderOf(ctx: Ctx): string | undefined {
   const token = requestToken(ctx.headers, ctx.url, ctx.body) ?? ''
   return /^xox[pc]-[^.]+\.([A-Z0-9_]+)$/.exec(token)?.[1]
 }
@@ -213,7 +212,7 @@ export function str(v: JsonValue | undefined): string {
 
 // Every write refuses an anonymous caller, which is what the vendor does and
 // what makes the mount's token configuration load-bearing.
-export function authed(ctx: Ctx<C>): boolean {
+export function authed(ctx: Ctx): boolean {
   const raw = ctx.headers.authorization
   const one = Array.isArray(raw) ? raw[0] : raw
   return one !== undefined && one.startsWith('Bearer ') && one.slice(7) !== ''

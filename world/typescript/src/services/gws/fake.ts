@@ -12,9 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { Prisma } from '../../generated/gws/index.js'
-import { parseConfig, route as kitRoute, schemaBeside, unroutedLine } from '../../kit/index.ts'
-import type { Ctx, Dmmf, Fake, KitConfig, KitRoute } from '../../kit/index.ts'
+import {
+  parseConfig,
+  route as engineRoute,
+  schemaBeside,
+  unroutedLine,
+} from '../../engine/index.ts'
+import type { Ctx, Fake, FakeConfig, Route } from '../../engine/index.ts'
 import { calendarRoutes } from './calendar/routes.ts'
 import { docsRoutes } from './docs/routes.ts'
 import { driveRoutes } from './drive/routes.ts'
@@ -25,8 +29,6 @@ import { sheetsRoutes } from './sheets/routes.ts'
 import { slidesRoutes } from './slides/routes.ts'
 import { applyExtras } from './seed.ts'
 import { dropTenants } from './store/cache.ts'
-import { PrismaClient } from './store/client.ts'
-import type { C } from './store/client.ts'
 import { loadState } from './store/load.ts'
 import { saveState } from './store/save.ts'
 import { googleError, header, ok, unknownRoute } from './wire/reply.ts'
@@ -40,15 +42,15 @@ export const GWS_DEFAULT_PORT = 19999
 // server stop deleting each other's world, and a fresh run served by COPYING an
 // already-seeded template rather than reseeding from scratch.
 //
-// Legacy Google credentials select the default tenant. The kit's opt-in
+// Legacy Google credentials select the default tenant. The engine's opt-in
 // runTokenPattern can carry a separate run and tenant in the refresh token;
 // /token preserves that credential for the subsequent bearer requests.
 //
 // `mintSharing` is inert now and kept off the config for that reason: gws mints
-// through its own persisted Counter rows, because the kit's Minter lives in
+// through its own persisted Counter rows, because the engine's Minter lives in
 // memory and would restart at zero inside a template copy whose rows already
 // used the ids.
-export const gwsConfig: KitConfig = parseConfig({
+export const gwsConfig: FakeConfig = parseConfig({
   service: 'gws',
   schema: schemaBeside(import.meta.url),
   defaultPort: GWS_DEFAULT_PORT,
@@ -56,17 +58,17 @@ export const gwsConfig: KitConfig = parseConfig({
 })
 
 // A path no route matched, answered in google's error envelope rather than the
-// kit's. The kit's own `unrouted` is one shape across every fake, which is what
+// engine's. The engine's own `unrouted` is one shape across every fake, which is what
 // a caller diffing two of them wants; here it would be the SECOND shape gws
 // gives for the same condition, because a path that matches a route whose
 // in-segment verb suffix is not one gws serves is already answered by
 // `unknownRoute` from inside the handler. One fake, one 404.
 //
-// It is a route rather than a hook because the kit has no hook, and it is
-// declared LAST so every real route wins. The stderr line is the kit's own,
-// written here because reaching this route means the kit's `unrouted` -- which
+// It is a route rather than a hook because the engine has no hook, and it is
+// declared LAST so every real route wins. The stderr line is the engine's own,
+// written here because reaching this route means the engine's `unrouted` -- which
 // is what normally writes it, and what CI greps for -- was never called.
-function catchAllRoutes(): KitRoute<C>[] {
+function catchAllRoutes(): Route[] {
   const REST: RouteOpts = { classes: { rest: 'rest' } }
   return ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((method) =>
     route(
@@ -94,7 +96,7 @@ function refreshToken(
 // routing it is the one refresh token /token exchanges.
 const FIXTURE_TOKEN = 'gws-integ-token'
 
-function credentialKey(ctx: Ctx<C>, token: string): string {
+function credentialKey(ctx: Ctx, token: string): string {
   return JSON.stringify([ctx.run, ctx.tenant, token])
 }
 
@@ -104,10 +106,10 @@ function credentialKey(ctx: Ctx<C>, token: string): string {
 // own run. Anything else is `invalid_grant`. Exchanging whatever arrived made
 // the check on every other route a formality, since a caller that was never
 // given a token could mint one here and read the fixture's data with it.
-function tokenRoutes(issued: Set<string>, runTokenPattern: string): KitRoute<C>[] {
+function tokenRoutes(issued: Set<string>, runTokenPattern: string): Route[] {
   const routed = runTokenPattern === '' ? null : new RegExp(runTokenPattern)
   return [
-    kitRoute('POST', '/token', (ctx) => {
+    engineRoute('POST', '/token', (ctx) => {
       const token = refreshToken(ctx.headers, ctx.url, ctx.body)
       if (token === undefined || token.trim() === '') {
         return { status: 400, body: { error: 'invalid_request' } }
@@ -179,7 +181,7 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): KitRoute<C>[
 // One list, in the order the old single route() function tried its patterns:
 // the API-prefixed surfaces first, then Drive, then the editors. Order only
 // matters inside a surface, and each module states its own.
-export function gwsRoutes(runTokenPattern = gwsConfig.runTokenPattern): KitRoute<C>[] {
+export function gwsRoutes(runTokenPattern = gwsConfig.runTokenPattern): Route[] {
   // The fixed fixture token and tokens exchanged on this server are the fake's
   // credentials. Tenant selectors choose data; they never authorize a request.
   // Each routes() call belongs to one runtime, with exchanges scoped by run
@@ -200,7 +202,7 @@ export function gwsRoutes(runTokenPattern = gwsConfig.runTokenPattern): KitRoute
   ]
   return [
     ...tokenRoutes(issued, runTokenPattern),
-    ...apiRoutes.map((r): KitRoute<C> => ({
+    ...apiRoutes.map((r): Route => ({
       ...r,
       handler: (ctx) => {
         const auth = header(ctx.headers, 'authorization')
@@ -229,25 +231,19 @@ export function gwsRoutes(runTokenPattern = gwsConfig.runTokenPattern): KitRoute
 // than left to the first request, because every row this seed creates is
 // stamped with it and a seed that guessed would put the template's timestamps
 // an unbounded distance from the run's.
-export const gwsFake: Fake<C> = {
+export const gwsFake: Fake = {
   config: gwsConfig,
-  client: PrismaClient,
-  dmmf: Prisma.dmmf as unknown as Dmmf,
   routes: gwsRoutes,
   requestToken: refreshToken,
-  afterSeed: async (_db, tenant, _counts, extras, _fixtureRoot, epoch, sql) => {
+  afterSeed: async (sql, tenant, _counts, extras, _fixtureRoot, epoch) => {
     const st = await loadState(sql, tenant, epoch === undefined ? undefined : Date.parse(epoch))
     applyExtras(st, extras)
-    await saveState(sql, gwsFake.dmmf, tenant, st)
+    await saveState(sql, tenant, st)
   },
   // The one thing that changes a tenant's rows with no route involved. It
   // runs BESIDE `afterSeed`, which reaches the rows directly and so keeps the
   // seed reading the file it just wrote rather than the world this drops.
-  afterReset: (_db, tenants, sql) => {
-    dropTenants(sql, tenants)
-  },
+  afterReset: dropTenants,
   // Replaced rows leave the cached world stale, as a reset does.
-  afterRows: (_db, tenants, sql) => {
-    dropTenants(sql, tenants)
-  },
+  afterRows: dropTenants,
 }

@@ -38,7 +38,7 @@ import { MountMode, PathSpec } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
-import { serve } from '../../../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../../../tests/fixtures/simworld_server.ts'
 import {
   DAY,
   DiscordGuild,

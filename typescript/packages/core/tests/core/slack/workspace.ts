@@ -18,13 +18,13 @@ import type { SlackConfig } from '../../../src/vfs/slack/config.ts'
 import {
   type SlackFields,
   type SlackOptions,
-  SlackWorkspace as KitWorkspace,
+  SlackWorkspace as BaseWorkspace,
 } from '../../fixtures/slack_workspace.ts'
 
 export * from '../../fixtures/slack_workspace.ts'
 
 /** A Slack workspace on the Slack fake, and a Mirage accessor onto it. */
-export class SlackWorkspace extends KitWorkspace {
+export class SlackWorkspace extends BaseWorkspace {
   /** A mount config on the workspace, as the user token. */
   override config(options: SlackOptions = {}): SlackConfig & SlackFields {
     return super.config(options) as SlackConfig & SlackFields

@@ -18,12 +18,11 @@ import type { ChildProcessByStdio } from 'node:child_process'
 import type { Readable } from 'node:stream'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
-import { ANNOUNCE_RE } from '../../kit/announce.ts'
-import { DEFAULT_TENANT } from '../../kit/tenant.ts'
-import type { JsonValue } from '../../kit/types.ts'
-import { start } from '../../kit/serve.ts'
-import type { Started } from '../../kit/serve.ts'
-import type { C } from './config.ts'
+import { ANNOUNCE_RE } from '../../engine/announce.ts'
+import { DEFAULT_TENANT } from '../../engine/tenant.ts'
+import type { JsonValue } from '../../engine/types.ts'
+import { start } from '../../engine/serve.ts'
+import type { Started } from '../../engine/serve.ts'
 import { hfHubFake } from './fake.ts'
 import { loadToolDoc } from './mcp.ts'
 import { PACKAGE, TSX, fixtures, serveArgv } from '../../paths.ts'
@@ -32,7 +31,7 @@ import { PACKAGE, TSX, fixtures, serveArgv } from '../../paths.ts'
 // the fake opens beside it, torn down together.
 async function startHfMcpServer(): Promise<{
   port: number
-  rest: Started<C>
+  rest: Started
   close: () => Promise<void>
 }> {
   const rest = await start(hfHubFake, { fixtureRoot: fixtures() })
@@ -41,7 +40,7 @@ async function startHfMcpServer(): Promise<{
   return { port: Number(new URL(mcp.url).port), rest, close: rest.close }
 }
 
-// The battery cannot reach any of this, the same way it cannot reach the kit's
+// The battery cannot reach any of this, the same way it cannot reach the engine's
 // run and tenant isolation. Listing and search are HTTP surface with no client
 // inside mirage: the `hf` CLI has no `models ls` verb and a mount never calls
 // /api/models, so a corpus case has no line that would send the request. Left
@@ -2365,7 +2364,7 @@ async function main(): Promise<void> {
     eq('and resolve still answers the same bytes', await rawResolve.text(), rawCard)
 
     // ---- a path is decoded once, not twice
-    // The kit router decodes every captured parameter, `*path` included, so a
+    // The engine router decodes every captured parameter, `*path` included, so a
     // `decodeURIComponent` in the handler was a second pass. Both halves are
     // checked because only one of them is loud: `100%.txt` threw `URI
     // malformed` and answered 500, while `a%20b.txt` decoded a second time to

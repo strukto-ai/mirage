@@ -12,10 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { one, route } from '../../kit/index.ts'
-import type { Ctx, KitRoute, Reply } from '../../kit/index.ts'
+import { one, route } from '../../engine/index.ts'
+import type { Ctx, Route, Reply } from '../../engine/index.ts'
 import { TEXT } from './config.ts'
-import type { C } from './config.ts'
 
 interface ResponseRow {
   path: string
@@ -31,7 +30,7 @@ function text(status: number, body: string, extra: Record<string, string | strin
 
 // Every fixed response is one row, so one handler serves all of them and a new
 // path is a fixture line rather than another route.
-async function fixed(ctx: Ctx<C>): Promise<Reply> {
+async function fixed(ctx: Ctx): Promise<Reply> {
   const row = one<ResponseRow>(
     ctx.sql,
     'SELECT path, status, contentType, encoding, body FROM HttpResponse ' +
@@ -52,7 +51,7 @@ function redirect(): Reply {
   return text(302, '302: Found', { Location: '/hello' })
 }
 
-function headerOf(ctx: Ctx<C>, name: string): string {
+function headerOf(ctx: Ctx, name: string): string {
   const raw = ctx.headers[name]
   const one = Array.isArray(raw) ? raw[0] : raw
   return one === undefined || one === '' ? '-' : one
@@ -61,7 +60,7 @@ function headerOf(ctx: Ctx<C>, name: string): string {
 // Reports the method, one chosen header and the body back, so a case can
 // assert that -X, -H and -d reach the wire rather than only that curl exits 0.
 function echo(method: string) {
-  return (ctx: Ctx<C>): Reply => {
+  return (ctx: Ctx): Reply => {
     const lines = [
       `method=${method}`,
       `header=${headerOf(ctx, 'x-mirage-test')}`,
@@ -76,7 +75,7 @@ function echo(method: string) {
 // `x-mirage-` ones aside), and the body, so a case can assert that each -H,
 // -u and data option reached the wire and nothing else was dropped or doubled.
 function request(method: string) {
-  return (ctx: Ctx<C>): Reply => {
+  return (ctx: Ctx): Reply => {
     const custom = Object.keys(ctx.headers)
       .filter((name) => name.startsWith('x-') && !name.startsWith('x-mirage-'))
       .sort()
@@ -97,7 +96,7 @@ function request(method: string) {
 // owns (Host, Connection) and the harness's own `x-mirage-` ones, so a case can
 // assert that curl and wget send their own set and nothing a client library
 // adds on its own.
-function headers(ctx: Ctx<C>): Reply {
+function headers(ctx: Ctx): Reply {
   const lines = Object.keys(ctx.headers)
     .filter((name) => name !== 'host' && name !== 'connection' && !name.startsWith('x-mirage-'))
     .sort()
@@ -107,7 +106,7 @@ function headers(ctx: Ctx<C>): Reply {
 
 // Reports the request's content type alone, so a case can assert what -d
 // puts on the wire, and that -H replaces it rather than doubling it.
-function contentType(ctx: Ctx<C>): Reply {
+function contentType(ctx: Ctx): Reply {
   return text(200, `type=${headerOf(ctx, 'content-type')}\n`)
 }
 
@@ -115,7 +114,7 @@ function contentType(ctx: Ctx<C>): Reply {
 // through httpx's `data=`, TypeScript through URLSearchParams), so that is the
 // one encoding parsed. A multipart body would parse to nonsense here, which
 // fails the golden loudly rather than passing with wrong fields.
-function form(ctx: Ctx<C>): Reply {
+function form(ctx: Ctx): Reply {
   const parsed = new URLSearchParams(ctx.body.toString('utf8'))
   const pairs = [...parsed.entries()].map(([k, v]) => `${k}=${v}`).sort()
   return text(200, `form ${pairs.join(' ')}\n`)
@@ -125,7 +124,7 @@ function form(ctx: Ctx<C>): Reply {
 // header, redirects to `to` when there is one, refuses a request whose
 // cookies lack `need` with a 401, and answers with the Cookie header it got
 // (node joins two of them with `; `).
-function jar(ctx: Ctx<C>): Reply {
+function jar(ctx: Ctx): Reply {
   const query = ctx.url.searchParams
   const sent = headerOf(ctx, 'cookie')
   const set = query.getAll('c')
@@ -139,21 +138,21 @@ function jar(ctx: Ctx<C>): Reply {
   return text(200, `cookie=${sent}\n`, headers)
 }
 
-export function httpRoutes(): KitRoute<C>[] {
+export function httpRoutes(): Route[] {
   const paths = ['/hello', '/data.json', '/bytes.bin', '/missing', '/boom']
   return [
-    ...paths.map((p) => route<C>('GET', p, fixed)),
-    route<C>('GET', '/redirect', redirect),
-    route<C>('GET', '/echo', echo('GET')),
-    route<C>('PUT', '/echo', echo('PUT')),
-    route<C>('POST', '/echo', echo('POST')),
-    route<C>('DELETE', '/echo', echo('DELETE')),
-    route<C>('POST', '/type', contentType),
-    route<C>('GET', '/headers', headers),
-    route<C>('GET', '/request', request('GET')),
-    route<C>('POST', '/request', request('POST')),
-    route<C>('POST', '/form', form),
-    route<C>('GET', '/jar/*path', jar),
-    route<C>('POST', '/jar/*path', jar),
+    ...paths.map((p) => route('GET', p, fixed)),
+    route('GET', '/redirect', redirect),
+    route('GET', '/echo', echo('GET')),
+    route('PUT', '/echo', echo('PUT')),
+    route('POST', '/echo', echo('POST')),
+    route('DELETE', '/echo', echo('DELETE')),
+    route('POST', '/type', contentType),
+    route('GET', '/headers', headers),
+    route('GET', '/request', request('GET')),
+    route('POST', '/request', request('POST')),
+    route('POST', '/form', form),
+    route('GET', '/jar/*path', jar),
+    route('POST', '/jar/*path', jar),
   ]
 }

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { JsonValue } from '../../kit/types.ts'
+import type { JsonValue } from '../../engine/types.ts'
 import { pyKey } from './pyval.ts'
 
 // Issue.raw and Comment.raw, read and written. A mutation field whose value

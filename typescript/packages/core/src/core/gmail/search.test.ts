@@ -19,7 +19,7 @@ import { Limit, MountMode, type PathSpec } from '../../types.ts'
 import { GmailVFS } from '../../vfs/gmail/gmail.ts'
 import { Mount } from '../../workspace/mount/spec.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { GoogleAccount, MESSAGES } from '../../../tests/core/google/account.ts'
 import { seed } from '../../../tests/fixtures/gmail_seed.ts'
 

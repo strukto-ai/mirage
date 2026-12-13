@@ -13,12 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync } from 'node:sqlite'
-import { BYTES, all, bytes, exec, one } from '../../kit/index.ts'
-import type { Minter } from '../../kit/index.ts'
+import { BYTES, all, bytes, exec, one } from '../../engine/index.ts'
+import type { Minter } from '../../engine/index.ts'
 import { dirname, type Item } from './wire.ts'
 
-// The run's file over node:sqlite (kit sql.ts), on the tables
-// prisma/dropbox.prisma declares. A Boolean column holds 0 or 1.
+// The run's file over node:sqlite (engine sql.ts), on the tables schema.sql
+// declares. A BOOLEAN column holds 0 or 1.
 type Db = DatabaseSync
 
 interface Row {
@@ -31,9 +31,9 @@ interface Row {
 
 const ITEM = 'SELECT path, isFolder, content, modified, seq FROM DropboxItem'
 
-// `startsWith` as Prisma ran it on SQLite, which every prefix query here used
-// to be: LIKE with the prefix unescaped, so ASCII case is ignored and `%` or
-// `_` match as wildcards. Kept exactly.
+// A prefix match as every prefix query here has always run: LIKE with the
+// prefix unescaped, so ASCII case is ignored and `%` or `_` match as
+// wildcards. Kept exactly.
 function like(prefix: string): string {
   return `${prefix}%`
 }
@@ -124,9 +124,9 @@ export async function putFile(
   minter: Minter,
 ): Promise<Item> {
   await addAncestors(db, tenant, path, minter)
-  // Prisma's upsert built both its branches before it ran, so a write took
-  // two numbers, the first for an update and the second for a create; the
-  // counter is shared, so taking one would renumber everything after it.
+  // A write has always taken two numbers, the first for an update and the
+  // second for a create; the counter is shared, so taking one would renumber
+  // everything after it.
   const updateSeq = minter.next('item')
   const createSeq = minter.next('item')
   if (rowAt(db, tenant, path) === null) {

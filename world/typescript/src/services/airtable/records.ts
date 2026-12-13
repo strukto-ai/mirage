@@ -12,12 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { all } from '../../kit/index.ts'
-import type { Ctx, JsonValue, Reply } from '../../kit/index.ts'
+import { all } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
 import { authenticate, baseFor, onlyQuery, requireIds, tableOf } from './access.ts'
 import { cellValue, compileIn, formulaInput, isEmpty, renderRecord, scalar } from './cells.ts'
 import { MAX_PAGE_SIZE } from './config.ts'
-import type { C } from './config.ts'
 import { FormulaSyntaxError, UnknownFieldsError, evaluate, truthy } from './formula.ts'
 import type { Compiled, FValue } from './formula.ts'
 import { fieldByRef, recordIn } from './store.ts'
@@ -112,7 +111,7 @@ function sortFromQuery(query: URLSearchParams): SortSpec[] | undefined {
     })
 }
 
-export function queryParams(ctx: Ctx<C>): ListParams {
+export function queryParams(ctx: Ctx): ListParams {
   const q = ctx.query
   onlyQuery(
     ctx,
@@ -160,7 +159,7 @@ function optStrings(value: JsonValue | undefined): string[] | undefined {
 
 // POST .../listRecords: the same parameters, in a JSON body, for a formula or
 // field list too long for a URL.
-export function bodyParams(ctx: Ctx<C>): ListParams {
+export function bodyParams(ctx: Ctx): ListParams {
   onlyQuery(ctx, () => false)
   const body = bodyOf(ctx)
   onlyKeys(body, [...SCALAR_PARAMS, 'fields', 'sort', 'recordMetadata'], invalidRequest)
@@ -274,7 +273,7 @@ export function sortRecords(
   return decorated.map((d) => d.rec)
 }
 
-async function commentCounts(ctx: Ctx<C>, ids: string[]): Promise<Map<string, number>> {
+async function commentCounts(ctx: Ctx, ids: string[]): Promise<Map<string, number>> {
   const rows = all<{ recordId: string }>(
     ctx.sql,
     'SELECT recordId FROM AirtableComment WHERE tenant = ? AND ' +
@@ -298,7 +297,7 @@ async function commentCounts(ctx: Ctx<C>, ids: string[]): Promise<Map<string, nu
 //   sorted by `sort`, else by the view's sort, else left in that order
 // A page holds min(pageSize, 100, the fixture's pageCap) records, and never
 // runs past maxRecords, after which no offset is handed out.
-async function listPage(ctx: Ctx<C>, world: World, table: TableRow, p: ListParams): Promise<Reply> {
+async function listPage(ctx: Ctx, world: World, table: TableRow, p: ListParams): Promise<Reply> {
   const view =
     p.view === undefined
       ? undefined
@@ -357,7 +356,7 @@ async function listPage(ctx: Ctx<C>, world: World, table: TableRow, p: ListParam
   return ok(body)
 }
 
-export const listRecordsGet = guard(async (ctx: Ctx<C>): Promise<Reply> => {
+export const listRecordsGet = guard(async (ctx: Ctx): Promise<Reply> => {
   requireIds(ctx, [['base', 'app']])
   const who = await authenticate(ctx)
   const params = queryParams(ctx)
@@ -365,7 +364,7 @@ export const listRecordsGet = guard(async (ctx: Ctx<C>): Promise<Reply> => {
   return listPage(ctx, world, tableOf(world, ctx.params.table ?? ''), params)
 })
 
-export const listRecordsPost = guard(async (ctx: Ctx<C>): Promise<Reply> => {
+export const listRecordsPost = guard(async (ctx: Ctx): Promise<Reply> => {
   requireIds(ctx, [['base', 'app']])
   const who = await authenticate(ctx)
   const params = bodyParams(ctx)
@@ -376,7 +375,7 @@ export const listRecordsPost = guard(async (ctx: Ctx<C>): Promise<Reply> => {
 // A record id the named table does not hold is looked for across the whole
 // base before it is refused, and answered with its own table's fields: the
 // vendor documents that fallback for this one endpoint.
-export const getRecord = guard(async (ctx: Ctx<C>): Promise<Reply> => {
+export const getRecord = guard(async (ctx: Ctx): Promise<Reply> => {
   requireIds(ctx, [
     ['base', 'app'],
     ['record', 'rec'],

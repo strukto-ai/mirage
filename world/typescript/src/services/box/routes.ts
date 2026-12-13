@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { rangeReply, route } from '../../kit/index.ts'
-import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
-import { DEFAULT_LIMIT, ROOT_ID, SPACE_BYTES, type C } from './config.ts'
+import { rangeReply, route } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
+import { DEFAULT_LIMIT, ROOT_ID, SPACE_BYTES } from './config.ts'
 import { readMultipart } from './multipart.ts'
 import {
   addFile,
@@ -60,16 +60,16 @@ function str(v: JsonValue | undefined, fallback = ''): string {
   return typeof v === 'string' ? v : fallback
 }
 
-// The tenant is resolved from this same header by the kit, but a MISSING one
+// The tenant is resolved from this same header by the engine, but a MISSING one
 // still has to be the vendor's 401 rather than a silent fall back to the
 // default account: a client that forgot to authenticate must be told.
-function authed(ctx: Ctx<C>): boolean {
+function authed(ctx: Ctx): boolean {
   const raw = ctx.headers.authorization
   const one = Array.isArray(raw) ? raw[0] : raw
   return one !== undefined && one.startsWith('Bearer ') && one.length > 'Bearer '.length
 }
 
-function intQuery(ctx: Ctx<C>, name: string, fallback: number): number {
+function intQuery(ctx: Ctx, name: string, fallback: number): number {
   const raw = ctx.query.get(name)
   if (raw === null || raw === '') return fallback
   const n = Number(raw)
@@ -80,7 +80,7 @@ function intQuery(ctx: Ctx<C>, name: string, fallback: number): number {
 // developer-token path (accessToken set directly on the config, never
 // exchanged) and the refresh path pointed at the SAME account, so a mount that
 // uses either one lands on the same tenant.
-function token(ctx: Ctx<C>): Reply {
+function token(ctx: Ctx): Reply {
   const form = new URLSearchParams(ctx.body.toString('utf8'))
   const grant = form.get('grant_type') ?? ''
   if (grant !== 'client_credentials' && grant !== 'refresh_token') {
@@ -92,7 +92,7 @@ function token(ctx: Ctx<C>): Reply {
   return { status: 200, body }
 }
 
-async function listItems(ctx: Ctx<C>): Promise<Reply> {
+async function listItems(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const folder = await folderItem(
     ctx.sql,
@@ -123,7 +123,7 @@ async function listItems(ctx: Ctx<C>): Promise<Reply> {
   }
 }
 
-async function folderInfo(ctx: Ctx<C>): Promise<Reply> {
+async function folderInfo(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const item = await folderItem(
     ctx.sql,
@@ -142,7 +142,7 @@ async function folderInfo(ctx: Ctx<C>): Promise<Reply> {
 
 // The user's storage: the bytes every stored file holds against a Personal
 // account's amount.
-async function me(ctx: Ctx<C>): Promise<Reply> {
+async function me(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const items = await allItems(ctx.sql, ctx.tenant)
   const used = items.reduce((n, item) => n + (item.content?.length ?? 0), 0)
@@ -152,7 +152,7 @@ async function me(ctx: Ctx<C>): Promise<Reply> {
   }
 }
 
-async function fileInfo(ctx: Ctx<C>): Promise<Reply> {
+async function fileInfo(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const item = await typedItem(ctx.sql, ctx.tenant, ctx.params.file_id ?? '', 'file')
   if (item === null) return notFound('file')
@@ -185,7 +185,7 @@ async function fileInfo(ctx: Ctx<C>): Promise<Reply> {
 // bytes never come from the API host. The origin is read off the request
 // rather than off a field the server set at listen time: that is the host the
 // caller actually reached, which is what its redirect has to point back at.
-async function download(ctx: Ctx<C>): Promise<Reply> {
+async function download(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const item = await typedItem(ctx.sql, ctx.tenant, ctx.params.file_id ?? '', 'file')
   if (item === null) return notFound('file')
@@ -194,13 +194,13 @@ async function download(ctx: Ctx<C>): Promise<Reply> {
 
 // The redirect target. Unauthenticated, like the vendor's signed download
 // host, so the tenant rides the query string the redirect carried.
-async function dl(ctx: Ctx<C>): Promise<Reply> {
+async function dl(ctx: Ctx): Promise<Reply> {
   const item = await typedItem(ctx.sql, ctx.tenant, ctx.params.file_id ?? '', 'file')
   if (item === null) return notFound('file')
   return rangeReply(ctx.headers, item.content ?? new Uint8Array(0))
 }
 
-async function repText(ctx: Ctx<C>): Promise<Reply> {
+async function repText(ctx: Ctx): Promise<Reply> {
   const item = await itemById(ctx.sql, ctx.tenant, ctx.params.file_id ?? '')
   if (item === null || item.extractedText === null) return notFound('representation')
   return {
@@ -217,7 +217,7 @@ interface Placement {
 
 // Every create endpoint refuses the same three ways, in the same order, so the
 // checks live here rather than three times over.
-async function placement(ctx: Ctx<C>, parentId: string, name: string): Promise<Placement | Reply> {
+async function placement(ctx: Ctx, parentId: string, name: string): Promise<Placement | Reply> {
   const parent = await folderItem(ctx.sql, ctx.tenant, parentId, ctx.clock.nowIso(false))
   if (parent === null) return notFound('parent folder')
   if (name === '') return boxError(400, 'bad_request', 'name is required')
@@ -230,7 +230,7 @@ function isReply(v: Placement | Reply): v is Reply {
   return 'status' in v
 }
 
-async function createFolder(ctx: Ctx<C>): Promise<Reply> {
+async function createFolder(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const body = obj(ctx.json())
   const at = await placement(ctx, str(obj(body.parent).id), str(body.name))
@@ -247,7 +247,7 @@ async function createFolder(ctx: Ctx<C>): Promise<Reply> {
   return { status: 201, body: render(item) }
 }
 
-async function createWebLink(ctx: Ctx<C>): Promise<Reply> {
+async function createWebLink(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const body = obj(ctx.json())
   const at = await placement(ctx, str(obj(body.parent).id), str(body.name))
@@ -268,7 +268,7 @@ async function createWebLink(ctx: Ctx<C>): Promise<Reply> {
 // Real Box hosts uploads on upload.box.com as multipart with an `attributes`
 // JSON part and a `file` part; the fake serves the same shape from the API
 // host, which is what the endpoint override in the config points at.
-async function upload(ctx: Ctx<C>): Promise<Reply> {
+async function upload(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const parts = await readMultipart(ctx)
   const attributes = obj(
@@ -292,13 +292,13 @@ async function upload(ctx: Ctx<C>): Promise<Reply> {
 // If-Match names the etag (the item's version) a request was based on; Box
 // answers 412 when the file moved on since (measured 2026-10-05 for uploads,
 // 2026-10-08 for deletes). It is checked against the etag the item renders.
-function staleIfMatch(ctx: Ctx<C>, item: Item): Reply | null {
+function staleIfMatch(ctx: Ctx, item: Item): Reply | null {
   const want = ctx.headers['if-match']
   if (want === undefined || want === etagOf(item)) return null
   return boxError(412, 'precondition_failed', 'the resource has been modified')
 }
 
-async function uploadVersion(ctx: Ctx<C>): Promise<Reply> {
+async function uploadVersion(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const item = await typedItem(ctx.sql, ctx.tenant, ctx.params.file_id ?? '', 'file')
   if (item === null) return notFound('file')
@@ -317,7 +317,7 @@ async function uploadVersion(ctx: Ctx<C>): Promise<Reply> {
 }
 
 function deleteOf(kind: string, param: string) {
-  return async (ctx: Ctx<C>): Promise<Reply> => {
+  return async (ctx: Ctx): Promise<Reply> => {
     if (!authed(ctx)) return unauthorized()
     const item = await typedItem(ctx.sql, ctx.tenant, ctx.params[param] ?? '', kind)
     if (item === null) return notFound(kind)
@@ -340,7 +340,7 @@ function deleteOf(kind: string, param: string) {
 // name and/or a new parent on the same call. It honours If-Match as uploads
 // and deletes do (the vendor's reference for updating a file and a folder).
 function updateOf(kind: string, param: string) {
-  return async (ctx: Ctx<C>): Promise<Reply> => {
+  return async (ctx: Ctx): Promise<Reply> => {
     if (!authed(ctx)) return unauthorized()
     const item = await typedItem(ctx.sql, ctx.tenant, ctx.params[param] ?? '', kind)
     if (item === null) return notFound(kind)
@@ -371,7 +371,7 @@ function updateOf(kind: string, param: string) {
 }
 
 function copyOf(kind: string, param: string) {
-  return async (ctx: Ctx<C>): Promise<Reply> => {
+  return async (ctx: Ctx): Promise<Reply> => {
     if (!authed(ctx)) return unauthorized()
     const item = await typedItem(ctx.sql, ctx.tenant, ctx.params[param] ?? '', kind)
     if (item === null) return notFound(kind)
@@ -397,7 +397,7 @@ function copyOf(kind: string, param: string) {
   }
 }
 
-async function search(ctx: Ctx<C>): Promise<Reply> {
+async function search(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const query = (ctx.query.get('query') ?? '').toLowerCase()
   const wanted = ctx.query.get('type')
@@ -455,7 +455,7 @@ async function search(ctx: Ctx<C>): Promise<Reply> {
 // The user event stream. Only tree changes are recorded, so `all`, `changes`
 // and `sync` read the same rows; a short read is not the end of the stream
 // and the client keeps going until a page comes back empty, as on the vendor.
-async function events(ctx: Ctx<C>): Promise<Reply> {
+async function events(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const head = await streamHead(ctx.sql, ctx.tenant)
   const raw = ctx.query.get('stream_position')
@@ -481,7 +481,7 @@ async function events(ctx: Ctx<C>): Promise<Reply> {
 // Where a client long-polls for a change, as the vendor answers it. The fake
 // serves no long poll at that URL: nothing in Mirage follows it, only a
 // consumer of the event stream would.
-function realtime(ctx: Ctx<C>): Reply {
+function realtime(ctx: Ctx): Reply {
   if (!authed(ctx)) return unauthorized()
   return {
     status: 200,
@@ -500,7 +500,7 @@ function realtime(ctx: Ctx<C>): Reply {
   }
 }
 
-export function boxRoutes(): KitRoute<C>[] {
+export function boxRoutes(): Route[] {
   return [
     route('POST', '/oauth2/token', token),
     route('GET', '/2.0/folders/:folder_id/items', listItems),

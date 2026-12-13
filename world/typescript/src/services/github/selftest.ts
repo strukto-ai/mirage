@@ -19,14 +19,14 @@ import { tmpdir } from 'node:os'
 import type { ChildProcessByStdio } from 'node:child_process'
 import { dirname, join, relative, sep } from 'node:path'
 import type { Readable } from 'node:stream'
-import { ANNOUNCE_RE } from '../../kit/announce.ts'
-import { writeFixture } from '../../kit/fixture.ts'
-import type { JsonValue } from '../../kit/types.ts'
-import { start } from '../../kit/serve.ts'
+import { ANNOUNCE_RE } from '../../engine/announce.ts'
+import { writeFixture } from '../../engine/fixture.ts'
+import type { JsonValue } from '../../engine/types.ts'
+import { start } from '../../engine/serve.ts'
 import { diffTrees, unifiedDiff } from './diff.ts'
 import { githubFake } from './fake.ts'
 import { blobSha } from './wire.ts'
-import { count, statementsRun } from '../../kit/sql.ts'
+import { count, statementsRun } from '../../engine/sql.ts'
 import { directoryIds, repoByName, stageTree, subtreeOf, treeById } from './store.ts'
 import { PACKAGE, TSX, fixtures, serveArgv } from '../../paths.ts'
 
@@ -2926,7 +2926,7 @@ async function indexedTrees(): Promise<void> {
   const run = 'indexed-trees'
   try {
     await home.runtime.reset({ run, tenants: [TENANT], fixture: 'v1' })
-    // The run's own node:sqlite connection, whose statements the kit counts.
+    // The run's own node:sqlite connection, whose statements the engine counts.
     const measured = home.runtime.pool.sql(run)
     const repo = await repoByName(measured, TENANT, REPO)
     if (repo === null) throw new Error('indexed trees fixture has no repository')

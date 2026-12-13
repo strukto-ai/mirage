@@ -17,7 +17,7 @@ import { afterEach, beforeAll, beforeEach, expect, it } from 'vitest'
 import { PathSpec } from '../../types.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
 import { DifyDataset } from '../../../tests/core/dify/dataset.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { searchSegments } from './search.ts'
 
 interface Retrieval {

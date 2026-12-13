@@ -13,15 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync } from 'node:sqlite'
-import { BYTES, all, bytes, exec, one } from '../../kit/index.ts'
-import type { Minter } from '../../kit/index.ts'
+import { BYTES, all, bytes, exec, one } from '../../engine/index.ts'
+import type { Minter } from '../../engine/index.ts'
 import { DEFAULT_REVISION } from './config.ts'
 import { gitOid, repoKey, type Blob, type Ref, type Repo } from './wire.ts'
-import { rstripSlash } from '../../kit/index.ts'
+import { rstripSlash } from '../../engine/index.ts'
 
-// The run's file over node:sqlite (kit sql.ts), on the tables
-// prisma/hf_hub.prisma declares. Rows come back with every column, as Prisma
-// returned them.
+// The run's file over node:sqlite (engine sql.ts), on the tables schema.sql
+// declares. Rows come back with every column.
 export type Db = DatabaseSync
 
 const REPO =
@@ -43,8 +42,7 @@ function toRepo(row: Omit<Repo, 'private'> & { private: number }): Repo {
   return { ...row, private: row.private === 1 }
 }
 
-// Throws when nothing matched, as Prisma's delete did; every route looks the
-// row up first.
+// Throws when nothing matched; every route looks the row up first.
 function changeOne(db: Db, sql: string, ...params: string[]): void {
   if (exec(db, sql, ...params) === 0) throw new Error('hf_hub fake: no row matched')
 }

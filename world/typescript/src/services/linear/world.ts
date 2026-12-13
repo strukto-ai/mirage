@@ -13,21 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
-import { all, exec, one } from '../../kit/sql.ts'
+import { all, exec, one } from '../../engine/sql.ts'
 import type { Refs } from './nodes.ts'
-import type {
-  Cycle,
-  Label,
-  Project,
-  Team,
-  User,
-  WorkflowState,
-} from '../../generated/linear/index.js'
+import type { Cycle, Label, Project, Team, User, WorkflowState } from './rows.ts'
 
-// The run's file over node:sqlite (kit sql.ts), on the tables
-// prisma/linear.prisma declares; rows keep Prisma's generated shapes. Every
-// read keeps the WHERE and ORDER BY Prisma sent, so rows that tie on seq come
-// back in the order they did.
+// The run's file over node:sqlite (engine sql.ts), on the tables schema.sql
+// declares. Every read states its WHERE and ORDER BY, so rows that tie on seq
+// come back in one order.
 export type Db = DatabaseSync
 
 export const TEAM =
@@ -72,7 +64,7 @@ export function usersWhere(db: Db, where: string, ...params: SQLInputValue[]): U
   return all<UserRecord>(db, `${USER} WHERE ${where}`, ...params).map(toUser)
 }
 
-// Throws when nothing matched, as Prisma's update and delete did.
+// Throws when nothing matched.
 export function changeOne(db: Db, sql: string, ...params: SQLInputValue[]): void {
   if (exec(db, sql, ...params) === 0) throw new Error('linear fake: no row matched')
 }
@@ -82,7 +74,7 @@ export interface TeamScoped {
   seq: number
 }
 
-// Ordering is not free here: `include` and a bare findMany do not read back
+// Ordering is not free here: a read with no ORDER BY does not read back
 // insertion order, so every read that a caller sees the order of goes through
 // seq. The old fake's by-id dictionaries were in seed order, which is team
 // order first and then position within the team, and two reads depend on it
@@ -127,7 +119,7 @@ export function teamSeqOf(teams: Team[]): Map<string, number> {
 }
 
 // One read of the five global tables per request. The data is small and the
-// alternative is a findUnique per rendered reference, which is the N+1 the
+// alternative is a lookup per rendered reference, which is the N+1 the
 // old fake avoided by holding everything in dicts.
 export async function loadRefs(db: Db, tenant: string): Promise<Refs> {
   const teams = await loadTeams(db, tenant)

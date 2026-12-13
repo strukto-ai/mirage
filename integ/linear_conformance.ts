@@ -8,10 +8,9 @@ import { fileURLToPath } from 'node:url'
 import { Workspace } from '@struktoai/mirage-core'
 import { LINEAR } from '@struktoai/mirage-core/clis/linear'
 import { LinearVFS } from '../typescript/packages/core/dist/vfs/linear/linear.js'
-import { start } from '../world/typescript/src/kit/index.ts'
-import type { JsonValue } from '../world/typescript/src/kit/types.ts'
+import { start } from '../world/typescript/src/engine/index.ts'
+import type { JsonValue } from '../world/typescript/src/engine/types.ts'
 import { linearFake } from '../world/typescript/src/services/linear/fake.ts'
-import type { C } from '../world/typescript/src/services/linear/config.ts'
 
 const REFERENCE_SHA = '02571d34be662e5487204841fb80bf23ed79b4f0'
 const REFERENCE_VERSION = '3.1.0'
@@ -97,7 +96,7 @@ async function main(): Promise<void> {
     graphqlError: string | null
     status: 200 | 503
   } | null = null
-  const fake = await start<C>(
+  const fake = await start(
     {
       ...linearFake,
       routes: () =>

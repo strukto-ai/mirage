@@ -15,7 +15,7 @@
 import { TrelloAccessor } from '../../../src/accessor/trello.ts'
 import { HttpTrelloTransport } from '../../../src/core/trello/client.ts'
 import { TrelloConfig } from '../../../src/core/trello/config.ts'
-import { Run, type JsonValue } from '../../fixtures/kit_fake.ts'
+import { Run, type JsonValue } from '../../fixtures/simworld_server.ts'
 
 export const KEY = 'unit-key'
 export const TOKEN = 'unit-token'
@@ -131,7 +131,7 @@ export class TrelloAccount {
   }
 
   private async listed(): Promise<Listed['requests']> {
-    return (await this.run.call<Listed>('GET', '/_kit/requests')).requests
+    return (await this.run.call<Listed>('GET', '/_world/requests')).requests
   }
 
   /** Each workspace, board, card and list lookup since recording started. */

@@ -17,10 +17,11 @@ import { spawn } from 'node:child_process'
 import { isDeepStrictEqual } from 'node:util'
 import type { ChildProcessByStdio } from 'node:child_process'
 import type { Readable } from 'node:stream'
-import { ANNOUNCE_RE } from '../../kit/announce.ts'
-import { start } from '../../kit/serve.ts'
-import { DEFAULT_RUN, DEFAULT_TENANT } from '../../kit/tenant.ts'
-import type { JsonValue } from '../../kit/types.ts'
+import { ANNOUNCE_RE } from '../../engine/announce.ts'
+import { start } from '../../engine/serve.ts'
+import { count, select } from '../../engine/sql.ts'
+import { DEFAULT_RUN, DEFAULT_TENANT } from '../../engine/tenant.ts'
+import type { JsonValue } from '../../engine/types.ts'
 import { gwsFake, gwsRoutes } from './fake.ts'
 import { cachedState, dropState, flushedRows, withState } from './store/cache.ts'
 import { loadState } from './store/load.ts'
@@ -48,13 +49,13 @@ const FIXTURES = fixtures()
 // The corpus exercises the SURFACES of this fake heavily -- seven vendor APIs
 // across the gdrive, gdocs, gsheets, gslides, gmail and gcal targets -- so this
 // battery deliberately does not re-test them. What it holds is everything the
-// corpus cannot see, which is the whole of what moving gws onto the kit's store
+// corpus cannot see, which is the whole of what moving gws onto the engine's store
 // bought: state that survives between requests because it is in SQLite rather
 // than in a Map, a /reset scoped to the tenants it names, a fresh run served by
 // copying an already-seeded template, and mint counters that survive that copy.
 //
-// The last one is the subtle one and the reason services/gws/schema.prisma carries
-// a Counter model at all. A template copy hands a new run rows that were minted
+// The last one is the subtle one and the reason services/gws/schema.sql carries
+// a Counter table at all. A template copy hands a new run rows that were minted
 // during the seed; a counter living in memory would restart at zero there and
 // hand out an id the copied rows already use.
 
@@ -2056,7 +2057,7 @@ async function main(): Promise<void> {
     const colon = await post(`${at}/v1/documents/a:b:batchUpdate`, 't1', { requests: [] })
     check('an id holding a colon is not read as one', colon.status === 404, String(colon.status))
     // One 404 shape, google's, whether the path matched no route at all or
-    // matched one whose in-segment verb is not served. The kit's own `unrouted`
+    // matched one whose in-segment verb is not served. The engine's own `unrouted`
     // body would have been a second shape for the same condition.
     eq(
       'an unrouted path answers in google envelope',
@@ -2324,21 +2325,14 @@ async function main(): Promise<void> {
                 ? Buffer.from(v).toString('base64')
                 : v,
         )
-      // Read back through Prisma, not the store: what the store writes over
-      // node:sqlite is checked against what the client reads.
-      const reader = diffed.runtime.pool.client(DEFAULT_RUN) as unknown as Record<
-        string,
-        { findMany(args: { where: { tenant: string } }): Promise<Record<string, unknown>[]> }
-      >
-      const agree = async (label: string): Promise<void> => {
+      const agree = (label: string): void => {
         const world = cachedState(db, T)
         const built = world === undefined ? undefined : buildRows(T, world)
         const want: [string, string[]][] = []
         const have: [string, string[]][] = []
         for (const [name, model] of TABLES) {
           want.push([name, (built?.[name] ?? []).map((row) => render(row)).sort()])
-          const delegate = model.charAt(0).toLowerCase() + model.slice(1)
-          const rows = await reader[delegate]!.findMany({ where: { tenant: T } })
+          const rows = select<Record<string, unknown>>(db, model, 'tenant = ?', T)
           have.push([name, rows.map(({ pk: _pk, ...row }) => render(row)).sort()])
         }
         const cached = JSON.stringify(want)
@@ -2442,7 +2436,7 @@ async function main(): Promise<void> {
       writeValues(wholeTab(formulas), [[2, '=A1*5', '=1+1', '007', true]], 0)
       writeValues({ ...wholeTab(formulas), startCol: 2 }, [['=1+1', '007']], 0, 'RAW')
       st.sheets.set(file.id, { title: file.name, tabs: [tab, formulas], nextSheetId: 2 })
-      await saveState(db, gwsFake.dmmf, 't1', st)
+      await saveState(db, 't1', st)
       const restored = await loadState(db, 't1')
       check(
         'bulk cell persistence preserves text across chunk boundaries',
@@ -2465,7 +2459,7 @@ async function main(): Promise<void> {
       tab.cells.set('00,0', 'duplicate primary key')
       let refusal = ''
       try {
-        await saveState(db, gwsFake.dmmf, 't1', st)
+        await saveState(db, 't1', st)
       } catch (err) {
         refusal = err instanceof Error ? err.message : String(err)
       }
@@ -2481,15 +2475,12 @@ async function main(): Promise<void> {
       )
       await bulk.runtime.reset({ tenants: ['t2'], fixture: 'v1' })
       await bulk.runtime.reset({ tenants: ['t1'], fixture: 'v1' })
-      const counted = bulk.runtime.pool.client(DEFAULT_RUN)
+      const counted = bulk.runtime.pool.sql(DEFAULT_RUN)
       check(
-        'reset clears a large workbook through the shared kit',
-        (await counted.sheetCell.count({ where: { tenant: 't1' } })) === 0,
+        'reset clears a large workbook through the shared engine',
+        count(counted, 'SheetCell', 'tenant = ?', 't1') === 0,
       )
-      check(
-        'reset retains another tenant',
-        (await counted.meta.count({ where: { tenant: 't2' } })) === 1,
-      )
+      check('reset retains another tenant', count(counted, 'Meta', 'tenant = ?', 't2') === 1)
     } finally {
       await bulk.close()
     }
@@ -2668,7 +2659,7 @@ async function testSharedWorld(): Promise<void> {
       docs: [{ id: 'doc', title: 'Budget' }],
       docTabs: [{ documentId: 'doc', tabId: 't.0', title: 'Tab 1', text: 'rent\n' }],
     }
-    const loaded = await fetch(`${home.endpoint}/_kit/rows`, {
+    const loaded = await fetch(`${home.endpoint}/_world/rows`, {
       method: 'PUT',
       body: JSON.stringify(rows),
     })
@@ -2701,7 +2692,7 @@ async function testSharedWorld(): Promise<void> {
     assert.equal(shared.status, 200)
     const bens = String(shared.body.id)
     const now = '2026-07-01T17:00:00.000Z'
-    await fetch(`${home.endpoint}/_kit/clock`, { method: 'POST', body: JSON.stringify({ now }) })
+    await fetch(`${home.endpoint}/_world/clock`, { method: 'POST', body: JSON.stringify({ now }) })
     assert.equal((await as(ben, 'POST', edit, insert)).status, 200)
     assert.equal((await as(ben, 'DELETE', '/drive/v3/files/doc')).status, 403)
     assert.equal((await as(ben, 'DELETE', '/drive/v3/files/%64oc')).status, 403, 'however spelled')
@@ -2710,7 +2701,10 @@ async function testSharedWorld(): Promise<void> {
     assert.equal(obj(body.lastModifyingUser).displayName, 'Ben Low')
     assert.equal(body.ownedByMe, true)
     assert.equal(body.shared, true, "shared through its folder's domain permission")
-    assert.ok(String(body.modifiedTime) >= now, `on the kit's clock: ${String(body.modifiedTime)}`)
+    assert.ok(
+      String(body.modifiedTime) >= now,
+      `on the engine's clock: ${String(body.modifiedTime)}`,
+    )
     const made = await as(ben, 'POST', '/drive/v3/files', { name: 'Notes', mimeType: 'text/plain' })
     assert.equal(made.status, 200)
     assert.ok(!(await names(ana)).includes('Notes'), 'a new file is its maker alone')

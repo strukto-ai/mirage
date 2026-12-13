@@ -14,9 +14,8 @@
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { rangeReply } from '../../kit/index.ts'
-import type { Ctx, JsonValue, Reply } from '../../kit/index.ts'
-import type { C } from './config.ts'
+import { rangeReply } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
 import { BOT_ID, BOT_USER_ID, BOT_USER_NAME, TEAM_ID, TEAM_NAME } from './config.ts'
 import {
   channelById,
@@ -93,7 +92,7 @@ export function cursorStart(args: URLSearchParams, prefix: string, keys: string[
 // Pages by `limit` (default 100, at most 1000) and a cursor naming the next
 // conversation, the way Slack does; it used to answer every conversation at
 // once with an empty cursor whatever `limit` said.
-export async function conversationsList(ctx: Ctx<C>): Promise<Reply> {
+export async function conversationsList(ctx: Ctx): Promise<Reply> {
   const args = argsOf(ctx)
   const types = (args.get('types') ?? '').split(',').filter((t) => t !== '')
   const requested = types.length > 0 ? types : ['public_channel', 'private_channel']
@@ -126,14 +125,14 @@ export async function conversationsList(ctx: Ctx<C>): Promise<Reply> {
 
 // The one conversation `channel` names, as conversations.list renders it. One
 // the token's holder is not in is not found, as on Slack.
-export async function conversationsInfo(ctx: Ctx<C>): Promise<Reply> {
+export async function conversationsInfo(ctx: Ctx): Promise<Reply> {
   const row = await channelById(ctx.sql, ctx.tenant, argsOf(ctx).get('channel') ?? '')
   if (row === null || !seenBy(holderOf(ctx), row)) return fail('channel_not_found')
   return { status: 200, body: { ok: true, channel: channelJson(row) } }
 }
 
 // The people in a conversation, by id.
-export async function conversationsMembers(ctx: Ctx<C>): Promise<Reply> {
+export async function conversationsMembers(ctx: Ctx): Promise<Reply> {
   const args = argsOf(ctx)
   const row = await channelById(ctx.sql, ctx.tenant, args.get('channel') ?? '')
   if (row === null || !seenBy(holderOf(ctx), row)) return fail('channel_not_found')
@@ -154,7 +153,7 @@ export async function conversationsMembers(ctx: Ctx<C>): Promise<Reply> {
 
 // The files shared in the workspace or in one channel, newest first: those the
 // token's holder sees a share of, in the channels they see it in.
-export async function filesList(ctx: Ctx<C>): Promise<Reply> {
+export async function filesList(ctx: Ctx): Promise<Reply> {
   const args = argsOf(ctx)
   const channel = args.get('channel') ?? undefined
   const user = args.get('user')
@@ -210,10 +209,7 @@ function threadSummary(root: string, replies: MessageRow[]): Record<string, Json
 // How a channel's messages read, in its history and in a thread: a parent says
 // what its thread holds, a reply names its parent's author, and one also sent
 // to the channel holds the parent itself.
-async function renderer(
-  ctx: Ctx<C>,
-  channel: string,
-): Promise<(m: MessageRow) => Promise<JsonValue>> {
+async function renderer(ctx: Ctx, channel: string): Promise<(m: MessageRow) => Promise<JsonValue>> {
   const files = await filesIn(ctx.sql, ctx.tenant, channel)
   const replies = await repliesIn(ctx.sql, ctx.tenant, channel)
   const plain = (m: MessageRow): Record<string, JsonValue> => ({
@@ -251,7 +247,7 @@ function readsForward(args: URLSearchParams): boolean {
 // set, and `limit` read the replies, newest page first, and never the parent.
 // Reading forward, the reply a cursor names is in neither page. Each rule is
 // what Slack answers.
-export async function conversationsReplies(ctx: Ctx<C>): Promise<Reply> {
+export async function conversationsReplies(ctx: Ctx): Promise<Reply> {
   const args = argsOf(ctx)
   const channel = args.get('channel') ?? ''
   const row = await channelById(ctx.sql, ctx.tenant, channel)
@@ -300,7 +296,7 @@ export async function conversationsReplies(ctx: Ctx<C>): Promise<Reply> {
 // Who holds the token, and the workspace URL every later call is made under.
 // slack-mcp-server calls this first and sends everything after it to
 // `<url>api/`, so the URL is the fake's own, with the run it was reached under.
-export async function authTest(ctx: Ctx<C>): Promise<Reply> {
+export async function authTest(ctx: Ctx): Promise<Reply> {
   const holder = holderOf(ctx)
   const row = holder === undefined ? null : await userById(ctx.sql, ctx.tenant, holder)
   return {
@@ -322,7 +318,7 @@ export async function authTest(ctx: Ctx<C>): Promise<Reply> {
 // slack-mcp-server refuses to start without it: it reads `ims` to find DMs
 // shared from another workspace. The fake answers who is signed in and its
 // DMs, none of them shared, and nothing else the real reply carries.
-export async function clientUserBoot(ctx: Ctx<C>): Promise<Reply> {
+export async function clientUserBoot(ctx: Ctx): Promise<Reply> {
   const dms = await directMessages(ctx.sql, ctx.tenant)
   return {
     status: 200,
@@ -358,7 +354,7 @@ function cursorTs(cursor: string): string | null {
 // A channel the token's holder is not in answers `not_in_channel`, and one
 // that does not exist `channel_not_found`, as Slack does; the fake used to
 // answer both with an empty history.
-export async function conversationsHistory(ctx: Ctx<C>): Promise<Reply> {
+export async function conversationsHistory(ctx: Ctx): Promise<Reply> {
   const args = argsOf(ctx)
   const channel = args.get('channel') ?? ''
   const row = await channelById(ctx.sql, ctx.tenant, channel)
@@ -397,7 +393,7 @@ export async function conversationsHistory(ctx: Ctx<C>): Promise<Reply> {
 
 // Pages by `limit` (at most 1000) and a cursor naming the next user, as
 // conversations.list does; without a limit Slack answers every user at once.
-export async function usersList(ctx: Ctx<C>): Promise<Reply> {
+export async function usersList(ctx: Ctx): Promise<Reply> {
   const args = argsOf(ctx)
   const rows = await users(ctx.sql, ctx.tenant)
   const start = cursorStart(
@@ -418,7 +414,7 @@ export async function usersList(ctx: Ctx<C>): Promise<Reply> {
   }
 }
 
-export async function usersInfo(ctx: Ctx<C>): Promise<Reply> {
+export async function usersInfo(ctx: Ctx): Promise<Reply> {
   const id = argsOf(ctx).get('user') ?? ''
   if (id === BOT_USER_ID) {
     const profile = { real_name: BOT_USER_NAME, display_name: '' }
@@ -430,7 +426,7 @@ export async function usersInfo(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: { ok: true, user: userJson(row) } }
 }
 
-export async function pinsList(ctx: Ctx<C>): Promise<Reply> {
+export async function pinsList(ctx: Ctx): Promise<Reply> {
   const channel = argsOf(ctx).get('channel') ?? ''
   const pinned = await pinsIn(ctx.sql, ctx.tenant, channel)
   const items: JsonValue[] = []
@@ -446,7 +442,7 @@ export async function pinsList(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: { ok: true, items } }
 }
 
-export async function reactionsGet(ctx: Ctx<C>): Promise<Reply> {
+export async function reactionsGet(ctx: Ctx): Promise<Reply> {
   const args = argsOf(ctx)
   const channel = args.get('channel') ?? ''
   const timestamp = args.get('timestamp') ?? ''
@@ -472,8 +468,8 @@ export function emojiList(): Reply {
 // Slack serves files from a CDN that honours Range. The fake this replaces
 // hand-rolled the parse and read `bytes=-5` as the FIRST six bytes rather than
 // the last five, which is the same defect the dropbox and box fakes each had
-// independently; rangeReply is the kit's, so there is one implementation now.
-export async function download(ctx: Ctx<C>): Promise<Reply> {
+// independently; rangeReply is the engine's, so there is one implementation now.
+export async function download(ctx: Ctx): Promise<Reply> {
   const file = await fileById(ctx.sql, ctx.tenant, ctx.params.id ?? '')
   if (file === null) return { status: 404, body: { error: 'not_found' } }
   return rangeReply(ctx.headers, fileBytes(file, ctx.fixtureRoot), file.mimetype)

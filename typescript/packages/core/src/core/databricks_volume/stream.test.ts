@@ -15,7 +15,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DatabricksVolumeAccessor } from '../../accessor/databricks_volume.ts'
 import { DatabricksVolume, ROOT, spec } from '../../../tests/fixtures/databricks_volume.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { DatabricksVolumeConfig } from '../../vfs/databricks_volume/config.ts'
 import { parseConfigWithSchema } from '../../vfs/secrets.ts'
 import { readStream } from './stream.ts'

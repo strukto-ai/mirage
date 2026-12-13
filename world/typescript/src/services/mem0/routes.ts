@@ -12,9 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { all, one, route } from '../../kit/index.ts'
-import type { Ctx, JsonValue, KitHandler, KitRoute, Reply } from '../../kit/index.ts'
-import type { C } from './config.ts'
+import { all, one, route } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Handler, Route, Reply } from '../../engine/index.ts'
 import { DEFAULT_PAGE_SIZE } from './config.ts'
 import { asObject, floatOf, intOf, memoryJson, scoredJson } from './wire.ts'
 import type { MemoryRow } from './wire.ts'
@@ -23,7 +22,7 @@ const MEMORY =
   'SELECT tenant, id, userId, memory, metadataJson, createdAt, updatedAt, score, seq ' +
   'FROM Mem0Memory'
 
-async function scoped(ctx: Ctx<C>, userId: string): Promise<MemoryRow[]> {
+async function scoped(ctx: Ctx, userId: string): Promise<MemoryRow[]> {
   return all<MemoryRow>(
     ctx.sql,
     `${MEMORY} WHERE tenant = ? AND userId = ? ORDER BY seq`,
@@ -52,7 +51,7 @@ function ping(): Reply {
   }
 }
 
-async function listMemories(ctx: Ctx<C>): Promise<Reply> {
+async function listMemories(ctx: Ctx): Promise<Reply> {
   const body = asObject(ctx.json())
   const rows = await scoped(ctx, userOf(body))
   const page = intOf(ctx.query.get('page'), 1)
@@ -70,7 +69,7 @@ async function listMemories(ctx: Ctx<C>): Promise<Reply> {
   }
 }
 
-async function searchMemories(ctx: Ctx<C>): Promise<Reply> {
+async function searchMemories(ctx: Ctx): Promise<Reply> {
   const body = asObject(ctx.json())
   const rows = await scoped(ctx, userOf(body))
   const query = typeof body.query === 'string' ? body.query.toLowerCase() : ''
@@ -85,7 +84,7 @@ async function searchMemories(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: { results: hits.slice(0, topK).map(scoredJson) } }
 }
 
-async function getMemory(ctx: Ctx<C>): Promise<Reply> {
+async function getMemory(ctx: Ctx): Promise<Reply> {
   const row = one<MemoryRow>(
     ctx.sql,
     `${MEMORY} WHERE tenant = ? AND id = ?`,
@@ -98,15 +97,15 @@ async function getMemory(ctx: Ctx<C>): Promise<Reply> {
 
 // The mem0 client sends a TRAILING SLASH on every collection URL (`/v1/ping/`,
 // `/v3/memories/`), which the aiohttp fake this replaces absorbed with one
-// `request.path.rstrip("/")`. The kit router matches a route exactly, on
+// `request.path.rstrip("/")`. The engine router matches a route exactly, on
 // purpose -- a vendor answers the path it documents and the permissive
 // spelling made every route match both on every service at once -- so a fake
 // that genuinely wants both declares both, which is what this does.
-function both(method: string, path: string, handler: KitHandler<C>): KitRoute<C>[] {
-  return [route<C>(method, path, handler), route<C>(method, `${path}/`, handler)]
+function both(method: string, path: string, handler: Handler): Route[] {
+  return [route(method, path, handler), route(method, `${path}/`, handler)]
 }
 
-export function mem0Routes(): KitRoute<C>[] {
+export function mem0Routes(): Route[] {
   return [
     ...both('GET', '/v1/ping', ping),
     ...both('POST', '/v3/memories', listMemories),

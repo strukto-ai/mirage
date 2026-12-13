@@ -12,10 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { parseConfig, schemaBeside } from '../../kit/index.ts'
-import type { PrismaClient } from '../../generated/box/index.js'
-
-export type C = PrismaClient
+import { parseConfig, schemaBeside } from '../../engine/index.ts'
 
 // tenantFromBearer: the vendor's developer-token flow hands the client a
 // pre-fetched access token which it sends verbatim on every call, so the

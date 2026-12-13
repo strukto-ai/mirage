@@ -12,13 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Prisma } from '../../generated/airtable/index.js'
-import { ResetBodyError, SeedError, tenantWhere } from '../../kit/index.ts'
-import type { JsonValue } from '../../kit/index.ts'
+import { ResetBodyError, SeedError, all, insert, one, update } from '../../engine/index.ts'
+import type { JsonValue } from '../../engine/index.ts'
 import { COMPUTED, DERIVED, coerce, compileIn } from './cells.ts'
 import type { WriteCtx } from './cells.ts'
-import { DEFAULT_PAGE_CAP, config } from './config.ts'
-import type { C } from './config.ts'
+import { DEFAULT_PAGE_CAP } from './config.ts'
 import {
   fieldById,
   fieldByRef,
@@ -32,8 +30,6 @@ import {
 import type { Db, World } from './store.ts'
 import { Refusal, isId } from './wire.ts'
 import type { JsonObject } from './wire.ts'
-
-const KIND = config.tenantKind
 
 // seedFixture returns its counts sorted so the /reset body is byte-stable, and
 // a row this hook adds after the fact would land at the end of that order. The
@@ -50,13 +46,13 @@ function need(ok: boolean, what: string): void {
 
 // `extras.pageCap` overrides the fixture's for one reset, so a battery can
 // page a table one record at a time without a second fixture. A bad extras
-// key is the caller's mistake, so it is the kit's 400, not a seed failure.
-async function applyMeta(
-  db: C,
+// key is the caller's mistake, so it is the engine's 400, not a seed failure.
+function applyMeta(
+  sql: Db,
   tenant: string,
   counts: Record<string, number>,
   extras: Record<string, JsonValue>,
-): Promise<void> {
+): void {
   for (const key of Object.keys(extras)) {
     if (key !== 'pageCap') throw new ResetBodyError(`unknown airtable /reset extras key ${key}`)
   }
@@ -66,26 +62,30 @@ async function applyMeta(
     (typeof override === 'number' && Number.isInteger(override) && override >= 1)
   if (!legal) throw new ResetBodyError('airtable /reset extras.pageCap must be a positive integer')
   const cap = typeof override === 'number' ? override : undefined
-  const meta = await db.airtableMeta.findUnique({ where: { tenant } })
+  const meta = one<{ pageCap: number }>(
+    sql,
+    'SELECT pageCap FROM AirtableMeta WHERE tenant = ?',
+    tenant,
+  )
   if (meta === null) {
-    await db.airtableMeta.create({ data: { tenant, pageCap: cap ?? DEFAULT_PAGE_CAP } })
+    insert(sql, 'AirtableMeta', { tenant, pageCap: cap ?? DEFAULT_PAGE_CAP })
     counts.AirtableMeta = 1
     resort(counts)
     return
   }
   need(meta.pageCap >= 1, 'meta.pageCap must be at least 1')
-  if (cap !== undefined) await db.airtableMeta.update({ where: { tenant }, data: { pageCap: cap } })
+  if (cap !== undefined) update(sql, 'AirtableMeta', { pageCap: cap }, { tenant })
 }
 
-async function checkAccounts(db: C, tenant: string, baseIds: Set<string>): Promise<Set<string>> {
-  const users = await db.airtableUser.findMany({
-    where: tenantWhere<Prisma.AirtableUserWhereInput>(tenant, KIND),
-  })
+function checkAccounts(sql: Db, tenant: string, baseIds: Set<string>): Set<string> {
+  const users = all<{ id: string }>(sql, 'SELECT id FROM AirtableUser WHERE tenant = ?', tenant)
   for (const u of users) need(isId('usr', u.id), `user id ${u.id} is not usr + 14 characters`)
   const userIds = new Set(users.map((u) => u.id))
-  const tokens = await db.airtableToken.findMany({
-    where: tenantWhere<Prisma.AirtableTokenWhereInput>(tenant, KIND),
-  })
+  const tokens = all<{ token: string; userId: string; bases: string | null }>(
+    sql,
+    'SELECT token, userId, bases FROM AirtableToken WHERE tenant = ?',
+    tenant,
+  )
   for (const t of tokens) {
     need(userIds.has(t.userId), `token ${t.token} names no user ${t.userId}`)
     const bases = parseJson(t.bases)
@@ -191,10 +191,19 @@ function convertBase(world: World): void {
   }
 }
 
-async function checkComments(db: C, tenant: string, userIds: Set<string>): Promise<void> {
-  const comments = await db.airtableComment.findMany({
-    where: tenantWhere<Prisma.AirtableCommentWhereInput>(tenant, KIND),
-  })
+interface SeededComment {
+  id: string
+  recordId: string
+  authorId: string
+  parentCommentId: string | null
+}
+
+function checkComments(sql: Db, tenant: string, userIds: Set<string>): void {
+  const comments = all<SeededComment>(
+    sql,
+    'SELECT id, recordId, authorId, parentCommentId FROM AirtableComment WHERE tenant = ?',
+    tenant,
+  )
   for (const c of comments) {
     need(isId('com', c.id), `comment id ${c.id} is not com + 14 characters`)
     need(userIds.has(c.authorId), `comment ${c.id} author ${c.authorId} is no user`)
@@ -207,24 +216,24 @@ async function checkComments(db: C, tenant: string, userIds: Set<string>): Promi
 }
 
 export async function afterSeed(
-  db: C,
+  sql: Db,
   tenant: string,
   counts: Record<string, number>,
   extras: Record<string, JsonValue>,
-  sql: Db,
 ): Promise<void> {
-  await applyMeta(db, tenant, counts, extras)
-  const bases = await db.airtableBase.findMany({
-    where: tenantWhere<Prisma.AirtableBaseWhereInput>(tenant, KIND),
-    orderBy: { seq: 'asc' },
-  })
+  applyMeta(sql, tenant, counts, extras)
+  const bases = all<{ id: string }>(
+    sql,
+    'SELECT id FROM AirtableBase WHERE tenant = ? ORDER BY seq',
+    tenant,
+  )
   for (const b of bases) need(isId('app', b.id), `base id ${b.id} is not app + 14 characters`)
-  const userIds = await checkAccounts(db, tenant, new Set(bases.map((b) => b.id)))
+  const userIds = checkAccounts(sql, tenant, new Set(bases.map((b) => b.id)))
   for (const b of bases) {
     const world = await loadWorld(sql, tenant, b.id, '')
     if (world === null) continue
     convertBase(world)
     await saveWorld(sql, world)
   }
-  await checkComments(db, tenant, userIds)
+  checkComments(sql, tenant, userIds)
 }

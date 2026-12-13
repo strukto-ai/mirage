@@ -16,7 +16,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { SlackAccessor } from '../../accessor/slack.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { HISTORY, SlackWorkspace, USER as INFO } from '../../../tests/core/slack/workspace.ts'
 import { follow, read, batchRead, readStream } from './read.ts'
 

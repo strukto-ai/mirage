@@ -14,8 +14,8 @@
 
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { KitError } from './kit/errors.ts'
-import { parseFixtureRoot } from './kit/port.ts'
+import { SimworldError } from './engine/errors.ts'
+import { parseFixtureRoot } from './engine/port.ts'
 
 // Where the package lives and how its command line is run, for the selftests,
 // which start a fake as a process the way any caller does.
@@ -29,7 +29,7 @@ export const CLI = join(SRC, 'cli.ts')
 export function fixtures(): string {
   const root = parseFixtureRoot(process.argv.slice(2))
   if (root === undefined) {
-    throw new KitError('this selftest reads fixtures: name their folder with --fixture-root')
+    throw new SimworldError('this selftest reads fixtures: name their folder with --fixture-root')
   }
   return root
 }

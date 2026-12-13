@@ -27,7 +27,7 @@ import {
   TrelloAccount,
   WORKSPACES,
 } from '../../../tests/core/trello/account.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { rowsOf } from '../hierarchy/probe.ts'
 import { jsonBytes } from '../render/json.ts'
 import { normalizeWorkspace } from './normalize.ts'

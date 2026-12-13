@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { start, writeFixture } from '../world/typescript/src/kit/index.ts'
-import type { JsonValue } from '../world/typescript/src/kit/index.ts'
+import { start, writeFixture } from '../world/typescript/src/engine/index.ts'
+import type { JsonValue } from '../world/typescript/src/engine/index.ts'
 import { slackFake } from '../world/typescript/src/services/slack/fake.ts'
 
 type Json = Record<string, JsonValue>

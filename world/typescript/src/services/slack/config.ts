@@ -12,10 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { parseConfig, schemaBeside } from '../../kit/index.ts'
-import type { PrismaClient } from '../../generated/slack/index.js'
-
-export type C = PrismaClient
+import { parseConfig, schemaBeside } from '../../engine/index.ts'
 
 export const config = parseConfig({
   service: 'slack',
@@ -31,7 +28,7 @@ export const config = parseConfig({
   // its holder after a dot (`xoxp-<id>.<user>`, see holderOf), which is not
   // part of the workspace either.
   tenantTokenPattern: '^xox[a-z]-([^.]+)(?:\\.[A-Z0-9_]+)?$',
-  // Per-kind, NOT the kit's global default: chat.postMessage's ts counter was
+  // Per-kind, NOT the engine's global default: chat.postMessage's ts counter was
   // its own `postSeq` in the fake this replaces, so sharing one counter with
   // the pin ids made the first posted message land on .000002 whenever a pin
   // was created first. The ts is printed verbatim in goldens.

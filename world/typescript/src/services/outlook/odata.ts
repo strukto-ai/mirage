@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { JsonValue, Reply } from '../../kit/index.ts'
+import type { JsonValue, Reply } from '../../engine/index.ts'
 import { DEFAULT_TOP, MAX_TOP } from './config.ts'
 
 // The OData query options the mail routes read, and the refusals Graph sends

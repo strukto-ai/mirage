@@ -12,16 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { Prisma, PrismaClient } from '../../generated/mem0/index.js'
-import type { Dmmf, Fake } from '../../kit/index.ts'
+import type { Fake } from '../../engine/index.ts'
 import { config } from './config.ts'
-import type { C } from './config.ts'
 import { mem0Routes } from './routes.ts'
 
-export const mem0Fake: Fake<C> = {
+export const mem0Fake: Fake = {
   config,
-  client: PrismaClient,
-  dmmf: Prisma.dmmf as unknown as Dmmf,
   seedRoots: { memories: 'Mem0Memory' },
   routes: mem0Routes,
 }

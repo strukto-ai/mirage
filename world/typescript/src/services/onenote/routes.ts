@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { route } from '../../kit/index.ts'
-import type { Ctx, KitHandler, KitRoute, Reply } from '../../kit/index.ts'
-import { PAGES_MAX_TOP, PAGES_TOP, type C } from './config.ts'
+import { route } from '../../engine/index.ts'
+import type { Ctx, Handler, Route, Reply } from '../../engine/index.ts'
+import { PAGES_MAX_TOP, PAGES_TOP } from './config.ts'
 import {
   QueryError,
   badRequest,
@@ -50,7 +50,7 @@ const CHILDREN = ['sections', 'sectionGroups'] as const
 // The OneNote root the request came in under, `/me/onenote` or
 // `/users/<user>/onenote` as the owner was spelled, run prefix included, so a
 // self link the client follows comes back to the same run.
-function base(ctx: Ctx<C>): string {
+function base(ctx: Ctx): string {
   const segments = ctx.url.pathname.split('/')
   const owner = segments.slice(0, segments[1] === 'users' ? 4 : 3).join('/')
   return `${ctx.url.origin}${ctx.runPrefix}${owner}`
@@ -58,7 +58,7 @@ function base(ctx: Ctx<C>): string {
 
 // One page of a collection. Only a request that names no $top is answered
 // with a next link, as Graph answers a section's pages.
-function page(ctx: Ctx<C>, items: Json[], fallback: number | null, most: number | null): Reply {
+function page(ctx: Ctx, items: Json[], fallback: number | null, most: number | null): Reply {
   const top = pageSize(ctx.query.get('$top'), fallback, most)
   const skip = skipped(ctx.query.get('$skip'))
   const end = top === null ? items.length : skip + top
@@ -72,7 +72,7 @@ function page(ctx: Ctx<C>, items: Json[], fallback: number | null, most: number 
   return { status: 200, body }
 }
 
-function guarded(handler: KitHandler<C>): KitHandler<C> {
+function guarded(handler: Handler): Handler {
   return async (ctx) => {
     try {
       return await handler(ctx)
@@ -85,7 +85,7 @@ function guarded(handler: KitHandler<C>): KitHandler<C> {
 
 // A notebook's or section group's children, expanded when asked.
 function withChildren(
-  ctx: Ctx<C>,
+  ctx: Ctx,
   json: Json,
   notebookId: string,
   parentId: string,
@@ -104,30 +104,30 @@ function withChildren(
   return json
 }
 
-function notebookOut(ctx: Ctx<C>, row: NotebookRow): Json {
+function notebookOut(ctx: Ctx, row: NotebookRow): Json {
   const expand = expanded(ctx.query.get('$expand'), CHILDREN)
   const json = withChildren(ctx, notebookJson(base(ctx), row), row.id, '', expand)
   return pick(json, selected(ctx.query.get('$select')), expand)
 }
 
-function groupOut(ctx: Ctx<C>, row: GroupRow): Json {
+function groupOut(ctx: Ctx, row: GroupRow): Json {
   const expand = expanded(ctx.query.get('$expand'), CHILDREN)
   const json = withChildren(ctx, groupJson(base(ctx), row), row.notebookId, row.id, expand)
   return pick(json, selected(ctx.query.get('$select')), expand)
 }
 
-function listNotebooks(ctx: Ctx<C>): Reply {
+function listNotebooks(ctx: Ctx): Reply {
   const items = notebooks(ctx.sql, ctx.tenant).map((row) => notebookOut(ctx, row))
   return page(ctx, items, null, null)
 }
 
-function getNotebook(ctx: Ctx<C>): Reply {
+function getNotebook(ctx: Ctx): Reply {
   const row = notebookById(ctx.sql, ctx.tenant, ctx.params.notebook ?? '')
   if (row === null) return notFound()
   return { status: 200, body: notebookOut(ctx, row) }
 }
 
-function getGroup(ctx: Ctx<C>): Reply {
+function getGroup(ctx: Ctx): Reply {
   const row = groupById(ctx.sql, ctx.tenant, ctx.params.group ?? '')
   if (row === null) return notFound()
   return { status: 200, body: groupOut(ctx, row) }
@@ -135,7 +135,7 @@ function getGroup(ctx: Ctx<C>): Reply {
 
 // The sections or section groups directly inside a notebook or a section
 // group, named by the route's own param.
-function childList(kind: (typeof CHILDREN)[number], under: 'notebook' | 'group'): KitHandler<C> {
+function childList(kind: (typeof CHILDREN)[number], under: 'notebook' | 'group'): Handler {
   return (ctx) => {
     const id = ctx.params[under] ?? ''
     const holder =
@@ -159,7 +159,7 @@ function childList(kind: (typeof CHILDREN)[number], under: 'notebook' | 'group')
   }
 }
 
-function getSection(ctx: Ctx<C>): Reply {
+function getSection(ctx: Ctx): Reply {
   const row = sectionById(ctx.sql, ctx.tenant, ctx.params.section ?? '')
   if (row === null) return notFound()
   const fields = selected(ctx.query.get('$select'))
@@ -176,7 +176,7 @@ function ordered(rows: PageRow[], raw: string | null): PageRow[] {
   return order.desc ? sorted.reverse() : sorted
 }
 
-function listPages(ctx: Ctx<C>): Reply {
+function listPages(ctx: Ctx): Reply {
   const sectionId = ctx.params.section ?? ''
   if (sectionById(ctx.sql, ctx.tenant, sectionId) === null) return notFound()
   const fields = selected(ctx.query.get('$select'))
@@ -191,14 +191,14 @@ function listPages(ctx: Ctx<C>): Reply {
   return page(ctx, items, PAGES_TOP, PAGES_MAX_TOP)
 }
 
-function getPage(ctx: Ctx<C>): Reply {
+function getPage(ctx: Ctx): Reply {
   const row = pageById(ctx.sql, ctx.tenant, ctx.params.page ?? '')
   if (row === null) return notFound()
   const fields = selected(ctx.query.get('$select'))
   return { status: 200, body: pick(pageJson(base(ctx), row, null), fields, new Set()) }
 }
 
-function pageContent(ctx: Ctx<C>): Reply {
+function pageContent(ctx: Ctx): Reply {
   const row = pageById(ctx.sql, ctx.tenant, ctx.params.page ?? '')
   if (row === null) return notFound()
   return {
@@ -208,8 +208,8 @@ function pageContent(ctx: Ctx<C>): Reply {
   }
 }
 
-export function onenoteRoutes(): KitRoute<C>[] {
-  const shapes: [string, KitHandler<C>][] = [
+export function onenoteRoutes(): Route[] {
+  const shapes: [string, Handler][] = [
     ['/notebooks', listNotebooks],
     ['/notebooks/:notebook', getNotebook],
     ['/notebooks/:notebook/sections', childList('sections', 'notebook')],
@@ -223,6 +223,6 @@ export function onenoteRoutes(): KitRoute<C>[] {
     ['/pages/:page/content', pageContent],
   ]
   return OWNERS.flatMap((owner) =>
-    shapes.map(([path, handler]) => route<C>('GET', `${owner}${path}`, guarded(handler))),
+    shapes.map(([path, handler]) => route('GET', `${owner}${path}`, guarded(handler))),
   )
 }

@@ -12,18 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { Prisma, PrismaClient } from '../../generated/http/index.js'
-import type { Dmmf, Fake } from '../../kit/index.ts'
+import type { Fake } from '../../engine/index.ts'
 import { config } from './config.ts'
-import type { C } from './config.ts'
 import { httpRoutes } from './routes.ts'
 
-export const httpFake: Fake<C> = {
+export const httpFake: Fake = {
   config,
-  client: PrismaClient,
-  dmmf: Prisma.dmmf as unknown as Dmmf,
   // `responses` de-pluralizes to `response`, which is not what the model is
-  // called: every kit schema carries the vendor prefix.
+  // called: every engine schema carries the vendor prefix.
   seedRoots: { responses: 'HttpResponse' },
   routes: httpRoutes,
 }

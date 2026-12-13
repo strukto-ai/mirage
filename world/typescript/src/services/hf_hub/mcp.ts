@@ -20,9 +20,9 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import type { CallToolRequest, Tool } from '@modelcontextprotocol/sdk/types.js'
 import { Server as McpServer } from '@modelcontextprotocol/sdk/server/index.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import { DEFAULT_TENANT, resolveIdentity, splitRunPath, bindHost } from '../../kit/index.ts'
-import type { Ctx, JsonValue, Reply, Runtime } from '../../kit/index.ts'
-import { KINDS, type C } from './config.ts'
+import { DEFAULT_TENANT, resolveIdentity, splitRunPath, bindHost } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Reply, Runtime } from '../../engine/index.ts'
+import { KINDS } from './config.ts'
 import {
   FS_INVALID,
   FS_BUDGET,
@@ -99,7 +99,7 @@ export function loadToolDoc(): ToolDoc {
 // noticing. The router here is the fake's own.
 
 interface Dispatch {
-  runtime: Runtime<C>
+  runtime: Runtime
   run: string
   tenant: string
 }
@@ -119,14 +119,13 @@ async function callRoute(
   if (hit === null) return { status: 404, body: { error: `no route for ${method} ${path}` } }
   return router.run(at.run, hit.spec.write, () => {
     const state = at.runtime.state(at.run).of(at.tenant)
-    const ctx: Ctx<C> = {
+    const ctx: Ctx = {
       params: hit.params,
       query: url.searchParams,
       body: Buffer.alloc(0),
       run: at.run,
       tenant: at.tenant,
       runPrefix: '',
-      db: at.runtime.pool.client(at.run),
       get sql() {
         return at.runtime.pool.sql(at.run)
       },
@@ -1608,7 +1607,7 @@ export const MCP_PATH = '/mcp'
 // The MCP arm over a REST arm that already exists, so both speak to ONE store:
 // a tool call and a REST read in the same run must see the same rows, and two
 // runtimes would be two SQLite files that silently diverge.
-export function mcpServerFor(runtime: Runtime<C>): Server {
+export function mcpServerFor(runtime: Runtime): Server {
   const fallback = (runtime.fake.defaultTenants ?? [])[0] ?? DEFAULT_TENANT
   const doc = loadToolDoc()
   return createServer((req, res) => {

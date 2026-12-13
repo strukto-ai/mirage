@@ -20,7 +20,7 @@ import pytest_asyncio
 
 from mirage.accessor.slack import SlackAccessor
 from mirage.vfs.slack.config import SlackConfig
-from tests.fixtures.kit_fake import Run
+from tests.fixtures.simworld_server import Run
 
 TEAM = "unit"
 # The bot, in every conversation the fixture holds.
@@ -114,7 +114,7 @@ class SlackWorkspace:
 
     async def searches(self) -> list[str]:
         """The query of each search since recording started, in order."""
-        listed = await self.run.call("GET", "/_kit/requests")
+        listed = await self.run.call("GET", "/_world/requests")
         return [
             dict(parse_qsl(r["query"], keep_blank_values=True))["query"]
             for r in listed["requests"]
@@ -129,7 +129,7 @@ class SlackWorkspace:
             token (str | None): only those sent with this token; any if
                 None.
         """
-        listed = await self.run.call("GET", "/_kit/requests")
+        listed = await self.run.call("GET", "/_world/requests")
         return sum(
             1
             for r in listed["requests"]

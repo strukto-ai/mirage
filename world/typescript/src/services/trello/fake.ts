@@ -12,11 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { Prisma, PrismaClient } from '../../generated/trello/index.js'
-import { exec, one } from '../../kit/index.ts'
-import type { Dmmf, Fake } from '../../kit/index.ts'
+import { exec, one } from '../../engine/index.ts'
+import type { Fake } from '../../engine/index.ts'
 import { config } from './config.ts'
-import type { C } from './config.ts'
 import { trelloRoutes } from './routes.ts'
 import type { Db } from './views.ts'
 
@@ -55,10 +53,8 @@ function deriveMembers(db: Db, tenant: string): number {
   return counted?.members ?? 0
 }
 
-export const trelloFake: Fake<C> = {
+export const trelloFake: Fake = {
   config,
-  client: PrismaClient,
-  dmmf: Prisma.dmmf as unknown as Dmmf,
   // `workspaces` de-pluralizes to `workspace`, which no model is called: the
   // models carry the vendor prefix the shared schema needed and kept.
   seedRoots: {
@@ -73,16 +69,15 @@ export const trelloFake: Fake<C> = {
   // The derived rows are counted into the seed report too. seedFixture can
   // only count what it creates, so without this the one model no fixture key
   // names read back as an empty table in the /reset body.
-  afterSeed: (_db, tenant, counts, _extras, _fixtureRoot, _epoch, sql) => {
+  afterSeed: (sql, tenant, counts) => {
     const members = deriveMembers(sql, tenant)
     if (members > 0) {
       counts.TrelloMember = members
       resort(counts)
     }
-    return Promise.resolve()
   },
-  // PUT /_kit/rows writes the link rows and never runs afterSeed.
-  afterRows: (_db, tenants, sql) => {
+  // PUT /_world/rows writes the link rows and never runs afterSeed.
+  afterRows: (sql, tenants) => {
     for (const tenant of tenants) deriveMembers(sql, tenant)
   },
   routes: trelloRoutes,

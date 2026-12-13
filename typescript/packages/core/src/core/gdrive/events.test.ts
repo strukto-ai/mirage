@@ -15,7 +15,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { PathSpec, type Delta } from '../../types.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
-import { serve, type JsonValue } from '../../../tests/fixtures/kit_fake.ts'
+import { serve, type JsonValue } from '../../../tests/fixtures/simworld_server.ts'
 import { FILE, FILES, GoogleAccount } from '../../../tests/core/google/account.ts'
 import { buildDeltaHook } from './events.ts'
 

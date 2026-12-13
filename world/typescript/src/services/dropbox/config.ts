@@ -12,10 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { parseConfig, schemaBeside } from '../../kit/index.ts'
-import type { PrismaClient } from '../../generated/dropbox/index.js'
-
-export type C = PrismaClient
+import { parseConfig, schemaBeside } from '../../engine/index.ts'
 
 // tenantFromBearer is the whole reason one process can serve the several
 // isolated accounts a target mounts. /oauth2/token echoes the caller's refresh

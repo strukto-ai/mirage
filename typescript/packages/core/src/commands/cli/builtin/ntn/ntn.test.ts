@@ -38,7 +38,7 @@ import {
   SOURCE,
   TOP,
 } from '../../../../../tests/core/notion/workspace.ts'
-import { serve } from '../../../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../../../tests/fixtures/simworld_server.ts'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
 import { api } from './api.ts'
 import { token } from './auth/token.ts'

@@ -8,7 +8,6 @@
   "sortPackageJson": false,
   "ignorePatterns": [
     "node_modules/",
-    "src/generated/",
     // Formats CODE here, not data: a captured document is replayed as written.
     "*.json",
     "!package.json",

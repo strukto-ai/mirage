@@ -12,16 +12,15 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { authorityHost, advertiseHost } from '../../kit/index.ts'
-import type { Arm, Runtime } from '../../kit/index.ts'
-import type { C } from './config.ts'
+import { authorityHost, advertiseHost } from '../../engine/index.ts'
+import type { Arm, Runtime } from '../../engine/index.ts'
 import { MCP_PATH, listenMcp, mcpServerFor } from './mcp.ts'
 
 // The MCP arm, over the SAME runtime the REST arm serves. The announced URL
 // is built once, here: it carries
 // the /mcp path because that is the only path the arm answers, and a harness
 // handed the bare origin would get a 404 that reads as a dead server.
-export async function startHubArms(runtime: Runtime<C>, mcpPort: number): Promise<Arm> {
+export async function startHubArms(runtime: Runtime, mcpPort: number): Promise<Arm> {
   const server = mcpServerFor(runtime)
   const port = await listenMcp(server, mcpPort)
   const host = authorityHost(advertiseHost())

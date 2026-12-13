@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { JsonValue } from '../../kit/index.ts'
+import type { JsonValue } from '../../engine/index.ts'
 import { baseName, dirName, joinPath, norm } from './paths.ts'
 import {
   childNames,
@@ -65,7 +65,7 @@ function fileJson(tenant: string, origin: string, row: FileMeta, versions: Versi
     file: { mimeType: 'application/octet-stream' },
     // Pre-authenticated, like the vendor's own: it is fetched with no bearer,
     // so the account is a path segment rather than something the handler on
-    // the other end can read off a header. The kit's `_tenant` names it too,
+    // the other end can read off a header. The engine's `_tenant` names it too,
     // so a test's request list, holds and answers see the download under the
     // account that minted it.
     '@microsoft.graph.downloadUrl': `${origin}/download/${encodeURIComponent(tenant)}/${row.drive}/${row.path}?_tenant=${encodeURIComponent(tenant)}`,

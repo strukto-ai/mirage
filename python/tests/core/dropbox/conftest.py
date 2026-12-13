@@ -22,7 +22,7 @@ import pytest_asyncio
 from mirage.accessor.dropbox import DropboxAccessor
 from mirage.core.dropbox.client import DropboxTokenManager
 from mirage.vfs.dropbox.config import DropboxConfig
-from tests.fixtures.kit_fake import Run
+from tests.fixtures.simworld_server import Run
 
 TOKEN = "unit"
 

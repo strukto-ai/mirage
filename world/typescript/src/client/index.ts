@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-export type { JsonValue } from '../kit/types.ts'
+export type { JsonValue } from '../engine/types.ts'
 export { PACKAGE } from '../paths.ts'
 export { RUN_TOKENS, RUN_TOKEN_ENV, command } from './process.ts'
 export type { CommandOptions } from './process.ts'

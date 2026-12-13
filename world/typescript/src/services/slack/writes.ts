@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { DEFAULT_RUN, DEFAULT_TENANT, RUN_QUERY, TENANT_QUERY } from '../../kit/index.ts'
-import type { Ctx, JsonValue, Reply } from '../../kit/index.ts'
-import { BOT_USER_ID, POST_TS_BASE, type C } from './config.ts'
+import { DEFAULT_RUN, DEFAULT_TENANT, RUN_QUERY, TENANT_QUERY } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
+import { BOT_USER_ID, POST_TS_BASE } from './config.ts'
 import {
   addFile,
   addMessage,
@@ -34,7 +34,7 @@ import {
 import { targetOf } from './conversations.ts'
 import { argsOf, authed, fail, obj, reactionsOf, str } from './wire.ts'
 
-export async function postMessage(ctx: Ctx<C>): Promise<Reply> {
+export async function postMessage(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return fail('not_authed')
   const payload = obj(ctx.json())
   const channel = str(payload.channel)
@@ -56,7 +56,7 @@ export async function postMessage(ctx: Ctx<C>): Promise<Reply> {
 }
 
 // A bot token may only change what the bot posted.
-export async function chatUpdate(ctx: Ctx<C>): Promise<Reply> {
+export async function chatUpdate(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return fail('not_authed')
   const payload = obj(ctx.json())
   const channel = str(payload.channel)
@@ -72,7 +72,7 @@ export async function chatUpdate(ctx: Ctx<C>): Promise<Reply> {
   }
 }
 
-export async function chatDelete(ctx: Ctx<C>): Promise<Reply> {
+export async function chatDelete(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return fail('not_authed')
   const payload = obj(ctx.json())
   const channel = str(payload.channel)
@@ -86,7 +86,7 @@ export async function chatDelete(ctx: Ctx<C>): Promise<Reply> {
 
 // A message from the bot, at the next synthetic ts.
 async function post(
-  ctx: Ctx<C>,
+  ctx: Ctx,
   channel: string,
   text: string,
   threadTs: string | null,
@@ -98,7 +98,7 @@ async function post(
   return ts
 }
 
-export async function reactionsAdd(ctx: Ctx<C>): Promise<Reply> {
+export async function reactionsAdd(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return fail('not_authed')
   const payload = obj(ctx.json())
   const channel = str(payload.channel)
@@ -119,7 +119,7 @@ export async function reactionsAdd(ctx: Ctx<C>): Promise<Reply> {
 }
 
 export function pins(add: boolean) {
-  return async (ctx: Ctx<C>): Promise<Reply> => {
+  return async (ctx: Ctx): Promise<Reply> => {
     if (!authed(ctx)) return fail('not_authed')
     const payload = obj(ctx.json())
     const channel = str(payload.channel)
@@ -160,7 +160,7 @@ const UPLOAD_TYPES: Record<string, string> = {
 
 // The upload URL is presigned: the client sends the bytes to it with no token,
 // so the run and the tenant ride in the url, as the discord fake's CDN does.
-function uploadUrl(ctx: Ctx<C>, id: string): string {
+function uploadUrl(ctx: Ctx, id: string): string {
   const parts: string[] = []
   if (ctx.runPrefix === '' && ctx.run !== DEFAULT_RUN) {
     parts.push(`${RUN_QUERY}=${encodeURIComponent(ctx.run)}`)
@@ -174,7 +174,7 @@ function uploadUrl(ctx: Ctx<C>, id: string): string {
 
 // files.getUploadURLExternal: reserve a file id for `filename` of `length`
 // bytes and hand back where to send them.
-export async function getUploadUrl(ctx: Ctx<C>): Promise<Reply> {
+export async function getUploadUrl(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return fail('not_authed')
   const args = argsOf(ctx)
   const name = args.get('filename') ?? ''
@@ -187,7 +187,7 @@ export async function getUploadUrl(ctx: Ctx<C>): Promise<Reply> {
 }
 
 // The upload URL itself: the raw bytes, answered the way Slack answers them.
-export async function receiveUpload(ctx: Ctx<C>): Promise<Reply> {
+export async function receiveUpload(ctx: Ctx): Promise<Reply> {
   const id = ctx.params.id ?? ''
   if ((await uploadById(ctx.sql, ctx.tenant, id)) === null) return { status: 404 }
   await fillUpload(ctx.sql, ctx.tenant, id, ctx.body)
@@ -197,7 +197,7 @@ export async function receiveUpload(ctx: Ctx<C>): Promise<Reply> {
 // Slack reads files.completeUploadExternal's arguments from the query
 // string, form fields or a JSON body; `files` is a JSON string in the first
 // two and an array in the last. null when that string does not parse.
-function completeArgs(ctx: Ctx<C>): Record<string, JsonValue> | null {
+function completeArgs(ctx: Ctx): Record<string, JsonValue> | null {
   const args: Record<string, JsonValue> = Object.fromEntries(argsOf(ctx))
   const raw = ctx.headers['content-type']
   const type = Array.isArray(raw) ? raw[0] : raw
@@ -214,7 +214,7 @@ function completeArgs(ctx: Ctx<C>): Record<string, JsonValue> | null {
 // files.completeUploadExternal: share the uploaded files in `channel_id`, as
 // one bot message carrying `initial_comment`, in `thread_ts` when given.
 // Without a channel the files complete unshared, so nothing lists them.
-export async function completeUpload(ctx: Ctx<C>): Promise<Reply> {
+export async function completeUpload(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return fail('not_authed')
   const args = completeArgs(ctx)
   if (args === null) return fail('invalid_arguments')

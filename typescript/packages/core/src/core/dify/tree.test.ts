@@ -18,7 +18,7 @@ import { FileType, MountMode, type FileStat } from '../../types.ts'
 import { DifyVFS } from '../../vfs/dify/dify.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 import { DOCUMENTS, DifyDataset } from '../../../tests/core/dify/dataset.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import type { DirRows } from '../slug_tree/types.ts'
 import { buildDirEntries, epochText, extractDocumentSize, extractSlug } from './tree.ts'
 

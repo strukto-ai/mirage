@@ -19,7 +19,7 @@ import { ManualClock } from '../../utils/clock.ts'
 import { GoogleDriveVFS } from '../../vfs/gdrive/gdrive.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 import { GoogleApiError } from '../google/client.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import {
   DRIVES,
   FILES,

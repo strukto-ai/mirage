@@ -12,8 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Ctx, JsonValue, Reply } from '../../kit/index.ts'
-import type { C } from './config.ts'
+import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
 import { matchesWords, parseQuery, withinDates } from './query.ts'
 import type { ParsedQuery } from './query.ts'
 import { channels, filesSharedIn, messagesBy, sharesOf, users } from './store.ts'
@@ -38,11 +37,11 @@ interface Scope {
   realName: Map<string, string>
 }
 
-function userToken(ctx: Ctx<C>): boolean {
+function userToken(ctx: Ctx): boolean {
   return /^xox[pc]-/.test(requestToken(ctx.headers, ctx.url, ctx.body) ?? '')
 }
 
-function searchPage(ctx: Ctx<C>, matches: JsonValue[], count: number): JsonValue {
+function searchPage(ctx: Ctx, matches: JsonValue[], count: number): JsonValue {
   const page = Math.max(1, Number.parseInt(argsOf(ctx).get('page') ?? '1', 10) || 1)
   const total = matches.length
   const pages = Math.ceil(total / count)
@@ -62,7 +61,7 @@ function searchPage(ctx: Ctx<C>, matches: JsonValue[], count: number): JsonValue
   }
 }
 
-async function scopeOf(ctx: Ctx<C>): Promise<Scope> {
+async function scopeOf(ctx: Ctx): Promise<Scope> {
   const parsed = parseQuery(argsOf(ctx).get('query') ?? '')
   const holder = holderOf(ctx)
   const chans: ChannelRow[] = await channels(ctx.sql, ctx.tenant)
@@ -127,7 +126,7 @@ function searchText(text: string, names: Map<string, string>): string {
     })
 }
 
-export async function searchMessages(ctx: Ctx<C>): Promise<Reply> {
+export async function searchMessages(ctx: Ctx): Promise<Reply> {
   if (!userToken(ctx)) return fail('not_allowed_token_type')
   const way = argsOf(ctx).get('sort_dir') ?? 'desc'
   if (way !== 'asc' && way !== 'desc') return fail('invalid_arguments')
@@ -174,7 +173,7 @@ export async function searchMessages(ctx: Ctx<C>): Promise<Reply> {
   }
 }
 
-export async function searchFiles(ctx: Ctx<C>): Promise<Reply> {
+export async function searchFiles(ctx: Ctx): Promise<Reply> {
   if (!userToken(ctx)) return fail('not_allowed_token_type')
   const s = await scopeOf(ctx)
   // search.files has no author or reaction field in this model, so a from:
@@ -243,7 +242,7 @@ export async function searchFiles(ctx: Ctx<C>): Promise<Reply> {
   }
 }
 
-export async function searchAll(ctx: Ctx<C>): Promise<Reply> {
+export async function searchAll(ctx: Ctx): Promise<Reply> {
   if (!userToken(ctx)) return fail('not_allowed_token_type')
   const messages = await searchMessages(ctx)
   if ((messages.body as Record<string, JsonValue>).ok === false) return messages

@@ -12,16 +12,15 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { route } from '../../kit/index.ts'
-import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
-import type { C } from './config.ts'
+import { route } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { unifiedDiff } from './diff.ts'
 import type { FileChange } from './diff.ts'
 import { errorBody } from './wire.ts'
 import { metaOf, repoByName } from './store.ts'
 import type { RepoRow } from './store.ts'
 
-export type Handler = (ctx: Ctx<C>) => Promise<Reply> | Reply
+export type Handler = (ctx: Ctx) => Promise<Reply> | Reply
 
 export function notFound(message = 'Not Found'): Reply {
   return { status: 404, body: errorBody(message) }
@@ -44,7 +43,7 @@ export function validationFailed(errors: JsonValue[], documentation: string): Re
 // anything up, which is what the vendor does and what a golden pins: an
 // anonymous read of a private-by-default fake is 401, not 404.
 export function authedRoute(fn: Handler): Handler {
-  return async (ctx: Ctx<C>): Promise<Reply> => {
+  return async (ctx: Ctx): Promise<Reply> => {
     const auth = ctx.headers.authorization
     if (auth === undefined || auth === '') return fail(401, 'Requires authentication')
     return await fn(ctx)
@@ -58,7 +57,7 @@ export function authedRoute(fn: Handler): Handler {
 // `private: true` does; a seeded one names no visibility and stays private, so
 // an anonymous read of it is the 401 every other route answers.
 export function publicRead(fn: Handler): Handler {
-  return async (ctx: Ctx<C>): Promise<Reply> => {
+  return async (ctx: Ctx): Promise<Reply> => {
     const auth = ctx.headers.authorization
     if (auth !== undefined && auth !== '') return await fn(ctx)
     const repo = await repoByName(
@@ -76,7 +75,7 @@ export function publicRead(fn: Handler): Handler {
 // its JSON; null when the caller asked for JSON. Asked for as a patch, which
 // GitHub answers with `git format-patch` mail per commit, it refuses rather
 // than answer JSON the caller would print as a patch.
-export function diffReply(ctx: Ctx<C>, changes: FileChange[]): Reply | null {
+export function diffReply(ctx: Ctx, changes: FileChange[]): Reply | null {
   const accept = ctx.headers.accept ?? ''
   if (accept.includes('patch')) {
     return fail(415, 'A patch is a mail per commit, which the integ fake does not model.')
@@ -89,21 +88,21 @@ export function diffReply(ctx: Ctx<C>, changes: FileChange[]): Reply | null {
   }
 }
 
-export function param(ctx: Ctx<C>, name: string): string {
+export function param(ctx: Ctx, name: string): string {
   return ctx.params[name] ?? ''
 }
 
 // A path segment that is not a number can never name an issue or a pull, and
 // parsing it as one would make `/issues/abc` read as issue NaN.
-export function numberParam(ctx: Ctx<C>): number | null {
+export function numberParam(ctx: Ctx): number | null {
   const raw = param(ctx, 'number')
   return /^\d+$/.test(raw) ? Number.parseInt(raw, 10) : null
 }
 
 // Every repository route resolves owner/name the same way, so the lookup and
 // its 404 live here rather than at the top of sixty handlers.
-export function withRepo(fn: (ctx: Ctx<C>, repo: RepoRow) => Promise<Reply> | Reply): Handler {
-  return async (ctx: Ctx<C>): Promise<Reply> => {
+export function withRepo(fn: (ctx: Ctx, repo: RepoRow) => Promise<Reply> | Reply): Handler {
+  return async (ctx: Ctx): Promise<Reply> => {
     const full = `${param(ctx, 'owner')}/${param(ctx, 'repo')}`
     const repo = await repoByName(ctx.sql, ctx.tenant, full)
     if (repo === null) return notFound()
@@ -120,7 +119,7 @@ export interface Page<T = JsonValue> {
 // per_page is 422, which is what the vendor answers and what a golden pins.
 // Any rows page the same way, so a list whose rendering costs a lookup per
 // row pages its rows first and renders only the page.
-export function paged<T>(ctx: Ctx<C>, items: T[]): Page<T> | null {
+export function paged<T>(ctx: Ctx, items: T[]): Page<T> | null {
   const rawPage = ctx.query.get('page') ?? '1'
   const rawPer = ctx.query.get('per_page') ?? '30'
   if (!/^-?\d+$/.test(rawPage) || !/^-?\d+$/.test(rawPer)) return null
@@ -159,14 +158,14 @@ export function ordered<T extends { number: number }>(
   })
 }
 
-export function pagedReply(ctx: Ctx<C>, items: JsonValue[], key?: string): Reply {
+export function pagedReply(ctx: Ctx, items: JsonValue[], key?: string): Reply {
   const page = paged(ctx, items)
   if (page === null) return fail(422, 'Validation Failed')
   const body = key === undefined ? page.items : { [key]: page.items }
   return { status: 200, body, headers: page.headers }
 }
 
-export function jsonBodyOf(ctx: Ctx<C>): Record<string, JsonValue> {
+export function jsonBodyOf(ctx: Ctx): Record<string, JsonValue> {
   let parsed: JsonValue
   try {
     parsed = ctx.json()
@@ -182,12 +181,12 @@ export function str(body: Record<string, JsonValue>, key: string, fallback = '')
 }
 
 // The same handler is registered once per API prefix, because the Enterprise
-// mount serves every route again under /api/v3 and the kit router matches a
+// mount serves every route again under /api/v3 and the engine router matches a
 // path exactly.
-export function everywhere<T>(
+export function everywhere(
   prefixes: readonly string[],
-  make: (prefix: string) => KitRoute<T>[],
-): KitRoute<T>[] {
+  make: (prefix: string) => Route[],
+): Route[] {
   return prefixes.flatMap(make)
 }
 

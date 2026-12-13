@@ -27,7 +27,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { start } from '../world/typescript/src/kit/index.ts'
+import { start } from '../world/typescript/src/engine/index.ts'
 import { API_KEY } from '../world/typescript/src/services/tavily/config.ts'
 import { tavilyFake } from '../world/typescript/src/services/tavily/fake.ts'
 

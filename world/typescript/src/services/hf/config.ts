@@ -12,16 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { parseConfig, schemaBeside } from '../../kit/index.ts'
-import type { PrismaClient } from '../../generated/hf/index.js'
-
-export type C = PrismaClient
+import { parseConfig, schemaBeside } from '../../engine/index.ts'
 
 // tenantFromBearer: the client sends the user's Hugging Face token verbatim on
 // every Hub call, so the account is already on the wire and each run can take
 // its own.
 //
-// maxBodyBytes is four times the kit's default because a xorb is a CAS block,
+// maxBodyBytes is four times the engine's default because a xorb is a CAS block,
 // not a file: the client packs many chunks into one and uploads it whole, so
 // the request body is bounded by Xet's block size rather than by anything the
 // battery writes.
@@ -47,7 +44,7 @@ export const config = parseConfig({
 // filed under someone else. Names stay per account; bytes do not.
 //
 // It is still a `tenant` value rather than a missing column, because a model
-// with no tenant cannot be cleared by a scoped /reset at all (see the kit's
+// with no tenant cannot be cleared by a scoped /reset at all (see the engine's
 // `untenanted`). A constant that no run ever names is exactly right: a reset
 // drops one run's names and leaves the CAS, which is what the real one does.
 export const CAS_TENANT = 'cas'

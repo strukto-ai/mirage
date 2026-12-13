@@ -13,14 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync } from 'node:sqlite'
-import { PrismaClient } from '../../../generated/gws/index.js'
 
-// The client type, alone in its own module because both the store and the
-// route wrapper need it and `fake.ts` -- which imports the routes -- cannot be
-// the one to hand it out without a cycle.
-export type C = PrismaClient
-export { PrismaClient }
-
-// The run's file over node:sqlite (kit sql.ts), which the store reads and
-// writes; Prisma still seeds it and makes its schema.
+// The run's database (engine sql.ts), which the store reads and writes.
 export type Db = DatabaseSync

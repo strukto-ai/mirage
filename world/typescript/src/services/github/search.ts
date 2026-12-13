@@ -12,12 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { select } from '../../kit/index.ts'
-import type { GithubComment, GithubIssue, GithubPull } from '../../generated/github/index.js'
-import { DMMF } from './store.ts'
-import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
+import { select } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { API_PREFIXES } from './config.ts'
-import type { C } from './config.ts'
 import { combinedStatus } from './actions.ts'
 import { issueJson } from './issues.ts'
 import { pullJson } from './pulls.ts'
@@ -47,6 +44,7 @@ import {
 } from './http.ts'
 import { repoDate, simpleUser } from './repos.ts'
 import { languageOf } from './languages.ts'
+import type { GithubComment, GithubIssue, GithubPull } from './rows.ts'
 
 const TOKEN_RE = /[A-Za-z0-9_]+/g
 
@@ -138,7 +136,7 @@ function repoMatches(repo: RepoRow, q: Map<string, string[]>, language: string):
 // It is here at all because the alternative is a 404, and a caller reads that
 // as "no such repository": an agent looking for the fork it just made would
 // conclude it had not made one.
-async function searchRepos(ctx: Ctx<C>): Promise<Reply> {
+async function searchRepos(ctx: Ctx): Promise<Reply> {
   // Lowercased before it is split, so a login compares case-insensitively the
   // way GitHub's own do.
   const { words, qualifiers: q } = tokens((ctx.query.get('q') ?? '').toLowerCase())
@@ -188,7 +186,7 @@ async function searchRepos(ctx: Ctx<C>): Promise<Reply> {
 // so an exact login leads and the rest follow in login order, unless `sort`
 // asks for `followers`, `joined` or `repositories`. An empty `q` is refused
 // as code search's is.
-async function searchUsers(ctx: Ctx<C>): Promise<Reply> {
+async function searchUsers(ctx: Ctx): Promise<Reply> {
   const query = (ctx.query.get('q') ?? '').trim()
   if (query === '') return fail(422, 'Validation Failed')
   const { words, qualifiers: q } = tokens(query)
@@ -319,7 +317,7 @@ function fileMatches(query: CodeQuery, path: string, size: number): boolean {
 // query naming only missing repositories answers 200 with nothing. An empty
 // `q` is refused as live refuses
 // it, without the `errors` array, which no caller reads.
-async function searchCode(ctx: Ctx<C>): Promise<Reply> {
+async function searchCode(ctx: Ctx): Promise<Reply> {
   const query = (ctx.query.get('q') ?? '').trim()
   if (query === '') return fail(422, 'Validation Failed')
   const parsed = codeQuery(query)
@@ -416,14 +414,14 @@ function validatedSearch(handler: Handler): Handler {
   }
 }
 
-export function searchRoutes(): KitRoute<C>[] {
-  return everywhere<C>(API_PREFIXES, (p) => [
+export function searchRoutes(): Route[] {
+  return everywhere(API_PREFIXES, (p) => [
     route('GET', `${p}/meta`, async () => ({ status: 200, body: { installed_version: '3.16.0' } })),
-    route<C>('GET', `${p}/search/issues`, authedRoute(validatedSearch(searchIssues))),
-    route<C>('GET', `${p}/search/commits`, authedRoute(validatedSearch(searchCommits))),
-    route<C>('GET', `${p}/search/code`, authedRoute(searchCode)),
-    route<C>('GET', `${p}/search/repositories`, authedRoute(searchRepos)),
-    route<C>('GET', `${p}/search/users`, authedRoute(searchUsers)),
+    route('GET', `${p}/search/issues`, authedRoute(validatedSearch(searchIssues))),
+    route('GET', `${p}/search/commits`, authedRoute(validatedSearch(searchCommits))),
+    route('GET', `${p}/search/code`, authedRoute(searchCode)),
+    route('GET', `${p}/search/repositories`, authedRoute(searchRepos)),
+    route('GET', `${p}/search/users`, authedRoute(searchUsers)),
   ])
 }
 
@@ -431,7 +429,7 @@ function record(value: JsonValue): Record<string, JsonValue> {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value : {}
 }
 
-function searchReply(ctx: Ctx<C>, items: JsonValue[]): Reply {
+function searchReply(ctx: Ctx, items: JsonValue[]): Reply {
   const page = paged(ctx, items)
   if (page === null) return fail(422, 'Validation Failed')
   return {
@@ -523,7 +521,7 @@ function countMatches(value: number, query: string): boolean {
 // `is:locked` answers nothing. Milestones, projects, reactions, mentions and
 // reviews have no rows behind them, so those qualifiers are dropped, which
 // only ever widens.
-async function searchIssues(ctx: Ctx<C>): Promise<Reply> {
+async function searchIssues(ctx: Ctx): Promise<Reply> {
   const { words, qualifiers: q } = tokens(
     ctx.query.get('q') ?? '',
     ctx.query.get('advanced_search') === 'true',
@@ -536,7 +534,6 @@ async function searchIssues(ctx: Ctx<C>): Promise<Reply> {
     if (owners.length > 0 && !owners.includes(repo.owner.toLowerCase())) continue
     const issues = select<GithubIssue>(
       ctx.sql,
-      DMMF,
       'GithubIssue',
       '"tenant" = ? AND "repo" = ? ORDER BY "seq" DESC',
       ctx.tenant,
@@ -544,7 +541,6 @@ async function searchIssues(ctx: Ctx<C>): Promise<Reply> {
     )
     const pulls = select<GithubPull>(
       ctx.sql,
-      DMMF,
       'GithubPull',
       '"tenant" = ? AND "repo" = ? ORDER BY "seq" DESC',
       ctx.tenant,
@@ -552,7 +548,6 @@ async function searchIssues(ctx: Ctx<C>): Promise<Reply> {
     )
     const comments = select<GithubComment>(
       ctx.sql,
-      DMMF,
       'GithubComment',
       '"tenant" = ? AND "repo" = ?',
       ctx.tenant,
@@ -672,7 +667,7 @@ async function searchIssues(ctx: Ctx<C>): Promise<Reply> {
 }
 
 // Commit search reads only the default branch, as GitHub's does.
-async function searchCommits(ctx: Ctx<C>): Promise<Reply> {
+async function searchCommits(ctx: Ctx): Promise<Reply> {
   const { words, qualifiers: q } = tokens(ctx.query.get('q') ?? '')
   const owners = ownersOf(q)
   const items: Record<string, JsonValue>[] = []

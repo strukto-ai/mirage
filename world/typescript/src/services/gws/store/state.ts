@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { TICK_MS } from '../../../kit/index.ts'
-import type { Clock } from '../../../kit/index.ts'
+import { TICK_MS } from '../../../engine/index.ts'
+import type { Clock } from '../../../engine/index.ts'
 import type {
   CalendarEntry,
   CalendarEvent,
@@ -99,9 +99,9 @@ const DRIVE_ID_LENGTH: Readonly<Record<string, number>> = {
 // world is bounded by its fixture, so paying for the whole of it is the cheaper
 // side of that trade.
 //
-// The clock and the mint counters are gws's own here, not the kit's Clock and
+// The clock and the mint counters are gws's own here, not the engine's Clock and
 // Minter, because both have to survive into a template copy; see Meta and
-// Counter in services/gws/schema.prisma.
+// Counter in services/gws/schema.sql.
 export class GwsState {
   files = new Map<string, DriveItem>()
   drives = new Map<string, DriveEntry>()
@@ -189,7 +189,7 @@ export class GwsState {
     return n
   }
 
-  // Zero-padded per kind, a Drive file's to Drive's id length; the kit's own
+  // Zero-padded per kind, a Drive file's to Drive's id length; the engine's own
   // `{kind}_new_{n}` format has no padding, so the width is applied here
   // rather than through Minter.mint.
   nextId(kind: string): string {
@@ -205,7 +205,7 @@ export class GwsState {
     return `evt${String(this.next('event')).padStart(EVENT_ID_WIDTH, '0')}`
   }
 
-  // Frozen at the epoch with a +1s tick per touch, which is the kit Clock's
+  // Frozen at the epoch with a +1s tick per touch, which is the engine Clock's
   // arithmetic; only the storage differs.
   nowMs(): number {
     this.ticks += 1

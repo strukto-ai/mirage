@@ -24,9 +24,9 @@ import {
   parsePort,
   serve,
   start,
-} from '../kit/index.ts'
-import type { Announce, Fake, JsonValue, MinimalClient } from '../kit/index.ts'
-import { KitError } from '../kit/errors.ts'
+} from '../engine/index.ts'
+import type { Announce, Fake, JsonValue } from '../engine/index.ts'
+import { SimworldError } from '../engine/errors.ts'
 import { SRC } from '../paths.ts'
 import { dataReadme } from '../readme.ts'
 
@@ -45,11 +45,9 @@ export interface EntryOpts {
 }
 
 // What the registry knows of one service: how the launcher starts it beside
-// others, how a command line starts it alone, the schema its template is
-// built from and the README.md that schema makes (a service off the kit has
-// neither).
+// others, how a command line starts it alone and the README.md its schema
+// makes (a service off the engine has none).
 export interface Service {
-  schema?: string
   readme?: () => string
   launch: (opts: EntryOpts) => Promise<Instance>
   serve: (argv: string[]) => Promise<void>
@@ -59,19 +57,15 @@ export function portOf(extras: Record<string, JsonValue>, key: string): number {
   const v = extras[key]
   if (v === undefined) return 0
   if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 65535) {
-    throw new KitError(`${key} must be a port number, got ${JSON.stringify(v)}`)
+    throw new SimworldError(`${key} must be a port number, got ${JSON.stringify(v)}`)
   }
   return v
 }
 
-// A kit fake. `Fake<C>` is generic in its Prisma client, and those types differ
-// per service with no useful supertype, so a table holding them directly would
-// need a cast at every read. Closing over the concrete fake here erases the
-// parameter with no cast at all. A launcher entry names an arm's port
+// The service a fake on the engine makes. A launcher entry names an arm's port
 // `<name>Port`, and one it does not name takes an ephemeral port.
-function kit<C extends MinimalClient>(fake: Fake<C>): Service {
+function serviceOf(fake: Fake): Service {
   return {
-    schema: fake.config.schema,
     readme: () => dataReadme(fake),
     launch: async (o) => {
       const arms: Record<string, number> = {}
@@ -102,36 +96,37 @@ const WANDB_PORT = 5093
 const WANDB_TOKEN = 'WANDB_BASE_URL'
 
 // One line per service, each loading its fake only when asked for: a command
-// line that serves one fake imports that fake's generated client and no other.
+// line that serves one fake imports that fake and no other.
 // Every folder under services/ has a line here, which the launcher selftest
 // checks against the directory listing: a service added and forgotten here
 // could not be started at all, and nothing else would say so. notion is
 // hostable with the caveat that the vendored upstream MCP server beside it is
 // a separate process nothing here manages.
 const REGISTRY: Record<string, () => Promise<Service>> = {
-  airtable: async () => kit((await import('../services/airtable/fake.ts')).airtableFake),
-  box: async () => kit((await import('../services/box/fake.ts')).boxFake),
-  databricks: async () => kit((await import('../services/databricks/fake.ts')).databricksFake),
-  dify: async () => kit((await import('../services/dify/fake.ts')).difyFake),
-  discord: async () => kit((await import('../services/discord/fake.ts')).discordFake),
-  dropbox: async () => kit((await import('../services/dropbox/fake.ts')).dropboxFake),
-  gcs: async () => kit((await import('../services/gcs/fake.ts')).gcsFake),
-  github: async () => kit((await import('../services/github/fake.ts')).githubFake),
-  gws: async () => kit((await import('../services/gws/fake.ts')).gwsFake),
-  hf: async () => kit((await import('../services/hf/fake.ts')).hfFake),
-  'hf-hub': async () => kit((await import('../services/hf_hub/fake.ts')).hfHubFake),
-  http: async () => kit((await import('../services/http/fake.ts')).httpFake),
-  hubspot: async () => kit((await import('../services/hubspot/fake.ts')).hubspotFake),
-  linear: async () => kit((await import('../services/linear/fake.ts')).linearFake),
-  mail: async () => kit((await import('../services/mail/fake.ts')).mailFake),
-  mem0: async () => kit((await import('../services/mem0/fake.ts')).mem0Fake),
-  notion: async () => kit((await import('../services/notion/fake.ts')).notionFake),
-  onedrive: async () => kit((await import('../services/onedrive/fake.ts')).onedriveFake),
-  onenote: async () => kit((await import('../services/onenote/fake.ts')).onenoteFake),
-  outlook: async () => kit((await import('../services/outlook/fake.ts')).outlookFake),
-  slack: async () => kit((await import('../services/slack/fake.ts')).slackFake),
-  tavily: async () => kit((await import('../services/tavily/fake.ts')).tavilyFake),
-  trello: async () => kit((await import('../services/trello/fake.ts')).trelloFake),
+  airtable: async () => serviceOf((await import('../services/airtable/fake.ts')).airtableFake),
+  box: async () => serviceOf((await import('../services/box/fake.ts')).boxFake),
+  databricks: async () =>
+    serviceOf((await import('../services/databricks/fake.ts')).databricksFake),
+  dify: async () => serviceOf((await import('../services/dify/fake.ts')).difyFake),
+  discord: async () => serviceOf((await import('../services/discord/fake.ts')).discordFake),
+  dropbox: async () => serviceOf((await import('../services/dropbox/fake.ts')).dropboxFake),
+  gcs: async () => serviceOf((await import('../services/gcs/fake.ts')).gcsFake),
+  github: async () => serviceOf((await import('../services/github/fake.ts')).githubFake),
+  gws: async () => serviceOf((await import('../services/gws/fake.ts')).gwsFake),
+  hf: async () => serviceOf((await import('../services/hf/fake.ts')).hfFake),
+  'hf-hub': async () => serviceOf((await import('../services/hf_hub/fake.ts')).hfHubFake),
+  http: async () => serviceOf((await import('../services/http/fake.ts')).httpFake),
+  hubspot: async () => serviceOf((await import('../services/hubspot/fake.ts')).hubspotFake),
+  linear: async () => serviceOf((await import('../services/linear/fake.ts')).linearFake),
+  mail: async () => serviceOf((await import('../services/mail/fake.ts')).mailFake),
+  mem0: async () => serviceOf((await import('../services/mem0/fake.ts')).mem0Fake),
+  notion: async () => serviceOf((await import('../services/notion/fake.ts')).notionFake),
+  onedrive: async () => serviceOf((await import('../services/onedrive/fake.ts')).onedriveFake),
+  onenote: async () => serviceOf((await import('../services/onenote/fake.ts')).onenoteFake),
+  outlook: async () => serviceOf((await import('../services/outlook/fake.ts')).outlookFake),
+  slack: async () => serviceOf((await import('../services/slack/fake.ts')).slackFake),
+  tavily: async () => serviceOf((await import('../services/tavily/fake.ts')).tavilyFake),
+  trello: async () => serviceOf((await import('../services/trello/fake.ts')).trelloFake),
   wandb: async () => {
     const { startWandb } = await import('../services/wandb/fake.ts')
     const launch = async (o: EntryOpts): Promise<Instance> => {
@@ -179,7 +174,7 @@ export function knownFakes(): string[] {
 export async function loadService(name: string): Promise<Service> {
   const load = REGISTRY[name]
   if (load === undefined) {
-    throw new KitError(`no fake named ${name}. Known: ${knownFakes().join(', ')}`)
+    throw new SimworldError(`no fake named ${name}. Known: ${knownFakes().join(', ')}`)
   }
   return load()
 }

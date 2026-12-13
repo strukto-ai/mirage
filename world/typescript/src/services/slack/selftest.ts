@@ -21,8 +21,8 @@
 
 import { isDeepStrictEqual } from 'node:util'
 
-import { start } from '../../kit/index.ts'
-import type { JsonValue } from '../../kit/index.ts'
+import { start } from '../../engine/index.ts'
+import type { JsonValue } from '../../engine/index.ts'
 import { slackFake } from './fake.ts'
 import { matchesWords, parseQuery } from './query.ts'
 import { fixtures } from '../../paths.ts'

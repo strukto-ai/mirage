@@ -188,7 +188,7 @@ class ClockMock:
 
     async def run_clock(self, now: str) -> None:
         if self.refusing:
-            request = httpx.Request("POST", "http://mock/_kit/clock")
+            request = httpx.Request("POST", "http://mock/_world/clock")
             httpx.Response(503, request=request).raise_for_status()
         self.started.append(now)
 

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { JsonValue, Reply } from '../../kit/index.ts'
+import type { JsonValue, Reply } from '../../engine/index.ts'
 
 // A query option the fake does not read, refused as Graph refuses a bad one
 // rather than answered as if it were not there.

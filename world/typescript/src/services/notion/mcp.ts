@@ -12,17 +12,15 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { NotionDatabase, NotionPage } from '../../generated/notion/index.js'
-import { DMMF, type Db } from './store.ts'
+import { type Db } from './store.ts'
 import { createServer } from 'node:http'
 import type { Server } from 'node:http'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import type { CallToolRequest } from '@modelcontextprotocol/sdk/types.js'
 import { Server as McpServer } from '@modelcontextprotocol/sdk/server/index.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import { bindHost, DEFAULT_RUN, first, Router, select, start } from '../../kit/index.ts'
-import type { JsonValue, Reply } from '../../kit/index.ts'
-import type { C } from './config.ts'
+import { bindHost, DEFAULT_RUN, first, Router, select, start } from '../../engine/index.ts'
+import type { JsonValue, Reply } from '../../engine/index.ts'
 import { DEFAULT_API_VERSION, MAX_PAGE_SIZE } from './config.ts'
 import { notionFake } from './fake.ts'
 import { databaseRows, filterRefusal, searchResults } from './search.ts'
@@ -41,12 +39,13 @@ import {
   pageOf,
 } from './wire.ts'
 import { deleteBlock } from './writes.ts'
+import type { NotionDatabase, NotionPage } from './rows.ts'
 
 // The tool surface has exactly one mutation, and it takes the same queue every
-// REST mutation takes rather than a second rule. An empty Router is the kit's
+// REST mutation takes rather than a second rule. An empty Router is the engine's
 // queue with no routes attached, which is cheaper than a private copy of the
 // same six lines and cannot drift from it.
-const queue = new Router<C>([])
+const queue = new Router([])
 
 // A tool answers with a payload or throws; a refusal the REST arm would send
 // as a 400 is thrown in its own words.
@@ -68,7 +67,6 @@ async function toolPayload(db: Db, tenant: string, name: string, args: Json): Pr
     const id = String(args.page_id)
     const row = first<NotionPage>(
       db,
-      DMMF,
       'NotionPage',
       '"tenant" = ? AND "id" = ?',
       ws,
@@ -81,7 +79,6 @@ async function toolPayload(db: Db, tenant: string, name: string, args: Json): Pr
     const id = String(args.database_id)
     const row = first<NotionDatabase>(
       db,
-      DMMF,
       'NotionDatabase',
       '"tenant" = ? AND "id" = ?',
       ws,
@@ -96,26 +93,14 @@ async function toolPayload(db: Db, tenant: string, name: string, args: Json): Pr
   }
   if (name === 'API-retrieve-a-data-source') {
     const id = String(args.data_source_id)
-    const all = select<NotionDatabase>(
-      db,
-      DMMF,
-      'NotionDatabase',
-      '"tenant" = ?',
-      ws,
-    ) as DatabaseRow[]
+    const all = select<NotionDatabase>(db, 'NotionDatabase', '"tenant" = ?', ws) as DatabaseRow[]
     const owner = databaseIdOf(id, all)
     const row = owner === null ? null : all.find((one) => one.id === owner)
     if (row === undefined || row === null) throw new Error(`mock notion: unknown data source ${id}`)
     return dataSourceJson(row)
   }
   if (name === 'API-post-data-source-query') {
-    const all = select<NotionDatabase>(
-      db,
-      DMMF,
-      'NotionDatabase',
-      '"tenant" = ?',
-      ws,
-    ) as DatabaseRow[]
+    const all = select<NotionDatabase>(db, 'NotionDatabase', '"tenant" = ?', ws) as DatabaseRow[]
     const owner = databaseIdOf(String(args.data_source_id), all)
     if (owner === null) throw new Error(`mock notion: unknown data source`)
     const refused = filterRefusal(args.filter)
@@ -160,7 +145,7 @@ function buildMcpServer(db: Db, tenant: string): McpServer {
   return server
 }
 
-// One kit runtime, serving MCP instead of REST. The tenant is the fake's own
+// One engine runtime, serving MCP instead of REST. The tenant is the fake's own
 // default, which is the token both this and the REST arm authenticate with, so
 // a parity run compares two views of ONE seeded workspace.
 export async function startMockMcpServer(fixtureRoot: string): Promise<{

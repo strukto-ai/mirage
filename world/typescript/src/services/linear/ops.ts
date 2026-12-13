@@ -13,26 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { SQLInputValue } from 'node:sqlite'
-import type {
-  Comment,
-  Cycle,
-  Document,
-  Issue,
-  IssueHistory,
-  IssueRelation,
-  Label,
-  Project,
-  Team,
-  WorkflowState,
-  User,
-} from '../../generated/linear/index.js'
-import { all, exec, one } from '../../kit/sql.ts'
-import { stem } from '../../kit/words.ts'
-import type { Ctx } from '../../kit/route.ts'
-import type { JsonValue, Reply } from '../../kit/types.ts'
+import { all, exec, one } from '../../engine/sql.ts'
+import { stem } from '../../engine/words.ts'
+import type { Ctx } from '../../engine/route.ts'
+import type { JsonValue, Reply } from '../../engine/types.ts'
 import { URL_KEY, WRITE_STAMP } from './config.ts'
 import { slugOf } from './slug.ts'
-import type { C } from './config.ts'
 import {
   commentNode,
   connection,
@@ -73,11 +59,24 @@ import {
   usersWhere,
   writeLabelLinks,
 } from './world.ts'
+import type {
+  Comment,
+  Cycle,
+  Document,
+  Issue,
+  IssueHistory,
+  IssueRelation,
+  Label,
+  Project,
+  Team,
+  User,
+  WorkflowState,
+} from './rows.ts'
 
 // The raw `variables` value, not a parsed dict. `op_teams` ignored it, so a
 // variables of `[1]` answered 200 there and 500 in every other op; opening the
 // dict inside each op that reads one keeps that.
-export type Op = (ctx: Ctx<C>, vars: JsonValue | undefined) => Promise<Reply>
+export type Op = (ctx: Ctx, vars: JsonValue | undefined) => Promise<Reply>
 
 export function dataReply(payload: Record<string, JsonValue>): Reply {
   return { status: 200, body: { data: payload } }
@@ -112,7 +111,7 @@ export function plainLabels(labelIds: JsonValue[]): string[] | null {
 // Stage a supplied label list against both stores: the link table gets it when
 // every element is a string, and the overlay gets it otherwise.
 export async function applyLabels(
-  ctx: Ctx<C>,
+  ctx: Ctx,
   raw: RawMap,
   issueId: string,
   labelIds: JsonValue[],
@@ -124,11 +123,11 @@ export async function applyLabels(
 }
 
 // The issues `where` selects within the tenant.
-function issuesWhere(ctx: Ctx<C>, where: string, ...params: SQLInputValue[]): Issue[] {
+function issuesWhere(ctx: Ctx, where: string, ...params: SQLInputValue[]): Issue[] {
   return all<Issue>(ctx.sql, `${ISSUE} WHERE tenant = ? AND ${where}`, ctx.tenant, ...params)
 }
 
-function relationsWhere(ctx: Ctx<C>, where: string, ...params: SQLInputValue[]): IssueRelation[] {
+function relationsWhere(ctx: Ctx, where: string, ...params: SQLInputValue[]): IssueRelation[] {
   return all<IssueRelation>(
     ctx.sql,
     `${RELATION} WHERE tenant = ? AND ${where}`,
@@ -253,7 +252,7 @@ export const teamDocuments: Op = async (ctx, vars) => {
   })
 }
 
-async function issueById(ctx: Ctx<C>, id: string | null): Promise<Issue | null> {
+async function issueById(ctx: Ctx, id: string | null): Promise<Issue | null> {
   if (id === null) return null
   return issuesWhere(ctx, '(id = ? OR identifier = ?) LIMIT 1', id, id)[0] ?? null
 }
@@ -507,7 +506,7 @@ const CREATE_REFS = [
 ] as const
 
 // The workspace's url key: the fixture's organization, else config's.
-function urlKeyOf(ctx: Ctx<C>): string {
+function urlKeyOf(ctx: Ctx): string {
   const org = one<{ urlKey: string }>(
     ctx.sql,
     'SELECT urlKey FROM Organization WHERE tenant = ?',
@@ -517,7 +516,7 @@ function urlKeyOf(ctx: Ctx<C>): string {
 }
 
 // How Linear links an issue: https://linear.app/<urlKey>/issue/<KEY>/<slug>.
-function issueUrl(ctx: Ctx<C>, identifier: string, title: string): string {
+function issueUrl(ctx: Ctx, identifier: string, title: string): string {
   const slug = slugOf(title)
   const base = `https://linear.app/${urlKeyOf(ctx)}/issue/${identifier}`
   return slug === '' ? base : `${base}/${slug}`
@@ -526,7 +525,7 @@ function issueUrl(ctx: Ctx<C>, identifier: string, title: string): string {
 // Where Linear files an issue made with no state: the team's default state,
 // its first backlog state, or its first unstarted one when it keeps no
 // backlog.
-function defaultStateOf(ctx: Ctx<C>, teamId: string): string | null {
+function defaultStateOf(ctx: Ctx, teamId: string): string | null {
   for (const type of ['backlog', 'unstarted']) {
     const found = one<{ id: string }>(
       ctx.sql,
@@ -790,7 +789,7 @@ function displayIssue(value: Issue | null): JsonValue {
   return value === null ? null : { id: value.id, identifier: value.identifier, title: value.title }
 }
 
-async function relationNode(ctx: Ctx<C>, row: IssueRelation): Promise<JsonValue> {
+async function relationNode(ctx: Ctx, row: IssueRelation): Promise<JsonValue> {
   const source = await issueById(ctx, row.issueId)
   const target = await issueById(ctx, row.relatedIssueId)
   return {
@@ -802,7 +801,7 @@ async function relationNode(ctx: Ctx<C>, row: IssueRelation): Promise<JsonValue>
 }
 
 async function relationPage(
-  ctx: Ctx<C>,
+  ctx: Ctx,
   vars: JsonValue | undefined,
   incoming: boolean,
 ): Promise<JsonValue> {

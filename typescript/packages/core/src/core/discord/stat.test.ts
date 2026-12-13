@@ -14,7 +14,7 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { ContentType, FileType, type FileStat } from '../../types.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { ALICE, DAY, DiscordGuild, GENERAL, GUILDS } from '../../../tests/core/discord/guild.ts'
 import { mountDiscord } from '../../../tests/workspace/fixtures/chat_fixture.ts'
 import { snowflakeToIso } from './entry.ts'

@@ -12,9 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { RUN_QUERY, rangeHeaderOf, stripSlash } from '../../kit/index.ts'
-import type { Ctx, Headers, JsonValue, Reply } from '../../kit/index.ts'
-import type { C } from './config.ts'
+import { RUN_QUERY, rangeHeaderOf, stripSlash } from '../../engine/index.ts'
+import type { Ctx, Headers, JsonValue, Reply } from '../../engine/index.ts'
 import { serveHash } from './xet.ts'
 
 export interface HfObject {
@@ -41,7 +40,7 @@ export function notFound(): Reply {
 /**
  * A body reply for a content route, clamping a `Range` instead of refusing it.
  *
- * This is the one place a fake in this repo does NOT use the kit's `rangeReply`,
+ * This is the one place a fake in this repo does NOT use the engine's `rangeReply`,
  * and the difference is the whole reason it exists: `rangeReply` answers 416
  * when the first byte asked for is at or past EOF, which is what RFC 7233 says
  * and what a real CDN does, and opendal's hf service reads that 416 as a
@@ -82,10 +81,10 @@ export function clampedReply(headers: Headers, content: Uint8Array, contentRange
  * link built here addresses content by hash, and content is not tenanted.
  *
  * Args:
- *   ctx (Ctx<C>): the request being answered.
+ *   ctx (Ctx): the request being answered.
  *   path (string): the absolute path to link to.
  */
-export function selfUrl(ctx: Ctx<C>, path: string): string {
+export function selfUrl(ctx: Ctx, path: string): string {
   const q = new URLSearchParams({ [RUN_QUERY]: ctx.run })
   return `${ctx.url.origin}${path}?${q.toString()}`
 }

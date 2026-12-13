@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Headers, JsonValue, Reply } from '../../../kit/index.ts'
+import type { Headers, JsonValue, Reply } from '../../../engine/index.ts'
 
 export function ok(body: JsonValue): Reply {
   return { status: 200, body }
@@ -81,7 +81,7 @@ export function media(content: Buffer, range: string): Reply {
 }
 
 // The 404 the old single-function router ended with, kept verbatim so a
-// backend that reads the message still reads the same words. The kit's own
+// backend that reads the message still reads the same words. The engine's own
 // `unrouted` covers a path no route matched at all; this one covers a path
 // that matched a route whose in-segment verb suffix is not one gws serves.
 export function unknownRoute(method: string, path: string): Reply {
@@ -89,7 +89,7 @@ export function unknownRoute(method: string, path: string): Reply {
 }
 
 // A verb spelled as a suffix inside the last path segment
-// (`/v1/documents/<id>:batchUpdate`). The kit's path compiler reads `:name`
+// (`/v1/documents/<id>:batchUpdate`). The engine's path compiler reads `:name`
 // as a parameter, so a route declares one param for the whole segment and
 // peels the verb here.
 export function verbOf(target: string, verb: string): string | null {

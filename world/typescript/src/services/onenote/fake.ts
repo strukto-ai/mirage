@@ -12,15 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { Prisma, PrismaClient } from '../../generated/onenote/index.js'
-import type { Dmmf, Fake } from '../../kit/index.ts'
-import { config, type C } from './config.ts'
+import type { Fake } from '../../engine/index.ts'
+import { config } from './config.ts'
 import { onenoteRoutes } from './routes.ts'
 
-export const onenoteFake: Fake<C> = {
+export const onenoteFake: Fake = {
   config,
-  client: PrismaClient,
-  dmmf: Prisma.dmmf as unknown as Dmmf,
   seedRoots: {
     notebooks: 'OneNoteNotebook',
     sectionGroups: 'OneNoteSectionGroup',

@@ -24,7 +24,7 @@ vi.mock('./api.ts', async () => {
 import { DropboxAccessor } from '../../accessor/dropbox.ts'
 import { PathSpec } from '../../types.ts'
 import { DropboxAccount } from '../../../tests/core/dropbox/account.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import * as api from './api.ts'
 import { DropboxApiError, type DropboxTokenManager } from './client.ts'
 import { copy, dirCopy } from './copy.ts'

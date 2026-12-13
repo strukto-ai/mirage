@@ -18,7 +18,7 @@ import pytest_asyncio
 
 from mirage.accessor.hubspot import HubSpotAccessor
 from mirage.core.hubspot.config import HubSpotConfig
-from tests.fixtures.kit_fake import Run
+from tests.fixtures.simworld_server import Run
 
 
 @pytest_asyncio.fixture

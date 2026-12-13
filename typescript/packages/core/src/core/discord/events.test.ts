@@ -14,7 +14,7 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { FileChangeKind, PathSpec, type JsonValue } from '../../types.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { DiscordGuild } from '../../../tests/core/discord/guild.ts'
 import { snowflakeAt } from './history.ts'
 import { DiscordEventHook } from './events.ts'

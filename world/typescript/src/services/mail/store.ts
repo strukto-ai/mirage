@@ -13,12 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync } from 'node:sqlite'
-import { BYTES, all, bytes, exec, one } from '../../kit/index.ts'
+import { BYTES, all, bytes, exec, one } from '../../engine/index.ts'
 import { INBOX } from './config.ts'
 import { parseSource, type SearchMsg } from './search.ts'
 
-// The run's file over node:sqlite (kit sql.ts), on the tables
-// prisma/mail.prisma declares.
+// The run's file over node:sqlite (engine sql.ts), on the tables schema.sql
+// declares.
 export type Db = DatabaseSync
 
 const MAILBOX = 'SELECT tenant, name, uidNext, uidValidity, seq FROM MailMailbox'
@@ -70,7 +70,7 @@ export async function mailboxesOf(db: Db, tenant: string): Promise<MailboxRow[]>
 }
 
 // UIDVALIDITY a DELETE reserved for whatever CREATE remakes the name. Keyed
-// by the run's connection, which the kit pool caches per run and whose database
+// by the run's connection, which the engine pool caches per run and whose database
 // file lives in a per-process temp root, so the reservation is exactly as
 // durable as the rows it protects.
 const reservedValidity = new WeakMap<Db, Map<string, number>>()
@@ -96,7 +96,7 @@ export async function createMailbox(db: Db, tenant: string, name: string): Promi
   return made
 }
 
-// Throws when nothing matched, as Prisma's update and delete did.
+// Throws when nothing matched.
 function changeOne(db: Db, sql: string, ...params: (string | number)[]): void {
   if (exec(db, sql, ...params) === 0) throw new Error('mail fake: no row matched')
 }

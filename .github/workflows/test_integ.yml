@@ -376,7 +376,7 @@ jobs:
               - 'integ/runtime/**'
               - 'integ/fixtures/runtime/**'
               - 'integ/server/monty_remote/**'
-              - 'world/typescript/src/{kit,launcher,services/gws}/**'
+              - 'world/typescript/src/{engine,launcher,services/gws}/**'
               - 'world/typescript/src/*.ts'
               - 'world/typescript/package.json'
               - 'world/python/**'
@@ -731,11 +731,6 @@ jobs:
           path: typescript/packages
       - name: Interrupt real HTTP executions on both hosts
         run: ./python/.venv/bin/python integ/interrupt/run.py
-      - name: Generate the Slack fixture client
-        working-directory: world/typescript
-        env:
-          MIRAGEWORLD_DB_URL: file:/tmp/mirage-hosting-schema.db
-        run: pnpm exec prisma generate --schema src/services/slack/schema.prisma
       - name: Start MinIO
         run: |
           docker run -d --name minio-hosting -p 127.0.0.1:9000:9000 \
@@ -866,10 +861,6 @@ jobs:
         with:
           name: integ-typescript-dist
           path: typescript/packages
-      # The launcher imports every fake, so every fake's client is generated.
-      - name: Generate the fakes' Prisma clients
-        working-directory: world/typescript
-        run: pnpm run prisma:clients
       # The test worker runs the Cloudflare package's source, whose Monty
       # bundle is generated.
       - name: Bundle the Cloudflare package's Monty runtime
@@ -1060,11 +1051,7 @@ jobs:
           MIRAGE_QUICKJS_HOME: /tmp/quickjs
         run: pnpm exec tsx browser/run.ts
 
-      - name: Generate the fakes' Prisma clients
-        working-directory: world/typescript
-        run: pnpm run prisma:clients
-
-      - name: Start fake Notion API (Prisma)
+      - name: Start fake Notion API
         working-directory: integ
         run: |
           nohup ./node_modules/.bin/tsx ../world/typescript/src/cli.ts serve notion --fixture-root fixtures --port 5091 > /tmp/notionsrv.log 2>&1 &
@@ -1243,7 +1230,7 @@ jobs:
       # those), and prints each target's time at the end, which is what to
       # read before changing --procs, the shard count or that table. The
       # http facet rides the same split: its fixture server is a TypeScript
-      # kit fake the adapter starts, and this python-host job already has
+      # fake the adapter starts, and this python-host job already has
       # node for it.
       - name: Run declarative battery (python hosts)
         env:
@@ -1570,7 +1557,7 @@ jobs:
         if: failure()
         run: tail -200 "$RUNNER_TEMP/drive9.log"
 
-      - name: Start fake Notion API (Prisma)
+      - name: Start fake Notion API
         if: ${{ !cancelled() }}
         working-directory: integ
         run: |
@@ -2271,10 +2258,7 @@ jobs:
       - name: Start Google Drive for runtime cases
         if: env.NEEDS_GDRIVE == '1'
         working-directory: world/typescript
-        env:
-          MIRAGEWORLD_DB_URL: file:/tmp/mirage-generate.db
         run: |
-          pnpm exec prisma generate --schema src/services/gws/schema.prisma
           nohup pnpm exec tsx src/cli.ts serve gws --port 19999 \
             --fixture-root ../../integ/fixtures > /tmp/gws-runtime.log 2>&1 &
           for i in $(seq 1 30); do
@@ -2814,15 +2798,6 @@ jobs:
           name: integ-typescript-dist
           path: typescript/packages
 
-      # Every kit fake imports a generated Prisma client out of world/typescript/src/generated/,
-      # which is gitignored, so all of them have to exist before any fake in
-      # this job starts. One step rather than one per fake: letting a fake rely
-      # on an earlier fake's step to have generated its client couples the two
-      # through an `if:` guard that nothing states.
-      - name: Generate the fakes' Prisma clients
-        working-directory: world/typescript
-        run: pnpm run prisma:clients
-
       # Pre-commit runs this gate on every push and pull request. A manual
       # Integ dispatch has no companion Pre-commit run, so keep it here then.
       - name: Check cross-mount command coverage
@@ -2842,16 +2817,16 @@ jobs:
             'cd integ && pnpm run airtable:atlas'
 
       # The same argument one level down. gate_selftest asserts the runner
-      # fails when it tests nothing; this asserts the kit the fakes are built
+      # fails when it tests nothing; this asserts the engine the fakes are built
       # on still keeps its promises, none of which the battery can reach: no
       # corpus case sends a run or tenant header, and the runner awaits one
       # case at a time within a target, so tenant isolation and the write
       # queue are what keep two concurrent targets from reading each other
       # once --target-jobs is above one, and no corpus case can reach them
       # from the inside.
-      - name: Assert the mock-server kit (run/tenant isolation, seeder, queue)
+      - name: Assert the engine (run/tenant isolation, seeder, queue)
         working-directory: world/typescript
-        run: pnpm run selftest kit
+        run: pnpm run selftest engine
 
       # Same reason one fake down. Listing and search are HTTP surface with no
       # client inside mirage: the `hf` CLI has no `models ls` verb and a mount
@@ -2915,7 +2890,7 @@ jobs:
 
       # gws is the opposite case: the battery drives its seven surfaces harder
       # than anything else here, and sees none of what this asserts. Everything
-      # below the surfaces changed when gws moved onto the kit's store -- state
+      # below the surfaces changed when gws moved onto the engine's store -- state
       # between requests, a /reset scoped to the tenants it names, a fresh run
       # served by copying a seeded template -- and the corpus, which resets once
       # and then talks to one run as one tenant, cannot tell any of it apart.

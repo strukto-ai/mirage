@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { Router, rangeReply, route } from '../../kit/index.ts'
-import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
-import { DEFAULT_DRIVE, DRIVE_BYTES, SITE_ID, SITE_NAME, type C } from './config.ts'
+import { Router, rangeReply, route } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
+import { DEFAULT_DRIVE, DRIVE_BYTES, SITE_ID, SITE_NAME } from './config.ts'
 import {
   baseName,
   dirName,
@@ -61,31 +61,31 @@ import {
 } from './store.ts'
 import type { Ctx0 } from './store.ts'
 
-function base(ctx: Ctx<C>): Ctx0 {
+function base(ctx: Ctx): Ctx0 {
   return { db: ctx.sql, tenant: ctx.tenant, clock: ctx.clock, minter: ctx.minter }
 }
 
-function stamp(ctx: Ctx<C>): string {
+function stamp(ctx: Ctx): string {
   return ctx.clock.nowIso(false)
 }
 
 // The drive root's created and modified time: the run's epoch, before the
 // first write. Reading it never ticks the clock, so rendering a folder moves
 // no later write's time.
-function rootStamp(ctx: Ctx<C>): string {
+function rootStamp(ctx: Ctx): string {
   return new Date(ctx.clock.snapshot().baseMs).toISOString().replace(/\.\d{3}Z$/, 'Z')
 }
 
 // Real Graph defaults to "fail" for copy, move and folder creation. The
 // permissive blind-overwrite the fake used to do masked real client bugs.
-function conflictBehavior(ctx: Ctx<C>): string {
+function conflictBehavior(ctx: Ctx): string {
   return ctx.query.get('@microsoft.graph.conflictBehavior') ?? 'fail'
 }
 
 // The origin a minted URL starts from, with the run's path when the caller
 // reached the fake under one, so a download, monitor or delta link it
 // follows later lands in the same run rather than the default one.
-function baseOf(ctx: Ctx<C>): string {
+function baseOf(ctx: Ctx): string {
   return `${ctx.url.origin}${ctx.runPrefix}`
 }
 
@@ -96,10 +96,10 @@ function baseOf(ctx: Ctx<C>): string {
 // That is right -- real Graph pre-authenticates all three -- so the account
 // they belong to has to be baked into the URL, exactly as the vendor bakes a
 // signature into its own. Reading `ctx.tenant` in these handlers would read
-// the default account and answer another caller's data. The kit's `_tenant`
+// the default account and answer another caller's data. The engine's `_tenant`
 // names it too, so a test's request list sees the request under the account
 // that minted it.
-function minted(ctx: Ctx<C>, kind: string, rest: string): string {
+function minted(ctx: Ctx, kind: string, rest: string): string {
   const tenant = encodeURIComponent(ctx.tenant)
   return `${baseOf(ctx)}/${kind}/${tenant}/${rest}?_tenant=${tenant}`
 }
@@ -111,7 +111,7 @@ async function sites(): Promise<Reply> {
   }
 }
 
-async function siteDrives(ctx: Ctx<C>): Promise<Reply> {
+async function siteDrives(ctx: Ctx): Promise<Reply> {
   const keys = await drives(ctx.sql, ctx.tenant)
   const all = keys.includes(DEFAULT_DRIVE) ? keys : [DEFAULT_DRIVE, ...keys]
   return { status: 200, body: { value: all.map((key) => ({ id: key, name: key })) } }
@@ -124,7 +124,7 @@ async function siteDrives(ctx: Ctx<C>): Promise<Reply> {
 // cross a socket now that the server is shared, so it is a route. It stays a
 // declaration rather than becoming implicit-on-touch, because an unknown drive
 // answering 404 is the behavior the client is written against.
-async function declareDrive(ctx: Ctx<C>): Promise<Reply> {
+async function declareDrive(ctx: Ctx): Promise<Reply> {
   const key = ctx.params.drive ?? ''
   if (key === '') return notFound()
   await addDrive(base(ctx), key)
@@ -133,7 +133,7 @@ async function declareDrive(ctx: Ctx<C>): Promise<Reply> {
 
 // A drive's own resource: its quota facet counts the bytes every stored file
 // holds against a Basic account's storage.
-async function driveInfo(ctx: Ctx<C>, drive: string): Promise<Reply> {
+async function driveInfo(ctx: Ctx, drive: string): Promise<Reply> {
   const used = await folderSize(ctx.sql, ctx.tenant, drive, '')
   return {
     status: 200,
@@ -151,7 +151,7 @@ async function driveInfo(ctx: Ctx<C>, drive: string): Promise<Reply> {
   }
 }
 
-async function download(ctx: Ctx<C>): Promise<Reply> {
+async function download(ctx: Ctx): Promise<Reply> {
   const row = await fileAt(
     ctx.sql,
     ctx.params.tenant ?? '',
@@ -162,7 +162,7 @@ async function download(ctx: Ctx<C>): Promise<Reply> {
   return rangeReply(ctx.headers, row.content)
 }
 
-async function monitor(ctx: Ctx<C>): Promise<Reply> {
+async function monitor(ctx: Ctx): Promise<Reply> {
   const payload = await monitorPayload(ctx.sql, ctx.params.tenant ?? '', ctx.params.token ?? '')
   return {
     status: 200,
@@ -173,7 +173,7 @@ async function monitor(ctx: Ctx<C>): Promise<Reply> {
 // Chunks are assumed sequential; real upload sessions also support a status
 // GET, DELETE (cancel), expiration and 416 on overlapping ranges, none of
 // which the client exercises.
-async function uploadChunk(ctx: Ctx<C>): Promise<Reply> {
+async function uploadChunk(ctx: Ctx): Promise<Reply> {
   const tenant = ctx.params.tenant ?? ''
   const token = ctx.params.token ?? ''
   const session = await uploadAt(ctx.sql, tenant, token)
@@ -204,7 +204,7 @@ async function uploadChunk(ctx: Ctx<C>): Promise<Reply> {
   return { status: 201, body: await fileItem(ctx.sql, tenant, baseOf(ctx), row) }
 }
 
-async function createUpload(ctx: Ctx<C>, drive: string, path: string): Promise<Reply> {
+async function createUpload(ctx: Ctx, drive: string, path: string): Promise<Reply> {
   const body = ctx.body.length === 0 ? {} : objOf(ctx.json())
   const item = objOf(body.item)
   const n = ctx.minter.next('upload')
@@ -225,7 +225,7 @@ async function createUpload(ctx: Ctx<C>, drive: string, path: string): Promise<R
   }
 }
 
-async function mkdir(ctx: Ctx<C>, drive: string, parent: string): Promise<Reply> {
+async function mkdir(ctx: Ctx, drive: string, parent: string): Promise<Reply> {
   const p = norm(parent)
   if (p !== '' && !(await dirAt(ctx.sql, ctx.tenant, drive, p))) return notFound()
   const body = objOf(ctx.json())
@@ -256,13 +256,13 @@ async function mkdir(ctx: Ctx<C>, drive: string, parent: string): Promise<Reply>
 // An update or delete held with If-Match runs only while the file still
 // carries the eTag (or cTag) named; Graph answers 412 otherwise. A folder
 // renders no eTag here, so none is held.
-function staleIfMatch(ctx: Ctx<C>, file: { etag: string; ctag: string } | null): Reply | null {
+function staleIfMatch(ctx: Ctx, file: { etag: string; ctag: string } | null): Reply | null {
   const want = ctx.headers['if-match']
   if (want === undefined || file === null || want === file.etag || want === file.ctag) return null
   return preconditionFailed()
 }
 
-async function patchItem(ctx: Ctx<C>, drive: string, item: string): Promise<Reply> {
+async function patchItem(ctx: Ctx, drive: string, item: string): Promise<Reply> {
   const p = norm(item)
   const file = await fileAt(ctx.sql, ctx.tenant, drive, p)
   const isFile = file !== null
@@ -291,7 +291,7 @@ async function patchItem(ctx: Ctx<C>, drive: string, item: string): Promise<Repl
   return { status: 200, body: await folderItem(ctx.sql, ctx.tenant, drive, dest, rootStamp(ctx)) }
 }
 
-async function copyItem(ctx: Ctx<C>, drive: string, item: string): Promise<Reply> {
+async function copyItem(ctx: Ctx, drive: string, item: string): Promise<Reply> {
   const p = norm(item)
   const src = await fileAt(ctx.sql, ctx.tenant, drive, p)
   const isFile = src !== null
@@ -331,7 +331,7 @@ async function copyItem(ctx: Ctx<C>, drive: string, item: string): Promise<Reply
   return { status: 202, headers: { Location: minted(ctx, 'monitor', token) } }
 }
 
-async function childrenOf(ctx: Ctx<C>, drive: string, item: string): Promise<Reply> {
+async function childrenOf(ctx: Ctx, drive: string, item: string): Promise<Reply> {
   const p = norm(item)
   if (p !== '' && !(await dirAt(ctx.sql, ctx.tenant, drive, p))) return notFound()
   const value = await childItems(ctx.sql, ctx.tenant, baseOf(ctx), drive, p, rootStamp(ctx))
@@ -339,7 +339,7 @@ async function childrenOf(ctx: Ctx<C>, drive: string, item: string): Promise<Rep
 }
 
 async function versionContent(
-  ctx: Ctx<C>,
+  ctx: Ctx,
   drive: string,
   item: string,
   versionId: string,
@@ -359,12 +359,7 @@ function wholeWordHit(query: string, text: string): boolean {
 // Graph's driveItem search over a folder's subtree: an item whose name holds
 // the text, or whose content holds it as a whole word, case-insensitively, as
 // the Box and Dropbox fakes match.
-async function searchItems(
-  ctx: Ctx<C>,
-  drive: string,
-  item: string,
-  action: string,
-): Promise<Reply> {
+async function searchItems(ctx: Ctx, drive: string, item: string, action: string): Promise<Reply> {
   const p = norm(item)
   if (p !== '' && !(await dirAt(ctx.sql, ctx.tenant, drive, p))) return notFound()
   const quoted = /^search\(q='(.*)'\)$/s.exec(action)?.[1]
@@ -394,7 +389,7 @@ async function searchItems(
 // and every folder and file under it, each once, the way personal OneDrive
 // answers both `root/delta` and `root:/path:/delta`. A feed started below the
 // root lists only the changes under its folder.
-async function delta(ctx: Ctx<C>, drive: string, folder: string): Promise<Reply> {
+async function delta(ctx: Ctx, drive: string, folder: string): Promise<Reply> {
   const scope = norm(folder)
   if (scope !== '' && !(await dirAt(ctx.sql, ctx.tenant, drive, scope))) return notFound()
   const token = ctx.query.get('token')
@@ -429,7 +424,7 @@ async function delta(ctx: Ctx<C>, drive: string, folder: string): Promise<Reply>
 }
 
 // An item by the id the renderer gave it, null when it is gone.
-async function itemById(ctx: Ctx<C>, drive: string, id: string): Promise<JsonValue | null> {
+async function itemById(ctx: Ctx, drive: string, id: string): Promise<JsonValue | null> {
   const file = await fileById(ctx.sql, ctx.tenant, drive, id)
   if (file !== null) return fileItem(ctx.sql, ctx.tenant, baseOf(ctx), file)
   let path: string | null = null
@@ -439,7 +434,7 @@ async function itemById(ctx: Ctx<C>, drive: string, id: string): Promise<JsonVal
   return folderItem(ctx.sql, ctx.tenant, drive, path, rootStamp(ctx))
 }
 
-async function driveOp(ctx: Ctx<C>, method: string, drive: string, rest: string): Promise<Reply> {
+async function driveOp(ctx: Ctx, method: string, drive: string, rest: string): Promise<Reply> {
   if (!(await hasDrive(ctx.sql, ctx.tenant, drive))) return notFound()
   if (method === 'GET' && rest === 'root/delta') return delta(ctx, drive, '')
   if (method === 'GET' && rest.startsWith('items/')) {
@@ -492,7 +487,7 @@ async function driveOp(ctx: Ctx<C>, method: string, drive: string, rest: string)
 // one reply. Graph runs at most twenty requests in a batch.
 const BATCH_LIMIT = 20
 
-async function batch(ctx: Ctx<C>): Promise<Reply> {
+async function batch(ctx: Ctx): Promise<Reply> {
   const requests = objOf(ctx.json()).requests
   const asked = Array.isArray(requests) ? requests : []
   if (asked.length > BATCH_LIMIT) {
@@ -530,24 +525,19 @@ async function batch(ctx: Ctx<C>): Promise<Reply> {
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
 
-// The kit dispatches by (method, path) and Graph puts five methods on the same
+// The engine dispatches by (method, path) and Graph puts five methods on the same
 // item URL, so each shape is registered once per method with the method closed
 // over. The alternative -- one catch-all route -- would give up the router's
 // own 405/404 distinction and its per-route write queueing.
-function driveShape(path: string, driveOf: (ctx: Ctx<C>) => string): KitRoute<C>[] {
+function driveShape(path: string, driveOf: (ctx: Ctx) => string): Route[] {
   return METHODS.map((method) =>
-    route<C>(
-      method,
-      path,
-      async (ctx) => driveOp(ctx, method, driveOf(ctx), ctx.params.rest ?? ''),
-      {
-        write: method !== 'GET',
-      },
-    ),
+    route(method, path, async (ctx) => driveOp(ctx, method, driveOf(ctx), ctx.params.rest ?? ''), {
+      write: method !== 'GET',
+    }),
   )
 }
 
-export function onedriveRoutes(): KitRoute<C>[] {
+export function onedriveRoutes(): Route[] {
   return [
     route('GET', '/sites', sites),
     route('POST', '/$batch', batch),

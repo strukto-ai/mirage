@@ -25,7 +25,7 @@ from yarl import URL
 
 from mirage.accessor.github import GitHubAccessor, GitHubAccount
 from mirage.core.github.config import GhConfig, GitHubConfig
-from tests.fixtures.kit_fake import Run
+from tests.fixtures.simworld_server import Run
 
 TOKEN = "unit"
 OWNER = "integ-user"
@@ -368,7 +368,7 @@ class GitHubRepo:
         with its ``q``, GraphQL ``graphql`` with the oids it asked joined
         by commas, and the repository ``repo``; any other request is
         named by its method and route."""
-        listed = await self.run.call("GET", "/_kit/requests")
+        listed = await self.run.call("GET", "/_world/requests")
         named: list[tuple[str, str]] = []
         for r in listed["requests"]:
             route, path = r["route"], r["path"]

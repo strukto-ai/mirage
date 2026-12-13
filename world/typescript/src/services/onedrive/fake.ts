@@ -12,9 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { Prisma, PrismaClient } from '../../generated/onedrive/index.js'
-import type { Dmmf, Fake } from '../../kit/index.ts'
-import { config, type C } from './config.ts'
+import type { Fake } from '../../engine/index.ts'
+import { config } from './config.ts'
 import { onedriveRoutes } from './routes.ts'
 
 // The fixture is deliberately EMPTY. An account here exists the moment a token
@@ -32,10 +31,8 @@ import { onedriveRoutes } from './routes.ts'
 // The content a target mounts is a DIRECTORY TREE under integ/fixtures/ that
 // s3, disk and every other storage target share, written in over Graph's own
 // endpoints by the harness tee-seeding.
-export const onedriveFake: Fake<C> = {
+export const onedriveFake: Fake = {
   config,
-  client: PrismaClient,
-  dmmf: Prisma.dmmf as unknown as Dmmf,
   seedRoots: { drives: 'GraphDrive' },
   routes: onedriveRoutes,
 }

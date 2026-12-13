@@ -12,10 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { all, exec, insert, one, route, transaction } from '../../kit/index.ts'
-import type { Ctx, JsonValue, KitHandler, KitRoute, Reply } from '../../kit/index.ts'
+import { all, exec, insert, one, route, transaction } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Handler, Route, Reply } from '../../engine/index.ts'
 import { PORTAL, TOKEN } from './config.ts'
-import type { C } from './config.ts'
 import { createdName, isRecord, KINDS, LINK_TYPES, modifiedName, PRIMARY, urlOf } from './kinds.ts'
 import type { LinkType } from './kinds.ts'
 import { compare, found, limitsBroken } from './search.ts'
@@ -70,7 +69,7 @@ function invalid(message: string, more: Fields = {}): Reply {
 const unknownType = (kind: string): Reply =>
   refused(400, `Unable to infer object type from: ${kind}`)
 
-function guarded(handler: KitHandler<C>): KitHandler<C> {
+function guarded(handler: Handler): Handler {
   return (ctx) => {
     const sent = ctx.headers['content-type']
     if (sent !== undefined && !String(sent).startsWith('application/json')) return { status: 415 }
@@ -84,14 +83,14 @@ function guarded(handler: KitHandler<C>): KitHandler<C> {
   }
 }
 
-function typed(handler: KitHandler<C>): KitHandler<C> {
+function typed(handler: Handler): Handler {
   return guarded((ctx) => {
     const kind = [ctx.params.kind, ctx.params.to].find((k) => k !== undefined && !(k in KINDS))
     return kind === undefined ? handler(ctx) : unknownType(kind)
   })
 }
 
-function settings<T>(ctx: Ctx<C>, kind: string): T[] {
+function settings<T>(ctx: Ctx, kind: string): T[] {
   return all<{ data: string }>(
     ctx.sql,
     'SELECT data FROM HubSpotSetting WHERE tenant = ? AND kind = ? ORDER BY seq',
@@ -100,7 +99,7 @@ function settings<T>(ctx: Ctx<C>, kind: string): T[] {
   ).map((row) => JSON.parse(row.data) as T)
 }
 
-function rulesOf(ctx: Ctx<C>, kind: string): Rules {
+function rulesOf(ctx: Ctx, kind: string): Rules {
   const properties = settings<Property>(ctx, `properties/${kind}`)
   return {
     kind,
@@ -110,7 +109,7 @@ function rulesOf(ctx: Ctx<C>, kind: string): Rules {
   }
 }
 
-function rows(ctx: Ctx<C>, kind: string): Stored[] {
+function rows(ctx: Ctx, kind: string): Stored[] {
   return all<Stored>(
     ctx.sql,
     'SELECT id, properties, createdAt, updatedAt FROM HubSpotRecord ' +
@@ -120,7 +119,7 @@ function rows(ctx: Ctx<C>, kind: string): Stored[] {
   )
 }
 
-function stored(ctx: Ctx<C>, kind: string, id: string): Stored | null {
+function stored(ctx: Ctx, kind: string, id: string): Stored | null {
   return one<Stored>(
     ctx.sql,
     'SELECT id, properties, createdAt, updatedAt FROM HubSpotRecord ' +
@@ -173,7 +172,7 @@ function paged(results: JsonValue[], next: Fields | null = null, total?: number)
   }
 }
 
-function list(ctx: Ctx<C>): Reply {
+function list(ctx: Ctx): Reply {
   const kind = ctx.params.kind ?? ''
   const limit = Number(ctx.query.get('limit') ?? '10')
   if (limit > MAX_LIST) {
@@ -196,7 +195,7 @@ function list(ctx: Ctx<C>): Reply {
   return paged(results, { after: String(Number(last.id) + 1), link })
 }
 
-function search(ctx: Ctx<C>): Reply {
+function search(ctx: Ctx): Reply {
   const kind = ctx.params.kind ?? ''
   const asked = ctx.json() as Search
   const limit = asked.limit ?? 10
@@ -229,7 +228,7 @@ function search(ctx: Ctx<C>): Reply {
   return paged(page, end < hits.length ? { after: String(end) } : null, hits.length)
 }
 
-function batch(ctx: Ctx<C>, status: number, results: JsonValue[], errors: JsonValue[] = []): Reply {
+function batch(ctx: Ctx, status: number, results: JsonValue[], errors: JsonValue[] = []): Reply {
   const at = ctx.clock.nowIso()
   const body: Fields = { status: 'COMPLETE', results, startedAt: at, completedAt: at }
   if (errors.length === 0) return { status, body }
@@ -251,9 +250,9 @@ function absent(kind: string, inputs: Input[]): JsonValue[] {
   return [failed({ category: 'OBJECT_NOT_FOUND', message }, inputs, { ids })]
 }
 
-const sentBatch = (ctx: Ctx<C>): Batch => ctx.json() as unknown as Batch
+const sentBatch = (ctx: Ctx): Batch => ctx.json() as unknown as Batch
 
-function batchRead(ctx: Ctx<C>): Reply {
+function batchRead(ctx: Ctx): Reply {
   const kind = ctx.params.kind ?? ''
   const { inputs, properties } = sentBatch(ctx)
   const rules = rulesOf(ctx, kind)
@@ -278,14 +277,14 @@ function written(rules: Rules, row: Stored, input: Input): JsonValue {
   }
 }
 
-function emailOwner(ctx: Ctx<C>, kind: string, input: Input): string | null {
+function emailOwner(ctx: Ctx, kind: string, input: Input): string | null {
   const email = input.properties?.email
   if (kind !== 'contacts' || email === undefined || email === '') return null
   const same = (row: Stored): boolean => valuesOf(kind, row).email === email && row.id !== input.id
   return rows(ctx, kind).find(same)?.id ?? null
 }
 
-function createRefusal(ctx: Ctx<C>, rules: Rules, input: Input): Refusal | null {
+function createRefusal(ctx: Ctx, rules: Rules, input: Input): Refusal | null {
   const { kind } = rules
   const values = input.properties ?? {}
   const bad = refusalOf(values, rules)
@@ -313,7 +312,7 @@ function whole({ category, message, errors }: Refusal): Reply {
   })
 }
 
-function batchCreate(ctx: Ctx<C>): Reply {
+function batchCreate(ctx: Ctx): Reply {
   const kind = ctx.params.kind ?? ''
   const { inputs } = sentBatch(ctx)
   const rules = rulesOf(ctx, kind)
@@ -342,7 +341,7 @@ function batchCreate(ctx: Ctx<C>): Reply {
   return batch(ctx, 201, results.reverse(), errors)
 }
 
-function updateRefusal(ctx: Ctx<C>, rules: Rules, input: Input): Refusal | null {
+function updateRefusal(ctx: Ctx, rules: Rules, input: Input): Refusal | null {
   const bad = refusalOf(input.properties ?? {}, rules)
   const owner = emailOwner(ctx, rules.kind, input)
   if (bad !== null || owner === null) return bad
@@ -353,7 +352,7 @@ function updateRefusal(ctx: Ctx<C>, rules: Rules, input: Input): Refusal | null 
   return { category: 'VALIDATION_ERROR', message }
 }
 
-function batchUpdate(ctx: Ctx<C>): Reply {
+function batchUpdate(ctx: Ctx): Reply {
   const kind = ctx.params.kind ?? ''
   const { inputs } = sentBatch(ctx)
   const ids = inputs.map((input) => input.id ?? '')
@@ -402,7 +401,7 @@ function batchUpdate(ctx: Ctx<C>): Reply {
   return batch(ctx, 200, results, [...errors, ...absent(kind, missing)])
 }
 
-function linkedIds(ctx: Ctx<C>, kind: string, id: string, to: string): string[] {
+function linkedIds(ctx: Ctx, kind: string, id: string, to: string): string[] {
   return all<{ toId: string }>(
     ctx.sql,
     'SELECT toId FROM HubSpotLink WHERE tenant = ? AND fromKind = ? AND fromId = ? ' +
@@ -414,7 +413,7 @@ function linkedIds(ctx: Ctx<C>, kind: string, id: string, to: string): string[] 
   ).map((row) => row.toId)
 }
 
-function linkTypes(ctx: Ctx<C>, kind: string, id: string, to: string, toId: string): LinkType[] {
+function linkTypes(ctx: Ctx, kind: string, id: string, to: string, toId: string): LinkType[] {
   const plain = { typeId: LINK_TYPES[kind]?.[to] ?? 0, label: null }
   const out = to === 'companies'
   const [side, record, company] = out ? [kind, id, toId] : [to, toId, id]
@@ -425,7 +424,7 @@ function linkTypes(ctx: Ctx<C>, kind: string, id: string, to: string, toId: stri
   return [plain, primary[out ? 0 : 1]].sort((a, b) => a.typeId - b.typeId)
 }
 
-function linked(ctx: Ctx<C>): Reply {
+function linked(ctx: Ctx): Reply {
   const { kind = '', id = '', to = '' } = ctx.params
   const limit = Number(ctx.query.get('limit') ?? '500')
   const start = Number(ctx.query.get('after') ?? '0')
@@ -442,7 +441,7 @@ function linked(ctx: Ctx<C>): Reply {
   return paged(page, start + limit < ids.length ? { after: String(start + limit) } : null)
 }
 
-function link(ctx: Ctx<C>): Reply {
+function link(ctx: Ctx): Reply {
   const { kind = '', id = '', to = '', toId = '' } = ctx.params
   const ends: [string, string, string, string][] = [
     [kind, id, to, toId],
@@ -506,7 +505,7 @@ function described({ readOnlyValue = false, ...property }: Property): JsonValue 
   }
 }
 
-function property(ctx: Ctx<C>): Reply {
+function property(ctx: Ctx): Reply {
   const { kind = '', id = '' } = ctx.params
   const held = rulesOf(ctx, kind).properties.get(id)
   if (held !== undefined) return { status: 200, body: described(held) }
@@ -517,7 +516,7 @@ function property(ctx: Ctx<C>): Reply {
   })
 }
 
-function pipelines(answer: (held: JsonValue[], ctx: Ctx<C>) => Reply): KitHandler<C> {
+function pipelines(answer: (held: JsonValue[], ctx: Ctx) => Reply): Handler {
   return typed((ctx) => {
     const kind = ctx.params.kind ?? ''
     if (PIPELINE_KINDS.includes(kind)) return answer(settings(ctx, `pipelines/${kind}`), ctx)
@@ -530,49 +529,46 @@ function pipelines(answer: (held: JsonValue[], ctx: Ctx<C>) => Reply): KitHandle
   })
 }
 
-function pipelineOf(
-  held: JsonValue[],
-  ctx: Ctx<C>,
-): (Fields & { stages: JsonValue[] }) | undefined {
+function pipelineOf(held: JsonValue[], ctx: Ctx): (Fields & { stages: JsonValue[] }) | undefined {
   return (held as (Fields & { stages: JsonValue[] })[]).find((row) => row.id === ctx.params.id)
 }
 
-export function hubspotRoutes(): KitRoute<C>[] {
+export function hubspotRoutes(): Route[] {
   const objects = '/crm/v3/objects/:kind'
   const links = '/crm/v4/objects/:kind/:id/associations'
   const write = { write: true }
   return [
-    route<C>(
+    route(
       'GET',
       '/account-info/v3/details',
       guarded(() => ({ status: 200, body: { portalId: PORTAL, accountType: 'STANDARD' } })),
     ),
-    route<C>('GET', objects, typed(list)),
-    route<C>('POST', `${objects}/search`, typed(search)),
-    route<C>('POST', `${objects}/batch/read`, typed(batchRead)),
-    route<C>('POST', `${objects}/batch/create`, typed(batchCreate), write),
-    route<C>('POST', `${objects}/batch/update`, typed(batchUpdate), write),
-    route<C>('GET', `${links}/:to`, typed(linked)),
-    route<C>('PUT', `${links}/default/:to/:toId`, typed(link), write),
-    route<C>(
+    route('GET', objects, typed(list)),
+    route('POST', `${objects}/search`, typed(search)),
+    route('POST', `${objects}/batch/read`, typed(batchRead)),
+    route('POST', `${objects}/batch/create`, typed(batchCreate), write),
+    route('POST', `${objects}/batch/update`, typed(batchUpdate), write),
+    route('GET', `${links}/:to`, typed(linked)),
+    route('PUT', `${links}/default/:to/:toId`, typed(link), write),
+    route(
       'GET',
       '/crm/v3/owners',
       guarded((ctx) => paged(settings(ctx, 'owners'))),
     ),
-    route<C>(
+    route(
       'GET',
       '/crm/v3/properties/:kind',
       typed((ctx) =>
         paged(settings<Property>(ctx, `properties/${ctx.params.kind ?? ''}`).map(described)),
       ),
     ),
-    route<C>('GET', '/crm/v3/properties/:kind/:id', typed(property)),
-    route<C>(
+    route('GET', '/crm/v3/properties/:kind/:id', typed(property)),
+    route(
       'GET',
       '/crm/v3/pipelines/:kind',
       pipelines((held) => paged(held)),
     ),
-    route<C>(
+    route(
       'GET',
       '/crm/v3/pipelines/:kind/:id',
       pipelines((held, ctx) => {
@@ -580,7 +576,7 @@ export function hubspotRoutes(): KitRoute<C>[] {
         return pipeline === undefined ? NO_PAGE : { status: 200, body: pipeline }
       }),
     ),
-    route<C>(
+    route(
       'GET',
       '/crm/v3/pipelines/:kind/:id/stages',
       pipelines((held, ctx) => {

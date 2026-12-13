@@ -21,7 +21,7 @@ import pytest_asyncio
 
 from mirage.accessor.airtable import AirtableAccessor
 from mirage.core.airtable.config import AirtableConfig
-from tests.fixtures.kit_fake import Run
+from tests.fixtures.simworld_server import Run
 
 TOKEN = "patTest0000000001.secret"
 ROADMAP = "appRoadmapBase001"
@@ -285,7 +285,7 @@ class AirtableAccount:
         )
 
     async def _recorded(self) -> list[dict[str, Any]]:
-        listed = await self.run.call("GET", "/_kit/requests")
+        listed = await self.run.call("GET", "/_world/requests")
         requests: list[dict[str, Any]] = listed["requests"]
         return requests
 

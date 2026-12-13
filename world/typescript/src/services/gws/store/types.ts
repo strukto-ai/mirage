@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { JsonValue } from '../../../kit/index.ts'
+import type { JsonValue } from '../../../engine/index.ts'
 import type { JsonObj } from '../wire/json.ts'
 
 export interface Revision {

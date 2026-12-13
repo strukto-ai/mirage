@@ -12,10 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { JsonValue, KitRoute, Reply } from '../../../kit/index.ts'
+import type { JsonValue, Route, Reply } from '../../../engine/index.ts'
 import { route } from '../wire/route.ts'
-import type { Ctx } from '../../../kit/index.ts'
-import type { C } from '../store/client.ts'
 import type { GwsState } from '../store/state.ts'
 import type { CalendarEntry, CalendarEvent } from '../store/types.ts'
 import { asObj, asObjArr, asStr } from '../wire/json.ts'
@@ -34,8 +32,7 @@ import {
   statusOf,
 } from './event.ts'
 import { eventEndMs, eventStartMs, isIanaZone } from './zone.ts'
-
-type GwsCtx = Ctx<GwsState>
+import type { GwsCtx } from '../wire/route.ts'
 
 const NOT_FOUND = googleError(404, 'Not Found', 'NOT_FOUND')
 const NEED_WRITER = 'You need to have writer access.'
@@ -199,7 +196,7 @@ function settingsOf(st: GwsState): JsonObj[] {
   return Object.entries(values).map(([id, value]) => ({ kind: 'calendar#setting', id, value }))
 }
 
-export function calendarRoutes(): KitRoute<C>[] {
+export function calendarRoutes(): Route[] {
   return [
     route('GET', '/calendar/v3/users/me/settings', (ctx) =>
       ok({ kind: 'calendar#settings', items: settingsOf(ctx.db) }),

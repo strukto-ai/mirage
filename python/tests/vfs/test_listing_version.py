@@ -34,7 +34,7 @@ from mirage.workspace.mount import Mount
 from mirage.workspace.reconcile import Reconciler
 from tests.core.github.conftest import TOKEN, GitHubRepo
 from tests.fixtures.hub_repo import HubRepo, made_repo
-from tests.fixtures.kit_fake import LoopThread
+from tests.fixtures.simworld_server import LoopThread
 
 disk_readdir = importlib.import_module("mirage.core.disk.readdir")
 

@@ -12,17 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { select } from '../../kit/index.ts'
-import type {
-  GithubComment,
-  GithubIssue,
-  GithubPull,
-  GithubRelease,
-} from '../../generated/github/index.js'
-import { DMMF } from './store.ts'
-import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
+import { select } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { API_PREFIXES, DEFAULT_LOGIN, REPO_DATE, WRITE_COMMIT_DATE } from './config.ts'
-import type { C } from './config.ts'
 import { issueJson } from './issues.ts'
 import type { IssueRow } from './issues.ts'
 import { pullJson } from './pulls.ts'
@@ -46,9 +38,10 @@ import type { RepoRow } from './store.ts'
 import { commitIdentity } from './wire.ts'
 import type { CommitRow } from './wire.ts'
 import { everywhere, pagedReply, route, authedRoute, withRepo } from './http.ts'
+import type { GithubComment, GithubIssue, GithubPull, GithubRelease } from './rows.ts'
 
 // `{language: bytes}`, largest first, as GitHub answers it.
-async function languages(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function languages(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   return {
     status: 200,
     body: Object.fromEntries(await repoLanguages(ctx.sql, ctx.tenant, repo)),
@@ -58,7 +51,7 @@ async function languages(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
 // The accounts a fixture lists for `stargazers` or `subscribers`, a page at a
 // time, each as GitHub lists a user.
 function listed(key: string) {
-  return async (ctx: Ctx<C>, repo: RepoRow): Promise<Reply> => {
+  return async (ctx: Ctx, repo: RepoRow): Promise<Reply> => {
     const users: JsonValue[] = []
     for (const login of loginsOf(repo, key)) {
       users.push(simpleUser(await accountOf(ctx.sql, ctx.tenant, login)))
@@ -70,7 +63,7 @@ function listed(key: string) {
 // Whoever wrote the default branch's commits, most commits first. A commit
 // whose email is no account's is anonymous, and is listed only when `anon`
 // asks for it, as GitHub's list does; an empty repository answers 204.
-async function contributors(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function contributors(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   if (await repoIsEmpty(ctx.sql, ctx.tenant, repo)) return { status: 204 }
   const logins = new Set(
     (await accountsOf(ctx.sql, ctx.tenant)).map((account) => account.login.toLowerCase()),
@@ -114,7 +107,7 @@ interface Event {
 // tag created, an issue or a pull request opened and closed, a comment made
 // and a release published. The dates are the ones those rows carry; equal
 // ones keep the order the activity happened in, newest first.
-async function events(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function events(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const where = '"tenant" = ? AND "repo" = ? ORDER BY "seq" ASC'
   const at = [ctx.tenant, repo.fullName]
   const out: Event[] = []
@@ -148,7 +141,7 @@ async function events(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
       payload: createPayload(repo, tag.name, 'tag'),
     })
   }
-  const issues = select<GithubIssue>(ctx.sql, DMMF, 'GithubIssue', where, ...at) as IssueRow[]
+  const issues = select<GithubIssue>(ctx.sql, 'GithubIssue', where, ...at) as IssueRow[]
   for (const row of issues) {
     const issue = issueJson(repo, row)
     out.push({
@@ -166,7 +159,7 @@ async function events(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
       })
     }
   }
-  const pulls = select<GithubPull>(ctx.sql, DMMF, 'GithubPull', where, ...at) as PullRow[]
+  const pulls = select<GithubPull>(ctx.sql, 'GithubPull', where, ...at) as PullRow[]
   for (const row of pulls) {
     const pull = await pullJson(ctx, repo, row)
     const opened = { action: 'opened', number: row.number, pull_request: pull }
@@ -180,7 +173,7 @@ async function events(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
       })
     }
   }
-  const comments = select<GithubComment>(ctx.sql, DMMF, 'GithubComment', where, ...at)
+  const comments = select<GithubComment>(ctx.sql, 'GithubComment', where, ...at)
   for (const row of comments) {
     out.push({
       type: 'IssueCommentEvent',
@@ -198,13 +191,7 @@ async function events(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
       },
     })
   }
-  const releases = select<GithubRelease>(
-    ctx.sql,
-    DMMF,
-    'GithubRelease',
-    where,
-    ...at,
-  ) as ReleaseRow[]
+  const releases = select<GithubRelease>(ctx.sql, 'GithubRelease', where, ...at) as ReleaseRow[]
   for (const row of releases) {
     if (row.draft) continue
     out.push({
@@ -286,7 +273,7 @@ function pushEvent(repo: RepoRow, branch: string, row: CommitRow): Event {
 // The limits an authenticated caller is given, and an anonymous one's, which
 // GitHub answers without a token too. Nothing here is ever spent, and the
 // reset is an hour past the fake's pinned stamp.
-function rateLimit(ctx: Ctx<C>): Reply {
+function rateLimit(ctx: Ctx): Reply {
   const signed = (ctx.headers.authorization ?? '') !== ''
   const reset = Date.parse(WRITE_COMMIT_DATE) / 1000 + 3600
   const limit = (resource: string, allowed: number): JsonValue => ({
@@ -312,21 +299,17 @@ function rateLimit(ctx: Ctx<C>): Reply {
   }
 }
 
-export function insightRoutes(): KitRoute<C>[] {
-  return everywhere<C>(API_PREFIXES, (p) => [
-    route<C>('GET', `${p}/rate_limit`, rateLimit),
-    route<C>('GET', `${p}/repos/:owner/:repo/languages`, authedRoute(withRepo(languages))),
-    route<C>('GET', `${p}/repos/:owner/:repo/contributors`, authedRoute(withRepo(contributors))),
-    route<C>(
-      'GET',
-      `${p}/repos/:owner/:repo/stargazers`,
-      authedRoute(withRepo(listed('stargazers'))),
-    ),
-    route<C>(
+export function insightRoutes(): Route[] {
+  return everywhere(API_PREFIXES, (p) => [
+    route('GET', `${p}/rate_limit`, rateLimit),
+    route('GET', `${p}/repos/:owner/:repo/languages`, authedRoute(withRepo(languages))),
+    route('GET', `${p}/repos/:owner/:repo/contributors`, authedRoute(withRepo(contributors))),
+    route('GET', `${p}/repos/:owner/:repo/stargazers`, authedRoute(withRepo(listed('stargazers')))),
+    route(
       'GET',
       `${p}/repos/:owner/:repo/subscribers`,
       authedRoute(withRepo(listed('subscribers'))),
     ),
-    route<C>('GET', `${p}/repos/:owner/:repo/events`, authedRoute(withRepo(events))),
+    route('GET', `${p}/repos/:owner/:repo/events`, authedRoute(withRepo(events))),
   ])
 }

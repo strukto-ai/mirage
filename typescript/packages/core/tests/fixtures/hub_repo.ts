@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { createHash, randomUUID } from 'node:crypto'
-import { Run, runToken } from './kit_fake.ts'
+import { Run, runToken } from './simworld_server.ts'
 
 export const TENANT = 'hub'
 export const REPO_ID = 'acme/widget'
@@ -239,7 +239,7 @@ export class HubRepo {
    * `bridge`; a paths-info request's path is its body.
    */
   async log(): Promise<Logged[]> {
-    const listed = await this.run.call<{ requests: Listed[] }>('GET', '/_kit/requests')
+    const listed = await this.run.call<{ requests: Listed[] }>('GET', '/_world/requests')
     return listed.requests.map((r): Logged => {
       const name = NAMES[r.route]
       if (name === undefined) return [`${r.method} ${r.route}`, r.path, '', '']

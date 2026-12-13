@@ -12,11 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { GithubCommit } from '../../generated/github/index.js'
-import { DMMF, type Db } from './store.ts'
-import type { Ctx, JsonValue, KitRoute } from '../../kit/index.ts'
+import { type Db } from './store.ts'
+import type { Ctx, JsonValue, Route } from '../../engine/index.ts'
 import { API_PREFIXES } from './config.ts'
-import type { C } from './config.ts'
 import {
   INVALID_PERSON,
   bodyPerson,
@@ -69,7 +67,8 @@ import {
 } from './http.ts'
 import { base64Bytes, recordCommit, writeFile } from './contents.ts'
 import { rebuildOnPush } from './pages.ts'
-import { count, first, insert, remove, stripSlash, update } from '../../kit/index.ts'
+import { count, first, insert, remove, stripSlash, update } from '../../engine/index.ts'
+import type { GithubCommit } from './rows.ts'
 
 // A blob is written on its own, before any tree names it, which is how a
 // client builds a commit from the git database API: blobs, then a tree of
@@ -304,7 +303,6 @@ const updateRef = withRepo(async (ctx, repo) => {
   const sha = str(body, 'sha')
   const commit = first<GithubCommit>(
     ctx.sql,
-    DMMF,
     'GithubCommit',
     '"tenant" = ? AND "repo" = ? AND "sha" = ?',
     ctx.tenant,
@@ -350,7 +348,6 @@ const gitCommit = withRepo(async (ctx, repo) => {
   const sha = param(ctx, 'sha')
   const stored = first<GithubCommit>(
     ctx.sql,
-    DMMF,
     'GithubCommit',
     '"tenant" = ? AND "repo" = ? AND "sha" = ?',
     ctx.tenant,
@@ -373,7 +370,7 @@ const gitCommit = withRepo(async (ctx, repo) => {
   return { status: 200, body: gitCommitJson(repo.fullName, row, tree) }
 })
 
-async function headSha(ctx: Ctx<C>, repo: RepoRow, branch: string): Promise<string> {
+async function headSha(ctx: Ctx, repo: RepoRow, branch: string): Promise<string> {
   const head = await commitList(ctx.sql, ctx.tenant, repo, branch)
   return head[0]?.sha ?? ''
 }
@@ -381,7 +378,7 @@ async function headSha(ctx: Ctx<C>, repo: RepoRow, branch: string): Promise<stri
 // What a full sha names here, for a tag to point at: an annotated tag object
 // or a commit, by its whole sha, as git objects are named. Null for anything
 // else, which is how GitHub's "Object does not exist" reads.
-async function objectType(ctx: Ctx<C>, repo: RepoRow, sha: string): Promise<string | null> {
+async function objectType(ctx: Ctx, repo: RepoRow, sha: string): Promise<string | null> {
   if ((await tagObject(ctx.sql, ctx.tenant, repo, sha)) !== null) return 'tag'
   const at = await resolveRef(ctx.sql, ctx.tenant, repo, sha)
   return at !== null && at.branch === null && at.history[0]?.sha === sha ? 'commit' : null
@@ -462,7 +459,7 @@ const getTag = withRepo(async (ctx, repo) => {
 })
 
 // A tag ref names a commit or an annotated tag object by its whole sha.
-async function createTagRef(ctx: Ctx<C>, repo: RepoRow, name: string, sha: string) {
+async function createTagRef(ctx: Ctx, repo: RepoRow, name: string, sha: string) {
   if (name === '') return fail(422, 'Invalid request.\n\n"ref" is invalid.')
   if ((await tagRefs(ctx.sql, ctx.tenant, repo)).some((row) => row.name === name)) {
     return fail(422, 'Reference already exists')
@@ -510,7 +507,7 @@ const listTags = withRepo(async (ctx, repo) => {
 // `heads/<name>` or `tags/<name>` with what it points at. A branch nothing has
 // been committed to points nowhere, so it is no ref.
 async function refsOf(
-  ctx: Ctx<C>,
+  ctx: Ctx,
   repo: RepoRow,
 ): Promise<Array<{ ref: string; sha: string; type: string }>> {
   const out: Array<{ ref: string; sha: string; type: string }> = []
@@ -555,25 +552,25 @@ const listRefs = withRepo(async (ctx, repo) => {
   return { status: 200, body: items }
 })
 
-export function gitRoutes(): KitRoute<C>[] {
-  return everywhere<C>(API_PREFIXES, (p) => [
-    route<C>('POST', `${p}/repos/:owner/:repo/git/blobs`, authedRoute(createBlob), { write: true }),
-    route<C>('POST', `${p}/repos/:owner/:repo/git/trees`, authedRoute(createTree), { write: true }),
-    route<C>('POST', `${p}/repos/:owner/:repo/git/commits`, authedRoute(createCommit), {
+export function gitRoutes(): Route[] {
+  return everywhere(API_PREFIXES, (p) => [
+    route('POST', `${p}/repos/:owner/:repo/git/blobs`, authedRoute(createBlob), { write: true }),
+    route('POST', `${p}/repos/:owner/:repo/git/trees`, authedRoute(createTree), { write: true }),
+    route('POST', `${p}/repos/:owner/:repo/git/commits`, authedRoute(createCommit), {
       write: true,
     }),
-    route<C>('GET', `${p}/repos/:owner/:repo/git/commits/:sha`, authedRoute(gitCommit)),
-    route<C>('POST', `${p}/repos/:owner/:repo/git/tags`, authedRoute(createTag), { write: true }),
-    route<C>('GET', `${p}/repos/:owner/:repo/git/tags/:sha`, authedRoute(getTag)),
-    route<C>('GET', `${p}/repos/:owner/:repo/tags`, authedRoute(listTags)),
-    route<C>('POST', `${p}/repos/:owner/:repo/git/refs`, authedRoute(createRef), { write: true }),
-    route<C>('PATCH', `${p}/repos/:owner/:repo/git/refs/*ref`, authedRoute(updateRef), {
+    route('GET', `${p}/repos/:owner/:repo/git/commits/:sha`, authedRoute(gitCommit)),
+    route('POST', `${p}/repos/:owner/:repo/git/tags`, authedRoute(createTag), { write: true }),
+    route('GET', `${p}/repos/:owner/:repo/git/tags/:sha`, authedRoute(getTag)),
+    route('GET', `${p}/repos/:owner/:repo/tags`, authedRoute(listTags)),
+    route('POST', `${p}/repos/:owner/:repo/git/refs`, authedRoute(createRef), { write: true }),
+    route('PATCH', `${p}/repos/:owner/:repo/git/refs/*ref`, authedRoute(updateRef), {
       write: true,
     }),
-    route<C>('GET', `${p}/repos/:owner/:repo/git/ref/*ref`, authedRoute(showRef)),
+    route('GET', `${p}/repos/:owner/:repo/git/ref/*ref`, authedRoute(showRef)),
     // Bare as well as with a prefix: the vendor lists every ref at `git/refs`,
     // and the splat below needs at least the slash.
-    route<C>('GET', `${p}/repos/:owner/:repo/git/refs`, authedRoute(listRefs)),
-    route<C>('GET', `${p}/repos/:owner/:repo/git/refs/*ref`, authedRoute(listRefs)),
+    route('GET', `${p}/repos/:owner/:repo/git/refs`, authedRoute(listRefs)),
+    route('GET', `${p}/repos/:owner/:repo/git/refs/*ref`, authedRoute(listRefs)),
   ])
 }

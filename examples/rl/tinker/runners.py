@@ -41,7 +41,7 @@ async def run_synthetic_rollout(
 
     Args:
         task (MirageTask): Harbor-compatible Mirage task to execute.
-        servers (ServerPool): Shared pool of ``mirageworld`` backends.
+        servers (ServerPool): Shared pool of ``simworld`` backends.
         case (BenchCase): Commands to execute and expected verifier reward.
 
     Returns:

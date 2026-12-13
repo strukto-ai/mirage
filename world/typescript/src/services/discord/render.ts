@@ -12,13 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type {
-  DiscordChannel,
-  DiscordGuild,
-  DiscordMember,
-  DiscordMessage,
-} from '../../generated/discord/index.js'
-import type { JsonValue } from '../../kit/types.ts'
+import type { JsonValue } from '../../engine/types.ts'
+import type { DiscordChannel, DiscordGuild, DiscordMember, DiscordMessage } from './rows.ts'
 
 // Key order is the wire contract here: a caller diffing this fake against the
 // python one it replaces reads the serialized bytes, so every object below is

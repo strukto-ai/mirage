@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { createHash } from 'node:crypto'
-import type { JsonValue, Reply } from '../../../kit/index.ts'
+import type { JsonValue, Reply } from '../../../engine/index.ts'
 import { nameOf } from '../store/state.ts'
 import { audienceOf, may } from './access.ts'
 import type { GwsState } from '../store/state.ts'

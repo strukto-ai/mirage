@@ -22,7 +22,7 @@ import pytest_asyncio
 from mirage.accessor.box import BoxAccessor
 from mirage.core.box.client import BoxTokenManager
 from mirage.vfs.box.config import BoxConfig
-from tests.fixtures.kit_fake import Run
+from tests.fixtures.simworld_server import Run
 
 TOKEN = "unit"
 

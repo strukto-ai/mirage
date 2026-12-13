@@ -26,7 +26,7 @@
 // substring against the stored text/name/title/content -- data-driven, so the
 // same fake answers any query, not just the fixture's exact wording. Names
 // (#channel / @user) are resolved to ids server-side, like real Slack.
-import { holdsWords, stem } from '../../kit/index.ts'
+import { holdsWords, stem } from '../../engine/index.ts'
 
 const WORDS = /[\p{L}\p{N}]+/gu
 

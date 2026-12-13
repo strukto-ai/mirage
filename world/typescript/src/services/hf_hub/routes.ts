@@ -13,16 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { load as yamlLoad } from 'js-yaml'
-import { RUN_QUERY, TENANT_QUERY, rangeReply, route, stripSlash } from '../../kit/index.ts'
-import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
-import {
-  DEFAULT_LIMIT,
-  DEFAULT_REVISION,
-  KINDS,
-  MAX_LIMIT,
-  MAX_LIMIT_EXPANDED,
-  type C,
-} from './config.ts'
+import { RUN_QUERY, TENANT_QUERY, rangeReply, route, stripSlash } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
+import { DEFAULT_LIMIT, DEFAULT_REVISION, KINDS, MAX_LIMIT, MAX_LIMIT_EXPANDED } from './config.ts'
 import {
   blobAt,
   blobsAt,
@@ -60,7 +53,7 @@ import {
 
 const DEC = new TextDecoder()
 
-function authed(ctx: Ctx<C>): boolean {
+function authed(ctx: Ctx): boolean {
   const raw = ctx.headers.authorization
   const one = Array.isArray(raw) ? raw[0] : raw
   return one !== undefined && one.startsWith('Bearer ') && one.length > 'Bearer '.length
@@ -75,7 +68,7 @@ function str(v: JsonValue | undefined, fallback = ''): string {
 }
 
 /** The origin this request arrived on, so links point back at the fake. */
-function origin(ctx: Ctx<C>): string {
+function origin(ctx: Ctx): string {
   return `${ctx.url.protocol}//${ctx.url.host}`
 }
 
@@ -88,11 +81,11 @@ interface Located {
 // authenticated user's own namespace, which is what `hf repo create widget`
 // then `hf download widget` produces, so both spellings have to route. Segment
 // count disambiguates them: `:ns/:name` cannot match a single segment.
-function namespaceOf(ctx: Ctx<C>): string {
+function namespaceOf(ctx: Ctx): string {
   return ctx.params.ns ?? ctx.tenant
 }
 
-async function locate(ctx: Ctx<C>): Promise<Located | Reply> {
+async function locate(ctx: Ctx): Promise<Located | Reply> {
   const kind = ctx.params.kind ?? ''
   if (!KINDS.includes(kind)) return repoNotFound()
   const namespace = namespaceOf(ctx)
@@ -167,7 +160,7 @@ interface Ranked {
  * individual properties instead. A row always carries its id, which is the
  * one field no `expand` can remove.
  */
-async function listRepos(kind: string, ctx: Ctx<C>): Promise<Reply> {
+async function listRepos(kind: string, ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const search = (ctx.query.get('search') ?? '').toLowerCase()
   const author = ctx.query.get('author') ?? ''
@@ -319,7 +312,7 @@ function listingRow(
 
 // ---------------------------------------------------------------- repo info
 
-async function repoInfo(ctx: Ctx<C>): Promise<Reply> {
+async function repoInfo(ctx: Ctx): Promise<Reply> {
   const found = await locate(ctx)
   if (isReply(found)) return found
   const { repo, key } = found
@@ -373,7 +366,7 @@ function repoBody(repo: Repo, sha: string, blobs: HfBlobRow[], lastModified: str
   }
 }
 
-async function refs(ctx: Ctx<C>): Promise<Reply> {
+async function refs(ctx: Ctx): Promise<Reply> {
   const found = await locate(ctx)
   if (isReply(found)) return found
   const rows = await refsOf(ctx.sql, ctx.tenant, found.key)
@@ -399,7 +392,7 @@ async function refs(ctx: Ctx<C>): Promise<Reply> {
  * The cursor is the index of the next row, base64'd the way the Hub's own is
  * opaque. Paging by index rather than by path is only safe because the page is
  * cut from one ordered snapshot; a fake that re-queried per page would skip a
- * row that a concurrent write inserted, and the kit's write queue is what makes
+ * row that a concurrent write inserted, and the engine's write queue is what makes
  * that impossible here.
  */
 function pageOf(
@@ -458,7 +451,7 @@ function truthy(value: string | null): boolean {
   return value !== null && ['true', '1'].includes(value.toLowerCase())
 }
 
-async function tree(ctx: Ctx<C>): Promise<Reply> {
+async function tree(ctx: Ctx): Promise<Reply> {
   const found = await locate(ctx)
   if (isReply(found)) return found
   const { key } = found
@@ -513,7 +506,7 @@ interface Found {
 }
 
 /** The one blob a `resolve` or `raw` URL names, or the error that URL earns. */
-async function blobFor(ctx: Ctx<C>): Promise<Found | Reply> {
+async function blobFor(ctx: Ctx): Promise<Found | Reply> {
   const kind = ctx.params.kind ?? 'models'
   const namespace = namespaceOf(ctx)
   const name = ctx.params.name ?? ''
@@ -523,7 +516,7 @@ async function blobFor(ctx: Ctx<C>): Promise<Found | Reply> {
   const revision = ctx.params.rev ?? DEFAULT_REVISION
   const sha = await resolveRevision(ctx.sql, ctx.tenant, key, revision)
   if (sha === null) return revisionNotFound(revision)
-  // Not decoded here. The kit router already decodes every captured
+  // Not decoded here. The engine router already decodes every captured
   // parameter, `*path` included, so a second pass is a second decode:
   // `100%.txt` is requested as `100%25.txt`, arrives as `100%.txt`, and
   // `decodeURIComponent` throws on the bare `%` -- a 500 where the file
@@ -541,7 +534,7 @@ async function blobFor(ctx: Ctx<C>): Promise<Found | Reply> {
 // 2026-09-24: a text/plain JSON body and a form without `paths` both get it.
 const INVALID_PATHS = '✖ Invalid input\n  → at paths'
 
-function contentType(ctx: Ctx<C>): string {
+function contentType(ctx: Ctx): string {
   const raw = ctx.headers['content-type']
   const one = Array.isArray(raw) ? raw[0] : raw
   return one ?? ''
@@ -556,7 +549,7 @@ function contentType(ctx: Ctx<C>): string {
  * with no file and nothing under it is simply left out of the list, which is
  * how the Hub reports absence here (a 200 with fewer rows, never a 404).
  */
-async function pathsInfo(ctx: Ctx<C>): Promise<Reply> {
+async function pathsInfo(ctx: Ctx): Promise<Reply> {
   const found = await locate(ctx)
   if (isReply(found)) return found
   const { key } = found
@@ -590,12 +583,12 @@ async function pathsInfo(ctx: Ctx<C>): Promise<Reply> {
 // presigned bridge url it is fetched with no account of its own, so the run
 // and the account ride its query: a client may drop the Authorization header
 // on a redirect.
-function bridgeUrl(ctx: Ctx<C>, hash: string): string {
+function bridgeUrl(ctx: Ctx, hash: string): string {
   const q = new URLSearchParams({ [RUN_QUERY]: ctx.run, [TENANT_QUERY]: ctx.tenant })
   return `${ctx.url.origin}/xet-bridge/${hash}?${q.toString()}`
 }
 
-async function resolve(ctx: Ctx<C>): Promise<Reply> {
+async function resolve(ctx: Ctx): Promise<Reply> {
   const found = await blobFor(ctx)
   if ('status' in found) return found
   const { sha, blob } = found
@@ -625,7 +618,7 @@ async function resolve(ctx: Ctx<C>): Promise<Reply> {
     'X-Linked-Size': String(body.length),
     'X-Linked-Etag': `"${etag}"`,
   }
-  // The kit serves the window and owns the 206/416 wording; the vendor's own
+  // The engine serves the window and owns the 206/416 wording; the vendor's own
   // headers above ride along on whichever status comes back, because a client
   // reads `X-Repo-Commit` off a partial response exactly as off a whole one.
   const windowed = rangeReply(ctx.headers, body)
@@ -663,7 +656,7 @@ function pointer(blob: HfBlobRow): string {
  * ETag is the git blob oid on both branches, where `resolve` swaps in the
  * lfs oid -- the pointer IS the blob here, so its own oid is the honest one.
  */
-async function raw(ctx: Ctx<C>): Promise<Reply> {
+async function raw(ctx: Ctx): Promise<Reply> {
   const found = await blobFor(ctx)
   if ('status' in found) return found
   const { sha, blob } = found
@@ -672,7 +665,7 @@ async function raw(ctx: Ctx<C>): Promise<Reply> {
     ETag: `"${blob.oid}"`,
     'X-Repo-Commit': sha,
   }
-  // The content type is the kit's to state rather than this map's: it owns the
+  // The content type is the engine's to state rather than this map's: it owns the
   // 200, the 206 and the 416 and writes the header on all three, so one set
   // here is the single header the spread below overwrites.
   const windowed = rangeReply(ctx.headers, body, 'text/plain; charset=utf-8')
@@ -681,7 +674,7 @@ async function raw(ctx: Ctx<C>): Promise<Reply> {
 
 // ------------------------------------------------------------------ writes
 
-async function preupload(ctx: Ctx<C>): Promise<Reply> {
+async function preupload(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const found = await locate(ctx)
   if (isReply(found)) return found
@@ -722,7 +715,7 @@ async function preupload(ctx: Ctx<C>): Promise<Reply> {
  * `file`, `deletedFile` and `deletedFolder`. A fake that accepted a JSON array
  * instead would pass a client that never learned the real shape.
  */
-async function commit(ctx: Ctx<C>): Promise<Reply> {
+async function commit(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const found = await locate(ctx)
   if (isReply(found)) return found
@@ -833,7 +826,7 @@ function cardError(message: string): Reply {
   }
 }
 
-function validateYaml(ctx: Ctx<C>): Reply {
+function validateYaml(ctx: Ctx): Reply {
   if (!authed(ctx)) return unauthorized()
   const body = obj(ctx.json())
   const content = str(body.content)
@@ -890,7 +883,7 @@ function validateYaml(ctx: Ctx<C>): Reply {
   return { status: 200, body: { errors: [], warnings: [] } }
 }
 
-async function createRepoRoute(ctx: Ctx<C>): Promise<Reply> {
+async function createRepoRoute(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const body = obj(ctx.json())
   const name = str(body.name)
@@ -944,7 +937,7 @@ async function createRepoRoute(ctx: Ctx<C>): Promise<Reply> {
   }
 }
 
-async function deleteRepoRoute(ctx: Ctx<C>): Promise<Reply> {
+async function deleteRepoRoute(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const body = obj(ctx.json())
   const name = str(body.name)
@@ -956,7 +949,7 @@ async function deleteRepoRoute(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: {} }
 }
 
-async function createTag(ctx: Ctx<C>): Promise<Reply> {
+async function createTag(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const found = await locate(ctx)
   if (isReply(found)) return found
@@ -973,7 +966,7 @@ async function createTag(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: {} }
 }
 
-async function deleteTag(ctx: Ctx<C>): Promise<Reply> {
+async function deleteTag(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const found = await locate(ctx)
   if (isReply(found)) return found
@@ -985,7 +978,7 @@ async function deleteTag(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: {} }
 }
 
-function whoami(ctx: Ctx<C>): Reply {
+function whoami(ctx: Ctx): Reply {
   if (!authed(ctx)) return unauthorized()
   return {
     status: 200,
@@ -1001,7 +994,7 @@ function whoami(ctx: Ctx<C>): Reply {
 }
 
 // A commit shas listing, which `git log`-shaped clients read.
-async function commits(ctx: Ctx<C>): Promise<Reply> {
+async function commits(ctx: Ctx): Promise<Reply> {
   const found = await locate(ctx)
   if (isReply(found)) return found
   const revision = ctx.params.rev ?? DEFAULT_REVISION
@@ -1029,9 +1022,9 @@ const KIND = ':kind'
 function repoRoute(
   method: string,
   suffix: string,
-  handler: (ctx: Ctx<C>) => Promise<Reply> | Reply,
+  handler: (ctx: Ctx) => Promise<Reply> | Reply,
   opts: { write?: boolean } = {},
-): KitRoute<C>[] {
+): Route[] {
   return [
     route(method, `/api/${KIND}/:ns/:name${suffix}`, handler, opts),
     route(method, `/api/${KIND}/:name${suffix}`, handler, opts),
@@ -1040,7 +1033,7 @@ function repoRoute(
 
 // The bytes a Xet file's resolve redirected to, whole or ranged, with the Xet
 // hash as their strong ETag.
-async function xetBridge(ctx: Ctx<C>): Promise<Reply> {
+async function xetBridge(ctx: Ctx): Promise<Reply> {
   const hash = ctx.params.hash ?? ''
   const content = await xetContent(ctx.sql, ctx.tenant, hash)
   if (content === null) return entryNotFound()
@@ -1048,9 +1041,9 @@ async function xetBridge(ctx: Ctx<C>): Promise<Reply> {
   return { ...windowed, headers: { ...windowed.headers, ETag: `"${hash}"` } }
 }
 
-function resolveRoutes(kind: string, prefix: string): KitRoute<C>[] {
-  const bind = (ctx: Ctx<C>): Promise<Reply> => resolve({ ...ctx, params: { ...ctx.params, kind } })
-  const bindRaw = (ctx: Ctx<C>): Promise<Reply> => raw({ ...ctx, params: { ...ctx.params, kind } })
+function resolveRoutes(kind: string, prefix: string): Route[] {
+  const bind = (ctx: Ctx): Promise<Reply> => resolve({ ...ctx, params: { ...ctx.params, kind } })
+  const bindRaw = (ctx: Ctx): Promise<Reply> => raw({ ...ctx, params: { ...ctx.params, kind } })
   return [
     route('GET', `${prefix}/:ns/:name/resolve/:rev/*path`, bind),
     route('GET', `${prefix}/:name/resolve/:rev/*path`, bind),
@@ -1059,12 +1052,12 @@ function resolveRoutes(kind: string, prefix: string): KitRoute<C>[] {
   ]
 }
 
-export function hfHubRoutes(): KitRoute<C>[] {
+export function hfHubRoutes(): Route[] {
   return [
     route('GET', '/api/whoami-v2', whoami),
     // Two segments, where every repo route has three or more, so these cannot
     // collide with the `/api/:kind/:name` pair the comment below is about.
-    ...KINDS.map((k) => route<C>('GET', `/api/${k}`, (ctx) => listRepos(k, ctx))),
+    ...KINDS.map((k) => route('GET', `/api/${k}`, (ctx) => listRepos(k, ctx))),
     route('POST', '/api/validate-yaml', validateYaml),
     route('POST', '/api/repos/create', createRepoRoute, { write: true }),
     route('DELETE', '/api/repos/delete', deleteRepoRoute, { write: true }),

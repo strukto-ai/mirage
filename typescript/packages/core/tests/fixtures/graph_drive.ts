@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { randomUUID } from 'node:crypto'
-import { Run } from './kit_fake.ts'
+import { Run } from './simworld_server.ts'
 
 // The drive /me/drive names on the fake, and the one SharePoint mounts
 // declare and name.
@@ -183,9 +183,9 @@ export class GraphDrive {
    * `sites` and `drives`, the path the one it names in the drive.
    */
   async log(): Promise<Logged[]> {
-    const listed = await this.run.call<{ requests: Listed[] }>('GET', '/_kit/requests')
+    const listed = await this.run.call<{ requests: Listed[] }>('GET', '/_world/requests')
     return listed.requests.map((r) => {
-      // A minted URL names its tenant for the kit; Graph's own query is the rest.
+      // A minted URL names its tenant for simworld; Graph's own query is the rest.
       const query = decodeURIComponent(r.query.replace(/(^|&)_tenant=[^&]*/, '')).replace(/^&/, '')
       if (r.route === DOWNLOAD) {
         return ['download', decodeURIComponent(r.path).split('/').slice(4).join('/'), query]

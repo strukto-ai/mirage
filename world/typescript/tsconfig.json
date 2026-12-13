@@ -11,5 +11,5 @@
   // Every source file, as a GLOB rather than a list: a new service's folder is
   // typechecked the moment it exists.
   "include": ["src/**/*.ts"],
-  "exclude": ["node_modules", "src/generated"]
+  "exclude": ["node_modules"]
 }

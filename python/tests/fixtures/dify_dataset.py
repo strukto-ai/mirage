@@ -19,7 +19,7 @@ import pytest_asyncio
 
 from mirage.accessor.dify import DifyAccessor
 from mirage.vfs.dify.config import DifyConfig
-from tests.fixtures.kit_fake import Run
+from tests.fixtures.simworld_server import Run
 
 KEY = "unit-key"
 DATASET = "dataset-1"

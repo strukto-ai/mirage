@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process'
 import type { ChildProcessByStdio } from 'node:child_process'
 import type { Readable } from 'node:stream'
-import { ANNOUNCE_RE } from '../../kit/announce.ts'
-import type { JsonValue } from '../../kit/types.ts'
+import { ANNOUNCE_RE } from '../../engine/announce.ts'
+import type { JsonValue } from '../../engine/types.ts'
 import { PACKAGE, TSX, serveArgv } from '../../paths.ts'
 
 const TENANT = 'selftest-notion'

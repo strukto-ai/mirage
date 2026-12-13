@@ -13,10 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { type Db } from './store.ts'
-import { stripSlash } from '../../kit/index.ts'
-import type { Ctx, KitRoute, Reply } from '../../kit/index.ts'
+import { stripSlash } from '../../engine/index.ts'
+import type { Ctx, Route, Reply } from '../../engine/index.ts'
 import { API_PREFIXES } from './config.ts'
-import type { C } from './config.ts'
 import { changeJson, diffTrees } from './diff.ts'
 import type { FileChange } from './diff.ts'
 import { commitIdentity, parentsOf, rootCommit } from './wire.ts'
@@ -198,7 +197,7 @@ export async function commitHistory(
 // the network, as GitHub reads `base...owner:head`. A spec with no `...` compares nothing against the
 // default branch, so every commit on it counts. Asked for as a diff, the body
 // is the unified diff of the same range.
-async function compare(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function compare(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const spec = param(ctx, 'basehead')
   const cut = spec.indexOf('...')
   const baseRef = cut < 0 ? '' : spec.slice(0, cut)
@@ -240,8 +239,8 @@ async function compare(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
   }
 }
 
-export function compareRoutes(): KitRoute<C>[] {
-  return everywhere<C>(API_PREFIXES, (p) => [
-    route<C>('GET', `${p}/repos/:owner/:repo/compare/:basehead`, authedRoute(withRepo(compare))),
+export function compareRoutes(): Route[] {
+  return everywhere(API_PREFIXES, (p) => [
+    route('GET', `${p}/repos/:owner/:repo/compare/:basehead`, authedRoute(withRepo(compare))),
   ])
 }

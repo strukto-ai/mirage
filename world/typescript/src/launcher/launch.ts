@@ -13,9 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { resolve } from 'node:path'
-import { prepareTemplate } from '../kit/index.ts'
-import type { Announce, JsonValue } from '../kit/index.ts'
-import { KitError } from '../kit/errors.ts'
+import type { Announce, JsonValue } from '../engine/index.ts'
+import { SimworldError } from '../engine/errors.ts'
 import { knownFakes, loadService, portOf } from './registry.ts'
 import type { Instance, Service } from './registry.ts'
 
@@ -27,7 +26,7 @@ import type { Instance, Service } from './registry.ts'
 // with a path prefix per fake would be the other design, and it is not this
 // one: a client SDK joins `/repos/o/r` against its base URL, and the standard
 // join DISCARDS a path component, so the prefix would vanish silently and the
-// request would land on whichever fake owns that path. The kit already pays
+// request would land on whichever fake owns that path. The engine already pays
 // that tax once for `/_run/<id>` -- `ctx.runPrefix` exists so handlers can put
 // the prefix back onto links they mint -- and a second prefix would mean every
 // mint site carrying two, forever.
@@ -57,7 +56,7 @@ interface Spec {
 
 function specOf(raw: JsonValue, name: string): Spec {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    throw new KitError(`${name}: each entry must be an object, got ${JSON.stringify(raw)}`)
+    throw new SimworldError(`${name}: each entry must be an object, got ${JSON.stringify(raw)}`)
   }
   return raw as Spec
 }
@@ -65,7 +64,7 @@ function specOf(raw: JsonValue, name: string): Spec {
 function str(spec: Spec, key: string): string | undefined {
   const v = spec[key]
   if (v === undefined) return undefined
-  if (typeof v !== 'string') throw new KitError(`${key} must be a string`)
+  if (typeof v !== 'string') throw new SimworldError(`${key} must be a string`)
   return v
 }
 
@@ -111,7 +110,7 @@ async function launchAll(
     const spec = specOf(raw, name)
     const which = str(spec, 'fake') ?? name
     if (!knownFakes().includes(which)) {
-      throw new KitError(`${name}: no fake named ${which}. Known: ${knownFakes().join(', ')}`)
+      throw new SimworldError(`${name}: no fake named ${which}. Known: ${knownFakes().join(', ')}`)
     }
     named.push({ name, spec, which })
   }
@@ -119,12 +118,6 @@ async function launchAll(
   for (const { spec, which } of named) {
     chosen.push({ spec, service: await loadService(which) })
   }
-  // Every schema at once, before any fake starts; a push that fails names its
-  // schema, which names the fake.
-  const schemas = new Set(
-    chosen.flatMap(({ service }) => (service.schema === undefined ? [] : [service.schema])),
-  )
-  await Promise.all([...schemas].map((schema) => prepareTemplate(schema)))
   for (const { spec, service } of chosen) {
     const root = str(spec, 'fixtureRoot') ?? fixtureRoot
     // Started one at a time rather than in parallel. Seeding writes SQLite, and
@@ -144,7 +137,7 @@ async function launchAll(
   // returning [] would announce no URL lines and wait for a signal, turning
   // a malformed file into a startup timeout instead of an error.
   if (out.length === 0) {
-    throw new KitError('the config names no fakes: every key is prose or the file is empty')
+    throw new SimworldError('the config names no fakes: every key is prose or the file is empty')
   }
   return out
 }

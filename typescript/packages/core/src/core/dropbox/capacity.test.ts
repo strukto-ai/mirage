@@ -15,7 +15,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { CapacityState } from '../../types.ts'
 import { DropboxAccount } from '../../../tests/core/dropbox/account.ts'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { capacity } from './capacity.ts'
 
 const USAGE_ROUTE = '/2/users/get_space_usage'

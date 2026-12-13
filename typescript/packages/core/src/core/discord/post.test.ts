@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { serve } from '../../../tests/fixtures/kit_fake.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { DAY, DiscordGuild, GENERAL, MESSAGE, MESSAGES } from '../../../tests/core/discord/guild.ts'
 import { deleteMessage, editMessage, sendMessage, sendPoll } from './post.ts'
 

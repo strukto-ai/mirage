@@ -12,9 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { route } from '../../kit/index.ts'
-import type { KitRoute } from '../../kit/index.ts'
-import type { C } from './config.ts'
+import { route } from '../../engine/index.ts'
+import type { Route } from '../../engine/index.ts'
 import {
   conversationsOpen,
   scheduledDelete,
@@ -52,7 +51,7 @@ import {
 // Slack's Web API is method-per-path under /api, so the routes are a flat
 // table rather than a tree. GET and POST are both accepted on the read
 // methods, which is what the vendor does and what the client relies on.
-export function slackRoutes(): KitRoute<C>[] {
+export function slackRoutes(): Route[] {
   return [
     route('POST', '/api/chat.postMessage', postMessage, { write: true }),
     route('POST', '/api/chat.update', chatUpdate, { write: true }),

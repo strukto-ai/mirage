@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { rangeReply, route } from '../../kit/index.ts'
-import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
-import { ALLOCATED_BYTES, LIST_LIMIT, SEARCH_LIMIT, type C } from './config.ts'
+import { rangeReply, route } from '../../engine/index.ts'
+import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
+import { ALLOCATED_BYTES, LIST_LIMIT, SEARCH_LIMIT } from './config.ts'
 import {
   addFolder,
   changesSince,
@@ -62,7 +62,7 @@ function num(v: JsonValue | undefined, fallback: number): number {
 
 // The vendor takes the path in a header on its content endpoints, not in the
 // body, because the body IS the file.
-function argPath(ctx: Ctx<C>): string {
+function argPath(ctx: Ctx): string {
   const raw = ctx.headers['dropbox-api-arg']
   const one = Array.isArray(raw) ? raw[0] : raw
   if (one === undefined) return ''
@@ -70,7 +70,7 @@ function argPath(ctx: Ctx<C>): string {
 }
 
 // The rev an update-mode upload names, or null for an add/overwrite upload.
-function updateRev(ctx: Ctx<C>): string | null {
+function updateRev(ctx: Ctx): string | null {
   const raw = ctx.headers['dropbox-api-arg']
   const one = Array.isArray(raw) ? raw[0] : raw
   if (one === undefined) return null
@@ -94,7 +94,7 @@ function formField(body: Buffer, name: string): string {
 // RPC layer already sends, so one process serves the several isolated accounts
 // a target mounts. A caller that sent no refresh token gets the shared default,
 // which is the single-account case every existing corpus line expects.
-function token(ctx: Ctx<C>): Reply {
+function token(ctx: Ctx): Reply {
   const refresh = formField(ctx.body, 'refresh_token')
   return {
     status: 200,
@@ -114,7 +114,7 @@ function page(entries: JsonValue[], cursor: string | null, hasMore: boolean): Js
 // continuation then fed a plain object to createHash and answered 500. Search
 // already paginates over rendered matches; list is the one that did not.
 async function listPage(
-  ctx: Ctx<C>,
+  ctx: Ctx,
   entries: JsonValue[],
   limit: number,
   meta: ListCursorMeta,
@@ -135,12 +135,12 @@ async function listPage(
   }
 }
 
-async function listFolder(ctx: Ctx<C>): Promise<Reply> {
+async function listFolder(ctx: Ctx): Promise<Reply> {
   const body = obj(ctx.json())
   const path = str(body.path)
   const recursive = body.recursive === true
   // The watermark is read BEFORE the rows, not after. A read does not join
-  // the kit's write queue, so an upload can land between these two awaits;
+  // the engine's write queue, so an upload can land between these two awaits;
   // taking the watermark first re-reports that write on the next continue,
   // where taking it last would swallow the row the listing had already
   // passed and leave the file invisible until something else touched it.
@@ -156,7 +156,7 @@ async function listFolder(ctx: Ctx<C>): Promise<Reply> {
 
 // A cursor at the folder's present: a delta watermark with no listing, so the
 // next continue answers only what changed after this call.
-async function latestCursor(ctx: Ctx<C>): Promise<Reply> {
+async function latestCursor(ctx: Ctx): Promise<Reply> {
   const body = obj(ctx.json())
   const path = str(body.path)
   const recursive = body.recursive === true
@@ -169,7 +169,7 @@ async function latestCursor(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: { cursor } }
 }
 
-async function listContinue(ctx: Ctx<C>): Promise<Reply> {
+async function listContinue(ctx: Ctx): Promise<Reply> {
   const payload = await takeCursor(ctx.sql, ctx.tenant, str(obj(ctx.json()).cursor), 'list')
   if (payload === null) return apiError('reset/...')
   const parsed = JSON.parse(payload) as {
@@ -198,7 +198,7 @@ async function listContinue(ctx: Ctx<C>): Promise<Reply> {
   return apiError('reset/...')
 }
 
-async function getMetadata(ctx: Ctx<C>): Promise<Reply> {
+async function getMetadata(ctx: Ctx): Promise<Reply> {
   const item = await itemAt(ctx.sql, ctx.tenant, str(obj(ctx.json()).path))
   if (item === null) return apiError('path/not_found/...')
   return { status: 200, body: entryFor(item) }
@@ -207,11 +207,11 @@ async function getMetadata(ctx: Ctx<C>): Promise<Reply> {
 // The Range arm is the reason this fake had to stop existing twice: its python
 // twin served 206/416 here and this one served 200 with the whole file, so a
 // windowed read was a full transfer on the TypeScript host and the push-down
-// was never exercised. rangeReply is the kit's, so neither can drift again.
+// was never exercised. rangeReply is the engine's, so neither can drift again.
 // Dropbox-API-Result carries the file's metadata, content_hash included, on
 // a full download and on a ranged one (206), as the real service sends it;
 // a read stamps that hash.
-async function download(ctx: Ctx<C>): Promise<Reply> {
+async function download(ctx: Ctx): Promise<Reply> {
   const item = await itemAt(ctx.sql, ctx.tenant, argPath(ctx))
   if (item === null) return apiError('path/not_found/...')
   if (item.isFolder) return apiError('path/not_file/...')
@@ -223,7 +223,7 @@ async function download(ctx: Ctx<C>): Promise<Reply> {
   }
 }
 
-async function upload(ctx: Ctx<C>): Promise<Reply> {
+async function upload(ctx: Ctx): Promise<Reply> {
   const path = argPath(ctx)
   if (path === '') return malformed()
   const at = await itemAt(ctx.sql, ctx.tenant, path)
@@ -249,7 +249,7 @@ async function upload(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: entryFor(item) }
 }
 
-async function createFolder(ctx: Ctx<C>): Promise<Reply> {
+async function createFolder(ctx: Ctx): Promise<Reply> {
   const path = str(obj(ctx.json()).path)
   if (path === '') return malformed()
   if ((await itemAt(ctx.sql, ctx.tenant, path)) !== null) {
@@ -259,7 +259,7 @@ async function createFolder(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: { metadata: entryFor(item) } }
 }
 
-async function deleteItem(ctx: Ctx<C>): Promise<Reply> {
+async function deleteItem(ctx: Ctx): Promise<Reply> {
   const path = str(obj(ctx.json()).path)
   if (path === '') return malformed()
   const item = await itemAt(ctx.sql, ctx.tenant, path)
@@ -277,7 +277,7 @@ async function deleteItem(ctx: Ctx<C>): Promise<Reply> {
 // move_v2 and copy_v2 differ by one line, which is the vendor's own framing:
 // the argument shape, the conflict rules and the response are identical.
 function relocate(isMove: boolean) {
-  return async (ctx: Ctx<C>): Promise<Reply> => {
+  return async (ctx: Ctx): Promise<Reply> => {
     const body = obj(ctx.json())
     const from = str(body.from_path)
     const to = str(body.to_path)
@@ -301,7 +301,7 @@ interface SearchState {
   limit: number
 }
 
-async function searchPage(ctx: Ctx<C>, state: SearchState): Promise<Reply> {
+async function searchPage(ctx: Ctx, state: SearchState): Promise<Reply> {
   const { matches, start, limit } = state
   const slice = matches.slice(start, start + limit)
   const hasMore = start + limit < matches.length
@@ -318,7 +318,7 @@ async function searchPage(ctx: Ctx<C>, state: SearchState): Promise<Reply> {
   return { status: 200, body: out }
 }
 
-async function search(ctx: Ctx<C>): Promise<Reply> {
+async function search(ctx: Ctx): Promise<Reply> {
   const body = obj(ctx.json())
   const query = str(body.query)
   if (query === '') return { status: 400, body: { error_summary: 'invalid_argument' } }
@@ -341,7 +341,7 @@ async function search(ctx: Ctx<C>): Promise<Reply> {
   return searchPage(ctx, { matches, start: 0, limit: num(options.max_results, SEARCH_LIMIT) })
 }
 
-async function searchContinue(ctx: Ctx<C>): Promise<Reply> {
+async function searchContinue(ctx: Ctx): Promise<Reply> {
   const payload = await takeCursor(ctx.sql, ctx.tenant, str(obj(ctx.json()).cursor), 'search')
   if (payload === null) return apiError('reset/...')
   return searchPage(ctx, JSON.parse(payload) as SearchState)
@@ -349,7 +349,7 @@ async function searchContinue(ctx: Ctx<C>): Promise<Reply> {
 
 // The account's space, the bytes every stored file holds against a Basic
 // account's allocation.
-async function spaceUsage(ctx: Ctx<C>): Promise<Reply> {
+async function spaceUsage(ctx: Ctx): Promise<Reply> {
   const items = (await scopedItems(ctx.sql, ctx.tenant, '')) ?? []
   const used = items.reduce((n, item) => n + (item.content?.length ?? 0), 0)
   return {
@@ -358,7 +358,7 @@ async function spaceUsage(ctx: Ctx<C>): Promise<Reply> {
   }
 }
 
-export function dropboxRoutes(): KitRoute<C>[] {
+export function dropboxRoutes(): Route[] {
   return [
     route('POST', '/oauth2/token', token),
     route('POST', '/2/files/list_folder', listFolder),
