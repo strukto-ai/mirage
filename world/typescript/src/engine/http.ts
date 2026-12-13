@@ -17,7 +17,7 @@ import { createServer } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
 import { makePool, makeState } from './base.ts'
-import type { Fake, Runtime, RunState } from './base.ts'
+import type { Sim, Runtime, RunState } from './base.ts'
 import { CLOCK_PATH, startable } from './clock.ts'
 import type { Clock } from './clock.ts'
 import {
@@ -86,30 +86,30 @@ const SNAPSHOT_BYTES = constants.MAX_STRING_LENGTH
 export const KEEP_ALIVE_TIMEOUT_MS = 60_000
 
 export function makeRuntime(
-  fake: Fake,
+  sim: Sim,
   fixtureRoot: string,
   fixture: string = DEFAULT_FIXTURE,
 ): Runtime {
-  const pool = makePool(fake)
-  const router = new Router(fake.routes())
+  const pool = makePool(sim)
+  const router = new Router(sim.routes())
   const states = new Map<string, RunState>()
   const state = (run: string): RunState => {
     const live = states.get(run)
     if (live !== undefined) return live
-    const made = makeState(fake)
+    const made = makeState(sim)
     states.set(run, made)
     return made
   }
   const fixtures = new Map<string, string>()
   let digest: string | undefined
-  const schema = (): string => (digest ??= schemaDigest(fake.config.schema))
+  const schema = (): string => (digest ??= schemaDigest(sim.config.schema))
   const declares = (method: string, route: string): boolean => router.declares(method, route)
   const snapshot = (run: string): Promise<RunSnapshot> => {
     checkName('run', run)
     return router.enqueue(run, () => {
       if (!pool.has(run)) throw new NoRunError(`no run ${run}`)
       return snapshotOf(
-        fake.config.service,
+        sim.config.service,
         schema(),
         fixtures.get(run) ?? fixture,
         state(run),
@@ -118,26 +118,26 @@ export function makeRuntime(
     })
   }
   // On the run's queue: the run replaced by the snapshot's file, its tenants'
-  // state and its fixture. The fake forgets what it cached of the old rows,
+  // state and its fixture. The sim forgets what it cached of the old rows,
   // as after a reset.
   const loadInto = async (run: string, taken: LoadedSnapshot): Promise<JsonValue> => {
     const sql = await pool.load(run, taken.db)
-    const st = makeState(fake)
+    const st = makeState(sim)
     loadState(st, taken.tenants)
     states.get(run)?.clearHolds()
     states.set(run, st)
     fixtures.set(run, taken.fixture)
     const tenants = [...taken.tenants.keys()]
     try {
-      fake.afterReset?.(sql, tenants)
+      sim.afterReset?.(sql, tenants)
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err)
-      process.stderr.write(`${fake.config.service} fake: afterReset: ${message}\n`)
+      process.stderr.write(`${sim.config.service} sim: afterReset: ${message}\n`)
     }
     return { ok: true, run, tenants }
   }
   return {
-    fake,
+    sim,
     pool,
     router,
     fixtureRoot,
@@ -145,7 +145,7 @@ export function makeRuntime(
     snapshot,
     load: (run: string, body: JsonValue) => {
       checkName('run', run)
-      const taken = parseSnapshot(body, fake.config.service, schema(), fixtureRoot, declares)
+      const taken = parseSnapshot(body, sim.config.service, schema(), fixtureRoot, declares)
       return router.enqueue(run, () => loadInto(run, taken))
     },
     // A snapshot of `run` loaded into `into`, which must not exist yet: the
@@ -155,7 +155,7 @@ export function makeRuntime(
       if (into === run) throw new RunExistsError(`run ${into} is the run it clones`)
       const taken = parseSnapshot(
         await snapshot(run),
-        fake.config.service,
+        sim.config.service,
         schema(),
         fixtureRoot,
         declares,
@@ -169,10 +169,10 @@ export function makeRuntime(
       router.enqueue(runOfReset(body), async () => {
         const req = parseResetBody(
           body,
-          defaultTenantsOf(fake),
+          defaultTenantsOf(sim),
           fixtures.get(runOfReset(body)) ?? fixture,
         )
-        const out = await applyReset(fake, pool, state, req, fixtureRoot)
+        const out = await applyReset(sim, pool, state, req, fixtureRoot)
         fixtures.set(req.run, req.fixture)
         return out
       }),
@@ -214,8 +214,8 @@ export function parseBody(raw: Buffer): JsonValue {
 // malformed one is the caller's mistake and belongs in the same 400 envelope
 // as an unknown field. JSON.parse raises a SyntaxError, which is not a
 // SimworldError, so it fell past the catch below and answered the 500 envelope --
-// a typo'd curl read as a crashed fake. A malformed body on an ordinary route
-// still throws, which is what the fakes' originals did.
+// a typo'd curl read as a crashed sim. A malformed body on an ordinary route
+// still throws, which is what the sims' originals did.
 function parseResetRequest(raw: Buffer): JsonValue {
   try {
     return parseBody(raw)
@@ -225,7 +225,7 @@ function parseResetRequest(raw: Buffer): JsonValue {
 }
 
 // The same rule /reset's body follows: a malformed list of plans is the
-// caller's mistake, not a crashed fake.
+// caller's mistake, not a crashed sim.
 function parseFaultRequest(raw: Buffer): JsonValue {
   try {
     return parseBody(raw)
@@ -284,7 +284,7 @@ async function runOp(
   }
 }
 
-// The fault-plan hook every fake gets, on the tenant the request resolves
+// The fault-plan hook every sim gets, on the tenant the request resolves
 // to exactly as an API request would. POST arms the listed plans after any
 // already armed, GET lists them with how many requests each has served, and
 // DELETE disarms them and answers that same list, so a harness clears a
@@ -363,7 +363,7 @@ function rowsEndpoint(
     return { status: 400, body: { error: 'bad_rows', message: 'the body is {<table>: [<row>]}' } }
   }
   try {
-    const seeded = replaceRows(rt.fake, rt.pool, run, tenant, rows)
+    const seeded = replaceRows(rt.sim, rt.pool, run, tenant, rows)
     // Its rows are the tenant's world now, served as a seeded one's are.
     rt.state(run).markSeeded(tenant)
     return { status: 200, body: seeded }
@@ -373,7 +373,7 @@ function rowsEndpoint(
   }
 }
 
-// The list of requests every fake keeps, on the tenant the request
+// The list of requests every sim keeps, on the tenant the request
 // resolves to exactly as an API request would. POST starts it, emptying what
 // an earlier start kept, and keeps the headers its body names; GET lists the
 // requests the tenant made since, in the order they arrived; DELETE stops it
@@ -400,7 +400,7 @@ function requestsEndpoint(requests: Requests, method: string, raw: Buffer): Repl
   return { status: 200, body: { requests: [] } }
 }
 
-// The holds every fake has, on the tenant the request resolves to exactly
+// The holds every sim has, on the tenant the request resolves to exactly
 // as an API request would. POST arms one on the routes its body names and
 // answers its number; GET /_world/holds/<n> waits until that hold has caught a
 // request and answers which; DELETE /_world/holds/<n> lets the request go, run
@@ -458,7 +458,7 @@ function send(res: ServerResponse, reply: Reply, head: boolean): void {
     payload = Buffer.from(JSON.stringify(reply.body), 'utf8')
     if (!typed) headers['Content-Type'] = 'application/json'
   }
-  // RFC 7230 forbids Content-Length on a 204 or a 304, and every aiohttp fake
+  // RFC 7230 forbids Content-Length on a 204 or a 304, and every aiohttp sim
   // this engine replaces omitted it there, so a caller diffing the two sees the
   // same headers. A HEAD still carries the length its GET would have.
   if (reply.status !== 204 && reply.status !== 304) {
@@ -468,20 +468,20 @@ function send(res: ServerResponse, reply: Reply, head: boolean): void {
   res.end(head ? undefined : payload)
 }
 
-// A fake that throws must say so in a shape the caller can read, and must not
+// A sim that throws must say so in a shape the caller can read, and must not
 // take the process down: a 500 carrying the message beats a hung socket, which
 // is indistinguishable from a slow backend.
 function envelope(service: string, err: unknown): Reply {
   const message = err instanceof Error ? err.message : String(err)
   const kind = err instanceof SimworldError ? err.constructor.name : 'Error'
-  process.stderr.write(`${service} fake: ${kind}: ${message}\n`)
+  process.stderr.write(`${service} sim: ${kind}: ${message}\n`)
   return { status: 500, body: { error: 'internal_error', kind, message } }
 }
 
-// The engine knows a tenant is unknown; only the fake knows how its vendor says
-// so, so the body is the fake's whenever it declares one. The fallback is a
+// The engine knows a tenant is unknown; only the sim knows how its vendor says
+// so, so the body is the sim's whenever it declares one. The fallback is a
 // 401 rather than a 404 because the tenant is reached through a credential in
-// every fake that has one, and refusing the credential is what the vendor does.
+// every sim that has one, and refusing the credential is what the vendor does.
 // A null answer is an armed fault that leaves the request unanswered.
 async function answer(
   rt: Runtime,
@@ -492,8 +492,8 @@ async function answer(
   raw: Buffer,
   arrived: number,
 ): Promise<Reply | null> {
-  const { service, tenantKind } = rt.fake.config
-  // Stripped FIRST, so every path below is the one the fake declares. A run
+  const { service, tenantKind } = rt.sim.config
+  // Stripped FIRST, so every path below is the one the sim declares. A run
   // prefix is transport, not routing: `/_run/h1/v1/users/me` is the same route
   // as `/v1/users/me`, and health and /reset answer under it too, which is
   // what lets a harness point one base URL at everything it needs.
@@ -505,7 +505,7 @@ async function answer(
     path = split.path
     // The URL a HANDLER sees loses the prefix too, not just the one the router
     // matches on. A handler reads this pathname for things a caller observes:
-    // github renders it into a pull_request url, and the http fake LOOKS ROWS
+    // github renders it into a pull_request url, and the http sim LOOKS ROWS
     // UP by it, which a prefixed path misses outright. Leaving it also put the
     // harness's random run id into error text, so a golden would differ
     // between runs. Origin, host and query are untouched.
@@ -543,7 +543,7 @@ async function answer(
   if (path === RESET_PATH && method === 'POST') {
     try {
       // Enqueued on the run's own write queue. A reset deletes and reseeds
-      // rows, and for a fake with no tenant column recreates the SQLite file
+      // rows, and for a sim with no tenant column recreates the SQLite file
       // outright, so running it beside an in-flight write unlinked the
       // database under that write: the request 500'd and every later request
       // on the run failed forever. It is a write and queues like one.
@@ -575,18 +575,18 @@ async function answer(
   let tenant: string
   try {
     const identity = resolveIdentity(
-      rt.fake.config,
+      rt.sim.config,
       headers,
       url,
       pathRun,
-      rt.fake.requestToken?.(headers, url, raw),
+      rt.sim.requestToken?.(headers, url, raw),
     )
     run = identity.run
     tenant = identity.tenant
   } catch (err: unknown) {
     // Same shape /reset already used, just reached from the request path. An
     // illegal `?_run=..%2Fx` or `?_tenant=bad name` reached the 500 envelope
-    // from here, so a caller typo read as a crashed fake.
+    // from here, so a caller typo read as a crashed sim.
     if (err instanceof TenantError) {
       return {
         status: 400,
@@ -644,7 +644,7 @@ async function answer(
   }
   const work = (): Promise<Reply> | Reply => {
     const runState = rt.state(run)
-    const refuse = rt.fake.unknownTenant
+    const refuse = rt.sim.unknownTenant
     if (refuse !== undefined && tenantKind !== 'none' && !runState.isSeeded(tenant))
       return refuse(tenant)
     const st = runState.of(tenant)
@@ -671,7 +671,7 @@ async function answer(
 }
 
 export function createHttpServer(rt: Runtime): Server {
-  const { service, maxBodyBytes } = rt.fake.config
+  const { service, maxBodyBytes } = rt.sim.config
   const router = rt.router
   let arrivals = 0
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {

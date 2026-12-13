@@ -386,18 +386,18 @@ async function installMcpClis(ws: Workspace, target: Target): Promise<void> {
 async function installTavily(ws: Workspace): Promise<{ close: () => Promise<void> }> {
   // Imported here rather than at the top of the file, because this module is
   // loaded for every target. See the eslint rule in integ/eslint.config.js.
-  const { tavilyFake } = await import('../../../../world/typescript/src/services/tavily/fake.ts')
-  const { API_KEY } = await import('../../../../world/typescript/src/services/tavily/config.ts')
-  const server = await startFake(tavilyFake, { fixtureRoot: join(integRoot(), 'fixtures') })
+  const { tavilySim } = await import('../../../../world/typescript/src/sims/tavily/sim.ts')
+  const { API_KEY } = await import('../../../../world/typescript/src/sims/tavily/config.ts')
+  const server = await startFake(tavilySim, { fixtureRoot: join(integRoot(), 'fixtures') })
   ws.registerCli('tvly', TVLY, { api_key: API_KEY, base_url: server.endpoint })
   return server
 }
 
 /** Install `hubspot` against the HubSpot fake, as `tvly` above. */
 async function installHubSpot(ws: Workspace): Promise<{ close: () => Promise<void> }> {
-  const { hubspotFake } = await import('../../../../world/typescript/src/services/hubspot/fake.ts')
-  const { TOKEN } = await import('../../../../world/typescript/src/services/hubspot/config.ts')
-  const server = await startFake(hubspotFake, { fixtureRoot: join(integRoot(), 'fixtures') })
+  const { hubspotSim } = await import('../../../../world/typescript/src/sims/hubspot/sim.ts')
+  const { TOKEN } = await import('../../../../world/typescript/src/sims/hubspot/config.ts')
+  const server = await startFake(hubspotSim, { fixtureRoot: join(integRoot(), 'fixtures') })
   ws.registerCli('hubspot', HUBSPOT, { token: TOKEN, base_url: server.endpoint })
   return server
 }
@@ -707,9 +707,8 @@ async function openGridfs(target: Target, options?: OpenOptions): Promise<Open> 
 async function openDatabricksVolume(target: Target): Promise<Open> {
   // Imported here rather than at the top of the file, because this module is
   // loaded for every target. See the eslint rule in integ/eslint.config.js.
-  const { databricksFake } =
-    await import('../../../../world/typescript/src/services/databricks/fake.ts')
-  const server = await startFake(databricksFake, { fixtureRoot: join(integRoot(), 'fixtures') })
+  const { databricksSim } = await import('../../../../world/typescript/src/sims/databricks/sim.ts')
+  const server = await startFake(databricksSim, { fixtureRoot: join(integRoot(), 'fixtures') })
   const endpoint = server.endpoint
   const id = runId()
   const token = `integ-${id}`
@@ -1302,7 +1301,7 @@ function graphBase(): string {
 
 // Which drives a SharePoint site has is deployment state, and real Graph has
 // no endpoint that creates one, so the fake takes a declaration on a route of
-// its own. It replaces the `MIRAGE_GRAPH_DRIVES` env the subprocess read at
+// its own. It replaces the `SIMWORLD_GRAPH_DRIVES` env the subprocess read at
 // launch, which a shared server cannot have: the drives belong to this run's
 // account, not to the process.
 async function declareDrive(base: string, token: string, drive: string): Promise<void> {
@@ -1368,7 +1367,7 @@ async function openOneDrive(target: Target, options?: OpenOptions): Promise<Open
   }
 }
 
-// The Graph OneNote fake (world/typescript/src/services/onenote/). Each target takes its own
+// The Graph OneNote fake (world/typescript/src/sims/onenote/). Each target takes its own
 // account, read off the bearer token the client sends on every call, and a
 // /reset naming that token seeds it with integ/fixtures/onenote/v1/.
 async function openOneNote(target: Target): Promise<Open> {
@@ -1402,7 +1401,7 @@ const OUTLOOK_SMTP_PORT = Number(process.env.OUTLOOK_SMTP_PORT ?? '3027')
 const OUTLOOK_EPOCH = '2026-01-09T09:00:00Z'
 const OUTLOOK_USERNAME = 'integ@contoso.com'
 
-// The Graph mail fake (world/typescript/src/services/outlook/). Each target takes its own
+// The Graph mail fake (world/typescript/src/sims/outlook/). Each target takes its own
 // MAILBOX, read off the bearer token the client sends on every call, and a
 // /reset naming that token seeds it with the fixture the target's `mail`
 // names.
@@ -2061,8 +2060,8 @@ async function openMem0(target: Target): Promise<Open> {
   // Imported here rather than at the top of the file, because this module is
   // loaded for every target. Any future in-process fake belongs behind the
   // same lazy import.
-  const { mem0Fake } = await import('../../../../world/typescript/src/services/mem0/fake.ts')
-  const server = await startFake(mem0Fake, { fixtureRoot: join(integRoot(), 'fixtures') })
+  const { mem0Sim } = await import('../../../../world/typescript/src/sims/mem0/sim.ts')
+  const server = await startFake(mem0Sim, { fixtureRoot: join(integRoot(), 'fixtures') })
   const mounts: Record<string, Mem0VFS | [Mem0VFS, MountMode]> = {}
   for (const mount of target.mounts) {
     const vfs = new Mem0VFS({
@@ -2443,8 +2442,8 @@ async function openGitHub(target: Target, options?: OpenOptions): Promise<Open> 
 async function openDify(target: Target): Promise<Open> {
   // Imported here rather than at the top of the file, because this module is
   // loaded for every target. See the eslint rule in integ/eslint.config.js.
-  const { difyFake } = await import('../../../../world/typescript/src/services/dify/fake.ts')
-  const server = await startFake(difyFake, { fixtureRoot: join(integRoot(), 'fixtures') })
+  const { difySim } = await import('../../../../world/typescript/src/sims/dify/sim.ts')
+  const server = await startFake(difySim, { fixtureRoot: join(integRoot(), 'fixtures') })
   const mounts: Record<string, DifyVFS> = {}
   for (const m of target.mounts) {
     mounts[m.path] = new DifyVFS({
@@ -2658,8 +2657,8 @@ const ARG_ERROR_VFS: Record<string, () => BaseVFS | Promise<BaseVFS>> = {
 async function openHttp(target: Target): Promise<Open> {
   // Imported here rather than at the top of the file, because this module is
   // loaded for every target. See the eslint rule in integ/eslint.config.js.
-  const { httpFake } = await import('../../../../world/typescript/src/services/http/fake.ts')
-  const server = await startFake(httpFake, { fixtureRoot: join(integRoot(), 'fixtures') })
+  const { httpSim } = await import('../../../../world/typescript/src/sims/http/sim.ts')
+  const server = await startFake(httpSim, { fixtureRoot: join(integRoot(), 'fixtures') })
   process.env.HTTP_ENDPOINT = server.endpoint
   const mounts: Record<string, RAMVFS | [RAMVFS, MountMode]> = {}
   for (const m of target.mounts) {

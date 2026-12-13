@@ -34,7 +34,7 @@ function uuidOf(kind: string, n: number): string {
   ].join('-')
 }
 
-// Every fake reinvented this: 22 nextId(, 22 _seq, 5 postSeq, 4 _counter.
+// Every sim reinvented this: 22 nextId(, 22 _seq, 5 postSeq, 4 _counter.
 // Sharing decides whether one counter serves all kinds (linear's single
 // _counter, where a create of one kind still advances the next) or each kind
 // counts alone (gws's per-kind counters). A format spells {kind} and {n}, or

@@ -18,14 +18,14 @@ import { SimworldError } from './engine/errors.ts'
 import { parseFixtureRoot } from './engine/port.ts'
 
 // Where the package lives and how its command line is run, for the selftests,
-// which start a fake as a process the way any caller does.
+// which start a sim as a process the way any caller does.
 export const SRC = dirname(fileURLToPath(import.meta.url))
 export const PACKAGE = dirname(SRC)
 export const TSX = join(PACKAGE, 'node_modules', '.bin', 'tsx')
 export const CLI = join(SRC, 'cli.ts')
 
 // The fixture root a selftest was run with (`--fixture-root`): the worlds it
-// asserts against are the caller's, as every fake's are.
+// asserts against are the caller's, as every sim's are.
 export function fixtures(): string {
   const root = parseFixtureRoot(process.argv.slice(2))
   if (root === undefined) {

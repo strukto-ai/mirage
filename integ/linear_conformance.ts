@@ -10,7 +10,7 @@ import { LINEAR } from '@struktoai/mirage-core/clis/linear'
 import { LinearVFS } from '../typescript/packages/core/dist/vfs/linear/linear.js'
 import { start } from '../world/typescript/src/engine/index.ts'
 import type { JsonValue } from '../world/typescript/src/engine/types.ts'
-import { linearFake } from '../world/typescript/src/services/linear/fake.ts'
+import { linearSim } from '../world/typescript/src/sims/linear/sim.ts'
 
 const REFERENCE_SHA = '02571d34be662e5487204841fb80bf23ed79b4f0'
 const REFERENCE_VERSION = '3.1.0'
@@ -98,9 +98,9 @@ async function main(): Promise<void> {
   } | null = null
   const fake = await start(
     {
-      ...linearFake,
+      ...linearSim,
       routes: () =>
-        linearFake.routes().map((route) => ({
+        linearSim.routes().map((route) => ({
           ...route,
           handler: async (ctx) => {
             const body = record(ctx.json())

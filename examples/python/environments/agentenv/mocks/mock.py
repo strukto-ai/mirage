@@ -104,8 +104,8 @@ class Mock:
                 cwd=MOCKS,
                 env={
                     **os.environ,
-                    "MIRAGE_BIND_HOST": host,
-                    "MIRAGE_RUN_TOKEN_PATTERN": GOOGLE_KEY,
+                    "SIMWORLD_BIND_HOST": host,
+                    "SIMWORLD_RUN_TOKEN_PATTERN": GOOGLE_KEY,
                 },
             )
             try:

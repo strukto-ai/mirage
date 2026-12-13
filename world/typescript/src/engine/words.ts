@@ -20,7 +20,7 @@ const PLAIN_WORD = /^[.,;:!?"'()[\]]*[A-Za-z0-9]+[.,;:!?"'()[\]]*$/
 
 // The plain words of `text`, joined by spaces. Linear's and Trello's search can
 // miss a word inside a link or another token that is not a plain word (probed
-// on the real APIs), so their fakes search only these and never find such a
+// on the real APIs), so their sims search only these and never find such a
 // word.
 export function plainWords(text: string): string {
   return text

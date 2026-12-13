@@ -40,7 +40,7 @@ import { rstripSlash, stripSlash } from '../slash.ts'
 import * as core from '@struktoai/mirage-core/utils/slash'
 import type { JsonValue } from '../types.ts'
 import { PACKAGE, TSX } from '../../paths.ts'
-import { FIXTURES } from './fake.ts'
+import { FIXTURES } from './sim.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 
@@ -59,13 +59,13 @@ function eq(name: string, got: JsonValue, want: JsonValue): void {
   check(name, a === b, a === b ? a : `got ${a} want ${b}`)
 }
 
-interface Fake {
+interface Sim {
   child: ChildProcessByStdio<null, Readable, Readable>
   endpoint: string
   stderr: () => string
 }
 
-async function launch(env: Record<string, string> = {}, argv: string[] = []): Promise<Fake> {
+async function launch(env: Record<string, string> = {}, argv: string[] = []): Promise<Sim> {
   const child = spawn(
     TSX,
     [
@@ -91,7 +91,7 @@ async function launch(env: Record<string, string> = {}, argv: string[] = []): Pr
       if (nl !== -1) ok(out.slice(0, nl))
     })
     child.on('exit', (code) => {
-      bad(new Error(`fake exited ${String(code)} before announcing\n${err}`))
+      bad(new Error(`sim exited ${String(code)} before announcing\n${err}`))
     })
   })
   check('announce line matches ANNOUNCE_RE', ANNOUNCE_RE.test(first), first)
@@ -137,15 +137,15 @@ interface CallOpts {
 }
 
 async function call(
-  fake: Fake,
+  sim: Sim,
   path: string,
   opts: CallOpts = {},
 ): Promise<{ status: number; json: JsonValue }> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  if (opts.run !== undefined) headers['x-mirage-run'] = opts.run
-  if (opts.tenant !== undefined) headers['x-mirage-tenant'] = opts.tenant
+  if (opts.run !== undefined) headers['x-simworld-run'] = opts.run
+  if (opts.tenant !== undefined) headers['x-simworld-tenant'] = opts.tenant
   const prefix = opts.runInPath === undefined ? '' : `/_run/${opts.runInPath}`
-  const res = await fetch(`${fake.endpoint}${prefix}${path}`, {
+  const res = await fetch(`${sim.endpoint}${prefix}${path}`, {
     method: opts.method ?? 'GET',
     headers,
     ...(opts.body === undefined ? {} : { body: JSON.stringify(opts.body) }),
@@ -270,32 +270,32 @@ function linksAsWritten(): void {
 }
 
 async function main(): Promise<void> {
-  const fake = await launch()
+  const sim = await launch()
   try {
     process.stdout.write('\n1. announce + reachable\n')
     check(
       'endpoint is an origin with no path',
-      /^http:\/\/127\.0\.0\.1:\d+$/.test(fake.endpoint),
-      fake.endpoint,
+      /^http:\/\/127\.0\.0\.1:\d+$/.test(sim.endpoint),
+      sim.endpoint,
     )
 
     process.stdout.write('\n2. health\n')
-    const health = await call(fake, '/_world/health')
+    const health = await call(sim, '/_world/health')
     check('GET /_world/health is 200', health.status === 200, JSON.stringify(health.json))
 
     process.stdout.write('\n3. run isolation\n')
-    const ra = await call(fake, '/reset', { method: 'POST', body: { run: 'a' } })
-    const rb = await call(fake, '/reset', { method: 'POST', body: { run: 'b' } })
+    const ra = await call(sim, '/reset', { method: 'POST', body: { run: 'a' } })
+    const rb = await call(sim, '/reset', { method: 'POST', body: { run: 'b' } })
     check('reset a is 200', ra.status === 200, JSON.stringify(ra.json))
     check('reset b is 200', rb.status === 200, JSON.stringify(rb.json))
-    const wrote = await call(fake, '/boards/brd_1/cards', {
+    const wrote = await call(sim, '/boards/brd_1/cards', {
       method: 'POST',
       run: 'a',
       body: { title: 'written-into-a' },
     })
     check('write into run a is 201', wrote.status === 201, JSON.stringify(wrote.json))
-    const inA = await call(fake, '/boards/brd_1/cards', { run: 'a' })
-    const inB = await call(fake, '/boards/brd_1/cards', { run: 'b' })
+    const inA = await call(sim, '/boards/brd_1/cards', { run: 'a' })
+    const inB = await call(sim, '/boards/brd_1/cards', { run: 'b' })
     eq('run a sees the write', titles(inA.json) as unknown as JsonValue, [
       'zebra',
       'apple',
@@ -309,16 +309,16 @@ async function main(): Promise<void> {
     ])
 
     process.stdout.write('\n4. two tenants, one run, same fixture ids\n')
-    const rc = await call(fake, '/reset', {
+    const rc = await call(sim, '/reset', {
       method: 'POST',
       body: { run: 'c', tenants: ['s1', 's2'] },
     })
     check('reset with two tenants is 200', rc.status === 200, JSON.stringify(rc.json))
-    const s1 = await call(fake, '/cards/crd_a', { run: 'c', tenant: 's1' })
-    const s2 = await call(fake, '/cards/crd_a', { run: 'c', tenant: 's2' })
+    const s1 = await call(sim, '/cards/crd_a', { run: 'c', tenant: 's1' })
+    const s2 = await call(sim, '/cards/crd_a', { run: 'c', tenant: 's2' })
     check('tenant s1 has crd_a', s1.status === 200, JSON.stringify(s1.json))
     check('tenant s2 has the SAME id crd_a', s2.status === 200, JSON.stringify(s2.json))
-    const w1 = await call(fake, '/boards/brd_1/cards', {
+    const w1 = await call(sim, '/boards/brd_1/cards', {
       method: 'POST',
       run: 'c',
       tenant: 's1',
@@ -328,7 +328,7 @@ async function main(): Promise<void> {
     eq(
       'tenant s2 is unaffected',
       titles(
-        (await call(fake, '/boards/brd_1/cards', { run: 'c', tenant: 's2' })).json,
+        (await call(sim, '/boards/brd_1/cards', { run: 'c', tenant: 's2' })).json,
       ) as unknown as JsonValue,
       ['zebra', 'apple', 'mango'],
     )
@@ -336,7 +336,7 @@ async function main(): Promise<void> {
     process.stdout.write('\n5. generic seeder, zero per-entity code\n')
     eq('seeded row counts for s1', rowsOf(rc.json, 's1'), { Board: 2, Card: 3, Owner: 1 })
     eq('seeded row counts for s2', rowsOf(rc.json, 's2'), { Board: 2, Card: 3, Owner: 1 })
-    const boards = await call(fake, '/boards', { run: 'c', tenant: 's2' })
+    const boards = await call(sim, '/boards', { run: 'c', tenant: 's2' })
     eq(
       'nested single-object child (owner) landed',
       ((boards.json as { boards: { owner: JsonValue }[] }).boards[0] as { owner: JsonValue }).owner,
@@ -344,9 +344,9 @@ async function main(): Promise<void> {
     )
 
     process.stdout.write('\n6. fixture order (the unordered read trap)\n')
-    const fresh = titles((await call(fake, '/boards/brd_1/cards-naive', { run: 'b' })).json)
+    const fresh = titles((await call(sim, '/boards/brd_1/cards-naive', { run: 'b' })).json)
     process.stdout.write(`       fresh seed, read with NO ORDER BY  -> ${JSON.stringify(fresh)}\n`)
-    const retitled = await call(fake, '/cards/crd_a', {
+    const retitled = await call(sim, '/cards/crd_a', {
       method: 'PUT',
       run: 'b',
       body: { title: 'apricot' },
@@ -356,8 +356,8 @@ async function main(): Promise<void> {
       retitled.status === 200,
       JSON.stringify(retitled.json),
     )
-    const naiveTitles = titles((await call(fake, '/boards/brd_1/cards-naive', { run: 'b' })).json)
-    const seqTitles = titles((await call(fake, '/boards/brd_1/cards', { run: 'b' })).json)
+    const naiveTitles = titles((await call(sim, '/boards/brd_1/cards-naive', { run: 'b' })).json)
+    const seqTitles = titles((await call(sim, '/boards/brd_1/cards', { run: 'b' })).json)
     process.stdout.write(
       `       after write, read with NO ORDER BY -> ${JSON.stringify(naiveTitles)}\n`,
     )
@@ -377,24 +377,24 @@ async function main(): Promise<void> {
 
     process.stdout.write('\n7. mint + clock determinism across reset\n')
     const epoch = '2026-01-01T00:00:00Z'
-    await call(fake, '/reset', { method: 'POST', body: { run: 'd', epoch } })
-    const first1 = await call(fake, '/boards/brd_1/cards', {
+    await call(sim, '/reset', { method: 'POST', body: { run: 'd', epoch } })
+    const first1 = await call(sim, '/boards/brd_1/cards', {
       method: 'POST',
       run: 'd',
       body: { title: 'one' },
     })
-    const first2 = await call(fake, '/boards/brd_1/cards', {
+    const first2 = await call(sim, '/boards/brd_1/cards', {
       method: 'POST',
       run: 'd',
       body: { title: 'two' },
     })
-    await call(fake, '/reset', { method: 'POST', body: { run: 'd', epoch } })
-    const again1 = await call(fake, '/boards/brd_1/cards', {
+    await call(sim, '/reset', { method: 'POST', body: { run: 'd', epoch } })
+    const again1 = await call(sim, '/boards/brd_1/cards', {
       method: 'POST',
       run: 'd',
       body: { title: 'one' },
     })
-    const again2 = await call(fake, '/boards/brd_1/cards', {
+    const again2 = await call(sim, '/boards/brd_1/cards', {
       method: 'POST',
       run: 'd',
       body: { title: 'two' },
@@ -415,17 +415,17 @@ async function main(): Promise<void> {
     eq('same after reset (2)', again2.json, first2.json)
 
     process.stdout.write('\n8. unrouted\n')
-    const miss = await call(fake, '/no/such/thing')
+    const miss = await call(sim, '/no/such/thing')
     check('unrouted path is 404', miss.status === 404, JSON.stringify(miss.json))
     await new Promise((r) => setTimeout(r, 100))
     const want = unroutedLine('selftest', 'GET', '/no/such/thing')
-    check('unrouted printed the stderr line', fake.stderr().includes(want), want)
+    check('unrouted printed the stderr line', sim.stderr().includes(want), want)
 
     process.stdout.write('\n9. write serialization (per-run queue)\n')
-    await call(fake, '/reset', { method: 'POST', body: { run: 'e' } })
+    await call(sim, '/reset', { method: 'POST', body: { run: 'e' } })
     const burst = await Promise.all(
       [1, 2, 3, 4, 5].map((n) =>
-        call(fake, '/boards/brd_2/cards', {
+        call(sim, '/boards/brd_2/cards', {
           method: 'POST',
           run: 'e',
           body: { title: `burst-${String(n)}` },
@@ -449,9 +449,9 @@ async function main(): Promise<void> {
     // landing in the gap is NAMED stale rather than merely early. 300ms of gap
     // against a 60ms head start is not a coin flip. The read does not JOIN the
     // queue, which is what keeps this from costing writes any concurrency.
-    const slow = call(fake, '/boards/brd_2/two-phase?ms=300', { method: 'POST', run: 'e' })
+    const slow = call(sim, '/boards/brd_2/two-phase?ms=300', { method: 'POST', run: 'e' })
     await new Promise((r) => setTimeout(r, 60))
-    const during = await call(fake, '/boards/brd_2/cards', { run: 'e' })
+    const during = await call(sim, '/boards/brd_2/cards', { run: 'e' })
     await slow
     const seen = (during.json as { cards: { title: string }[] }).cards.map((c) => c.title)
     check(
@@ -462,7 +462,7 @@ async function main(): Promise<void> {
     check('and it does observe the completed phase-2', seen.includes('phase-2'))
 
     process.stdout.write('\n10. an IPv6 bind announces a parseable authority\n')
-    const v6 = await launch({ MIRAGE_BIND_HOST: '::1' })
+    const v6 = await launch({ SIMWORLD_BIND_HOST: '::1' })
     try {
       check('IPv6 literal is bracketed', v6.endpoint.startsWith('http://[::1]:'), v6.endpoint)
       let parsed = ''
@@ -479,17 +479,17 @@ async function main(): Promise<void> {
     }
 
     process.stdout.write('\n11. /reset refuses what it cannot interpret\n')
-    const badField = await call(fake, '/reset', {
+    const badField = await call(sim, '/reset', {
       method: 'POST',
       body: { run: 'f', workspace: 'ws_1' },
     })
     check('unknown /reset field is 400', badField.status === 400, JSON.stringify(badField.json))
-    const badFixture = await call(fake, '/reset', {
+    const badFixture = await call(sim, '/reset', {
       method: 'POST',
       body: { run: 'f', fixture: '../trello/v1' },
     })
     check('pathed fixture name is 400', badFixture.status === 400, JSON.stringify(badFixture.json))
-    const missing = await call(fake, '/reset', {
+    const missing = await call(sim, '/reset', {
       method: 'POST',
       body: { run: 'f', fixture: 'nope' },
     })
@@ -500,12 +500,12 @@ async function main(): Promise<void> {
     // world; both hosts land on run `default` because no adapter sends one, so
     // this was not a corner case, it was the normal path.
     process.stdout.write('\n12. a scoped reset touches only the tenants it names\n')
-    const two = await call(fake, '/reset', {
+    const two = await call(sim, '/reset', {
       method: 'POST',
       body: { run: 'g', tenants: ['h1', 'h2'], epoch },
     })
     eq('reset reports it was scoped', (two.json as { scoped: JsonValue }).scoped, true)
-    const kept = await call(fake, '/boards/brd_1/cards', {
+    const kept = await call(sim, '/boards/brd_1/cards', {
       method: 'POST',
       run: 'g',
       tenant: 'h1',
@@ -513,7 +513,7 @@ async function main(): Promise<void> {
     })
     eq('h1 wrote and minted the first id', (kept.json as { id: JsonValue }).id, 'crd_new_1')
 
-    const solo = await call(fake, '/reset', {
+    const solo = await call(sim, '/reset', {
       method: 'POST',
       body: { run: 'g', tenants: ['h2'], epoch },
     })
@@ -525,12 +525,12 @@ async function main(): Promise<void> {
     )
     eq(
       "h1's row SURVIVED h2's reset",
-      titles((await call(fake, '/boards/brd_1/cards', { run: 'g', tenant: 'h1' })).json),
+      titles((await call(sim, '/boards/brd_1/cards', { run: 'g', tenant: 'h1' })).json),
       ['zebra', 'apple', 'mango', 'host-1-work'],
     )
     eq(
       'h2 is back at the fixture',
-      titles((await call(fake, '/boards/brd_1/cards', { run: 'g', tenant: 'h2' })).json),
+      titles((await call(sim, '/boards/brd_1/cards', { run: 'g', tenant: 'h2' })).json),
       ['zebra', 'apple', 'mango'],
     )
 
@@ -538,7 +538,7 @@ async function main(): Promise<void> {
     // per-RUN, so h2's reset cleared the counter h1 was still minting from and
     // h1's next id repeated crd_new_1 -- a duplicate id inside one tenant, from
     // a reset that never named it.
-    const after = await call(fake, '/boards/brd_1/cards', {
+    const after = await call(sim, '/boards/brd_1/cards', {
       method: 'POST',
       run: 'g',
       tenant: 'h1',
@@ -549,7 +549,7 @@ async function main(): Promise<void> {
       (after.json as { id: JsonValue }).id,
       'crd_new_2',
     )
-    const fresh2 = await call(fake, '/boards/brd_1/cards', {
+    const fresh2 = await call(sim, '/boards/brd_1/cards', {
       method: 'POST',
       run: 'g',
       tenant: 'h2',
@@ -606,7 +606,7 @@ async function main(): Promise<void> {
         ['Alternate'],
       )
       // A refused reset must not change what a later bare one replays. Recording
-      // the name before applying it wedged the fake: the 400 left the bad name
+      // the name before applying it wedged the sim: the 400 left the bad name
       // remembered, so the next bare reset failed on a request already refused.
       const refusedFixture = await call(alt, '/reset', {
         method: 'POST',
@@ -634,9 +634,9 @@ async function main(): Promise<void> {
     }
 
     // A flag the engine does not implement must stop the process, not be skipped.
-    // Every fake here parses argv by scanning for its own flags, so an ignored
+    // Every sim here parses argv by scanning for its own flags, so an ignored
     // one meant a caller asked for one world and silently got the default: the
-    // github fake replaced one that took --repo/--metadata/--commits, and a
+    // github sim replaced one that took --repo/--metadata/--commits, and a
     // launch line carrying those announced a healthy server seeded with v1.
     process.stdout.write('\n15. an argument the engine does not implement is refused\n')
     let refusedArgv = ''
@@ -674,11 +674,11 @@ async function main(): Promise<void> {
 
     process.stdout.write('\n16. a tenant nobody seeded is refused, not crashed\n')
     // The failure this covers reached the caller as a 500 carrying whatever
-    // the fake's own query threw, which reads as a crashed service: a
-    // container healthcheck that probes with a credential marked the fake
+    // the sim's own query threw, which reads as a crashed service: a
+    // container healthcheck that probes with a credential marked the sim
     // permanently unhealthy. Both routes to an unseeded tenant are checked,
     // because they were two separate 500s with one cause.
-    const ghost = await call(fake, '/boards', { run: 'p', tenant: 'never-seeded' })
+    const ghost = await call(sim, '/boards', { run: 'p', tenant: 'never-seeded' })
     check('an unseeded tenant is 401, not 500', ghost.status === 401, JSON.stringify(ghost.json))
     check(
       'and the refusal names the tenant it did not find',
@@ -688,21 +688,21 @@ async function main(): Promise<void> {
     // Reading a tenant must not bring it into being. `of()` mints per-tenant
     // state for any legal name on first sight, so a check written against that
     // map would answer 401 once and then serve an empty world forever after.
-    const again = await call(fake, '/boards', { run: 'p', tenant: 'never-seeded' })
+    const again = await call(sim, '/boards', { run: 'p', tenant: 'never-seeded' })
     check('and asking twice is still 401', again.status === 401, JSON.stringify(again.json))
-    const born = await call(fake, '/reset', {
+    const born = await call(sim, '/reset', {
       method: 'POST',
       body: { run: 'p', tenants: ['never-seeded'] },
     })
     check('seeding it is 200', born.status === 200, JSON.stringify(born.json))
     check(
       'and now the same request is served',
-      (await call(fake, '/boards', { run: 'p', tenant: 'never-seeded' })).status === 200,
-      JSON.stringify((await call(fake, '/boards', { run: 'p', tenant: 'never-seeded' })).json),
+      (await call(sim, '/boards', { run: 'p', tenant: 'never-seeded' })).status === 200,
+      JSON.stringify((await call(sim, '/boards', { run: 'p', tenant: 'never-seeded' })).json),
     )
     // A run is its own file, so seeding a tenant in one run says nothing about
     // the same name in another.
-    const elsewhere = await call(fake, '/boards', { run: 'q', tenant: 'never-seeded' })
+    const elsewhere = await call(sim, '/boards', { run: 'q', tenant: 'never-seeded' })
     check(
       'the same name in another run is still unseeded',
       elsewhere.status === 401,
@@ -715,7 +715,7 @@ async function main(): Promise<void> {
     // SDK and never sees the request again, which is why the run axis went
     // unused and the tenant column was made to carry host isolation instead.
     // A path prefix is just part of the base URL, so it survives the trip.
-    const seedU = await call(fake, '/reset', {
+    const seedU = await call(sim, '/reset', {
       method: 'POST',
       runInPath: 'u1',
       body: { tenants: ['shared'] },
@@ -725,10 +725,10 @@ async function main(): Promise<void> {
       (seedU.json as { run: string }).run === 'u1',
       JSON.stringify(seedU.json),
     )
-    await call(fake, '/reset', { method: 'POST', runInPath: 'u2', body: { tenants: ['shared'] } })
+    await call(sim, '/reset', { method: 'POST', runInPath: 'u2', body: { tenants: ['shared'] } })
     // The same tenant name in both, which is the point: notion's battery
     // shares one fixed token, so the run is the axis that separates two hosts.
-    const wroteU1 = await call(fake, '/boards/brd_1/cards', {
+    const wroteU1 = await call(sim, '/boards/brd_1/cards', {
       method: 'POST',
       runInPath: 'u1',
       tenant: 'shared',
@@ -738,55 +738,55 @@ async function main(): Promise<void> {
     check(
       'u1 sees it',
       titles(
-        (await call(fake, '/boards/brd_1/cards', { runInPath: 'u1', tenant: 'shared' })).json,
+        (await call(sim, '/boards/brd_1/cards', { runInPath: 'u1', tenant: 'shared' })).json,
       ).includes('only-in-u1'),
       JSON.stringify(
         titles(
-          (await call(fake, '/boards/brd_1/cards', { runInPath: 'u1', tenant: 'shared' })).json,
+          (await call(sim, '/boards/brd_1/cards', { runInPath: 'u1', tenant: 'shared' })).json,
         ),
       ),
     )
     check(
       'and u2 does NOT, under the very same tenant name',
       !titles(
-        (await call(fake, '/boards/brd_1/cards', { runInPath: 'u2', tenant: 'shared' })).json,
+        (await call(sim, '/boards/brd_1/cards', { runInPath: 'u2', tenant: 'shared' })).json,
       ).includes('only-in-u1'),
       JSON.stringify(
         titles(
-          (await call(fake, '/boards/brd_1/cards', { runInPath: 'u2', tenant: 'shared' })).json,
+          (await call(sim, '/boards/brd_1/cards', { runInPath: 'u2', tenant: 'shared' })).json,
         ),
       ),
     )
-    const noPrefix = await call(fake, '/boards')
+    const noPrefix = await call(sim, '/boards')
     check(
       'an unprefixed URL still means the default run',
       noPrefix.status === 200,
       JSON.stringify(noPrefix.json),
     )
-    const badRun = await call(fake, '/boards', { runInPath: 'bad%2Fname' })
+    const badRun = await call(sim, '/boards', { runInPath: 'bad%2Fname' })
     check(
       'an illegal run in the path is 400, not 500',
       badRun.status === 400,
       JSON.stringify(badRun.json),
     )
     // decodeURIComponent throws a URIError on this, which is not a TenantError
-    // and so reached the 500 envelope: a typed URL reported as a fake bug.
+    // and so reached the 500 envelope: a typed URL reported as a sim bug.
     // The engine keeps internal files under names a run cannot spell, and the
     // seeded templates now live in their own directory as well. Both rest on
     // checkName refusing a leading underscore, so that refusal is pinned here:
     // loosening the name rule would otherwise let a reset overwrite a cached
     // template and hand later runs the wrong database.
     for (const reserved of ['_seeded-0', '_build-0', '_template']) {
-      const viaPath = await call(fake, '/boards', { runInPath: reserved })
+      const viaPath = await call(sim, '/boards', { runInPath: reserved })
       check(
         `a run named ${reserved} is refused in the path`,
         viaPath.status === 400,
         JSON.stringify(viaPath.json),
       )
-      const viaBody = await call(fake, '/reset', { method: 'POST', body: { run: reserved } })
+      const viaBody = await call(sim, '/reset', { method: 'POST', body: { run: reserved } })
       check(`and refused in the /reset body`, viaBody.status === 400, JSON.stringify(viaBody.json))
     }
-    const badEscape = await call(fake, '/boards', { runInPath: '%ZZ' })
+    const badEscape = await call(sim, '/boards', { runInPath: '%ZZ' })
     check(
       'a malformed percent escape in the run is 400, not 500',
       badEscape.status === 400,
@@ -795,7 +795,7 @@ async function main(): Promise<void> {
     // The prefix fills in an ABSENT run only. Overwriting a malformed one
     // turned a request that owes a 400 into a successful reset.
     for (const bad of [12, '']) {
-      const malformed = await call(fake, '/reset', {
+      const malformed = await call(sim, '/reset', {
         method: 'POST',
         runInPath: 'u1',
         body: { run: bad, tenants: ['shared'] },
@@ -808,10 +808,10 @@ async function main(): Promise<void> {
     }
     // The router matched on the stripped path, but a handler reads ctx.url
     // directly. github renders that pathname into a response body and the http
-    // fake looks rows up by it, so a prefix left on it is a wrong answer, not
+    // sim looks rows up by it, so a prefix left on it is a wrong answer, not
     // just untidy output; it also put the harness's random run id into error
     // text, which a golden cannot match twice.
-    const here = await call(fake, '/whereami?x=1', { runInPath: 'u1', tenant: 'shared' })
+    const here = await call(sim, '/whereami?x=1', { runInPath: 'u1', tenant: 'shared' })
     check(
       'a handler sees the path WITHOUT the run prefix',
       (here.json as { path: string }).path === '/whereami',
@@ -822,7 +822,7 @@ async function main(): Promise<void> {
       (here.json as { self: string }).self === '/_run/u1/whereami',
       JSON.stringify(here.json),
     )
-    const bare = await call(fake, '/whereami?x=1')
+    const bare = await call(sim, '/whereami?x=1')
     check(
       'and carries no prefix when the request arrived without one',
       (bare.json as { self: string }).self === '/whereami',
@@ -834,7 +834,7 @@ async function main(): Promise<void> {
         (here.json as { query: string }).query === '?x=1',
       JSON.stringify(here.json),
     )
-    const clash = await call(fake, '/reset', {
+    const clash = await call(sim, '/reset', {
       method: 'POST',
       runInPath: 'u1',
       body: { run: 'u2', tenants: ['shared'] },
@@ -853,11 +853,11 @@ async function main(): Promise<void> {
     // template is therefore built in a throwaway run that is disconnected
     // first, and this is what proves that worked: a copied run must be
     // indistinguishable from one that ran the seed itself.
-    const copied = await call(fake, '/boards/brd_1/cards', { runInPath: 'w1', tenant: 'x' })
+    const copied = await call(sim, '/boards/brd_1/cards', { runInPath: 'w1', tenant: 'x' })
     check('a run never reset yet is not served', copied.status === 401, JSON.stringify(copied.json))
-    await call(fake, '/reset', { method: 'POST', runInPath: 'w1', body: { tenants: ['x'] } })
-    const fromTemplate = await call(fake, '/boards/brd_1/cards', { runInPath: 'w1', tenant: 'x' })
-    const fromSeed = await call(fake, '/boards/brd_1/cards')
+    await call(sim, '/reset', { method: 'POST', runInPath: 'w1', body: { tenants: ['x'] } })
+    const fromTemplate = await call(sim, '/boards/brd_1/cards', { runInPath: 'w1', tenant: 'x' })
+    const fromSeed = await call(sim, '/boards/brd_1/cards')
     check(
       'and once seeded it matches a run that seeded itself, exactly',
       JSON.stringify(fromTemplate.json) === JSON.stringify(fromSeed.json),
@@ -865,7 +865,7 @@ async function main(): Promise<void> {
     )
     // The row report has to survive too: a run served from a copy never ran
     // the seed that counts them, so /reset would answer an empty report.
-    const report = await call(fake, '/reset', {
+    const report = await call(sim, '/reset', {
       method: 'POST',
       runInPath: 'w2',
       body: { tenants: ['x'] },
@@ -881,12 +881,12 @@ async function main(): Promise<void> {
     // is cached under (fixture, tenants, extras) and a seed that stamped a
     // timestamp stamped the first caller's clock into every later run.
     const stampOf = async (run: string, epoch: string): Promise<string> => {
-      await call(fake, '/reset', {
+      await call(sim, '/reset', {
         method: 'POST',
         runInPath: run,
         body: { tenants: ['stamped'], epoch },
       })
-      const cards = await call(fake, '/boards/brd_1/cards', { runInPath: run, tenant: 'stamped' })
+      const cards = await call(sim, '/boards/brd_1/cards', { runInPath: run, tenant: 'stamped' })
       const body = cards.json as Record<string, JsonValue> | null
       const rows = Array.isArray(body?.cards) ? body.cards : []
       const found = rows.find((r) => (r as Record<string, JsonValue>).id === 'crd_epoch')
@@ -904,7 +904,7 @@ async function main(): Promise<void> {
     check('and the same epoch does reuse it', stampC === stampA, `${stampC} vs ${stampA}`)
 
     process.stdout.write('\n19. a seed that fails leaves nothing behind\n')
-    const boom = await call(fake, '/reset', {
+    const boom = await call(sim, '/reset', {
       method: 'POST',
       runInPath: 'v1',
       body: { tenants: ['boom'] },
@@ -912,7 +912,7 @@ async function main(): Promise<void> {
     check('a reset whose afterSeed throws is 500', boom.status === 500, JSON.stringify(boom.json))
     // The tenant must NOT count as seeded: it was marked at the START of the
     // reset once, which served a half-built world as a valid one.
-    const afterBoom = await call(fake, '/boards', { runInPath: 'v1', tenant: 'boom' })
+    const afterBoom = await call(sim, '/boards', { runInPath: 'v1', tenant: 'boom' })
     check(
       'and the tenant it failed on is not served',
       afterBoom.status === 401,
@@ -921,7 +921,7 @@ async function main(): Promise<void> {
     // And the pool must not be wedged. The failed build's promise is evicted
     // so this retries the seed rather than replaying the rejection, which is
     // exactly why its throwaway client and files have to be cleaned up too.
-    const recover = await call(fake, '/reset', {
+    const recover = await call(sim, '/reset', {
       method: 'POST',
       runInPath: 'v2',
       body: { tenants: ['fine'] },
@@ -929,12 +929,12 @@ async function main(): Promise<void> {
     check('a later reset still works', recover.status === 200, JSON.stringify(recover.json))
     check(
       'and serves its data',
-      (await call(fake, '/boards', { runInPath: 'v2', tenant: 'fine' })).status === 200,
-      JSON.stringify((await call(fake, '/boards', { runInPath: 'v2', tenant: 'fine' })).json),
+      (await call(sim, '/boards', { runInPath: 'v2', tenant: 'fine' })).status === 200,
+      JSON.stringify((await call(sim, '/boards', { runInPath: 'v2', tenant: 'fine' })).json),
     )
     // Retried twice, because the first failure is the one that evicts and the
     // second is the one that would replay a remembered rejection.
-    const boomAgain = await call(fake, '/reset', {
+    const boomAgain = await call(sim, '/reset', {
       method: 'POST',
       runInPath: 'v3',
       body: { tenants: ['boom'] },
@@ -946,7 +946,7 @@ async function main(): Promise<void> {
     )
 
     process.stdout.write('\n20. a request cannot preempt a run being installed\n')
-    // The fake that opts OUT of the unknown-tenant refusal is the one at risk,
+    // The sim that opts OUT of the unknown-tenant refusal is the one at risk,
     // because nothing holds its requests while a reset runs. Building a ctx
     // calls pool.client(run), which CREATES the run from the schema-only
     // template; the reset then found that client already there and never
@@ -994,7 +994,7 @@ async function main(): Promise<void> {
       // refused, which is what dropbox needs and what a blanket refusal broke.
       const lazyMiss = await call(lazy, '/boards', { runInPath: 'z2', tenant: 'never' })
       check(
-        'a fake that declares no unknownTenant still serves an unseeded tenant',
+        'a sim that declares no unknownTenant still serves an unseeded tenant',
         lazyMiss.status === 200,
         JSON.stringify(lazyMiss.json),
       )
@@ -1003,13 +1003,13 @@ async function main(): Promise<void> {
     }
 
     // 20. The fixture root is a LAUNCH argument, and moving it moves the whole
-    // tree the fake reads: a harness pointing a fake at its own fixtures used
+    // tree the sim reads: a harness pointing a sim at its own fixtures used
     // to bind-mount files into the checkout one at a time, and then whole
-    // directories once fakes began seeding from `sourceDir`. What a REQUEST may
+    // directories once sims began seeding from `sourceDir`. What a REQUEST may
     // ask for is unchanged, which is the half that has to be re-proved: a
     // pathed name is still refused, now against the moved root.
     process.stdout.write('\n20. --fixture-root moves the tree without opening the name\n')
-    const rootDir = mkdtempSync(join(tmpdir(), 'mirage-fixture-root-'))
+    const rootDir = mkdtempSync(join(tmpdir(), 'simworld-fixture-root-'))
     writeFixture('selftest', 'v1', rootDir, {
       boards: [
         { id: 'brd_root', name: 'Rooted', cards: [{ id: 'crd_root', title: 'from-the-root' }] },
@@ -1037,7 +1037,7 @@ async function main(): Promise<void> {
         ['from-the-root'],
       )
       // The checkout's own v1 has brd_1 with three cards; if the root had
-      // merged rather than moved, this would answer those three. The fake
+      // merged rather than moved, this would answer those three. The sim
       // answers an unknown board with an empty list rather than a 404, so the
       // emptiness is what says the board was never seeded.
       eq(
@@ -1137,10 +1137,10 @@ async function main(): Promise<void> {
     // answered with a disconnect, and aiohttp re-sends only an idempotent
     // method: dropbox posts every read, and its grep died in CI with
     // `Server disconnected` after a run of shell-only cases left the pool
-    // idle. The fake has to hold the socket past the pool's reuse window, and
+    // idle. The sim has to hold the socket past the pool's reuse window, and
     // the header is where that promise is visible.
     process.stdout.write('\n21. an idle keep-alive socket outlives the python pool reuse window\n')
-    const advertised = await keepAliveHeader(fake.endpoint)
+    const advertised = await keepAliveHeader(sim.endpoint)
     eq(
       'the server advertises the engine keep-alive timeout',
       advertised,
@@ -1163,7 +1163,7 @@ async function main(): Promise<void> {
       const touch = (run: string): ReturnType<typeof call> =>
         call(hooked, '/_selftest/resets', { runInPath: run, tenant: 'a1' })
       // Two runs, because "the run's OWN client" is not testable with one. A
-      // run's first reset precedes any request on it, so the fake cannot have
+      // run's first reset precedes any request on it, so the sim cannot have
       // learnt its name yet; the resets after a request are the ones that
       // distinguish z1's client from z2's.
       await reseed('z1', 'a1')
@@ -1196,7 +1196,7 @@ async function main(): Promise<void> {
       hooked.child.kill('SIGTERM')
     }
 
-    // The fakes keep their own copy so they never import the product they
+    // The sims keep their own copy so they never import the product they
     // stand in front of; this pins the copy to core's helpers.
     process.stdout.write('\n23. the slash helpers match core\n')
     const samples = [
@@ -1221,7 +1221,7 @@ async function main(): Promise<void> {
 
     process.stdout.write(`\nselftest: ${String(checks)} checks passed\n`)
   } finally {
-    fake.child.kill('SIGTERM')
+    sim.child.kill('SIGTERM')
   }
 }
 

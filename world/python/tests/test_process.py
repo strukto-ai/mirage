@@ -49,8 +49,8 @@ def test_a_relative_home_is_the_callers(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("SIMWORLD_HOME", "fakes")
-    assert simworld.home() == Path.cwd() / "fakes"
+    monkeypatch.setenv("SIMWORLD_HOME", "sims")
+    assert simworld.home() == Path.cwd() / "sims"
 
 
 def test_importing_one_module_loads_no_client() -> None:
@@ -85,7 +85,7 @@ def test_command_serves_the_service_on_its_fixture_root(
     ]
 
 
-def test_command_leaves_the_fixture_to_the_fake_when_none_is_named(
+def test_command_leaves_the_fixture_to_the_sim_when_none_is_named(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("SIMWORLD_HOME", str(tmp_path))
@@ -115,7 +115,7 @@ def test_only_an_announce_line_names_an_origin() -> None:
 
 
 @pytest.mark.asyncio
-async def test_serve_runs_the_fake_while_the_context_lasts(
+async def test_serve_runs_the_sim_while_the_context_lasts(
     worlds: Path,
 ) -> None:
     with simworld.serve("box", worlds) as origin:
@@ -128,7 +128,7 @@ async def test_serve_runs_the_fake_while_the_context_lasts(
 
 
 @pytest.mark.asyncio
-async def test_start_answers_the_origin_and_stop_ends_the_fake(
+async def test_start_answers_the_origin_and_stop_ends_the_sim(
     worlds: Path,
 ) -> None:
     origin, process = await simworld.start("box", worlds)
@@ -228,7 +228,7 @@ async def test_rows_loaded_into_trello_keep_a_person_on_no_board() -> None:
             await run.close()
 
 
-def test_a_fake_that_cannot_start_fails_with_its_status(
+def test_a_sim_that_cannot_start_fails_with_its_status(
     tmp_path: Path,
 ) -> None:
     with pytest.raises(RuntimeError, match="before it announced"):

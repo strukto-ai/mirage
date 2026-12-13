@@ -38,7 +38,7 @@ export default tseslint.config(
       'no-restricted-syntax': [
         'error',
         {
-          selector: String.raw`ImportDeclaration[source.value=/^(\.\.\/)+world\/typescript\/src\/services\/.*\/fake\.ts$/]`,
+          selector: String.raw`ImportDeclaration[source.value=/^(\.\.\/)+world\/typescript\/src\/sims\/.*\/sim\.ts$/]`,
           message:
             'Import a fake lazily (await import(...)) inside its opener; a static import here loads that fake for every target.',
         },

@@ -15,7 +15,7 @@
 import { SimworldError } from './errors.ts'
 import type { MintSharing, TenantKind } from './types.ts'
 
-export interface FakeConfig {
+export interface SimConfig {
   service: string
   defaultPort: number
   schema: string
@@ -33,7 +33,7 @@ const DEFAULTS = {
   tenantKind: 'none' as TenantKind,
   tenantFromBearer: false,
   tenantTokenPattern: '',
-  runTokenPattern: process.env.MIRAGE_RUN_TOKEN_PATTERN ?? '',
+  runTokenPattern: process.env.SIMWORLD_RUN_TOKEN_PATTERN ?? '',
   mintSharing: 'global' as MintSharing,
   mintFormat: '{kind}_new_{n}',
   maxBodyBytes: 64 * 1024 * 1024,
@@ -42,28 +42,28 @@ const DEFAULTS = {
 const REQUIRED = ['service', 'schema'] as const
 const KNOWN = new Set<string>([...Object.keys(DEFAULTS), ...REQUIRED])
 
-export function parseConfig(raw: Record<string, unknown>): FakeConfig {
+export function parseConfig(raw: Record<string, unknown>): SimConfig {
   const unknown = Object.keys(raw).filter((k) => !KNOWN.has(k))
   if (unknown.length > 0) {
-    throw new SimworldError(`unknown FakeConfig fields: ${unknown.sort().join(', ')}`)
+    throw new SimworldError(`unknown SimConfig fields: ${unknown.sort().join(', ')}`)
   }
   for (const k of REQUIRED) {
     if (typeof raw[k] !== 'string' || raw[k] === '') {
-      throw new SimworldError(`FakeConfig.${k} is required`)
+      throw new SimworldError(`SimConfig.${k} is required`)
     }
   }
   const pattern = raw.runTokenPattern === undefined ? DEFAULTS.runTokenPattern : raw.runTokenPattern
   if (typeof pattern !== 'string')
-    throw new SimworldError('FakeConfig.runTokenPattern must be a string')
+    throw new SimworldError('SimConfig.runTokenPattern must be a string')
   if (pattern !== '') {
     try {
       new RegExp(pattern)
     } catch {
-      throw new SimworldError('FakeConfig.runTokenPattern must be a valid regular expression')
+      throw new SimworldError('SimConfig.runTokenPattern must be a valid regular expression')
     }
     const groups = new RegExp(`(?:${pattern})|`).exec('')?.groups
     if (groups === undefined || !Object.hasOwn(groups, 'run')) {
-      throw new SimworldError('FakeConfig.runTokenPattern needs a named run capture')
+      throw new SimworldError('SimConfig.runTokenPattern needs a named run capture')
     }
   }
   return {

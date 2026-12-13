@@ -19,7 +19,7 @@ the `integ-facets` job for these files; that job builds the pinned reference and
 runs conformance before the regular CLI and project batteries.
 
 The virtual `tvly` is checked by `tvly_conformance.ts` against the real Tavily
-CLI (npm `@tavily/cli` 1.0.2). It starts the Tavily fake (`world/typescript/src/services/tavily/`) in
+CLI (npm `@tavily/cli` 1.0.2). It starts the Tavily fake (`world/typescript/src/sims/tavily/`) in
 process, points the real binary at it with `TAVILY_API_BASE_URL` and a fresh
 `HOME`, and runs every case in `integ/cli/tvly.json` that names no mount path,
 so each golden there is what upstream prints. Set `TVLY_BIN` to the installed
@@ -102,7 +102,7 @@ and runs conformance after.
   it, given its path.
 - `fixtures/`: the seed data cases assume. A fake's world is a folder of JSONL
   tables, `fixtures/<service>/<world>/<table>.jsonl`, in the columns the
-  service's `README.md` under `world/typescript/src/services/` lists.
+  service's `README.md` under `world/typescript/src/sims/` lists.
 
 The Rust `cat`, `rg_input` and `shuf` streams, the grep, zgrep and rg option
 grammars (`grep.rs`, `rg_options.rs`) and find's expression grammar (`find.rs`,
@@ -266,7 +266,7 @@ For unmodified vendor clients that only accept a base URL and credential, opt
 into credential routing on the fake process, from `world/typescript`:
 
 ```sh
-MIRAGE_RUN_TOKEN_PATTERN='^draw:(?<run>[^:]+):(?<tenant>[^:]+)$' \
+SIMWORLD_RUN_TOKEN_PATTERN='^draw:(?<run>[^:]+):(?<tenant>[^:]+)$' \
   pnpm run world serve notion --fixture-root ../../integ/fixtures
 ```
 
@@ -274,7 +274,7 @@ Seed with `POST /reset {"run":"a","tenants":["ws"],"fixture":"v1"}`,
 then use `Authorization: Bearer draw:a:ws` with the ordinary vendor base URL.
 The pattern's named `run` capture is required; `tenant` is optional and keeps
 an account/namespace independent of its run. `Authorization: token ...` is
-also accepted for run selection. Embedders can set `FakeConfig.runTokenPattern`
+also accepted for run selection. Embedders can set `SimConfig.runTokenPattern`
 instead of the environment variable. Without a matching pattern, existing
 routing is unchanged. Precedence is path, run header, run query, credential;
 explicit tenant headers/queries take precedence over the credential tenant.
@@ -646,7 +646,7 @@ The Cloudflare filter includes the Wasm build scripts in both the core and Cloud
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
 | python or typescript source, except the runtime drop list below                                                                                                             | runtime                                             |
 | `integ/runtime/`, `integ/fixtures/runtime/`, `integ/server/monty_remote/`, `integ/tsconfig.json`                                                                            | runtime                                             |
-| Google Workspace fake and the shared server engine (`world/typescript/src/{engine,launcher,services/gws}/`, `world/python/`), `integ/fixtures/gws/`                         | runtime                                             |
+| Google Workspace fake and the shared server engine (`world/typescript/src/{engine,launcher,sims/gws}/`, `world/python/`), `integ/fixtures/gws/`                             | runtime                                             |
 | `integ/package.json`                                                                                                                                                        | runtime, fuse                                       |
 | the python mongodb, postgres, chroma and qdrant layers and the `search` CLI; their `integ/vfs/` cases                                                                       | database                                            |
 | the langfuse and jaeger layers in either language; `integ/vfs/observability/`; the langfuse and jaeger seeds                                                                | observability                                       |

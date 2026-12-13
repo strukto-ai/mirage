@@ -28,7 +28,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { start } from '../world/typescript/src/engine/index.ts'
-import { notionFake } from '../world/typescript/src/services/notion/fake.ts'
+import { notionSim } from '../world/typescript/src/sims/notion/sim.ts'
 
 const HERE = fileURLToPath(new URL('.', import.meta.url))
 const FIXTURES = fileURLToPath(new URL('./fixtures', import.meta.url))
@@ -156,7 +156,7 @@ async function main(): Promise<void> {
   // Asynchronous on purpose: the fake is served by THIS event loop, so a
   // synchronous spawn below would deadlock the loop that has to answer the
   // child's request.
-  const fake = await start(notionFake, { fixtureRoot: FIXTURES })
+  const fake = await start(notionSim, { fixtureRoot: FIXTURES })
   const port = fake.port
   const home = mkdtempSync(join(tmpdir(), 'ntn-conformance-'))
   const env = {

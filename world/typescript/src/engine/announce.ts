@@ -17,7 +17,7 @@ import type { Announce } from './types.ts'
 
 export const ANNOUNCE_SUFFIX = '_URL'
 
-// The runners strip this prefix off the fake's first stdout line to learn the
+// The runners strip this prefix off the sim's first stdout line to learn the
 // endpoint, so it is one regex in one place rather than a per-service literal.
 export const ANNOUNCE_RE = /^[A-Z0-9_]+_URL=/
 

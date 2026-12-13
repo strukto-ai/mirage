@@ -376,7 +376,7 @@ jobs:
               - 'integ/runtime/**'
               - 'integ/fixtures/runtime/**'
               - 'integ/server/monty_remote/**'
-              - 'world/typescript/src/{engine,launcher,services/gws}/**'
+              - 'world/typescript/src/{engine,launcher,sims/gws}/**'
               - 'world/typescript/src/*.ts'
               - 'world/typescript/package.json'
               - 'world/python/**'

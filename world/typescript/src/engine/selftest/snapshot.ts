@@ -18,7 +18,7 @@ import { FAULTS_PATH } from '../fault.ts'
 import { start } from '../serve.ts'
 import type { RunSnapshot } from '../snapshot.ts'
 import type { JsonValue } from '../types.ts'
-import { FIXTURES, selftestFake } from './fake.ts'
+import { FIXTURES, selftestSim } from './sim.ts'
 
 interface Card {
   id: string
@@ -31,14 +31,14 @@ export async function runSnapshotTests(): Promise<void> {
   // document larger than any one API request may send.
   const limit = 4096
   const started = await start(
-    { ...selftestFake, config: { ...selftestFake.config, maxBodyBytes: limit } },
+    { ...selftestSim, config: { ...selftestSim.config, maxBodyBytes: limit } },
     { fixtureRoot: FIXTURES },
   )
   const { runtime, endpoint } = started
   const send = (path: string, method = 'GET', body?: JsonValue, tenant = 's1'): Promise<Response> =>
     fetch(`${endpoint}${path}`, {
       method,
-      headers: { 'Content-Type': 'application/json', 'x-mirage-tenant': tenant },
+      headers: { 'Content-Type': 'application/json', 'x-simworld-tenant': tenant },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     })
   const create = async (run: string, title: string): Promise<Card> => {
@@ -148,7 +148,7 @@ export async function runSnapshotTests(): Promise<void> {
     const seen = (await resets()).length
     assert.equal((await clone('a', 'd')).status, 201)
     const told = await resets()
-    assert.equal(told.length, seen + 1, 'a load tells the fake its rows were replaced')
+    assert.equal(told.length, seen + 1, 'a load tells the sim its rows were replaced')
     assert.deepEqual(told.at(-1)?.tenants, ['s1', 's2'])
     assert.equal(
       (await send('/_run/d/boards/brd_1/cards')).status,

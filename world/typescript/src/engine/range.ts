@@ -15,12 +15,12 @@
 import type { Headers } from './tenant.ts'
 import type { Reply } from './types.ts'
 
-// Every content-serving fake reimplemented this, and one of them forgot to.
-// The TypeScript dropbox fake answered 200 with the whole file for any Range
+// Every content-serving sim reimplemented this, and one of them forgot to.
+// The TypeScript dropbox sim answered 200 with the whole file for any Range
 // at all while its python twin answered 206/416, so on the TypeScript host
 // every windowed read transferred the whole object and the range push-down was
 // never exercised -- the client sliced the result itself and the
-// battery stayed green. A range is served here, once, so a fake cannot forget.
+// battery stayed green. A range is served here, once, so a sim cannot forget.
 
 export interface ByteRange {
   start: number
@@ -55,7 +55,7 @@ export function parseRange(
   if (startRaw === '' && endRaw === '') return null
   if (startRaw === '') {
     // A suffix range asks for the LAST n bytes. mirage's own rangeHeader never
-    // emits one, so no fake was ever asked; the fakes that hand-rolled this
+    // emits one, so no sim was ever asked; the sims that hand-rolled this
     // read `bytes=-5` as the FIRST six, which is the opposite window. Spelling
     // it correctly here costs nothing and removes the trap.
     const n = Number(endRaw)

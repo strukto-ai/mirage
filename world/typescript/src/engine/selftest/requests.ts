@@ -18,7 +18,7 @@ import { FAULTS_PATH } from '../fault.ts'
 import { REQUESTS_PATH } from '../request.ts'
 import type { RequestReport } from '../request.ts'
 import { start } from '../serve.ts'
-import { FIXTURES, selftestFake } from './fake.ts'
+import { FIXTURES, selftestSim } from './sim.ts'
 
 const CARDS = {
   method: 'GET',
@@ -46,11 +46,11 @@ const NEW_CARD = {
 }
 
 export async function runRequestTests(): Promise<void> {
-  const started = await start(selftestFake, { fixtureRoot: FIXTURES })
+  const started = await start(selftestSim, { fixtureRoot: FIXTURES })
   const { runtime, endpoint } = started
   const under = (run: string, path: string): string => `${endpoint}/_run/${run}${path}`
   const ask = (run: string, path: string, tenant = 's1', method = 'GET'): Promise<Response> =>
-    fetch(under(run, path), { method, headers: { 'x-mirage-tenant': tenant } })
+    fetch(under(run, path), { method, headers: { 'x-simworld-tenant': tenant } })
   const requests = async (run: string, tenant = 's1', method = 'GET'): Promise<RequestReport[]> => {
     const res = await ask(run, REQUESTS_PATH, tenant, method)
     assert.equal(res.status, 200)
@@ -77,7 +77,7 @@ export async function runRequestTests(): Promise<void> {
 
     const armed = await fetch(under('a', FAULTS_PATH), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-mirage-tenant': 's1' },
+      headers: { 'Content-Type': 'application/json', 'x-simworld-tenant': 's1' },
       body: JSON.stringify({
         plans: [{ method: 'GET', route: '/boards/:board/cards', status: 500 }],
       }),
@@ -104,7 +104,7 @@ export async function runRequestTests(): Promise<void> {
     })
     const upload = request(under('a', '/boards/brd_1/cards'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-mirage-tenant': 's1' },
+      headers: { 'Content-Type': 'application/json', 'x-simworld-tenant': 's1' },
     })
     const uploaded = new Promise<number>((resolve, reject) => {
       upload.on('response', (res) => {
@@ -126,12 +126,12 @@ export async function runRequestTests(): Promise<void> {
 
     const named = await fetch(under('a', REQUESTS_PATH), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-mirage-tenant': 's1' },
+      headers: { 'Content-Type': 'application/json', 'x-simworld-tenant': 's1' },
       body: JSON.stringify({ headers: ['Range', 'If-Match'] }),
     })
     assert.equal(named.status, 200)
     await fetch(under('a', '/boards'), {
-      headers: { 'x-mirage-tenant': 's1', range: 'bytes=1-3', 'x-other': 'no' },
+      headers: { 'x-simworld-tenant': 's1', range: 'bytes=1-3', 'x-other': 'no' },
     })
     await ask('a', '/boards')
     assert.deepEqual(
@@ -143,7 +143,7 @@ export async function runRequestTests(): Promise<void> {
     for (const type of ['Application/JSON; charset=utf-8', 'application/jsonp']) {
       await fetch(under('a', '/boards/brd_1/cards'), {
         method: 'POST',
-        headers: { 'Content-Type': type, 'x-mirage-tenant': 's1' },
+        headers: { 'Content-Type': type, 'x-simworld-tenant': 's1' },
         body: JSON.stringify({ title: type }),
       })
     }
@@ -154,7 +154,7 @@ export async function runRequestTests(): Promise<void> {
     )
     const refused = await fetch(under('a', REQUESTS_PATH), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-mirage-tenant': 's1' },
+      headers: { 'Content-Type': 'application/json', 'x-simworld-tenant': 's1' },
       body: JSON.stringify({ headers: 'range' }),
     })
     assert.equal(refused.status, 400, 'headers that are not a list of names are refused')
@@ -168,7 +168,7 @@ export async function runRequestTests(): Promise<void> {
     assert.equal(
       (await ask('a', REQUESTS_PATH, 's1', 'PUT')).status,
       405,
-      'another method on the hook is refused by the engine, not the fake',
+      'another method on the hook is refused by the engine, not the sim',
     )
   } finally {
     await started.close()

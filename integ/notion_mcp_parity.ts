@@ -24,9 +24,9 @@ import { NotionVFS as BrowserNotionVFS } from '@struktoai/mirage-browser'
 import { MemoryOAuthClientProvider } from '@struktoai/mirage-core'
 import { MountMode, NotionVFS, Workspace } from '@struktoai/mirage-node'
 import { start } from '../world/typescript/src/engine/index.ts'
-import { CASES, EXIT_CODE_CASES } from '../world/typescript/src/services/notion/cases.ts'
-import { notionFake } from '../world/typescript/src/services/notion/fake.ts'
-import { startMockMcpServer } from '../world/typescript/src/services/notion/mcp.ts'
+import { CASES, EXIT_CODE_CASES } from '../world/typescript/src/sims/notion/cases.ts'
+import { notionSim } from '../world/typescript/src/sims/notion/sim.ts'
+import { startMockMcpServer } from '../world/typescript/src/sims/notion/mcp.ts'
 
 const FIXTURES = fileURLToPath(new URL('./fixtures', import.meta.url))
 const MOUNT = '/notion'
@@ -40,7 +40,7 @@ async function render(ws: Workspace, cmd: string, withExit: boolean): Promise<st
 }
 
 async function main(): Promise<void> {
-  const rest = await start(notionFake, { fixtureRoot: FIXTURES })
+  const rest = await start(notionSim, { fixtureRoot: FIXTURES })
   const port = rest.port
   const mcp = await startMockMcpServer(FIXTURES)
   const mcpPort = mcp.port

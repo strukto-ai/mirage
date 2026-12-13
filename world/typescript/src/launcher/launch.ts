@@ -15,18 +15,18 @@
 import { resolve } from 'node:path'
 import type { Announce, JsonValue } from '../engine/index.ts'
 import { SimworldError } from '../engine/errors.ts'
-import { knownFakes, loadService, portOf } from './registry.ts'
+import { knownSims, loadService, portOf } from './registry.ts'
 import type { Instance, Service } from './registry.ts'
 
-// ONE process hosting several fakes, each on its OWN port.
+// ONE process hosting several sims, each on its OWN port.
 //
-// The merge is of PROCESSES, not of URLs. Every fake keeps its own listener and
+// The merge is of PROCESSES, not of URLs. Every sim keeps its own listener and
 // answers the vendor's own absolute paths at its own root, so a client cannot
-// tell a launched fake from one served alone. Putting them all behind one port
-// with a path prefix per fake would be the other design, and it is not this
+// tell a launched sim from one served alone. Putting them all behind one port
+// with a path prefix per sim would be the other design, and it is not this
 // one: a client SDK joins `/repos/o/r` against its base URL, and the standard
 // join DISCARDS a path component, so the prefix would vanish silently and the
-// request would land on whichever fake owns that path. The engine already pays
+// request would land on whichever sim owns that path. The engine already pays
 // that tax once for `/_run/<id>` -- `ctx.runPrefix` exists so handlers can put
 // the prefix back onto links they mint -- and a second prefix would mean every
 // mint site carrying two, forever.
@@ -35,18 +35,18 @@ import type { Instance, Service } from './registry.ts'
 // announce lines instead of N log files each polled by its own loop, and ports
 // that can be left at 0 for the OS to choose rather than written down by hand.
 // What it costs is fault isolation: an unhandled rejection here takes down
-// every fake in the process, where N processes lose only one. That trade is
-// why this is opt-in and why `serve` still starts one fake alone.
+// every sim in the process, where N processes lose only one. That trade is
+// why this is opt-in and why `serve` still starts one sim alone.
 
 // The config is a MAP keyed by an instance name, not a list of service names,
-// because the same fake runs twice at once: CI serves github seeded `cli` for
+// because the same sim runs twice at once: CI serves github seeded `cli` for
 // the gh battery and github seeded `empty` for the events battery. The key names
-// the instance, `fake` names which one to build when the two differ, and
+// the instance, `sim` names which one to build when the two differ, and
 // `token` renames the announce line so the second instance does not overwrite
 // the first's environment variable. `fixtureRoot` is the folder that instance
 // reads its fixtures from; an entry that names none takes the launch's own.
 interface Spec {
-  fake?: string
+  sim?: string
   fixture?: string
   fixtureRoot?: string
   port?: number
@@ -68,17 +68,17 @@ function str(spec: Spec, key: string): string | undefined {
   return v
 }
 
-// All-or-nothing. A config naming ten fakes where the seventh is misspelled
+// All-or-nothing. A config naming ten sims where the seventh is misspelled
 // used to leave six of them listening with nobody holding a handle to close
 // them: the caller sees only the exception, so the sockets and their SQLite
 // pools survive until the process dies. That reads as a port already in use on
 // the next attempt, which is a long way from the typo that caused it.
 //
-// `announce` is called for each fake THE MOMENT it is up, not once the whole
-// fleet is. The fakes start one at a time, so a startup that stalls on the
+// `announce` is called for each sim THE MOMENT it is up, not once the whole
+// fleet is. The sims start one at a time, so a startup that stalls on the
 // seventh has six announce lines in the log and the config order names the
 // seventh; announcing at the end left CI with sixty seconds of empty log and
-// nothing to say which fake it was waiting on.
+// nothing to say which sim it was waiting on.
 export async function launch(
   config: Record<string, JsonValue>,
   announce: (a: Announce) => void = () => {},
@@ -108,9 +108,9 @@ async function launchAll(
     // launcher exists to not have.
     if (name.startsWith('_')) continue
     const spec = specOf(raw, name)
-    const which = str(spec, 'fake') ?? name
-    if (!knownFakes().includes(which)) {
-      throw new SimworldError(`${name}: no fake named ${which}. Known: ${knownFakes().join(', ')}`)
+    const which = str(spec, 'sim') ?? name
+    if (!knownSims().includes(which)) {
+      throw new SimworldError(`${name}: no sim named ${which}. Known: ${knownSims().join(', ')}`)
     }
     named.push({ name, spec, which })
   }
@@ -121,7 +121,7 @@ async function launchAll(
   for (const { spec, service } of chosen) {
     const root = str(spec, 'fixtureRoot') ?? fixtureRoot
     // Started one at a time rather than in parallel. Seeding writes SQLite, and
-    // a failure has to name the fake that caused it: Promise.all would report
+    // a failure has to name the sim that caused it: Promise.all would report
     // the first rejection with nine other startups still in flight.
     const inst = await service.launch({
       port: portOf(spec as Record<string, JsonValue>, 'port'),
@@ -137,7 +137,7 @@ async function launchAll(
   // returning [] would announce no URL lines and wait for a signal, turning
   // a malformed file into a startup timeout instead of an error.
   if (out.length === 0) {
-    throw new SimworldError('the config names no fakes: every key is prose or the file is empty')
+    throw new SimworldError('the config names no sims: every key is prose or the file is empty')
   }
   return out
 }

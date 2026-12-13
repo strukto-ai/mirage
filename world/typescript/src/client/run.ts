@@ -25,7 +25,7 @@ const SETUP_HEADER = 'X-Simworld-Setup'
 const FETCH = globalThis.fetch
 
 /**
- * The bearer token that reaches `tenant` in `run` on a fake started with
+ * The bearer token that reaches `tenant` in `run` on a sim started with
  * `RUN_TOKENS` as its token pattern, for a client whose config takes a bare
  * origin and so cannot carry a run's path.
  */
@@ -33,7 +33,7 @@ export function runToken(run: string, tenant: string): string {
   return `run:${run}:${tenant}`
 }
 
-/** What one request to the fake sends beyond its method and path. */
+/** What one request to the sim sends beyond its method and path. */
 interface RequestOptions {
   json?: JsonValue
   body?: FormData | Uint8Array
@@ -41,9 +41,9 @@ interface RequestOptions {
 }
 
 /**
- * One run of a fake: a world of its own, reached under `url`.
+ * One run of a sim: a world of its own, reached under `url`.
  *
- * Every request it sends is marked as the test's own setup, so the fake
+ * Every request it sends is marked as the test's own setup, so the sim
  * lists, holds and faults only the requests of the code under test.
  */
 export class Run {
@@ -52,7 +52,7 @@ export class Run {
   private readonly stop = new AbortController()
 
   /**
-   * @param origin the fake's origin, as `serve` answers it.
+   * @param origin the sim's origin, as `serve` answers it.
    * @param headers what selects the tenant, as the client under test sends it.
    * @param name the run's name, for a token that must carry it (`runToken`);
    *   a fresh one when left out.
@@ -65,7 +65,7 @@ export class Run {
     this.url = `${origin}/_run/${this.name}`
   }
 
-  /** One request to the fake, answered as JSON; null for no body. */
+  /** One request to the sim, answered as JSON; null for no body. */
   async call<T = JsonValue>(
     method: string,
     path: string,
@@ -77,7 +77,7 @@ export class Run {
     return (text === '' ? null : JSON.parse(text)) as T
   }
 
-  /** One request to the fake, answered as bytes, redirects followed. */
+  /** One request to the sim, answered as bytes, redirects followed. */
   async read(path: string, method = 'GET', request: RequestOptions = {}): Promise<Uint8Array> {
     const res = await this.request(method, path, request)
     const body = new Uint8Array(await res.arrayBuffer())
@@ -85,7 +85,7 @@ export class Run {
     return body
   }
 
-  /** One request to the fake, its response whatever its status. */
+  /** One request to the sim, its response whatever its status. */
   request(
     method: string,
     path: string,
@@ -199,7 +199,7 @@ export class Run {
    * It is another client's write landing between the lookup the code under
    * test made and the request it acts on, made on purpose.
    *
-   * @param routes `[method, route]` pairs, each route as the fake declares it.
+   * @param routes `[method, route]` pairs, each route as the sim declares it.
    * @param change what happens while the request waits.
    * @param status the status to answer it with instead of serving it.
    * @param query the one query string a held request is asked with, `''`
@@ -250,7 +250,7 @@ export class Run {
   /**
    * Seed tenants of the run from a named fixture, dropping what they held.
    *
-   * @param request `fixture` names the fixture, the fake's own when left
+   * @param request `fixture` names the fixture, the sim's own when left
    *   out; `tenants` the tenants, the service's default when left out;
    *   `epoch` the ISO time their clocks start from; `extras` the service's
    *   own settings.

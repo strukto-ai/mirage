@@ -24,7 +24,7 @@ function identifier(name: string): string {
 }
 
 // The precondition a scoped reset cannot check at compile time. Recreating the
-// run file "cannot leave a table the fake forgot to clear"; deleting by tenant
+// run file "cannot leave a table the sim forgot to clear"; deleting by tenant
 // can, and in exactly one way: a table with no tenant column holds rows every
 // tenant shares, so clearing one tenant would leave them behind and its next
 // seed would read the previous run's state as its own. That is a cross-host
@@ -36,7 +36,7 @@ export function untenanted(tables: readonly Table[]): string[] {
     .sort()
 }
 
-// Every row of the tables `only` names, for a fake with no tenant column,
+// Every row of the tables `only` names, for a sim with no tenant column,
 // whose every row is its one world's.
 export function clearTables(db: DatabaseSync, only: readonly string[]): number {
   let removed = 0
@@ -46,7 +46,7 @@ export function clearTables(db: DatabaseSync, only: readonly string[]): number {
   return removed
 }
 
-// Driven by the schema, not by a per-fake list, for the same reason the seeder
+// Driven by the schema, not by a per-sim list, for the same reason the seeder
 // is: a table added to a schema is cleared without anyone remembering to say
 // so. `only` keeps the delete to the tables it names.
 export function clearTenants(

@@ -28,8 +28,8 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { start } from '../world/typescript/src/engine/index.ts'
-import { API_KEY } from '../world/typescript/src/services/tavily/config.ts'
-import { tavilyFake } from '../world/typescript/src/services/tavily/fake.ts'
+import { API_KEY } from '../world/typescript/src/sims/tavily/config.ts'
+import { tavilySim } from '../world/typescript/src/sims/tavily/sim.ts'
 
 const HERE = fileURLToPath(new URL('.', import.meta.url))
 const FIXTURES = fileURLToPath(new URL('./fixtures', import.meta.url))
@@ -129,7 +129,7 @@ async function main(): Promise<void> {
 
   const battery = JSON.parse(readFileSync(BATTERY, 'utf8')) as { cases: Case[] }
   const cases = [...battery.cases].sort((a, b) => a.seq - b.seq)
-  const fake = await start(tavilyFake, { fixtureRoot: FIXTURES })
+  const fake = await start(tavilySim, { fixtureRoot: FIXTURES })
   env.TAVILY_API_BASE_URL = `http://127.0.0.1:${String(fake.port)}`
 
   const skipped: string[] = []

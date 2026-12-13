@@ -1,10 +1,10 @@
 # simworld
 
-Fake servers of the services Mirage mounts: GitHub, Slack, Google Workspace,
-Notion, Linear and others, 24 in all. Each one answers the vendor's own HTTP
-API (and IMAP, SMTP or MCP where the vendor speaks it) from a SQLite file, so
-a test or an agent environment runs against something that behaves like the
-real service, with no account and no network.
+A sim is a local server that stands in for one service: GitHub, Slack,
+Google Workspace, Notion, Linear and others, 24 in all. Each one answers the
+vendor's own HTTP API (and IMAP, SMTP or MCP where the vendor speaks it) from
+a SQLite file, so a test or an agent environment runs against something that
+behaves like the real service, with no account and no network.
 
 Mirage's unit tests and its `integ/` battery run on these. Nothing in here
 imports Mirage, so any client of the same APIs can use them.
@@ -12,7 +12,7 @@ imports Mirage, so any client of the same APIs can use them.
 | Folder        | Package               | What it holds                                               |
 | ------------- | --------------------- | ----------------------------------------------------------- |
 | `typescript/` | `@struktoai/simworld` | The servers, the engine they are built on, the command line |
-| `python/`     | `simworld`            | Starts a fake from Python and drives its control routes     |
+| `python/`     | `simworld`            | Starts a sim from Python and drives its control routes      |
 
 ## Set up
 
@@ -23,7 +23,7 @@ cd ../world/typescript
 
 The first command installs the workspace, which this package is a member of;
 the second moves into this package, where the commands below run. Node 24.15
-or later: the fakes keep their rows in the SQLite Node ships.
+or later: the sims keep their rows in the SQLite Node ships.
 
 ## Run one
 
@@ -38,7 +38,7 @@ origin is the vendor's API root.
 | Flag                   | Meaning                                                              |
 | ---------------------- | -------------------------------------------------------------------- |
 | `--fixture-root <dir>` | The folder holding `<service>/<fixture>/`. None: an empty world      |
-| `--fixture <name>`     | The fixture the fake starts with. Default `v1`                       |
+| `--fixture <name>`     | The fixture the sim starts with. Default `v1`                        |
 | `--port <n>`           | Default is the service's own port. `0` picks a free one              |
 | `--<name>-port <n>`    | A second listener's port: `--imap-port`, `--smtp-port`, `--mcp-port` |
 
@@ -48,18 +48,18 @@ origin is the vendor's API root.
 pnpm run world launch --config ../../integ/ci/fakes.json --fixture-root ../../integ/fixtures
 ```
 
-One process, one port per fake, one `NAME_URL=...` line per listener. The
+One process, one port per sim, one `NAME_URL=...` line per listener. The
 config maps an instance name to its settings:
 
 ```json
 {
   "github": { "port": 5098, "fixture": "cli" },
-  "github-empty": { "fake": "github", "fixture": "empty", "token": "GITHUB_EMPTY_URL" },
+  "github-empty": { "sim": "github", "fixture": "empty", "token": "GITHUB_EMPTY_URL" },
   "mail": { "port": 5085, "imapPort": 3143, "smtpPort": 3025 }
 }
 ```
 
-`fake` names the service when the key does not, `token` renames the
+`sim` names the service when the key does not, `token` renames the
 announce line, and `fixtureRoot` on an entry overrides the launch's own.
 
 ## Seed a world
@@ -76,7 +76,7 @@ per table and one row per line, the layout a Hugging Face dataset uses:
 {"id":"C1","name":"general","kind":"channel","created":1762128000}
 ```
 
-Each service's `README.md` (`src/services/slack/README.md`) lists its tables
+Each service's `README.md` (`src/sims/slack/README.md`) lists its tables
 and their columns, and is written from its `schema.sql` by
 `pnpm run world readme`.
 
@@ -91,13 +91,13 @@ and their columns, and is written from its `schema.sql` by
 | A column given an object or a list keeps it as JSON text; binary is base64 | `{"reactionsJson":[{"name":"rocket"}]}`    |
 | A `schema.sha256` file may pin the digest the service's README states      | A world pinning another digest is refused  |
 
-Three ways to give a fake a world:
+Three ways to give a sim a world:
 
 | Way              | How                                                                                      |
 | ---------------- | ---------------------------------------------------------------------------------------- |
 | A fixture folder | `<fixture root>/<service>/<name>/`, then `--fixture <name>` or `POST /reset`             |
 | Rows over HTTP   | `PUT /_world/rows` with `{"<table>": [rows]}`: no file, and other tables keep their rows |
-| The vendor's API | Start empty and create things as a client would, with the real SDK pointed at the fake   |
+| The vendor's API | Start empty and create things as a client would, with the real SDK pointed at the sim    |
 
 ```bash
 pnpm run world serve mem0 --port 5102
@@ -108,7 +108,7 @@ curl -X PUT localhost:5102/_world/rows -H 'content-type: application/json' -d '{
 curl localhost:5102/v1/memories/m1
 ```
 
-The package ships no world: with no `--fixture-root` a fake starts empty.
+The package ships no world: with no `--fixture-root` a sim starts empty.
 Mirage's own worlds are in `integ/fixtures/`, one folder per service, and are
 the nearest examples of each shape. To keep a world built through the API,
 `GET /_world/runs/<run>/snapshot` returns it as one document that
@@ -148,7 +148,7 @@ async def main(world: dict) -> None:
         await run.close()
 ```
 
-`serve` runs the fake while the context lasts; `start` and `stop` are its
+`serve` runs the sim while the context lasts; `start` and `stop` are its
 async pair, and a fixture root as the second argument starts it on a world
 from disk. `Run` is one run of it, a world of its own: `replace_rows`,
 `reset` and `run_clock` seed it, `call` reaches the vendor's routes, and
@@ -160,16 +160,16 @@ Mirage checkout.
 
 ```ts
 import { start } from './src/engine/index.ts'
-import { trelloFake } from './src/services/trello/fake.ts'
+import { trelloSim } from './src/sims/trello/sim.ts'
 
-const fake = await start(trelloFake, { fixtureRoot: '../../integ/fixtures' })
-console.log(fake.endpoint)
-await fake.close()
+const sim = await start(trelloSim, { fixtureRoot: '../../integ/fixtures' })
+console.log(sim.endpoint)
+await sim.close()
 ```
 
 `start` takes no fixture root for an empty world.
 `@struktoai/simworld/client` exports the same `Run` (`replaceRows`,
-`reset`, `runClock`) and the `command` that serves a fake as a process.
+`reset`, `runClock`) and the `command` that serves a sim as a process.
 
 ## Add a service
 
@@ -182,24 +182,24 @@ pnpm run world serve acme --fixture-root ../../integ/fixtures
 `new` writes a working notes API to replace route by route with the
 vendor's own:
 
-| File                           | Role                                                                                                |
-| ------------------------------ | --------------------------------------------------------------------------------------------------- |
-| `src/services/acme/schema.sql` | The tables, as the SQL that makes them. Every table carries `tenant` and, if listed in order, `seq` |
-| `src/services/acme/config.ts`  | The service name, default port and how a tenant is found                                            |
-| `src/services/acme/routes.ts`  | One handler per vendor route; a route that writes says `write: true`                                |
-| `src/services/acme/fake.ts`    | What the engine needs: config, routes, seed hooks                                                   |
-| `src/launcher/registry.ts`     | One line that makes the service startable                                                           |
-| `<fixture root>/acme/v1/`      | Its first world, one `notes.jsonl`                                                                  |
-| `src/services/acme/README.md`  | Its data format, written by `readme` and checked by the launcher test                               |
+| File                       | Role                                                                                                |
+| -------------------------- | --------------------------------------------------------------------------------------------------- |
+| `src/sims/acme/schema.sql` | The tables, as the SQL that makes them. Every table carries `tenant` and, if listed in order, `seq` |
+| `src/sims/acme/config.ts`  | The service name, default port and how a tenant is found                                            |
+| `src/sims/acme/routes.ts`  | One handler per vendor route; a route that writes says `write: true`                                |
+| `src/sims/acme/sim.ts`     | What the engine needs: config, routes, seed hooks                                                   |
+| `src/launcher/registry.ts` | One line that makes the service startable                                                           |
+| `<fixture root>/acme/v1/`  | Its first world, one `notes.jsonl`                                                                  |
+| `src/sims/acme/README.md`  | Its data format, written by `readme` and checked by the launcher test                               |
 
 A handler takes one `ctx`: `params`, `query`, `body`, `json()`, `tenant`,
 the run's database (`sql`), a `clock` and a `minter` for ids. It returns
 `{ status, body, headers }`. Follow the real service: its paths, status
-codes, error bodies, paging and id shapes. `src/services/trello/` is a
+codes, error bodies, paging and id shapes. `src/sims/trello/` is a
 small complete example; `src/engine/base.ts` lists every optional hook.
 
-A service with a second protocol declares it as `arms` on its fake
-(`src/services/mail/fake.ts`), and every way of starting it opens, announces
+A service with a second protocol declares it as `arms` on its sim
+(`src/sims/mail/sim.ts`), and every way of starting it opens, announces
 and closes that listener.
 
 ## Selftests
@@ -211,5 +211,5 @@ pnpm run selftest github --fixture-root ../../integ/fixtures
 ```
 
 `engine` checks the engine's own promises (run and tenant isolation, the seeder,
-the write queue). A service's selftest pins its fake to shapes measured on
+the write queue). A service's selftest pins its sim to shapes measured on
 the real service.

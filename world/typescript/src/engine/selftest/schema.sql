@@ -1,4 +1,4 @@
--- Schema for the engine selftest fake (world/typescript/src/engine/selftest/). It exists to
+-- Schema for the engine selftest sim (world/typescript/src/engine/selftest/). It exists to
 -- exercise the engine's generic seeder and tenant mechanism, not to imitate any
 -- vendor: a root table, a child of many rows and a child of one, each of
 -- which a row of the root may hold under the name its link carries. Every

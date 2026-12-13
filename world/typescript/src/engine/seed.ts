@@ -40,7 +40,7 @@ function isRow(v: JsonValue): v is Row {
 
 // A fixture's top-level key names a table, and the two spellings differ only
 // by case and an English plural, so the mapping is derived rather than
-// declared. A fake with a key the derivation cannot reach passes `roots`.
+// declared. A sim with a key the derivation cannot reach passes `roots`.
 export function rootTable(
   tables: readonly Table[],
   key: string,

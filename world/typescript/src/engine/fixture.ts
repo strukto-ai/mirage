@@ -23,9 +23,9 @@ import type { JsonValue } from './types.ts'
 // A fixture root is a folder holding one folder per service, each with its
 // named worlds. A world is a folder of tables, one JSONL file each and one row
 // a line: <root>/<service>/<name>/<table>.jsonl. The package ships none.
-// Whoever starts a fake names the root (`--fixture-root`,
+// Whoever starts a sim names the root (`--fixture-root`,
 // `StartOptions.fixtureRoot`), and the value travels on the Runtime from
-// there. A fake started with no root has an empty world (`emptyRoot`), for a
+// there. A sim started with no root has an empty world (`emptyRoot`), for a
 // caller that loads its rows over `PUT /_world/rows` or makes them through the
 // vendor's own API.
 //
@@ -45,7 +45,7 @@ const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 
 // A fixture is named, never pathed. notion's /reset took a `fixture` field and
 // readFileSync'd it verbatim, so the body of an HTTP request chose which file
-// on the host the fake read. The name is matched against one pattern, joined
+// on the host the sim read. The name is matched against one pattern, joined
 // under fixtures/<service>/, and the result is re-checked to be inside that
 // directory, so neither `..` nor an absolute path can escape.
 export function fixturePath(service: string, name: string, root: string): string {
@@ -124,7 +124,7 @@ export function writeFixture(
   return path
 }
 
-// A root of its own holding one world with no tables, so a fake started
+// A root of its own holding one world with no tables, so a sim started
 // without a root reads its fixture as every other does. The caller removes it.
 export function emptyRoot(service: string): string {
   const root = mkdtempSync(join(tmpdir(), 'simworld-empty-'))

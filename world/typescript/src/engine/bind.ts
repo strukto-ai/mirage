@@ -16,14 +16,14 @@
 // server on the container's own 127.0.0.1 is invisible to the published port,
 // so a client on the host has its connection accepted and then closed with no
 // response, while a healthcheck running inside the container sees a healthy
-// server. Set MIRAGE_BIND_HOST=0.0.0.0 wherever the client is outside the
+// server. Set SIMWORLD_BIND_HOST=0.0.0.0 wherever the client is outside the
 // container.
 export const DEFAULT_BIND_HOST = '127.0.0.1'
 export const DEFAULT_ADVERTISE_HOST = '127.0.0.1'
 const WILDCARDS = new Set(['0.0.0.0', '::', '[::]'])
 
 export function bindHost(): string {
-  const v = process.env.MIRAGE_BIND_HOST
+  const v = process.env.SIMWORLD_BIND_HOST
   return v === undefined || v === '' ? DEFAULT_BIND_HOST : v
 }
 
@@ -32,11 +32,11 @@ export function bindHost(): string {
 // a client that has to connect, so a wildcard bind cannot be echoed into them:
 // 0.0.0.0 is an interface to listen on, not an address anything can dial. A
 // bind host that IS dialable is the right thing to advertise, though, so it is
-// used as-is, and MIRAGE_ADVERTISE_HOST overrides both for the case the bind
+// used as-is, and SIMWORLD_ADVERTISE_HOST overrides both for the case the bind
 // address cannot express -- a container reached by its service name or a
 // published port on another machine.
 export function advertiseHost(): string {
-  const explicit = process.env.MIRAGE_ADVERTISE_HOST
+  const explicit = process.env.SIMWORLD_ADVERTISE_HOST
   if (explicit !== undefined && explicit !== '') return explicit
   const bound = bindHost()
   return WILDCARDS.has(bound) ? DEFAULT_ADVERTISE_HOST : bound

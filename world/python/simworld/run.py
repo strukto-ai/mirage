@@ -31,7 +31,7 @@ from simworld.constants import SETUP_HEADER
 
 
 def run_token(run: str, tenant: str) -> str:
-    """The bearer token that reaches ``tenant`` in ``run`` on a fake
+    """The bearer token that reaches ``tenant`` in ``run`` on a sim
     started with ``RUN_TOKENS`` as its token pattern, for a client whose
     config takes a bare origin and so cannot carry a run's path.
 
@@ -43,13 +43,13 @@ def run_token(run: str, tenant: str) -> str:
 
 
 class Run:
-    """One run of a fake: a world of its own, reached under ``url``.
+    """One run of a sim: a world of its own, reached under ``url``.
 
-    Every request it sends is marked as the test's own setup, so the fake
+    Every request it sends is marked as the test's own setup, so the sim
     lists, holds and faults only the requests of the code under test.
 
     Args:
-        origin (str): the fake's origin, as :func:`serve` yields it.
+        origin (str): the sim's origin, as :func:`serve` yields it.
         headers (dict[str, str]): what selects the tenant, as the client
             under test sends it.
         name (str | None): the run's name, for a token that must carry it
@@ -69,7 +69,7 @@ class Run:
         self.failed: list[BaseException] = []
 
     async def call(self, method: str, path: str, **request: Any) -> Any:
-        """One request to the fake, answered as JSON; None for no body.
+        """One request to the sim, answered as JSON; None for no body.
 
         Args:
             method (str): the HTTP method.
@@ -86,7 +86,7 @@ class Run:
     async def read(
         self, path: str, method: str = "GET", **request: Any
     ) -> bytes:
-        """One request to the fake, answered as bytes, redirects followed.
+        """One request to the sim, answered as bytes, redirects followed.
 
         Args:
             path (str): the path under the run.
@@ -130,7 +130,7 @@ class Run:
 
         Args:
             method (str): the HTTP method.
-            route (str): the route as the fake declares it.
+            route (str): the route as the sim declares it.
         """
         listed = await self.call("GET", "/_world/requests")
         return [
@@ -144,7 +144,7 @@ class Run:
 
         Args:
             method (str): the HTTP method.
-            route (str): the route as the fake declares it.
+            route (str): the route as the sim declares it.
         """
         listed = await self.call("GET", "/_world/requests")
         return [
@@ -158,7 +158,7 @@ class Run:
 
         Args:
             method (str): the HTTP method.
-            route (str): the route as the fake declares it.
+            route (str): the route as the sim declares it.
         """
         listed = await self.call("GET", "/_world/requests")
         return [
@@ -183,7 +183,7 @@ class Run:
 
         Args:
             method (str): the HTTP method.
-            route (str): the route as the fake declares it.
+            route (str): the route as the sim declares it.
             status (int | None): the status to answer; None closes the
                 connection instead, after ``delay_ms``.
             body (Any): the JSON body to answer, bytes to send as written;
@@ -236,7 +236,7 @@ class Run:
 
         Args:
             routes (list[tuple[str, str]]): ``(method, route)`` pairs, each
-                route as the fake declares it.
+                route as the sim declares it.
             change (Callable[[], Awaitable[None] | None]): what happens
                 while the request waits.
             status (int | None): the status to answer it with instead of
@@ -295,7 +295,7 @@ class Run:
         held.
 
         Args:
-            fixture (str | None): the fixture's name; the fake's own if
+            fixture (str | None): the fixture's name; the sim's own if
                 None.
             tenants (list[str] | None): the tenants; the service's default
                 if None.

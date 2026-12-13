@@ -137,7 +137,7 @@ export class Faults {
 
   // The armed plans as POST /_world/faults takes them, and how many requests
   // each has served, for a run's snapshot. A load parses the plans back
-  // through parseFaultBody, so it holds them to the routes the fake declares.
+  // through parseFaultBody, so it holds them to the routes the sim declares.
   snapshot(): { plans: JsonValue[]; served: number[] } {
     return {
       plans: this.armed.map(({ plan }) => {
@@ -193,7 +193,7 @@ function parsePlan(
     throw new FaultError('fault route must be a string')
   const upper = method.toUpperCase()
   if (!declares(upper, route)) {
-    throw new FaultError(`fault names no route this fake declares: ${upper} ${route}`)
+    throw new FaultError(`fault names no route this sim declares: ${upper} ${route}`)
   }
   const plan: FaultPlan = {
     method: upper,
@@ -238,7 +238,7 @@ function parsePlan(
   return plan
 }
 
-// `declares` is the fake's router, asked whether a route exists. An unknown
+// `declares` is the sim's router, asked whether a route exists. An unknown
 // field, a plan that cannot fire, or a route nothing serves is the caller's
 // mistake and is refused whole, so a half-armed list never runs.
 export function parseFaultBody(

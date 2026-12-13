@@ -26,7 +26,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { start } from '../world/typescript/src/engine/index.ts'
-import { mailFake } from '../world/typescript/src/services/mail/fake.ts'
+import { mailSim } from '../world/typescript/src/sims/mail/sim.ts'
 
 const HERE = fileURLToPath(new URL('.', import.meta.url))
 const FIXTURES = fileURLToPath(new URL('./fixtures', import.meta.url))
@@ -138,7 +138,7 @@ async function main(): Promise<void> {
   const battery = JSON.parse(readFileSync(BATTERY, 'utf8')) as { cases: Case[] }
   const cases = [...battery.cases].sort((a, b) => a.seq - b.seq)
 
-  const http = await start(mailFake, { fixtureRoot: FIXTURES })
+  const http = await start(mailSim, { fixtureRoot: FIXTURES })
   const imapUrl = http.announces.find((one) => one.token === 'MAIL_IMAP_URL')?.url ?? ''
   const smtpUrl = http.announces.find((one) => one.token === 'MAIL_SMTP_URL')?.url ?? ''
 

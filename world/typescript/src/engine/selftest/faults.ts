@@ -17,30 +17,30 @@ import { FAULTS_PATH } from '../fault.ts'
 import type { FaultReport } from '../fault.ts'
 import { start } from '../serve.ts'
 import type { JsonValue } from '../types.ts'
-import { FIXTURES, selftestFake } from './fake.ts'
+import { FIXTURES, selftestSim } from './sim.ts'
 import { count } from '../sql.ts'
 
 export async function runFaultTests(): Promise<void> {
-  const started = await start(selftestFake, { fixtureRoot: FIXTURES })
+  const started = await start(selftestSim, { fixtureRoot: FIXTURES })
   const { runtime, endpoint } = started
   const under = (run: string, path: string): string => `${endpoint}/_run/${run}${path}`
   const arm = async (run: string, body: JsonValue, tenant = 's1'): Promise<Response> =>
     fetch(under(run, FAULTS_PATH), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-mirage-tenant': tenant },
+      headers: { 'Content-Type': 'application/json', 'x-simworld-tenant': tenant },
       body: JSON.stringify(body),
     })
   const listed = async (run: string, tenant = 's1', method = 'GET'): Promise<FaultReport[]> => {
     const res = await fetch(under(run, FAULTS_PATH), {
       method,
-      headers: { 'x-mirage-tenant': tenant },
+      headers: { 'x-simworld-tenant': tenant },
     })
     assert.equal(res.status, 200)
     return ((await res.json()) as { plans: FaultReport[] }).plans
   }
   const cards = (run: string, tenant = 's1', signal?: AbortSignal): Promise<Response> =>
     fetch(under(run, '/boards/brd_1/cards'), {
-      headers: { 'x-mirage-tenant': tenant },
+      headers: { 'x-simworld-tenant': tenant },
       ...(signal === undefined ? {} : { signal }),
     })
   try {
@@ -73,7 +73,7 @@ export async function runFaultTests(): Promise<void> {
     assert.equal((await cards('a', 's2')).status, 200, 'another tenant is not faulted')
     assert.equal((await cards('b')).status, 200, 'another run is not faulted')
     assert.equal(
-      (await fetch(under('a', '/boards'), { headers: { 'x-mirage-tenant': 's1' } })).status,
+      (await fetch(under('a', '/boards'), { headers: { 'x-simworld-tenant': 's1' } })).status,
       200,
       'another route is not faulted',
     )
@@ -101,7 +101,7 @@ export async function runFaultTests(): Promise<void> {
     const before = stored()
     const write = await fetch(under('a', '/boards/brd_1/cards'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-mirage-tenant': 's1' },
+      headers: { 'Content-Type': 'application/json', 'x-simworld-tenant': 's1' },
       body: JSON.stringify({ title: 'never' }),
     })
     assert.equal(write.status, 503)
@@ -138,7 +138,7 @@ export async function runFaultTests(): Promise<void> {
     })
     const head = await fetch(under('a', '/boards/brd_1/cards'), {
       method: 'HEAD',
-      headers: { 'x-mirage-tenant': 's1' },
+      headers: { 'x-simworld-tenant': 's1' },
     })
     assert.equal(head.status, 503, 'a HEAD spends the HEAD plan, not the GET one')
     assert.equal((await cards('a')).status, 500, 'the GET plan is left for the GET')
@@ -184,7 +184,7 @@ export async function runFaultTests(): Promise<void> {
     assert.equal(
       (await fetch(under('a', FAULTS_PATH), { method: 'PUT' })).status,
       405,
-      'another method on the hook is refused by the engine, not the fake',
+      'another method on the hook is refused by the engine, not the sim',
     )
   } finally {
     await started.close()

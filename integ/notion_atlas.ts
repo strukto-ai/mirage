@@ -28,7 +28,7 @@ import { fileURLToPath } from 'node:url'
 
 import { start, writeFixture } from '../world/typescript/src/engine/index.ts'
 import type { JsonValue } from '../world/typescript/src/engine/index.ts'
-import { notionFake } from '../world/typescript/src/services/notion/fake.ts'
+import { notionSim } from '../world/typescript/src/sims/notion/sim.ts'
 
 type Json = Record<string, JsonValue>
 
@@ -355,7 +355,7 @@ async function main(): Promise<void> {
   const rowById = new Map(rows.map((row) => [row.id, row]))
   const root = mkdtempSync(join(tmpdir(), 'notion-atlas-'))
   writeFixture('notion', FIXTURE, root, fixtureOf(corpus, rows))
-  const fake = await start(notionFake, { fixture: FIXTURE, fixtureRoot: root })
+  const fake = await start(notionSim, { fixture: FIXTURE, fixtureRoot: root })
   let failed = 0
   let skipped = 0
   try {

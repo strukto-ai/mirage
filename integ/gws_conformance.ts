@@ -29,7 +29,7 @@ import { promisify } from 'node:util'
 import { GWS_TOKEN, seedGwsWorld } from './runners/typescript/adapters/gws.ts'
 import { integRoot, loadTargets } from './runners/typescript/harness.ts'
 import { start } from '../world/typescript/src/engine/index.ts'
-import { gwsFake } from '../world/typescript/src/services/gws/fake.ts'
+import { gwsSim } from '../world/typescript/src/sims/gws/sim.ts'
 
 const run = promisify(execFile)
 const cases = [
@@ -130,7 +130,7 @@ const target = loadTargets(root).get('cli-gws')
 assert(target)
 const suite = JSON.parse(readFileSync(join(root, 'cli/gws.json'), 'utf8')) as { cases: Check[] }
 const home = realpathSync(mkdtempSync(join(tmpdir(), 'gws-conformance-')))
-const fake = await start(gwsFake, { fixtureRoot: join(root, 'fixtures') })
+const fake = await start(gwsSim, { fixtureRoot: join(root, 'fixtures') })
 try {
   process.env.GWS_URL = fake.endpoint
   const { base } = await seedGwsWorld(target)

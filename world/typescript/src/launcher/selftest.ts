@@ -23,12 +23,12 @@ import { loadFixture, writeFixture } from '../engine/fixture.ts'
 import type { JsonValue } from '../engine/types.ts'
 import { CLI, PACKAGE, SRC, TSX, fixtures } from '../paths.ts'
 import { launch as launchUnder } from './launch.ts'
-import { knownFakes, staleReadmes } from './registry.ts'
-import { API_KEY } from '../services/wandb/store.ts'
+import { knownSims, staleReadmes } from './registry.ts'
+import { API_KEY } from '../sims/wandb/store.ts'
 
-// What a launched fake has to be is INDISTINGUISHABLE from a standalone one,
+// What a launched sim has to be is INDISTINGUISHABLE from a standalone one,
 // so most of this asserts the properties a merge could quietly break: two
-// instances of one fake holding different worlds, a non-HTTP arm still coming
+// instances of one sim holding different worlds, a non-HTTP arm still coming
 // up, and a teardown that actually closes the sockets.
 
 const FIXTURES = fixtures()
@@ -83,14 +83,14 @@ function reachable(hostPort: string): Promise<boolean> {
 }
 
 async function inProcess(): Promise<void> {
-  // The same fake twice, which is the reason the config is a map and not a
+  // The same sim twice, which is the reason the config is a map and not a
   // list: CI serves github seeded `cli` for the gh battery and github seeded
   // `empty` for the events battery, and the two run at once.
   const live: string[] = []
   const started = await launch(
     {
       github: { fixture: 'cli' },
-      'github-empty': { fake: 'github', fixture: 'empty', token: 'GITHUB_EMPTY_URL' },
+      'github-empty': { sim: 'github', fixture: 'empty', token: 'GITHUB_EMPTY_URL' },
       mail: { imapPort: 0, smtpPort: 0 },
     },
     (a) => live.push(a.token),
@@ -100,9 +100,9 @@ async function inProcess(): Promise<void> {
   try {
     check('one call started three instances', started.length === 3, String(started.length))
     // Announced as each came up, in config order, so a stalled startup's log
-    // names the fake it is waiting on rather than sitting empty.
+    // names the sim it is waiting on rather than sitting empty.
     eq(
-      'every announce was delivered as its fake started',
+      'every announce was delivered as its sim started',
       live,
       started.flatMap((i) => i.announces.map((a) => a.token)),
     )
@@ -154,18 +154,18 @@ async function inProcess(): Promise<void> {
   )
 }
 
-// A bad config has to fail at launch. Reading a typo'd fake name as "skip it"
+// A bad config has to fail at launch. Reading a typo'd sim name as "skip it"
 // would announce a healthy launcher missing a service, and the first symptom
 // would be a battery failing to connect twenty minutes later.
 async function refusals(): Promise<void> {
   const cases: Array<[string, Record<string, JsonValue>]> = [
-    ['an unknown fake name is refused', { nope: {} }],
-    ['a misspelled `fake` is refused', { alias: { fake: 'githbu' } }],
+    ['an unknown sim name is refused', { nope: {} }],
+    ['a misspelled `sim` is refused', { alias: { sim: 'githbu' } }],
     ['a non-object entry is refused', { github: 'cli' as unknown as JsonValue }],
     ['a non-integer port is refused', { github: { port: 'ten' } }],
     ['an out-of-range port is refused', { github: { port: 99999 } }],
     ['a bad arm port is refused', { mail: { imapPort: -1 } }],
-    ['a config naming no fakes is refused', { _note: 'prose only' }],
+    ['a config naming no sims is refused', { _note: 'prose only' }],
     ['an unknown W&B fixture is refused', { wandb: { fixture: 'missing' } }],
     ['a W&B fixture path is refused', { wandb: { fixture: '../v1' } }],
   ]
@@ -183,7 +183,7 @@ async function refusals(): Promise<void> {
   // same object with the marker removed has to fail, or the escape hatch is a
   // hole through which any typo walks.
   const noted = await launch({ _comment: ['why this port is pinned'], box: {} })
-  check('an underscore key is prose, not a fake', noted.length === 1, String(noted.length))
+  check('an underscore key is prose, not a sim', noted.length === 1, String(noted.length))
   for (const inst of noted) await inst.close()
   let unmarked = ''
   try {
@@ -214,7 +214,7 @@ async function refusals(): Promise<void> {
 }
 
 async function wandb(): Promise<void> {
-  const root = mkdtempSync(join(tmpdir(), 'mirage-launcher-wandb-'))
+  const root = mkdtempSync(join(tmpdir(), 'simworld-launcher-wandb-'))
   const tables = loadFixture('wandb', 'v1', FIXTURES)
   const viewer = tables.viewer?.[0] as Record<string, JsonValue>
   viewer.entity = 'custom-entity'
@@ -227,7 +227,7 @@ async function wandb(): Promise<void> {
         {
           wandb: {},
           alternate: {
-            fake: 'wandb',
+            sim: 'wandb',
             fixture: 'custom',
             fixtureRoot: root,
             token: 'WANDB_OTHER_URL',
@@ -274,24 +274,24 @@ async function wandb(): Promise<void> {
 }
 
 // The registry's completeness is checked against the directory listing, not
-// asserted in a comment: a fake added under services/ and forgotten in the
+// asserted in a comment: a sim added under sims/ and forgotten in the
 // registry would be startable on its own but not hostable, and nothing else
 // in the repo would say so. The mapping is the directory name with underscores
 // as hyphens (hf_hub serves as hf-hub), which is also how the announce token
 // is derived, so one rule covers both.
-function registryCoversEveryFake(): void {
-  const root = join(SRC, 'services')
+function registryCoversEverySim(): void {
+  const root = join(SRC, 'sims')
   const dirs = readdirSync(root, { withFileTypes: true })
-    .filter((d) => d.isDirectory() && existsSync(join(root, d.name, 'fake.ts')))
+    .filter((d) => d.isDirectory() && existsSync(join(root, d.name, 'sim.ts')))
     .map((d) => d.name.replace(/_/g, '-'))
     .sort()
-  const known = knownFakes()
-  eq('every services/*/fake.ts is hostable', dirs, known)
+  const known = knownSims()
+  eq('every sims/*/sim.ts is hostable', dirs, known)
 }
 
 // A service's README.md states its data format, tables, columns and the
 // schema's digest, and is written from the schema, so one that a schema edit
-// left behind would document columns the fake no longer takes.
+// left behind would document columns the sim no longer takes.
 async function readmesAreCurrent(): Promise<void> {
   const stale = (await staleReadmes()).map(({ path }) => path.slice(SRC.length + 1))
   check(
@@ -301,12 +301,12 @@ async function readmesAreCurrent(): Promise<void> {
   )
 }
 
-// The config a consumer hands the launcher (`--config`) has to name fakes
+// The config a consumer hands the launcher (`--config`) has to name sims
 // that exist. Checked without starting them, because the point is to catch a
 // typo in the file, not to pay eleven startups for it.
 function shippedConfig(path: string): void {
   const raw = JSON.parse(readFileSync(path, 'utf8')) as Record<string, JsonValue>
-  const known = new Set(knownFakes())
+  const known = new Set(knownSims())
   const names = Object.keys(raw).filter((k) => !k.startsWith('_'))
   const unknown = names.filter((n) => {
     const spec = raw[n]
@@ -314,13 +314,13 @@ function shippedConfig(path: string): void {
       typeof spec === 'object' &&
       spec !== null &&
       !Array.isArray(spec) &&
-      typeof spec.fake === 'string'
-        ? spec.fake
+      typeof spec.sim === 'string'
+        ? spec.sim
         : n
     return !known.has(which)
   })
   check(
-    `${path} names only registered fakes`,
+    `${path} names only registered sims`,
     unknown.length === 0,
     unknown.join(',') || `${String(names.length)} entries`,
   )
@@ -328,7 +328,7 @@ function shippedConfig(path: string): void {
 
 // And the process entry point, which is what CI would actually run.
 async function spawned(): Promise<void> {
-  const cfg = join(tmpdir(), 'mirage-launcher-selftest.json')
+  const cfg = join(tmpdir(), 'simworld-launcher-selftest.json')
   writeFileSync(cfg, JSON.stringify({ box: {}, slack: {} }))
   const child = spawn(TSX, [CLI, 'launch', '--config', cfg, '--fixture-root', FIXTURES], {
     cwd: PACKAGE,
@@ -352,7 +352,7 @@ async function spawned(): Promise<void> {
         bad(new Error(`launcher exited ${String(code)} before announcing\n${err}`))
       })
     })
-    check('the spawned launcher announced both fakes', lines.length === 2, lines.join(' '))
+    check('the spawned launcher announced both sims', lines.length === 2, lines.join(' '))
     check(
       'both lines match the announce contract',
       lines.every((l) => ANNOUNCE_RE.test(l)),
@@ -365,13 +365,13 @@ async function spawned(): Promise<void> {
         .slice(1)
         .join('=') ?? ''
     const r = await fetch(`${box}/2.0/folders/0`, { headers: { authorization: 'Bearer x' } })
-    check('the spawned box fake answers', r.status === 200, String(r.status))
+    check('the spawned box sim answers', r.status === 200, String(r.status))
   } finally {
     child.kill('SIGTERM')
   }
 }
 
-// A config naming no fake at all is a launcher that would announce nothing and
+// A config naming no sim at all is a launcher that would announce nothing and
 // sit there, which reads as a hang rather than a mistake, so it is refused
 // outright instead of started as a healthy empty fleet.
 async function empty(): Promise<void> {
@@ -391,7 +391,7 @@ await empty()
 // `--config <path>` names the config to check, as CI names its own.
 const shipped = process.argv.indexOf('--config')
 if (shipped !== -1) shippedConfig(process.argv[shipped + 1] ?? '')
-registryCoversEveryFake()
+registryCoversEverySim()
 await readmesAreCurrent()
 await spawned()
 process.stdout.write(`launcher selftest: ${String(checks)} checks passed\n`)
