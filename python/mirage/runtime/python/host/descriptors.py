@@ -109,7 +109,7 @@ class Descriptors:
             facts (OpenMode): what the open asked for.
             directory (bool): the path is a directory the open may name.
         """
-        fh = syscall(self._adapter.open)(path, facts)
+        fh = syscall(self._adapter.wait)(self._adapter.open(path, facts))
         desc = Descriptor(
             self._adapter,
             fh,
@@ -131,7 +131,9 @@ class Descriptors:
         """
         facts = dataclasses.replace(open_mode(flags), directory=True)
         nofollow = bool(flags & getattr(os, "O_NOFOLLOW", 0))
-        row = syscall(self._adapter.stat_or_none)(path, nofollow=nofollow)
+        row = syscall(self._adapter.wait)(
+            self._adapter.stat_or_none(path, nofollow=nofollow)
+        )
         if row is not None and row.is_link:
             raise fs_error(path, FsCondition.ELOOP)
         if flags & getattr(os, "O_DIRECTORY", 0) and (

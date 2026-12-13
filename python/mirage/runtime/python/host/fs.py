@@ -397,7 +397,7 @@ class HostFs:
         Args:
             virtual (str): the mounted path.
         """
-        row = self._adapter.stat_or_none(virtual)
+        row = self._adapter.wait(self._adapter.stat_or_none(virtual))
         return row is not None and row.is_dir
 
     def listdir(self, path: Any = None) -> list[str] | list[bytes]:
@@ -414,7 +414,9 @@ class HostFs:
             return cast(list[str] | list[bytes], self._host.listdir(path))
         return [
             entry_name(row.path)
-            for row in self._adapter.readdir(virtual, classify=False)
+            for row in self._adapter.wait(
+                self._adapter.readdir(virtual, classify=False)
+            )
         ]
 
     def scandir(self, path: Any = None) -> Any:
@@ -432,7 +434,9 @@ class HostFs:
             return self._host.scandir(path)
         entries = [
             MountDirEntry(self, row.path.rstrip("/"), row.is_dir)
-            for row in self._adapter.readdir(virtual, classify=False)
+            for row in self._adapter.wait(
+                self._adapter.readdir(virtual, classify=False)
+            )
         ]
         return MountScandir(entries)
 
@@ -523,7 +527,9 @@ class HostFs:
             )
         if not follow_symlinks:
             return self.lstat(virtual)
-        return self._stat_of(virtual, self._adapter.stat(virtual))
+        return self._stat_of(
+            virtual, self._adapter.wait(self._adapter.stat(virtual))
+        )
 
     def lstat(
         self, path: Any, *, dir_fd: int | None = None
@@ -543,7 +549,8 @@ class HostFs:
                 _real_os.stat_result, self._host.lstat(path, dir_fd=dir_fd)
             )
         return self._stat_of(
-            virtual, self._adapter.stat(virtual, nofollow=True)
+            virtual,
+            self._adapter.wait(self._adapter.stat(virtual, nofollow=True)),
         )
 
     def access(
@@ -609,7 +616,11 @@ class HostFs:
                 path, mode, dir_fd=dir_fd, follow_symlinks=follow_symlinks
             )
             return
-        self._adapter.setattr(virtual, mode=mode, nofollow=not follow_symlinks)
+        self._adapter.wait(
+            self._adapter.setattr(
+                virtual, mode=mode, nofollow=not follow_symlinks
+            )
+        )
 
     def chown(
         self,
@@ -628,11 +639,13 @@ class HostFs:
             return
         # -1 is POSIX's "leave this one alone", which the entry point spells
         # None; passing it through would store an id of -1.
-        self._adapter.setattr(
-            virtual,
-            uid=None if uid == -1 else uid,
-            gid=None if gid == -1 else gid,
-            nofollow=not follow_symlinks,
+        self._adapter.wait(
+            self._adapter.setattr(
+                virtual,
+                uid=None if uid == -1 else uid,
+                gid=None if gid == -1 else gid,
+                nofollow=not follow_symlinks,
+            )
         )
 
     def getxattr(
@@ -651,11 +664,13 @@ class HostFs:
                 ),
             )
         return bytes(
-            self._adapter.call(
-                "getxattr",
-                virtual,
-                name=_real_os.fsdecode(attribute),
-                nofollow=not follow_symlinks,
+            self._adapter.wait(
+                self._adapter.call(
+                    "getxattr",
+                    virtual,
+                    name=_real_os.fsdecode(attribute),
+                    nofollow=not follow_symlinks,
+                )
             )
         )
 
@@ -669,8 +684,10 @@ class HostFs:
                 self._host.listxattr(path, follow_symlinks=follow_symlinks),
             )
         return list(
-            self._adapter.call(
-                "listxattr", virtual, nofollow=not follow_symlinks
+            self._adapter.wait(
+                self._adapter.call(
+                    "listxattr", virtual, nofollow=not follow_symlinks
+                )
             )
         )
 
@@ -689,14 +706,16 @@ class HostFs:
                 path, attribute, value, flags, follow_symlinks=follow_symlinks
             )
             return
-        self._adapter.call(
-            "setxattr",
-            virtual,
-            name=_real_os.fsdecode(attribute),
-            value=bytes(value),
-            create=bool(flags & XATTR_CREATE),
-            replace=bool(flags & XATTR_REPLACE),
-            nofollow=not follow_symlinks,
+        self._adapter.wait(
+            self._adapter.call(
+                "setxattr",
+                virtual,
+                name=_real_os.fsdecode(attribute),
+                value=bytes(value),
+                create=bool(flags & XATTR_CREATE),
+                replace=bool(flags & XATTR_REPLACE),
+                nofollow=not follow_symlinks,
+            )
         )
 
     def removexattr(
@@ -712,11 +731,13 @@ class HostFs:
                 path, attribute, follow_symlinks=follow_symlinks
             )
             return
-        self._adapter.call(
-            "removexattr",
-            virtual,
-            name=_real_os.fsdecode(attribute),
-            nofollow=not follow_symlinks,
+        self._adapter.wait(
+            self._adapter.call(
+                "removexattr",
+                virtual,
+                name=_real_os.fsdecode(attribute),
+                nofollow=not follow_symlinks,
+            )
         )
 
     def lchmod(self, path: Any, mode: int) -> None:
@@ -777,11 +798,13 @@ class HostFs:
         # Writes a descriptor still owes land first (the adapter's core
         # sees to it), or landing them at its close would stamp over the
         # times set here.
-        self._adapter.setattr(
-            virtual,
-            atime=timestamp_iso(access),
-            mtime=timestamp_iso(stamp),
-            nofollow=not follow_symlinks,
+        self._adapter.wait(
+            self._adapter.setattr(
+                virtual,
+                atime=timestamp_iso(access),
+                mtime=timestamp_iso(stamp),
+                nofollow=not follow_symlinks,
+            )
         )
 
     def mkdir(
@@ -791,7 +814,7 @@ class HostFs:
         if virtual is None:
             self._host.mkdir(path, mode, dir_fd=dir_fd)
             return
-        self._adapter.mkdir(virtual)
+        self._adapter.wait(self._adapter.mkdir(virtual))
         if mode & 0o777 != 0o777:
             self._narrow(virtual, mode)
 
@@ -808,7 +831,7 @@ class HostFs:
             mode (int): the mode mkdir was asked for.
         """
         try:
-            own = self._adapter.stat(virtual).mode & 0o7777
+            own = self._adapter.wait(self._adapter.stat(virtual)).mode & 0o7777
         except PermissionError as exc:
             logger.debug(
                 "mkdir: %s keeps the mode it was made with: %r", virtual, exc
@@ -816,7 +839,7 @@ class HostFs:
             return
         narrow = own & ~0o777 | own & mode & 0o777
         if narrow != own:
-            self._adapter.setattr(virtual, mode=narrow)
+            self._adapter.wait(self._adapter.setattr(virtual, mode=narrow))
 
     def makedirs(
         self, name: Any, mode: int = 0o777, exist_ok: bool = False
@@ -851,7 +874,7 @@ class HostFs:
             probe
             and probe != "/"
             and probe != root
-            and self._adapter.stat_or_none(probe) is None
+            and self._adapter.wait(self._adapter.stat_or_none(probe)) is None
         ):
             missing.append(probe)
             probe = posixpath.dirname(probe)
@@ -861,7 +884,7 @@ class HostFs:
             raise eexist(virtual)
         for path in reversed(missing):
             try:
-                self._adapter.mkdir(path)
+                self._adapter.wait(self._adapter.mkdir(path))
             except FileExistsError:
                 # Another creator got there first, which an ancestor
                 # shrugs off as CPython's makedirs does.
@@ -879,7 +902,7 @@ class HostFs:
         named = posixpath.normpath(virtual).rstrip("/")
         if owner is not None and owner.rstrip("/") == named:
             raise ebusy(virtual)
-        self._adapter.rmdir(virtual)
+        self._adapter.wait(self._adapter.rmdir(virtual))
 
     def removedirs(self, name: Any) -> None:
         """Remove a directory, then every parent that empties.
@@ -909,7 +932,7 @@ class HostFs:
         if virtual is None:
             self._host.remove(path, dir_fd=dir_fd)
             return
-        self._adapter.unlink(virtual)
+        self._adapter.wait(self._adapter.unlink(virtual))
 
     def unlink(self, path: Any, *, dir_fd: int | None = None) -> None:
         self.remove(path, dir_fd=dir_fd)
@@ -972,7 +995,7 @@ class HostFs:
                 None,
                 _spelled(dst),
             )
-        self._adapter.rename(source, dest)
+        self._adapter.wait(self._adapter.rename(source, dest))
 
     def renames(self, old: Any, new: Any) -> None:
         """Rename, creating the destination's parents and pruning the
@@ -988,7 +1011,11 @@ class HostFs:
             return
         if dest is not None:
             parent = posixpath.dirname(dest.rstrip("/"))
-            if parent and self._adapter.stat_or_none(parent) is None:
+            if (
+                parent
+                and self._adapter.wait(self._adapter.stat_or_none(parent))
+                is None
+            ):
                 self.makedirs(parent, exist_ok=True)
         self._move(old, new, None, None, replace=False)
         if source is not None:
@@ -1027,7 +1054,9 @@ class HostFs:
         if virtual is None:
             self._host.symlink(src, dst, target_is_directory, dir_fd=dir_fd)
             return
-        self._adapter.symlink(virtual, _real_os.fsdecode(src))
+        self._adapter.wait(
+            self._adapter.symlink(virtual, _real_os.fsdecode(src))
+        )
 
     def readlink(self, path: Any, *, dir_fd: int | None = None) -> str | bytes:
         """The target a link holds, as the caller spelled the path.
@@ -1045,7 +1074,7 @@ class HostFs:
         virtual = self._virtual(path)
         if virtual is None:
             return cast(str | bytes, self._host.readlink(path, dir_fd=dir_fd))
-        return self._adapter.readlink(virtual)
+        return self._adapter.wait(self._adapter.readlink(virtual))
 
     def truncate(self, path: Any, length: int) -> None:
         if self._descriptors.get(path) is not None:
@@ -1057,8 +1086,8 @@ class HostFs:
             return
         # truncate(2) names a file that is there; the op creates a
         # missing one, as GNU truncate does without -c.
-        self._adapter.stat(virtual)
-        self._adapter.truncate(virtual, length)
+        self._adapter.wait(self._adapter.stat(virtual))
+        self._adapter.wait(self._adapter.truncate(virtual, length))
 
     def open(
         self,
@@ -1182,7 +1211,7 @@ class HostFs:
 
     def fstat(self, fd: int) -> _real_os.stat_result:
         desc = self._descriptors[fd]
-        st = syscall(self._adapter.fstat)(desc.fh)
+        st = syscall(self._adapter.wait)(self._adapter.fstat(desc.fh))
         unlinked = self._adapter.unlinked(desc.fh)
         return self._stat_of(desc.inode or desc.opened, st, unlinked)
 

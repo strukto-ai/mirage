@@ -328,10 +328,11 @@ def test_monty_binary_write_at_the_end_sends_only_the_new_bytes():
 
 @pytest.mark.asyncio
 async def test_monty_file_call_holds_no_thread_the_mounts_io_needs(tmp_path):
-    """A call that waits on the loop runs on a thread of Monty's own.
+    """A file call is awaited on the loop and holds no thread.
 
-    A disk mount reads on the loop's default executor, so a call waiting
-    there for that read would hold the one thread the read needs.
+    A disk mount reads on the loop's default executor, so a call that
+    blocked a thread of that executor while it waited would hold the one
+    thread the read needs.
     """
     asyncio.get_running_loop().set_default_executor(
         ThreadPoolExecutor(max_workers=1)
