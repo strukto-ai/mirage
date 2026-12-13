@@ -30,6 +30,9 @@ export interface SeedOptions {
   // Refuse a row, nested ones too, that names a tenant other than `tenant`:
   // a load into one tenant writes that tenant's rows alone.
   sameTenant?: boolean
+  // The `seq` the first row of a table takes when it states none: 0 unless
+  // given, which is a table loaded whole.
+  first?: (table: Table) => number
 }
 
 type Row = Record<string, JsonValue>
@@ -64,10 +67,11 @@ const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$
 
 // A row's value as its column stores it. A JSONL row has no bytes and no
 // structure a column could hold, so a BLOB is stated as base64 text and a TEXT
-// column given an object or a list keeps it as JSON text. Anything else that is
-// not the column's type is refused: SQLite would store the number 5 in a TEXT
-// column as '5.0'.
-function cell(table: Table, column: Column, value: JsonValue): Cell {
+// column given an object or a list keeps it as JSON text. A BIGINT past what
+// JSON carries exactly is stated as its digits. Anything else that is not the
+// column's type is refused: SQLite would store the number 5 in a TEXT column
+// as '5.0'.
+export function cell(table: Table, column: Column, value: JsonValue): Cell {
   const refuse = (wants: string): SeedError =>
     new SeedError(`${table.name}.${column.name} wants ${wants}, got ${JSON.stringify(value)}`)
   if (value === null) {
@@ -86,6 +90,9 @@ function cell(table: Table, column: Column, value: JsonValue): Cell {
   if (column.type === 'BLOB') {
     if (typeof value === 'string' && BASE64.test(value)) return Buffer.from(value, 'base64')
     throw refuse('base64 text')
+  }
+  if (column.type === 'BIGINT' && typeof value === 'string' && /^-?\d+$/.test(value)) {
+    return BigInt(value)
   }
   if (typeof value !== 'number') throw refuse('a number')
   if (column.type === 'REAL') return value
@@ -206,9 +213,10 @@ export function planFixture(
     const table = rootTable(tables, key, roots)
     plan.named.add(table.name)
     const rows = Array.isArray(value) ? value : [value]
+    const first = opts.first?.(table) ?? 0
     rows.forEach((row, seq) => {
       if (!isRow(row)) throw new SeedError(`fixture ${key}[${String(seq)}] is not an object`)
-      add(plan, table, row, seq, {})
+      add(plan, table, row, first + seq, {})
     })
   }
   return { inserts: plan.inserts, counts: plan.counts, named: [...plan.named] }

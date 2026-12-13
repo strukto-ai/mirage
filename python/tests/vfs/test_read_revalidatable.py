@@ -911,9 +911,7 @@ async def _dropbox_rewrite(
     # request list, which starts again.
     stamp = (await dropbox.metadata(path))["server_modified"]
     await dropbox.put(path, data)
-    await dropbox.run.execute(
-        "UPDATE DropboxItem SET modified = ? WHERE path = ?", stamp, path
-    )
+    await dropbox.run.change_rows("items", {"path": path}, {"modified": stamp})
     await dropbox.run.record_requests()
 
 
@@ -923,9 +921,7 @@ async def _box_rewrite(box: BoxAccount, path: str, data: bytes) -> None:
     file_id = await box.id_of(path)
     stamp = (await box.file_info(file_id))["modified_at"]
     await box.write(path, data)
-    await box.run.execute(
-        "UPDATE BoxItem SET modified = ? WHERE id = ?", stamp, file_id
-    )
+    await box.run.change_rows("items", {"id": file_id}, {"modified": stamp})
     await box.run.record_requests()
 
 
@@ -2346,9 +2342,7 @@ async def _a_same_size_box_rewrite_in_the_same_second_is_refetched_case(
     stamp = (await box.file_info(fid))["modified_at"]
     await box.write(DEEP, CHANGED)
     # The fake's clock moves on every write, so the stamp is set back.
-    await box.run.execute(
-        "UPDATE BoxItem SET modified = ? WHERE id = ?", stamp, fid
-    )
+    await box.run.change_rows("items", {"id": fid}, {"modified": stamp})
     await box.run.record_requests()
     out = await _line(ws, f"cat /m/{DEEP}")
     return out, await box.run.requests(), await _walk(box), fid

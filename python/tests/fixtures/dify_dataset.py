@@ -29,10 +29,7 @@ SEGMENTS = "/datasets/:datasetId/documents/:docId/segments"
 RETRIEVE = "/datasets/:datasetId/retrieve"
 # The listing time every unit document carries, as Mirage spells it.
 CREATED = "2024-05-21T09:00:00Z"
-COLUMNS = (
-    "tenant, id, name, slug, metadataName, size, createdAt, enabled, "
-    "archived, indexingStatus, seq"
-)
+COLUMNS = ("id", "name", "slug", "metadataName", "size")
 
 
 def document(
@@ -123,19 +120,20 @@ class DifyDataset:
         Args:
             *rows (tuple[Any, ...]): the documents.
         """
-        await self.run.execute("DELETE FROM DifyDocument")
-        if rows:
-            values = ", ".join(
-                "('default', ?, ?, ?, ?, ?, 1716282000, 1, 0, 'completed', ?)"
-                for _ in rows
-            )
-            params = [
-                value for seq, row in enumerate(rows) for value in (*row, seq)
-            ]
-            await self.run.execute(
-                f"INSERT INTO DifyDocument ({COLUMNS}) VALUES {values}",
-                *params,
-            )
+        await self.run.replace_rows(
+            {
+                "documents": [
+                    {
+                        **dict(zip(COLUMNS, row, strict=True)),
+                        "createdAt": 1716282000,
+                        "enabled": True,
+                        "archived": False,
+                        "indexingStatus": "completed",
+                    }
+                    for row in rows
+                ]
+            }
+        )
         await self.run.record_requests()
 
     async def segments(self, document_id: str, contents: list[str]) -> None:
@@ -146,21 +144,15 @@ class DifyDataset:
             document_id (str): the document's id.
             contents (list[str]): each segment's text.
         """
-        await self.run.execute(
-            "DELETE FROM DifySegment WHERE documentId = ?", document_id
+        await self.run.remove_rows("segments", {"documentId": document_id})
+        await self.run.add_rows(
+            {
+                "segments": [
+                    {"documentId": document_id, "content": content, "seq": seq}
+                    for seq, content in enumerate(contents)
+                ]
+            }
         )
-        if contents:
-            values = ", ".join("('default', ?, ?, ?)" for _ in contents)
-            params = [
-                value
-                for seq, content in enumerate(contents)
-                for value in (document_id, content, seq)
-            ]
-            await self.run.execute(
-                "INSERT INTO DifySegment (tenant, documentId, content, seq) "
-                f"VALUES {values}",
-                *params,
-            )
         await self.run.record_requests()
 
     async def retrievals(self) -> list[dict[str, Any]]:

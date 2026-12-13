@@ -63,8 +63,6 @@ interface Listed {
  */
 export class AirtableAccount {
   readonly run: Run
-  // What was recorded before the run was last reloaded.
-  private earlier: Listed['requests'] = []
 
   constructor(origin: string) {
     this.run = new Run(origin, { Authorization: `Bearer ${TOKEN}` })
@@ -125,18 +123,6 @@ export class AirtableAccount {
 
   /** Start listing the account's requests afresh. */
   async recordRequests(): Promise<void> {
-    this.earlier = []
-    await this.run.recordRequests()
-  }
-
-  /**
-   * Store a state no Airtable request makes, one SQL statement on the run.
-   * That reloads the run, which stops a recording, so the requests listed so
-   * far are kept and the recording starts again.
-   */
-  async store(sql: string, ...params: (string | number)[]): Promise<void> {
-    this.earlier.push(...(await this.recorded()))
-    await this.run.execute(sql, ...params)
     await this.run.recordRequests()
   }
 
@@ -159,36 +145,36 @@ export class AirtableAccount {
    * stored as Airtable would leave it.
    */
   async push(hook: string, payload: Row): Promise<void> {
-    await this.store(
-      'INSERT INTO AirtableWebhookPayload (tenant, webhookId, cursor, "transaction", body) ' +
-        'SELECT tenant, id, lastCursor + 1, ' +
-        '(SELECT COALESCE(MAX("transaction"), 0) + 1 FROM AirtableWebhookPayload ' +
-        "WHERE tenant = 'default'), ? FROM AirtableWebhook WHERE tenant = 'default' AND id = ?",
-      JSON.stringify(payload),
-      hook,
-    )
-    await this.store(
-      "UPDATE AirtableWebhook SET lastCursor = lastCursor + 1 WHERE tenant = 'default' AND id = ?",
-      hook,
-    )
+    const [webhook] = await this.run.rows<{ lastCursor: number }>('airtableWebhooks', { id: hook })
+    const payloads = await this.run.rows<{ transaction: number }>('airtableWebhookPayloads')
+    const cursor = (webhook?.lastCursor ?? 0) + 1
+    await this.run.addRows({
+      airtableWebhookPayloads: [
+        {
+          webhookId: hook,
+          cursor,
+          transaction: Math.max(0, ...payloads.map((p) => p.transaction)) + 1,
+          body: JSON.stringify(payload),
+        },
+      ],
+    })
+    await this.run.changeRows('airtableWebhooks', { id: hook }, { lastCursor: cursor })
   }
 
   /** Let a webhook's payloads before `oldest` expire, as Airtable lets them after seven days. */
   async expire(hook: string, oldest: number): Promise<void> {
-    await this.store(
-      "DELETE FROM AirtableWebhookPayload WHERE tenant = 'default' AND webhookId = ? AND cursor < ?",
-      hook,
-      oldest,
-    )
+    const payloads = await this.run.rows<{ cursor: number }>('airtableWebhookPayloads', {
+      webhookId: hook,
+    })
+    await this.run.removeRows('airtableWebhookPayloads', {
+      webhookId: hook,
+      cursor: payloads.map((p) => p.cursor).filter((cursor) => cursor < oldest),
+    })
   }
 
-  private async recorded(): Promise<Listed['requests']> {
-    return (await this.run.call<Listed>('GET', '/_world/requests')).requests
-  }
-
-  /** Each request since recording started, the ones before a reload included. */
+  /** Each request since recording started. */
   async listed(): Promise<Listed['requests']> {
-    return [...this.earlier, ...(await this.recorded())]
+    return (await this.run.call<Listed>('GET', '/_world/requests')).requests
   }
 
   /** The query of each records listing since recording started, with the table it names. */

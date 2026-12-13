@@ -154,10 +154,8 @@ async def test_a_move_is_unknown_where_it_was_and_where_it_is(notion):
     await _map(hook, _event("page.content_updated", P2))
     # A user moved it to the top of the workspace, which an integration
     # cannot ask Notion to do.
-    await notion.run.execute(
-        "UPDATE NotionPage SET parentType = 'workspace', parentId = NULL "
-        "WHERE id = ?",
-        P2,
+    await notion.run.change_rows(
+        "pages", {"id": P2}, {"parentType": "workspace", "parentId": None}
     )
     assert await _map(hook, _event("page.moved", P2)) == [
         (X, Q4),

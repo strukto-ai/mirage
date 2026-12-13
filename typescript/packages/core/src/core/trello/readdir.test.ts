@@ -85,7 +85,7 @@ describe('trello readdir /workspaces', () => {
   })
 
   it('names a workspace without a display name by its name', async () => {
-    await trello.run.execute("UPDATE TrelloWorkspace SET displayName = '' WHERE id = 'w2'")
+    await trello.run.changeRows('workspaces', { id: 'w2' }, { displayName: '' })
     const out = rowsOf(await readdir(trello.accessor(), spec(`${ROOT}/workspaces`, ROOT)))
     expect(out.map((row) => row.name)).toEqual(['Acme__w1', 'beta__w2'])
   })

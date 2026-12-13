@@ -75,10 +75,18 @@ async def test_readdir_team_members(linear_account, accessor):
 async def test_readdir_projects_asks_only_for_their_issues(
     linear_account, accessor
 ):
-    await linear_account.run.execute(
-        "INSERT INTO Project (tenant, id, teamId, name, updatedAt, seq) "
-        "VALUES ('default', 'PROJ2', 'TEAM1', 'Docs', "
-        "'2026-04-05T00:00:00Z', 1)"
+    await linear_account.run.add_rows(
+        {
+            "projects": [
+                {
+                    "id": "PROJ2",
+                    "teamId": "TEAM1",
+                    "name": "Docs",
+                    "updatedAt": "2026-04-05T00:00:00Z",
+                    "seq": 1,
+                }
+            ]
+        }
     )
     await linear_account.run.record_requests()
     result = await readdir(

@@ -40,14 +40,8 @@ import type { Requests } from './request.ts'
 import { Router } from './route.ts'
 import type { Ctx } from './route.ts'
 import { DEFAULT_FIXTURE, schemaDigest } from './fixture.ts'
-import {
-  ROWS_PATH,
-  applyReset,
-  defaultTenantsOf,
-  parseResetBody,
-  replaceRows,
-  withPathRun,
-} from './reset.ts'
+import { applyReset, defaultTenantsOf, parseResetBody, withPathRun } from './reset.ts'
+import { ROWS_PATH, addRows, changeRows, readRows, removeRows, replaceRows } from './rows.ts'
 import { loadState, parseSnapshot, snapshotOf } from './snapshot.ts'
 import type { LoadedSnapshot, RunSnapshot } from './snapshot.ts'
 import { checkName, DEFAULT_RUN, RUN_PREFIX, resolveIdentity, splitRunPath } from './tenant.ts'
@@ -346,24 +340,51 @@ function clockEndpoint(clock: Clock, method: string, raw: Buffer): Reply {
   return { status: 200, body: { now: clock.lastIso() } }
 }
 
-// PUT {<fixture key>: [<row>, ...]} makes those the tenant's rows of the tables
-// the keys name.
+// A tenant's rows, as a world file spells them. On /_world/rows, PUT
+// {<table>: [<row>, ...]} makes those the rows of the tables it names and POST
+// adds them to what those tables hold. On /_world/rows/<table>, GET answers
+// the rows, PATCH sets the columns its body states on them and DELETE removes
+// them; a query of `<column>=<value>` keeps each to the rows that match.
 function rowsEndpoint(
   rt: Runtime,
   run: string,
   tenant: string,
   method: string,
+  path: string,
+  where: URLSearchParams,
   raw: Buffer,
 ): Reply {
-  if (method !== 'PUT') {
-    return { status: 405, body: { error: 'method_not_allowed', method, path: ROWS_PATH } }
+  const refused: Reply = {
+    status: 405,
+    body: { error: 'method_not_allowed', method, path: ROWS_PATH },
   }
-  const rows = endpointBody(raw)
-  if (typeof rows !== 'object' || rows === null || Array.isArray(rows)) {
-    return { status: 400, body: { error: 'bad_rows', message: 'the body is {<table>: [<row>]}' } }
-  }
+  const table = path === ROWS_PATH ? undefined : path.slice(ROWS_PATH.length + 1)
   try {
-    const seeded = replaceRows(rt.sim, rt.pool, run, tenant, rows)
+    if (table !== undefined) {
+      if (method === 'GET') {
+        return { status: 200, body: { rows: readRows(rt.sim, rt.pool, run, tenant, table, where) } }
+      }
+      if (method === 'DELETE') {
+        return {
+          status: 200,
+          body: { removed: removeRows(rt.sim, rt.pool, run, tenant, table, where) },
+        }
+      }
+      if (method !== 'PATCH') return refused
+    } else if (method !== 'PUT' && method !== 'POST') return refused
+    const body = endpointBody(raw)
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+      const shape = table === undefined ? '{<table>: [<row>]}' : '{<column>: <value>}'
+      return { status: 400, body: { error: 'bad_rows', message: `the body is ${shape}` } }
+    }
+    if (table !== undefined) {
+      return {
+        status: 200,
+        body: { changed: changeRows(rt.sim, rt.pool, run, tenant, table, where, body) },
+      }
+    }
+    const write = method === 'PUT' ? replaceRows : addRows
+    const seeded = write(rt.sim, rt.pool, run, tenant, body)
     // Its rows are the tenant's world now, served as a seeded one's are.
     rt.state(run).markSeeded(tenant)
     return { status: 200, body: seeded }
@@ -605,8 +626,10 @@ async function answer(
   if (path === CLOCK_PATH) {
     return router.run(run, true, () => clockEndpoint(rt.state(run).of(tenant).clock, method, raw))
   }
-  if (path === ROWS_PATH) {
-    return router.run(run, true, () => rowsEndpoint(rt, run, tenant, method, raw))
+  if (path === ROWS_PATH || path.startsWith(`${ROWS_PATH}/`)) {
+    return router.run(run, method !== 'GET', () =>
+      rowsEndpoint(rt, run, tenant, method, path, url.searchParams, raw),
+    )
   }
   if (path === REQUESTS_PATH) {
     return router.run(run, method !== 'GET', () =>

@@ -166,16 +166,10 @@ export class HubRepo {
     )
     if (xet && written.length > 0) {
       for (const [path, data] of written) {
-        await this.run.execute(
-          'UPDATE HfBlob SET lfsOid = ?, pointerSize = ?, xetHash = ? ' +
-            'WHERE tenant = ? AND repo = ? AND sha = ? AND path = ?',
-          lfsOid(data),
-          pointerSize(data),
-          xetHash(data),
-          TENANT,
-          `${this.kind}/${this.repoId}`,
-          sha,
-          path,
+        await this.run.changeRows(
+          'blobs',
+          { repo: `${this.kind}/${this.repoId}`, sha, path },
+          { lfsOid: lfsOid(data), pointerSize: pointerSize(data), xetHash: xetHash(data) },
         )
       }
       await this.run.recordRequests()
@@ -189,13 +183,9 @@ export class HubRepo {
    * the recording starts again here.
    */
   async branch(name: string, sha: string): Promise<void> {
-    await this.run.execute(
-      "INSERT INTO HfRef (tenant, repo, refType, name, sha) VALUES (?, ?, 'branch', ?, ?)",
-      TENANT,
-      `${this.kind}/${this.repoId}`,
-      name,
-      sha,
-    )
+    await this.run.addRows({
+      refs: [{ repo: `${this.kind}/${this.repoId}`, refType: 'branch', name, sha }],
+    })
     await this.run.recordRequests()
   }
 

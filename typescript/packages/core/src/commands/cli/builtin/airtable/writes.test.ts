@@ -146,12 +146,18 @@ describe('airtable write verbs', () => {
   it('drops computed fields from a stdin line only', async () => {
     // A computed field, added to the schema as a base admin would; no
     // request of this API adds one.
-    await account.run.execute(
-      "INSERT INTO AirtableField (tenant, id, tableId, name, type, options, seq) VALUES ('default', ?, ?, 'Ticket', 'formula', ?, 10)",
-      'fldTicket00000001',
-      FEATURES,
-      JSON.stringify({ formula: '"FT-" & {Priority}' }),
-    )
+    await account.run.addRows({
+      fields: [
+        {
+          id: 'fldTicket00000001',
+          tableId: FEATURES,
+          name: 'Ticket',
+          type: 'formula',
+          options: { formula: '"FT-" & {Priority}' },
+          seq: 10,
+        },
+      ],
+    })
     await account.run.recordRequests()
     const run = open()
     await lines(run, '/s/one.jsonl', [

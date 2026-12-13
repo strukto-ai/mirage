@@ -280,9 +280,7 @@ class BoxAccount:
         Args:
             file_id (str): the file's id.
         """
-        await self.run.execute(
-            "UPDATE BoxItem SET sha1 = NULL WHERE id = ?", file_id
-        )
+        await self.run.change_rows("items", {"id": file_id}, {"sha1": None})
 
     async def file_info(self, file_id: str) -> dict[str, Any]:
         """What Box answers for a file by id.

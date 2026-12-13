@@ -13,15 +13,10 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-import base64
 import inspect
 import json
-import sqlite3
-import tempfile
 import uuid
-from collections.abc import Awaitable, Callable
-from contextlib import closing
-from pathlib import Path
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 from urllib.parse import parse_qsl
 
@@ -40,6 +35,26 @@ def run_token(run: str, tenant: str) -> str:
         tenant (str): the tenant in it.
     """
     return f"run:{run}:{tenant}"
+
+
+def _query(where: Mapping[str, Any] | None) -> list[tuple[str, str]] | None:
+    """The query that keeps a rows call to the rows ``where`` matches,
+    or None when a column may equal none of an empty list, which no row
+    does.
+
+    Args:
+        where (Mapping[str, Any] | None): each column and the value it
+            equals, or a list of values it may equal.
+    """
+    asked: list[tuple[str, str]] = []
+    for column, value in (where or {}).items():
+        values = value if isinstance(value, (list, tuple)) else [value]
+        if not values:
+            return None
+        for one in values:
+            text = str(one).lower() if isinstance(one, bool) else str(one)
+            asked.append((column, text))
+    return asked
 
 
 class Run:
@@ -321,6 +336,74 @@ class Run:
         """
         await self.call("PUT", "/_world/rows", json=rows)
 
+    async def add_rows(self, rows: dict[str, Any]) -> None:
+        """Add ``rows`` to the tenant's tables, which keep the rows they
+        hold. A row that states no ``seq`` goes after its table's last.
+
+        Args:
+            rows (dict[str, Any]): each table's rows, spelled as a world
+                file spells them.
+        """
+        await self.call("POST", "/_world/rows", json=rows)
+
+    async def rows(
+        self, table: str, where: Mapping[str, Any] | None = None
+    ) -> list[dict[str, Any]]:
+        """The tenant's rows of ``table``, in the table's order, each as
+        a world file states it.
+
+        Args:
+            table (str): the table, as the service's README names its file.
+            where (Mapping[str, Any] | None): the rows to answer, each
+                column equal to its value or to one of a list; every row if
+                None.
+        """
+        query = _query(where)
+        if query is None:
+            return []
+        found = await self.call("GET", f"/_world/rows/{table}", params=query)
+        rows: list[dict[str, Any]] = found["rows"]
+        return rows
+
+    async def change_rows(
+        self, table: str, where: Mapping[str, Any], values: dict[str, Any]
+    ) -> int:
+        """Set columns on the tenant's rows of ``table`` that ``where``
+        matches, for a stored state no vendor request makes. Answers how
+        many rows changed.
+
+        Args:
+            table (str): the table, as the service's README names its file.
+            where (Mapping[str, Any]): the rows to change.
+            values (dict[str, Any]): the columns to set and what each takes.
+        """
+        query = _query(where)
+        if query is None:
+            return 0
+        done = await self.call(
+            "PATCH", f"/_world/rows/{table}", params=query, json=values
+        )
+        changed: int = done["changed"]
+        return changed
+
+    async def remove_rows(
+        self, table: str, where: Mapping[str, Any] | None = None
+    ) -> int:
+        """Delete the tenant's rows of ``table`` that ``where`` matches,
+        answering how many went.
+
+        Args:
+            table (str): the table, as the service's README names its file.
+            where (Mapping[str, Any] | None): the rows to delete; every row
+                if None.
+        """
+        query = _query(where)
+        if query is None:
+            return 0
+        done = await self.call("DELETE", f"/_world/rows/{table}", params=query)
+        removed: int = done["removed"]
+        return removed
+
     async def run_clock(self, now: str) -> None:
         """Set the tenant's clock running from ``now`` at real speed.
 
@@ -328,28 +411,6 @@ class Run:
             now (str): the ISO time.
         """
         await self.call("POST", "/_world/clock", json={"now": now})
-
-    async def execute(self, sql: str, *params: Any) -> None:
-        """Run one SQL statement on the run's database, for a stored state
-        no vendor request makes.
-
-        The run is loaded back from the result, which starts its engine state
-        afresh: a recording of its requests stops.
-
-        Args:
-            sql (str): the statement.
-            *params (Any): its parameters.
-        """
-        ops = f"/_world/runs/{self.name}"
-        snapshot = await self.call("GET", f"{ops}/snapshot")
-        with tempfile.TemporaryDirectory() as tmp:
-            db = Path(tmp) / "run.db"
-            db.write_bytes(base64.b64decode(snapshot["db"]))
-            with closing(sqlite3.connect(db)) as conn:
-                conn.execute(sql, params)
-                conn.commit()
-            snapshot["db"] = base64.b64encode(db.read_bytes()).decode()
-        await self.call("POST", f"{ops}/load", json=snapshot)
 
     async def close(self, drop: bool = True) -> None:
         """Drop the run and what it holds, and raise what a change raised.

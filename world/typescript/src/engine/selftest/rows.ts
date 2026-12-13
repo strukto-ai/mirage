@@ -17,7 +17,7 @@ import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { command } from '../../client/process.ts'
 import { Run } from '../../client/run.ts'
-import { ROWS_PATH } from '../reset.ts'
+import { ROWS_PATH } from '../rows.ts'
 import { start } from '../serve.ts'
 import { DEFAULT_TENANT } from '../tenant.ts'
 import type { JsonValue } from '../types.ts'
@@ -82,7 +82,92 @@ export async function runRowsTests(): Promise<void> {
     assert.deepEqual(await titles(), [])
     assert.equal((await put({ planets: [] })).status, 400)
     assert.equal((await put([])).status, 400)
-    assert.equal((await put({}, 'POST')).status, 405)
+    assert.equal((await put({}, 'PATCH')).status, 405)
+    assert.equal((await fetch(`${at}${ROWS_PATH}`)).status, 405, 'a read names its table')
+
+    // Rows read, added, changed and removed in place, through the run's own
+    // calls: the tenant is the request's and every other row stays.
+    const mine = new Run(started.endpoint, {}, 'a')
+    try {
+      await mine.reset()
+      assert.deepEqual(await mine.rows('cards'), [
+        { id: 'crd_z', boardId: 'brd_1', title: 'zebra', seq: 0, createdAt: null },
+        { id: 'crd_a', boardId: 'brd_1', title: 'apple', seq: 1, createdAt: null },
+        { id: 'crd_m', boardId: 'brd_1', title: 'mango', seq: 2, createdAt: null },
+      ])
+      assert.deepEqual(
+        (await mine.rows('Card', { id: ['crd_a', 'crd_m'] })).map((row) => row.title),
+        ['apple', 'mango'],
+        'a table answers to its own name too, and a list matches any of its values',
+      )
+      assert.deepEqual(await mine.rows('cards', { seq: 1, boardId: 'brd_1' }), [
+        { id: 'crd_a', boardId: 'brd_1', title: 'apple', seq: 1, createdAt: null },
+      ])
+
+      await mine.addRows({ cards: [{ id: 'crd_k', boardId: 'brd_1', title: 'kiwi' }] })
+      assert.deepEqual(await titles(), ['zebra', 'apple', 'mango', 'kiwi'])
+      assert.deepEqual(
+        (await mine.rows('cards', { id: 'crd_k' })).map((row) => row.seq),
+        [3],
+        'an added row that states no seq goes after the last',
+      )
+      const again = await mine.request('POST', ROWS_PATH, {
+        json: {
+          cards: [
+            { id: 'crd_p', boardId: 'brd_1', title: 'pear' },
+            { id: 'crd_k', boardId: 'brd_1', title: 'twin' },
+          ],
+        },
+      })
+      assert.equal(again.status, 400, 'a row whose key is taken is refused')
+      assert.deepEqual(await titles(), ['zebra', 'apple', 'mango', 'kiwi'], 'and none is added')
+
+      assert.equal(
+        await mine.changeRows('cards', { id: 'crd_k' }, { title: 'kumquat', seq: -1 }),
+        1,
+      )
+      assert.deepEqual(await titles(), ['kumquat', 'zebra', 'apple', 'mango'])
+      assert.equal(await mine.changeRows('cards', { id: 'crd_none' }, { title: 'nobody' }), 0)
+      assert.equal(await mine.changeRows('cards', { id: 'crd_k' }, { createdAt: '2030-01-01' }), 1)
+      assert.equal(await mine.changeRows('cards', { id: 'crd_k' }, { createdAt: null }), 1)
+      for (const [where, values, why] of [
+        [{ id: 'crd_k' }, { titel: 'typo' }, 'a column the table has not'],
+        [{ id: 'crd_k' }, { title: 7 }, 'a value of another type'],
+        [{ id: 'crd_k' }, { title: null }, 'no value for a required column'],
+        [{ id: 'crd_k' }, { tenant: 'other' }, "another tenant's name"],
+        [{ ident: 'crd_k' }, { title: 'x' }, 'a match on a column the table has not'],
+        [{ seq: 'first' }, { title: 'x' }, 'a match of another type'],
+        [{ tenant: 'default' }, { title: 'x' }, 'a match on the tenant'],
+      ] as const) {
+        const refused = await mine.request(
+          'PATCH',
+          `${ROWS_PATH}/cards?${String(new URLSearchParams(where as Record<string, string>))}`,
+          { json: values },
+        )
+        assert.equal(refused.status, 400, `${why} is refused`)
+      }
+      assert.deepEqual(await titles(), ['kumquat', 'zebra', 'apple', 'mango'])
+      assert.equal((await mine.request('GET', `${ROWS_PATH}/planets`)).status, 400)
+      assert.equal((await mine.request('POST', `${ROWS_PATH}/cards`, { json: {} })).status, 405)
+
+      assert.equal(await mine.removeRows('cards', { id: ['crd_k', 'crd_z'] }), 2)
+      assert.deepEqual(await titles(), ['apple', 'mango'])
+      const other = new Run(started.endpoint, { 'x-simworld-tenant': 'other' }, 'a')
+      try {
+        await other.addRows({ boards: [{ id: 'brd_1', name: 'Theirs' }] })
+        await other.addRows({ cards: [{ id: 'crd_a', boardId: 'brd_1', title: 'theirs' }] })
+        assert.equal(await other.changeRows('cards', {}, { title: 'still theirs' }), 1)
+        assert.equal(await mine.removeRows('cards'), 2, 'every row of the tenant, and no other')
+        assert.deepEqual(
+          (await other.rows('cards')).map((row) => row.title),
+          ['still theirs'],
+        )
+      } finally {
+        await other.close(false)
+      }
+    } finally {
+      await mine.close(false)
+    }
 
     // Rows into a run nothing has touched yet: the tenant is seeded and has
     // its state, so a snapshot taken now keeps it.

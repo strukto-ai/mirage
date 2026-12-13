@@ -21,27 +21,21 @@ def test_linear_api_error_preserves_explicit_empty_error_list():
 async def _add_issues(linear_account, count: int) -> None:
     """Store ``count`` more Engineering issues, as other clients made them.
     The run reloads, which restarts the recording."""
-    values = ", ".join(
-        "('default', ?, 'TEAM1', ?, ?, 'More', '', ?, ?, ?)"
-        for _ in range(count)
-    )
-    params = [
-        value
+    issues = [
+        {
+            "id": f"MORE{n}",
+            "teamId": "TEAM1",
+            "identifier": f"ENG-{100 + n}",
+            "number": 100 + n,
+            "title": "More",
+            "description": "",
+            "createdAt": "2026-04-02T00:00:00Z",
+            "updatedAt": "2026-04-02T00:00:00Z",
+            "seq": 100 + n,
+        }
         for n in range(count)
-        for value in (
-            f"MORE{n}",
-            f"ENG-{100 + n}",
-            100 + n,
-            "2026-04-02T00:00:00Z",
-            "2026-04-02T00:00:00Z",
-            100 + n,
-        )
     ]
-    await linear_account.run.execute(
-        "INSERT INTO Issue (tenant, id, teamId, identifier, number, title, "
-        f"description, createdAt, updatedAt, seq) VALUES {values}",
-        *params,
-    )
+    await linear_account.run.add_rows({"issues": issues})
     await linear_account.run.record_requests()
 
 

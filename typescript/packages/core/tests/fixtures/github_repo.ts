@@ -232,9 +232,10 @@ export class GitHubRepo {
    * request list starts afresh.
    */
   async truncate(): Promise<void> {
-    await this.run.execute(
-      'UPDATE GithubRepo SET truncated = 1 WHERE fullName = ?',
-      `${this.owner}/${this.name}`,
+    await this.run.changeRows(
+      'repos',
+      { fullName: `${this.owner}/${this.name}` },
+      { truncated: true },
     )
     await this.run.recordRequests()
   }

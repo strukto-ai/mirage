@@ -100,14 +100,9 @@ describe('airtable linesContaining', () => {
       [10, 'fldRelease0000001', 'Release', 'multipleRecordLinks'],
       [11, 'fldSummary0000001', 'Summary', 'aiText'],
     ] as const) {
-      await account.run.execute(
-        "INSERT INTO AirtableField (tenant, id, tableId, name, type, seq) VALUES ('default', ?, ?, ?, ?, ?)",
-        field,
-        FEATURES,
-        name,
-        kind,
-        seq,
-      )
+      await account.run.addRows({
+        fields: [{ id: field, tableId: FEATURES, name, type: kind, seq }],
+      })
     }
     await account.run.recordRequests()
     const accessor = account.accessor()

@@ -207,17 +207,18 @@ class HubRepo:
         written = {p: d for p, d in files.items() if d is not None}
         if xet and written:
             for path, data in written.items():
-                await self.run.execute(
-                    "UPDATE HfBlob SET lfsOid = ?, pointerSize = ?, "
-                    "xetHash = ? WHERE tenant = ? AND repo = ? AND sha = ? "
-                    "AND path = ?",
-                    lfs_oid(data),
-                    pointer_size(data),
-                    xet_hash(data),
-                    TENANT,
-                    f"{self.kind}/{self.repo_id}",
-                    sha,
-                    path,
+                await self.run.change_rows(
+                    "blobs",
+                    {
+                        "repo": f"{self.kind}/{self.repo_id}",
+                        "sha": sha,
+                        "path": path,
+                    },
+                    {
+                        "lfsOid": lfs_oid(data),
+                        "pointerSize": pointer_size(data),
+                        "xetHash": xet_hash(data),
+                    },
                 )
             await self.run.record_requests()
         return sha
@@ -231,13 +232,17 @@ class HubRepo:
             name (str): the branch.
             sha (str): the commit it points at.
         """
-        await self.run.execute(
-            "INSERT INTO HfRef (tenant, repo, refType, name, sha) "
-            "VALUES (?, ?, 'branch', ?, ?)",
-            TENANT,
-            f"{self.kind}/{self.repo_id}",
-            name,
-            sha,
+        await self.run.add_rows(
+            {
+                "refs": [
+                    {
+                        "repo": f"{self.kind}/{self.repo_id}",
+                        "refType": "branch",
+                        "name": name,
+                        "sha": sha,
+                    }
+                ]
+            }
         )
         await self.run.record_requests()
 

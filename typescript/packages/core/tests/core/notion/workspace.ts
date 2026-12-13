@@ -92,7 +92,7 @@ export class NotionWorkspace {
 
   /** Move a page to the trash. The run reloads, which restarts the recording. */
   async trash(pageId: string): Promise<void> {
-    await this.run.execute('UPDATE NotionPage SET inTrash = 1 WHERE id = ?', pageId)
+    await this.run.changeRows('pages', { id: pageId }, { inTrash: true })
     await this.run.recordRequests()
   }
 

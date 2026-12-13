@@ -171,7 +171,7 @@ describe('airtable read', () => {
 
   it('answers ENOENT for a view gone since its listing', async () => {
     // the schema still lists the view; Airtable answers its id missing
-    await account.run.execute('DELETE FROM AirtableView WHERE id = ?', 'viwDone0000000001')
+    await account.run.removeRows('views', { id: 'viwDone0000000001' })
     await expect(read(account.accessor(), spec(DONE), ROW, DIR)).rejects.toMatchObject({
       code: 'ENOENT',
     })

@@ -138,13 +138,12 @@ export class GraphDrive {
    * starts again here: `log` lists the requests made since the edit.
    */
   async touch(path: string): Promise<void> {
-    await this.run.execute(
-      "UPDATE GraphFile SET etag = etag || '-edited', modified = '2027-01-01T00:00:00Z' " +
-        'WHERE tenant = ? AND drive = ? AND path = ?',
-      this.token,
-      this.drive,
-      path,
-    )
+    const where = { drive: this.drive, path }
+    const [stored] = await this.run.rows<{ etag: string }>('graphFiles', where)
+    await this.run.changeRows('graphFiles', where, {
+      etag: `${stored?.etag ?? ''}-edited`,
+      modified: '2027-01-01T00:00:00Z',
+    })
     await this.run.recordRequests()
   }
 

@@ -146,7 +146,7 @@ describe('trello read', () => {
   // `.plan__b1`: the kit drops a dot-led name from the listing and classifies
   // it as hidden, so the board was neither listed nor readable, with no error.
   it('lists and reads a board whose title is dot-led', async () => {
-    await trello.run.execute("UPDATE TrelloBoard SET name = '.plan' WHERE id = 'b1'")
+    await trello.run.changeRows('boards', { id: 'b1' }, { name: '.plan' })
     const ws = mounted(trello.accessor())
     const listed = (await ws.dispatch('readdir', '/trello/workspaces/Acme__w1/boards')) as string[]
     expect(listed).toEqual([

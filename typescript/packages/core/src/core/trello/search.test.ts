@@ -110,7 +110,7 @@ describe('trello filesContaining', () => {
       `${DOING}/cards/fix_bug__c1/card.json`,
       `${DOING}/cards/Write_notes__c2/card.json`,
     ])
-    await trello.run.execute("DELETE FROM TrelloCard WHERE id IN ('c2', 'c3')")
+    await trello.run.removeRows('cards', { id: ['c2', 'c3'] })
     out = await search()
     expect(out?.map((p) => p.vfsPath)).toEqual([`${DOING}/cards/fix_bug__c1/card.json`])
   })

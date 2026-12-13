@@ -125,13 +125,15 @@ class GraphDrive:
         Args:
             path (str): its path in the drive.
         """
-        await self.run.execute(
-            "UPDATE GraphFile SET etag = etag || '-edited', "
-            "modified = '2027-01-01T00:00:00Z' "
-            "WHERE tenant = ? AND drive = ? AND path = ?",
-            self.token,
-            self.drive,
-            path,
+        where = {"drive": self.drive, "path": path}
+        [stored] = await self.run.rows("graphFiles", where)
+        await self.run.change_rows(
+            "graphFiles",
+            where,
+            {
+                "etag": f"{stored['etag']}-edited",
+                "modified": "2027-01-01T00:00:00Z",
+            },
         )
         await self.run.record_requests()
 

@@ -170,6 +170,57 @@ async def test_a_run_fills_an_empty_world_and_resets_it() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_run_reads_adds_changes_and_removes_rows() -> None:
+    with simworld.serve("trello") as origin:
+        run = simworld.Run(origin, {})
+        try:
+            await run.replace_rows(
+                {
+                    "workspaces": [{"id": "w1", "name": "team"}],
+                    "boards": [
+                        {"id": "b1", "workspaceId": "w1", "name": "Plan"}
+                    ],
+                    "lists": [{"id": "l1", "boardId": "b1", "name": "Doing"}],
+                    "cards": [{"id": "c1", "listId": "l1", "name": "first"}],
+                }
+            )
+            await run.add_rows(
+                {
+                    "cards": [
+                        {"id": "c2", "listId": "l1", "name": "second"},
+                        {"id": "c3", "listId": "l1", "name": "third"},
+                    ]
+                }
+            )
+            cards = await run.rows("cards")
+            assert [row["name"] for row in cards] == [
+                "first",
+                "second",
+                "third",
+            ]
+            assert [row["seq"] for row in cards] == [0, 1, 2]
+            assert "tenant" not in cards[0]
+
+            where = {"id": ["c1", "c3"]}
+            assert await run.change_rows("cards", where, {"closed": True}) == 2
+            closed = await run.rows("cards", {"closed": True})
+            assert [row["id"] for row in closed] == ["c1", "c3"]
+            assert (await run.call("GET", "/cards/c3"))["closed"] is True
+
+            assert await run.rows("cards", {"id": []}) == []
+            assert (
+                await run.change_rows("cards", {"id": []}, {"name": ""}) == 0
+            )
+            assert await run.remove_rows("cards", {"id": []}) == 0
+            assert await run.remove_rows("cards", {"id": "c2"}) == 1
+            assert await run.remove_rows("cards") == 2
+            assert await run.rows("cards") == []
+            assert [b["name"] for b in await run.rows("boards")] == ["Plan"]
+        finally:
+            await run.close()
+
+
+@pytest.mark.asyncio
 async def test_serve_reads_a_relative_fixture_root_from_the_callers_folder(
     monkeypatch: pytest.MonkeyPatch, worlds: Path
 ) -> None:

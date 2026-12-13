@@ -62,14 +62,20 @@ async def _channel(
 ) -> None:
     # A channel the unit world does not hold, stored as another client
     # would have made it.
-    await guild.run.execute(
-        "INSERT INTO DiscordChannel (tenant, id, guildId, seq, name, type, "
-        "position, parentId) VALUES ('default', ?, ?, 99, ?, ?, 9, ?)",
-        channel,
-        guild_id,
-        name,
-        kind,
-        parent,
+    await guild.run.add_rows(
+        {
+            "channels": [
+                {
+                    "id": channel,
+                    "guildId": guild_id,
+                    "seq": 99,
+                    "name": name,
+                    "type": kind,
+                    "position": 9,
+                    "parentId": parent,
+                }
+            ]
+        }
     )
     await guild.run.record_requests()
 
@@ -235,8 +241,8 @@ async def test_a_reconnect_forgets_the_guilds_channels(discord_guild):
     # general is renamed while the gateway is away; storing it reloads the
     # run, so the lookups so far are kept before it.
     before = await _lookups(discord_guild)
-    await discord_guild.run.execute(
-        "UPDATE DiscordChannel SET name = 'lobby' WHERE id = '211'"
+    await discord_guild.run.change_rows(
+        "channels", {"id": "211"}, {"name": "lobby"}
     )
     await discord_guild.run.record_requests()
     await _map(hook, "GUILD_CREATE", {"id": "111", "name": "My Server"})

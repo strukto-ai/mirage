@@ -174,27 +174,21 @@ export class DiscordGuild {
    */
   async addMessages(channel: string, author: string, posts: [Date, string][]): Promise<void> {
     const user = JSON.stringify((await this.member(author)).user)
-    const rows: string[] = []
-    const params: (string | number | bigint)[] = []
-    for (const [i, [at, content]] of posts.entries()) {
-      const snowflake = snowflakeAt(at.getTime())
-      rows.push("('default', ?, ?, ?, ?, ?, ?, ?, ?, '[]')")
-      params.push(
-        String(snowflake),
-        900 + i,
-        snowflake,
-        channel,
-        GUILD,
+    const discordMessages = posts.map(([at, content], i) => {
+      const snowflake = String(snowflakeAt(at.getTime()))
+      return {
+        id: snowflake,
+        seq: 900 + i,
+        idNum: snowflake,
+        channelId: channel,
+        guildId: GUILD,
         content,
-        at.toISOString().replace(/\.\d{3}Z$/, '.000000+00:00'),
-        user,
-      )
-    }
-    await this.run.execute(
-      'INSERT INTO DiscordMessage (tenant, id, seq, idNum, channelId, guildId, content, ' +
-        `timestamp, authorJson, attachmentsJson) VALUES ${rows.join(', ')}`,
-      ...params,
-    )
+        timestamp: at.toISOString().replace(/\.\d{3}Z$/, '.000000+00:00'),
+        authorJson: user,
+        attachmentsJson: '[]',
+      }
+    })
+    await this.run.addRows({ discordMessages })
     await this.run.recordRequests()
   }
 
