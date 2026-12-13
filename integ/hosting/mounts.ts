@@ -10,7 +10,6 @@ import {
 } from '@aws-sdk/client-s3'
 import { start } from '../../world/typescript/src/kit/index.ts'
 import { slackFake } from '../../world/typescript/src/services/slack/fake.ts'
-import type { C } from '../../world/typescript/src/services/slack/config.ts'
 
 interface Gate {
   entered: boolean
@@ -45,7 +44,7 @@ export async function startMounts(tenants: string[]) {
     credentials: { accessKeyId, secretAccessKey },
   })
   const gates = new Map<string, Gate>()
-  const slack = await start<C>(
+  const slack = await start(
     {
       ...slackFake,
       defaultTenants: tenants,

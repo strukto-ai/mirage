@@ -29,13 +29,11 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ANNOUNCE_RE } from '../announce.ts'
 import { HEALTH_PATH, KEEP_ALIVE_TIMEOUT_MS } from '../http.ts'
-import { Prisma } from '../../generated/selftest/index.js'
-import { clearTenants, deleteOrder, untenanted } from '../clear.ts'
+import { clearTenants, untenanted } from '../clear.ts'
 import { SCHEMA_PIN, schemaDigest, writeFixture } from '../fixture.ts'
-import type { Dmmf } from '../seed.ts'
 import { unroutedLine } from '../unrouted.ts'
-import { insert, select } from '../sql.ts'
-import { DatabaseSync } from 'node:sqlite'
+import { tablesOf } from '../schema.ts'
+import { insert, open, select } from '../sql.ts'
 import { rstripSlash, stripSlash } from '../slash.ts'
 import * as core from '@struktoai/mirage-core/utils/slash'
 import type { JsonValue } from '../types.ts'
@@ -165,32 +163,15 @@ function rowsOf(payload: JsonValue, tenant: string): JsonValue {
   return hit === undefined ? null : hit.rows
 }
 
-// What `select` reads back is what was written: a String byte for byte (a
-// leading U+FEFF and a NUL included), a BigInt as a bigint ordered by its
-// number, a Boolean as a boolean, an empty Bytes value as an empty array, and
-// the columns in the schema's order.
+// What `select` reads back is what was written: a TEXT byte for byte (a
+// leading U+FEFF and a NUL included), a BIGINT as a bigint ordered by its
+// number, a BOOLEAN as a boolean, an empty BLOB as an empty array, and the
+// columns in the schema's order.
 function sqlRoundTrip(): void {
-  const db = new DatabaseSync(':memory:')
+  const db = open(':memory:')
   db.exec(
-    'CREATE TABLE "Row" ("id" INTEGER, "text" TEXT, "big" INTEGER, "flag" INTEGER, "data" BLOB)',
+    'CREATE TABLE "Row" ("id" INTEGER, "text" TEXT, "big" BIGINT, "flag" BOOLEAN, "data" BLOB)',
   )
-  const field = (name: string, type: string) => ({ name, kind: 'scalar', isList: false, type })
-  const dmmf: Dmmf = {
-    datamodel: {
-      models: [
-        {
-          name: 'Row',
-          fields: [
-            field('id', 'Int'),
-            field('text', 'String'),
-            field('big', 'BigInt'),
-            field('flag', 'Boolean'),
-            field('data', 'Bytes'),
-          ],
-        },
-      ],
-    },
-  }
   const text = '\uFEFFfirst\u0000line'
   insert(db, 'Row', { id: 1, text, big: 1000000000000000000n, flag: true, data: new Uint8Array(0) })
   insert(db, 'Row', { id: 2, text: 'second', big: 999999999999999999n, flag: false, data: null })
@@ -200,24 +181,24 @@ function sqlRoundTrip(): void {
     big: bigint
     flag: boolean
     data: Uint8Array | null
-  }>(db, dmmf, 'Row', '1 = 1 ORDER BY big')
+  }>(db, 'Row', '1 = 1 ORDER BY big')
   db.close()
   eq(
-    'select orders a BigInt column by its number',
+    'select orders a BIGINT column by its number',
     rows.map((r) => r.id),
     [2, 1],
   )
   const first = rows[1]
   check('select keeps a leading BOM and a NUL', first?.text === text, JSON.stringify(first?.text))
   check(
-    'select answers a BigInt as a bigint and a Boolean as a boolean',
+    'select answers a BIGINT as a bigint and a BOOLEAN as a boolean',
     first?.big === 1000000000000000000n && first.flag && rows[0]?.flag === false,
   )
   check(
-    'an empty Bytes value reads back empty, not null',
+    'an empty BLOB reads back empty, not null',
     first?.data instanceof Uint8Array && first.data.length === 0,
   )
-  eq('select keeps the schema field order', Object.keys(first ?? {}), [
+  eq('select keeps the schema column order', Object.keys(first ?? {}), [
     'id',
     'text',
     'big',
@@ -300,9 +281,9 @@ async function main(): Promise<void> {
       { id: 'own_1', name: 'Ada Lovelace' },
     )
 
-    process.stdout.write('\n6. fixture order (the include ordering trap)\n')
+    process.stdout.write('\n6. fixture order (the unordered read trap)\n')
     const fresh = titles((await call(fake, '/boards/brd_1/cards-naive', { run: 'b' })).json)
-    process.stdout.write(`       fresh seed, include with NO orderBy -> ${JSON.stringify(fresh)}\n`)
+    process.stdout.write(`       fresh seed, read with NO ORDER BY  -> ${JSON.stringify(fresh)}\n`)
     const retitled = await call(fake, '/cards/crd_a', {
       method: 'PUT',
       run: 'b',
@@ -316,17 +297,17 @@ async function main(): Promise<void> {
     const naiveTitles = titles((await call(fake, '/boards/brd_1/cards-naive', { run: 'b' })).json)
     const seqTitles = titles((await call(fake, '/boards/brd_1/cards', { run: 'b' })).json)
     process.stdout.write(
-      `       after write, include with NO orderBy -> ${JSON.stringify(naiveTitles)}\n`,
+      `       after write, read with NO ORDER BY -> ${JSON.stringify(naiveTitles)}\n`,
     )
     process.stdout.write(
-      `       after write, findMany orderBy seq    -> ${JSON.stringify(seqTitles)}\n`,
+      `       after write, read ORDER BY seq     -> ${JSON.stringify(seqTitles)}\n`,
     )
     check(
-      'the naive include read LOST fixture order (trap reproduced)',
+      'the unordered read LOST fixture order (trap reproduced)',
       JSON.stringify(naiveTitles) !== JSON.stringify(['zebra', 'apricot', 'mango']),
       JSON.stringify(naiveTitles),
     )
-    eq('seq + orderBy still reads back fixture order', seqTitles as unknown as JsonValue, [
+    eq('ORDER BY seq still reads back fixture order', seqTitles as unknown as JsonValue, [
       'zebra',
       'apricot',
       'mango',
@@ -520,42 +501,19 @@ async function main(): Promise<void> {
     })
 
     // The guard that keeps the scoped delete as exhaustive as recreating the
-    // file was: a model with no tenant column cannot be cleared per tenant, so
+    // file was: a table with no tenant column cannot be cleared per tenant, so
     // the reset refuses rather than leaving rows behind for the next seed.
     process.stdout.write('\n13. a schema a scoped reset cannot honor is refused\n')
-    const shared: Dmmf = {
-      datamodel: {
-        models: [
-          {
-            name: 'Scoped',
-            fields: [{ name: 'tenant', kind: 'scalar', isList: false, type: 'String' }],
-          },
-          {
-            name: 'Global',
-            fields: [{ name: 'id', kind: 'scalar', isList: false, type: 'String' }],
-          },
-        ],
-      },
-    }
-    eq('untenanted() names the offending model', untenanted(shared) as unknown as JsonValue, [
-      'Global',
-    ])
-    // The order is the whole trick, and it is easy to get backwards: this is an
-    // insert order read in reverse, so the FK holders (Card, Owner) must come
-    // out before what they point at (Board). Deleting Board first is what the
-    // required-relation refusal above looks like from the caller's side.
-    eq('deleteOrder puts FK holders before their parent', deleteOrder(Prisma.dmmf), [
-      'Owner',
-      'Card',
-      'Board',
-    ])
-
+    const shared = open(':memory:')
+    shared.exec('CREATE TABLE "Scoped" ("tenant" TEXT); CREATE TABLE "Global" ("id" TEXT)')
+    eq('untenanted() names the offending table', untenanted(tablesOf(shared)), ['Global'])
     let refused = ''
     try {
-      await clearTenants({}, shared, ['h1'])
+      clearTenants(shared, ['h1'])
     } catch (err: unknown) {
       refused = (err as Error).message
     }
+    shared.close()
     check(
       'and clearTenants refuses that schema by name',
       refused.includes('Global') && refused.includes('tenant'),
@@ -1060,32 +1018,32 @@ async function main(): Promise<void> {
         titles((await call(rooted, '/boards/brd_flat/cards')).json),
         ['first', 'second'],
       )
-      writeFileSync(join(pinned, SCHEMA_PIN), `${schemaDigest(join(HERE, 'schema.prisma'))}\n`)
+      const schema = join(HERE, 'schema.sql')
+      writeFileSync(join(pinned, SCHEMA_PIN), `${schemaDigest(schema)}\n`)
       const same = await call(rooted, '/reset', { method: 'POST', body: { fixture: 'pinned' } })
       check('and one that pins this schema is 200', same.status === 200, JSON.stringify(same.json))
-      const source = readFileSync(join(HERE, 'schema.prisma'), 'utf8')
-      const rewired = join(rootDir, 'rewired.prisma')
+      const source = readFileSync(schema, 'utf8')
+      const rewired = join(rootDir, 'rewired.sql')
+      const board = 'CREATE TABLE "Board" ('
       writeFileSync(
         rewired,
-        source
-          .replace(/env\("[^"]+"\)/, 'env("ANOTHER_DB_URL")')
-          .replace(/output\s*=\s*"[^"]+"/, 'output = "../elsewhere"'),
+        `-- a note\n\n${source.replace(board, `${board}\n  -- another\n`).replaceAll('  "', '    "')}`,
       )
       eq(
-        'a schema keeps its digest when its client moves and its database variable is renamed',
+        'a schema keeps its digest when its comments and its spacing change',
         schemaDigest(rewired),
-        schemaDigest(join(HERE, 'schema.prisma')),
+        schemaDigest(schema),
       )
-      writeFileSync(rewired, source.replace('model Board {', 'model Board {\n  extra String?'))
+      writeFileSync(rewired, source.replace(board, `${board}\n  "extra" TEXT,`))
       check(
-        'and takes another when a model gains a column',
-        schemaDigest(rewired) !== schemaDigest(join(HERE, 'schema.prisma')),
+        'and takes another when a table gains a column',
+        schemaDigest(rewired) !== schemaDigest(schema),
         schemaDigest(rewired),
       )
       const spaced = (note: string): string => {
         writeFileSync(
           rewired,
-          source.replace('model Board {', `model Board {\n  note String @default("${note}")`),
+          source.replace(board, `${board}\n  "note" TEXT NOT NULL DEFAULT '${note}',`),
         )
         return schemaDigest(rewired)
       }

@@ -18,18 +18,11 @@ import { join, relative, sep } from 'node:path'
 import { SeedError } from '../../kit/index.ts'
 import type { JsonValue } from '../../kit/index.ts'
 import type { DatabaseSync } from 'node:sqlite'
-import type {
-  GithubCheck,
-  GithubRun,
-  GithubSetting,
-  GithubStatus,
-  GithubTagRef,
-} from '../../generated/github/index.js'
 import { count, first, insert, select } from '../../kit/index.ts'
-import type { C } from './config.ts'
 import { workflowsOf } from './actions.ts'
-import { DMMF, addBranch, allRepos, resolveRef } from './store.ts'
+import { addBranch, allRepos, resolveRef } from './store.ts'
 import type { Db, RepoRow } from './store.ts'
+import type { GithubCheck, GithubRun, GithubSetting, GithubStatus, GithubTagRef } from './rows.ts'
 
 // A fixture root file naming submodule gitlink paths, one per line. It is a
 // manifest rather than repository content, so it never becomes a GithubFile.
@@ -113,13 +106,11 @@ export async function initRepo(db: Db, tenant: string, repo: RepoRow): Promise<v
 // its id, and the rest take theirs in repository and path order, the same on
 // every reset rather than in whatever order requests first list them.
 export async function seedRepos(
-  _db: C,
+  db: DatabaseSync,
   tenant: string,
   counts: Record<string, number>,
   _extras: Record<string, JsonValue>,
   fixtureRoot: string,
-  _epoch: string | undefined,
-  db: DatabaseSync,
 ): Promise<void> {
   let files = 0
   let submodules = 0
@@ -150,19 +141,19 @@ async function namedCommitsExist(db: Db, tenant: string, repos: RepoRow[]): Prom
     const where = '"tenant" = ? AND "repo" = ?'
     const at = [tenant, repo.fullName]
     const named: Array<[string, string]> = [
-      ...select<GithubRun>(db, DMMF, 'GithubRun', where, ...at).map((r): [string, string] => [
+      ...select<GithubRun>(db, 'GithubRun', where, ...at).map((r): [string, string] => [
         'run',
         r.headSha,
       ]),
-      ...select<GithubCheck>(db, DMMF, 'GithubCheck', where, ...at).map((r): [string, string] => [
+      ...select<GithubCheck>(db, 'GithubCheck', where, ...at).map((r): [string, string] => [
         'check',
         r.sha,
       ]),
-      ...select<GithubStatus>(db, DMMF, 'GithubStatus', where, ...at).map((r): [string, string] => [
+      ...select<GithubStatus>(db, 'GithubStatus', where, ...at).map((r): [string, string] => [
         'status',
         r.sha,
       ]),
-      ...select<GithubTagRef>(db, DMMF, 'GithubTagRef', where, ...at).map((r): [string, string] => [
+      ...select<GithubTagRef>(db, 'GithubTagRef', where, ...at).map((r): [string, string] => [
         'tag',
         r.sha,
       ]),
@@ -177,6 +168,6 @@ async function namedCommitsExist(db: Db, tenant: string, repos: RepoRow[]): Prom
 }
 
 export async function createReposAllowed(db: Db, tenant: string): Promise<boolean> {
-  const row = first<GithubSetting>(db, DMMF, 'GithubSetting', '"tenant" = ?', tenant)
+  const row = first<GithubSetting>(db, 'GithubSetting', '"tenant" = ?', tenant)
   return row === null || row.createRepos
 }

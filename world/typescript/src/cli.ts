@@ -94,7 +94,7 @@ function create(argv: string[]): void {
   }
   for (const path of scaffold(name, root)) process.stdout.write(`wrote ${path}\n`)
   process.stdout.write(
-    `\nnext:\n  pnpm run prisma:clients\n  pnpm run world readme\n  pnpm run world serve ${name} --fixture-root ${root}\n`,
+    `\nnext:\n  pnpm run world readme\n  pnpm run world serve ${name} --fixture-root ${root}\n`,
   )
 }
 

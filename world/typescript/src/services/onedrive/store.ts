@@ -19,8 +19,7 @@ import { DEFAULT_DRIVE, ENRICH_MARKER, OFFICE_EXTENSIONS } from './config.ts'
 import { baseName, dirName, joinPath, norm } from './paths.ts'
 
 // The run's file over node:sqlite (kit sql.ts). The tables are the ones
-// prisma/onedrive.prisma declares: a model is a table of its name and a field
-// a column of its name, Bytes a BLOB and Int an INTEGER.
+// schema.sql declares.
 export type Db = DatabaseSync
 
 export interface FileRow {
@@ -62,10 +61,9 @@ export interface Ctx0 {
 const FILE = 'SELECT drive, path, content, size, ctag, etag, modified, seq FROM GraphFile'
 const VERSION = 'SELECT drive, path, versionId, modified, content, seq FROM GraphVersion'
 
-// `startsWith` as Prisma ran it on SQLite, which every prefix query here
-// used to be: LIKE with the prefix unescaped, so ASCII case is ignored and a
-// `%` or `_` in a path matches as a wildcard. Kept exactly, so this module
-// answers what it answered on Prisma.
+// A prefix match as every prefix query here has always run: LIKE with the
+// prefix unescaped, so ASCII case is ignored and a `%` or `_` in a path
+// matches as a wildcard. Kept exactly.
 function like(prefix: string): string {
   return `${prefix}%`
 }
@@ -364,9 +362,9 @@ export async function writeFile(
     content: body,
     seq: ctx.minter.next('ver'),
   })
-  // Prisma's upsert built its create branch, and so took this number, even
-  // when the row existed; the counter is shared, so skipping it on a rewrite
-  // would renumber every file, tag and change minted after it.
+  // A write has always taken this number, even when the row existed; the
+  // counter is shared, so skipping it on a rewrite would renumber every file,
+  // tag and change minted after it.
   const created = ctx.minter.next('file')
   const was = await fileAt(ctx.db, ctx.tenant, drive, p)
   let row: FileRow

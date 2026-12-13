@@ -12,9 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { Prisma, PrismaClient } from '../../generated/hf/index.js'
-import type { Dmmf, Fake } from '../../kit/index.ts'
-import { config, type C } from './config.ts'
+import type { Fake } from '../../kit/index.ts'
+import { config } from './config.ts'
 import { hfRoutes } from './routes.ts'
 
 // The fixture is deliberately EMPTY. A Hugging Face bucket is not a thing you
@@ -28,10 +27,8 @@ import { hfRoutes } from './routes.ts'
 //
 // `objects`, `xorbs` and `xetFiles` are named explicitly: the seeder
 // de-pluralizes a fixture key to a model name, which reaches none of the three.
-export const hfFake: Fake<C> = {
+export const hfFake: Fake = {
   config,
-  client: PrismaClient,
-  dmmf: Prisma.dmmf as unknown as Dmmf,
   seedRoots: { objects: 'HfObject', xorbs: 'HfXorb', xetFiles: 'HfXetFile' },
   routes: hfRoutes,
 }

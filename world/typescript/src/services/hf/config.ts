@@ -13,9 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { parseConfig, schemaBeside } from '../../kit/index.ts'
-import type { PrismaClient } from '../../generated/hf/index.js'
-
-export type C = PrismaClient
 
 // tenantFromBearer: the client sends the user's Hugging Face token verbatim on
 // every Hub call, so the account is already on the wire and each run can take

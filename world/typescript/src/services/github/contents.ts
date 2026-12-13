@@ -12,11 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { GithubCommit, GithubFile } from '../../generated/github/index.js'
-import { DMMF, type Db } from './store.ts'
+import { type Db } from './store.ts'
 import type { JsonValue, KitRoute, Reply } from '../../kit/index.ts'
 import { API_PREFIXES } from './config.ts'
-import type { C } from './config.ts'
 import { commitChanges } from './compare.ts'
 import { changeJson } from './diff.ts'
 import { rebuildOnPush } from './pages.ts'
@@ -66,6 +64,7 @@ import {
   stripSlash,
   update,
 } from '../../kit/index.ts'
+import type { GithubCommit, GithubFile } from './rows.ts'
 
 function fileJson(path: string, data: Buffer): JsonValue {
   return {
@@ -118,7 +117,6 @@ function dirJson(tree: Snapshot, at: string): JsonValue[] | null {
 async function nextCommitSeq(db: Db, tenant: string, repo: string): Promise<number> {
   const rows = select<GithubCommit>(
     db,
-    DMMF,
     'GithubCommit',
     '"tenant" = ? AND "repo" = ? ORDER BY "seq" DESC LIMIT ?',
     tenant,
@@ -186,7 +184,7 @@ export async function recordCommit(
   const sha = commitSha(
     [repo.fullName, named.join(' '), stored, authorJson, committerJson, message].join('\0'),
   )
-  const row = create<GithubCommit>(db, DMMF, 'GithubCommit', {
+  const row = create<GithubCommit>(db, 'GithubCommit', {
     tenant,
     repo: repo.fullName,
     sha,
@@ -217,7 +215,6 @@ export async function writeFile(
 ): Promise<void> {
   const existing = first<GithubFile>(
     db,
-    DMMF,
     'GithubFile',
     '"tenant" = ? AND "repo" = ? AND "branch" = ? AND "path" = ?',
     tenant,
@@ -229,7 +226,6 @@ export async function writeFile(
   if (existing === null) {
     const last = first<GithubFile>(
       db,
-      DMMF,
       'GithubFile',
       '"tenant" = ? AND "repo" = ? AND "branch" = ? ORDER BY "seq" DESC',
       tenant,
@@ -337,7 +333,6 @@ const deleteContents = withRepo(async (ctx, repo) => {
   if (branch === null) return fail(404, 'Branch not found')
   const row = first<GithubFile>(
     ctx.sql,
-    DMMF,
     'GithubFile',
     '"tenant" = ? AND "repo" = ? AND "branch" = ? AND "path" = ?',
     ctx.tenant,
@@ -491,22 +486,22 @@ function wrapped(data: Buffer): string {
   return `${lines.join('\n')}\n`
 }
 
-export function contentRoutes(): KitRoute<C>[] {
-  return everywhere<C>(API_PREFIXES, (p) => [
+export function contentRoutes(): KitRoute[] {
+  return everywhere(API_PREFIXES, (p) => [
     // Both spellings of the repository root: GitHub serves `/contents` as well
     // as `/contents/`, and a caller listing the root picks either.
-    route<C>('GET', `${p}/repos/:owner/:repo/contents`, authedRoute(contents)),
-    route<C>('GET', `${p}/repos/:owner/:repo/contents/*path`, authedRoute(contents)),
-    route<C>('PUT', `${p}/repos/:owner/:repo/contents/*path`, authedRoute(putContents), {
+    route('GET', `${p}/repos/:owner/:repo/contents`, authedRoute(contents)),
+    route('GET', `${p}/repos/:owner/:repo/contents/*path`, authedRoute(contents)),
+    route('PUT', `${p}/repos/:owner/:repo/contents/*path`, authedRoute(putContents), {
       write: true,
     }),
-    route<C>('DELETE', `${p}/repos/:owner/:repo/contents/*path`, authedRoute(deleteContents), {
+    route('DELETE', `${p}/repos/:owner/:repo/contents/*path`, authedRoute(deleteContents), {
       write: true,
     }),
-    route<C>('GET', `${p}/repos/:owner/:repo/readme`, authedRoute(readme)),
-    route<C>('GET', `${p}/repos/:owner/:repo/commits/*ref`, authedRoute(oneCommit)),
-    route<C>('GET', `${p}/repos/:owner/:repo/git/trees/*ref`, publicRead(gitTree)),
-    route<C>(
+    route('GET', `${p}/repos/:owner/:repo/readme`, authedRoute(readme)),
+    route('GET', `${p}/repos/:owner/:repo/commits/*ref`, authedRoute(oneCommit)),
+    route('GET', `${p}/repos/:owner/:repo/git/trees/*ref`, publicRead(gitTree)),
+    route(
       'GET',
       `${p}/repos/:owner/:repo/git/blobs/:sha`,
       publicRead(

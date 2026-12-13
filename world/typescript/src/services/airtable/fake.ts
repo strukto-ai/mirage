@@ -12,11 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DatabaseSync } from 'node:sqlite'
-import { Prisma, PrismaClient } from '../../generated/airtable/index.js'
-import type { Dmmf, Fake, JsonValue } from '../../kit/index.ts'
+import type { Fake } from '../../kit/index.ts'
 import { config } from './config.ts'
-import type { C } from './config.ts'
 import { airtableRoutes } from './routes.ts'
 import { afterSeed } from './seed.ts'
 import { authRequired } from './wire.ts'
@@ -31,10 +28,8 @@ import { authRequired } from './wire.ts'
 // which is literally true (its world holds no tokens) and loud, where an empty
 // world would read as an empty account. The bare origin is the `default` run,
 // seeded at startup, for a curl or a selftest.
-export const airtableFake: Fake<C> = {
+export const airtableFake: Fake = {
   config,
-  client: PrismaClient,
-  dmmf: Prisma.dmmf as unknown as Dmmf,
   seedRoots: {
     meta: 'AirtableMeta',
     users: 'AirtableUser',
@@ -46,17 +41,7 @@ export const airtableFake: Fake<C> = {
     records: 'AirtableRecord',
     comments: 'AirtableComment',
   },
-  afterSeed: async (
-    db: C,
-    tenant: string,
-    counts: Record<string, number>,
-    extras: Record<string, JsonValue>,
-    _fixtureRoot: string,
-    _epoch: string | undefined,
-    sql: DatabaseSync,
-  ): Promise<void> => {
-    await afterSeed(db, tenant, counts, extras, sql)
-  },
+  afterSeed,
   unknownTenant: (tenant: string) => {
     process.stderr.write(
       `airtable fake: tenant ${tenant} was never seeded in this run; POST <run base>/reset first\n`,

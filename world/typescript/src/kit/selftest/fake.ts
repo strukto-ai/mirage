@@ -12,18 +12,15 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
-import { Prisma, PrismaClient } from '../../generated/selftest/index.js'
 import { parseConfig } from '../config.ts'
 import { schemaBeside } from '../fixture.ts'
-import { idWhere, tenantWhere } from '../tenant.ts'
 import { route } from '../route.ts'
 import type { Ctx, KitRoute } from '../route.ts'
+import { all, count, create, first, insert, remove, update } from '../sql.ts'
 import type { Fake } from '../base.ts'
-import type { Dmmf } from '../seed.ts'
 import type { JsonValue, Reply } from '../types.ts'
-
-type C = PrismaClient
 
 // The fixtures every kit selftest reads: this folder's own.
 export const FIXTURES = fileURLToPath(new URL('./fixtures', import.meta.url))
@@ -36,21 +33,35 @@ const config = parseConfig({
   mintFormat: '{kind}_new_{n}',
 })
 
-function cardJson(row: {
+interface CardRow {
+  tenant: string
   id: string
+  boardId: string
   title: string
   seq: number
   createdAt: string | null
-}): JsonValue {
+}
+
+function cardJson(row: CardRow): JsonValue {
   return { id: row.id, title: row.title, seq: row.seq, createdAt: row.createdAt }
 }
 
-async function listBoards(ctx: Ctx<C>): Promise<Reply> {
-  const rows = await ctx.db.board.findMany({
-    where: tenantWhere(ctx.tenant, config.tenantKind),
-    orderBy: { seq: 'asc' },
-    include: { owner: true },
-  })
+interface BoardWithOwner {
+  id: string
+  name: string
+  seq: number
+  ownerId: string | null
+  ownerName: string | null
+}
+
+function listBoards(ctx: Ctx): Reply {
+  const rows = all<BoardWithOwner>(
+    ctx.sql,
+    'SELECT b.id, b.name, b.seq, o.id AS ownerId, o.name AS ownerName FROM Board b ' +
+      'LEFT JOIN Owner o ON o.tenant = b.tenant AND o.boardId = b.id ' +
+      'WHERE b.tenant = ? ORDER BY b.seq',
+    ctx.tenant,
+  )
   return {
     status: 200,
     body: {
@@ -58,71 +69,62 @@ async function listBoards(ctx: Ctx<C>): Promise<Reply> {
         id: b.id,
         name: b.name,
         seq: b.seq,
-        owner: b.owner === null ? null : { id: b.owner.id, name: b.owner.name },
+        owner: b.ownerId === null ? null : { id: b.ownerId, name: b.ownerName },
       })),
     },
   }
 }
 
+const OF_BOARD = 'tenant = ? AND boardId = ?'
+
 // The ordering trap, both ways. `cards` reads with the explicit seq order the
-// seeder stamped; `cardsNaive` is the same relation read through `include`
-// with no orderBy, which is what every fake did before and is the thing the
-// selftest exists to show is not fixture order.
-async function listCards(ctx: Ctx<C>): Promise<Reply> {
-  const rows = await ctx.db.card.findMany({
-    where: { ...tenantWhere(ctx.tenant, config.tenantKind), boardId: ctx.params.board ?? '' },
-    orderBy: { seq: 'asc' },
-  })
+// seeder stamped; `cardsNaive` is the same rows read with no ORDER BY, which
+// is what every fake did before and is the thing the selftest exists to show
+// is not fixture order.
+function listCards(ctx: Ctx): Reply {
+  const board = ctx.params.board ?? ''
+  const rows = all<CardRow>(
+    ctx.sql,
+    `SELECT * FROM Card WHERE ${OF_BOARD} ORDER BY seq`,
+    ctx.tenant,
+    board,
+  )
   return { status: 200, body: { cards: rows.map(cardJson) } }
 }
 
-async function listCardsNaive(ctx: Ctx<C>): Promise<Reply> {
-  const board = await ctx.db.board.findUnique({
-    where: idWhere<Prisma.BoardWhereUniqueInput>(
-      ctx.tenant,
-      ctx.params.board ?? '',
-      config.tenantKind,
-    ),
-    include: { cards: true },
-  })
-  if (board === null) return { status: 404, body: { error: 'no_board' } }
-  return { status: 200, body: { cards: board.cards.map(cardJson) } }
+function listCardsNaive(ctx: Ctx): Reply {
+  const board = ctx.params.board ?? ''
+  if (count(ctx.sql, 'Board', 'tenant = ? AND id = ?', ctx.tenant, board) === 0) {
+    return { status: 404, body: { error: 'no_board' } }
+  }
+  const rows = all<CardRow>(ctx.sql, `SELECT * FROM Card WHERE ${OF_BOARD}`, ctx.tenant, board)
+  return { status: 200, body: { cards: rows.map(cardJson) } }
 }
 
-async function getCard(ctx: Ctx<C>): Promise<Reply> {
-  const row = await ctx.db.card.findUnique({
-    where: idWhere<Prisma.CardWhereUniqueInput>(
-      ctx.tenant,
-      ctx.params.card ?? '',
-      config.tenantKind,
-    ),
-  })
+function cardOf(ctx: Ctx, id: string): CardRow | null {
+  return first<CardRow>(ctx.sql, 'Card', 'tenant = ? AND id = ?', ctx.tenant, id)
+}
+
+function getCard(ctx: Ctx): Reply {
+  const row = cardOf(ctx, ctx.params.card ?? '')
   if (row === null) return { status: 404, body: { error: 'no_card' } }
   return { status: 200, body: cardJson(row) }
 }
 
-async function createCard(ctx: Ctx<C>): Promise<Reply> {
-  const body = ctx.json()
-  const title =
-    typeof body === 'object' &&
-    body !== null &&
-    !Array.isArray(body) &&
-    typeof body.title === 'string'
-      ? body.title
-      : 'untitled'
+function titleOf(body: JsonValue): string {
+  const stated = typeof body === 'object' && body !== null && !Array.isArray(body)
+  return stated && typeof body.title === 'string' ? body.title : 'untitled'
+}
+
+function createCard(ctx: Ctx): Reply {
   const boardId = ctx.params.board ?? ''
-  const seq = await ctx.db.card.count({
-    where: { ...tenantWhere(ctx.tenant, config.tenantKind), boardId },
-  })
-  const row = await ctx.db.card.create({
-    data: {
-      tenant: ctx.tenant,
-      id: ctx.minter.mint('crd'),
-      boardId,
-      title,
-      seq,
-      createdAt: ctx.clock.nowIso(),
-    },
+  const row = create<CardRow>(ctx.sql, 'Card', {
+    tenant: ctx.tenant,
+    id: ctx.minter.mint('crd'),
+    boardId,
+    title: titleOf(ctx.json()),
+    seq: count(ctx.sql, 'Card', OF_BOARD, ctx.tenant, boardId),
+    createdAt: ctx.clock.nowIso(),
   })
   return { status: 201, body: cardJson(row) }
 }
@@ -130,93 +132,62 @@ async function createCard(ctx: Ctx<C>): Promise<Reply> {
 // A retitle done as delete + re-create, which is how several of the live
 // fakes implement an update. It is also the shortest honest way to show the
 // ordering trap: the row keeps its seq, so the ordered read is unchanged,
-// while the naive `include` read moves it to the end because that is where
-// SQLite put the new row.
-async function retitleCard(ctx: Ctx<C>): Promise<Reply> {
-  const body = ctx.json()
-  const title =
-    typeof body === 'object' &&
-    body !== null &&
-    !Array.isArray(body) &&
-    typeof body.title === 'string'
-      ? body.title
-      : 'untitled'
-  const where = idWhere<Prisma.CardWhereUniqueInput>(
-    ctx.tenant,
-    ctx.params.card ?? '',
-    config.tenantKind,
-  )
-  const old = await ctx.db.card.findUnique({ where })
+// while the naive read moves it to the end because that is where SQLite put
+// the new row.
+function retitleCard(ctx: Ctx): Reply {
+  const old = cardOf(ctx, ctx.params.card ?? '')
   if (old === null) return { status: 404, body: { error: 'no_card' } }
-  await ctx.db.card.delete({ where })
-  const row = await ctx.db.card.create({
-    data: {
-      tenant: old.tenant,
-      id: old.id,
-      boardId: old.boardId,
-      title,
-      seq: old.seq,
-      createdAt: ctx.clock.nowIso(),
-    },
+  remove(ctx.sql, 'Card', { tenant: old.tenant, id: old.id })
+  const row = create<CardRow>(ctx.sql, 'Card', {
+    tenant: old.tenant,
+    id: old.id,
+    boardId: old.boardId,
+    title: titleOf(ctx.json()),
+    seq: old.seq,
+    createdAt: ctx.clock.nowIso(),
   })
   return { status: 200, body: cardJson(row) }
 }
 
 // A write with a deliberate gap between its two mutations, so a read racing it
-// has a window wide enough to observe deterministically. Every migrated fake
-// has this shape naturally (several awaited Prisma calls), but their gaps are
-// microseconds and a test built on one is a coin flip. `?ms=` makes the window
-// an input instead. The card is created as `phase-1` and updated to `phase-2`,
+// has a window wide enough to observe deterministically. `?ms=` makes the
+// window an input. The card is created as `phase-1` and updated to `phase-2`,
 // so a read that lands in the gap is not merely stale, it is NAMED stale.
-async function twoPhaseCard(ctx: Ctx<C>): Promise<Reply> {
+async function twoPhaseCard(ctx: Ctx): Promise<Reply> {
   const ms = Number(ctx.query.get('ms') ?? '0')
   const id = ctx.minter.mint('crd')
   const boardId = ctx.params.board ?? ''
-  const seq = await ctx.db.card.count({
-    where: { ...tenantWhere(ctx.tenant, config.tenantKind), boardId },
-  })
-  await ctx.db.card.create({
-    data: {
-      tenant: ctx.tenant,
-      id,
-      boardId,
-      title: 'phase-1',
-      seq,
-      createdAt: ctx.clock.nowIso(),
-    },
+  insert(ctx.sql, 'Card', {
+    tenant: ctx.tenant,
+    id,
+    boardId,
+    title: 'phase-1',
+    seq: count(ctx.sql, 'Card', OF_BOARD, ctx.tenant, boardId),
+    createdAt: ctx.clock.nowIso(),
   })
   await new Promise((r) => setTimeout(r, Number.isFinite(ms) ? ms : 0))
-  const row = await ctx.db.card.update({
-    where: idWhere<Prisma.CardWhereUniqueInput>(ctx.tenant, id, config.tenantKind),
-    data: { title: 'phase-2' },
-  })
+  update(ctx.sql, 'Card', { title: 'phase-2' }, { tenant: ctx.tenant, id })
+  const row = cardOf(ctx, id)
+  if (row === null) throw new Error(`selftest fake: card ${id} vanished between its two writes`)
   return { status: 201, body: cardJson(row) }
 }
 
 // What `afterReset` was handed, newest last.
 const RESETS: { tenants: string[]; run: string }[] = []
-// Which run each client belongs to, so a check can assert the hook was handed
-// THIS run's. Keyed by the object, so it holds nothing the pool has let go.
-const RUN_OF = new WeakMap<C, string>()
+// Which run each database belongs to, so a check can assert the hook was
+// handed THIS run's. Keyed by the object, so it holds nothing the pool has let
+// go.
+const RUN_OF = new WeakMap<DatabaseSync, string>()
 
-export const selftestFake: Fake<C> = {
+export const selftestFake: Fake = {
   config,
-  client: PrismaClient,
-  dmmf: Prisma.dmmf as unknown as Dmmf,
   defaultTenants: ['default'],
   // A seed that FAILS, on demand. The failure paths are the ones no ordinary
   // request reaches, and they are where the interesting bugs were: a tenant
-  // left marked seeded, and a throwaway build client left open and holding
+  // left marked seeded, and a throwaway build database left open and holding
   // SQLite files. A reserved tenant name is the only way to reach them from
   // the outside, so the selftest fake grows one.
-  afterSeed: async (
-    db: C,
-    tenant: string,
-    _counts: Record<string, number>,
-    _extras: Record<string, JsonValue>,
-    _fixtureRoot: string,
-    epoch: string | undefined,
-  ): Promise<void> => {
+  afterSeed: async (sql, tenant, _counts, _extras, _fixtureRoot, epoch): Promise<void> => {
     if (tenant === 'boom') throw new Error('selftest fake: afterSeed refused tenant boom')
     // A seed slow enough to be raced on purpose. The window a request has to
     // slip into is a few milliseconds otherwise, so a test for it would pass
@@ -227,15 +198,13 @@ export const selftestFake: Fake<C> = {
     // that no other check sees the extra row; gws is the real case (it stamps a
     // createdTime on every row it seeds through the Drive table).
     if (tenant === 'stamped') {
-      await db.card.create({
-        data: {
-          tenant,
-          id: 'crd_epoch',
-          boardId: 'brd_1',
-          title: epoch ?? 'no-epoch',
-          seq: 99,
-          createdAt: epoch ?? null,
-        },
+      insert(sql, 'Card', {
+        tenant,
+        id: 'crd_epoch',
+        boardId: 'brd_1',
+        title: epoch ?? 'no-epoch',
+        seq: 99,
+        createdAt: epoch ?? null,
       })
     }
   },
@@ -257,12 +226,12 @@ export const selftestFake: Fake<C> = {
         }),
       }),
   // Recorded rather than acted on; gws is the caller that does something.
-  afterReset: (db: C, tenants: readonly string[]): void => {
-    RESETS.push({ tenants: [...tenants], run: RUN_OF.get(db) ?? 'unknown' })
+  afterReset: (sql, tenants): void => {
+    RESETS.push({ tenants: [...tenants], run: RUN_OF.get(sql) ?? 'unknown' })
   },
-  routes: (): KitRoute<C>[] => [
+  routes: (): KitRoute[] => [
     route('GET', '/_selftest/resets', (ctx) => {
-      RUN_OF.set(ctx.db, ctx.run)
+      RUN_OF.set(ctx.sql, ctx.run)
       return { status: 200, body: RESETS }
     }),
     // Echoes what a HANDLER sees, which is not what the router matched on: the

@@ -299,7 +299,7 @@ run**; a new or deleted run starts from the process's `--fixture` choice.
 its SQLite file whole (`db`, base64, taken with `VACUUM INTO` so the latest
 commits are in), each tenant's clock, id counters, armed fault plans and
 whether a reset seeded it, the fixture a bare reset of the run reseeds from,
-and the `service` and `schema` (the digest of the fake's Prisma schema) that
+and the `service` and `schema` (the digest of the fake's `schema.sql`) that
 can load it. `POST /_kit/runs/<run>/load` with that document makes the run
 that world, replacing it or making it: the next id and timestamp it hands out
 are the ones the snapshotted run would have. A document of another fake or
@@ -639,8 +639,7 @@ The TypeScript battery's `integ/**` filter includes `integ/gws_conformance.ts`.
 It runs the Drive listing and download cases from `integ/cli/gws.json` with
 Google Workspace CLI 0.22.5 against the same local Google service.
 For a local run, set `GWS_BIN` to the absolute path of the pinned binary.
-From `typescript/`, run `pnpm --filter @struktoai/simworld run prisma:clients`
-and then `pnpm --filter @struktoai/mirage-integ exec tsx gws_conformance.ts`.
+From `typescript/`, run `pnpm --filter @struktoai/mirage-integ exec tsx gws_conformance.ts`.
 The Cloudflare filter includes the Wasm build scripts in both the core and Cloudflare packages.
 
 | Changed                                                                                                                                                                     | Also sets                                           |
@@ -764,7 +763,7 @@ name. A `clear_cache` case runs warm, so the write it makes still lands; the
 few that check a size a warm cache already knows are named in `cloudflare/run.ts`
 and counted apart, and any other `clear_cache` failure fails the run.
 Run it locally with `cd integ && pnpm exec tsx cloudflare/run.ts`, optionally naming
-target ids, after building TypeScript and generating the fakes' Prisma clients.
+target ids, after building TypeScript.
 CI names two groups a job (`--group gdrive --group ram`): each runs on a worker
 of its own, side by side, against the one set of fakes.
 
@@ -792,8 +791,7 @@ storage, and completed shutdown. Redis is a real service container, S3 is
 MinIO, and Slack uses the existing Web API fixture; no real Slack credentials
 are needed. Redis here is a VFS mount, not execution tracking.
 
-For this expanded run, install Python's `monty`, `s3` and `redis` extras,
-generate the Slack Prisma client (`pnpm exec prisma generate --schema src/services/slack/schema.prisma` from `world/typescript`, with `SIMWORLD_DB_URL=file:/tmp/hosting.db`),
+For this expanded run, install Python's `monty`, `s3` and `redis` extras
 and provide disposable services through `S3_ENDPOINT`, `REDIS_URL`,
 `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. Run `pnpm exec tsx hosting/run.ts --mounts`. Missing services or Monty fail the run; the suite
 does not silently skip them. Each run uses a unique S3 bucket and Redis key

@@ -12,16 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { Prisma, PrismaClient } from '../../generated/databricks/index.js'
-import type { Dmmf, Fake } from '../../kit/index.ts'
+import type { Fake } from '../../kit/index.ts'
 import { config } from './config.ts'
-import type { C } from './config.ts'
 import { databricksRoutes } from './routes.ts'
 
-export const databricksFake: Fake<C> = {
+export const databricksFake: Fake = {
   config,
-  client: PrismaClient,
-  dmmf: Prisma.dmmf as unknown as Dmmf,
   // `nodes` de-pluralizes to `node`, which is not what the model is called:
   // the model carries the vendor prefix every kit schema uses.
   seedRoots: { nodes: 'DatabricksNode' },

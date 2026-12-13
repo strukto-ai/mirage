@@ -78,7 +78,7 @@ function tableRows(path: string, label: string): JsonValue[] {
 }
 
 // The world as the seeder takes it: each table's rows under the table's name,
-// the tables in name order. `schema` is the service's schema.prisma; a world
+// the tables in name order. `schema` is the service's schema.sql; a world
 // that pins another schema's digest is refused whole.
 export function loadFixture(
   service: string,
@@ -132,34 +132,30 @@ export function emptyRoot(service: string): string {
   return root
 }
 
-// One artifact per service: the schema.prisma beside its config. No checked-in
-// .sql and no relations.json; `prisma db push` is what creates the tables. A
-// service passes its own `import.meta.url`, so its folder can live anywhere.
+// One artifact per service: the schema.sql beside its config, the SQL that
+// makes its tables. A service passes its own `import.meta.url`, so its folder
+// can live anywhere.
 export function schemaBeside(moduleUrl: string): string {
-  return fileURLToPath(new URL('schema.prisma', moduleUrl))
+  return fileURLToPath(new URL('schema.sql', moduleUrl))
 }
 
 // What names a service's data format: a snapshot carries it, a world may pin
 // it and the service's README states it. It is the sha256 of the schema's
-// models and enums, without comment lines, blank lines and column alignment.
-// An edit to those, to where the client is generated or to the variable that
-// names the database leaves every snapshot and pinned world loadable. A
-// quoted value keeps its spaces: a default of two words is not one of them.
-const QUOTED = /("(?:[^"\\]|\\.)*")/
+// statements, without comment lines, blank lines and spacing, so an edit to
+// those leaves every snapshot and pinned world loadable. A quoted name or
+// value keeps its spaces: a default of two words is not one of them.
+const QUOTED = /('(?:[^']|'')*'|"(?:[^"]|"")*")/
 
 export function schemaDigest(schema: string): string {
-  const lines: string[] = []
-  let wiring = false
-  for (const raw of readFileSync(schema, 'utf8').split('\n')) {
-    const line = raw
-      .trim()
-      .split(QUOTED)
-      .map((part, index) => (index % 2 === 1 ? part : part.replace(/\s+/g, ' ')))
-      .join('')
-    if (line === '' || line.startsWith('//')) continue
-    if (/^(generator|datasource) /.test(line)) wiring = true
-    if (!wiring) lines.push(line)
-    else if (line === '}') wiring = false
-  }
+  const lines = readFileSync(schema, 'utf8')
+    .split('\n')
+    .map((raw) =>
+      raw
+        .trim()
+        .split(QUOTED)
+        .map((part, index) => (index % 2 === 1 ? part : part.replace(/\s+/g, ' ')))
+        .join(''),
+    )
+    .filter((line) => line !== '' && !line.startsWith('--'))
   return createHash('sha256').update(lines.join('\n')).digest('hex')
 }

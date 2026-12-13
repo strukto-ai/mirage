@@ -17,7 +17,6 @@ import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
 import { authenticate, baseFor, granted, onlyQuery, requireIds } from './access.ts'
 import { createComment, deleteComment, listComments, updateComment } from './comments.ts'
 import { BASES_PAGE, config } from './config.ts'
-import type { C } from './config.ts'
 import { getRecord, listRecordsGet, listRecordsPost } from './records.ts'
 import { createWebhook, deleteWebhook, listPayloads, listWebhooks } from './webhooks.ts'
 import type { FieldRow, TableRow, ViewRow } from './store.ts'
@@ -62,13 +61,13 @@ import {
 
 // For a personal access token the vendor answers the owner's id, plus the
 // email when the token holds user.email:read, which every token here does.
-const whoami = guard(async (ctx: Ctx<C>): Promise<Reply> => {
+const whoami = guard(async (ctx: Ctx): Promise<Reply> => {
   const who = await authenticate(ctx)
   onlyQuery(ctx, () => false)
   return ok({ id: who.user.id, email: who.user.email })
 })
 
-const listBases = guard(async (ctx: Ctx<C>): Promise<Reply> => {
+const listBases = guard(async (ctx: Ctx): Promise<Reply> => {
   const who = await authenticate(ctx)
   onlyQuery(ctx, (key) => key === 'offset')
   const rows = all<{ id: string; name: string; permissionLevel: string }>(
@@ -128,7 +127,7 @@ function tableJson(table: TableRow, withVisible: boolean): JsonObject {
   return out
 }
 
-const baseSchema = guard(async (ctx: Ctx<C>): Promise<Reply> => {
+const baseSchema = guard(async (ctx: Ctx): Promise<Reply> => {
   requireIds(ctx, [['base', 'app']])
   const who = await authenticate(ctx)
   onlyQuery(ctx, (key) => isListKey(key, 'include'))
@@ -143,9 +142,9 @@ const baseSchema = guard(async (ctx: Ctx<C>): Promise<Reply> => {
 // kit's own `unrouted` line, written here because reaching this route means
 // the kit's `unrouted` -- which normally writes it, and which CI greps for --
 // never ran. Declared LAST, so every real route wins.
-function catchAll(): KitRoute<C>[] {
+function catchAll(): KitRoute[] {
   return ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].map((method) =>
-    route(method, '/*rest', (ctx: Ctx<C>) => {
+    route(method, '/*rest', (ctx: Ctx) => {
       process.stderr.write(`${unroutedLine(config.service, method, ctx.url.pathname)}\n`)
       return notFound()
     }),
@@ -155,7 +154,7 @@ function catchAll(): KitRoute<C>[] {
 // Order matters twice: /v0/meta/... and /v0/bases/... must precede
 // /v0/:base/:table, which would otherwise read `meta` or `bases` as a base id
 // (and 404 it), and the catch-all must come last.
-export function airtableRoutes(): KitRoute<C>[] {
+export function airtableRoutes(): KitRoute[] {
   return [
     route('GET', '/v0/meta/whoami', whoami),
     route('GET', '/v0/meta/bases', listBases),

@@ -13,9 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { parseConfig, schemaBeside } from '../../kit/index.ts'
-import type { PrismaClient } from '../../generated/airtable/index.js'
-
-export type C = PrismaClient
 
 // A caller isolates itself by RUN, never by token. Airtable tokens are data in
 // this world: two of them (full access and one base) have to see the SAME

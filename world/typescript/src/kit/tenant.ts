@@ -15,7 +15,7 @@
 import { randomUUID } from 'node:crypto'
 import type { KitConfig } from './config.ts'
 import { TenantError } from './errors.ts'
-import type { JsonValue, TenantKind } from './types.ts'
+import type { TenantKind } from './types.ts'
 
 export const RUN_HEADER = 'x-mirage-run'
 export const TENANT_HEADER = 'x-mirage-tenant'
@@ -180,40 +180,4 @@ export function resolveIdentity(
       groups?.tenant,
     ),
   }
-}
-
-// The pk-column mechanism, in three helpers so no fake spells a compound key
-// by hand. A bare `@id` plus a plain tenant column collides across tenants
-// (P2002 on the second tenant seeding the same fixture ids), which is why the
-// column has to participate in @@id and therefore in every point lookup.
-// Both are generic in their RETURN type, defaulting to the plain shape. A
-// generated Prisma `WhereUniqueInput` for a compound @@id is a REQUIRED
-// property, not an index signature, so a fixed Record return does not overlap
-// with it at all and a point lookup would have to be written
-// `as unknown as Prisma.XWhereUniqueInput` -- a double cast, which is exactly
-// the spelling that stops reporting a wrong key name. The type argument is
-// passed explicitly (`idWhere<Prisma.CardWhereUniqueInput>(...)`), because a
-// contextual type does not reach here through Prisma's own generic
-// findUnique/delete call. tenantWhere usually needs no argument: a
-// `WhereInput` is all-optional, so the default shape already fits.
-export function tenantWhere<W = Record<string, JsonValue>>(tenant: string, kind: TenantKind): W {
-  const out: Record<string, JsonValue> = kind === 'none' ? {} : { [TENANT_FIELD]: tenant }
-  return out as W
-}
-
-export function tenantKeyName(idField = 'id'): string {
-  return `${TENANT_FIELD}_${idField}`
-}
-
-export function idWhere<W = Record<string, JsonValue>>(
-  tenant: string,
-  id: string,
-  kind: TenantKind,
-  idField = 'id',
-): W {
-  const out: Record<string, JsonValue> =
-    kind === 'none'
-      ? { [idField]: id }
-      : { [tenantKeyName(idField)]: { [TENANT_FIELD]: tenant, [idField]: id } }
-  return out as W
 }

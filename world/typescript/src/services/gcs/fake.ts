@@ -12,10 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { Prisma, PrismaClient } from '../../generated/gcs/index.js'
-import type { Dmmf, Fake } from '../../kit/index.ts'
+import type { Fake } from '../../kit/index.ts'
 import { config } from './config.ts'
-import type { C } from './config.ts'
 import { gcsRoutes } from './routes.ts'
 
 // Both fixture roots are named explicitly because the seeder de-pluralizes a
@@ -23,10 +21,8 @@ import { gcsRoutes } from './routes.ts'
 // its model is. There is no root for GcsUpload: a resumable session is alive
 // only between two requests, so a fixture that stated one would be describing a
 // half-finished upload nobody is going to finish.
-export const gcsFake: Fake<C> = {
+export const gcsFake: Fake = {
   config,
-  client: PrismaClient,
-  dmmf: Prisma.dmmf as unknown as Dmmf,
   seedRoots: { buckets: 'GcsBucket', objects: 'GcsObject' },
   routes: gcsRoutes,
 }

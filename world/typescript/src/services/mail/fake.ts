@@ -13,9 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { readFileSync } from 'node:fs'
-import { Prisma, PrismaClient } from '../../generated/mail/index.js'
 import { fixturePath } from '../../kit/index.ts'
-import type { Dmmf, Fake } from '../../kit/index.ts'
+import type { Fake } from '../../kit/index.ts'
 import { startMailArms } from './arms.ts'
 import { mailBackend } from './backend.ts'
 import {
@@ -28,7 +27,6 @@ import {
   mailDomain,
   splitAddress,
 } from './config.ts'
-import type { C } from './config.ts'
 import { buildRfc822, type MailEntry } from './rfc822.ts'
 import { appendMessage, canonicalName, createMailbox, mailboxOf } from './store.ts'
 
@@ -40,16 +38,14 @@ import { appendMessage, canonicalName, createMailbox, mailboxOf } from './store.
 // base64 in a kit fixture would fork the corpus.
 export const MANIFEST_DIR = 'email'
 
-export const mailFake: Fake<C> = {
+export const mailFake: Fake = {
   config,
-  client: PrismaClient,
-  dmmf: Prisma.dmmf as unknown as Dmmf,
   seedRoots: { mailboxes: 'MailMailbox' },
   // `accounts` is the one thing a fixture has to say that the manifest cannot:
   // which usernames exist. The manifest names an account per message, but an
   // account with no mail still has to be loginable -- the CLI installs each
   // take one, and two of the three start empty.
-  afterSeed: async (_db, tenant, _counts, extras, fixtureRoot, _epoch, db) => {
+  afterSeed: async (db, tenant, _counts, extras, fixtureRoot) => {
     for (const name of DEFAULT_MAILBOXES) {
       if ((await mailboxOf(db, tenant, name)) === null) await createMailbox(db, tenant, name)
     }

@@ -12,18 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { Prisma, PrismaClient } from '../../generated/github/index.js'
-import type { Dmmf, Fake } from '../../kit/index.ts'
+import type { Fake } from '../../kit/index.ts'
 import { config } from './config.ts'
-import type { C } from './config.ts'
 import { githubRoutes } from './routes.ts'
 import { seedRepos } from './seed.ts'
 import { forgetKept } from './store.ts'
 
-export const githubFake: Fake<C> = {
+export const githubFake: Fake = {
   config,
-  client: PrismaClient,
-  dmmf: Prisma.dmmf as unknown as Dmmf,
   seedRoots: {
     repos: 'GithubRepo',
     branches: 'GithubBranch',
@@ -42,7 +38,7 @@ export const githubFake: Fake<C> = {
   // stateable in a fixture, so that happens here, along with registering the
   // workflow files each repository holds.
   afterSeed: seedRepos,
-  afterReset: (_db, tenants, sql) => {
+  afterReset: (sql, tenants) => {
     forgetKept(sql, tenants)
   },
   routes: githubRoutes,

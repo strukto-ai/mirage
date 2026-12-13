@@ -13,9 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { parseConfig, schemaBeside } from '../../kit/index.ts'
-import type { PrismaClient } from '../../generated/outlook/index.js'
-
-export type C = PrismaClient
 
 export const config = parseConfig({
   service: 'outlook',

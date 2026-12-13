@@ -16,7 +16,6 @@ import { matched, update } from '../../kit/index.ts'
 import { type Db } from './store.ts'
 import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
 import { API_PREFIXES, DEFAULT_LOGIN, REPO_DATE } from './config.ts'
-import type { C } from './config.ts'
 import { simpleUser } from './repos.ts'
 import { accountOf, branchFor, metaOf, repoByName, visibleHeadOf } from './store.ts'
 import type { RepoRow } from './store.ts'
@@ -107,7 +106,7 @@ export async function rebuildOnPush(
 // is not one GitHub takes: a build type it does not know, a source whose
 // branch the repository lacks or whose path is neither the root nor /docs.
 async function edited(
-  ctx: Ctx<C>,
+  ctx: Ctx,
   repo: RepoRow,
   base: Site,
   body: Record<string, JsonValue>,
@@ -137,14 +136,14 @@ async function edited(
   return site
 }
 
-async function getSite(_ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function getSite(_ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const site = siteOf(repo)
   return site === null ? fail(404, 'Not Found') : { status: 200, body: siteJson(repo, site) }
 }
 
 // Creating a site takes a source unless the site is built by a workflow,
 // which publishes whatever it deploys; one per repository.
-async function createSite(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function createSite(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   if (siteOf(repo) !== null) return fail(409, 'GitHub Pages is already enabled.')
   const body = jsonBodyOf(ctx)
   const base: Site = {
@@ -161,7 +160,7 @@ async function createSite(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
   return { status: 201, body: siteJson(repo, site) }
 }
 
-async function updateSite(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function updateSite(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const current = siteOf(repo)
   if (current === null) return fail(404, 'Not Found')
   const site = await edited(ctx, repo, current, jsonBodyOf(ctx))
@@ -175,7 +174,7 @@ async function updateSite(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
   return { status: 204 }
 }
 
-async function deleteSite(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function deleteSite(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   if (siteOf(repo) === null) return fail(404, 'Not Found')
   await storeSite(ctx.sql, ctx.tenant, repo, null)
   return { status: 204 }
@@ -193,7 +192,7 @@ function noBuild(anchor: string): Reply {
   }
 }
 
-async function buildJson(ctx: Ctx<C>, repo: RepoRow, build: Build, id: number): Promise<JsonValue> {
+async function buildJson(ctx: Ctx, repo: RepoRow, build: Build, id: number): Promise<JsonValue> {
   return {
     url: `https://api.github.com/repos/${repo.fullName}/pages/builds/${String(id)}`,
     status: 'built',
@@ -207,7 +206,7 @@ async function buildJson(ctx: Ctx<C>, repo: RepoRow, build: Build, id: number): 
 }
 
 // Newest first, as GitHub lists them, paged before any build is rendered.
-async function listBuilds(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function listBuilds(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const site = siteOf(repo)
   if (site === null) return noBuild('list-apiname-pages-builds')
   const builds = site.builds ?? []
@@ -220,7 +219,7 @@ async function listBuilds(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
 
 // A requested build runs at once, but the request answers as GitHub's does,
 // queued, pointing at the latest build.
-async function requestBuild(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function requestBuild(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const site = siteOf(repo)
   if (site === null) return noBuild('request-a-apiname-pages-build')
   await storeSite(ctx.sql, ctx.tenant, repo, await built(ctx.sql, ctx.tenant, repo, site))
@@ -233,14 +232,14 @@ async function requestBuild(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
   }
 }
 
-async function latestBuild(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function latestBuild(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const builds = siteOf(repo)?.builds ?? []
   const build = builds.at(-1)
   if (build === undefined) return noBuild('get-latest-pages-build')
   return { status: 200, body: await buildJson(ctx, repo, build, builds.length) }
 }
 
-async function oneBuild(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function oneBuild(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const raw = param(ctx, 'id')
   const id = /^\d+$/.test(raw) ? Number(raw) : 0
   const build = (siteOf(repo)?.builds ?? [])[id - 1]
@@ -248,18 +247,18 @@ async function oneBuild(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
   return { status: 200, body: await buildJson(ctx, repo, build, id) }
 }
 
-export function pageRoutes(): KitRoute<C>[] {
-  return everywhere<C>(API_PREFIXES, (p) => {
+export function pageRoutes(): KitRoute[] {
+  return everywhere(API_PREFIXES, (p) => {
     const pages = `${p}/repos/:owner/:repo/pages`
     return [
-      route<C>('GET', pages, authedRoute(withRepo(getSite))),
-      route<C>('POST', pages, authedRoute(withRepo(createSite)), { write: true }),
-      route<C>('PUT', pages, authedRoute(withRepo(updateSite)), { write: true }),
-      route<C>('DELETE', pages, authedRoute(withRepo(deleteSite)), { write: true }),
-      route<C>('GET', `${pages}/builds`, authedRoute(withRepo(listBuilds))),
-      route<C>('POST', `${pages}/builds`, authedRoute(withRepo(requestBuild)), { write: true }),
-      route<C>('GET', `${pages}/builds/latest`, authedRoute(withRepo(latestBuild))),
-      route<C>('GET', `${pages}/builds/:id`, authedRoute(withRepo(oneBuild))),
+      route('GET', pages, authedRoute(withRepo(getSite))),
+      route('POST', pages, authedRoute(withRepo(createSite)), { write: true }),
+      route('PUT', pages, authedRoute(withRepo(updateSite)), { write: true }),
+      route('DELETE', pages, authedRoute(withRepo(deleteSite)), { write: true }),
+      route('GET', `${pages}/builds`, authedRoute(withRepo(listBuilds))),
+      route('POST', `${pages}/builds`, authedRoute(withRepo(requestBuild)), { write: true }),
+      route('GET', `${pages}/builds/latest`, authedRoute(withRepo(latestBuild))),
+      route('GET', `${pages}/builds/:id`, authedRoute(withRepo(oneBuild))),
     ]
   })
 }

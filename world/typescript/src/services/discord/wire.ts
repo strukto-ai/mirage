@@ -79,8 +79,8 @@ export function pyBigInt(raw: string): bigint {
 // A cursor is only ever compared against a stored snowflake, and every stored
 // snowflake sits strictly inside the 64-bit range, so clamping an out-of-range
 // cursor to the extreme selects the same rows python's arbitrary-precision
-// comparison selected. Passing it through unclamped reached Prisma as an
-// unconvertible BigInt argument and answered 500, where paging from the top
+// comparison selected. Passing it through unclamped reached SQLite as a
+// number it cannot hold and answered 500, where paging from the top
 // with `before=<large sentinel>` is a normal way to walk a snowflake API.
 export function cursor(raw: string): bigint {
   const value = pyBigInt(raw)

@@ -12,16 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { Prisma, PrismaClient } from '../../generated/tavily/index.js'
-import type { Dmmf, Fake } from '../../kit/index.ts'
+import type { Fake } from '../../kit/index.ts'
 import { config } from './config.ts'
-import type { C } from './config.ts'
 import { tavilyRoutes } from './routes.ts'
 
-export const tavilyFake: Fake<C> = {
+export const tavilyFake: Fake = {
   config,
-  client: PrismaClient,
-  dmmf: Prisma.dmmf as unknown as Dmmf,
   // Every kit schema carries the vendor prefix, so no fixture key
   // de-pluralizes to its model's name.
   seedRoots: {

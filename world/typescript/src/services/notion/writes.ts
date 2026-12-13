@@ -13,13 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { count, exec, first, insert, matched, remove, select, update } from '../../kit/index.ts'
-import type {
-  NotionBlock,
-  NotionComment,
-  NotionDatabase,
-  NotionPage,
-} from '../../generated/notion/index.js'
-import { DMMF, type Db } from './store.ts'
+import { type Db } from './store.ts'
 import {
   BLOCK_TYPES,
   supportsChildren,
@@ -28,7 +22,6 @@ import {
   validation,
 } from './blocks.ts'
 import type { Cell, Ctx, Minter, Reply } from '../../kit/index.ts'
-import type { C } from './config.ts'
 import { DATA_SOURCE_VERSION, MAX_PAGE_SIZE } from './config.ts'
 import {
   fillSchema,
@@ -72,6 +65,7 @@ import {
   pageJson,
   pageOf,
 } from './wire.ts'
+import type { NotionBlock, NotionComment, NotionDatabase, NotionPage } from './rows.ts'
 
 async function createPage(
   db: Db,
@@ -106,14 +100,7 @@ async function createPage(
     return apiError(400, 'validation_error', 'body.parent should be defined.')
   }
   if (parentType === 'page_id' && parentId !== null) {
-    const owner = first<NotionPage>(
-      db,
-      DMMF,
-      'NotionPage',
-      '"tenant" = ? AND "id" = ?',
-      tenant,
-      parentId,
-    )
+    const owner = first<NotionPage>(db, 'NotionPage', '"tenant" = ? AND "id" = ?', tenant, parentId)
     if (owner === null) return notFound('page', parentId)
   }
   // The owner is read once and serves three purposes: the parent check, the
@@ -123,7 +110,6 @@ async function createPage(
   if (parentType === 'database_id' && parentId !== null) {
     owner = first<NotionDatabase>(
       db,
-      DMMF,
       'NotionDatabase',
       '"tenant" = ? AND "id" = ?',
       tenant,
@@ -191,7 +177,6 @@ async function createPage(
   if (specs.length > 0) await insertChildren(db, tenant, meta, minter, id, specs, 0)
   const created = first<NotionPage>(
     db,
-    DMMF,
     'NotionPage',
     '"tenant" = ? AND "id" = ?',
     tenant,
@@ -210,7 +195,6 @@ async function appendChildren(
 ): Promise<Reply> {
   const parentPage = first<NotionPage>(
     db,
-    DMMF,
     'NotionPage',
     '"tenant" = ? AND "id" = ?',
     tenant,
@@ -218,7 +202,6 @@ async function appendChildren(
   )
   const parentBlock = first<NotionBlock>(
     db,
-    DMMF,
     'NotionBlock',
     '"tenant" = ? AND "id" = ?',
     tenant,
@@ -242,14 +225,7 @@ async function appendChildren(
     // later siblings shift down. The live API reports a malformed id and
     // a well-formed one that is not a child of this parent with the SAME
     // validation message (probed on 2025-09-03).
-    const anchor = first<NotionBlock>(
-      db,
-      DMMF,
-      'NotionBlock',
-      '"tenant" = ? AND "id" = ?',
-      tenant,
-      after,
-    )
+    const anchor = first<NotionBlock>(db, 'NotionBlock', '"tenant" = ? AND "id" = ?', tenant, after)
     if (anchor === null || anchor.parentId !== parentId) {
       return apiError(
         400,
@@ -277,7 +253,6 @@ async function appendChildren(
   if (anchorPos !== null) {
     const fromAnchor = select<NotionBlock>(
       db,
-      DMMF,
       'NotionBlock',
       '"tenant" = ? AND "parentId" = ? AND "position" > ? ORDER BY "position" ASC, "id" ASC',
       tenant,
@@ -319,7 +294,6 @@ async function insertChildren(
     }
     const row = first<NotionBlock>(
       db,
-      DMMF,
       'NotionBlock',
       '"tenant" = ? AND "id" = ?',
       tenant,
@@ -329,8 +303,7 @@ async function insertChildren(
   }
   if (
     specs.length > 0 &&
-    first<NotionBlock>(db, DMMF, 'NotionBlock', '"tenant" = ? AND "id" = ?', tenant, parentId) !==
-      null
+    first<NotionBlock>(db, 'NotionBlock', '"tenant" = ? AND "id" = ?', tenant, parentId) !== null
   ) {
     matched(update(db, 'NotionBlock', { hasChildren: true }, { tenant, id: parentId }))
   }
@@ -349,14 +322,7 @@ async function createComment(
   if (parentId === '') {
     return apiError(400, 'validation_error', 'body.parent.page_id should be a valid uuid.')
   }
-  const owner = first<NotionPage>(
-    db,
-    DMMF,
-    'NotionPage',
-    '"tenant" = ? AND "id" = ?',
-    tenant,
-    parentId,
-  )
+  const owner = first<NotionPage>(db, 'NotionPage', '"tenant" = ? AND "id" = ?', tenant, parentId)
   if (owner === null) return notFound('page', parentId)
   // One tick per comment: the discussion shares the comment's sequence number
   // so a scenario's ids stay easy to predict.
@@ -376,7 +342,6 @@ async function createComment(
   })
   const row = first<NotionComment>(
     db,
-    DMMF,
     'NotionComment',
     '"tenant" = ? AND "id" = ?',
     tenant,
@@ -400,18 +365,10 @@ async function listComments(db: Db, tenant: string, q: URLSearchParams): Promise
   if (blockId === '') {
     return apiError(400, 'validation_error', 'block_id should be a valid uuid.')
   }
-  const page = first<NotionPage>(
-    db,
-    DMMF,
-    'NotionPage',
-    '"tenant" = ? AND "id" = ?',
-    tenant,
-    blockId,
-  )
+  const page = first<NotionPage>(db, 'NotionPage', '"tenant" = ? AND "id" = ?', tenant, blockId)
   if (page === null) {
     const block = first<NotionBlock>(
       db,
-      DMMF,
       'NotionBlock',
       '"tenant" = ? AND "id" = ?',
       tenant,
@@ -423,7 +380,6 @@ async function listComments(db: Db, tenant: string, q: URLSearchParams): Promise
   // flat list, distinguishable by discussion_id, rather than grouped by thread.
   const rows = select<NotionComment>(
     db,
-    DMMF,
     'NotionComment',
     '"tenant" = ? AND "parentId" = ? ORDER BY "position" ASC, "id" ASC',
     tenant,
@@ -439,12 +395,10 @@ async function listComments(db: Db, tenant: string, q: URLSearchParams): Promise
 // listing reads, and setting only one leaves the page gone from half the
 // surfaces and present in the other half.
 async function setTrashed(db: Db, tenant: string, id: string, trashed: boolean): Promise<void> {
-  if (first<NotionPage>(db, DMMF, 'NotionPage', '"tenant" = ? AND "id" = ?', tenant, id) !== null) {
+  if (first<NotionPage>(db, 'NotionPage', '"tenant" = ? AND "id" = ?', tenant, id) !== null) {
     matched(update(db, 'NotionPage', { inTrash: trashed }, { tenant, id }))
   }
-  if (
-    first<NotionBlock>(db, DMMF, 'NotionBlock', '"tenant" = ? AND "id" = ?', tenant, id) !== null
-  ) {
+  if (first<NotionBlock>(db, 'NotionBlock', '"tenant" = ? AND "id" = ?', tenant, id) !== null) {
     matched(update(db, 'NotionBlock', { inTrash: trashed }, { tenant, id }))
   }
 }
@@ -457,7 +411,6 @@ async function setTrashed(db: Db, tenant: string, id: string, trashed: boolean):
 export async function deleteBlock(db: Db, tenant: string, id: string): Promise<Reply> {
   const block = first<NotionBlock>(
     db,
-    DMMF,
     'NotionBlock',
     '"tenant" = ? AND "id" = ?',
     tenant,
@@ -465,7 +418,6 @@ export async function deleteBlock(db: Db, tenant: string, id: string): Promise<R
   ) as BlockRow | null
   const page = first<NotionPage>(
     db,
-    DMMF,
     'NotionPage',
     '"tenant" = ? AND "id" = ?',
     tenant,
@@ -489,7 +441,7 @@ export async function deleteBlock(db: Db, tenant: string, id: string): Promise<R
 }
 
 async function updateBlock(db: Db, tenant: string, id: string, body: Json): Promise<Reply> {
-  const row = first<NotionBlock>(db, DMMF, 'NotionBlock', '"tenant" = ? AND "id" = ?', tenant, id)
+  const row = first<NotionBlock>(db, 'NotionBlock', '"tenant" = ? AND "id" = ?', tenant, id)
   if (row === null) return notFound('block', id)
   if (body.type !== undefined && body.type !== row.type) {
     return validation(`body.type should be "${row.type}".`)
@@ -530,14 +482,7 @@ async function updateBlock(db: Db, tenant: string, id: string, body: Json): Prom
       { tenant, id },
     ),
   )
-  const updated = first<NotionBlock>(
-    db,
-    DMMF,
-    'NotionBlock',
-    '"tenant" = ? AND "id" = ?',
-    tenant,
-    id,
-  )
+  const updated = first<NotionBlock>(db, 'NotionBlock', '"tenant" = ? AND "id" = ?', tenant, id)
   if (updated === null) throw new Error(`notion fake: block ${id} vanished as it was updated`)
   return {
     status: 200,
@@ -554,7 +499,6 @@ async function updatePage(
 ): Promise<Reply> {
   const row = first<NotionPage>(
     db,
-    DMMF,
     'NotionPage',
     '"tenant" = ? AND "id" = ?',
     tenant,
@@ -567,7 +511,6 @@ async function updatePage(
       row.parentType === 'database_id' && row.parentId !== null
         ? (first<NotionDatabase>(
             db,
-            DMMF,
             'NotionDatabase',
             '"tenant" = ? AND "id" = ?',
             tenant,
@@ -592,7 +535,6 @@ async function updatePage(
   matched(update(db, 'NotionPage', data, { tenant, id }))
   const updated = first<NotionPage>(
     db,
-    DMMF,
     'NotionPage',
     '"tenant" = ? AND "id" = ?',
     tenant,
@@ -621,8 +563,7 @@ async function createDatabase(
   }
   if (
     parentId !== null &&
-    first<NotionPage>(db, DMMF, 'NotionPage', '"tenant" = ? AND "id" = ?', tenant, parentId) ===
-      null
+    first<NotionPage>(db, 'NotionPage', '"tenant" = ? AND "id" = ?', tenant, parentId) === null
   ) {
     return notFound('page', parentId)
   }
@@ -670,7 +611,6 @@ async function createDatabase(
   }
   const created = first<NotionDatabase>(
     db,
-    DMMF,
     'NotionDatabase',
     '"tenant" = ? AND "id" = ?',
     tenant,
@@ -713,7 +653,6 @@ async function patchDatabase(
     data.propertiesJson = JSON.stringify(schema)
     const rows = select<NotionPage>(
       db,
-      DMMF,
       'NotionPage',
       '"tenant" = ? AND "parentType" = ? AND "parentId" = ?',
       tenant,
@@ -735,16 +674,13 @@ async function patchDatabase(
   matched(update(db, 'NotionDatabase', data, { tenant, id }))
   const updated = first<NotionDatabase>(
     db,
-    DMMF,
     'NotionDatabase',
     '"tenant" = ? AND "id" = ?',
     tenant,
     id,
   )
   if (updated === null) throw new Error(`notion fake: database ${id} vanished as it was updated`)
-  if (
-    first<NotionBlock>(db, DMMF, 'NotionBlock', '"tenant" = ? AND "id" = ?', tenant, id) !== null
-  ) {
+  if (first<NotionBlock>(db, 'NotionBlock', '"tenant" = ? AND "id" = ?', tenant, id) !== null) {
     matched(
       update(
         db,
@@ -768,7 +704,6 @@ async function updateDatabase(
 ): Promise<Reply> {
   const row = first<NotionDatabase>(
     db,
-    DMMF,
     'NotionDatabase',
     '"tenant" = ? AND "id" = ?',
     tenant,
@@ -779,7 +714,6 @@ async function updateDatabase(
   if (refused !== null) return refused
   const updated = first<NotionDatabase>(
     db,
-    DMMF,
     'NotionDatabase',
     '"tenant" = ? AND "id" = ?',
     tenant,
@@ -814,7 +748,6 @@ async function updateDataSource(
   if (refused !== null) return refused
   const updated = first<NotionDatabase>(
     db,
-    DMMF,
     'NotionDatabase',
     '"tenant" = ? AND "id" = ?',
     tenant,
@@ -836,8 +769,7 @@ async function createDataSource(db: Db, tenant: string, body: Json): Promise<Rep
     )
   }
   if (
-    first<NotionDatabase>(db, DMMF, 'NotionDatabase', '"tenant" = ? AND "id" = ?', tenant, id) ===
-    null
+    first<NotionDatabase>(db, 'NotionDatabase', '"tenant" = ? AND "id" = ?', tenant, id) === null
   ) {
     return notFound('database', id)
   }
@@ -863,7 +795,6 @@ async function movePage(
 ): Promise<Reply> {
   const row = first<NotionPage>(
     db,
-    DMMF,
     'NotionPage',
     '"tenant" = ? AND "id" = ?',
     tenant,
@@ -880,7 +811,6 @@ async function movePage(
     const ref = String(parent.page_id ?? parent.database_id)
     owner = first<NotionDatabase>(
       db,
-      DMMF,
       'NotionDatabase',
       '"tenant" = ? AND "id" = ?',
       tenant,
@@ -888,9 +818,7 @@ async function movePage(
     ) as DatabaseRow | null
     if (owner === null && typeof parent.page_id !== 'string') return notFound('database', ref)
     if (owner === null) {
-      if (
-        first<NotionPage>(db, DMMF, 'NotionPage', '"tenant" = ? AND "id" = ?', tenant, ref) === null
-      ) {
+      if (first<NotionPage>(db, 'NotionPage', '"tenant" = ? AND "id" = ?', tenant, ref) === null) {
         return notFound('page', ref)
       }
       parentPage = ref
@@ -906,7 +834,6 @@ async function movePage(
       return validation('A page cannot be moved into itself or one of its subpages.')
     const up = first<NotionPage>(
       db,
-      DMMF,
       'NotionPage',
       '"tenant" = ? AND "id" = ?',
       tenant,
@@ -919,7 +846,6 @@ async function movePage(
     }
     const holder = first<NotionDatabase>(
       db,
-      DMMF,
       'NotionDatabase',
       '"tenant" = ? AND "id" = ?',
       tenant,
@@ -944,7 +870,7 @@ async function movePage(
       { tenant, id },
     ),
   )
-  const block = first<NotionBlock>(db, DMMF, 'NotionBlock', '"tenant" = ? AND "id" = ?', tenant, id)
+  const block = first<NotionBlock>(db, 'NotionBlock', '"tenant" = ? AND "id" = ?', tenant, id)
   if (parentPage === null) {
     if (block !== null) matched(remove(db, 'NotionBlock', { tenant, id }))
   } else if (block === null || block.parentId !== parentPage) {
@@ -970,7 +896,6 @@ async function movePage(
   }
   const moved = first<NotionPage>(
     db,
-    DMMF,
     'NotionPage',
     '"tenant" = ? AND "id" = ?',
     tenant,
@@ -983,17 +908,17 @@ async function movePage(
 // per-tenant state, so they are fetched once here rather than by each handler:
 // the meta row (the fixture's old `defaults`), the tenant's minter, and the
 // parsed body.
-export async function createPageRoute(ctx: Ctx<C>): Promise<Reply> {
+export async function createPageRoute(ctx: Ctx): Promise<Reply> {
   const meta = await metaOf(ctx.sql, ctx.tenant)
   return createPage(ctx.sql, ctx.tenant, meta, ctx.minter, asObject(ctx.json()), apiVersion(ctx))
 }
 
-export async function updatePageRoute(ctx: Ctx<C>): Promise<Reply> {
+export async function updatePageRoute(ctx: Ctx): Promise<Reply> {
   const id = ctx.params.id ?? ''
   return updatePage(ctx.sql, ctx.tenant, id, asObject(ctx.json()), apiVersion(ctx))
 }
 
-export async function createDatabaseRoute(ctx: Ctx<C>): Promise<Reply> {
+export async function createDatabaseRoute(ctx: Ctx): Promise<Reply> {
   const meta = await metaOf(ctx.sql, ctx.tenant)
   return createDatabase(
     ctx.sql,
@@ -1005,7 +930,7 @@ export async function createDatabaseRoute(ctx: Ctx<C>): Promise<Reply> {
   )
 }
 
-export async function updateDatabaseRoute(ctx: Ctx<C>): Promise<Reply> {
+export async function updateDatabaseRoute(ctx: Ctx): Promise<Reply> {
   const meta = await metaOf(ctx.sql, ctx.tenant)
   const id = ctx.params.id ?? ''
   return updateDatabase(
@@ -1019,23 +944,23 @@ export async function updateDatabaseRoute(ctx: Ctx<C>): Promise<Reply> {
   )
 }
 
-export async function updateDataSourceRoute(ctx: Ctx<C>): Promise<Reply> {
+export async function updateDataSourceRoute(ctx: Ctx): Promise<Reply> {
   const meta = await metaOf(ctx.sql, ctx.tenant)
   const id = ctx.params.id ?? ''
   return updateDataSource(ctx.sql, ctx.tenant, meta, ctx.minter, id, asObject(ctx.json()))
 }
 
-export async function createDataSourceRoute(ctx: Ctx<C>): Promise<Reply> {
+export async function createDataSourceRoute(ctx: Ctx): Promise<Reply> {
   return createDataSource(ctx.sql, ctx.tenant, asObject(ctx.json()))
 }
 
-export async function movePageRoute(ctx: Ctx<C>): Promise<Reply> {
+export async function movePageRoute(ctx: Ctx): Promise<Reply> {
   const meta = await metaOf(ctx.sql, ctx.tenant)
   const id = ctx.params.id ?? ''
   return movePage(ctx.sql, ctx.tenant, meta, id, asObject(ctx.json()), apiVersion(ctx))
 }
 
-export async function appendChildrenRoute(ctx: Ctx<C>): Promise<Reply> {
+export async function appendChildrenRoute(ctx: Ctx): Promise<Reply> {
   const meta = await metaOf(ctx.sql, ctx.tenant)
   return appendChildren(
     ctx.sql,
@@ -1047,15 +972,15 @@ export async function appendChildrenRoute(ctx: Ctx<C>): Promise<Reply> {
   )
 }
 
-export async function deleteBlockRoute(ctx: Ctx<C>): Promise<Reply> {
+export async function deleteBlockRoute(ctx: Ctx): Promise<Reply> {
   return deleteBlock(ctx.sql, ctx.tenant, ctx.params.id ?? '')
 }
 
-export async function listCommentsRoute(ctx: Ctx<C>): Promise<Reply> {
+export async function listCommentsRoute(ctx: Ctx): Promise<Reply> {
   return listComments(ctx.sql, ctx.tenant, ctx.query)
 }
 
-export async function createCommentRoute(ctx: Ctx<C>): Promise<Reply> {
+export async function createCommentRoute(ctx: Ctx): Promise<Reply> {
   const meta = await metaOf(ctx.sql, ctx.tenant)
   return createComment(ctx.sql, ctx.tenant, meta, ctx.minter, asObject(ctx.json()))
 }
@@ -1063,7 +988,6 @@ export async function createCommentRoute(ctx: Ctx<C>): Promise<Reply> {
 async function deleteBlockTree(db: Db, tenant: string, id: string): Promise<void> {
   const children = select<NotionBlock>(
     db,
-    DMMF,
     'NotionBlock',
     '"tenant" = ? AND "parentId" = ?',
     tenant,
@@ -1075,17 +999,10 @@ async function deleteBlockTree(db: Db, tenant: string, id: string): Promise<void
 
 // `ntn pages edit --content` replaces a page's body wholesale, which the API
 // models as one typed operation rather than a block-by-block diff.
-export async function replaceMarkdown(ctx: Ctx<C>): Promise<Reply> {
+export async function replaceMarkdown(ctx: Ctx): Promise<Reply> {
   const id = ctx.params.id ?? ''
   const body = asObject(ctx.json())
-  const row = first<NotionPage>(
-    ctx.sql,
-    DMMF,
-    'NotionPage',
-    '"tenant" = ? AND "id" = ?',
-    ctx.tenant,
-    id,
-  )
+  const row = first<NotionPage>(ctx.sql, 'NotionPage', '"tenant" = ? AND "id" = ?', ctx.tenant, id)
   if (row === null) return notFound('page', id)
   if (body.type !== 'replace_content') {
     return apiError(400, 'validation_error', 'body.type should be "replace_content".')
@@ -1099,7 +1016,6 @@ export async function replaceMarkdown(ctx: Ctx<C>): Promise<Reply> {
   if (!Array.isArray(specs)) return specs
   const kept = select<NotionBlock>(
     ctx.sql,
-    DMMF,
     'NotionBlock',
     '"tenant" = ? AND "parentId" = ?',
     ctx.tenant,
@@ -1119,6 +1035,6 @@ export async function replaceMarkdown(ctx: Ctx<C>): Promise<Reply> {
   return markdownReply(id, lines)
 }
 
-export async function updateBlockRoute(ctx: Ctx<C>): Promise<Reply> {
+export async function updateBlockRoute(ctx: Ctx): Promise<Reply> {
   return updateBlock(ctx.sql, ctx.tenant, ctx.params.id ?? '', asObject(ctx.json()))
 }

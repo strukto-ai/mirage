@@ -19,7 +19,6 @@ import { announceFor, emit } from './announce.ts'
 import type { Announce } from './types.ts'
 import type { Arm, Fake, Runtime } from './base.ts'
 import { bindHost } from './bind.ts'
-import type { MinimalClient } from './db.ts'
 import { emptyRoot } from './fixture.ts'
 import { createKitServer, makeRuntime } from './http.ts'
 import { checkArgv, parseFixture, parseFixtureRoot, parseFlagPort, parsePort } from './port.ts'
@@ -37,11 +36,11 @@ export interface StartOptions {
   arms?: Record<string, number> | undefined
 }
 
-export interface Started<C extends MinimalClient> {
+export interface Started {
   endpoint: string
   port: number
   server: Server
-  runtime: Runtime<C>
+  runtime: Runtime
   // One line per listener, the HTTP endpoint first: it is the line the runners
   // parse and where /reset lives.
   announces: Announce[]
@@ -56,10 +55,7 @@ function armFlag(name: string): string {
 // In-process: a host that already has an event loop starts the fake on an
 // ephemeral port and gets a real teardown back. `close` disposes the pool as
 // well as the sockets, so a run leaves no SQLite files behind.
-export async function start<C extends MinimalClient>(
-  fake: Fake<C>,
-  opts: StartOptions,
-): Promise<Started<C>> {
+export async function start(fake: Fake, opts: StartOptions): Promise<Started> {
   const empty = opts.fixtureRoot === undefined ? emptyRoot(fake.config.service) : undefined
   const dropEmpty = (): void => {
     if (empty !== undefined) rmSync(empty, { recursive: true, force: true })
@@ -140,10 +136,7 @@ export async function start<C extends MinimalClient>(
 // never before. An argument outside the kit's flags, the fake's arms' and the
 // fake's own is refused before any port is taken, so a bad launch fails
 // without ever announcing.
-export async function serve<C extends MinimalClient>(
-  fake: Fake<C>,
-  argv: string[] = process.argv.slice(2),
-): Promise<Started<C>> {
+export async function serve(fake: Fake, argv: string[] = process.argv.slice(2)): Promise<Started> {
   const arms = fake.arms?.ports ?? {}
   checkArgv(argv, [...Object.keys(arms).map(armFlag), ...(fake.flags ?? [])])
   const ports: Record<string, number> = {}

@@ -33,8 +33,8 @@ def home() -> Path:
 
     ``SIMWORLD_HOME`` names it, from the caller's working directory
     when relative. Without one it is the folder beside this package in a
-    Mirage checkout, ``world/typescript``. It needs ``pnpm install`` and
-    ``pnpm run prisma:clients`` run in it once.
+    Mirage checkout, ``world/typescript``. It needs ``pnpm install`` run
+    in it once.
     """
     named = os.environ.get(HOME_ENV)
     if named:
@@ -139,8 +139,7 @@ def serve(
             raise RuntimeError(
                 f"{service} fake exited (status "
                 f"{process.wait(STOP_SECONDS)}) before it announced its "
-                f"origin; run pnpm install and pnpm run prisma:clients in "
-                f"{home()}"
+                f"origin; run pnpm install in {home()}"
             )
         origin = origin_of(line)
         if origin is None:

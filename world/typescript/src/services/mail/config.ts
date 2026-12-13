@@ -13,9 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { KitError, parseConfig, schemaBeside } from '../../kit/index.ts'
-import type { PrismaClient } from '../../generated/mail/index.js'
-
-export type C = PrismaClient
 
 // This fake serves no HTTP routes of its own: it speaks IMAP and SMTP on two
 // sockets of their own, and the kit's server answers only /reset and health.

@@ -22,12 +22,12 @@ export {
   authorityHost,
   bindHost,
 } from './bind.ts'
-export { clearTenants, deleteOrder, untenanted } from './clear.ts'
+export { clearTenants, untenanted } from './clear.ts'
 export { Clock, TICK_MS } from './clock.ts'
 export { parseConfig } from './config.ts'
 export type { KitConfig } from './config.ts'
-export { ClientPool, prepareTemplate } from './db.ts'
-export type { ClientCtor, MinimalClient, PoolOptions } from './db.ts'
+export { RunPool } from './db.ts'
+export type { PoolOptions } from './db.ts'
 export {
   FaultError,
   FixtureError,
@@ -73,18 +73,17 @@ export {
   TENANT_HEADER,
   TENANT_QUERY,
   checkName,
-  idWhere,
   resolveIdentity,
   resolveRun,
   resolveTenant,
   runId,
   splitRunPath,
-  tenantKeyName,
-  tenantWhere,
 } from './tenant.ts'
 export type { Headers } from './tenant.ts'
-export { SEQ_FIELD, delegateFor, delegateName, seedFixture } from './seed.ts'
-export type { Dmmf, DmmfField, DmmfModel, SeedOptions } from './seed.ts'
+export { counted, readSchema, tablesOf } from './schema.ts'
+export type { Column, Link, Table } from './schema.ts'
+export { SEQ_FIELD, seedFixture } from './seed.ts'
+export type { SeedOptions } from './seed.ts'
 export { serve, start } from './serve.ts'
 export type { StartOptions } from './serve.ts'
 export {
@@ -98,6 +97,7 @@ export {
   insert,
   matched,
   one,
+  open,
   remove,
   select,
   stmt,

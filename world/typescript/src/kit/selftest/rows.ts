@@ -60,9 +60,17 @@ export async function runRowsTests(): Promise<void> {
     const raw = await fetch(`${at}${ROWS_PATH}`, { method: 'PUT', body: '{"cards": [' })
     assert.equal(raw.status, 400, 'a body that is not JSON is the caller mistake')
 
+    const typed = [{ id: 'crd_t', boardId: 'brd_1', title: 7 }]
+    assert.equal((await put({ cards: typed })).status, 400, 'a text column takes text')
+    const short = [{ id: 'crd_s', title: 'no board' }]
+    assert.equal((await put({ cards: short })).status, 400, 'a row states its required columns')
+    assert.deepEqual(await titles(), ['fig'])
+
     const board = { id: 'brd_1', name: 'Main', cards: [{ id: 'crd_n', title: 'nested' }] }
     assert.equal((await put({ boards: [board] })).status, 200)
     assert.deepEqual(await titles(), ['nested'], 'nested children replace their own table too')
+    const twice = { ...board, cards: [{ id: 'crd_n', boardId: 'brd_2', title: 'nested' }] }
+    assert.equal((await put({ boards: [twice] })).status, 400, 'a nested row is under one parent')
     assert.equal((await put({ boards: [{ ...board, cards: [] }] })).status, 200)
     assert.deepEqual(
       await titles(),

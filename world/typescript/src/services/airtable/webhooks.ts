@@ -12,22 +12,21 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { AirtableWebhook } from '../../generated/airtable/index.js'
 import { all, exec, one } from '../../kit/index.ts'
 import type { Ctx, JsonValue, Reply } from '../../kit/index.ts'
 import { authenticate, baseFor, onlyQuery, requireIds } from './access.ts'
-import type { C } from './config.ts'
 import { WEBHOOK, hooksOf } from './payloads.ts'
 import { changeOne } from './store.ts'
 import { bodyOf, guard, invalidRequest, isObject, notFound, ok, refuse } from './wire.ts'
 import { mintId } from './writes.ts'
+import type { AirtableWebhook } from './rows.ts'
 
 // A webhook lives seven days from its creation unless refreshed, and a payloads
 // read answers at most fifty.
 const LIFETIME_MS = 7 * 24 * 60 * 60 * 1000
 const PAYLOADS_PAGE = 50
 
-async function hookFor(ctx: Ctx<C>, baseId: string) {
+async function hookFor(ctx: Ctx, baseId: string) {
   const hook = one<AirtableWebhook>(
     ctx.sql,
     `${WEBHOOK} WHERE tenant = ? AND id = ?`,
@@ -37,7 +36,7 @@ async function hookFor(ctx: Ctx<C>, baseId: string) {
   return hook !== null && hook.baseId === baseId ? hook : refuse(notFound())
 }
 
-export const createWebhook = guard(async (ctx: Ctx<C>): Promise<Reply> => {
+export const createWebhook = guard(async (ctx: Ctx): Promise<Reply> => {
   requireIds(ctx, [['base', 'app']])
   const who = await authenticate(ctx)
   onlyQuery(ctx, () => false)
@@ -62,7 +61,7 @@ export const createWebhook = guard(async (ctx: Ctx<C>): Promise<Reply> => {
   return ok({ id, macSecretBase64: Buffer.from(id).toString('base64'), expirationTime })
 })
 
-export const listWebhooks = guard(async (ctx: Ctx<C>): Promise<Reply> => {
+export const listWebhooks = guard(async (ctx: Ctx): Promise<Reply> => {
   requireIds(ctx, [['base', 'app']])
   const who = await authenticate(ctx)
   onlyQuery(ctx, () => false)
@@ -84,7 +83,7 @@ export const listWebhooks = guard(async (ctx: Ctx<C>): Promise<Reply> => {
   return ok({ webhooks })
 })
 
-export const deleteWebhook = guard(async (ctx: Ctx<C>): Promise<Reply> => {
+export const deleteWebhook = guard(async (ctx: Ctx): Promise<Reply> => {
   requireIds(ctx, [
     ['base', 'app'],
     ['hook', 'ach'],
@@ -109,7 +108,7 @@ function positive(raw: string | null, fallback: number): number {
   return Number(raw)
 }
 
-export const listPayloads = guard(async (ctx: Ctx<C>): Promise<Reply> => {
+export const listPayloads = guard(async (ctx: Ctx): Promise<Reply> => {
   requireIds(ctx, [
     ['base', 'app'],
     ['hook', 'ach'],

@@ -18,12 +18,10 @@ imports Mirage, so any client of the same APIs can use them.
 
 ```bash
 cd typescript && pnpm install
-cd ../world/typescript && pnpm run prisma:clients
 ```
 
-The first command installs the workspace, which this package is a member of.
-The second generates each service's database client into `src/generated/`.
-Node 24.15 or later.
+That installs the workspace, which this package is a member of. Node 24.15
+or later: the fakes keep their rows in the SQLite Node ships.
 
 ## Run one
 
@@ -77,7 +75,7 @@ per table and one row per line, the layout a Hugging Face dataset uses:
 ```
 
 Each service's `README.md` (`src/services/slack/README.md`) lists its tables
-and their columns, and is written from its `schema.prisma` by
+and their columns, and is written from its `schema.sql` by
 `pnpm run world readme`.
 
 | Rule                                                                       | Example                                    |
@@ -175,7 +173,6 @@ await fake.close()
 
 ```bash
 pnpm run world new acme --fixture-root ../../integ/fixtures
-pnpm run prisma:clients
 pnpm run world readme
 pnpm run world serve acme --fixture-root ../../integ/fixtures
 ```
@@ -183,15 +180,15 @@ pnpm run world serve acme --fixture-root ../../integ/fixtures
 `new` writes a working notes API to replace route by route with the
 vendor's own:
 
-| File                              | Role                                                                    |
-| --------------------------------- | ----------------------------------------------------------------------- |
-| `src/services/acme/schema.prisma` | The tables. Every model carries `tenant` and, if listed in order, `seq` |
-| `src/services/acme/config.ts`     | The service name, default port and how a tenant is found                |
-| `src/services/acme/routes.ts`     | One handler per vendor route; a route that writes says `write: true`    |
-| `src/services/acme/fake.ts`       | What the kit needs: config, client, routes, seed hooks                  |
-| `src/launcher/registry.ts`        | One line that makes the service startable                               |
-| `<fixture root>/acme/v1/`         | Its first world, one `notes.jsonl`                                      |
-| `src/services/acme/README.md`     | Its data format, written by `readme` and checked by the launcher test   |
+| File                           | Role                                                                                                |
+| ------------------------------ | --------------------------------------------------------------------------------------------------- |
+| `src/services/acme/schema.sql` | The tables, as the SQL that makes them. Every table carries `tenant` and, if listed in order, `seq` |
+| `src/services/acme/config.ts`  | The service name, default port and how a tenant is found                                            |
+| `src/services/acme/routes.ts`  | One handler per vendor route; a route that writes says `write: true`                                |
+| `src/services/acme/fake.ts`    | What the kit needs: config, routes, seed hooks                                                      |
+| `src/launcher/registry.ts`     | One line that makes the service startable                                                           |
+| `<fixture root>/acme/v1/`      | Its first world, one `notes.jsonl`                                                                  |
+| `src/services/acme/README.md`  | Its data format, written by `readme` and checked by the launcher test                               |
 
 A handler takes one `ctx`: `params`, `query`, `body`, `json()`, `tenant`,
 the run's database (`sql`), a `clock` and a `minter` for ids. It returns

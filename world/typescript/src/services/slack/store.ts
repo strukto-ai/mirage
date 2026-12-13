@@ -17,9 +17,8 @@ import { BYTES, all, bytes, exec, one, transaction } from '../../kit/index.ts'
 import { BOT_USER_ID } from './config.ts'
 import type { ChannelRow, FileRow, UserRow } from './wire.ts'
 
-// The run's file over node:sqlite (kit sql.ts), on the tables
-// prisma/slack.prisma declares. Rows come back with every column, as Prisma
-// returned them, booleans as booleans.
+// The run's file over node:sqlite (kit sql.ts), on the tables schema.sql
+// declares. Rows come back with every column, booleans as booleans.
 export type Db = DatabaseSync
 
 export interface MessageRow {
@@ -88,7 +87,7 @@ function toUser(row: Flags<UserRow, 'isBot' | 'deleted'>): UserRow {
   return { ...row, isBot: row.isBot === 1, deleted: row.deleted === 1 }
 }
 
-// Throws when nothing matched, as Prisma's update and delete did.
+// Throws when nothing matched.
 function changeOne(db: Db, sql: string, ...params: SQLInputValue[]): void {
   if (exec(db, sql, ...params) === 0) throw new Error('slack fake: no row matched')
 }
@@ -116,8 +115,7 @@ export interface ChannelFilter {
   isPrivate?: boolean
 }
 
-// Any of `filters`, none when there are none, as Prisma's `OR: []` matched
-// nothing.
+// Any of `filters`, none when there are none.
 export async function channelsMatching(
   db: Db,
   tenant: string,

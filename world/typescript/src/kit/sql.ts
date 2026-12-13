@@ -12,13 +12,27 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DatabaseSync, SQLInputValue, SQLOutputValue, StatementSync } from 'node:sqlite'
-import type { Dmmf, DmmfField } from './seed.ts'
+import { DatabaseSync } from 'node:sqlite'
+import type { SQLInputValue, SQLOutputValue, StatementSync } from 'node:sqlite'
+import { tablesOf } from './schema.ts'
+import type { Column, Table } from './schema.ts'
 
-// A fake's request path over node:sqlite rather than its Prisma client. Prisma
-// sends every query through its engine as JSON and decodes the rows back,
-// about 110us a read where SQLite itself takes 5; the run's file is the same,
-// so seeding, resets and the schema stay with Prisma, which runs them once.
+/**
+ * The database at `path`, opened the one way the kit opens any. A schema's
+ * FOREIGN KEY states which columns name another table's row, for the reader
+ * and the service's README; SQLite is told not to enforce it, so a service
+ * keeps or removes a child row as its vendor does.
+ *
+ * The file is this process's alone and is gone when it stops, so its rollback
+ * journal stays in memory and no write waits for the disk. Measured here: a
+ * one-row commit costs 269 us with SQLite's defaults and 18 us this way.
+ */
+export function open(path: string): DatabaseSync {
+  const db = new DatabaseSync(path, { enableForeignKeyConstraints: false })
+  db.exec('PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF')
+  return db
+}
+
 const STATEMENTS = new WeakMap<DatabaseSync, Map<string, StatementSync>>()
 const RUNS = new WeakMap<DatabaseSync, number>()
 
@@ -56,20 +70,15 @@ export function all<T>(db: DatabaseSync, sql: string, ...params: SQLInputValue[]
   return stmt(db, sql).all(...params) as T[]
 }
 
-/**
- * Run a statement that returns no rows, answering how many rows it changed.
- * Prisma's update and delete threw when that was none, and a store that keeps
- * the throw checks this.
- */
+/** Run a statement that returns no rows, answering how many rows it changed. */
 export function exec(db: DatabaseSync, sql: string, ...params: SQLInputValue[]): number {
   return Number(stmt(db, sql).run(...params).changes)
 }
 
 // node:sqlite binds an empty Uint8Array as NULL when nothing backs it, as is
-// true of one read back from SQLite or cut from an empty ArrayBuffer, where
-// Prisma stored an empty BLOB. A Bytes value is therefore written as BYTES
-// with the two parameters `bytes(value)` gives, so an empty value stays an
-// empty BLOB and only null is NULL.
+// true of one read back from SQLite or cut from an empty ArrayBuffer. A BLOB
+// value is therefore written as BYTES with the two parameters `bytes(value)`
+// gives, so an empty value stays an empty BLOB and only null is NULL.
 export const BYTES = "CASE WHEN ? THEN X'' ELSE ? END"
 
 /** The two parameters BYTES takes for `value`. */
@@ -84,30 +93,26 @@ function quoted(name: string): string {
   return `"${name.replaceAll('"', '""')}"`
 }
 
-// How one column is read back: a String through its bytes, a BigInt through
-// its text, a Boolean from 0 or 1, anything else as SQLite answers it.
+// How one column is read back: a TEXT through its bytes, a BIGINT through its
+// text, a BOOLEAN from 0 or 1, anything else as SQLite answers it.
 type Read = 'text' | 'wide' | 'flag' | 'plain'
 
-interface Column {
+interface Reader {
   name: string
   read: Read
 }
 
 interface Shape {
   head: string
-  columns: Column[]
+  columns: Reader[]
 }
 
-const SHAPES = new WeakMap<Dmmf, Map<string, Shape>>()
+const SHAPES = new WeakMap<Table, Shape>()
 
-function columnOf(field: DmmfField): string {
-  return field.dbName ?? field.name
-}
-
-function readOf(field: DmmfField): Read {
-  if (field.type === 'String') return 'text'
-  if (field.type === 'BigInt') return 'wide'
-  if (field.type === 'Boolean') return 'flag'
+function readOf(column: Column): Read {
+  if (column.type === 'TEXT') return 'text'
+  if (column.type === 'BIGINT') return 'wide'
+  if (column.type === 'BOOLEAN') return 'flag'
   return 'plain'
 }
 
@@ -118,30 +123,20 @@ function castName(name: string): string {
   return `${name}:read`
 }
 
-// The SELECT list for one model, worked out once per schema.
-function shapeOf(dmmf: Dmmf, model: string): Shape {
-  let byModel = SHAPES.get(dmmf)
-  if (byModel === undefined) {
-    byModel = new Map()
-    SHAPES.set(dmmf, byModel)
-  }
-  const known = byModel.get(model)
+// The SELECT list for one table, worked out once per connection.
+function shapeOf(db: DatabaseSync, name: string): Shape {
+  const table = tablesOf(db).find((t) => t.name === name)
+  if (table === undefined) throw new Error(`kit sql: no table ${name} in the schema`)
+  const known = SHAPES.get(table)
   if (known !== undefined) return known
-  const def = dmmf.datamodel.models.find((m) => m.name === model)
-  if (def === undefined) throw new Error(`kit sql: no model ${model} in the schema`)
-  const columns = def.fields
-    .filter((f) => f.kind === 'scalar' || f.kind === 'enum')
-    .map((f) => ({ name: columnOf(f), read: readOf(f) }))
-  const list = columns.map(({ name, read }) => {
-    if (read === 'text') return `CAST(${quoted(name)} AS BLOB) AS ${quoted(castName(name))}`
-    if (read === 'wide') return `CAST(${quoted(name)} AS TEXT) AS ${quoted(castName(name))}`
-    return quoted(name)
+  const columns = table.columns.map((c) => ({ name: c.name, read: readOf(c) }))
+  const list = columns.map(({ name: column, read }) => {
+    if (read === 'text') return `CAST(${quoted(column)} AS BLOB) AS ${quoted(castName(column))}`
+    if (read === 'wide') return `CAST(${quoted(column)} AS TEXT) AS ${quoted(castName(column))}`
+    return quoted(column)
   })
-  const shape = {
-    head: `SELECT ${list.join(', ')} FROM ${quoted(def.dbName ?? def.name)}`,
-    columns,
-  }
-  byModel.set(model, shape)
+  const shape = { head: `SELECT ${list.join(', ')} FROM ${quoted(name)}`, columns }
+  SHAPES.set(table, shape)
   return shape
 }
 
@@ -149,7 +144,7 @@ function shapeOf(dmmf: Dmmf, model: string): Shape {
 // stored string reads back unchanged.
 const UTF8 = new TextDecoder('utf-8', { ignoreBOM: true })
 
-function readBack(column: Column, raw: Record<string, SQLOutputValue>): Cell | bigint {
+function readBack(column: Reader, raw: Record<string, SQLOutputValue>): Cell | bigint {
   if (column.read === 'plain') return raw[column.name]
   if (column.read === 'flag') {
     const value = raw[column.name]
@@ -161,21 +156,20 @@ function readBack(column: Column, raw: Record<string, SQLOutputValue>): Cell | b
 }
 
 /**
- * The rows of `model` that `where` (the SQL after WHERE, with `?` marks)
- * selects, every scalar column as Prisma's findMany returned it and in the
- * schema's order: a Boolean back from 0 or 1 and a BigInt parsed from its
- * text, since a snowflake passes 2^53. A String is read as its bytes and
- * decoded, because node:sqlite ends a TEXT value at its first NUL. A name in
- * `where` reaches the stored column, never a cast.
+ * The rows of `table` that `where` (the SQL after WHERE, with `?` marks)
+ * selects, every column in the schema's order and as its type reads in
+ * JavaScript: a BOOLEAN back from 0 or 1 and a BIGINT parsed from its text,
+ * since a snowflake passes 2^53. A TEXT is read as its bytes and decoded,
+ * because node:sqlite ends a TEXT value at its first NUL. A name in `where`
+ * reaches the stored column, never a cast.
  */
 export function select<T>(
   db: DatabaseSync,
-  dmmf: Dmmf,
-  model: string,
+  table: string,
   where: string,
   ...params: Exclude<Cell, undefined>[]
 ): T[] {
-  const shape = shapeOf(dmmf, model)
+  const shape = shapeOf(db, table)
   const rows = all<Record<string, SQLOutputValue>>(
     db,
     `${shape.head} WHERE ${where}`,
@@ -230,10 +224,7 @@ export function transaction<T>(db: DatabaseSync, body: () => T): T {
   }
 }
 
-/**
- * Throw unless a write changed a row, as Prisma's update and delete threw when
- * their row was missing.
- */
+/** Throw unless a write changed a row. */
 export function matched(changed: number): void {
   if (changed === 0) throw new Error('kit sql: no row matched the write')
 }
@@ -241,12 +232,11 @@ export function matched(changed: number): void {
 /** The first row `select` would answer, or null. */
 export function first<T>(
   db: DatabaseSync,
-  dmmf: Dmmf,
-  model: string,
+  table: string,
   where: string,
   ...params: Exclude<Cell, undefined>[]
 ): T | null {
-  return select<T>(db, dmmf, model, `${where} LIMIT 1`, ...params)[0] ?? null
+  return select<T>(db, table, `${where} LIMIT 1`, ...params)[0] ?? null
 }
 
 // A plain parameter as SQLite takes it.
@@ -263,7 +253,7 @@ function placed(value: Exclude<Cell, undefined>): [string, SQLInputValue[]] {
 
 /**
  * Insert `row` into `table`, a column per key, answering its rowid. A key left
- * undefined takes the schema's default, as Prisma's create left it.
+ * undefined takes the schema's default.
  */
 export function insert(
   db: DatabaseSync,
@@ -287,26 +277,18 @@ export function insert(
   return Number(done.lastInsertRowid)
 }
 
-/**
- * Insert `row` into `model`'s table and read it back whole, defaults filled
- * in, as Prisma's create answered it.
- */
-export function create<T>(
-  db: DatabaseSync,
-  dmmf: Dmmf,
-  model: string,
-  row: Readonly<Record<string, Cell>>,
-): T {
-  const rowid = insert(db, model, row)
-  const made = first<T>(db, dmmf, model, 'rowid = ?', rowid)
-  if (made === null) throw new Error(`kit sql: a ${model} row vanished as it was written`)
+/** Insert `row` into `table` and read it back whole, defaults filled in. */
+export function create<T>(db: DatabaseSync, table: string, row: Readonly<Record<string, Cell>>): T {
+  const rowid = insert(db, table, row)
+  const made = first<T>(db, table, 'rowid = ?', rowid)
+  if (made === null) throw new Error(`kit sql: a ${table} row vanished as it was written`)
   return made
 }
 
 /**
  * Set the columns `set` names on the rows of `table` whose columns equal
  * `where`, answering how many rows changed. A key left undefined is left
- * alone, as Prisma's update and updateMany left it.
+ * alone.
  */
 export function update(
   db: DatabaseSync,
@@ -328,8 +310,7 @@ export function update(
     terms.push(`${quoted(name)} = ${mark}`)
     params.push(...bound)
   }
-  // With nothing to set, a no-op assignment still counts the rows matched, as
-  // Prisma's update with empty data still found (or missed) its row.
+  // With nothing to set, a no-op assignment still counts the rows matched.
   if (sets.length === 0) {
     const first = quoted(Object.keys(where)[0] ?? 'tenant')
     sets.push(`${first} = ${first}`)

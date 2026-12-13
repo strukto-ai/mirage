@@ -15,7 +15,6 @@
 import { randomUUID } from 'node:crypto'
 import { parseRange, rangeHeaderOf, route } from '../../kit/index.ts'
 import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
-import type { C } from './config.ts'
 import {
   deleteFolder,
   deleteObject,
@@ -40,15 +39,15 @@ import { SERVE_CHUNK_SIZE, serializeChunks, serializedOffsetOf, serveHash } from
 
 const BOOT = randomUUID().replace(/-/g, '').slice(0, 12)
 
-function bucketOf(ctx: Ctx<C>): string {
+function bucketOf(ctx: Ctx): string {
   return `${ctx.params.ns ?? ''}/${ctx.params.name ?? ''}`
 }
 
-function stamp(ctx: Ctx<C>): string {
+function stamp(ctx: Ctx): string {
   return ctx.clock.nowIso(false)
 }
 
-function headerOf(ctx: Ctx<C>, name: string): string {
+function headerOf(ctx: Ctx, name: string): string {
   const raw = ctx.headers[name]
   const one = Array.isArray(raw) ? raw[0] : raw
   return one ?? ''
@@ -58,7 +57,7 @@ function truthy(value: string | null): boolean {
   return value !== null && ['true', '1'].includes(value.toLowerCase())
 }
 
-async function tree(ctx: Ctx<C>): Promise<Reply> {
+async function tree(ctx: Ctx): Promise<Reply> {
   const bucket = bucketOf(ctx)
   const prefix = ctx.params.path ?? ''
   const recursive = truthy(ctx.query.get('recursive'))
@@ -91,14 +90,14 @@ function resolveHead(row: { content: Uint8Array }): Reply {
   }
 }
 
-async function resolveStat(ctx: Ctx<C>): Promise<Reply> {
+async function resolveStat(ctx: Ctx): Promise<Reply> {
   const row = await objectAt(ctx.sql, ctx.tenant, bucketOf(ctx), strip(ctx.params.path ?? ''))
   return row === null ? notFound() : resolveHead(row)
 }
 
 // The real Hub 302s to its CDN bridge and the client follows; serving the bytes
 // from here instead would leave the redirect path untested.
-async function resolveGet(ctx: Ctx<C>): Promise<Reply> {
+async function resolveGet(ctx: Ctx): Promise<Reply> {
   const row = await objectAt(ctx.sql, ctx.tenant, bucketOf(ctx), strip(ctx.params.path ?? ''))
   if (row === null) return notFound()
   const head = resolveHead(row)
@@ -115,7 +114,7 @@ async function resolveGet(ctx: Ctx<C>): Promise<Reply> {
 // here and stamps that ETag as the content token stat reports, so an answer
 // without it would pass every case by refetching each time. The clamp below
 // is for the rest of the window: a range running past EOF comes back short.
-async function cdn(ctx: Ctx<C>): Promise<Reply> {
+async function cdn(ctx: Ctx): Promise<Reply> {
   const hash = ctx.params.hash ?? ''
   const content = await xetFile(ctx.sql, hash)
   if (content === null) return { status: 404 }
@@ -143,9 +142,9 @@ const INVALID_PATHS = '✖ Invalid input\n  → at paths'
  * wearing a valid one's clothes.
  *
  * Args:
- *   ctx (Ctx<C>): the request being answered.
+ *   ctx (Ctx): the request being answered.
  */
-function requestedPaths(ctx: Ctx<C>): string[] | null {
+function requestedPaths(ctx: Ctx): string[] | null {
   if (ctx.body.length === 0) return []
   if (headerOf(ctx, 'content-type').includes('json')) {
     const body = ctx.json()
@@ -158,7 +157,7 @@ function requestedPaths(ctx: Ctx<C>): string[] | null {
   return named.length === 0 ? null : named
 }
 
-async function pathsInfo(ctx: Ctx<C>): Promise<Reply> {
+async function pathsInfo(ctx: Ctx): Promise<Reply> {
   const bucket = bucketOf(ctx)
   const asked = requestedPaths(ctx)
   if (asked === null) return { status: 400, body: { error: INVALID_PATHS } }
@@ -186,7 +185,7 @@ async function pathsInfo(ctx: Ctx<C>): Promise<Reply> {
 // content it described: after any restart the next write committed a file whose
 // bytes the fake had never received, and reads of it 404'd. A new url per
 // process is the honest statement that this is a new CAS.
-function xetToken(ctx: Ctx<C>): Reply {
+function xetToken(ctx: Ctx): Reply {
   return {
     status: 200,
     body: {
@@ -197,7 +196,7 @@ function xetToken(ctx: Ctx<C>): Reply {
   }
 }
 
-async function batch(ctx: Ctx<C>): Promise<Reply> {
+async function batch(ctx: Ctx): Promise<Reply> {
   const bucket = bucketOf(ctx)
   for (const line of ctx.body.toString('utf8').split('\n')) {
     if (line.trim() === '') continue
@@ -233,12 +232,12 @@ function casChunks(): Reply {
   return { status: 404 }
 }
 
-async function casXorb(ctx: Ctx<C>): Promise<Reply> {
+async function casXorb(ctx: Ctx): Promise<Reply> {
   await putXorb(ctx.sql, ctx.params.hash ?? '', ctx.body)
   return { status: 200, body: { was_inserted: true } }
 }
 
-async function casShard(ctx: Ctx<C>): Promise<Reply> {
+async function casShard(ctx: Ctx): Promise<Reply> {
   await registerShard(ctx.sql, ctx.body)
   return { status: 200, body: { result: 1 } }
 }
@@ -248,7 +247,7 @@ function casReconstructionV2(): Reply {
   return { status: 404 }
 }
 
-async function casReconstruction(ctx: Ctx<C>): Promise<Reply> {
+async function casReconstruction(ctx: Ctx): Promise<Reply> {
   const hash = ctx.params.hash ?? ''
   const content = await xetFile(ctx.sql, hash)
   if (content === null) return { status: 404 }
@@ -296,7 +295,7 @@ async function casReconstruction(ctx: Ctx<C>): Promise<Reply> {
 // The synthetic serialized xorb the reconstruction's fetch_info points at: the
 // same content re-cut into scheme-0 chunks, so a client that asks for a byte
 // range of the serialization gets exactly the chunks it was promised.
-async function casData(ctx: Ctx<C>): Promise<Reply> {
+async function casData(ctx: Ctx): Promise<Reply> {
   const content = await xetFile(ctx.sql, ctx.params.hash ?? '')
   if (content === null) return { status: 404 }
   // No Content-Range here: this body is the fake's own serialization, and the
@@ -304,29 +303,29 @@ async function casData(ctx: Ctx<C>): Promise<Reply> {
   return clampedReply(ctx.headers, serializeChunks(content), false)
 }
 
-export function hfRoutes(): KitRoute<C>[] {
+export function hfRoutes(): KitRoute[] {
   return [
     // HEAD is declared ahead of the GET it shares a path with, because the
     // router falls back to a GET route for a HEAD and these two answer
     // differently: a stat gets the headers, a fetch gets the redirect.
-    route<C>('HEAD', '/buckets/:ns/:name/resolve/*path', resolveStat),
-    route<C>('GET', '/buckets/:ns/:name/resolve/*path', resolveGet),
-    route<C>('GET', '/api/buckets/:ns/:name/tree/*path', tree),
-    route<C>('POST', '/api/buckets/:ns/:name/paths-info', pathsInfo),
-    route<C>('GET', '/api/buckets/:ns/:name/xet-read-token', xetToken),
-    route<C>('GET', '/api/buckets/:ns/:name/xet-write-token', xetToken),
-    route<C>('POST', '/api/buckets/:ns/:name/batch', batch, { write: true }),
-    route<C>('GET', '/cdn/:ns/:name/:hash', cdn),
+    route('HEAD', '/buckets/:ns/:name/resolve/*path', resolveStat),
+    route('GET', '/buckets/:ns/:name/resolve/*path', resolveGet),
+    route('GET', '/api/buckets/:ns/:name/tree/*path', tree),
+    route('POST', '/api/buckets/:ns/:name/paths-info', pathsInfo),
+    route('GET', '/api/buckets/:ns/:name/xet-read-token', xetToken),
+    route('GET', '/api/buckets/:ns/:name/xet-write-token', xetToken),
+    route('POST', '/api/buckets/:ns/:name/batch', batch, { write: true }),
+    route('GET', '/cdn/:ns/:name/:hash', cdn),
     // `:boot` is whatever nonce xetToken handed out. It is never read: it is
     // there to make the url the client caches under change when this process
     // does, and the routes have to accept it because the client builds every
     // CAS path by appending to that url. `/cas/data` is the fake's own link and
     // needs no nonce, and cannot be shadowed: no hash spells `shards`.
-    route<C>('GET', '/cas/:boot/v1/chunks/:prefix/:hash', casChunks),
-    route<C>('POST', '/cas/:boot/v1/xorbs/:prefix/:hash', casXorb, { write: true }),
-    route<C>('POST', '/cas/:boot/shards', casShard, { write: true }),
-    route<C>('GET', '/cas/:boot/v2/reconstructions/:hash', casReconstructionV2),
-    route<C>('GET', '/cas/:boot/v1/reconstructions/:hash', casReconstruction),
-    route<C>('GET', '/cas/data/:hash', casData),
+    route('GET', '/cas/:boot/v1/chunks/:prefix/:hash', casChunks),
+    route('POST', '/cas/:boot/v1/xorbs/:prefix/:hash', casXorb, { write: true }),
+    route('POST', '/cas/:boot/shards', casShard, { write: true }),
+    route('GET', '/cas/:boot/v2/reconstructions/:hash', casReconstructionV2),
+    route('GET', '/cas/:boot/v1/reconstructions/:hash', casReconstruction),
+    route('GET', '/cas/data/:hash', casData),
   ]
 }

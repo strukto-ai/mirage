@@ -14,7 +14,6 @@
 
 import { route, unroutedLine } from '../../kit/index.ts'
 import type { Ctx, KitHandler, KitRoute, Reply } from '../../kit/index.ts'
-import type { C } from './config.ts'
 import { config } from './config.ts'
 import {
   blockChildren,
@@ -55,16 +54,16 @@ import { completeUpload, createUpload, getUpload, listUploads, sendUpload } from
 // than as a first line in every handler. The kit's tenant fallback is
 // deliberately permissive (an unreadable vendor token asks for nothing and
 // gets the default tenant); Notion is not, and answers 401.
-function guarded(handler: KitHandler<C>): KitHandler<C> {
-  return async (ctx: Ctx<C>): Promise<Reply> => unauthorized(ctx) ?? (await handler(ctx))
+function guarded(handler: KitHandler): KitHandler {
+  return async (ctx: Ctx): Promise<Reply> => unauthorized(ctx) ?? (await handler(ctx))
 }
 
-function get(path: string, handler: KitHandler<C>): KitRoute<C> {
-  return route<C>('GET', path, guarded(handler))
+function get(path: string, handler: KitHandler): KitRoute {
+  return route('GET', path, guarded(handler))
 }
 
-function write(method: string, path: string, handler: KitHandler<C>): KitRoute<C> {
-  return route<C>(method, path, guarded(handler), { write: true })
+function write(method: string, path: string, handler: KitHandler): KitRoute {
+  return route(method, path, guarded(handler), { write: true })
 }
 
 // A path no route matches, answered the way live Notion answers one (a
@@ -76,12 +75,12 @@ function write(method: string, path: string, handler: KitHandler<C>): KitRoute<C
 // because reaching this route means the kit's `unrouted`, which normally
 // writes it and which CI greps for, never ran. Declared LAST, so every real
 // route wins.
-function catchAll(): KitRoute<C>[] {
+function catchAll(): KitRoute[] {
   return ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((method) =>
-    route<C>(
+    route(
       method,
       '/*rest',
-      guarded((ctx: Ctx<C>) => {
+      guarded((ctx: Ctx) => {
         process.stderr.write(`${unroutedLine(config.service, method, ctx.url.pathname)}\n`)
         return apiError(400, 'invalid_request_url', 'Invalid request URL.')
       }),
@@ -89,7 +88,7 @@ function catchAll(): KitRoute<C>[] {
   )
 }
 
-export function notionRoutes(): KitRoute<C>[] {
+export function notionRoutes(): KitRoute[] {
   return [
     get('/v1/users/me', whoami),
     get('/v1/users/:id', retrieveUser),
@@ -109,9 +108,9 @@ export function notionRoutes(): KitRoute<C>[] {
     // why it cannot be a GET, but it must not join the write queue either: the
     // kit already makes a read WAIT for pending writes without queueing behind
     // other reads, which is exactly what a query wants.
-    route<C>('POST', '/v1/search', guarded(search)),
-    route<C>('POST', '/v1/data_sources/:id/query', guarded(queryDataSource)),
-    route<C>('POST', '/v1/databases/:id/query', guarded(queryDatabase)),
+    route('POST', '/v1/search', guarded(search)),
+    route('POST', '/v1/data_sources/:id/query', guarded(queryDataSource)),
+    route('POST', '/v1/databases/:id/query', guarded(queryDatabase)),
     write('POST', '/v1/pages', createPageRoute),
     write('POST', '/v1/databases', createDatabaseRoute),
     write('PATCH', '/v1/databases/:id', updateDatabaseRoute),

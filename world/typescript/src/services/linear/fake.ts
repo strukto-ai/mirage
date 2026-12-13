@@ -12,14 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { Prisma, PrismaClient } from '../../generated/linear/index.js'
 import { route } from '../../kit/route.ts'
 import type { Ctx, KitRoute } from '../../kit/route.ts'
 import type { Fake } from '../../kit/base.ts'
-import type { Dmmf } from '../../kit/seed.ts'
 import type { Reply } from '../../kit/types.ts'
 import { config } from './config.ts'
-import type { C } from './config.ts'
 import { OPS, errorsReply } from './ops.ts'
 import { PyError, pyDict, pyStrOr } from './pyval.ts'
 import { afterSeed } from './seed.ts'
@@ -36,7 +33,7 @@ import { afterSeed } from './seed.ts'
 // one character long and the refusal named the wrong operation.
 const OP_RE = /(?:query|mutation)\s+([\p{L}\p{N}_]+)/u
 
-const graphql = async (ctx: Ctx<C>): Promise<Reply> => {
+const graphql = async (ctx: Ctx): Promise<Reply> => {
   // A body the old fake could not read was a crash, not a refusal: it called
   // request.json() and then .get() on the result, so an empty body, a
   // malformed one, and a JSON array all answered 500. The kit's envelope is
@@ -58,14 +55,10 @@ const graphql = async (ctx: Ctx<C>): Promise<Reply> => {
 // in the router. Serializing every GraphQL call is the cheap side of that
 // trade, and it is what keeps two concurrent issueCreates from minting the
 // same issue number.
-export const linearFake: Fake<C> = {
+export const linearFake: Fake = {
   config,
-  client: PrismaClient,
-  dmmf: Prisma.dmmf as unknown as Dmmf,
   defaultTenants: ['default'],
   seedRoots: { states: 'WorkflowState', members: 'User' },
-  afterSeed: async (db, tenant, _counts, _extras, _fixtureRoot, _epoch, sql): Promise<void> => {
-    await afterSeed(db, tenant, sql)
-  },
-  routes: (): KitRoute<C>[] => [route('POST', '/graphql', graphql, { write: true })],
+  afterSeed,
+  routes: (): KitRoute[] => [route('POST', '/graphql', graphql, { write: true })],
 }

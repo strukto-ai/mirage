@@ -62,7 +62,7 @@ runs:
     # Built here rather than downloaded from a bootstrap job, which held
     # every typescript-host job back by a minute and a half before it could
     # start. The build runs in the background while the rest of this setup
-    # does (Prisma clients, services, fakes; none imports a mirage package),
+    # does (services, fakes; none imports a mirage package),
     # and the last step collects it.
     - name: Start the mirage TypeScript build (background)
       if: ${{ inputs.build-packages == 'true' && inputs.typescript-build-artifact == '' }}
@@ -71,15 +71,6 @@ runs:
         integ/scripts/background.sh start typescript-build \
           'cd typescript && pnpm --filter @struktoai/mirage-core --filter @struktoai/mirage-node --filter @struktoai/mirage-browser build'
 
-    # Every kit fake imports a generated Prisma client out of
-    # world/typescript/src/generated/,
-    # which is gitignored, so all of them have to exist before any fake starts.
-    # One step rather than one per fake: letting a fake rely on an earlier
-    # fake's step to have generated its client couples the two by accident.
-    - name: Generate the fakes' Prisma clients
-      working-directory: world/typescript
-      shell: bash
-      run: pnpm run prisma:clients
     - name: Download TypeScript build outputs
       if: ${{ inputs.typescript-build-artifact != '' }}
       uses: actions/download-artifact@v4

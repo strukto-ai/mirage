@@ -25,7 +25,7 @@ import {
   serve,
   start,
 } from '../kit/index.ts'
-import type { Announce, Fake, JsonValue, MinimalClient } from '../kit/index.ts'
+import type { Announce, Fake, JsonValue } from '../kit/index.ts'
 import { KitError } from '../kit/errors.ts'
 import { SRC } from '../paths.ts'
 import { dataReadme } from '../readme.ts'
@@ -45,11 +45,9 @@ export interface EntryOpts {
 }
 
 // What the registry knows of one service: how the launcher starts it beside
-// others, how a command line starts it alone, the schema its template is
-// built from and the README.md that schema makes (a service off the kit has
-// neither).
+// others, how a command line starts it alone and the README.md its schema
+// makes (a service off the kit has none).
 export interface Service {
-  schema?: string
   readme?: () => string
   launch: (opts: EntryOpts) => Promise<Instance>
   serve: (argv: string[]) => Promise<void>
@@ -64,14 +62,10 @@ export function portOf(extras: Record<string, JsonValue>, key: string): number {
   return v
 }
 
-// A kit fake. `Fake<C>` is generic in its Prisma client, and those types differ
-// per service with no useful supertype, so a table holding them directly would
-// need a cast at every read. Closing over the concrete fake here erases the
-// parameter with no cast at all. A launcher entry names an arm's port
-// `<name>Port`, and one it does not name takes an ephemeral port.
-function kit<C extends MinimalClient>(fake: Fake<C>): Service {
+// A kit fake. A launcher entry names an arm's port `<name>Port`, and one it
+// does not name takes an ephemeral port.
+function kit(fake: Fake): Service {
   return {
-    schema: fake.config.schema,
     readme: () => dataReadme(fake),
     launch: async (o) => {
       const arms: Record<string, number> = {}
@@ -102,7 +96,7 @@ const WANDB_PORT = 5093
 const WANDB_TOKEN = 'WANDB_BASE_URL'
 
 // One line per service, each loading its fake only when asked for: a command
-// line that serves one fake imports that fake's generated client and no other.
+// line that serves one fake imports that fake and no other.
 // Every folder under services/ has a line here, which the launcher selftest
 // checks against the directory listing: a service added and forgotten here
 // could not be started at all, and nothing else would say so. notion is

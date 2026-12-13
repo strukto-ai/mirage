@@ -14,8 +14,6 @@
 
 import type { JsonValue, KitRoute, Reply } from '../../../kit/index.ts'
 import { route } from '../wire/route.ts'
-import type { Ctx } from '../../../kit/index.ts'
-import type { C } from '../store/client.ts'
 import { SYSTEM_LABELS } from '../store/state.ts'
 import type { GwsState } from '../store/state.ts'
 import type { GmailDraft, GmailLabel, GmailMessage } from '../store/types.ts'
@@ -33,8 +31,7 @@ import {
 } from './message.ts'
 import { b64url, b64urlDecode } from './mime.ts'
 import { editLabels, labelEdit, threadRoutes, trash, untrash } from './threads.ts'
-
-type GwsCtx = Ctx<GwsState>
+import type { GwsCtx } from '../wire/route.ts'
 
 const MISSING_RAW = "'raw' RFC822 payload is required."
 const NO_ENTITY = 'Requested entity was not found.'
@@ -241,7 +238,7 @@ function deleteMessage(ctx: GwsCtx): Reply {
   return noContent()
 }
 
-export function gmailRoutes(): KitRoute<C>[] {
+export function gmailRoutes(): KitRoute[] {
   return [
     ...threadRoutes(),
     route('GET', '/gmail/v1/users/me/labels', (ctx) =>

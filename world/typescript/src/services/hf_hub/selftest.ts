@@ -23,7 +23,6 @@ import { DEFAULT_TENANT } from '../../kit/tenant.ts'
 import type { JsonValue } from '../../kit/types.ts'
 import { start } from '../../kit/serve.ts'
 import type { Started } from '../../kit/serve.ts'
-import type { C } from './config.ts'
 import { hfHubFake } from './fake.ts'
 import { loadToolDoc } from './mcp.ts'
 import { PACKAGE, TSX, fixtures, serveArgv } from '../../paths.ts'
@@ -32,7 +31,7 @@ import { PACKAGE, TSX, fixtures, serveArgv } from '../../paths.ts'
 // the fake opens beside it, torn down together.
 async function startHfMcpServer(): Promise<{
   port: number
-  rest: Started<C>
+  rest: Started
   close: () => Promise<void>
 }> {
   const rest = await start(hfHubFake, { fixtureRoot: fixtures() })

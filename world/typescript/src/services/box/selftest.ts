@@ -18,9 +18,9 @@ import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import { ANNOUNCE_RE } from '../../kit/announce.ts'
+import { open } from '../../kit/sql.ts'
 import { PACKAGE, TSX, fixtures, serveArgv } from '../../paths.ts'
 
 const FIXTURES = fixtures()
@@ -368,7 +368,7 @@ async function main(): Promise<void> {
     const snapshot = await json(await fetch(`${fake.endpoint}/_kit/runs/default/snapshot`))
     const file = join(await mkdtemp(join(tmpdir(), 'box-selftest-')), 'run.db')
     await writeFile(file, Buffer.from(String(snapshot.db), 'base64'))
-    const edited = new DatabaseSync(file)
+    const edited = open(file)
     edited.prepare('UPDATE BoxItem SET sha1 = NULL WHERE id = ?').run(id)
     edited.close()
     const load = await fetch(`${fake.endpoint}/_kit/runs/default/load`, {

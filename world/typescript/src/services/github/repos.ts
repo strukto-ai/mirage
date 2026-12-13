@@ -13,11 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { count, create, first, insert, matched, remove, select, update } from '../../kit/index.ts'
-import type { GithubRelease, GithubRepo, GithubSubmodule } from '../../generated/github/index.js'
-import { DMMF, type Db } from './store.ts'
+import { type Db } from './store.ts'
 import type { Ctx, JsonValue, KitRoute } from '../../kit/index.ts'
 import { API_PREFIXES, DEFAULT_LOGIN, INSTALLATION_ACCOUNT, REPO_DATE } from './config.ts'
-import type { C } from './config.ts'
 import { commitHistory } from './compare.ts'
 import {
   EMPTY_PAGE,
@@ -45,7 +43,7 @@ import {
   repoLanguages,
   starsOf,
   allRepos,
-  perRepoModels,
+  perRepoTables,
   branchNames,
   commitList,
   commitsBySha,
@@ -73,6 +71,7 @@ import {
   withRepo,
 } from './http.ts'
 import type { Handler } from './http.ts'
+import type { GithubRelease, GithubRepo, GithubSubmodule } from './rows.ts'
 
 // An account's id, from its login alone so it is the same on every run:
 // FNV-1a, which spreads the bytes and protects nothing, as an id needs.
@@ -375,7 +374,6 @@ export async function repositoryNode(
     release: async ({ tagName }: { tagName: string }) => {
       const row = first<GithubRelease>(
         ctx.sql,
-        DMMF,
         'GithubRelease',
         `${where} AND "tagName" = ?`,
         ...at,
@@ -386,7 +384,6 @@ export async function repositoryNode(
     latestRelease: async () => {
       const rows = select<GithubRelease>(
         ctx.sql,
-        DMMF,
         'GithubRelease',
         `${where} ORDER BY "seq" DESC`,
         ...at,
@@ -524,9 +521,9 @@ async function nextRepoSeq(db: Db, tenant: string): Promise<number> {
   return rows.length === 0 ? 0 : Math.max(...rows.map((r) => r.seq)) + 1
 }
 
-export function repoRoutes(): KitRoute<C>[] {
-  return everywhere<C>(API_PREFIXES, (p) => [
-    route<C>(
+export function repoRoutes(): KitRoute[] {
+  return everywhere(API_PREFIXES, (p) => [
+    route(
       'GET',
       `${p}/user`,
       authed(() => ({
@@ -535,7 +532,7 @@ export function repoRoutes(): KitRoute<C>[] {
       })),
     ),
     // One account, by login in any case, the way GitHub reads one.
-    route<C>(
+    route(
       'GET',
       `${p}/users/:owner`,
       authed(async (ctx) => {
@@ -557,7 +554,7 @@ export function repoRoutes(): KitRoute<C>[] {
     // fake answers its own base URL, which never carried the Enterprise prefix,
     // and a template that suddenly gained one would send a client somewhere it
     // was not sent before.
-    route<C>('GET', p === '' ? '/' : `${p}/`, (ctx) => {
+    route('GET', p === '' ? '/' : `${p}/`, (ctx) => {
       const host = ctx.headers.host ?? '127.0.0.1'
       // Every url in this map is one the client is expected to follow, so the
       // run rides them too. This is the API root: a scoped client that starts
@@ -581,7 +578,7 @@ export function repoRoutes(): KitRoute<C>[] {
     // One GitHub App installation, on INSTALLATION_ACCOUNT. Its token is
     // minted for any App JWT: the fake checks the JWT's shape, not its
     // signature, and the token lasts an hour, as the vendor's does.
-    route<C>('POST', `${p}/app/installations/:id/access_tokens`, (ctx) => {
+    route('POST', `${p}/app/installations/:id/access_tokens`, (ctx) => {
       const jwt = /^bearer [\w-]+\.[\w-]+\.[\w-]+$/i
       if (!jwt.test(String(ctx.headers.authorization ?? ''))) {
         return fail(401, 'A JSON web token could not be decoded')
@@ -599,7 +596,7 @@ export function repoRoutes(): KitRoute<C>[] {
     }),
     // The repositories that installation reaches, which is how a client with
     // an installation token, which cannot ask /user, learns whose they are.
-    route<C>(
+    route(
       'GET',
       `${p}/installation/repositories`,
       authed(async (ctx) => {
@@ -613,24 +610,24 @@ export function repoRoutes(): KitRoute<C>[] {
         }
       }),
     ),
-    route<C>('GET', `${p}/user/repos`, authed(listRepos)),
-    route<C>('GET', `${p}/users/:owner/repos`, authed(listRepos)),
-    route<C>('GET', `${p}/orgs/:owner/repos`, authed(listRepos)),
-    route<C>('POST', `${p}/user/repos`, authed(createRepo), { write: true }),
-    route<C>('POST', `${p}/orgs/:owner/repos`, authed(createRepo), { write: true }),
-    route<C>(
+    route('GET', `${p}/user/repos`, authed(listRepos)),
+    route('GET', `${p}/users/:owner/repos`, authed(listRepos)),
+    route('GET', `${p}/orgs/:owner/repos`, authed(listRepos)),
+    route('POST', `${p}/user/repos`, authed(createRepo), { write: true }),
+    route('POST', `${p}/orgs/:owner/repos`, authed(createRepo), { write: true }),
+    route(
       'GET',
       `${p}/repos/:owner/:repo`,
       publicRead(
         withRepo(async (c, r) => ({ status: 200, body: await repoJson(c.sql, c.tenant, r) })),
       ),
     ),
-    route<C>('PATCH', `${p}/repos/:owner/:repo`, authed(updateRepo), { write: true }),
-    route<C>('GET', `${p}/repos/:owner/:repo/topics`, repoTopics),
-    route<C>('PUT', `${p}/repos/:owner/:repo/topics`, setRepoTopics, { write: true }),
-    route<C>('DELETE', `${p}/repos/:owner/:repo`, authed(deleteRepo), { write: true }),
-    route<C>('POST', `${p}/repos/:owner/:repo/forks`, authed(forkRepo), { write: true }),
-    route<C>(
+    route('PATCH', `${p}/repos/:owner/:repo`, authed(updateRepo), { write: true }),
+    route('GET', `${p}/repos/:owner/:repo/topics`, repoTopics),
+    route('PUT', `${p}/repos/:owner/:repo/topics`, setRepoTopics, { write: true }),
+    route('DELETE', `${p}/repos/:owner/:repo`, authed(deleteRepo), { write: true }),
+    route('POST', `${p}/repos/:owner/:repo/forks`, authed(forkRepo), { write: true }),
+    route(
       'GET',
       `${p}/repos/:owner/:repo/branches`,
       authed(
@@ -642,7 +639,7 @@ export function repoRoutes(): KitRoute<C>[] {
         }),
       ),
     ),
-    route<C>(
+    route(
       'GET',
       `${p}/repos/:owner/:repo/branches/:branch`,
       authed(
@@ -654,7 +651,7 @@ export function repoRoutes(): KitRoute<C>[] {
         }),
       ),
     ),
-    route<C>(
+    route(
       'GET',
       `${p}/repos/:owner/:repo/commits`,
       authed(
@@ -711,7 +708,7 @@ interface NewRepo {
 
 /** One new repository under `owner`, or null when the name is taken. */
 async function addRepo(
-  ctx: Ctx<C>,
+  ctx: Ctx,
   owner: string,
   name: string,
   fields: NewRepo,
@@ -727,7 +724,7 @@ async function addRepo(
     updated_at: '2026-01-01T00:00:00Z',
     pushed_at: '2026-01-01T00:00:00Z',
   }
-  const created = create<GithubRepo>(ctx.sql, DMMF, 'GithubRepo', {
+  const created = create<GithubRepo>(ctx.sql, 'GithubRepo', {
     tenant: ctx.tenant,
     fullName,
     owner,
@@ -768,7 +765,7 @@ const createRepo: Handler = async (ctx) => {
 }
 
 /** GraphQL's `createRepository`, on the same rows as the REST route. */
-export function createRepositoryRoot(ctx: Ctx<C>) {
+export function createRepositoryRoot(ctx: Ctx) {
   return async ({
     input,
   }: {
@@ -888,7 +885,6 @@ const updateRepo: Handler = authed(
       )
       current = first<GithubRepo>(
         ctx.sql,
-        DMMF,
         'GithubRepo',
         '"tenant" = ? AND "fullName" = ?',
         ctx.tenant,
@@ -931,7 +927,7 @@ const setRepoTopics: Handler = authed(
 async function renameRepo(db: Db, tenant: string, repo: RepoRow, name: string): Promise<RepoRow> {
   const to = `${repo.owner}/${name}`
   const from = repo.fullName
-  const created = create<GithubRepo>(db, DMMF, 'GithubRepo', {
+  const created = create<GithubRepo>(db, 'GithubRepo', {
     tenant,
     fullName: to,
     owner: repo.owner,
@@ -944,13 +940,12 @@ async function renameRepo(db: Db, tenant: string, repo: RepoRow, name: string): 
     pagesJson: repo.pagesJson,
     seq: repo.seq,
   }) as RepoRow
-  // Derived from the schema, not listed here. Every relation to GithubRepo is
-  // required and none cascades, so a table left behind is not a silent orphan,
-  // it is a 500 on the delete below. That list went stale twice, once for
-  // GithubStagedTree and once for GithubBranch, so it is no longer written
-  // down: `perRepoModels` reads the DMMF, and a model added to the schema is
+  // Derived from the schema, not listed here. A table left behind would keep
+  // rows under a repository that no longer exists. That list went stale twice,
+  // once for GithubStagedTree and once for GithubBranch, so it is no longer
+  // written down: `perRepoTables` reads the schema, and a table added to it is
   // moved without anyone remembering to say so.
-  for (const model of perRepoModels()) {
+  for (const model of perRepoTables()) {
     update(db, model, { repo: to }, { tenant, repo: from })
   }
   matched(remove(db, 'GithubRepo', { tenant, fullName: from }))
@@ -1005,7 +1000,7 @@ async function dropRepo(db: Db, tenant: string, repo: RepoRow): Promise<void> {
   // scoped reset derives its order rather than declaring one. A staged entry
   // and a staged directory carry their repository, so the walk reaches them
   // too, and never another repository's rows under the same tree sha.
-  for (const model of perRepoModels()) {
+  for (const model of perRepoTables()) {
     remove(db, model, where)
   }
   matched(remove(db, 'GithubRepo', { tenant, fullName }))
@@ -1024,7 +1019,7 @@ const forkRepo: Handler = authed(
     const existing = await repoByName(ctx.sql, ctx.tenant, fullName)
     if (existing !== null)
       return { status: 202, body: await repoJson(ctx.sql, ctx.tenant, existing) }
-    const fork = create<GithubRepo>(ctx.sql, DMMF, 'GithubRepo', {
+    const fork = create<GithubRepo>(ctx.sql, 'GithubRepo', {
       tenant: ctx.tenant,
       fullName,
       owner,
@@ -1088,7 +1083,6 @@ const forkRepo: Handler = authed(
     }
     const subs = select<GithubSubmodule>(
       ctx.sql,
-      DMMF,
       'GithubSubmodule',
       '"tenant" = ? AND "repo" = ? ORDER BY "path" ASC',
       ctx.tenant,

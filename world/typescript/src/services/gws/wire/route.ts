@@ -12,16 +12,21 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { Prisma } from '../../../generated/gws/index.js'
 import { RouteError } from '../../../kit/index.ts'
-import type { Ctx, Dmmf, KitHandler, KitRoute, Reply } from '../../../kit/index.ts'
+import type { Ctx, KitHandler, KitRoute, Reply } from '../../../kit/index.ts'
 import { refuseAccess } from '../drive/access.ts'
 import { dropState, flushedRows, installFlushed, withState } from '../store/cache.ts'
-import type { C } from '../store/client.ts'
 import { loadState } from '../store/load.ts'
 import { saveState } from '../store/save.ts'
 import type { GwsState } from '../store/state.ts'
 import { header } from './reply.ts'
+
+// A handler's context: the kit's, with the tenant's world as `db`.
+export interface GwsCtx extends Ctx {
+  db: GwsState
+}
+
+export type GwsHandler = (ctx: GwsCtx) => Promise<Reply> | Reply
 
 // gws's own path compiler, because the kit's differs from the regexes this
 // fake is a port of in two ways that are both observable.
@@ -49,8 +54,6 @@ const CLASSES: Record<ParamClass, string> = {
 const PARAM_RE = /:([A-Za-z_][A-Za-z0-9_]*)/g
 const ESCAPE_RE = /[.*+?^${}()|[\]\\]/g
 
-const DMMF = Prisma.dmmf as unknown as Dmmf
-
 // A key that ends in an address is that person's, in a world several share.
 const KEY_HOLDER = /([^\s:]+@[^\s:]+)$/
 
@@ -61,7 +64,7 @@ export interface RouteOpts {
 
 // The store boundary, and the only place it exists. A handler is written
 // against GwsState -- the whole tenant world in the shapes the renderers read
-// -- and this is what turns one into a Prisma request: take the world, call,
+// -- and this is what turns one into a stored request: take the world, call,
 // and on a write route flush after. Wrapping in `route()` rather than in each
 // handler is what keeps the port from touching 38 call sites, and it means a
 // route CANNOT forget the flush, because declaring `write: true` is the same
@@ -75,13 +78,8 @@ export interface RouteOpts {
 // true of every route today, and it is checked rather than trusted. Cached,
 // such a mutation would survive in a world that never reaches the file, so a
 // mismatch evicts as well as complaining.
-function stateful(
-  method: string,
-  path: string,
-  handler: KitHandler<GwsState>,
-  write: boolean,
-): KitHandler<C> {
-  return async (ctx: Ctx<C>): Promise<Reply> => {
+function stateful(method: string, path: string, handler: GwsHandler, write: boolean): KitHandler {
+  return async (ctx: Ctx): Promise<Reply> => {
     const st = await withState(ctx.sql, ctx.tenant, () => loadState(ctx.sql, ctx.tenant))
     // Set beside the handler, which runs to its end before another request's.
     st.viewer = KEY_HOLDER.exec(header(ctx.headers, 'authorization'))?.[1]
@@ -93,13 +91,7 @@ function stateful(
     try {
       const reply = await handler({ ...ctx, db: st })
       if (write) {
-        const rows = await saveState(
-          ctx.sql,
-          DMMF,
-          ctx.tenant,
-          st,
-          flushedRows(ctx.sql, ctx.tenant),
-        )
+        const rows = await saveState(ctx.sql, ctx.tenant, st, flushedRows(ctx.sql, ctx.tenant))
         // The rows now say what this world says, so it becomes the cached
         // one and every load still in flight is stale; see `Cached`.
         installFlushed(ctx.sql, ctx.tenant, st, rows)
@@ -155,9 +147,9 @@ function fingerprint(st: GwsState): number {
 export function route(
   method: string,
   path: string,
-  handler: KitHandler<GwsState>,
+  handler: GwsHandler,
   opts: RouteOpts = {},
-): KitRoute<C> {
+): KitRoute {
   if (!path.startsWith('/')) throw new RouteError(`route path must start with /: ${path}`)
   const params: string[] = []
   const classes = opts.classes ?? {}

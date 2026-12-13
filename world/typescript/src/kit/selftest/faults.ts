@@ -18,6 +18,7 @@ import type { FaultReport } from '../fault.ts'
 import { start } from '../serve.ts'
 import type { JsonValue } from '../types.ts'
 import { FIXTURES, selftestFake } from './fake.ts'
+import { count } from '../sql.ts'
 
 export async function runFaultTests(): Promise<void> {
   const started = await start(selftestFake, { fixtureRoot: FIXTURES })
@@ -96,7 +97,8 @@ export async function runFaultTests(): Promise<void> {
         },
       ],
     })
-    const before = await runtime.pool.client('a').card.count({ where: { tenant: 's1' } })
+    const stored = (): number => count(runtime.pool.sql('a'), 'Card', 'tenant = ?', 's1')
+    const before = stored()
     const write = await fetch(under('a', '/boards/brd_1/cards'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-mirage-tenant': 's1' },
@@ -104,11 +106,7 @@ export async function runFaultTests(): Promise<void> {
     })
     assert.equal(write.status, 503)
     assert.deepEqual(await write.json(), { message: 'later' })
-    assert.equal(
-      await runtime.pool.client('a').card.count({ where: { tenant: 's1' } }),
-      before,
-      'a faulted write never reaches its handler',
-    )
+    assert.equal(stored(), before, 'a faulted write never reaches its handler')
 
     await arm('a', {
       plans: [{ method: 'GET', route: '/boards/:board/cards', delay_ms: 5_000 }],

@@ -16,7 +16,6 @@ import { route } from '../wire/route.ts'
 import type { RouteOpts } from '../wire/route.ts'
 import type { KitRoute } from '../../../kit/index.ts'
 import { createDriveItem } from '../drive/item.ts'
-import type { C } from '../store/client.ts'
 import { asObj, asObjArr } from '../wire/json.ts'
 import { DOC_MIME } from '../wire/mime.ts'
 import { NOT_FOUND, idVerbOf, ok, unknownRoute } from '../wire/reply.ts'
@@ -32,7 +31,7 @@ function wantsTabs(url: URL): boolean {
 // The old fake spelled a document id `[^/:]+`.
 const ID: RouteOpts = { classes: { id: 'id' } }
 
-export function docsRoutes(): KitRoute<C>[] {
+export function docsRoutes(): KitRoute[] {
   return [
     route(
       'POST',

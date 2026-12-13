@@ -287,7 +287,8 @@ export class Run {
 
   /**
    * Run one SQL statement on the run's database, for a stored state no
-   * vendor request makes.
+   * vendor request makes. The schema's foreign keys are not enforced, as in
+   * the server.
    *
    * The run is loaded back from the result, which starts its kit state
    * afresh: a recording of its requests stops.
@@ -302,7 +303,7 @@ export class Run {
     try {
       const file = join(dir, 'run.db')
       writeFileSync(file, Buffer.from(snapshot.db, 'base64'))
-      const db = new DatabaseSync(file)
+      const db = new DatabaseSync(file, { enableForeignKeyConstraints: false })
       try {
         db.prepare(sql).run(...params)
       } finally {

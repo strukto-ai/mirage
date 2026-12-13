@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { SQLInputValue } from 'node:sqlite'
-import { BYTES, bytes, deleteOrder, stmt, transaction } from '../../../kit/index.ts'
-import type { Dmmf, DmmfModel } from '../../../kit/index.ts'
+import { BYTES, bytes, counted, stmt, tablesOf, transaction } from '../../../kit/index.ts'
+import type { Table } from '../../../kit/index.ts'
 import type { Db } from './client.ts'
 import type { GwsState } from './state.ts'
 import type { DocTab } from './types.ts'
@@ -47,7 +47,7 @@ import type { DocTab } from './types.ts'
 // Writes are batched, which is only possible because no table
 // here is keyed by an autoincrement the next table has to read back. That is
 // what SheetCell naming its tab by (spreadsheet, sheetId) and SlideElement
-// naming its slide by (presentation, objectId) buy; see services/gws/schema.prisma.
+// naming its slide by (presentation, objectId) buy; see services/gws/schema.sql.
 //
 // The whole flush runs in ONE transaction. A write handler that throws half
 // way is answered as a 500 either way, but without the transaction it would
@@ -55,39 +55,31 @@ import type { DocTab } from './types.ts'
 // partly nothing at all, which the next request would serve as if it were
 // real. Every statement is built first and the transaction runs them without
 // yielding: the run's node:sqlite connection is shared, so a read awaited in
-// the middle would run inside it and see half a world. `relationMode =
-// "prisma"` checks a required relation only from the client, and a row that
-// is deleted here and inserted again in the same transaction is never missing
+// the middle would run inside it and see half a world. Nothing checks a
+// row's parent as it is written, and a row that is deleted here and inserted
+// again in the same transaction is never missing
 // once it commits.
 export async function saveState(
   db: Db,
-  dmmf: Dmmf,
   tenant: string,
   st: GwsState,
   flushed?: Rows,
 ): Promise<Rows> {
   const rows = buildRows(tenant, st)
+  const tables = tablesOf(db)
   const statements: Statement[] = []
   if (flushed === undefined) {
-    // clearTenants, in its order, as statements of this transaction.
-    for (const name of deleteOrder(dmmf)) {
-      const def = modelOf(dmmf, name)
-      statements.push({
-        sql: `DELETE FROM ${quoted(def.dbName ?? def.name)} WHERE ${column(def, 'tenant')} = ?`,
-        params: [tenant],
-      })
-    }
-    for (const [name, model] of TABLES) {
-      statements.push(...insert(modelOf(dmmf, model), rows[name]))
-    }
+    // Every table cleared of the tenant, as statements of this transaction.
+    for (const table of tables) statements.push(...remove(table, tenant, 'all'))
+    for (const [name, model] of TABLES) statements.push(...insert(model, rows[name]))
   } else {
     const inserts: Statement[] = []
     for (const [name, model] of TABLES) {
-      const def = modelOf(dmmf, model)
-      const change = diffTable(def, flushed[name], rows[name])
+      const table = tableNamed(tables, model)
+      const change = diffTable(table, flushed[name], rows[name])
       if (change === null) continue
-      statements.push(...remove(def, tenant, change.gone), ...renumber(def, change.moved))
-      inserts.push(...insert(def, change.put))
+      statements.push(...remove(table, tenant, change.gone), ...renumber(table, change.moved))
+      inserts.push(...insert(model, change.put))
     }
     statements.push(...inserts)
   }
@@ -152,25 +144,15 @@ export const TABLES: readonly (readonly [keyof Rows, string])[] = [
 
 const SEQ = 'seq'
 
-function modelOf(dmmf: Dmmf, name: string): DmmfModel {
-  const model = dmmf.datamodel.models.find((m) => m.name === name)
-  if (model === undefined) throw new Error(`gws store: no model ${name} in the schema`)
-  return model
+function tableNamed(tables: readonly Table[], name: string): Table {
+  const table = tables.find((t) => t.name === name)
+  if (table === undefined) throw new Error(`gws store: no table ${name} in the schema`)
+  return table
 }
 
-function keyOf(model: DmmfModel): readonly string[] {
-  return model.primaryKey?.fields ?? model.fields.filter((f) => f.isId === true).map((f) => f.name)
-}
-
-function rowKeyed(model: DmmfModel): boolean {
-  const generated = model.fields.some(
-    (f) =>
-      f.isId === true &&
-      typeof f.default === 'object' &&
-      'name' in f.default &&
-      f.default.name === 'autoincrement',
-  )
-  return !generated && model.fields.some((f) => f.name === SEQ)
+function rowKeyed(table: Table): boolean {
+  const numbered = table.columns.some((c) => counted(table, c))
+  return !numbered && table.columns.some((c) => c.name === SEQ)
 }
 
 function sameExcept(a: Row, b: Row, skip: string | null): boolean {
@@ -185,15 +167,15 @@ function sameExcept(a: Row, b: Row, skip: string | null): boolean {
   return true
 }
 
-function diffTable(model: DmmfModel, before: readonly Row[], after: readonly Row[]): Change | null {
-  if (!rowKeyed(model)) {
+function diffTable(table: Table, before: readonly Row[], after: readonly Row[]): Change | null {
+  if (!rowKeyed(table)) {
     const same =
       before.length === after.length && after.every((r, i) => sameExcept(before[i]!, r, null))
     return same ? null : { gone: 'all', moved: [], put: after }
   }
   // Every row of one flush is the same tenant's, so the tenant is left out of
   // the identity, and a key that is then one column is used as it is.
-  const key = keyOf(model).filter((f) => f !== 'tenant')
+  const key = table.key.filter((f) => f !== 'tenant')
   const only = key.length === 1 ? key[0]! : null
   const identity = (r: Row): unknown =>
     only === null ? JSON.stringify(key.map((f) => r[f])) : r[only]
@@ -219,11 +201,6 @@ function quoted(name: string): string {
   return `"${name.replaceAll('"', '""')}"`
 }
 
-function column(model: DmmfModel, field: string): string {
-  const def = model.fields.find((f) => f.name === field)
-  return quoted(def?.dbName ?? field)
-}
-
 const DELETE_BATCH = 200
 
 // A key or seq value as SQLite takes it: the world holds strings, numbers
@@ -232,48 +209,47 @@ function param(value: unknown): SQLInputValue {
   return typeof value === 'boolean' ? (value ? 1 : 0) : (value as SQLInputValue)
 }
 
-function remove(model: DmmfModel, tenant: string, gone: Change['gone']): Statement[] {
-  const table = quoted(model.dbName ?? model.name)
+function remove(table: Table, tenant: string, gone: Change['gone']): Statement[] {
+  const name = quoted(table.name)
   if (gone === 'all') {
-    return [{ sql: `DELETE FROM ${table} WHERE ${column(model, 'tenant')} = ?`, params: [tenant] }]
+    return [{ sql: `DELETE FROM ${name} WHERE "tenant" = ?`, params: [tenant] }]
   }
-  const key = keyOf(model)
-  const columns = key.map((f) => column(model, f)).join(', ')
+  const key = table.key
+  const columns = key.map(quoted).join(', ')
   const tuple = `(${key.map(() => '?').join(', ')})`
   const out: Statement[] = []
   for (let offset = 0; offset < gone.length; offset += DELETE_BATCH) {
     const batch = gone.slice(offset, offset + DELETE_BATCH)
     out.push({
-      sql: `DELETE FROM ${table} WHERE (${columns}) IN (VALUES ${batch.map(() => tuple).join(', ')})`,
+      sql: `DELETE FROM ${name} WHERE (${columns}) IN (VALUES ${batch.map(() => tuple).join(', ')})`,
       params: batch.flatMap((r) => key.map((f) => param(r[f]))),
     })
   }
   return out
 }
 
-function renumber(model: DmmfModel, moved: readonly Row[]): Statement[] {
-  const key = keyOf(model)
-  const where = key.map((f) => `${column(model, f)} = ?`).join(' AND ')
-  const sql = `UPDATE ${quoted(model.dbName ?? model.name)} SET ${column(model, SEQ)} = ? WHERE ${where}`
+function renumber(table: Table, moved: readonly Row[]): Statement[] {
+  const key = table.key
+  const where = key.map((f) => `${quoted(f)} = ?`).join(' AND ')
+  const sql = `UPDATE ${quoted(table.name)} SET ${quoted(SEQ)} = ? WHERE ${where}`
   return moved.map((row) => ({
     sql,
     params: [param(row[SEQ]), ...key.map((f) => param(row[f]))],
   }))
 }
 
-// createMany, one prepared INSERT per row: a field the row leaves undefined
-// takes its column default, as it did there, and Bytes go through BYTES.
-function insert(model: DmmfModel, rows: readonly Row[]): Statement[] {
+// One prepared INSERT per row: a column the row leaves undefined takes its
+// default, and bytes go through BYTES.
+function insert(table: string, rows: readonly Row[]): Statement[] {
   if (rows.length === 0) return []
-  if (model.name === 'SheetCell') return insertCells(rows)
-  const table = quoted(model.dbName ?? model.name)
+  if (table === 'SheetCell') return insertCells(rows)
   return rows.map((row) => {
     const columns: string[] = []
     const marks: string[] = []
     const params: SQLInputValue[] = []
     for (const [field, value] of Object.entries(row)) {
       if (value === undefined) continue
-      columns.push(column(model, field))
+      columns.push(quoted(field))
       if (value instanceof Uint8Array) {
         marks.push(BYTES)
         params.push(...bytes(value))
@@ -283,7 +259,7 @@ function insert(model: DmmfModel, rows: readonly Row[]): Statement[] {
       }
     }
     return {
-      sql: `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${marks.join(', ')})`,
+      sql: `INSERT INTO ${quoted(table)} (${columns.join(', ')}) VALUES (${marks.join(', ')})`,
       params,
     }
   })
@@ -495,8 +471,8 @@ export interface Rows {
   contactGroups: { tenant: string; id: string; name: string; updated: string; seq: number }[]
 }
 
-// Prisma types a Bytes column as `Uint8Array<ArrayBuffer>` where Node's Buffer
-// is `Uint8Array<ArrayBufferLike>`, which is wider by exactly SharedArrayBuffer.
+// A row types its bytes as `Uint8Array<ArrayBuffer>` where Node's Buffer is
+// `Uint8Array<ArrayBufferLike>`, which is wider by exactly SharedArrayBuffer.
 // It is a copy rather than a cast because the difference is real: a Buffer from
 // `Buffer.concat` or a pooled allocation is a VIEW into a larger buffer, and
 // handing the driver the view without its offset would store the pool.
@@ -516,8 +492,8 @@ function blob(data: Buffer): Uint8Array<ArrayBuffer> {
   return copy
 }
 
-// `undefined` is not `null` here: a Prisma createMany input with an absent
-// optional column takes the column default, while an explicit null stores one.
+// `undefined` is not `null` here: a row with an absent optional column takes
+// the column default, while an explicit null stores one.
 // The two agree for every field below, but writing the null keeps the row
 // shape a function of the state rather than of the schema.
 function orNull(value: string | undefined): string | null {

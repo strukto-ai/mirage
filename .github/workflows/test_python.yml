@@ -246,10 +246,6 @@ jobs:
         working-directory: typescript
         run: pnpm install --frozen-lockfile --ignore-scripts
 
-      - name: Generate the fakes' Prisma clients
-        working-directory: world/typescript
-        run: pnpm run prisma:clients
-
       - name: Run pytest (main suite)
         working-directory: python
         env:

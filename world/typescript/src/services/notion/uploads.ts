@@ -13,12 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { count, first, insert, matched, select, update } from '../../kit/index.ts'
-import type { NotionFileUpload } from '../../generated/notion/index.js'
-import { DMMF } from './store.ts'
 import { readMultipart } from '../box/multipart.ts'
 import type { Ctx, JsonValue, Reply } from '../../kit/index.ts'
-import type { C } from './config.ts'
 import { apiError, mintId, notFound } from './wire.ts'
+import type { NotionFileUpload } from './rows.ts'
 
 const UPLOAD_ID_PREFIX = '77777777'
 const EXPIRY_MS = 60 * 60 * 1000
@@ -36,7 +34,7 @@ interface UploadRow {
   expiryTime: string
 }
 
-function render(ctx: Ctx<C>, row: UploadRow): JsonValue {
+function render(ctx: Ctx, row: UploadRow): JsonValue {
   const pending = row.status === 'pending'
   const base = `${ctx.url.origin}/v1/file_uploads/${row.id}`
   return {
@@ -63,10 +61,9 @@ function receivedParts(row: UploadRow): Set<number> {
   return new Set(JSON.parse(row.partsJson) as number[])
 }
 
-function uploadAt(ctx: Ctx<C>, id: string): UploadRow | null {
+function uploadAt(ctx: Ctx, id: string): UploadRow | null {
   return first<NotionFileUpload>(
     ctx.sql,
-    DMMF,
     'NotionFileUpload',
     '"tenant" = ? AND "id" = ?',
     ctx.tenant,
@@ -74,18 +71,18 @@ function uploadAt(ctx: Ctx<C>, id: string): UploadRow | null {
   )
 }
 
-// The row a write just made or changed, read back whole as Prisma answered it.
-function reread(ctx: Ctx<C>, id: string): UploadRow {
+// The row a write just made or changed, read back whole.
+function reread(ctx: Ctx, id: string): UploadRow {
   const row = uploadAt(ctx, id)
   if (row === null) throw new Error(`notion fake: upload ${id} vanished as it was written`)
   return row
 }
 
-async function found(ctx: Ctx<C>): Promise<UploadRow | null> {
+async function found(ctx: Ctx): Promise<UploadRow | null> {
   return uploadAt(ctx, ctx.params.id ?? '')
 }
 
-export async function createUpload(ctx: Ctx<C>): Promise<Reply> {
+export async function createUpload(ctx: Ctx): Promise<Reply> {
   const body = ctx.json() as { [key: string]: JsonValue }
   const mode = asText(body.mode) ?? 'single_part'
   const filename = asText(body.filename)
@@ -113,7 +110,7 @@ export async function createUpload(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: render(ctx, reread(ctx, id)) }
 }
 
-export async function sendUpload(ctx: Ctx<C>): Promise<Reply> {
+export async function sendUpload(ctx: Ctx): Promise<Reply> {
   const row = await found(ctx)
   if (row === null) return notFound('file upload', ctx.params.id ?? '')
   if (row.status !== 'pending') {
@@ -145,7 +142,7 @@ export async function sendUpload(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: render(ctx, reread(ctx, row.id)) }
 }
 
-export async function completeUpload(ctx: Ctx<C>): Promise<Reply> {
+export async function completeUpload(ctx: Ctx): Promise<Reply> {
   const row = await found(ctx)
   if (row === null) return notFound('file upload', ctx.params.id ?? '')
   if (row.mode !== 'multi_part' || row.status !== 'pending') {
@@ -165,16 +162,15 @@ export async function completeUpload(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: render(ctx, reread(ctx, row.id)) }
 }
 
-export async function getUpload(ctx: Ctx<C>): Promise<Reply> {
+export async function getUpload(ctx: Ctx): Promise<Reply> {
   const row = await found(ctx)
   if (row === null) return notFound('file upload', ctx.params.id ?? '')
   return { status: 200, body: render(ctx, row) }
 }
 
-export async function listUploads(ctx: Ctx<C>): Promise<Reply> {
+export async function listUploads(ctx: Ctx): Promise<Reply> {
   const rows = select<NotionFileUpload>(
     ctx.sql,
-    DMMF,
     'NotionFileUpload',
     '"tenant" = ? ORDER BY "seq" DESC',
     ctx.tenant,

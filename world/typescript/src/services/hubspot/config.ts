@@ -13,9 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { parseConfig, schemaBeside } from '../../kit/index.ts'
-import type { PrismaClient } from '../../generated/hubspot/index.js'
-
-export type C = PrismaClient
 
 export const TOKEN = 'pat-integ'
 export const PORTAL = 123456

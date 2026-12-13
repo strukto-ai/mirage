@@ -17,14 +17,11 @@ import type { RouteOpts } from '../wire/route.ts'
 import type { KitRoute, Reply } from '../../../kit/index.ts'
 import { may } from '../drive/access.ts'
 import { createDriveItem, touchNative } from '../drive/item.ts'
-import type { C } from '../store/client.ts'
-import type { GwsState } from '../store/state.ts'
 import type { SheetTab } from '../store/types.ts'
 import { asGrid, asNum, asObj, asObjArr, asStr, asStrArr } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
 import { SHEET_MIME } from '../wire/mime.ts'
 import { NOT_FOUND, googleError, idVerbOf, ok, unknownRoute, verbOf } from '../wire/reply.ts'
-import type { Ctx } from '../../../kit/index.ts'
 import { parseA1, rangeLabel, spanLabel } from './a1.ts'
 import type { A1Range } from './a1.ts'
 import { copySheetTo, sheetsBatchUpdate } from './batch.ts'
@@ -40,8 +37,7 @@ import {
   unparseable,
   valueRange,
 } from './values.ts'
-
-type GwsCtx = Ctx<GwsState>
+import type { GwsCtx } from '../wire/route.ts'
 
 // The old fake spelled a spreadsheet id `[^/:]+` and the values range `(.+)`:
 // the range is the rest of the path, and it holds colons of its own.
@@ -231,7 +227,7 @@ function askedTabs(asked: JsonObj[]): SheetTab[] | Reply {
   })
 }
 
-export function sheetsRoutes(): KitRoute<C>[] {
+export function sheetsRoutes(): KitRoute[] {
   return [
     route(
       'POST',

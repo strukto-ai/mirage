@@ -14,7 +14,7 @@
 
 import { rangeReply, route } from '../../kit/index.ts'
 import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
-import { DEFAULT_CONTENT_TYPE, DEFAULT_PROJECT, type C } from './config.ts'
+import { DEFAULT_CONTENT_TYPE, DEFAULT_PROJECT } from './config.ts'
 import { boundaryOf, parseRelated } from './multipart.ts'
 import {
   addBucket,
@@ -45,11 +45,11 @@ import {
 // the request's origin plus the `/_run/<id>` it arrived under. Dropping the
 // prefix here sends a client following a mediaLink into the default run, where
 // its object does not exist.
-function base(ctx: Ctx<C>): string {
+function base(ctx: Ctx): string {
   return `${ctx.url.protocol}//${ctx.url.host}${ctx.runPrefix}`
 }
 
-function header(ctx: Ctx<C>, name: string): string {
+function header(ctx: Ctx, name: string): string {
   const raw = ctx.headers[name]
   const one = Array.isArray(raw) ? raw[0] : raw
   return one ?? ''
@@ -71,7 +71,7 @@ function str(v: JsonValue | undefined, fallback = ''): string {
 // the two and is the more dangerous, because a creator and a lister that
 // disagree about the project name answer an EMPTY listing rather than an error,
 // and the seeder and the CLI take theirs from two different files.
-async function listBuckets(ctx: Ctx<C>): Promise<Reply> {
+async function listBuckets(ctx: Ctx): Promise<Reply> {
   const rows = await bucketsOf(ctx.sql, ctx.tenant, ctx.query.get('prefix') ?? '')
   return {
     status: 200,
@@ -79,7 +79,7 @@ async function listBuckets(ctx: Ctx<C>): Promise<Reply> {
   }
 }
 
-async function createBucket(ctx: Ctx<C>): Promise<Reply> {
+async function createBucket(ctx: Ctx): Promise<Reply> {
   const body = obj(ctx.json())
   const name = str(body.name, ctx.query.get('name') ?? '')
   if (name === '') return errorReply(400, 'Required parameter: name', 'required')
@@ -95,7 +95,7 @@ async function createBucket(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: bucketBody(row, base(ctx)) }
 }
 
-async function getBucket(ctx: Ctx<C>): Promise<Reply> {
+async function getBucket(ctx: Ctx): Promise<Reply> {
   const row = await bucketOf(ctx.sql, ctx.tenant, ctx.params.bucket ?? '')
   if (row === null) return notFound()
   return { status: 200, body: bucketBody(row, base(ctx)) }
@@ -106,7 +106,7 @@ async function getBucket(ctx: Ctx<C>): Promise<Reply> {
 // seeing; no consumer here reaches it at all, because the seeder empties the
 // bucket first (`delete(force=True)` lists and deletes every object, then
 // deletes the bucket).
-async function removeBucket(ctx: Ctx<C>): Promise<Reply> {
+async function removeBucket(ctx: Ctx): Promise<Reply> {
   const name = ctx.params.bucket ?? ''
   if ((await bucketOf(ctx.sql, ctx.tenant, name)) === null) return notFound()
   if (!(await bucketIsEmpty(ctx.sql, ctx.tenant, name))) {
@@ -118,7 +118,7 @@ async function removeBucket(ctx: Ctx<C>): Promise<Reply> {
 
 // ------------------------------------------------------------------ objects
 
-async function listObjects(ctx: Ctx<C>): Promise<Reply> {
+async function listObjects(ctx: Ctx): Promise<Reply> {
   const bucket = ctx.params.bucket ?? ''
   if ((await bucketOf(ctx.sql, ctx.tenant, bucket)) === null) return notFound()
   const rows = await objectsOf(ctx.sql, ctx.tenant, bucket, ctx.query.get('prefix') ?? '')
@@ -132,7 +132,7 @@ async function listObjects(ctx: Ctx<C>): Promise<Reply> {
 // whether the bytes or the metadata are wanted: `?alt=media` under `/storage`,
 // the same under `/download/storage` (which is what the python client's
 // mediaLink resolves to), and no `alt` at all, which is the metadata.
-async function getObject(ctx: Ctx<C>): Promise<Reply> {
+async function getObject(ctx: Ctx): Promise<Reply> {
   const media = ctx.query.get('alt') === 'media' || ctx.url.pathname.startsWith('/download/')
   const row = await objectOf(ctx.sql, ctx.tenant, ctx.params.bucket ?? '', ctx.params.name ?? '')
   if (row === null) return media ? mediaNotFound() : notFound()
@@ -140,7 +140,7 @@ async function getObject(ctx: Ctx<C>): Promise<Reply> {
   return rangeReply(ctx.headers, row.content, row.contentType)
 }
 
-async function removeObject(ctx: Ctx<C>): Promise<Reply> {
+async function removeObject(ctx: Ctx): Promise<Reply> {
   const bucket = ctx.params.bucket ?? ''
   const name = ctx.params.name ?? ''
   if ((await objectOf(ctx.sql, ctx.tenant, bucket, name)) === null) return notFound()
@@ -150,7 +150,7 @@ async function removeObject(ctx: Ctx<C>): Promise<Reply> {
 
 // ------------------------------------------------------------------- upload
 
-async function stored(ctx: Ctx<C>, row: ObjectRow): Promise<Reply> {
+async function stored(ctx: Ctx, row: ObjectRow): Promise<Reply> {
   return { status: 200, body: objectBody(row, base(ctx)) }
 }
 
@@ -159,7 +159,7 @@ async function stored(ctx: Ctx<C>, row: ObjectRow): Promise<Reply> {
 //   media      the CLI's `gcs upload`, and the bq proxy's header restore
 //   multipart  the Go client the BigQuery emulator's extract job runs on
 //   resumable  the python client's chunked writer, which the seeder uses
-async function upload(ctx: Ctx<C>): Promise<Reply> {
+async function upload(ctx: Ctx): Promise<Reply> {
   const bucket = ctx.params.bucket ?? ''
   if ((await bucketOf(ctx.sql, ctx.tenant, bucket)) === null) return notFound()
   const kind = ctx.query.get('uploadType') ?? 'media'
@@ -180,7 +180,7 @@ async function upload(ctx: Ctx<C>): Promise<Reply> {
   return stored(ctx, row)
 }
 
-async function uploadMultipart(ctx: Ctx<C>, bucket: string): Promise<Reply> {
+async function uploadMultipart(ctx: Ctx, bucket: string): Promise<Reply> {
   const boundary = boundaryOf(header(ctx, 'content-type'))
   if (boundary === null) return errorReply(400, 'missing multipart boundary', 'required')
   const parts = parseRelated(ctx.body, boundary)
@@ -207,7 +207,7 @@ async function uploadMultipart(ctx: Ctx<C>, bucket: string): Promise<Reply> {
 // The session URI goes back on `Location`, and it has to be one this fake
 // routes: the client PUTs to it verbatim. It carries the run prefix for the
 // same reason every other minted link does.
-async function openResumable(ctx: Ctx<C>, bucket: string): Promise<Reply> {
+async function openResumable(ctx: Ctx, bucket: string): Promise<Reply> {
   const meta = obj(
     ctx.body.length === 0 ? {} : (JSON.parse(ctx.body.toString('utf8')) as JsonValue),
   )
@@ -251,7 +251,7 @@ const CONTENT_RANGE_RE = /^bytes (\d+)-(\d+)\/(\d+|\*)$/
 // -- NOT a 200 with an object, which would make the client stop early and store
 // a truncated file. A request with no Content-Range at all is a single-shot
 // upload of the whole body, which is what a small `blob.upload_from_file` sends.
-async function resumableChunk(ctx: Ctx<C>): Promise<Reply> {
+async function resumableChunk(ctx: Ctx): Promise<Reply> {
   const id = ctx.query.get('upload_id') ?? ''
   const session = await uploadOf(ctx.sql, ctx.tenant, id)
   if (session === null) return notFound()
@@ -318,7 +318,7 @@ async function resumableChunk(ctx: Ctx<C>): Promise<Reply> {
 // A name is a PATH, so every object route takes it as a wildcard. The clients
 // here escape it whole (`out-*.csv` arrives as `out-%2A.csv`), but a caller
 // that leaves the slashes in is spelling the same object and must reach it.
-export function gcsRoutes(): KitRoute<C>[] {
+export function gcsRoutes(): KitRoute[] {
   return [
     route('GET', '/storage/v1/b', listBuckets),
     route('POST', '/storage/v1/b', createBucket, { write: true }),

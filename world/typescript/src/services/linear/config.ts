@@ -12,11 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { PrismaClient } from '../../generated/linear/index.js'
 import { parseConfig } from '../../kit/config.ts'
 import { schemaBeside } from '../../kit/fixture.ts'
-
-export type C = PrismaClient
 
 // linear_server.py line 38. Every issue and comment a mutation writes renders
 // this exact string as createdAt and updatedAt, and it never advances: the

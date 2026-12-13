@@ -39,8 +39,7 @@ const START_MS = 20_000
  *
  * The fake is the one the integ battery runs against, on a port of its own.
  * The first test file to ask starts it and every file reads the line it
- * announces; the run's teardown (kit_fake_setup.ts) stops it. It needs
- * `pnpm run prisma:clients` in `world/typescript/`. A bearer token of
+ * announces; the run's teardown (kit_fake_setup.ts) stops it. A bearer token of
  * `runToken`'s shape names its run and tenant; any other routes as before.
  * A fake that exits before it announces fails every asker at once, with its
  * status; one still starting after `START_MS` fails as slow, not as missing.
@@ -79,7 +78,7 @@ export async function serve(service: string): Promise<string> {
     if (existsSync(ended)) {
       throw new Error(
         `${service} fake exited (${readFileSync(ended, 'utf8')}) before it announced its origin; ` +
-          'run pnpm install and pnpm run prisma:clients in world/typescript/',
+          'run pnpm install in typescript/',
       )
     }
     await delay(10)

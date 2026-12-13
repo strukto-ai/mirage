@@ -20,7 +20,6 @@ import { makePool, makeState } from './base.ts'
 import type { Fake, Runtime, RunState } from './base.ts'
 import { CLOCK_PATH, startable } from './clock.ts'
 import type { Clock } from './clock.ts'
-import type { MinimalClient } from './db.ts'
 import {
   FaultError,
   FixtureError,
@@ -86,13 +85,13 @@ const SNAPSHOT_BYTES = constants.MAX_STRING_LENGTH
 // either way. Pinned by the kit selftest.
 export const KEEP_ALIVE_TIMEOUT_MS = 60_000
 
-export function makeRuntime<C extends MinimalClient>(
-  fake: Fake<C>,
+export function makeRuntime(
+  fake: Fake,
   fixtureRoot: string,
   fixture: string = DEFAULT_FIXTURE,
-): Runtime<C> {
+): Runtime {
   const pool = makePool(fake)
-  const router = new Router<C>(fake.routes())
+  const router = new Router(fake.routes())
   const states = new Map<string, RunState>()
   const state = (run: string): RunState => {
     const live = states.get(run)
@@ -122,7 +121,7 @@ export function makeRuntime<C extends MinimalClient>(
   // state and its fixture. The fake forgets what it cached of the old rows,
   // as after a reset.
   const loadInto = async (run: string, taken: LoadedSnapshot): Promise<JsonValue> => {
-    const db = await pool.load(run, taken.db)
+    const sql = await pool.load(run, taken.db)
     const st = makeState(fake)
     loadState(st, taken.tenants)
     states.get(run)?.clearHolds()
@@ -130,7 +129,7 @@ export function makeRuntime<C extends MinimalClient>(
     fixtures.set(run, taken.fixture)
     const tenants = [...taken.tenants.keys()]
     try {
-      fake.afterReset?.(db, tenants, pool.sql(run))
+      fake.afterReset?.(sql, tenants)
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err)
       process.stderr.write(`${fake.config.service} fake: afterReset: ${message}\n`)
@@ -190,7 +189,7 @@ export function makeRuntime<C extends MinimalClient>(
       await router.drain()
       states.clear()
       fixtures.clear()
-      await pool.dispose()
+      pool.dispose()
     },
   }
 }
@@ -239,8 +238,8 @@ function parseFaultRequest(raw: Buffer): JsonValue {
 // POST /_kit/runs/<run>/load makes the run that world, replacing it; POST
 // /_kit/runs/<run>/clone {"run": <new>} makes a new run of it. Under a run
 // prefix the path must name the same run, as DELETE's must.
-async function runOp<C extends MinimalClient>(
-  rt: Runtime<C>,
+async function runOp(
+  rt: Runtime,
   name: string,
   op: string,
   pathRun: string | undefined,
@@ -291,12 +290,7 @@ async function runOp<C extends MinimalClient>(
 // DELETE disarms them and answers that same list, so a harness clears a
 // case's faults and learns whether every one fired in one call. A /reset of
 // the tenant disarms them too.
-function faultsEndpoint<C extends MinimalClient>(
-  router: Router<C>,
-  faults: Faults,
-  method: string,
-  raw: Buffer,
-): Reply {
+function faultsEndpoint(router: Router, faults: Faults, method: string, raw: Buffer): Reply {
   if (method === 'GET') return { status: 200, body: { plans: faults.report() } }
   if (method === 'DELETE') {
     const plans = faults.report()
@@ -354,13 +348,13 @@ function clockEndpoint(clock: Clock, method: string, raw: Buffer): Reply {
 
 // PUT {<fixture key>: [<row>, ...]} makes those the tenant's rows of the tables
 // the keys name.
-async function rowsEndpoint<C extends MinimalClient>(
-  rt: Runtime<C>,
+function rowsEndpoint(
+  rt: Runtime,
   run: string,
   tenant: string,
   method: string,
   raw: Buffer,
-): Promise<Reply> {
+): Reply {
   if (method !== 'PUT') {
     return { status: 405, body: { error: 'method_not_allowed', method, path: ROWS_PATH } }
   }
@@ -369,7 +363,7 @@ async function rowsEndpoint<C extends MinimalClient>(
     return { status: 400, body: { error: 'bad_rows', message: 'the body is {<table>: [<row>]}' } }
   }
   try {
-    const seeded = await replaceRows(rt.fake, rt.pool, run, tenant, rows)
+    const seeded = replaceRows(rt.fake, rt.pool, run, tenant, rows)
     // Its rows are the tenant's world now, served as a seeded one's are.
     rt.state(run).markSeeded(tenant)
     return { status: 200, body: seeded }
@@ -414,8 +408,8 @@ function requestsEndpoint(requests: Requests, method: string, raw: Buffer): Repl
 // instead, and answers whether it had caught one. None of the three waits on
 // the run's queue: a test waiting for a hold, or a request held, must not
 // keep the test's own writes from running.
-async function holdsEndpoint<C extends MinimalClient>(
-  router: Router<C>,
+async function holdsEndpoint(
+  router: Router,
   holds: Holds,
   method: string,
   path: string,
@@ -489,9 +483,9 @@ function envelope(service: string, err: unknown): Reply {
 // 401 rather than a 404 because the tenant is reached through a credential in
 // every fake that has one, and refusing the credential is what the vendor does.
 // A null answer is an armed fault that leaves the request unanswered.
-async function answer<C extends MinimalClient>(
-  rt: Runtime<C>,
-  router: Router<C>,
+async function answer(
+  rt: Runtime,
+  router: Router,
   method: string,
   url: URL,
   headers: Headers,
@@ -654,14 +648,13 @@ async function answer<C extends MinimalClient>(
     if (refuse !== undefined && tenantKind !== 'none' && !runState.isSeeded(tenant))
       return refuse(tenant)
     const st = runState.of(tenant)
-    const ctx: Ctx<C> = {
+    const ctx: Ctx = {
       params: hit.params,
       query: url.searchParams,
       body: raw,
       run,
       tenant,
       runPrefix: pathRun === undefined ? '' : `/${RUN_PREFIX}/${pathRun}`,
-      db: rt.pool.client(run),
       get sql() {
         return rt.pool.sql(run)
       },
@@ -677,7 +670,7 @@ async function answer<C extends MinimalClient>(
   return router.run(run, hit.spec.write, work)
 }
 
-export function createKitServer<C extends MinimalClient>(rt: Runtime<C>): Server {
+export function createKitServer(rt: Runtime): Server {
   const { service, maxBodyBytes } = rt.fake.config
   const router = rt.router
   let arrivals = 0

@@ -19,6 +19,7 @@ import type { ChildProcessByStdio } from 'node:child_process'
 import type { Readable } from 'node:stream'
 import { ANNOUNCE_RE } from '../../kit/announce.ts'
 import { start } from '../../kit/serve.ts'
+import { count, select } from '../../kit/sql.ts'
 import { DEFAULT_RUN, DEFAULT_TENANT } from '../../kit/tenant.ts'
 import type { JsonValue } from '../../kit/types.ts'
 import { gwsFake, gwsRoutes } from './fake.ts'
@@ -53,8 +54,8 @@ const FIXTURES = fixtures()
 // than in a Map, a /reset scoped to the tenants it names, a fresh run served by
 // copying an already-seeded template, and mint counters that survive that copy.
 //
-// The last one is the subtle one and the reason services/gws/schema.prisma carries
-// a Counter model at all. A template copy hands a new run rows that were minted
+// The last one is the subtle one and the reason services/gws/schema.sql carries
+// a Counter table at all. A template copy hands a new run rows that were minted
 // during the seed; a counter living in memory would restart at zero there and
 // hand out an id the copied rows already use.
 
@@ -2324,21 +2325,14 @@ async function main(): Promise<void> {
                 ? Buffer.from(v).toString('base64')
                 : v,
         )
-      // Read back through Prisma, not the store: what the store writes over
-      // node:sqlite is checked against what the client reads.
-      const reader = diffed.runtime.pool.client(DEFAULT_RUN) as unknown as Record<
-        string,
-        { findMany(args: { where: { tenant: string } }): Promise<Record<string, unknown>[]> }
-      >
-      const agree = async (label: string): Promise<void> => {
+      const agree = (label: string): void => {
         const world = cachedState(db, T)
         const built = world === undefined ? undefined : buildRows(T, world)
         const want: [string, string[]][] = []
         const have: [string, string[]][] = []
         for (const [name, model] of TABLES) {
           want.push([name, (built?.[name] ?? []).map((row) => render(row)).sort()])
-          const delegate = model.charAt(0).toLowerCase() + model.slice(1)
-          const rows = await reader[delegate]!.findMany({ where: { tenant: T } })
+          const rows = select<Record<string, unknown>>(db, model, 'tenant = ?', T)
           have.push([name, rows.map(({ pk: _pk, ...row }) => render(row)).sort()])
         }
         const cached = JSON.stringify(want)
@@ -2442,7 +2436,7 @@ async function main(): Promise<void> {
       writeValues(wholeTab(formulas), [[2, '=A1*5', '=1+1', '007', true]], 0)
       writeValues({ ...wholeTab(formulas), startCol: 2 }, [['=1+1', '007']], 0, 'RAW')
       st.sheets.set(file.id, { title: file.name, tabs: [tab, formulas], nextSheetId: 2 })
-      await saveState(db, gwsFake.dmmf, 't1', st)
+      await saveState(db, 't1', st)
       const restored = await loadState(db, 't1')
       check(
         'bulk cell persistence preserves text across chunk boundaries',
@@ -2465,7 +2459,7 @@ async function main(): Promise<void> {
       tab.cells.set('00,0', 'duplicate primary key')
       let refusal = ''
       try {
-        await saveState(db, gwsFake.dmmf, 't1', st)
+        await saveState(db, 't1', st)
       } catch (err) {
         refusal = err instanceof Error ? err.message : String(err)
       }
@@ -2481,15 +2475,12 @@ async function main(): Promise<void> {
       )
       await bulk.runtime.reset({ tenants: ['t2'], fixture: 'v1' })
       await bulk.runtime.reset({ tenants: ['t1'], fixture: 'v1' })
-      const counted = bulk.runtime.pool.client(DEFAULT_RUN)
+      const counted = bulk.runtime.pool.sql(DEFAULT_RUN)
       check(
         'reset clears a large workbook through the shared kit',
-        (await counted.sheetCell.count({ where: { tenant: 't1' } })) === 0,
+        count(counted, 'SheetCell', 'tenant = ?', 't1') === 0,
       )
-      check(
-        'reset retains another tenant',
-        (await counted.meta.count({ where: { tenant: 't2' } })) === 1,
-      )
+      check('reset retains another tenant', count(counted, 'Meta', 'tenant = ?', 't2') === 1)
     } finally {
       await bulk.close()
     }

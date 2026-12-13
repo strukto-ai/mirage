@@ -18,10 +18,8 @@ import { Faults } from './fault.ts'
 import { Holds } from './hold.ts'
 import { Requests } from './request.ts'
 import { Minter } from './mint.ts'
-import { ClientPool } from './db.ts'
-import type { ClientCtor, MinimalClient } from './db.ts'
+import { RunPool } from './db.ts'
 import type { KitConfig } from './config.ts'
-import type { Dmmf } from './seed.ts'
 import type { KitRoute, Router } from './route.ts'
 import type { RunSnapshot } from './snapshot.ts'
 import type { Announce, JsonValue, MintSharing, Reply, ResetResponse } from './types.ts'
@@ -37,17 +35,15 @@ export interface Arm {
 // these members: there is no base class to extend and no lifecycle to
 // override, because a fake that can only declare things cannot drift from the
 // others in how it resets, tenants, seeds or serializes.
-export interface Fake<C extends MinimalClient> {
+export interface Fake {
   config: KitConfig
-  client: ClientCtor<C>
-  dmmf: Dmmf
-  routes: () => KitRoute<C>[]
+  routes: () => KitRoute[]
   // Fixture-shape hooks, both optional. `seedRoots` names the tables: a
-  // world's `<name>.jsonl`, and the key `PUT /_kit/rows` takes, to the model
+  // world's `<name>.jsonl`, and the key `PUT /_kit/rows` takes, to the table
   // its rows are, for the cases the plural derivation cannot reach. They are
   // the names the service's README.md lists. `afterSeed` runs once per seeded
   // tenant, for state a fixture cannot state (a mint counter primed past the
-  // fixture's own ids, say).
+  // fixture's own ids, say), on the database the rows were just seeded into.
   seedRoots?: Record<string, string>
   // `fixtureRoot` is passed rather than imported, because `--fixture-root`
   // moves it: a fake that expands a `sourceDir` into file rows (github, hf_hub)
@@ -59,32 +55,28 @@ export interface Fake<C extends MinimalClient> {
   // the one this reset asked for. It participates in the template key, so two
   // epochs are two templates rather than one carrying the first caller's
   // clock.
-  // `sql` is the same file over node:sqlite (sql.ts), for a fake that reads
-  // its rows directly; the rows `db` just seeded are there to read.
   afterSeed?: (
-    db: C,
+    sql: DatabaseSync,
     tenant: string,
     counts: Record<string, number>,
     extras: Record<string, JsonValue>,
     fixtureRoot: string,
     epoch: string | undefined,
-    sql: DatabaseSync,
-  ) => Promise<void>
+  ) => Promise<void> | void
   // What a fake has to FORGET when a /reset has replaced a tenant's rows
   // underneath it -- today gws and its cached tenant world. A KIT hook because
   // there is no other way in: /reset is answered in `answer()` before the router
-  // matches, so no route can see one. It is handed the run's CLIENT because
+  // matches, so no route can see one. It is handed the run's database because
   // that is what such a cache is keyed by, and fires for every reset that
   // reached one, successful or not: a reset that threw has already cleared
-  // rows, so a view built before it is stale either way. `sql` is the run's
-  // node:sqlite connection, for a cache keyed by that instead.
-  afterReset?: (db: C, tenants: readonly string[], sql: DatabaseSync) => void
+  // rows, so a view built before it is stale either way.
+  afterReset?: (sql: DatabaseSync, tenants: readonly string[]) => void
   // What a fake has to forget when PUT /_kit/rows has replaced some of a
   // tenant's tables underneath it: what it caches of those rows, and nothing
   // a reset would also clear, since every other table keeps its rows. It is
   // also where a fake derives again the rows `afterSeed` derives from those
   // tables (trello's people), because a replacement never runs `afterSeed`.
-  afterRows?: (db: C, tenants: readonly string[], sql: DatabaseSync) => void
+  afterRows?: (sql: DatabaseSync, tenants: readonly string[]) => void
   defaultTenants?: string[]
   requestToken?: (
     headers: Record<string, string | string[] | undefined>,
@@ -108,7 +100,7 @@ export interface Fake<C extends MinimalClient> {
   // the flag is `--<name>-port` and a launcher entry's key `<name>Port`.
   arms?: {
     ports: Record<string, number>
-    start: (runtime: Runtime<C>, ports: Record<string, number>) => Promise<Arm>
+    start: (runtime: Runtime, ports: Record<string, number>) => Promise<Arm>
   }
   // Launch flags beyond the kit's own and its arms' that this fake reads
   // itself, each taking one value.
@@ -210,10 +202,10 @@ export class RunState {
   }
 }
 
-export interface Runtime<C extends MinimalClient> {
-  fake: Fake<C>
-  pool: ClientPool<C>
-  router: Router<C>
+export interface Runtime {
+  fake: Fake
+  pool: RunPool
+  router: Router
   fixtureRoot: string
   state: (run: string) => RunState
   reset: (body: JsonValue) => Promise<ResetResponse>
@@ -226,14 +218,10 @@ export interface Runtime<C extends MinimalClient> {
   dispose: () => Promise<void>
 }
 
-export function makeState<C extends MinimalClient>(fake: Fake<C>): RunState {
+export function makeState(fake: Fake): RunState {
   return new RunState(fake.config.mintSharing, fake.config.mintFormat)
 }
 
-export function makePool<C extends MinimalClient>(fake: Fake<C>): ClientPool<C> {
-  return new ClientPool<C>({
-    service: fake.config.service,
-    schema: fake.config.schema,
-    ctor: fake.client,
-  })
+export function makePool(fake: Fake): RunPool {
+  return new RunPool({ service: fake.config.service, schema: fake.config.schema })
 }

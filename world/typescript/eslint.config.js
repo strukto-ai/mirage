@@ -9,7 +9,7 @@ import prettierConfig from 'eslint-config-prettier'
 // of findings that have nothing to do with what a fake serves.
 export default tseslint.config(
   {
-    ignores: ['**/node_modules/**', '**/generated/**'],
+    ignores: ['**/node_modules/**'],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

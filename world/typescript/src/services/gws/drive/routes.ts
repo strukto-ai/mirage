@@ -16,7 +16,6 @@ import type { JsonValue, KitRoute, Reply } from '../../../kit/index.ts'
 import { route } from '../wire/route.ts'
 import type { RouteOpts } from '../wire/route.ts'
 import { parseMultipartRelated } from '../gmail/mime.ts'
-import type { C } from '../store/client.ts'
 import { copyDocTabs } from '../docs/body.ts'
 import type { GwsState } from '../store/state.ts'
 import type { DriveItem, Permission } from '../store/types.ts'
@@ -34,7 +33,6 @@ import {
   media,
   noContent,
 } from '../wire/reply.ts'
-import type { Ctx } from '../../../kit/index.ts'
 import { among, demoteOwner, may, notAllowed } from './access.ts'
 import { createDriveItem, deleteTree, pushRevision } from './item.ts'
 import { exportFile, listFiles } from './list.ts'
@@ -76,6 +74,7 @@ import {
   REVISION_LIST,
   START_PAGE_TOKEN,
 } from './schema.ts'
+import type { GwsCtx } from '../wire/route.ts'
 
 // The old fake spelled a resource id `[^/:]+`, so a path whose id half holds
 // an in-segment verb matched no route rather than being read as an id.
@@ -84,8 +83,6 @@ const ID_WRITE: RouteOpts = { classes: { id: 'id' }, write: true }
 
 const DEFAULT_GENERATE_COUNT = 10
 const QUOTA_BYTES = 15 * 1024 * 1024 * 1024
-
-type GwsCtx = Ctx<GwsState>
 
 // A write whose `fields` Drive refuses changes nothing: the selection is
 // judged before the handler runs.
@@ -428,7 +425,7 @@ function findPermission(ctx: GwsCtx): [DriveItem, Permission] | Reply {
   return [item, permission]
 }
 
-export function driveRoutes(): KitRoute<C>[] {
+export function driveRoutes(): KitRoute[] {
   return [
     route('POST', '/upload/drive/v3/files', fieldsFirst(FILE, uploadCreate), { write: true }),
     route('PATCH', '/upload/drive/v3/files/:id', fieldsFirst(FILE, uploadPatch), { write: true }),

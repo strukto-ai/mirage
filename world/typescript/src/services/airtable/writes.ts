@@ -18,7 +18,6 @@ import type { Principal } from './access.ts'
 import { COMPUTED, coerce, renderRecord } from './cells.ts'
 import type { WriteCtx } from './cells.ts'
 import { MAX_BATCH } from './config.ts'
-import type { C } from './config.ts'
 import { notePayloads } from './payloads.ts'
 import type { TableChanges } from './payloads.ts'
 import { fieldById, fieldByRef, optString, recordIn, saveWorld, tableById } from './store.ts'
@@ -46,7 +45,7 @@ import type { JsonObject } from './wire.ts'
 
 // Ids a write creates: the kind, `New`, and the run's counter for that kind,
 // so the first record a run creates is recNew00000000001 on either host.
-export function mintId(ctx: Ctx<C>, kind: string): string {
+export function mintId(ctx: Ctx, kind: string): string {
   return `${kind}New${String(ctx.minter.next(kind)).padStart(11, '0')}`
 }
 
@@ -68,7 +67,7 @@ const MERGEABLE = new Set([
 ])
 
 interface Batch {
-  ctx: Ctx<C>
+  ctx: Ctx
   world: World
   table: TableRow
   w: WriteCtx
@@ -101,7 +100,7 @@ async function persist(b: Batch, stamp: string): Promise<void> {
   await notePayloads(b.ctx.sql, b.world.tenant, b.world.base.id, stamp, changes)
 }
 
-async function openBatch(ctx: Ctx<C>, who: Principal, typecast: boolean): Promise<Batch> {
+async function openBatch(ctx: Ctx, who: Principal, typecast: boolean): Promise<Batch> {
   const world = await baseFor(ctx, who, ctx.params.base ?? '')
   const table = tableOf(world, ctx.params.table ?? '')
   requireWrite(world)
@@ -231,7 +230,7 @@ function fieldsOf(value: JsonValue | undefined, kind: 'create' | 'update'): Json
   return isObject(value) ? value : refuse(badRecords(kind))
 }
 
-export const createRecords = guard(async (ctx: Ctx<C>): Promise<Reply> => {
+export const createRecords = guard(async (ctx: Ctx): Promise<Reply> => {
   requireIds(ctx, [['base', 'app']])
   const who = await authenticate(ctx)
   onlyQuery(ctx, () => false)
@@ -302,7 +301,7 @@ function matchesOf(b: Batch, merge: FieldRow[], fields: JsonObject): RecordRow[]
   )
 }
 
-async function updateMany(ctx: Ctx<C>, destructive: boolean): Promise<Reply> {
+async function updateMany(ctx: Ctx, destructive: boolean): Promise<Reply> {
   requireIds(ctx, [['base', 'app']])
   const who = await authenticate(ctx)
   onlyQuery(ctx, () => false)
@@ -386,10 +385,10 @@ async function updateMany(ctx: Ctx<C>, destructive: boolean): Promise<Reply> {
   return ok(out)
 }
 
-export const patchRecords = guard((ctx: Ctx<C>) => updateMany(ctx, false))
-export const putRecords = guard((ctx: Ctx<C>) => updateMany(ctx, true))
+export const patchRecords = guard((ctx: Ctx) => updateMany(ctx, false))
+export const putRecords = guard((ctx: Ctx) => updateMany(ctx, true))
 
-async function updateOne(ctx: Ctx<C>, destructive: boolean): Promise<Reply> {
+async function updateOne(ctx: Ctx, destructive: boolean): Promise<Reply> {
   requireIds(ctx, [
     ['base', 'app'],
     ['record', 'rec'],
@@ -410,8 +409,8 @@ async function updateOne(ctx: Ctx<C>, destructive: boolean): Promise<Reply> {
   return ok(renderRecord(b.world, b.table, rec, byId))
 }
 
-export const patchRecord = guard((ctx: Ctx<C>) => updateOne(ctx, false))
-export const putRecord = guard((ctx: Ctx<C>) => updateOne(ctx, true))
+export const patchRecord = guard((ctx: Ctx) => updateOne(ctx, false))
+export const putRecord = guard((ctx: Ctx) => updateOne(ctx, true))
 
 // A deleted record leaves every link cell that pointed at it, on any table of
 // the base, as the vendor's own cascade does.
@@ -435,7 +434,7 @@ function remove(b: Batch, recs: RecordRow[], now: string): void {
   }
 }
 
-export const deleteRecords = guard(async (ctx: Ctx<C>): Promise<Reply> => {
+export const deleteRecords = guard(async (ctx: Ctx): Promise<Reply> => {
   requireIds(ctx, [['base', 'app']])
   const who = await authenticate(ctx)
   onlyQuery(ctx, (key) => isListKey(key, 'records'))
@@ -451,7 +450,7 @@ export const deleteRecords = guard(async (ctx: Ctx<C>): Promise<Reply> => {
   return ok({ records: ids.map((id) => ({ id, deleted: true })) })
 })
 
-export const deleteRecord = guard(async (ctx: Ctx<C>): Promise<Reply> => {
+export const deleteRecord = guard(async (ctx: Ctx): Promise<Reply> => {
   requireIds(ctx, [
     ['base', 'app'],
     ['record', 'rec'],

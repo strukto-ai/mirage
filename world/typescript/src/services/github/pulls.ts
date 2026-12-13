@@ -13,18 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { first, insert, select, update } from '../../kit/index.ts'
-import type {
-  GithubCheck,
-  GithubComment,
-  GithubIssue,
-  GithubPull,
-  GithubReview,
-  GithubReviewComment,
-} from '../../generated/github/index.js'
-import { DMMF, type Db } from './store.ts'
+import { type Db } from './store.ts'
 import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
 import { API_PREFIXES, DEFAULT_LOGIN } from './config.ts'
-import type { C } from './config.ts'
 import { combinedStatus } from './actions.ts'
 import { commitHistory, rangeOf } from './compare.ts'
 import type { Range } from './compare.ts'
@@ -73,6 +64,14 @@ import {
   validationFailed,
   withRepo,
 } from './http.ts'
+import type {
+  GithubCheck,
+  GithubComment,
+  GithubIssue,
+  GithubPull,
+  GithubReview,
+  GithubReviewComment,
+} from './rows.ts'
 
 const CREATED_AT = '2026-01-01T00:00:00Z'
 const EDITED_AT = '2026-01-01T00:02:00Z'
@@ -253,7 +252,7 @@ export async function pullJson(
 
 // One pull request as `GET /pulls/{number}` answers it: the list shape, and
 // the counts of the range its head holds past its base.
-async function pullDetail(ctx: Ctx<C>, repo: RepoRow, row: PullRow): Promise<JsonValue> {
+async function pullDetail(ctx: Ctx, repo: RepoRow, row: PullRow): Promise<JsonValue> {
   const { range } = await pullState(ctx, repo, row)
   return {
     ...record(await pullJson(ctx, repo, row)),
@@ -278,7 +277,6 @@ export async function pullRow(
 ): Promise<PullRow | null> {
   return first<GithubPull>(
     db,
-    DMMF,
     'GithubPull',
     '"tenant" = ? AND "repo" = ? AND "number" = ?',
     tenant,
@@ -287,7 +285,7 @@ export async function pullRow(
   ) as PullRow | null
 }
 
-async function found(ctx: Ctx<C>, repo: RepoRow): Promise<PullRow | null> {
+async function found(ctx: Ctx, repo: RepoRow): Promise<PullRow | null> {
   const number = numberParam(ctx)
   return number === null ? null : await pullRow(ctx.sql, ctx.tenant, repo, number)
 }
@@ -297,10 +295,9 @@ async function found(ctx: Ctx<C>, repo: RepoRow): Promise<PullRow | null> {
 // narrowing of that one to pull requests open a month and active in the last
 // one needs a clock the fake does not keep, so it is not applied. `direction`
 // defaults to `desc` for `created` and to `asc` for the rest, as GitHub's does.
-async function listPulls(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function listPulls(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const rows = select<GithubPull>(
     ctx.sql,
-    DMMF,
     'GithubPull',
     '"tenant" = ? AND "repo" = ?',
     ctx.tenant,
@@ -326,7 +323,6 @@ async function listPulls(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
   const direction = ctx.query.get('direction') ?? (sort === 'created' ? 'desc' : 'asc')
   const comments = select<GithubComment>(
     ctx.sql,
-    DMMF,
     'GithubComment',
     '"tenant" = ? AND "repo" = ?',
     ctx.tenant,
@@ -344,7 +340,7 @@ async function listPulls(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
 // between the same two already. Each refusal is GitHub's. A head may be
 // spelled `owner:branch`: this repository's branch when the owner is its own,
 // and otherwise that account's fork in this repository's network.
-export async function createPull(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+export async function createPull(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const body = jsonBodyOf(ctx)
   const title = str(body, 'title')
   const head = str(body, 'head')
@@ -374,7 +370,6 @@ export async function createPull(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
   const headRepoSeq = cross ? home.seq : -1
   const open = first<GithubPull>(
     ctx.sql,
-    DMMF,
     'GithubPull',
     '"tenant" = ? AND "repo" = ? AND "head" = ? AND "headRepoSeq" = ? AND "base" = ? AND "state" = ?',
     ctx.tenant,
@@ -417,7 +412,7 @@ export async function createPull(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
   return { status: 201, body: await pullDetail(ctx, repo, row) }
 }
 
-async function getPull(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function getPull(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const row = await found(ctx, repo)
   if (row === null) return fail(404, 'Not Found')
   const diff = diffReply(ctx, (await pullState(ctx, repo, row)).range.changes)
@@ -427,7 +422,7 @@ async function getPull(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
 
 // The files a pull request changes, a page at a time, each as a comparison
 // lists it.
-async function listPullFiles(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function listPullFiles(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const row = await found(ctx, repo)
   if (row === null) return fail(404, 'Not Found')
   const { range } = await pullState(ctx, repo, row)
@@ -438,14 +433,14 @@ async function listPullFiles(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
 }
 
 // The commits a pull request carries, oldest first, as GitHub lists them.
-async function listPullCommits(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function listPullCommits(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const row = await found(ctx, repo)
   if (row === null) return fail(404, 'Not Found')
   const { range } = await pullState(ctx, repo, row)
   return pagedReply(ctx, await commitsJson(ctx.sql, ctx.tenant, repo, [...range.ahead].reverse()))
 }
 
-async function editPull(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function editPull(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const row = await found(ctx, repo)
   if (row === null) return fail(404, 'Not Found')
   const body = jsonBodyOf(ctx)
@@ -469,7 +464,7 @@ async function editPull(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
 
 // A merge takes an optional expected head sha, and refuses when it does not
 // match: that is how the vendor reports a branch that moved under the caller.
-async function mergePull(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function mergePull(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const row = await found(ctx, repo)
   if (row === null) return fail(404, 'Not Found')
   const expected = str(jsonBodyOf(ctx), 'sha')
@@ -634,7 +629,6 @@ async function reviewCommentRows(
 ): Promise<ReviewCommentRow[]> {
   return select<GithubReviewComment>(
     ctx.sql,
-    DMMF,
     'GithubReviewComment',
     '"tenant" = ? AND "repo" = ? AND "pullNumber" = ? ORDER BY "seq" ASC',
     ctx.tenant,
@@ -645,7 +639,7 @@ async function reviewCommentRows(
 
 // Record a review and the comments it carries, all placed already.
 async function recordReview(
-  ctx: Ctx<C>,
+  ctx: Ctx,
   repo: RepoRow,
   pull: PullRow,
   review: Omit<ReviewRow, 'id'>,
@@ -683,7 +677,7 @@ async function recordReview(
 
 /** A review as GraphQL's addPullRequestReview leaves it. */
 export async function recordPullReview(
-  ctx: Ctx<C>,
+  ctx: Ctx,
   repo: RepoRow,
   pull: PullRow,
   event: string,
@@ -704,7 +698,7 @@ export async function recordPullReview(
   )
 }
 
-async function listReviewComments(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function listReviewComments(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const row = await found(ctx, repo)
   if (row === null) return fail(404, 'Not Found')
   const rows = await reviewCommentRows(ctx, repo, row.number)
@@ -717,7 +711,7 @@ async function listReviewComments(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
 // One comment outside a review, which GitHub files under a COMMENTED review
 // of its own. A reply, by `in_reply_to` or the replies route, takes the place
 // of the comment it answers.
-async function createReviewComment(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function createReviewComment(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const row = await found(ctx, repo)
   if (row === null) return fail(404, 'Not Found')
   const body = jsonBodyOf(ctx)
@@ -777,7 +771,6 @@ async function reviewRows(
 ): Promise<ReviewRow[]> {
   return select<GithubReview>(
     ctx.sql,
-    DMMF,
     'GithubReview',
     '"tenant" = ? AND "repo" = ? AND "pullNumber" = ? ORDER BY "seq" ASC',
     ctx.tenant,
@@ -786,7 +779,7 @@ async function reviewRows(
   ) as ReviewRow[]
 }
 
-async function listReviews(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function listReviews(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const row = await found(ctx, repo)
   if (row === null) return fail(404, 'Not Found')
   const rows = await reviewRows(ctx, repo, row.number)
@@ -799,7 +792,7 @@ async function listReviews(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
 // A review names an event and, for any but an approval, a body. The author
 // of a pull request may comment on it but neither approve it nor ask for
 // changes, which is the vendor's rule for the one account the fake has.
-async function createReview(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function createReview(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const row = await found(ctx, repo)
   if (row === null) return fail(404, 'Not Found')
   const body = jsonBodyOf(ctx)
@@ -844,7 +837,7 @@ async function createReview(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
 
 // The vendor refuses a review request of the pull request's own author, and
 // records every other login once, in the order asked.
-async function requestReviewers(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function requestReviewers(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const row = await found(ctx, repo)
   if (row === null) return fail(404, 'Not Found')
   const asked = jsonBodyOf(ctx).reviewers
@@ -916,7 +909,7 @@ export function commitNode(
     statusCheckRollup: {
       contexts: async ({ first, after }: PageArgs) => {
         const required = new Set(JSON.parse(repos[0]?.requiredChecksJson ?? '[]') as string[])
-        const checks = select<GithubCheck>(ctx.sql, DMMF, 'GithubCheck', where, ...at)
+        const checks = select<GithubCheck>(ctx.sql, 'GithubCheck', where, ...at)
         const statuses = (await combinedStatus(ctx, repos, row.sha)).rows
         const contexts = [
           ...checks.map((check) => ({
@@ -988,7 +981,6 @@ export async function pullRequestNode(
   const referenced = closedNumbers(row.body)
   const closing = select<GithubIssue>(
     ctx.sql,
-    DMMF,
     'GithubIssue',
     '"tenant" = ? AND "repo" = ? AND "number" IN (SELECT value FROM json_each(?)) ORDER BY "seq" ASC',
     ctx.tenant,
@@ -1139,7 +1131,6 @@ export async function pullRequestConnection(
 ): Promise<Record<string, unknown>> {
   const rows = select<GithubPull>(
     ctx.sql,
-    DMMF,
     'GithubPull',
     '"tenant" = ? AND "repo" = ? ORDER BY "seq" DESC',
     ctx.tenant,
@@ -1157,63 +1148,58 @@ export async function pullRequestConnection(
   return { ...connection, nodes: built, edges: built.map((node) => ({ node })) }
 }
 
-export function pullRoutes(): KitRoute<C>[] {
-  return everywhere<C>(API_PREFIXES, (p) => [
-    route<C>('GET', `${p}/repos/:owner/:repo/pulls`, authedRoute(withRepo(listPulls))),
-    route<C>('POST', `${p}/repos/:owner/:repo/pulls`, authedRoute(withRepo(createPull)), {
+export function pullRoutes(): KitRoute[] {
+  return everywhere(API_PREFIXES, (p) => [
+    route('GET', `${p}/repos/:owner/:repo/pulls`, authedRoute(withRepo(listPulls))),
+    route('POST', `${p}/repos/:owner/:repo/pulls`, authedRoute(withRepo(createPull)), {
       write: true,
     }),
-    route<C>('GET', `${p}/repos/:owner/:repo/pulls/:number`, authedRoute(withRepo(getPull))),
-    route<C>('PATCH', `${p}/repos/:owner/:repo/pulls/:number`, authedRoute(withRepo(editPull)), {
+    route('GET', `${p}/repos/:owner/:repo/pulls/:number`, authedRoute(withRepo(getPull))),
+    route('PATCH', `${p}/repos/:owner/:repo/pulls/:number`, authedRoute(withRepo(editPull)), {
       write: true,
     }),
-    route<C>(
-      'PUT',
-      `${p}/repos/:owner/:repo/pulls/:number/merge`,
-      authedRoute(withRepo(mergePull)),
-      {
-        write: true,
-      },
-    ),
-    route<C>(
+    route('PUT', `${p}/repos/:owner/:repo/pulls/:number/merge`, authedRoute(withRepo(mergePull)), {
+      write: true,
+    }),
+    route(
       'GET',
       `${p}/repos/:owner/:repo/pulls/:number/files`,
       authedRoute(withRepo(listPullFiles)),
     ),
-    route<C>(
+    route(
       'GET',
       `${p}/repos/:owner/:repo/pulls/:number/commits`,
       authedRoute(withRepo(listPullCommits)),
     ),
-    route<C>(
+    route(
       'GET',
       `${p}/repos/:owner/:repo/pulls/:number/comments`,
       authedRoute(withRepo(listReviewComments)),
     ),
-    route<C>(
+    route(
       'POST',
       `${p}/repos/:owner/:repo/pulls/:number/comments`,
       authedRoute(withRepo(createReviewComment)),
       { write: true },
     ),
-    route<C>(
+    route(
       'POST',
       `${p}/repos/:owner/:repo/pulls/:number/comments/:comment/replies`,
       authedRoute(withRepo(createReviewComment)),
       { write: true },
     ),
-    route<C>(
+    route(
       'GET',
       `${p}/repos/:owner/:repo/pulls/:number/reviews`,
       authedRoute(withRepo(listReviews)),
     ),
-    route<C>(
+    route(
       'POST',
       `${p}/repos/:owner/:repo/pulls/:number/reviews`,
       authedRoute(withRepo(createReview)),
       { write: true },
     ),
-    route<C>(
+    route(
       'POST',
       `${p}/repos/:owner/:repo/pulls/:number/requested_reviewers`,
       authedRoute(withRepo(requestReviewers)),

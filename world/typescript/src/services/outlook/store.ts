@@ -16,7 +16,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { all, one } from '../../kit/index.ts'
 
 // The run's file over node:sqlite (kit sql.ts). The tables are the ones
-// prisma/outlook.prisma declares.
+// schema.sql declares.
 export type Db = DatabaseSync
 
 export interface FolderRow {

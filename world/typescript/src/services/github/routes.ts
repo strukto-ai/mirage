@@ -13,7 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { Ctx, KitRoute, Reply } from '../../kit/index.ts'
-import type { C } from './config.ts'
 import { treeOf } from './store.ts'
 import type { RepoRow } from './store.ts'
 import { fail, param, publicRead, route, withRepo } from './http.ts'
@@ -41,7 +40,7 @@ function looksTextual(data: Buffer): boolean {
   return Buffer.compare(Buffer.from(data.toString('utf8'), 'utf8'), data) === 0
 }
 
-async function rawContent(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function rawContent(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const files = await treeOf(ctx.sql, ctx.tenant, repo, param(ctx, 'ref'))
   if (files === null) return fail(404, 'Not Found')
   const data = files.get(stripSlash(param(ctx, 'path')))
@@ -53,7 +52,7 @@ async function rawContent(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
 // The raw host is not the API host on github.com, but an Enterprise install
 // serves both from one origin, under /raw/. It is registered once rather than
 // once per API prefix, because it is not an API route.
-export function githubRoutes(): KitRoute<C>[] {
+export function githubRoutes(): KitRoute[] {
   return [
     ...repoRoutes(),
     ...graphqlRoutes(),
@@ -73,12 +72,12 @@ export function githubRoutes(): KitRoute<C>[] {
     ...pageRoutes(),
     ...searchRoutes(),
     ...insightRoutes(),
-    route<C>('GET', '/raw/:owner/:repo/:ref/*path', publicRead(withRepo(rawContent))),
+    route('GET', '/raw/:owner/:repo/:ref/*path', publicRead(withRepo(rawContent))),
     // A git clone's first request. The fake serves no git transport, so it
     // answers as github.com does for a repository it will not serve: a 404
     // git reports as "repository not found". `gh repo clone` cases read the
     // URL git was handed, not a checkout.
-    route<C>('GET', '/:owner/:repo.git/info/refs', () => ({
+    route('GET', '/:owner/:repo.git/info/refs', () => ({
       status: 404,
       body: 'Repository not found.\n',
       headers: { 'Content-Type': 'text/plain' },

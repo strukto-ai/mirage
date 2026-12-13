@@ -16,9 +16,8 @@ import type { DatabaseSync } from 'node:sqlite'
 import { BYTES, all, bytes, exec, one } from '../../kit/index.ts'
 import type { Clock } from '../../kit/index.ts'
 
-// The run's file over node:sqlite (kit sql.ts), on the tables
-// prisma/gcs.prisma declares. Rows come back with every column, as Prisma
-// returned them.
+// The run's file over node:sqlite (kit sql.ts), on the tables schema.sql
+// declares. Rows come back with every column.
 type Db = DatabaseSync
 
 interface BucketRecord {
@@ -58,8 +57,7 @@ const OBJECT =
   'FROM GcsObject'
 const UPLOAD = 'SELECT tenant, id, bucket, name, contentType, content, seq FROM GcsUpload'
 
-// Throws when nothing matched, as Prisma's update and delete did; every route
-// looks the row up first.
+// Throws when nothing matched; every route looks the row up first.
 function changeOne(db: Db, sql: string, ...params: (string | number | Uint8Array | null)[]): void {
   if (exec(db, sql, ...params) === 0) throw new Error('gcs fake: no row matched')
 }

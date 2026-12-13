@@ -42,7 +42,7 @@ export type TenantSnapshot = {
 // /_kit/runs/<run>/load takes it back: the run's SQLite file whole (base64),
 // the state each tenant keeps beside it, and the fixture a bare /reset of the
 // run would reseed from. `service` and `schema` (the digest of the fake's
-// Prisma schema) name what can load it, so a snapshot of another fake, or of
+// schema.sql) name what can load it, so a snapshot of another fake, or of
 // this one before its schema changed, is refused rather than served wrong.
 export type RunSnapshot = {
   service: string

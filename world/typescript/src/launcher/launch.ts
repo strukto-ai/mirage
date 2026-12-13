@@ -13,7 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { resolve } from 'node:path'
-import { prepareTemplate } from '../kit/index.ts'
 import type { Announce, JsonValue } from '../kit/index.ts'
 import { KitError } from '../kit/errors.ts'
 import { knownFakes, loadService, portOf } from './registry.ts'
@@ -119,12 +118,6 @@ async function launchAll(
   for (const { spec, which } of named) {
     chosen.push({ spec, service: await loadService(which) })
   }
-  // Every schema at once, before any fake starts; a push that fails names its
-  // schema, which names the fake.
-  const schemas = new Set(
-    chosen.flatMap(({ service }) => (service.schema === undefined ? [] : [service.schema])),
-  )
-  await Promise.all([...schemas].map((schema) => prepareTemplate(schema)))
   for (const { spec, service } of chosen) {
     const root = str(spec, 'fixtureRoot') ?? fixtureRoot
     // Started one at a time rather than in parallel. Seeding writes SQLite, and

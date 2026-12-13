@@ -14,7 +14,6 @@
 
 import { RUN_QUERY, TENANT_QUERY, one } from '../../kit/index.ts'
 import type { Ctx } from '../../kit/index.ts'
-import type { C } from './config.ts'
 import { loadWorld, parseJson } from './store.ts'
 import type { TableRow, UserRow, World } from './store.ts'
 import {
@@ -40,13 +39,13 @@ export interface Principal {
 }
 
 // Each path parameter that is an id, with the kind it must be.
-export function requireIds(ctx: Ctx<C>, wants: ReadonlyArray<readonly [string, string]>): void {
+export function requireIds(ctx: Ctx, wants: ReadonlyArray<readonly [string, string]>): void {
   for (const [param, prefix] of wants) {
     if (!isId(prefix, ctx.params[param] ?? '')) refuse(notFound())
   }
 }
 
-export async function authenticate(ctx: Ctx<C>): Promise<Principal> {
+export async function authenticate(ctx: Ctx): Promise<Principal> {
   const token = bearerOf(ctx.headers)
   if (token === undefined) return refuse(authRequired())
   const row = one<{ userId: string; bases: string | null }>(
@@ -75,7 +74,7 @@ export function granted(who: Principal, baseId: string): boolean {
   return who.bases === null || who.bases.includes(baseId)
 }
 
-export async function baseFor(ctx: Ctx<C>, who: Principal, baseId: string): Promise<World> {
+export async function baseFor(ctx: Ctx, who: Principal, baseId: string): Promise<World> {
   if (!granted(who, baseId)) return refuse(modelNotFound())
   const world = await loadWorld(ctx.sql, ctx.tenant, baseId, ctx.clock.lastIso())
   return world ?? refuse(modelNotFound())
@@ -106,7 +105,7 @@ export function requireComment(world: World): void {
 
 // The query parameters a route documents, plus the kit's own run and tenant
 // selectors. Anything else fails validation rather than being ignored.
-export function onlyQuery(ctx: Ctx<C>, allowed: (key: string) => boolean): void {
+export function onlyQuery(ctx: Ctx, allowed: (key: string) => boolean): void {
   for (const key of ctx.query.keys()) {
     if (key === RUN_QUERY || key === TENANT_QUERY) continue
     if (!allowed(key)) refuse(invalidRequest())

@@ -35,8 +35,8 @@ export function refuse(reply: Reply): never {
   throw new Refusal(reply)
 }
 
-export function guard<C>(fn: KitHandler<C>): KitHandler<C> {
-  return async (ctx: Ctx<C>): Promise<Reply> => {
+export function guard(fn: KitHandler): KitHandler {
+  return async (ctx: Ctx): Promise<Reply> => {
     try {
       return await fn(ctx)
     } catch (err: unknown) {
@@ -218,7 +218,7 @@ export function bearerOf(headers: Headers): string | undefined {
 // A write body is JSON or a 422, and a body sent without saying it is JSON is
 // one Airtable cannot parse either. An EMPTY body is an empty object, so a
 // bodiless POST reaches the same validation a `{}` does.
-export function bodyOf<C>(ctx: Ctx<C>): JsonObject {
+export function bodyOf(ctx: Ctx): JsonObject {
   if (ctx.body.length === 0) return {}
   const type = headerOf(ctx.headers, 'content-type') ?? ''
   if (!/application\/json/i.test(type)) refuse(badBody())

@@ -13,20 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { SQLInputValue } from 'node:sqlite'
-import { Prisma, PrismaClient } from '../../generated/discord/index.js'
-import type {
-  DiscordChannel,
-  DiscordGuild,
-  DiscordMember,
-  DiscordMessage,
-} from '../../generated/discord/index.js'
 import { parseConfig } from '../../kit/config.ts'
 import { schemaBeside } from '../../kit/fixture.ts'
 import { route } from '../../kit/route.ts'
 import type { Ctx, KitRoute } from '../../kit/route.ts'
 import { BYTES, all, bytes, exec, one } from '../../kit/sql.ts'
 import type { Fake } from '../../kit/base.ts'
-import type { Dmmf } from '../../kit/seed.ts'
 import type { JsonValue, Reply } from '../../kit/types.ts'
 import { readMultipart } from '../box/multipart.ts'
 import { materialize } from './seed.ts'
@@ -56,8 +48,7 @@ import {
   unknownChannel,
   unknownMessage,
 } from './wire.ts'
-
-type C = PrismaClient
+import type { DiscordChannel, DiscordGuild, DiscordMember, DiscordMessage } from './rows.ts'
 
 const config = parseConfig({
   service: 'discord',
@@ -66,17 +57,14 @@ const config = parseConfig({
   mintSharing: 'global',
 })
 
-const KIND = config.tenantKind
-
-function authed(ctx: Ctx<C>): boolean {
+function authed(ctx: Ctx): boolean {
   const raw = ctx.headers.authorization
   const one = Array.isArray(raw) ? raw[0] : raw
   return typeof one === 'string' && one.startsWith('Bot ')
 }
 
-// The run's file over node:sqlite (kit sql.ts), on the tables
-// prisma/discord.prisma declares, rows shaped as Prisma's generated types. A
-// BigInt column holds a snowflake past 2^53, which node:sqlite will not read
+// The run's file over node:sqlite (kit sql.ts), on the tables schema.sql
+// declares. A BIGINT column holds a snowflake past 2^53, which node:sqlite will not read
 // as a number, so it is read as text and parsed.
 const GUILD =
   'SELECT tenant, id, seq, CAST(idNum AS TEXT) AS idNum, name, members, messages FROM DiscordGuild'
@@ -109,7 +97,7 @@ function toMessage(row: Text<DiscordMessage, 'idNum'>): DiscordMessage {
   return { ...row, idNum: BigInt(row.idNum) }
 }
 
-function messages(ctx: Ctx<C>, where: string, ...params: SQLInputValue[]): DiscordMessage[] {
+function messages(ctx: Ctx, where: string, ...params: SQLInputValue[]): DiscordMessage[] {
   return all<Text<DiscordMessage, 'idNum'>>(
     ctx.sql,
     `${MESSAGE} WHERE tenant = ? AND ${where}`,
@@ -118,7 +106,7 @@ function messages(ctx: Ctx<C>, where: string, ...params: SQLInputValue[]): Disco
   ).map(toMessage)
 }
 
-function messageById(ctx: Ctx<C>, messageId: string): DiscordMessage {
+function messageById(ctx: Ctx, messageId: string): DiscordMessage {
   const row = one<Text<DiscordMessage, 'idNum'>>(
     ctx.sql,
     `${MESSAGE} WHERE tenant = ? AND id = ?`,
@@ -129,13 +117,12 @@ function messageById(ctx: Ctx<C>, messageId: string): DiscordMessage {
   return toMessage(row)
 }
 
-// Throws when nothing matched, as Prisma's update and delete did; every route
-// looks the message up first.
-function changeOne(ctx: Ctx<C>, sql: string, ...params: SQLInputValue[]): void {
+// Throws when nothing matched; every route looks the message up first.
+function changeOne(ctx: Ctx, sql: string, ...params: SQLInputValue[]): void {
   if (exec(ctx.sql, sql, ...params) === 0) throw new Error('discord fake: no row matched')
 }
 
-async function botPayload(ctx: Ctx<C>): Promise<{ [key: string]: JsonValue }> {
+async function botPayload(ctx: Ctx): Promise<{ [key: string]: JsonValue }> {
   const row = one<{ id: string; username: string }>(
     ctx.sql,
     'SELECT id, username FROM DiscordBot WHERE tenant = ? ORDER BY seq LIMIT 1',
@@ -144,7 +131,7 @@ async function botPayload(ctx: Ctx<C>): Promise<{ [key: string]: JsonValue }> {
   return row === null ? {} : { id: row.id, username: row.username }
 }
 
-async function guildExists(ctx: Ctx<C>, guildId: string): Promise<boolean> {
+async function guildExists(ctx: Ctx, guildId: string): Promise<boolean> {
   const row = one<{ id: string }>(
     ctx.sql,
     'SELECT id FROM DiscordGuild WHERE tenant = ? AND id = ?',
@@ -154,7 +141,7 @@ async function guildExists(ctx: Ctx<C>, guildId: string): Promise<boolean> {
   return row !== null
 }
 
-async function channelRow(ctx: Ctx<C>, channelId: string): Promise<DiscordChannel | null> {
+async function channelRow(ctx: Ctx, channelId: string): Promise<DiscordChannel | null> {
   const row = one<Omit<DiscordChannel, 'botHidden'> & { botHidden: number }>(
     ctx.sql,
     `${CHANNEL} WHERE tenant = ? AND id = ?`,
@@ -164,7 +151,7 @@ async function channelRow(ctx: Ctx<C>, channelId: string): Promise<DiscordChanne
   return row === null ? null : toChannel(row)
 }
 
-function channelsOf(ctx: Ctx<C>, guildId: string): DiscordChannel[] {
+function channelsOf(ctx: Ctx, guildId: string): DiscordChannel[] {
   return all<Omit<DiscordChannel, 'botHidden'> & { botHidden: number }>(
     ctx.sql,
     `${CHANNEL} WHERE tenant = ? AND guildId = ? ORDER BY seq`,
@@ -174,7 +161,7 @@ function channelsOf(ctx: Ctx<C>, guildId: string): DiscordChannel[] {
 }
 
 async function messageIn(
-  ctx: Ctx<C>,
+  ctx: Ctx,
   channelId: string,
   messageId: string,
 ): Promise<DiscordMessage | null> {
@@ -190,7 +177,7 @@ function newestFirst(rows: DiscordMessage[]): DiscordMessage[] {
   return [...rows].sort((a, b) => (a.idNum < b.idNum ? 1 : a.idNum > b.idNum ? -1 : 0))
 }
 
-async function currentUserGuilds(ctx: Ctx<C>): Promise<Reply> {
+async function currentUserGuilds(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const after = cursor(ctx.query.get('after') ?? '0')
   const limit = clamp(ctx.query.get('limit'), 200, 200)
@@ -204,7 +191,7 @@ async function currentUserGuilds(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: rows.map(renderGuild) }
 }
 
-async function guildChannels(ctx: Ctx<C>): Promise<Reply> {
+async function guildChannels(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const guildId = ctx.params.guild_id ?? ''
   if (!(await guildExists(ctx, guildId))) return unknownChannel()
@@ -213,7 +200,7 @@ async function guildChannels(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: rows.map(renderChannel) }
 }
 
-async function guildMembers(ctx: Ctx<C>): Promise<Reply> {
+async function guildMembers(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const guildId = ctx.params.guild_id ?? ''
   if (!(await guildExists(ctx, guildId))) return unknownChannel()
@@ -232,7 +219,7 @@ async function guildMembers(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: rows.map(renderMember) }
 }
 
-async function searchMembers(ctx: Ctx<C>): Promise<Reply> {
+async function searchMembers(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const guildId = ctx.params.guild_id ?? ''
   if (!(await guildExists(ctx, guildId))) return unknownChannel()
@@ -253,7 +240,7 @@ async function searchMembers(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: hits.slice(0, limit).map(renderMember) }
 }
 
-async function channelMessages(ctx: Ctx<C>): Promise<Reply> {
+async function channelMessages(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const channelId = ctx.params.channel_id ?? ''
   const channel = await channelRow(ctx, channelId)
@@ -297,7 +284,7 @@ async function channelMessages(ctx: Ctx<C>): Promise<Reply> {
 // `attachments` entry whose id is n. Each file is stored as a blob the CDN
 // route serves, and the reply carries its resolved url, as Discord's does.
 async function attachmentsOf(
-  ctx: Ctx<C>,
+  ctx: Ctx,
   payload: { [key: string]: JsonValue },
   parts: Awaited<ReturnType<typeof readMultipart>>,
 ): Promise<JsonValue[]> {
@@ -331,7 +318,7 @@ async function attachmentsOf(
   return out
 }
 
-async function createMessage(ctx: Ctx<C>): Promise<Reply> {
+async function createMessage(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const channelId = ctx.params.channel_id ?? ''
   const channel = await channelRow(ctx, channelId)
@@ -393,7 +380,7 @@ async function createMessage(ctx: Ctx<C>): Promise<Reply> {
   }
 }
 
-async function editMessage(ctx: Ctx<C>): Promise<Reply> {
+async function editMessage(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const channelId = ctx.params.channel_id ?? ''
   const messageId = ctx.params.message_id ?? ''
@@ -416,7 +403,7 @@ async function editMessage(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: renderMessage(row) }
 }
 
-async function deleteMessage(ctx: Ctx<C>): Promise<Reply> {
+async function deleteMessage(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const channelId = ctx.params.channel_id ?? ''
   const messageId = ctx.params.message_id ?? ''
@@ -426,7 +413,7 @@ async function deleteMessage(ctx: Ctx<C>): Promise<Reply> {
   return { status: 204 }
 }
 
-async function createThread(ctx: Ctx<C>): Promise<Reply> {
+async function createThread(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const channelId = ctx.params.channel_id ?? ''
   const channel = await channelRow(ctx, channelId)
@@ -447,7 +434,7 @@ async function createThread(ctx: Ctx<C>): Promise<Reply> {
   }
 }
 
-async function guildInfo(ctx: Ctx<C>): Promise<Reply> {
+async function guildInfo(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const row = one<Text<DiscordGuild, 'idNum'>>(
     ctx.sql,
@@ -461,7 +448,7 @@ async function guildInfo(ctx: Ctx<C>): Promise<Reply> {
 
 // One channel by id, a thread naming its parent. One the bot cannot see is
 // Missing Access, as reading it is.
-async function channelInfo(ctx: Ctx<C>): Promise<Reply> {
+async function channelInfo(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const row = await channelRow(ctx, ctx.params.channel_id ?? '')
   if (row === null) return unknownChannel()
@@ -469,7 +456,7 @@ async function channelInfo(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: renderChannel(row) }
 }
 
-async function searchMessages(ctx: Ctx<C>): Promise<Reply> {
+async function searchMessages(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const guildId = ctx.params.guild_id ?? ''
   const needle = ctx.query.get('content') ?? ''
@@ -496,7 +483,7 @@ async function searchMessages(ctx: Ctx<C>): Promise<Reply> {
   }
 }
 
-async function addReaction(ctx: Ctx<C>): Promise<Reply> {
+async function addReaction(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const channelId = ctx.params.channel_id ?? ''
   const messageId = ctx.params.message_id ?? ''
@@ -516,7 +503,7 @@ async function addReaction(ctx: Ctx<C>): Promise<Reply> {
 
 // One message, with the reactions the bare listing leaves out. Discord omits
 // the field entirely on a message nobody reacted to.
-async function getMessage(ctx: Ctx<C>): Promise<Reply> {
+async function getMessage(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const channelId = ctx.params.channel_id ?? ''
   const messageId = ctx.params.message_id ?? ''
@@ -546,7 +533,7 @@ async function getMessage(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body }
 }
 
-async function setPin(ctx: Ctx<C>, pinnedAt: string | null): Promise<Reply> {
+async function setPin(ctx: Ctx, pinnedAt: string | null): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const channelId = ctx.params.channel_id ?? ''
   const messageId = ctx.params.message_id ?? ''
@@ -561,16 +548,16 @@ async function setPin(ctx: Ctx<C>, pinnedAt: string | null): Promise<Reply> {
   return { status: 204 }
 }
 
-function addPin(ctx: Ctx<C>): Promise<Reply> {
+function addPin(ctx: Ctx): Promise<Reply> {
   return setPin(ctx, new Date(ctx.clock.nowMs()).toISOString())
 }
 
-function removePin(ctx: Ctx<C>): Promise<Reply> {
+function removePin(ctx: Ctx): Promise<Reply> {
   return setPin(ctx, null)
 }
 
 // Most recent pin first, a page at a time, `before` a pin's own timestamp.
-async function channelPins(ctx: Ctx<C>): Promise<Reply> {
+async function channelPins(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const limit = Number(ctx.url.searchParams.get('limit') ?? '50')
   const before = ctx.url.searchParams.get('before')
@@ -598,7 +585,7 @@ async function channelPins(ctx: Ctx<C>): Promise<Reply> {
 // The CDN serves attachments without the Authorization header, and it honors
 // Range: a fake that answered 200 with the whole body would let a client that
 // never applies the window pass anyway.
-async function attachment(ctx: Ctx<C>): Promise<Reply> {
+async function attachment(ctx: Ctx): Promise<Reply> {
   const row = one<{ body: Uint8Array }>(
     ctx.sql,
     'SELECT body FROM DiscordBlob WHERE tenant = ? AND id = ?',
@@ -629,16 +616,14 @@ async function attachment(ctx: Ctx<C>): Promise<Reply> {
   }
 }
 
-export const discordFake: Fake<C> = {
+export const discordFake: Fake = {
   config,
-  client: PrismaClient,
-  dmmf: Prisma.dmmf as unknown as Dmmf,
   defaultTenants: ['default'],
   // `bot_user` and `guilds` are named, not derived: neither de-pluralization
   // reaches a model whose name is prefixed with the service.
   seedRoots: { bot_user: 'DiscordBot', guilds: 'DiscordGuild', channels: 'DiscordChannel' },
-  afterSeed: (db, tenant, counts) => materialize(db, tenant, KIND, counts),
-  routes: (): KitRoute<C>[] => [
+  afterSeed: materialize,
+  routes: (): KitRoute[] => [
     route('GET', '/api/v10/users/@me/guilds', currentUserGuilds),
     route('GET', '/api/v10/guilds/:guild_id/channels', guildChannels),
     route('GET', '/api/v10/guilds/:guild_id/members/search', searchMembers),

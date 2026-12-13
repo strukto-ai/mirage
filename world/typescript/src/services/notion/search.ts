@@ -13,8 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { first, select } from '../../kit/index.ts'
-import type { NotionDatabase, NotionPage } from '../../generated/notion/index.js'
-import { DMMF, type Db } from './store.ts'
+import { type Db } from './store.ts'
 import type { Reply } from '../../kit/index.ts'
 import { DATA_SOURCE_VERSION, DEFAULT_API_VERSION } from './config.ts'
 import { plainTextOf } from './text.ts'
@@ -29,6 +28,7 @@ import {
   intOr,
   dataSourceIdOf,
 } from './wire.ts'
+import type { NotionDatabase, NotionPage } from './rows.ts'
 
 type Key = { id: string; lastEditedTime: string; position: number }
 
@@ -88,7 +88,6 @@ export async function searchResults(
     if (!onlyDatabases) {
       const row = first<NotionPage>(
         db,
-        DMMF,
         'NotionPage',
         '"tenant" = ? AND "inTrash" = ? AND "id" = ?',
         tenant,
@@ -98,11 +97,10 @@ export async function searchResults(
       if (row !== null) anchor = { row, database: false }
     }
     if (anchor === null && includeDatabases) {
-      // `endsWith` as Prisma ran it: LIKE with the suffix unescaped.
+      // A suffix match: LIKE with the suffix unescaped.
       const rows = asDataSource
         ? select<NotionDatabase>(
             db,
-            DMMF,
             'NotionDatabase',
             '"tenant" = ? AND "inTrash" = ? AND "id" LIKE ?',
             tenant,
@@ -111,7 +109,6 @@ export async function searchResults(
           )
         : select<NotionDatabase>(
             db,
-            DMMF,
             'NotionDatabase',
             '"tenant" = ? AND "inTrash" = ? AND "id" = ?',
             tenant,
@@ -152,7 +149,6 @@ export async function searchResults(
     const [rest, restParams] = after === null ? ['1 = 1', []] : from(after, false)
     return select<T>(
       db,
-      DMMF,
       model,
       `"tenant" = ? AND "inTrash" = ? AND ${bound} AND ${rest} ${order}`,
       tenant,
@@ -417,7 +413,6 @@ export async function databaseRows(
 ): Promise<Json[]> {
   const rows = select<NotionPage>(
     db,
-    DMMF,
     'NotionPage',
     '"tenant" = ? AND "parentType" = ? AND "parentId" = ? AND "inTrash" = ? ORDER BY "position" ASC, "id" ASC',
     tenant,

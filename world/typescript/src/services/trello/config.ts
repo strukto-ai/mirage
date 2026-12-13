@@ -13,9 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { parseConfig, schemaBeside } from '../../kit/index.ts'
-import type { PrismaClient } from '../../generated/trello/index.js'
-
-export type C = PrismaClient
 
 // mintSharing and mintFormat are the kit defaults on purpose: this fake drew
 // card and comment ids from ONE counter (crd_new_1 then cmt_new_2), so a

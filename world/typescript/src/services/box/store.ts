@@ -19,9 +19,8 @@ import type { Minter } from '../../kit/index.ts'
 import { ID_BASE, ROOT_ID } from './config.ts'
 import { eventSource, listOrder, trashedSource, type Item } from './wire.ts'
 
-// The run's file over node:sqlite (kit sql.ts), on the tables
-// prisma/box.prisma declares. Rows come back with every column in the
-// schema's order, as Prisma returned them.
+// The run's file over node:sqlite (kit sql.ts), on the tables schema.sql
+// declares. Rows come back with every column in the schema's order.
 type Db = DatabaseSync
 
 const ITEM =
@@ -57,7 +56,7 @@ interface NewItem {
 }
 
 // A new row with the schema's defaults for what it does not name, read back
-// whole as Prisma's create answered it.
+// whole.
 async function insertItem(db: Db, tenant: string, row: NewItem): Promise<Item> {
   exec(
     db,

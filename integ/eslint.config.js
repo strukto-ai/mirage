@@ -30,11 +30,8 @@ export default tseslint.config(
   },
   {
     // The adapters package is loaded once per battery run whatever the target
-    // is, and a kit fake's module reaches its generated Prisma client at
-    // import time. A static import here therefore makes `--target nextcloud`
-    // die with ERR_MODULE_NOT_FOUND on a job that has no reason to generate
-    // that client, which is invisible locally because a developer tree always
-    // has one. Load an in-process fake with `await import(...)` inside its
+    // is, and a static import of a kit fake here loads that fake for every
+    // target. Load an in-process fake with `await import(...)` inside its
     // opener.
     files: ['runners/typescript/adapters/**/*.ts'],
     rules: {
@@ -43,7 +40,7 @@ export default tseslint.config(
         {
           selector: String.raw`ImportDeclaration[source.value=/^(\.\.\/)+world\/typescript\/src\/services\/.*\/fake\.ts$/]`,
           message:
-            "Import a kit fake lazily (await import(...)) inside its opener; a static import here forces every target to have that fake's generated Prisma client.",
+            'Import a kit fake lazily (await import(...)) inside its opener; a static import here loads that fake for every target.',
         },
       ],
     },

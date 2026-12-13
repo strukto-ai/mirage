@@ -13,7 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { Router } from '../../kit/index.ts'
-import type { C } from './config.ts'
 
 // ONE per-run write queue for every mail arm. The queue lives on the Router
 // INSTANCE, so a `new Router([])` per module was three independent queues:
@@ -23,4 +22,4 @@ import type { C } from './config.ts'
 // which is fine for the one thing that arm does: a reset issued beside an
 // in-flight IMAP write is a harness contradicting itself, not a race any
 // queue could repair.
-export const queue = new Router<C>([])
+export const queue = new Router([])

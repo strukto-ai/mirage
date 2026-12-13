@@ -12,16 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { Prisma, PrismaClient } from '../../generated/hubspot/index.js'
-import type { Dmmf, Fake } from '../../kit/index.ts'
+import type { Fake } from '../../kit/index.ts'
 import { config } from './config.ts'
-import type { C } from './config.ts'
 import { hubspotRoutes } from './routes.ts'
 
-export const hubspotFake: Fake<C> = {
+export const hubspotFake: Fake = {
   config,
-  client: PrismaClient,
-  dmmf: Prisma.dmmf as unknown as Dmmf,
   seedRoots: { records: 'HubSpotRecord', links: 'HubSpotLink', settings: 'HubSpotSetting' },
   routes: hubspotRoutes,
 }

@@ -1065,7 +1065,7 @@ class EmailService:
 class OneDriveService:
     """Points onedrive mounts at the shared fake Microsoft Graph server.
 
-    The server (the ``onedrive`` fake) is external, Prisma-backed and shared
+    The server (the ``onedrive`` fake) is external and shared
     across both hosts, replacing the per-run aiohttp server this adapter used
     to start in-process (and the TypeScript runner used to start as a PYTHON
     SUBPROCESS). Each target takes its own Graph ACCOUNT: the access token is
@@ -1103,7 +1103,7 @@ class OneDriveService:
 class OneNoteService:
     """Points onenote mounts at the shared fake Microsoft Graph OneNote server.
 
-    The server (the ``onenote`` fake) is external, Prisma-backed and shared
+    The server (the ``onenote`` fake) is external and shared
     across both hosts. Each target takes its own account, read off the
     bearer token the Graph client sends on every call, and a /reset naming
     that token seeds it with integ/fixtures/onenote/v1/: the notebooks,
@@ -1152,7 +1152,7 @@ OUTLOOK_USERNAME = "integ@contoso.com"
 class OutlookService:
     """Points outlook mounts at the shared fake Microsoft Graph mail server.
 
-    The server (the ``outlook`` fake) is external, Prisma-backed and shared
+    The server (the ``outlook`` fake) is external and shared
     across both hosts. Each target takes its own MAILBOX, read off the
     bearer token the Graph client sends on every call, and a /reset naming
     that token seeds it with the fixture the target's `mail` names: the
@@ -1277,7 +1277,7 @@ class HttpService:
 class DropboxService:
     """Points dropbox mounts at the shared fake Dropbox server.
 
-    The server (the ``dropbox`` fake) is external, Prisma-backed and shared
+    The server (the ``dropbox`` fake) is external and shared
     across both hosts. Mounts sharing a ``bucket`` share one fake ACCOUNT (the
     -root target mounts three root_path subfolders of a single account,
     mirroring s3-prefix's shared bucket); distinct buckets get isolated
@@ -1327,7 +1327,7 @@ class DropboxService:
 class HfService:
     """Points hf mounts at the shared fake Hugging Face hub.
 
-    The server (the ``hf`` fake) is external, Prisma-backed and shared across
+    The server (the ``hf`` fake) is external and shared across
     both hosts. Each run takes its own ACCOUNT: the client sends the user's
     token verbatim on every Hub call, so the token IS the account and the fake
     reads it off `Authorization`. That replaces naming the bucket
@@ -1367,7 +1367,7 @@ class HfService:
 class HfHubService:
     """Points hf_models / hf_datasets / hf_spaces mounts at the fake Hub.
 
-    The server (the ``hf-hub`` fake) is external, Prisma-backed and shared
+    The server (the ``hf-hub`` fake) is external and shared
     across both hosts, and the token IS the tenant: the client sends it
     verbatim on every Hub call and the fake reads it off `Authorization`, so
     a per-run token isolates two runs against one server.
@@ -1439,7 +1439,7 @@ class HfHubService:
 class BoxService:
     """Points box mounts at the shared fake Box API server.
 
-    The server (the ``box`` fake) is external, Prisma-backed and shared
+    The server (the ``box`` fake) is external and shared
     across both hosts. Each run takes its own ACCOUNT: the vendor's
     developer-token flow sends a pre-fetched access token verbatim, so the
     token IS the account and the fake reads it off `Authorization`. That
@@ -1594,7 +1594,7 @@ class BoxService:
 class SlackService:
     """Points slack mounts at the shared fake Slack Web API server.
 
-    The server (the ``slack`` fake) is external, Prisma-backed, and shared
+    The server (the ``slack`` fake) is external and shared
     across both hosts; /reset re-seeds it to the fixture. The mount uses a
     user token (xoxp-) so the grep/rg search push-down runs against the fake's
     search.messages / search.files endpoints.
@@ -1841,7 +1841,7 @@ class TrelloService:
     """Points trello mounts and the trello install at the shared fake
     Trello REST API server.
 
-    The server (the ``trello`` fake) is external, Prisma-backed, and
+    The server (the ``trello`` fake) is external and
     shared across both hosts; /reset re-seeds it to the fixture, so the
     write cases see the same state on every run and on either host.
 
@@ -2284,7 +2284,7 @@ class SharePointService:
 class AirtableService:
     """Points airtable mounts at the shared fake Airtable Web API.
 
-    The server (the ``airtable`` fake) is external, Prisma-backed and shared
+    The server (the ``airtable`` fake) is external and shared
     across both hosts. Each run takes its own world through a leading
     `/_run/<id>` segment on the base URL, so the hosts reset and read
     concurrently without a shared lane; the token is the fixture's, the same
@@ -2353,7 +2353,7 @@ class AirtableService:
 class NotionService:
     """Points notion mounts at the shared fake Notion REST API.
 
-    The server (the ``notion`` fake) is external, Prisma-backed and shared
+    The server (the ``notion`` fake) is external and shared
     across both hosts. The token doubles as the workspace id, the way a real
     Notion integration token scopes you to one workspace.
 

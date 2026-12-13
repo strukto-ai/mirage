@@ -21,10 +21,8 @@ import type { JsonValue, Reply, RouteMatch } from './types.ts'
 
 // The per-request context. It is `RouteMatch` (params, query, body, run,
 // tenant) plus the four things every handler reached for by hand in the old
-// fakes: the run's client, the clock, the minter, and the raw headers.
-export interface Ctx<C> extends RouteMatch {
-  db: C
-  // The same run's file over node:sqlite, opened on first use (sql.ts).
+// fakes: the run's database, the clock, the minter, and the raw headers.
+export interface Ctx extends RouteMatch {
   sql: DatabaseSync
   clock: Clock
   minter: Minter
@@ -36,14 +34,14 @@ export interface Ctx<C> extends RouteMatch {
   json: () => JsonValue
 }
 
-export type KitHandler<C> = (ctx: Ctx<C>) => Promise<Reply> | Reply
+export type KitHandler = (ctx: Ctx) => Promise<Reply> | Reply
 
-export interface KitRoute<C> {
+export interface KitRoute {
   method: string
   path: string
   pattern: RegExp
   params: string[]
-  handler: KitHandler<C>
+  handler: KitHandler
   write: boolean
 }
 
@@ -82,12 +80,12 @@ export function compilePath(path: string): { pattern: RegExp; params: string[] }
   return { pattern: new RegExp(`^${body}$`), params }
 }
 
-export function route<C>(
+export function route(
   method: string,
   path: string,
-  handler: KitHandler<C>,
+  handler: KitHandler,
   opts: { write?: boolean } = {},
-): KitRoute<C> {
+): KitRoute {
   const { pattern, params } = compilePath(path)
   return {
     method: method.toUpperCase(),
@@ -99,17 +97,17 @@ export function route<C>(
   }
 }
 
-export interface Matched<C> {
-  spec: KitRoute<C>
+export interface Matched {
+  spec: KitRoute
   params: Record<string, string>
 }
 
-export class Router<C> {
-  private readonly routes: KitRoute<C>[]
+export class Router {
+  private readonly routes: KitRoute[]
   private readonly queues = new Map<string, Promise<unknown>>()
   private readonly readers = new Map<string, Set<Promise<unknown>>>()
 
-  constructor(routes: KitRoute<C>[]) {
+  constructor(routes: KitRoute[]) {
     this.routes = routes
   }
 
@@ -124,7 +122,7 @@ export class Router<C> {
     )
   }
 
-  match(method: string, pathname: string): Matched<C> | null {
+  match(method: string, pathname: string): Matched | null {
     const want = method.toUpperCase()
     for (const spec of this.routes) {
       if (spec.method !== want && !(want === 'HEAD' && spec.method === 'GET')) continue

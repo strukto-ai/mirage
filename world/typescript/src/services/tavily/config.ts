@@ -13,9 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { parseConfig, schemaBeside } from '../../kit/index.ts'
-import type { PrismaClient } from '../../generated/tavily/index.js'
-
-export type C = PrismaClient
 
 // The one key the fake accepts. Both hosts' installs and the real tvly the
 // conformance gate runs send it, so a 401 is reachable only by a wrong key.

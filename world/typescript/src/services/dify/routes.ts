@@ -14,7 +14,6 @@
 
 import { all, one, route } from '../../kit/index.ts'
 import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
-import type { C } from './config.ts'
 import { documentDetail, documentSummary, recordJson } from './views.ts'
 import type { DocumentRow, HitRow } from './views.ts'
 
@@ -33,7 +32,7 @@ function notFound(): Reply {
 
 // One page of a list as Dify answers it: `page` from 1 and `limit` rows, 20
 // unless asked, at most 100.
-function paged<T extends JsonValue>(ctx: Ctx<C>, rows: T[]): Reply {
+function paged<T extends JsonValue>(ctx: Ctx, rows: T[]): Reply {
   const asked = (name: string, fallback: number): number => {
     const n = Number.parseInt(ctx.query.get(name) ?? '', 10)
     return Number.isNaN(n) || n < 1 ? fallback : n
@@ -53,24 +52,24 @@ function paged<T extends JsonValue>(ctx: Ctx<C>, rows: T[]): Reply {
   }
 }
 
-async function docsOf(ctx: Ctx<C>): Promise<DocumentRow[]> {
+async function docsOf(ctx: Ctx): Promise<DocumentRow[]> {
   return all<DocumentRow>(ctx.sql, `${DOCUMENT} WHERE tenant = ? ORDER BY seq`, ctx.tenant)
 }
 
-async function docById(ctx: Ctx<C>, id: string): Promise<DocumentRow | null> {
+async function docById(ctx: Ctx, id: string): Promise<DocumentRow | null> {
   return one<DocumentRow>(ctx.sql, `${DOCUMENT} WHERE tenant = ? AND id = ?`, ctx.tenant, id)
 }
 
-async function listDocuments(ctx: Ctx<C>): Promise<Reply> {
+async function listDocuments(ctx: Ctx): Promise<Reply> {
   return paged(ctx, (await docsOf(ctx)).map(documentSummary))
 }
 
-async function getDocument(ctx: Ctx<C>): Promise<Reply> {
+async function getDocument(ctx: Ctx): Promise<Reply> {
   const doc = await docById(ctx, ctx.params.docId ?? '')
   return doc === null ? notFound() : { status: 200, body: documentDetail(doc) }
 }
 
-async function listSegments(ctx: Ctx<C>): Promise<Reply> {
+async function listSegments(ctx: Ctx): Promise<Reply> {
   const doc = await docById(ctx, ctx.params.docId ?? '')
   if (doc === null) return notFound()
   const rows = all<{ content: string }>(
@@ -88,7 +87,7 @@ async function listSegments(ctx: Ctx<C>): Promise<Reply> {
 // The lowest-seq rule whose keywords the query contains, which is what an
 // ordered if/elif chain over substrings decided before these became rows. A
 // query matching nothing answers an empty record list, not a 404.
-async function retrieve(ctx: Ctx<C>): Promise<Reply> {
+async function retrieve(ctx: Ctx): Promise<Reply> {
   const body = ctx.json()
   const asked =
     typeof body === 'object' && body !== null && !Array.isArray(body) ? body.query : null
@@ -115,11 +114,11 @@ async function retrieve(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: { records } }
 }
 
-export function difyRoutes(): KitRoute<C>[] {
+export function difyRoutes(): KitRoute[] {
   return [
-    route<C>('GET', DOCS, listDocuments),
-    route<C>('GET', SEGMENTS, listSegments),
-    route<C>('GET', DOC, getDocument),
-    route<C>('POST', RETRIEVE, retrieve),
+    route('GET', DOCS, listDocuments),
+    route('GET', SEGMENTS, listSegments),
+    route('GET', DOC, getDocument),
+    route('POST', RETRIEVE, retrieve),
   ]
 }

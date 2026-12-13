@@ -16,11 +16,12 @@ import type { DatabaseSync } from 'node:sqlite'
 import { clearTables, clearTenants } from './clear.ts'
 import { ResetBodyError } from './errors.ts'
 import { DEFAULT_FIXTURE, loadFixture } from './fixture.ts'
+import { tablesOf } from './schema.ts'
 import { planFixture, seedFixture, writePlan } from './seed.ts'
+import { transaction } from './sql.ts'
 import { checkName, DEFAULT_RUN, DEFAULT_TENANT } from './tenant.ts'
-import type { MinimalClient } from './db.ts'
 import type { Fake, RunState } from './base.ts'
-import type { ClientPool } from './db.ts'
+import type { RunPool } from './db.ts'
 import type { JsonValue, ResetRequest, ResetResponse, SeedReport } from './types.ts'
 
 export const ROWS_PATH = '/_kit/rows'
@@ -90,9 +91,9 @@ export function parseResetBody(
 // A fake with no tenant column has nothing to restrict by, so it keeps
 // recreating the file. That is not a gap: `tenantKind: 'none'` means one world
 // per run, and recreating it IS the scoped reset for a single tenant.
-export async function applyReset<C extends MinimalClient>(
-  fake: Fake<C>,
-  pool: ClientPool<C>,
+export async function applyReset(
+  fake: Fake,
+  pool: RunPool,
   state: (run: string) => RunState,
   req: ResetRequest,
   fixtureRoot: string,
@@ -106,50 +107,45 @@ export async function applyReset<C extends MinimalClient>(
   const scoped = fake.config.tenantKind !== 'none'
   // A run that does not exist yet can be COPIED into being from a template
   // that is already seeded, which is the difference between a file copy and a
-  // full seed (github's v1 measures ~175ms against ~1ms). It is only sound
-  // because seeding is deterministic: seedFixture reads the fixture and
-  // nothing else, and every input that CAN vary is in the key below. An
-  // existing run still clears and reseeds, since replacing its file would
-  // destroy the tenants this reset did not name.
+  // full seed. It is only sound because seeding is deterministic: seedFixture
+  // reads the fixture and nothing else, and every input that CAN vary is in
+  // the key below. An existing run still clears and reseeds, since replacing
+  // its file would destroy the tenants this reset did not name.
   const fresh = !pool.has(req.run)
   // `onSeeded` is how the caller marks progress, and the template build passes
   // none: it seeds a THROWAWAY database, so marking this run's tenants there
   // would claim a world that the copy has not made yet.
   const seedInto = async (
-    into: C,
     sql: DatabaseSync,
     onSeeded?: (tenant: string) => void,
   ): Promise<SeedReport[]> => {
     const out: SeedReport[] = []
     for (const tenant of req.tenants) {
-      const rows = await seedFixture(into, fixture, {
-        dmmf: fake.dmmf,
+      const rows = seedFixture(sql, fixture, {
         tenant,
         tenantKind: fake.config.tenantKind,
         ...(fake.seedRoots === undefined ? {} : { roots: fake.seedRoots }),
       })
-      if (fake.afterSeed !== undefined) {
-        await fake.afterSeed(into, tenant, rows, req.extras, fixtureRoot, req.epoch, sql)
-      }
+      await fake.afterSeed?.(sql, tenant, rows, req.extras, fixtureRoot, req.epoch)
       out.push({ tenant, rows })
       onSeeded?.(tenant)
     }
     return out
   }
   if (scoped && fresh) {
-    const { client: made, rows } = await pool.clientFromSeeded(req.run, templateKey(req), seedInto)
+    const { sql, rows } = await pool.sqlFromSeeded(req.run, templateKey(req), seedInto)
     const st = state(req.run)
     // Marked right after the copy, because the copy IS the seed here. Reached
-    // only once clientFromSeeded has resolved, so a template build that threw
+    // only once sqlFromSeeded has resolved, so a template build that threw
     // leaves every tenant unmarked exactly as a failed seed does.
     for (const tenant of req.tenants) {
       st.reset(tenant, req.epoch)
       st.markSeeded(tenant)
     }
-    // `fresh` means no client existed, so a cache keyed by the client has
+    // `fresh` means the run had no database, so a cache keyed by one has
     // nothing here to forget. Fired anyway, for a fake that keys its own some
     // other way.
-    fake.afterReset?.(made, req.tenants, pool.sql(req.run))
+    fake.afterReset?.(sql, req.tenants)
     return {
       ok: true,
       run: req.run,
@@ -159,14 +155,14 @@ export async function applyReset<C extends MinimalClient>(
       seeded: rows,
     }
   }
-  const db = scoped ? pool.client(req.run) : await pool.recreate(req.run)
+  const sql = scoped ? pool.sql(req.run) : await pool.recreate(req.run)
   try {
-    if (scoped) await clearTenants(db, fake.dmmf, req.tenants)
+    if (scoped) clearTenants(sql, req.tenants)
     const st = state(req.run)
     for (const tenant of req.tenants) st.reset(tenant, req.epoch)
     // Marked per tenant as each one finishes, not after the loop: a later
     // tenant throwing must not unmark the ones already seeded.
-    const seeded = await seedInto(db, pool.sql(req.run), (tenant) => {
+    const seeded = await seedInto(sql, (tenant) => {
       st.markSeeded(tenant)
     })
     return {
@@ -184,7 +180,7 @@ export async function applyReset<C extends MinimalClient>(
     // Reported rather than propagated: a throw here would replace the seed's
     // own exception on its way to the 500 envelope.
     try {
-      fake.afterReset?.(db, req.tenants, pool.sql(req.run))
+      fake.afterReset?.(sql, req.tenants)
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err)
       process.stderr.write(`${fake.config.service} fake: afterReset: ${message}\n`)
@@ -192,51 +188,36 @@ export async function applyReset<C extends MinimalClient>(
   }
 }
 
-// How long a replacement may hold the run's database: a company's worth of
-// rows, not a request's.
-const ROWS_TX_MS = 120_000
-
-// A client that runs a callback as one transaction, as Prisma's does.
-interface Transacting {
-  $transaction<T>(
-    fn: (tx: unknown) => Promise<T>,
-    opts: { maxWait: number; timeout: number },
-  ): Promise<T>
-}
-
 // A tenant's rows of the tables `rows` names, spelled as a fixture spells them,
-// in place of what those tables held, and of the tables its rows nest children
-// in, which those children replace too, an empty list of them clearing its
-// table as an empty top-level list does. Every other table keeps its own, so
+// in place of what those tables held. Every other table keeps its own, so
 // callers that each hold a part of one world load it in any order. A row
 // naming another tenant is refused; a fake with no tenant column has its
 // tables replaced whole.
-export async function replaceRows<C extends MinimalClient>(
-  fake: Fake<C>,
-  pool: ClientPool<C>,
+export function replaceRows(
+  fake: Fake,
+  pool: RunPool,
   run: string,
   tenant: string,
   rows: Record<string, JsonValue>,
-): Promise<Record<string, number>> {
-  const { dmmf, seedRoots: roots = {} } = fake
+): Record<string, number> {
   const { tenantKind } = fake.config
-  const db = pool.client(run)
+  const sql = pool.sql(run)
   // Checked whole before anything goes, then cleared and written as one
   // transaction: a bad row leaves the tables as they were.
-  const plan = planFixture(rows, { dmmf, tenant, tenantKind, roots, sameTenant: true })
-  const models = plan.named
-  const client = db as unknown as Transacting
+  const plan = planFixture(tablesOf(sql), rows, {
+    tenant,
+    tenantKind,
+    roots: fake.seedRoots ?? {},
+    sameTenant: true,
+  })
   try {
-    return await client.$transaction(
-      async (tx) => {
-        if (tenantKind === 'none') await clearTables(tx, dmmf, models)
-        else await clearTenants(tx, dmmf, [tenant], models)
-        return await writePlan(tx, plan)
-      },
-      { maxWait: ROWS_TX_MS, timeout: ROWS_TX_MS },
-    )
+    return transaction(sql, () => {
+      if (tenantKind === 'none') clearTables(sql, plan.named)
+      else clearTenants(sql, [tenant], plan.named)
+      return writePlan(sql, plan)
+    })
   } finally {
-    fake.afterRows?.(db, [tenant], pool.sql(run))
+    fake.afterRows?.(sql, [tenant])
   }
 }
 
@@ -281,6 +262,6 @@ export function withPathRun(body: JsonValue, pathRun: string | undefined): JsonV
   return { ...(body as Record<string, JsonValue>), run: pathRun }
 }
 
-export function defaultTenantsOf<C extends MinimalClient>(fake: Fake<C>): string[] {
+export function defaultTenantsOf(fake: Fake): string[] {
   return fake.defaultTenants ?? [DEFAULT_TENANT]
 }

@@ -12,10 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Prisma } from '../../generated/discord/index.js'
-import type { PrismaClient } from '../../generated/discord/index.js'
-import { idWhere, tenantWhere } from '../../kit/tenant.ts'
-import type { TenantKind } from '../../kit/types.ts'
+import type { DatabaseSync } from 'node:sqlite'
+import { all, insert, one, update } from '../../kit/index.ts'
 import type { JsonValue } from '../../kit/types.ts'
 import { BASE_TOKEN, isObject } from './wire.ts'
 
@@ -36,22 +34,19 @@ function asBigInt(text: string): bigint {
 // The one lookup the python fake did by scanning: a message's author id is
 // resolved against every member seeded SO FAR, in guild order then member
 // order, and falls back to a synthetic user when nothing matches. The pk order
-// is insertion order, so findFirst reproduces the scan exactly, including the
-// case where a later guild's member cannot answer an earlier guild's message.
-async function userFor(
-  db: PrismaClient,
-  tenant: string,
-  kind: TenantKind,
-  userId: string,
-): Promise<JsonValue> {
-  const hit = await db.discordMember.findFirst({
-    where: { ...tenantWhere<Prisma.DiscordMemberWhereInput>(tenant, kind), userId },
-    orderBy: { pk: 'asc' },
-  })
+// is insertion order, so the first row by pk reproduces the scan exactly,
+// including the case where a later guild's member cannot answer an earlier
+// guild's message.
+function userFor(db: DatabaseSync, tenant: string, userId: string): JsonValue {
+  const hit = one<{ payloadJson: string }>(
+    db,
+    'SELECT payloadJson FROM DiscordMember WHERE tenant = ? AND userId = ? ORDER BY pk LIMIT 1',
+    tenant,
+    userId,
+  )
   if (hit === null) return { id: userId, username: 'unknown', bot: false }
   const payload = JSON.parse(hit.payloadJson) as JsonValue
-  const user = asRow(asRow(payload).user)
-  return user
+  return asRow(asRow(payload).user)
 }
 
 const UTF8 = new TextEncoder()
@@ -101,46 +96,41 @@ function resort(counts: Record<string, number>): void {
   for (const [key, value] of sorted) counts[key] = value
 }
 
-async function seedMembers(
-  db: PrismaClient,
+function seedMembers(
+  db: DatabaseSync,
   tenant: string,
   guildId: string,
   raw: string | null,
   counts: Record<string, number>,
-): Promise<void> {
+): void {
   const parsed = raw === null ? [] : (JSON.parse(raw) as JsonValue)
   const rows = Array.isArray(parsed) ? parsed : []
-  let seq = 0
-  for (const item of rows) {
+  rows.forEach((item, seq) => {
     const member = asRow(item)
     const user = asRow(member.user)
     const userId = asText(user.id)
-    await db.discordMember.create({
-      data: {
-        tenant,
-        guildId,
-        seq,
-        userId,
-        userIdNum: asBigInt(userId),
-        username: asText(user.username),
-        nick: typeof member.nick === 'string' ? member.nick : null,
-        payloadJson: JSON.stringify(member),
-      },
+    insert(db, 'DiscordMember', {
+      tenant,
+      guildId,
+      seq,
+      userId,
+      userIdNum: asBigInt(userId),
+      username: asText(user.username),
+      nick: typeof member.nick === 'string' ? member.nick : null,
+      payloadJson: JSON.stringify(member),
     })
     bump(counts, 'DiscordMember')
-    seq += 1
-  }
+  })
 }
 
-async function seedChannelMessages(
-  db: PrismaClient,
+function seedChannelMessages(
+  db: DatabaseSync,
   tenant: string,
-  kind: TenantKind,
   guildId: string,
   channelId: string,
   raws: JsonValue,
   counts: Record<string, number>,
-): Promise<string | null> {
+): string | null {
   const list = Array.isArray(raws) ? raws.map(asRow) : []
   // Stored in snowflake order, which is what the positional window and the
   // channel's last_message_id both read.
@@ -149,40 +139,33 @@ async function seedChannelMessages(
     const y = asBigInt(asText(b.id))
     return x < y ? -1 : x > y ? 1 : 0
   })
-  let seq = 0
   let last: string | null = null
-  for (const raw of list) {
+  list.forEach((raw, seq) => {
     const id = asText(raw.id)
-    const author = await userFor(db, tenant, kind, asText(raw.author))
+    const author = userFor(db, tenant, asText(raw.author))
     const att = wireAttachments(raw.attachments ?? [])
     for (const blob of att.blobs) {
-      await db.discordBlob.upsert({
-        where: idWhere<Prisma.DiscordBlobWhereUniqueInput>(tenant, blob.id, kind),
-        update: { body: blob.body },
-        create: { tenant, id: blob.id, seq, body: blob.body },
-      })
+      const kept = update(db, 'DiscordBlob', { body: blob.body }, { tenant, id: blob.id })
+      if (kept === 0) insert(db, 'DiscordBlob', { tenant, id: blob.id, seq, body: blob.body })
       bump(counts, 'DiscordBlob')
     }
-    await db.discordMessage.create({
-      data: {
-        tenant,
-        id,
-        seq,
-        idNum: asBigInt(id),
-        channelId,
-        guildId,
-        content: asText(raw.content),
-        timestamp: asText(raw.timestamp),
-        editedTimestamp: null,
-        authorJson: JSON.stringify(author),
-        attachmentsJson: JSON.stringify(att.wire),
-        pollJson: null,
-      },
+    insert(db, 'DiscordMessage', {
+      tenant,
+      id,
+      seq,
+      idNum: asBigInt(id),
+      channelId,
+      guildId,
+      content: asText(raw.content),
+      timestamp: asText(raw.timestamp),
+      editedTimestamp: null,
+      authorJson: JSON.stringify(author),
+      attachmentsJson: JSON.stringify(att.wire),
+      pollJson: null,
     })
     bump(counts, 'DiscordMessage')
     last = id
-    seq += 1
-  }
+  })
   return last
 }
 
@@ -191,42 +174,40 @@ async function seedChannelMessages(
 // list whose rows are handed back verbatim, and `messages` is a MAP keyed by
 // channel id hanging off the guild rather than off the channel it belongs to.
 // Both arrive as staging JSON on the guild row and are cleared once expanded.
-export async function materialize(
-  db: PrismaClient,
+export function materialize(
+  db: DatabaseSync,
   tenant: string,
-  kind: TenantKind,
   counts: Record<string, number>,
-): Promise<void> {
-  const guilds = await db.discordGuild.findMany({
-    where: tenantWhere<Prisma.DiscordGuildWhereInput>(tenant, kind),
-    orderBy: { seq: 'asc' },
-  })
+): void {
+  const guilds = all<{ id: string; members: string | null; messages: string | null }>(
+    db,
+    'SELECT id, members, messages FROM DiscordGuild WHERE tenant = ? ORDER BY seq',
+    tenant,
+  )
   for (const guild of guilds) {
-    const where = idWhere<Prisma.DiscordGuildWhereUniqueInput>(tenant, guild.id, kind)
-    await db.discordGuild.update({ where, data: { idNum: asBigInt(guild.id) } })
-    await seedMembers(db, tenant, guild.id, guild.members, counts)
+    const where = { tenant, id: guild.id }
+    update(db, 'DiscordGuild', { idNum: asBigInt(guild.id) }, where)
+    seedMembers(db, tenant, guild.id, guild.members, counts)
     const parsed = guild.messages === null ? {} : (JSON.parse(guild.messages) as JsonValue)
     const byChannel = asRow(parsed)
-    const channels = await db.discordChannel.findMany({
-      where: { ...tenantWhere<Prisma.DiscordChannelWhereInput>(tenant, kind), guildId: guild.id },
-      orderBy: { seq: 'asc' },
-    })
+    const channels = all<{ id: string }>(
+      db,
+      'SELECT id FROM DiscordChannel WHERE tenant = ? AND guildId = ? ORDER BY seq',
+      tenant,
+      guild.id,
+    )
     for (const channel of channels) {
-      const last = await seedChannelMessages(
+      const last = seedChannelMessages(
         db,
         tenant,
-        kind,
         guild.id,
         channel.id,
         byChannel[channel.id] ?? [],
         counts,
       )
-      await db.discordChannel.update({
-        where: idWhere<Prisma.DiscordChannelWhereUniqueInput>(tenant, channel.id, kind),
-        data: { lastMessageId: last },
-      })
+      update(db, 'DiscordChannel', { lastMessageId: last }, { tenant, id: channel.id })
     }
-    await db.discordGuild.update({ where, data: { members: null, messages: null } })
+    update(db, 'DiscordGuild', { members: null, messages: null }, where)
   }
   resort(counts)
 }

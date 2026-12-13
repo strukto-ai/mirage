@@ -17,8 +17,8 @@ import { BYTES, all, bytes, exec, one } from '../../kit/index.ts'
 import { INBOX } from './config.ts'
 import { parseSource, type SearchMsg } from './search.ts'
 
-// The run's file over node:sqlite (kit sql.ts), on the tables
-// prisma/mail.prisma declares.
+// The run's file over node:sqlite (kit sql.ts), on the tables schema.sql
+// declares.
 export type Db = DatabaseSync
 
 const MAILBOX = 'SELECT tenant, name, uidNext, uidValidity, seq FROM MailMailbox'
@@ -96,7 +96,7 @@ export async function createMailbox(db: Db, tenant: string, name: string): Promi
   return made
 }
 
-// Throws when nothing matched, as Prisma's update and delete did.
+// Throws when nothing matched.
 function changeOne(db: Db, sql: string, ...params: (string | number)[]): void {
   if (exec(db, sql, ...params) === 0) throw new Error('mail fake: no row matched')
 }

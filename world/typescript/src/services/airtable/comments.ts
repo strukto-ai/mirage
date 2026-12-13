@@ -17,7 +17,6 @@ import type { Ctx, JsonValue, Reply } from '../../kit/index.ts'
 import { authenticate, baseFor, onlyQuery, requireComment, requireIds, tableOf } from './access.ts'
 import type { Principal } from './access.ts'
 import { MAX_PAGE_SIZE } from './config.ts'
-import type { C } from './config.ts'
 import { changeOne, recordIn } from './store.ts'
 import type { RecordRow, UserRow, World } from './store.ts'
 import {
@@ -76,7 +75,7 @@ function commentJson(c: CommentRow, users: Map<string, UserRow>): JsonObject {
   return out
 }
 
-async function commentsOf(ctx: Ctx<C>, recordId: string): Promise<CommentRow[]> {
+async function commentsOf(ctx: Ctx, recordId: string): Promise<CommentRow[]> {
   const rows = all<CommentRow>(
     ctx.sql,
     'SELECT id, recordId, authorId, text, parentCommentId, createdTime, lastUpdatedTime, seq ' +
@@ -97,7 +96,7 @@ interface Target {
   rec: RecordRow
 }
 
-async function targetOf(ctx: Ctx<C>, who: Principal): Promise<Target> {
+async function targetOf(ctx: Ctx, who: Principal): Promise<Target> {
   const world = await baseFor(ctx, who, ctx.params.base ?? '')
   const table = tableOf(world, ctx.params.table ?? '')
   const rec = recordIn(table, ctx.params.record ?? '') ?? refuse(modelNotFound())
@@ -109,7 +108,7 @@ const RECORD_IDS = [
   ['record', 'rec'],
 ] as const
 
-export const listComments = guard(async (ctx: Ctx<C>): Promise<Reply> => {
+export const listComments = guard(async (ctx: Ctx): Promise<Reply> => {
   requireIds(ctx, RECORD_IDS)
   const who = await authenticate(ctx)
   onlyQuery(ctx, (key) => key === 'pageSize' || key === 'offset')
@@ -135,7 +134,7 @@ function textOf(body: JsonObject): string {
   return typeof text === 'string' && text !== '' ? text : refuse(invalidRequest())
 }
 
-export const createComment = guard(async (ctx: Ctx<C>): Promise<Reply> => {
+export const createComment = guard(async (ctx: Ctx): Promise<Reply> => {
   requireIds(ctx, RECORD_IDS)
   const who = await authenticate(ctx)
   onlyQuery(ctx, () => false)
@@ -186,7 +185,7 @@ export const createComment = guard(async (ctx: Ctx<C>): Promise<Reply> => {
 
 // Only its author may edit or delete a comment through the API.
 async function ownComment(
-  ctx: Ctx<C>,
+  ctx: Ctx,
   who: Principal,
   named: boolean,
 ): Promise<{ world: World; row: CommentRow }> {
@@ -201,7 +200,7 @@ async function ownComment(
 
 const COMMENT_IDS = [...RECORD_IDS, ['comment', 'com']] as const
 
-export const updateComment = guard(async (ctx: Ctx<C>): Promise<Reply> => {
+export const updateComment = guard(async (ctx: Ctx): Promise<Reply> => {
   requireIds(ctx, COMMENT_IDS)
   const who = await authenticate(ctx)
   onlyQuery(ctx, () => false)
@@ -221,7 +220,7 @@ export const updateComment = guard(async (ctx: Ctx<C>): Promise<Reply> => {
   return ok(commentJson(updated, world.users))
 })
 
-export const deleteComment = guard(async (ctx: Ctx<C>): Promise<Reply> => {
+export const deleteComment = guard(async (ctx: Ctx): Promise<Reply> => {
   requireIds(ctx, COMMENT_IDS)
   const who = await authenticate(ctx)
   onlyQuery(ctx, () => false)

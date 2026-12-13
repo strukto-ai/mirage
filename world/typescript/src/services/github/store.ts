@@ -12,6 +12,31 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { DatabaseSync } from 'node:sqlite'
+import {
+  count,
+  exec,
+  first,
+  insert,
+  readSchema,
+  select,
+  stripSlash,
+  transaction,
+} from '../../kit/index.ts'
+import type { JsonValue } from '../../kit/index.ts'
+import { DEFAULT_LOGIN, REPO_DATE, SEARCH_SIZE_LIMIT, config } from './config.ts'
+import { languagesOf } from './languages.ts'
+import {
+  blobSha,
+  commitIdentity,
+  commitJson,
+  commitSha,
+  parentsOf,
+  rootCommit,
+  rootSha,
+  treeSha,
+} from './wire.ts'
+import type { CommitRow } from './wire.ts'
 import type {
   GithubAccount,
   GithubBlob,
@@ -28,40 +53,11 @@ import type {
   GithubSubmodule,
   GithubTag,
   GithubTagRef,
-} from '../../generated/github/index.js'
-import type { DatabaseSync } from 'node:sqlite'
-import { Prisma } from '../../generated/github/index.js'
-import {
-  count,
-  deleteOrder,
-  exec,
-  first,
-  insert,
-  select,
-  stripSlash,
-  tenantWhere,
-  transaction,
-} from '../../kit/index.ts'
-import type { Dmmf, JsonValue } from '../../kit/index.ts'
-import { DEFAULT_LOGIN, REPO_DATE, SEARCH_SIZE_LIMIT, config } from './config.ts'
-import { languagesOf } from './languages.ts'
-import {
-  blobSha,
-  commitIdentity,
-  commitJson,
-  commitSha,
-  parentsOf,
-  rootCommit,
-  rootSha,
-  treeSha,
-} from './wire.ts'
-import type { CommitRow } from './wire.ts'
+} from './rows.ts'
 
 // The run's file over node:sqlite (kit sql.ts), on the tables the schema
-// declares; the kit's `select` types every column from it, so rows come back
-// as Prisma's findMany returned them.
+// declares; the kit's `select` types every column from it.
 export type Db = DatabaseSync
-export const DMMF = Prisma.dmmf as unknown as Dmmf
 
 export interface RepoRow {
   fullName: string
@@ -92,26 +88,13 @@ export interface Snapshot {
 const BLOB_MODE = '100644'
 const LINK_MODE = '160000'
 
-export function scope(tenant: string): Record<string, JsonValue> {
-  return tenantWhere(tenant, config.tenantKind)
-}
-
-// Every model that carries a `repo` foreign key, deepest dependency first. The
-// repository lifecycle (rename copies then deletes, delete drops) has to touch
-// all of them, and a hand-written list went stale twice. `deleteOrder` is the
-// kit's own topological sort, the one its scoped reset uses, so this orders
-// correctly as well as covering completely.
-export function perRepoModels(): string[] {
-  const dmmf = Prisma.dmmf as unknown as Dmmf
-  const holdsRepo = new Set(
-    dmmf.datamodel.models
-      .filter(
-        (m) =>
-          m.name !== 'GithubRepo' && m.fields.some((f) => f.name === 'repo' && f.kind === 'scalar'),
-      )
-      .map((m) => m.name),
-  )
-  return deleteOrder(dmmf).filter((name) => holdsRepo.has(name))
+// Every table that carries a `repo` column. The repository lifecycle (rename
+// copies then deletes, delete drops) has to touch all of them, and a
+// hand-written list went stale twice, so the schema is asked.
+export function perRepoTables(): string[] {
+  return readSchema(config.schema)
+    .filter((t) => t.name !== 'GithubRepo' && t.columns.some((c) => c.name === 'repo'))
+    .map((t) => t.name)
 }
 
 export async function repoByName(
@@ -121,7 +104,6 @@ export async function repoByName(
 ): Promise<RepoRow | null> {
   return first<GithubRepo>(
     db,
-    DMMF,
     'GithubRepo',
     '"tenant" = ? AND "fullName" = ?',
     tenant,
@@ -132,7 +114,6 @@ export async function repoByName(
 export async function allRepos(db: Db, tenant: string): Promise<RepoRow[]> {
   return select<GithubRepo>(
     db,
-    DMMF,
     'GithubRepo',
     '"tenant" = ? ORDER BY "seq" ASC',
     tenant,
@@ -143,8 +124,8 @@ export async function allRepos(db: Db, tenant: string): Promise<RepoRow[]> {
 // number space: a repository with issue 1 numbers its first pull request 2.
 export async function nextNumber(db: Db, tenant: string, repo: RepoRow): Promise<number> {
   const where = '"tenant" = ? AND "repo" = ? ORDER BY "number" DESC'
-  const issue = first<GithubIssue>(db, DMMF, 'GithubIssue', where, tenant, repo.fullName)
-  const pull = first<GithubPull>(db, DMMF, 'GithubPull', where, tenant, repo.fullName)
+  const issue = first<GithubIssue>(db, 'GithubIssue', where, tenant, repo.fullName)
+  const pull = first<GithubPull>(db, 'GithubPull', where, tenant, repo.fullName)
   return Math.max(issue?.number ?? 0, pull?.number ?? 0) + 1
 }
 
@@ -153,7 +134,6 @@ export async function nextNumber(db: Db, tenant: string, repo: RepoRow): Promise
 export async function nextCommentId(db: Db, tenant: string, repo: RepoRow): Promise<number> {
   const last = first<GithubComment>(
     db,
-    DMMF,
     'GithubComment',
     '"tenant" = ? AND "repo" = ? ORDER BY "id" DESC',
     tenant,
@@ -249,7 +229,6 @@ export async function repoJson(db: Db, tenant: string, repo: RepoRow): Promise<J
 export async function branchNames(db: Db, tenant: string, repo: RepoRow): Promise<string[]> {
   const rows = select<GithubBranch>(
     db,
-    DMMF,
     'GithubBranch',
     '"tenant" = ? AND "repo" = ?',
     tenant,
@@ -294,7 +273,6 @@ export async function treeOfBranch(
 ): Promise<Tree> {
   const rows = select<GithubFile>(
     db,
-    DMMF,
     'GithubFile',
     '"tenant" = ? AND "repo" = ? AND "branch" = ? ORDER BY "seq" ASC',
     tenant,
@@ -383,7 +361,6 @@ export async function stagedSnapshot(
 ): Promise<Snapshot | null> {
   const tree = first<GithubStagedTree>(
     db,
-    DMMF,
     'GithubStagedTree',
     '"tenant" = ? AND "repo" IN (SELECT value FROM json_each(?)) AND "sha" = ?',
     tenant,
@@ -405,7 +382,6 @@ async function storedSnapshot(
     mode === null
       ? select<GithubStagedEntry>(
           db,
-          DMMF,
           'GithubStagedEntry',
           '"tenant" = ? AND "repo" = ? AND "treeSha" = ? ORDER BY "seq" ASC',
           tenant,
@@ -414,7 +390,6 @@ async function storedSnapshot(
         )
       : select<GithubStagedEntry>(
           db,
-          DMMF,
           'GithubStagedEntry',
           '"tenant" = ? AND "repo" = ? AND "treeSha" = ? AND "mode" = ? ORDER BY "seq" ASC',
           tenant,
@@ -460,7 +435,6 @@ export async function branchLinks(
       ? null
       : first<GithubCommit>(
           db,
-          DMMF,
           'GithubCommit',
           '"tenant" = ? AND "repo" IN (SELECT value FROM json_each(?)) AND "sha" = ?',
           tenant,
@@ -494,7 +468,6 @@ export async function blobBySha(
   const row =
     first<GithubStagedEntry>(
       db,
-      DMMF,
       'GithubStagedEntry',
       '"tenant" = ? AND "repo" IN (SELECT value FROM json_each(?)) AND "sha" = ? AND "mode" = ?',
       tenant,
@@ -504,7 +477,6 @@ export async function blobBySha(
     ) ??
     first<GithubBlob>(
       db,
-      DMMF,
       'GithubBlob',
       '"tenant" = ? AND "repo" IN (SELECT value FROM json_each(?)) AND "sha" = ?',
       tenant,
@@ -570,7 +542,6 @@ export async function keepRoot(
   const root = rootCommit(rootOf(files))
   const known = first<GithubCommit>(
     db,
-    DMMF,
     'GithubCommit',
     '"tenant" = ? AND "repo" = ? AND "sha" = ?',
     tenant,
@@ -580,7 +551,6 @@ export async function keepRoot(
   if (known !== null) return
   const top = first<GithubCommit>(
     db,
-    DMMF,
     'GithubCommit',
     '"tenant" = ? AND "repo" = ? ORDER BY "seq" DESC',
     tenant,
@@ -664,7 +634,6 @@ export async function treeById(
 ): Promise<TreeAtId | null> {
   const dir = first<GithubStagedDir>(
     db,
-    DMMF,
     'GithubStagedDir',
     '"tenant" = ? AND "repo" IN (SELECT value FROM json_each(?)) AND "sha" = ?',
     tenant,
@@ -724,7 +693,6 @@ export async function stageTree(
   const sha = treeIdOf(files, links)
   const already = first<GithubStagedTree>(
     db,
-    DMMF,
     'GithubStagedTree',
     '"tenant" = ? AND "repo" IN (SELECT value FROM json_each(?)) AND "sha" = ?',
     tenant,
@@ -732,12 +700,12 @@ export async function stageTree(
     sha,
   )
   if (already !== null) return sha
-  // One transaction, as Prisma's nested create was: a tree whose entries
-  // failed to land would otherwise stay, and `already` would trust it.
+  // One transaction: a tree whose entries failed to land would otherwise
+  // stay, and `already` would trust it.
   transaction(db, () => {
     const seq = count(db, 'GithubStagedTree', '"tenant" = ? AND "repo" = ?', tenant, repo.fullName)
     insert(db, 'GithubStagedTree', { tenant, repo: repo.fullName, sha, seq })
-    // Its entries and directories, in the order the nested create wrote them.
+    // Its entries and directories, entries first.
     const tree = { tenant, repo: repo.fullName, treeSha: sha }
     for (const [at, [path, data]] of [...files].entries()) {
       insert(db, 'GithubStagedEntry', {
@@ -826,7 +794,6 @@ export async function tagObject(
 ): Promise<TagRow | null> {
   return first<GithubTag>(
     db,
-    DMMF,
     'GithubTag',
     '"tenant" = ? AND "repo" IN (SELECT value FROM json_each(?)) AND "sha" = ?',
     tenant,
@@ -838,7 +805,6 @@ export async function tagObject(
 export async function tagRefs(db: Db, tenant: string, repo: RepoRow): Promise<TagRefRow[]> {
   return select<GithubTagRef>(
     db,
-    DMMF,
     'GithubTagRef',
     '"tenant" = ? AND "repo" = ? ORDER BY "name" ASC',
     tenant,
@@ -871,7 +837,6 @@ async function resolveCommit(
   const found = new Set<string>()
   const stored = select<GithubCommit>(
     db,
-    DMMF,
     'GithubCommit',
     '"tenant" = ? AND "repo" IN (SELECT value FROM json_each(?)) AND "sha" LIKE ?',
     tenant,
@@ -896,7 +861,6 @@ async function resolveTag(
 ): Promise<Resolved | null> {
   const tag = first<GithubTagRef>(
     db,
-    DMMF,
     'GithubTagRef',
     '"tenant" = ? AND "repo" = ? AND "name" = ?',
     tenant,
@@ -1062,7 +1026,6 @@ async function rootTree(db: Db, tenant: string, repo: RepoRow, sha: string): Pro
   }
   const staged = select<GithubStagedTree>(
     db,
-    DMMF,
     'GithubStagedTree',
     '"tenant" = ? AND "repo" IN (SELECT value FROM json_each(?)) ORDER BY "seq" ASC',
     tenant,
@@ -1084,7 +1047,6 @@ export async function commitsBySha(
 ): Promise<Map<string, CommitRow>> {
   const rows = select<GithubCommit>(
     db,
-    DMMF,
     'GithubCommit',
     '"tenant" = ? AND "repo" IN (SELECT value FROM json_each(?)) ORDER BY "seq" ASC',
     tenant,
@@ -1186,7 +1148,6 @@ export async function headOf(
 ): Promise<string> {
   const row = first<GithubBranch>(
     db,
-    DMMF,
     'GithubBranch',
     '"tenant" = ? AND "repo" = ? AND "name" = ?',
     tenant,
@@ -1367,7 +1328,6 @@ function unstated(login: string): AccountRow {
 export async function accountsOf(db: Db, tenant: string): Promise<AccountRow[]> {
   const stated = select<GithubAccount>(
     db,
-    DMMF,
     'GithubAccount',
     '"tenant" = ? ORDER BY "seq" ASC',
     tenant,
@@ -1393,7 +1353,6 @@ export function directoriesOf(files: Tree): Set<string> {
 export async function submodulesOf(db: Db, tenant: string, repo: RepoRow): Promise<string[]> {
   const rows = select<GithubSubmodule>(
     db,
-    DMMF,
     'GithubSubmodule',
     '"tenant" = ? AND "repo" = ? ORDER BY "path" ASC',
     tenant,

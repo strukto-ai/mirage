@@ -14,7 +14,6 @@
 
 import { RUN_QUERY, rangeHeaderOf, stripSlash } from '../../kit/index.ts'
 import type { Ctx, Headers, JsonValue, Reply } from '../../kit/index.ts'
-import type { C } from './config.ts'
 import { serveHash } from './xet.ts'
 
 export interface HfObject {
@@ -82,10 +81,10 @@ export function clampedReply(headers: Headers, content: Uint8Array, contentRange
  * link built here addresses content by hash, and content is not tenanted.
  *
  * Args:
- *   ctx (Ctx<C>): the request being answered.
+ *   ctx (Ctx): the request being answered.
  *   path (string): the absolute path to link to.
  */
-export function selfUrl(ctx: Ctx<C>, path: string): string {
+export function selfUrl(ctx: Ctx, path: string): string {
   const q = new URLSearchParams({ [RUN_QUERY]: ctx.run })
   return `${ctx.url.origin}${path}?${q.toString()}`
 }

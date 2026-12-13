@@ -385,8 +385,7 @@ async function installMcpClis(ws: Workspace, target: Target): Promise<void> {
  */
 async function installTavily(ws: Workspace): Promise<{ close: () => Promise<void> }> {
   // Imported here rather than at the top of the file, because this module is
-  // loaded for every target and a kit fake's module reaches its generated
-  // Prisma client at import time. See the eslint rule in integ/eslint.config.js.
+  // loaded for every target. See the eslint rule in integ/eslint.config.js.
   const { tavilyFake } = await import('../../../../world/typescript/src/services/tavily/fake.ts')
   const { API_KEY } = await import('../../../../world/typescript/src/services/tavily/config.ts')
   const server = await startKitFake(tavilyFake, { fixtureRoot: join(integRoot(), 'fixtures') })
@@ -707,8 +706,7 @@ async function openGridfs(target: Target, options?: OpenOptions): Promise<Open> 
 // token is per-run because the fake reads it as its tenant.
 async function openDatabricksVolume(target: Target): Promise<Open> {
   // Imported here rather than at the top of the file, because this module is
-  // loaded for every target and a kit fake's module reaches its generated
-  // Prisma client at import time. See the eslint rule in integ/eslint.config.js.
+  // loaded for every target. See the eslint rule in integ/eslint.config.js.
   const { databricksFake } =
     await import('../../../../world/typescript/src/services/databricks/fake.ts')
   const server = await startKitFake(databricksFake, { fixtureRoot: join(integRoot(), 'fixtures') })
@@ -1294,8 +1292,7 @@ async function openDropbox(target: Target, options?: OpenOptions): Promise<Open>
 // The Graph service root, shared by the onedrive and the sharepoint targets:
 // OneDrive for Business is SharePoint underneath and one fake serves both.
 // This used to be a PYTHON SUBPROCESS started from the TypeScript runner, one
-// per target; it is now the same external Prisma-backed server the python host
-// talks to.
+// per target; it is now the same external server the python host talks to.
 function graphBase(): string {
   let base = process.env.ONEDRIVE_URL ?? ''
   while (base.endsWith('/')) base = base.slice(0, -1)
@@ -2062,10 +2059,8 @@ async function openPostgres(target: Target): Promise<Open> {
 // interpreter hop than spawning it, and `close` disposes the SQLite pool too.
 async function openMem0(target: Target): Promise<Open> {
   // Imported here rather than at the top of the file, because this module is
-  // loaded for every target and a kit fake's module reaches its generated
-  // Prisma client at import time. A static import would make `--target
-  // nextcloud` fail on a job that has no reason to generate the mem0 client.
-  // Any future in-process fake belongs behind the same lazy import.
+  // loaded for every target. Any future in-process fake belongs behind the
+  // same lazy import.
   const { mem0Fake } = await import('../../../../world/typescript/src/services/mem0/fake.ts')
   const server = await startKitFake(mem0Fake, { fixtureRoot: join(integRoot(), 'fixtures') })
   const mounts: Record<string, Mem0VFS | [Mem0VFS, MountMode]> = {}
@@ -2447,8 +2442,7 @@ async function openGitHub(target: Target, options?: OpenOptions): Promise<Open> 
 // is already a node process, so the target needs no CI setup at all.
 async function openDify(target: Target): Promise<Open> {
   // Imported here rather than at the top of the file, because this module is
-  // loaded for every target and a kit fake's module reaches its generated
-  // Prisma client at import time. See the eslint rule in integ/eslint.config.js.
+  // loaded for every target. See the eslint rule in integ/eslint.config.js.
   const { difyFake } = await import('../../../../world/typescript/src/services/dify/fake.ts')
   const server = await startKitFake(difyFake, { fixtureRoot: join(integRoot(), 'fixtures') })
   const mounts: Record<string, DifyVFS> = {}
@@ -2663,8 +2657,7 @@ const ARG_ERROR_VFS: Record<string, () => BaseVFS | Promise<BaseVFS>> = {
 // means --facet http needs no CI setup and no python interpreter.
 async function openHttp(target: Target): Promise<Open> {
   // Imported here rather than at the top of the file, because this module is
-  // loaded for every target and a kit fake's module reaches its generated
-  // Prisma client at import time. See the eslint rule in integ/eslint.config.js.
+  // loaded for every target. See the eslint rule in integ/eslint.config.js.
   const { httpFake } = await import('../../../../world/typescript/src/services/http/fake.ts')
   const server = await startKitFake(httpFake, { fixtureRoot: join(integRoot(), 'fixtures') })
   process.env.HTTP_ENDPOINT = server.endpoint

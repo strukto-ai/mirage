@@ -14,7 +14,6 @@
 
 import type { Ctx, JsonValue, Reply } from '../../kit/index.ts'
 import { BOT_ID, BOT_USER_ID } from './config.ts'
-import type { C } from './config.ts'
 import {
   addConversation,
   addScheduled,
@@ -38,7 +37,7 @@ const SENDING_SECONDS = 60
 // The DM with one person, or the group DM with several, opened when there is
 // none yet; null when someone named is not in the workspace.
 async function conversationWith(
-  ctx: Ctx<C>,
+  ctx: Ctx,
   people: string[],
 ): Promise<{ row: ChannelRow; held: boolean } | null> {
   for (const id of people) {
@@ -64,13 +63,13 @@ async function conversationWith(
 
 // What a write names as its channel: a conversation, or a person, whose DM
 // opens, as chat.postMessage takes both.
-export async function targetOf(ctx: Ctx<C>, channel: string): Promise<ChannelRow | null> {
+export async function targetOf(ctx: Ctx, channel: string): Promise<ChannelRow | null> {
   const row = await channelById(ctx.sql, ctx.tenant, channel)
   if (row !== null || !channel.startsWith('U')) return row
   return (await conversationWith(ctx, [channel]))?.row ?? null
 }
 
-export async function conversationsOpen(ctx: Ctx<C>): Promise<Reply> {
+export async function conversationsOpen(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return fail('not_authed')
   const people = str(obj(ctx.json()).users)
     .split(',')
@@ -84,7 +83,7 @@ export async function conversationsOpen(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: { ok: true, ...open, channel: { id: found.row.id } } }
 }
 
-export async function scheduleMessage(ctx: Ctx<C>): Promise<Reply> {
+export async function scheduleMessage(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return fail('not_authed')
   const payload = obj(ctx.json())
   const text = str(payload.text)
@@ -110,7 +109,7 @@ export async function scheduleMessage(ctx: Ctx<C>): Promise<Reply> {
   }
 }
 
-export async function scheduledList(ctx: Ctx<C>): Promise<Reply> {
+export async function scheduledList(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return fail('not_authed')
   const args = new URLSearchParams(
     Object.entries(obj(ctx.json())).map(([key, value]) => [key, String(value)]),
@@ -146,7 +145,7 @@ export async function scheduledList(ctx: Ctx<C>): Promise<Reply> {
   }
 }
 
-export async function scheduledDelete(ctx: Ctx<C>): Promise<Reply> {
+export async function scheduledDelete(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return fail('not_authed')
   const payload = obj(ctx.json())
   const id = str(payload.scheduled_message_id)

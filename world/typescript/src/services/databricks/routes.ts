@@ -15,7 +15,6 @@
 import { route } from '../../kit/index.ts'
 import type { Ctx, KitRoute, Reply } from '../../kit/index.ts'
 import { SIZELESS_IN_LISTINGS } from './config.ts'
-import type { C } from './config.ts'
 import {
   bytesOf,
   childrenOf,
@@ -46,7 +45,7 @@ function httpDate(ms: number): string {
   return new Date(ms).toUTCString()
 }
 
-function remoteOf(ctx: Ctx<C>): string {
+function remoteOf(ctx: Ctx): string {
   return `/${ctx.params.tail ?? ''}`
 }
 
@@ -62,13 +61,13 @@ function parseRange(value: string, size: number): [number, number] {
   return [start, Math.min(end, size - 1)]
 }
 
-function headerOf(ctx: Ctx<C>, name: string): string | undefined {
+function headerOf(ctx: Ctx, name: string): string | undefined {
   const raw = ctx.headers[name]
   const one = Array.isArray(raw) ? raw[0] : raw
   return one === undefined || one === '' ? undefined : one
 }
 
-async function readFile(ctx: Ctx<C>): Promise<Reply> {
+async function readFile(ctx: Ctx): Promise<Reply> {
   const remote = remoteOf(ctx)
   const row = await fileAt(ctx.sql, ctx.tenant, norm(remote))
   if (row === null) return notFound(remote)
@@ -85,7 +84,7 @@ async function readFile(ctx: Ctx<C>): Promise<Reply> {
 // GET is the one that honours Range: the python fake answered a HEAD 200 with
 // the whole length whatever the caller asked for, and falling through would
 // have answered 206 instead. The kit suppresses the body and keeps the length.
-async function headFile(ctx: Ctx<C>): Promise<Reply> {
+async function headFile(ctx: Ctx): Promise<Reply> {
   const remote = remoteOf(ctx)
   const row = await fileAt(ctx.sql, ctx.tenant, norm(remote))
   if (row === null) return notFound(remote)
@@ -96,13 +95,13 @@ async function headFile(ctx: Ctx<C>): Promise<Reply> {
   }
 }
 
-async function writeFile(ctx: Ctx<C>): Promise<Reply> {
+async function writeFile(ctx: Ctx): Promise<Reply> {
   const remote = remoteOf(ctx)
   await putFile(ctx.sql, ctx.tenant, remote, ctx.body, ctx.clock.nowMs())
   return { status: 200, body: { path: norm(remote) } }
 }
 
-async function removeFile(ctx: Ctx<C>): Promise<Reply> {
+async function removeFile(ctx: Ctx): Promise<Reply> {
   const remote = remoteOf(ctx)
   if ((await fileAt(ctx.sql, ctx.tenant, norm(remote))) === null) return notFound(remote)
   await deleteNode(ctx.sql, ctx.tenant, remote)
@@ -126,20 +125,20 @@ function entryJson(row: NodeRow): Record<string, string | number | boolean> {
   return entry
 }
 
-async function listDir(ctx: Ctx<C>): Promise<Reply> {
+async function listDir(ctx: Ctx): Promise<Reply> {
   const remote = remoteOf(ctx)
   if (!(await isDir(ctx.sql, ctx.tenant, norm(remote)))) return notFound(remote)
   const rows = await childrenOf(ctx.sql, ctx.tenant, remote)
   return { status: 200, body: { contents: rows.map(entryJson), next_page_token: '' } }
 }
 
-async function headDir(ctx: Ctx<C>): Promise<Reply> {
+async function headDir(ctx: Ctx): Promise<Reply> {
   const remote = remoteOf(ctx)
   if (!(await isDir(ctx.sql, ctx.tenant, norm(remote)))) return notFound(remote)
   return { status: 200 }
 }
 
-async function createDir(ctx: Ctx<C>): Promise<Reply> {
+async function createDir(ctx: Ctx): Promise<Reply> {
   const remote = remoteOf(ctx)
   await makeDir(ctx.sql, ctx.tenant, remote)
   return { status: 200, body: { path: norm(remote) } }
@@ -148,7 +147,7 @@ async function createDir(ctx: Ctx<C>): Promise<Reply> {
 // The Files API deletes only an empty directory: a caller removes what is in
 // it first, and a child written after its listing refuses the delete. The
 // refusal is the generic one, not a probed wording.
-async function removeDir(ctx: Ctx<C>): Promise<Reply> {
+async function removeDir(ctx: Ctx): Promise<Reply> {
   const remote = remoteOf(ctx)
   if (!(await isDir(ctx.sql, ctx.tenant, norm(remote)))) return notFound(remote)
   if ((await childrenOf(ctx.sql, ctx.tenant, remote)).length > 0) {
@@ -161,15 +160,15 @@ async function removeDir(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: {} }
 }
 
-export function databricksRoutes(): KitRoute<C>[] {
+export function databricksRoutes(): KitRoute[] {
   return [
-    route<C>('HEAD', FILES, headFile),
-    route<C>('GET', FILES, readFile),
-    route<C>('PUT', FILES, writeFile, { write: true }),
-    route<C>('DELETE', FILES, removeFile, { write: true }),
-    route<C>('HEAD', DIRS, headDir),
-    route<C>('GET', DIRS, listDir),
-    route<C>('PUT', DIRS, createDir, { write: true }),
-    route<C>('DELETE', DIRS, removeDir, { write: true }),
+    route('HEAD', FILES, headFile),
+    route('GET', FILES, readFile),
+    route('PUT', FILES, writeFile, { write: true }),
+    route('DELETE', FILES, removeFile, { write: true }),
+    route('HEAD', DIRS, headDir),
+    route('GET', DIRS, listDir),
+    route('PUT', DIRS, createDir, { write: true }),
+    route('DELETE', DIRS, removeDir, { write: true }),
   ]
 }

@@ -13,22 +13,15 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { first, insert, remove, select, update } from '../../kit/index.ts'
-import type {
-  GithubComment,
-  GithubIssue,
-  GithubPull,
-  GithubRelease,
-} from '../../generated/github/index.js'
-import { DMMF, type Db } from './store.ts'
+import { type Db } from './store.ts'
 import type { Cell, Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
 import { API_PREFIXES, DEFAULT_LOGIN } from './config.ts'
-import type { C } from './config.ts'
 import { createIssue as createIssueRow, issueRow } from './issues.ts'
 import type { IssueRow } from './issues.ts'
 import { findWorkflowRow, runRow } from './actions.ts'
 import { createPull, pullRow, recordPullReview } from './pulls.ts'
 import type { PullRow } from './pulls.ts'
-import { allRepos, kept, metaOf, nextCommentId, nextNumber, pullExtras, scope } from './store.ts'
+import { allRepos, kept, metaOf, nextCommentId, nextNumber, pullExtras } from './store.ts'
 import type { RepoRow } from './store.ts'
 import {
   authedRoute,
@@ -43,6 +36,7 @@ import {
 } from './http.ts'
 import { issueNodeId, nodeId, page } from './wire.ts'
 import type { PageArgs } from './wire.ts'
+import type { GithubComment, GithubIssue, GithubPull, GithubRelease } from './rows.ts'
 
 const STAMP = '2026-01-01T00:00:00Z'
 const LABELED_REPO = 'integ/repo-cli'
@@ -108,7 +102,7 @@ export function labelConnection(ctx: { tenant: string; sql: Db }, repo: RepoRow)
   }
 }
 
-export function releaseConnection(ctx: Ctx<C> | { sql: Db; tenant: string }, repo: RepoRow) {
+export function releaseConnection(ctx: Ctx | { sql: Db; tenant: string }, repo: RepoRow) {
   return async ({
     first,
     after,
@@ -116,7 +110,6 @@ export function releaseConnection(ctx: Ctx<C> | { sql: Db; tenant: string }, rep
   }: PageArgs & { orderBy?: { direction: string } | null }) => {
     const rows = select<GithubRelease>(
       ctx.sql,
-      DMMF,
       'GithubRelease',
       '"tenant" = ? AND "repo" = ? ORDER BY "seq" ASC',
       ctx.tenant,
@@ -368,7 +361,7 @@ function me(name: string): string {
 }
 
 export function adminRoot(
-  ctx: Ctx<C>,
+  ctx: Ctx,
   nodes: {
     issue: (repo: RepoRow, row: IssueRow) => Promise<Record<string, unknown>>
     pull: (repo: RepoRow, row: PullRow) => Promise<Record<string, unknown>>
@@ -432,7 +425,6 @@ export function adminRoot(
         if (type !== 'pr') {
           const rows = select<GithubIssue>(
             ctx.sql,
-            DMMF,
             'GithubIssue',
             '"tenant" = ? AND "repo" = ? ORDER BY "seq" DESC',
             ctx.tenant,
@@ -453,7 +445,6 @@ export function adminRoot(
         if (type !== 'issue') {
           const rows = select<GithubPull>(
             ctx.sql,
-            DMMF,
             'GithubPull',
             '"tenant" = ? AND "repo" = ? ORDER BY "seq" DESC',
             ctx.tenant,
@@ -710,7 +701,6 @@ export function adminRoot(
       const where = await commentWhere(ctx, input.id)
       const row = first<GithubComment>(
         ctx.sql,
-        DMMF,
         'GithubComment',
         '"tenant" = ? AND "repo" = ? AND "id" = ?',
         where.tenant,
@@ -786,7 +776,6 @@ export function adminRoot(
       const made = await nextNumber(ctx.sql, ctx.tenant, repo)
       const { pk: _pk, ...data } = first<GithubPull>(
         ctx.sql,
-        DMMF,
         'GithubPull',
         '"tenant" = ? AND "repo" = ? AND "number" = ?',
         ctx.tenant,
@@ -845,7 +834,6 @@ export function adminRoot(
       )
       const moved = select<GithubComment>(
         ctx.sql,
-        DMMF,
         'GithubComment',
         '"tenant" = ? AND "repo" = ? AND "issueNumber" = ? ORDER BY "seq" ASC',
         ctx.tenant,
@@ -884,7 +872,7 @@ export function adminRoot(
 }
 
 async function setArchived(
-  ctx: Ctx<C>,
+  ctx: Ctx,
   id: string,
   archived: boolean,
 ): Promise<{ repository: { id: string } }> {
@@ -960,12 +948,12 @@ function collection(
   named: (row: Record<string, JsonValue>) => string,
   key?: string,
 ): {
-  list: (ctx: Ctx<C>, repo: RepoRow) => Reply
-  add: (ctx: Ctx<C>, repo: RepoRow) => Reply
-  one: (ctx: Ctx<C>, repo: RepoRow) => Reply
-  drop: (ctx: Ctx<C>, repo: RepoRow) => Reply
+  list: (ctx: Ctx, repo: RepoRow) => Reply
+  add: (ctx: Ctx, repo: RepoRow) => Reply
+  one: (ctx: Ctx, repo: RepoRow) => Reply
+  drop: (ctx: Ctx, repo: RepoRow) => Reply
 } {
-  const rows = (ctx: Ctx<C>, repo: RepoRow) =>
+  const rows = (ctx: Ctx, repo: RepoRow) =>
     kept<Record<string, JsonValue>>(ctx, `${kind}\0${repo.fullName}`)
   return {
     list: (ctx, repo) => pagedReply(ctx, [...rows(ctx, repo).values()], key),
@@ -992,14 +980,14 @@ const CACHES = collection('caches', (row) => String(row.id), 'actions_caches')
 const RULESETS = collection('rulesets', (row) => String(row.id))
 
 async function bump(
-  ctx: Ctx<C>,
+  ctx: Ctx,
   repo: RepoRow,
   column: 'assigneesJson' | 'labelsJson',
   key: string,
   sign: 1 | -1,
 ): Promise<Reply> {
   const number = Number(param(ctx, 'number'))
-  const where = { ...scope(ctx.tenant), repo: repo.fullName, number }
+  const where = { tenant: ctx.tenant, repo: repo.fullName, number }
   const body = jsonBodyOf(ctx)
   const given = (body[key] ?? [param(ctx, 'name')]) as string[]
   const row = await issueRow(ctx.sql, ctx.tenant, repo, number)
@@ -1019,7 +1007,7 @@ async function bump(
   return { status: 200, body: {} }
 }
 
-async function pullPeople(ctx: Ctx<C>, repo: RepoRow, sign: 1 | -1): Promise<Reply> {
+async function pullPeople(ctx: Ctx, repo: RepoRow, sign: 1 | -1): Promise<Reply> {
   const number = Number(param(ctx, 'number'))
   const row = await pullRow(ctx.sql, ctx.tenant, repo, number)
   if (row === null) return fail(404, 'Not Found')
@@ -1037,24 +1025,24 @@ async function pullPeople(ctx: Ctx<C>, repo: RepoRow, sign: 1 | -1): Promise<Rep
   return { status: 200, body: {} }
 }
 
-function variables(ctx: Ctx<C>, repo: RepoRow): Map<string, Record<string, JsonValue>> {
+function variables(ctx: Ctx, repo: RepoRow): Map<string, Record<string, JsonValue>> {
   return kept(ctx, `variables\0${repo.fullName}`)
 }
 
-function secrets(ctx: Ctx<C>, repo: RepoRow): Map<string, Record<string, JsonValue>> {
+function secrets(ctx: Ctx, repo: RepoRow): Map<string, Record<string, JsonValue>> {
   return kept(ctx, `secrets\0${repo.fullName}`)
 }
 
-export function adminRoutes(): KitRoute<C>[] {
+export function adminRoutes(): KitRoute[] {
   const repoRoute =
     (
       method: string,
       path: string,
-      fn: (ctx: Ctx<C>, repo: RepoRow) => Promise<Reply> | Reply,
+      fn: (ctx: Ctx, repo: RepoRow) => Promise<Reply> | Reply,
       write = method !== 'GET',
     ) =>
     (p: string) =>
-      route<C>(
+      route(
         method as 'GET',
         `${p}/repos/:owner/:repo${path}`,
         authedRoute(withRepo(fn)),
@@ -1269,10 +1257,10 @@ export function adminRoutes(): KitRoute<C>[] {
       return { status: 204, body: null }
     }),
   ]
-  const gists = (ctx: Ctx<C>): Map<string, GistRow> => kept<GistRow>(ctx, 'gists')
-  return everywhere<C>(API_PREFIXES, (p) => [
+  const gists = (ctx: Ctx): Map<string, GistRow> => kept<GistRow>(ctx, 'gists')
+  return everywhere(API_PREFIXES, (p) => [
     ...makers.map((make) => make(p)),
-    route<C>(
+    route(
       'POST',
       `${p}/gists`,
       authedRoute((ctx) => {
@@ -1294,7 +1282,7 @@ export function adminRoutes(): KitRoute<C>[] {
       }),
       { write: true },
     ),
-    route<C>(
+    route(
       'GET',
       `${p}/gists/:gist`,
       authedRoute((ctx) => {
@@ -1302,7 +1290,7 @@ export function adminRoutes(): KitRoute<C>[] {
         return row === undefined ? fail(404, 'Not Found') : { status: 200, body: gistJson(row) }
       }),
     ),
-    route<C>(
+    route(
       'POST',
       `${p}/gists/:gist`,
       authedRoute((ctx) => {
@@ -1326,7 +1314,7 @@ export function adminRoutes(): KitRoute<C>[] {
       }),
       { write: true },
     ),
-    route<C>(
+    route(
       'DELETE',
       `${p}/gists/:gist`,
       authedRoute((ctx) =>
@@ -1336,12 +1324,12 @@ export function adminRoutes(): KitRoute<C>[] {
       ),
       { write: true },
     ),
-    route<C>(
+    route(
       'GET',
       `${p}/gitignore/templates`,
       authedRoute(() => ({ status: 200, body: ['Go', 'Rust'] })),
     ),
-    route<C>(
+    route(
       'GET',
       `${p}/gitignore/templates/:name`,
       authedRoute((ctx) => {
@@ -1351,7 +1339,7 @@ export function adminRoutes(): KitRoute<C>[] {
           : fail(404, 'Not Found')
       }),
     ),
-    route<C>(
+    route(
       'GET',
       `${p}/licenses`,
       authedRoute(() => ({
@@ -1359,7 +1347,7 @@ export function adminRoutes(): KitRoute<C>[] {
         body: [{ key: 'mit', spdx_id: 'MIT', name: 'MIT License' }],
       })),
     ),
-    route<C>(
+    route(
       'GET',
       `${p}/licenses/:name`,
       authedRoute((ctx) =>

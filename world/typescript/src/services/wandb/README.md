@@ -1,6 +1,6 @@
 # wandb fake data
 
-Written by hand: this fake has no `schema.prisma`, so `pnpm run world readme` skips it.
+Written by hand: this fake has no `schema.sql`, so `pnpm run world readme` skips it.
 `store.ts` holds the types these tables follow.
 
 A world is a folder of JSONL files, one file per table and one row per line:

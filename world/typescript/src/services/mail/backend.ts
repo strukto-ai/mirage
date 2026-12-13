@@ -14,7 +14,7 @@
 
 import { checkName } from '../../kit/index.ts'
 import type { Runtime } from '../../kit/index.ts'
-import { INBOX, mailDomain, splitAddress, type C } from './config.ts'
+import { INBOX, mailDomain, splitAddress } from './config.ts'
 import {
   appendMessage,
   canonicalName,
@@ -164,7 +164,7 @@ export const MAIL_VOICE: Voice = {
 // the accounts this run holds is accepted and DROPPED, which is what every
 // GreenMail deployment here relied on -- himalaya sends to
 // `someone@example.com` in a test and nobody expects it delivered anywhere.
-export function mailBackend(runtime: Runtime<C>): MailBackend {
+export function mailBackend(runtime: Runtime): MailBackend {
   const sql = (run: string): Db => runtime.pool.sql(run)
   return {
     name: 'mirage mail fake',

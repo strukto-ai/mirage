@@ -101,7 +101,7 @@ const DRIVE_ID_LENGTH: Readonly<Record<string, number>> = {
 //
 // The clock and the mint counters are gws's own here, not the kit's Clock and
 // Minter, because both have to survive into a template copy; see Meta and
-// Counter in services/gws/schema.prisma.
+// Counter in services/gws/schema.sql.
 export class GwsState {
   files = new Map<string, DriveItem>()
   drives = new Map<string, DriveEntry>()

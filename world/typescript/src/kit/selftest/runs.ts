@@ -17,9 +17,9 @@ import { existsSync, readdirSync } from 'node:fs'
 import { clearTenants } from '../clear.ts'
 import { parseConfig } from '../config.ts'
 import { start } from '../serve.ts'
+import { count, one, open } from '../sql.ts'
 import { resolveIdentity } from '../tenant.ts'
 import { Router } from '../route.ts'
-import type { Dmmf } from '../seed.ts'
 import { FIXTURES, selftestFake } from './fake.ts'
 
 const PATTERN = '^draw:(?<run>[^:]+):(?<tenant>[^:]+)$'
@@ -105,13 +105,20 @@ export async function runLifecycleTests(): Promise<void> {
     assert.deepEqual(health, { ok: true, service: 'selftest', runs: 3 })
 
     const oldState = runtime.state('a')
-    const oldClient = runtime.pool.client('a')
+    const oldDb = runtime.pool.sql('a')
+    assert.deepEqual(
+      ['foreign_keys', 'journal_mode', 'synchronous'].map((name) =>
+        Object.values(one<Record<string, string | number>>(oldDb, `PRAGMA ${name}`) ?? {}),
+      ),
+      [[0], ['memory'], [0]],
+      'a run file enforces no link and waits for no disk',
+    )
     const entered = gate()
     const release = gate()
     const reading = runtime.router.read('a', async () => {
       entered.release()
       await release.wait
-      assert.equal(await oldClient.card.count({ where: { tenant: 'ws' } }), 3)
+      assert.equal(count(oldDb, 'Card', 'tenant = ?', 'ws'), 3)
     })
     await entered.wait
     const dropping = runtime.drop('a')
@@ -126,7 +133,7 @@ export async function runLifecycleTests(): Promise<void> {
       1,
       'drop forgets fixture',
     )
-    assert.notEqual(runtime.pool.client('a'), oldClient)
+    assert.notEqual(runtime.pool.sql('a'), oldDb)
     const deleted = await fetch(`${endpoint}/_kit/runs/a`, { method: 'DELETE' })
     assert.equal(deleted.status, 204)
     assert.equal((await fetch(`${endpoint}/_kit/runs/a`, { method: 'DELETE' })).status, 204)
@@ -134,7 +141,7 @@ export async function runLifecycleTests(): Promise<void> {
       (await fetch(`${endpoint}/_kit/runs/bad%2Fname`, { method: 'DELETE' })).status,
       400,
     )
-    assert.equal(await runtime.pool.client('b').card.count({ where: { tenant: 'ws' } }), 1)
+    assert.equal(count(runtime.pool.sql('b'), 'Card', 'tenant = ?', 'ws'), 1)
 
     const releaseWrite = gate()
     const writing = runtime.router.enqueue('b', () => releaseWrite.wait)
@@ -152,7 +159,7 @@ export async function runLifecycleTests(): Promise<void> {
       ['shared-a', 'shared-b'].map((run) => runtime.reset({ run, tenants: ['shared'] })),
     )
     await runtime.drop('shared-a')
-    assert.equal(await runtime.pool.client('shared-b').card.count(), 1)
+    assert.equal(count(runtime.pool.sql('shared-b'), 'Card', '1 = 1'), 1)
     await runtime.drop('shared-b')
     assert.equal(
       readdirSync(`${runtime.pool.root}/.templates`).filter((f) => f.startsWith('seeded-')).length,
@@ -162,7 +169,7 @@ export async function runLifecycleTests(): Promise<void> {
     await started.close()
   }
 
-  const router = new Router<never>([])
+  const router = new Router([])
   const release = gate()
   const entered = gate()
   const first = router.read('a', async () => {
@@ -182,41 +189,20 @@ export async function runLifecycleTests(): Promise<void> {
   )
   await router.enqueue('a', () => undefined)
 
-  const statements: [string, string[]][] = []
-  const mapped: Dmmf = {
-    datamodel: {
-      models: [
-        {
-          name: 'Model',
-          dbName: 'table"name',
-          fields: [
-            {
-              name: 'tenant',
-              dbName: 'tenant"name',
-              kind: 'scalar',
-              type: 'String',
-              isList: false,
-            },
-          ],
-        },
-      ],
-    },
+  // A table's name and a tenant's are data: neither is read as SQL.
+  const hostile = "a' OR 1=1 --"
+  const db = open(':memory:')
+  db.exec('CREATE TABLE "table""name" ("tenant" TEXT NOT NULL, "id" TEXT NOT NULL)')
+  const add = db.prepare('INSERT INTO "table""name" VALUES (?, ?)')
+  for (const [tenant, id] of [
+    [hostile, '1'],
+    [hostile, '2'],
+    ['other', '3'],
+  ]) {
+    add.run(tenant ?? '', id ?? '')
   }
-  assert.equal(
-    await clearTenants(
-      {
-        $executeRawUnsafe: async (sql: string, ...values: string[]) => {
-          statements.push([sql, values])
-          return 2
-        },
-      },
-      mapped,
-      ["a' OR 1=1 --"],
-    ),
-    2,
-  )
-  assert.deepEqual(statements, [
-    ['DELETE FROM "table""name" WHERE "tenant""name" = ?', ["a' OR 1=1 --"]],
-  ])
+  assert.equal(clearTenants(db, [hostile]), 2)
+  assert.equal(count(db, 'table"name', '1 = 1'), 1)
+  db.close()
   process.stdout.write('run lifecycle regressions passed\n')
 }

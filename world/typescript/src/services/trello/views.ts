@@ -16,8 +16,8 @@ import type { DatabaseSync } from 'node:sqlite'
 import { all, exec, one } from '../../kit/index.ts'
 import type { JsonValue, Reply } from '../../kit/index.ts'
 
-// The run's file over node:sqlite (kit sql.ts), on the tables
-// prisma/trello.prisma declares, booleans read back as booleans.
+// The run's file over node:sqlite (kit sql.ts), on the tables schema.sql
+// declares, booleans read back as booleans.
 export type Db = DatabaseSync
 
 export interface WorkspaceRow {
@@ -211,8 +211,7 @@ export function nextSeq(
   return found?.n ?? 0
 }
 
-// Throws when nothing matched, as Prisma's update did; every route looks the
-// row up first.
+// Throws when nothing matched; every route looks the row up first.
 export function changeOne(db: Db, sql: string, ...params: (string | number | null)[]): void {
   if (exec(db, sql, ...params) === 0) throw new Error('trello fake: no row matched')
 }
@@ -262,10 +261,9 @@ export async function cardLabelIds(db: Db, tenant: string, cardId: string): Prom
 // idBoard is read through the card's list rather than stored a second time on
 // the card: a move rewrites idList, and a board that disagreed with the list
 // the card is in is a state the vendor cannot be in. The list is a separate
-// point lookup rather than an `include`, because relationMode="prisma" has no
-// foreign key to enforce the relation: a dangling listId types as a non-null
-// row and dereferences as undefined, which is a TypeError inside the render
-// rather than a rendered idBoard.
+// point lookup rather than a join, because nothing enforces the relation: a
+// dangling listId would drop the card from a join, where the lookup still
+// renders the card.
 export async function cardView(db: Db, tenant: string, cardId: string): Promise<JsonValue | null> {
   const card = cardById(db, tenant, cardId)
   if (card === null) return null

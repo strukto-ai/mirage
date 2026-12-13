@@ -12,9 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { Prisma, PrismaClient } from '../../generated/dropbox/index.js'
-import type { Dmmf, Fake } from '../../kit/index.ts'
-import { config, type C } from './config.ts'
+import type { Fake } from '../../kit/index.ts'
+import { config } from './config.ts'
 import { dropboxRoutes } from './routes.ts'
 
 // The fixture is deliberately EMPTY, and it exists anyway. A Dropbox account
@@ -27,10 +26,8 @@ import { dropboxRoutes } from './routes.ts'
 //
 // `items` names DropboxItem explicitly: the seeder de-pluralizes a fixture key
 // to a model name, and `item` is not what the model is called.
-export const dropboxFake: Fake<C> = {
+export const dropboxFake: Fake = {
   config,
-  client: PrismaClient,
-  dmmf: Prisma.dmmf as unknown as Dmmf,
   seedRoots: { items: 'DropboxItem' },
   routes: dropboxRoutes,
 }

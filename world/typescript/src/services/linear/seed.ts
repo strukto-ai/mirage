@@ -12,10 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Prisma } from '../../generated/linear/index.js'
-import { tenantWhere } from '../../kit/tenant.ts'
-import { config } from './config.ts'
-import type { C } from './config.ts'
+import { all, update } from '../../kit/index.ts'
 import { identifierNumber } from './nodes.ts'
 import { writeLabelLinks } from './world.ts'
 import type { Db } from './world.ts'
@@ -43,26 +40,28 @@ function parseLabelIds(raw: string | null): string[] {
 // Issue.seq is renumbered across teams into one global ordinal, because the
 // old fake held every issue in one insertion-ordered dict and IssueSearch
 // pages out of it. The seeder can only count within a team's nested list.
-export async function afterSeed(db: C, tenant: string, sql: Db): Promise<void> {
-  const where = tenantWhere(tenant, config.tenantKind)
-  const teams = await db.team.findMany({ where, orderBy: { seq: 'asc' } })
+export async function afterSeed(sql: Db, tenant: string): Promise<void> {
+  const teams = all<{ id: string }>(
+    sql,
+    'SELECT id FROM Team WHERE tenant = ? ORDER BY seq',
+    tenant,
+  )
   let ordinal = 0
   for (const team of teams) {
-    const issues = await db.issue.findMany({
-      where: { ...where, teamId: team.id },
-      orderBy: { seq: 'asc' },
-    })
+    const issues = all<{ id: string; identifier: string; labelIds: string | null }>(
+      sql,
+      'SELECT id, identifier, labelIds FROM Issue WHERE tenant = ? AND teamId = ? ORDER BY seq',
+      tenant,
+      team.id,
+    )
     for (const issue of issues) {
-      const data: Prisma.IssueUncheckedUpdateInput = {
-        number: identifierNumber(issue.identifier),
-        labelIds: null,
-        seq: ordinal,
-      }
+      update(
+        sql,
+        'Issue',
+        { number: identifierNumber(issue.identifier), labelIds: null, seq: ordinal },
+        { tenant, id: issue.id },
+      )
       ordinal += 1
-      await db.issue.update({
-        where: { tenant_id: { tenant, id: issue.id } },
-        data,
-      })
       await writeLabelLinks(sql, tenant, issue.id, parseLabelIds(issue.labelIds))
     }
   }

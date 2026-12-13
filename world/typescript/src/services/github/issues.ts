@@ -13,11 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { first, insert, select, update } from '../../kit/index.ts'
-import type { GithubComment, GithubIssue, GithubPull } from '../../generated/github/index.js'
-import { DMMF, type Db } from './store.ts'
+import { type Db } from './store.ts'
 import type { Ctx, JsonValue, KitRoute, Reply } from '../../kit/index.ts'
 import { API_PREFIXES, DEFAULT_LOGIN } from './config.ts'
-import type { C } from './config.ts'
 import { isPinned, lockReason, nextCommentId, nextNumber } from './store.ts'
 import type { RepoRow } from './store.ts'
 import {
@@ -45,6 +43,7 @@ import {
   userNode,
 } from './wire.ts'
 import type { PageArgs } from './wire.ts'
+import type { GithubComment, GithubIssue, GithubPull } from './rows.ts'
 
 // Both timestamps are fixed rather than taken from the clock: a golden renders
 // them, so a real one would make every case that files an issue unassertable.
@@ -101,7 +100,6 @@ export async function issueRow(
 ): Promise<IssueRow | null> {
   return first<GithubIssue>(
     db,
-    DMMF,
     'GithubIssue',
     '"tenant" = ? AND "repo" = ? AND "number" = ?',
     tenant,
@@ -113,7 +111,7 @@ export async function issueRow(
 // A pull request as the issue it also is: its pull request shape, with the
 // `pull_request` key a caller tells the two apart by, pointing at the pull
 // request under the prefix and run the request came in on.
-async function pullAsIssue(ctx: Ctx<C>, repo: RepoRow, row: PullRow): Promise<JsonValue> {
+async function pullAsIssue(ctx: Ctx, repo: RepoRow, row: PullRow): Promise<JsonValue> {
   const json = (await pullJson(ctx, repo, row)) as Record<string, JsonValue>
   const path = ctx.url.pathname.replace(/\/issues(?:\/\d+)?$/, `/pulls/${String(row.number)}`)
   return {
@@ -133,12 +131,12 @@ async function pullAsIssue(ctx: Ctx<C>, repo: RepoRow, row: PullRow): Promise<Js
 // `sort` (`created`, `updated`, `comments`) and `direction` (`desc` unless
 // asked) order the whole list before it is paged. A pull request has no
 // assignees or labels here, so either filter leaves it out.
-async function listIssues(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function listIssues(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const where = '"tenant" = ? AND "repo" = ?'
   const at = [ctx.tenant, repo.fullName]
-  const issues = select<GithubIssue>(ctx.sql, DMMF, 'GithubIssue', where, ...at) as IssueRow[]
-  const pulls = select<GithubPull>(ctx.sql, DMMF, 'GithubPull', where, ...at) as PullRow[]
-  const comments = select<GithubComment>(ctx.sql, DMMF, 'GithubComment', where, ...at)
+  const issues = select<GithubIssue>(ctx.sql, 'GithubIssue', where, ...at) as IssueRow[]
+  const pulls = select<GithubPull>(ctx.sql, 'GithubPull', where, ...at) as PullRow[]
+  const comments = select<GithubComment>(ctx.sql, 'GithubComment', where, ...at)
   interface Listed {
     number: number
     state: string
@@ -192,7 +190,7 @@ async function listIssues(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
   return pagedReply(ctx, await Promise.all(sorted.map((r) => r.json())))
 }
 
-export async function createIssue(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+export async function createIssue(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const body = jsonBodyOf(ctx)
   const title = str(body, 'title').trim()
   if (title === '') return fail(422, 'Invalid request.\n\n"title" wasn\'t supplied.')
@@ -217,7 +215,7 @@ export async function createIssue(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
 // Reading issue N when N is a pull request answers the pull as an issue, which
 // is what the vendor does: every pull request is an issue, and the extra
 // `pull_request` key is how a caller tells the two apart.
-async function getIssue(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function getIssue(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const number = numberParam(ctx)
   if (number === null) return fail(404, 'Not Found')
   const row = await issueRow(ctx.sql, ctx.tenant, repo, number)
@@ -231,7 +229,7 @@ async function getIssue(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
   return { status: 200, body: await pullAsIssue(ctx, repo, pull) }
 }
 
-async function editIssue(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function editIssue(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const number = numberParam(ctx)
   if (number === null) return fail(404, 'Not Found')
   const row = await issueRow(ctx.sql, ctx.tenant, repo, number)
@@ -258,7 +256,7 @@ async function editIssue(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
 
 // A comment hangs off a number that may name either an issue or a pull, and
 // the id counts every comment in the repository rather than in the thread.
-async function createComment(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function createComment(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const number = numberParam(ctx)
   if (number === null) return fail(404, 'Not Found')
   const issue = await issueRow(ctx.sql, ctx.tenant, repo, number)
@@ -298,7 +296,7 @@ async function createComment(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
  * The shape matches what `createComment` returns, plus `created_at`, so a
  * caller that posts and then lists sees one comment described one way.
  */
-async function listComments(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
+async function listComments(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const number = numberParam(ctx)
   if (number === null) return fail(404, 'Not Found')
   const issue = await issueRow(ctx.sql, ctx.tenant, repo, number)
@@ -306,7 +304,6 @@ async function listComments(ctx: Ctx<C>, repo: RepoRow): Promise<Reply> {
   if (issue === null && pull === null) return fail(404, 'Not Found')
   const rows = select<GithubComment>(
     ctx.sql,
-    DMMF,
     'GithubComment',
     '"tenant" = ? AND "repo" = ? AND "issueNumber" = ? ORDER BY "seq" ASC',
     ctx.tenant,
@@ -352,7 +349,6 @@ export function commentConnection(
     if (size < 1 || size > 100) throw new Error('first must be between 1 and 100')
     const rows = select<GithubComment>(
       ctx.sql,
-      DMMF,
       'GithubComment',
       '"tenant" = ? AND "repo" = ? AND "issueNumber" = ? ORDER BY "seq" ASC',
       ctx.tenant,
@@ -417,7 +413,6 @@ export async function issueNode(
   const closed = row.state === 'closed'
   const pulls = select<GithubPull>(
     ctx.sql,
-    DMMF,
     'GithubPull',
     '"tenant" = ? AND "repo" = ? ORDER BY "seq" ASC',
     ctx.tenant,
@@ -497,7 +492,6 @@ export async function issueConnection(
 ): Promise<Record<string, unknown>> {
   const rows = select<GithubIssue>(
     ctx.sql,
-    DMMF,
     'GithubIssue',
     '"tenant" = ? AND "repo" = ? ORDER BY "seq" DESC',
     ctx.tenant,
@@ -516,22 +510,22 @@ export async function issueConnection(
   return { ...connection, nodes: await Promise.all(connection.nodes.map(nodes)) }
 }
 
-export function issueRoutes(): KitRoute<C>[] {
-  return everywhere<C>(API_PREFIXES, (p) => [
-    route<C>('GET', `${p}/repos/:owner/:repo/issues`, authedRoute(withRepo(listIssues))),
-    route<C>('POST', `${p}/repos/:owner/:repo/issues`, authedRoute(withRepo(createIssue)), {
+export function issueRoutes(): KitRoute[] {
+  return everywhere(API_PREFIXES, (p) => [
+    route('GET', `${p}/repos/:owner/:repo/issues`, authedRoute(withRepo(listIssues))),
+    route('POST', `${p}/repos/:owner/:repo/issues`, authedRoute(withRepo(createIssue)), {
       write: true,
     }),
-    route<C>('GET', `${p}/repos/:owner/:repo/issues/:number`, authedRoute(withRepo(getIssue))),
-    route<C>('PATCH', `${p}/repos/:owner/:repo/issues/:number`, authedRoute(withRepo(editIssue)), {
+    route('GET', `${p}/repos/:owner/:repo/issues/:number`, authedRoute(withRepo(getIssue))),
+    route('PATCH', `${p}/repos/:owner/:repo/issues/:number`, authedRoute(withRepo(editIssue)), {
       write: true,
     }),
-    route<C>(
+    route(
       'GET',
       `${p}/repos/:owner/:repo/issues/:number/comments`,
       authedRoute(withRepo(listComments)),
     ),
-    route<C>(
+    route(
       'POST',
       `${p}/repos/:owner/:repo/issues/:number/comments`,
       authedRoute(withRepo(createComment)),

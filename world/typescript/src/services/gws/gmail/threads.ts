@@ -13,8 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonValue, KitRoute, Reply } from '../../../kit/index.ts'
-import type { Ctx } from '../../../kit/index.ts'
-import type { C } from '../store/client.ts'
 import type { GwsState } from '../store/state.ts'
 import type { GmailMessage } from '../store/types.ts'
 import type { JsonObj } from '../wire/json.ts'
@@ -24,8 +22,7 @@ import { route } from '../wire/route.ts'
 import { historyId, relabel } from './history.ts'
 import { listPage, messagesFor, newestFirst } from './list.ts'
 import { fmtGmailMessage, gmailSnippet } from './message.ts'
-
-type GwsCtx = Ctx<GwsState>
+import type { GwsCtx } from '../wire/route.ts'
 
 const MAX_BATCH = 1000
 
@@ -143,7 +140,7 @@ function batchModify(ctx: GwsCtx): Reply {
   return noContent()
 }
 
-export function threadRoutes(): KitRoute<C>[] {
+export function threadRoutes(): KitRoute[] {
   const base = '/gmail/v1/users/me'
   return [
     route('POST', `${base}/messages/batchModify`, batchModify, { write: true }),

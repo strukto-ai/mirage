@@ -14,12 +14,20 @@
 
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { Prisma, PrismaClient } from '../../generated/hf_hub/index.js'
-import type { Dmmf, Fake } from '../../kit/index.ts'
+import { first, insert, select } from '../../kit/index.ts'
+import type { Fake } from '../../kit/index.ts'
 import { startHubArms } from './arms.ts'
-import { config, type C } from './config.ts'
+import { config } from './config.ts'
 import { hfHubRoutes } from './routes.ts'
 import { gitOid } from './wire.ts'
+
+interface SeededRepo {
+  kind: string
+  namespace: string
+  name: string
+  sourceDir: string
+  createdAt: string
+}
 
 /** Every file under `dir`, as paths relative to it, sorted. */
 function filesUnder(dir: string, prefix = ''): string[] {
@@ -46,10 +54,8 @@ function filesUnder(dir: string, prefix = ''): string[] {
 //
 // Each key names its model explicitly because the seeder de-pluralizes a
 // fixture key to a model name, and none of these four are named that way.
-export const hfHubFake: Fake<C> = {
+export const hfHubFake: Fake = {
   config,
-  client: PrismaClient,
-  dmmf: Prisma.dmmf as unknown as Dmmf,
   seedRoots: {
     repos: 'HfRepo',
     commits: 'HfCommit',
@@ -60,30 +66,41 @@ export const hfHubFake: Fake<C> = {
   // corpus under integ/fixtures/files/ is shared with every other target:
   // inlining it would make a second copy that drifts, and the bytes have to
   // be real for `wc -c` and a ranged read to mean anything.
-  afterSeed: async (db, tenant, _counts, _extras, fixtureRoot) => {
+  afterSeed: (sql, tenant, _counts, _extras, fixtureRoot) => {
     let seq = 0
-    for (const repo of await db.hfRepo.findMany({ where: { tenant } })) {
+    for (const repo of select<SeededRepo>(sql, 'HfRepo', 'tenant = ?', tenant)) {
       if (repo.sourceDir === '') continue
       const key = `${repo.kind}/${repo.namespace}/${repo.name}`
-      const head = await db.hfRef.findFirst({ where: { tenant, repo: key, name: 'main' } })
+      const at = [tenant, key] as const
+      const head = first<{ sha: string }>(
+        sql,
+        'HfRef',
+        'tenant = ? AND repo = ? AND name = ?',
+        ...at,
+        'main',
+      )
       if (head === null) continue
-      const commit = await db.hfCommit.findFirst({ where: { tenant, repo: key, sha: head.sha } })
+      const commit = first<{ createdAt: string }>(
+        sql,
+        'HfCommit',
+        'tenant = ? AND repo = ? AND sha = ?',
+        ...at,
+        head.sha,
+      )
       const when = commit?.createdAt ?? repo.createdAt
       const root = join(fixtureRoot, repo.sourceDir)
       for (const path of filesUnder(root)) {
         const content = readFileSync(join(root, path))
-        await db.hfBlob.create({
-          data: {
-            tenant,
-            repo: key,
-            sha: head.sha,
-            path,
-            content,
-            oid: gitOid(content),
-            lastCommit: head.sha,
-            lastModified: when,
-            seq: (seq += 1),
-          },
+        insert(sql, 'HfBlob', {
+          tenant,
+          repo: key,
+          sha: head.sha,
+          path,
+          content,
+          oid: gitOid(content),
+          lastCommit: head.sha,
+          lastModified: when,
+          seq: (seq += 1),
         })
       }
     }
