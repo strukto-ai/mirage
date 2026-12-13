@@ -70,14 +70,18 @@ function quoted(name: string): string {
 
 // SQLite lists a table's foreign keys without the names their constraints
 // carry, so those are read from the statement that made the table. A name is
-// written bare or quoted in any of the ways SQLite takes.
+// written bare (letters, digits, `_`, `$` and anything past ASCII) or quoted
+// in any of the ways SQLite takes, a doubled quote standing for one.
 const NAMED_LINK =
-  /CONSTRAINT\s+("(?:[^"]|"")+"|`[^`]+`|\[[^\]]+\]|\w+)\s+FOREIGN\s+KEY\s*\(([^)]*)\)/gi
+  /CONSTRAINT\s+("(?:[^"]|"")+"|`(?:[^`]|``)+`|\[[^\]]+\]|[\w$\u{80}-\u{10FFFF}]+)\s+FOREIGN\s+KEY\s*\(([^)]*)\)/giu
 
 function bare(name: string): string {
   const written = name.trim()
-  if (written.startsWith('"')) return written.slice(1, -1).replaceAll('""', '"')
-  return /^[`[]/.test(written) ? written.slice(1, -1) : written
+  const quote = written.charAt(0)
+  if (quote === '"' || quote === '`') {
+    return written.slice(1, -1).replaceAll(quote + quote, quote)
+  }
+  return quote === '[' ? written.slice(1, -1) : written
 }
 
 // A link's name by the columns it is from. SQLite reads a name in any case,

@@ -210,8 +210,8 @@ function sqlRoundTrip(): void {
 }
 
 // A schema's links read however SQLite takes them written: a constraint's name
-// bare or in brackets, a table and a column in another case, a link that names
-// no column. A row of defaults alone is written, and a row that leaves out the
+// bare, in brackets or in backticks, a table and a column in another case, a
+// link that names no column. A row of defaults alone is written, and a row that leaves out the
 // column its nested rows are linked by is refused before any row is written.
 function linksAsWritten(): void {
   const db = open(':memory:')
@@ -221,6 +221,10 @@ function linksAsWritten(): void {
        CONSTRAINT members FOREIGN KEY (teamid) REFERENCES "team" ("ID"));
      CREATE TABLE "Note" ("id" TEXT PRIMARY KEY, "teamId" TEXT NOT NULL,
        CONSTRAINT [notes] FOREIGN KEY ("teamId") REFERENCES "Team");
+     CREATE TABLE "Tag" ("id" TEXT PRIMARY KEY, "teamId" TEXT NOT NULL,
+       CONSTRAINT tag$café FOREIGN KEY ("teamId") REFERENCES "Team");
+     CREATE TABLE "Pin" ("id" TEXT PRIMARY KEY, "teamId" TEXT NOT NULL,
+       CONSTRAINT \`pin\`\`s\` FOREIGN KEY (\`teamId\`) REFERENCES "Team");
      CREATE TABLE "Tally" ("id" INTEGER PRIMARY KEY, "count" INTEGER NOT NULL DEFAULT 0);
      CREATE TABLE "Mark" ("id" TEXT PRIMARY KEY, "tallyId" INTEGER NOT NULL,
        CONSTRAINT "marks" FOREIGN KEY ("tallyId") REFERENCES "Tally" ("id"))`,
@@ -233,6 +237,8 @@ function linksAsWritten(): void {
     [
       ['members', ['teamId'], 'Team', ['id']],
       ['notes', ['teamId'], 'Team', ['id']],
+      ['tag$café', ['teamId'], 'Team', ['id']],
+      ['pin`s', ['teamId'], 'Team', ['id']],
       ['marks', ['tallyId'], 'Tally', ['id']],
     ],
   )
