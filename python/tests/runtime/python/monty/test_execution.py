@@ -243,16 +243,17 @@ async def test_a_cancelled_run_cancels_the_write_its_sink_holds():
         await execution.close()
 
 
-# A write queued behind the one a sink holds may not have started when
-# the run stops, and a cancel of it alone never reaches the one ahead.
-# The sink's own cleanup still runs to its end, cancelled once.
+# A stop reaches the write a sink holds however many are queued behind
+# it, drops those, and lets the sink's own cleanup run to its end.
 @pytest.mark.asyncio
-@pytest.mark.parametrize("waiting", [False, True])
-async def test_a_stop_cancels_the_write_ahead_of_one_never_started(waiting):
+@pytest.mark.parametrize("queued", [1, 2, 50_000])
+async def test_a_stop_cancels_the_held_write_whatever_is_queued(queued):
     entered = asyncio.Event()
+    taken: list[bytes] = []
     cancelled: list[bytes] = []
 
     async def output(data: bytes) -> None:
+        taken.append(data)
         entered.set()
         try:
             await asyncio.Event().wait()
@@ -262,14 +263,34 @@ async def test_a_stop_cancels_the_write_ahead_of_one_never_started(waiting):
             raise
 
     prints = monty_execution._Prints(output, _no_errors)
-    prints("stdout", "1\n")
+    prints("stdout", "held\n")
     await entered.wait()
-    if waiting:
-        prints("stdout", "2\n")
-        await asyncio.sleep(0)
+    for n in range(queued):
+        prints("stdout", f"{n}\n")
+        if n == 0:
+            await asyncio.sleep(0)
+    await asyncio.wait_for(prints.stop(), 30)
+    prints("stdout", "late\n")
+    await asyncio.sleep(0)
+    assert taken == cancelled == [b"held\n"]
+
+
+@pytest.mark.asyncio
+async def test_a_write_that_fails_drops_the_rest_and_end_reports_it():
+    taken: list[bytes] = []
+
+    async def output(data: bytes) -> None:
+        taken.append(data)
+        raise BrokenPipeError("gone")
+
+    prints = monty_execution._Prints(output, _no_errors)
+    prints("stdout", "1\n")
+    prints("stdout", "2\n")
+    with pytest.raises(BrokenPipeError):
+        await prints.end()
     prints("stdout", "3\n")
     await prints.stop()
-    assert cancelled == [b"1\n"]
+    assert taken == [b"1\n"]
 
 
 @pytest.mark.asyncio

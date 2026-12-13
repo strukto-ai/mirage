@@ -20,6 +20,7 @@ import os
 import re
 import signal
 import threading
+from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -478,10 +479,11 @@ class _Prints:
     """What a program prints, in the order it printed it: each write
     handed to its stream's sink as it comes.
 
-    Monty calls back on the loop without waiting, so a write for a sink
-    is chained behind the one before it; the first that fails stops the
-    rest, and ``end`` reports it. ``stop`` cancels every write not yet
-    finished when the run is cancelled, so none outlives the run.
+    Monty calls back on the loop without waiting, so a write is queued
+    and one task hands the queue on in order; the first write that fails
+    drops the rest, and ``end`` reports it. ``stop`` cancels that task
+    when the run is cancelled, so no write outlives the run, however many
+    are queued.
 
     Args:
         output (OutputFn): where stdout goes.
@@ -490,8 +492,8 @@ class _Prints:
 
     def __init__(self, output: OutputFn, errors: OutputFn) -> None:
         self._sinks = {"stdout": output, "stderr": errors}
+        self._queued: deque[tuple[OutputFn, bytes]] = deque()
         self._writing: asyncio.Task[None] | None = None
-        self._unfinished: set[asyncio.Task[None]] = set()
         self._stopped = False
 
     def __call__(self, stream: str, text: str) -> None:
@@ -499,19 +501,24 @@ class _Prints:
         if sink is None:
             logger.debug("monty print to unknown stream %r dropped", stream)
             return
-        self._writing = asyncio.ensure_future(
-            self._hand(self._writing, sink, text.encode())
-        )
-        self._unfinished.add(self._writing)
-        self._writing.add_done_callback(self._unfinished.discard)
+        if self._stopped:
+            return
+        self._queued.append((sink, text.encode()))
+        if self._writing is None or self._writing.done():
+            self._writing = asyncio.ensure_future(self._hand_on())
 
-    async def _hand(
-        self, before: asyncio.Task[None] | None, sink: OutputFn, data: bytes
-    ) -> None:
-        if before is not None:
-            await before
-        if not self._stopped:
-            await sink(data)
+    async def _hand_on(self) -> None:
+        try:
+            while self._queued:
+                sink, data = self._queued.popleft()
+                await sink(data)
+        except BaseException:
+            self._drop()
+            raise
+
+    def _drop(self) -> None:
+        self._stopped = True
+        self._queued.clear()
 
     async def end(self) -> None:
         """Wait until every write has been handed on."""
@@ -519,13 +526,11 @@ class _Prints:
             await self._writing
 
     async def stop(self) -> None:
-        """Skip the writes still queued and cancel each one not yet
-        finished, unless a cancel already reached it, then wait for them:
-        a cancel of the newest alone never reaches the one a sink holds
-        when the newest has not started."""
-        self._stopped = True
-        unfinished = list(self._unfinished)
-        for write in unfinished:
-            if not write.cancelling():
-                write.cancel()
-        await asyncio.gather(*unfinished, return_exceptions=True)
+        """Drop the writes still queued and cancel the one its sink
+        holds, unless a cancel already reached it, then wait for it."""
+        self._drop()
+        if self._writing is None:
+            return
+        if not self._writing.cancelling():
+            self._writing.cancel()
+        await asyncio.gather(self._writing, return_exceptions=True)
