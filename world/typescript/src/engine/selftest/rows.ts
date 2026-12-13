@@ -255,13 +255,25 @@ export async function runRowsTests(): Promise<void> {
         json: { tallies: [{ cardId: 'crd_p', votes: 2 ** 63 }] },
       })
       assert.equal(wide.status, 400, 'nor as a number, which SQLite would keep as a REAL')
+      await mine.addRows({ tallies: [{ cardId: 'crd_m', votes: -(2 ** 63) }] })
+      assert.deepEqual(
+        (await mine.rows('tallies', { cardId: 'crd_m' })).map((row) => row.votes),
+        ['-9223372036854775808'],
+        'the least whole number of 64 bits, stated as a number, reads back whole',
+      )
+      assert.equal(await mine.removeRows('tallies', { cardId: 'crd_m' }), 1)
       await mine.addRows({ tallies: [{ pk: 2 ** 53, cardId: 'crd_w', votes: 2 ** 62 }] })
       assert.equal(
         await mine.changeRows('tallies', { cardId: 'crd_w' }, { votes: 3 }),
         1,
         'a row whose own number passes what a JavaScript number carries is changed too',
       )
-      assert.equal(await mine.removeRows('tallies', { cardId: 'crd_w' }), 1)
+      assert.equal(
+        await mine.changeRows('tallies', { pk: '9007199254740993' }, { votes: 4 }),
+        0,
+        'and is not matched by the number one past its own',
+      )
+      assert.equal(await mine.removeRows('tallies', { pk: '9007199254740992' }), 1)
       assert.equal(await mine.removeRows('tallies'), 2)
 
       // Tables put in place whole number each list from 0, as a reset does.

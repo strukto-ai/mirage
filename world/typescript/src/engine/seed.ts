@@ -117,11 +117,11 @@ export function cell(table: Table, column: Column, value: JsonValue): Cell {
   if (typeof value !== 'number') throw refuse('a number')
   if (column.type === 'REAL') return value
   if (!Number.isInteger(value)) throw refuse('a whole number')
-  // SQLite keeps a number past 64 bits as a REAL, which no BIGINT reads back.
-  if (column.type === 'BIGINT' && (value < INT64_FLOOR || value >= -INT64_FLOOR)) {
-    throw refuse('a whole number of 64 bits')
-  }
-  return value
+  if (column.type !== 'BIGINT') return value
+  // Bound as a whole number of its own: SQLite keeps a number past 64 bits,
+  // and the least of them, as a REAL, which no BIGINT reads back.
+  if (value < INT64_FLOOR || value >= -INT64_FLOOR) throw refuse('a whole number of 64 bits')
+  return BigInt(value)
 }
 
 /**

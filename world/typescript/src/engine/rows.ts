@@ -108,11 +108,14 @@ function asked(table: Table, column: Column, text: string): SQLInputValue {
     if (text === 'false') return 0
     throw refuse('true or false')
   }
-  if (column.type === 'BIGINT') {
+  // Digits are matched as the whole number they state: a JavaScript number
+  // would round one past 2^53 onto another row's.
+  if (column.type !== 'REAL' && /^-?\d+$/.test(text)) {
     const whole = int64(text)
     if (whole === null) throw refuse('a whole number of 64 bits')
     return whole
   }
+  if (column.type === 'BIGINT') throw refuse('a whole number of 64 bits')
   const value = Number(text)
   if (text.trim() === '' || !Number.isFinite(value)) throw refuse('a number')
   if (column.type !== 'REAL' && !Number.isInteger(value)) throw refuse('a whole number')
