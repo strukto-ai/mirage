@@ -174,7 +174,14 @@ function add(
   plan.counts[table.name] = (plan.counts[table.name] ?? 0) + 1
   for (const [{ child, link }, key, value] of nested) {
     plan.named.add(child.name)
-    const under = Object.fromEntries(link.from.map((from, at) => [from, out[link.to[at] ?? '']]))
+    const under: Record<string, Cell> = {}
+    link.from.forEach((from, at) => {
+      const to = link.to[at] ?? ''
+      if (out[to] === undefined) {
+        throw new SeedError(`${table.name} row must state ${to} to hold ${key}`)
+      }
+      under[from] = out[to]
+    })
     const rows = Array.isArray(value) ? value : [value]
     rows.forEach((item, at) => {
       if (!isRow(item)) {

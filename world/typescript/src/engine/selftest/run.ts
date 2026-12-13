@@ -32,8 +32,10 @@ import { HEALTH_PATH, KEEP_ALIVE_TIMEOUT_MS } from '../http.ts'
 import { clearTenants, untenanted } from '../clear.ts'
 import { SCHEMA_PIN, schemaDigest, writeFixture } from '../fixture.ts'
 import { unroutedLine } from '../unrouted.ts'
+import { SeedError } from '../errors.ts'
 import { tablesOf } from '../schema.ts'
-import { insert, open, select } from '../sql.ts'
+import { seedFixture } from '../seed.ts'
+import { all, insert, open, select } from '../sql.ts'
 import { rstripSlash, stripSlash } from '../slash.ts'
 import * as core from '@struktoai/mirage-core/utils/slash'
 import type { JsonValue } from '../types.ts'
@@ -205,6 +207,60 @@ function sqlRoundTrip(): void {
     'flag',
     'data',
   ])
+}
+
+// A schema's links read however SQLite takes them written: a constraint's name
+// bare or in brackets, a table and a column in another case, a link that names
+// no column. A row of defaults alone is written, and a row that leaves out the
+// column its nested rows are linked by is refused before any row is written.
+function linksAsWritten(): void {
+  const db = open(':memory:')
+  db.exec(
+    `CREATE TABLE "Team" ("id" TEXT PRIMARY KEY, "label" TEXT NOT NULL DEFAULT 'new');
+     CREATE TABLE "Member" ("id" TEXT PRIMARY KEY, "teamId" TEXT NOT NULL,
+       CONSTRAINT members FOREIGN KEY (teamid) REFERENCES "team" ("ID"));
+     CREATE TABLE "Note" ("id" TEXT PRIMARY KEY, "teamId" TEXT NOT NULL,
+       CONSTRAINT [notes] FOREIGN KEY ("teamId") REFERENCES "Team");
+     CREATE TABLE "Tally" ("id" INTEGER PRIMARY KEY, "count" INTEGER NOT NULL DEFAULT 0);
+     CREATE TABLE "Mark" ("id" TEXT PRIMARY KEY, "tallyId" INTEGER NOT NULL,
+       CONSTRAINT "marks" FOREIGN KEY ("tallyId") REFERENCES "Tally" ("id"))`,
+  )
+  eq(
+    'a link is read by the names its tables declare, however it is written',
+    tablesOf(db)
+      .flatMap((table) => table.links)
+      .map((link) => [link.name, link.from, link.table, link.to]),
+    [
+      ['members', ['teamId'], 'Team', ['id']],
+      ['notes', ['teamId'], 'Team', ['id']],
+      ['marks', ['tallyId'], 'Tally', ['id']],
+    ],
+  )
+  const opts = { tenant: 'default', tenantKind: 'none' as const }
+  seedFixture(
+    db,
+    { teams: [{ id: 't1', members: [{ id: 'm1' }], notes: [{ id: 'n1' }] }], tallies: [{}] },
+    opts,
+  )
+  eq(
+    'and a nested row takes its link from the row it is under',
+    all(db, 'SELECT "teamId" FROM "Member" UNION ALL SELECT "teamId" FROM "Note"'),
+    [{ teamId: 't1' }, { teamId: 't1' }],
+  )
+  eq('a row of defaults alone is written', all(db, 'SELECT * FROM "Tally"'), [{ id: 1, count: 0 }])
+  let refused = ''
+  try {
+    seedFixture(db, { teams: [{ id: 't2' }], tallies: [{ marks: [{ id: 'k1' }] }] }, opts)
+  } catch (err: unknown) {
+    refused = err instanceof SeedError ? err.message : String(err)
+  }
+  eq(
+    'a row that leaves out what its nested rows are linked by is refused',
+    refused,
+    'Tally row must state id to hold marks',
+  )
+  eq('and none of that fixture was written', all(db, 'SELECT "id" FROM "Team"'), [{ id: 't1' }])
+  db.close()
 }
 
 async function main(): Promise<void> {
@@ -1052,6 +1108,17 @@ async function main(): Promise<void> {
         spaced('needs review') !== spaced('needs  review'),
         spaced('needs  review'),
       )
+      check(
+        'on its second line too',
+        spaced('needs\n review') !== spaced('needs\nreview'),
+        spaced('needs\n review'),
+      )
+      writeFileSync(rewired, source.replace(board, `${board} -- beside it`))
+      eq(
+        'and a comment beside a statement leaves the digest as it was',
+        schemaDigest(rewired),
+        schemaDigest(schema),
+      )
     } finally {
       rooted.child.kill('SIGTERM')
       rmSync(rootDir, { recursive: true, force: true })
@@ -1144,6 +1211,7 @@ async function main(): Promise<void> {
     eq('rstripSlash matches core', samples.map(rstripSlash), samples.map(core.rstripSlash))
 
     sqlRoundTrip()
+    linksAsWritten()
 
     process.stdout.write(`\nselftest: ${String(checks)} checks passed\n`)
   } finally {

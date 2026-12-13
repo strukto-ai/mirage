@@ -270,10 +270,9 @@ export function insert(
     marks.push(mark)
     params.push(...bound)
   }
-  const done = stmt(
-    db,
-    `INSERT INTO ${quoted(table)} (${columns.join(', ')}) VALUES (${marks.join(', ')})`,
-  ).run(...params)
+  const values =
+    columns.length === 0 ? 'DEFAULT VALUES' : `(${columns.join(', ')}) VALUES (${marks.join(', ')})`
+  const done = stmt(db, `INSERT INTO ${quoted(table)} ${values}`).run(...params)
   return Number(done.lastInsertRowid)
 }
 

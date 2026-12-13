@@ -137,12 +137,13 @@ function createCard(ctx: Ctx): Reply {
 function retitleCard(ctx: Ctx): Reply {
   const old = cardOf(ctx, ctx.params.card ?? '')
   if (old === null) return { status: 404, body: { error: 'no_card' } }
+  const title = titleOf(ctx.json())
   remove(ctx.sql, 'Card', { tenant: old.tenant, id: old.id })
   const row = create<CardRow>(ctx.sql, 'Card', {
     tenant: old.tenant,
     id: old.id,
     boardId: old.boardId,
-    title: titleOf(ctx.json()),
+    title,
     seq: old.seq,
     createdAt: ctx.clock.nowIso(),
   })

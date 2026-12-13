@@ -18,9 +18,11 @@ imports Mirage, so any client of the same APIs can use them.
 
 ```bash
 cd typescript && pnpm install
+cd ../world/typescript
 ```
 
-That installs the workspace, which this package is a member of. Node 24.15
+The first command installs the workspace, which this package is a member of;
+the second moves into this package, where the commands below run. Node 24.15
 or later: the fakes keep their rows in the SQLite Node ships.
 
 ## Run one

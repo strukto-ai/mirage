@@ -141,21 +141,15 @@ export function schemaBeside(moduleUrl: string): string {
 
 // What names a service's data format: a snapshot carries it, a world may pin
 // it and the service's README states it. It is the sha256 of the schema's
-// statements, without comment lines, blank lines and spacing, so an edit to
-// those leaves every snapshot and pinned world loadable. A quoted name or
-// value keeps its spaces: a default of two words is not one of them.
-const QUOTED = /('(?:[^']|'')*'|"(?:[^"]|"")*")/
+// statements, with each run of comments and spacing between them read as one
+// space, so an edit to those leaves every snapshot and pinned world loadable.
+// A quoted name or value is kept as written, over several lines too: a
+// default of two words is not one of them.
+const PIECE = /('(?:[^']|'')*'|"(?:[^"]|"")*")|(?:\s|--[^\n]*)+/g
 
 export function schemaDigest(schema: string): string {
-  const lines = readFileSync(schema, 'utf8')
-    .split('\n')
-    .map((raw) =>
-      raw
-        .trim()
-        .split(QUOTED)
-        .map((part, index) => (index % 2 === 1 ? part : part.replace(/\s+/g, ' ')))
-        .join(''),
-    )
-    .filter((line) => line !== '' && !line.startsWith('--'))
-  return createHash('sha256').update(lines.join('\n')).digest('hex')
+  const statements = readFileSync(schema, 'utf8')
+    .replace(PIECE, (piece: string, quoted?: string) => (quoted === undefined ? ' ' : piece))
+    .trim()
+  return createHash('sha256').update(statements).digest('hex')
 }

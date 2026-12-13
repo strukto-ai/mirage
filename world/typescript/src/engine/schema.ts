@@ -58,7 +58,8 @@ interface LinkInfo {
   seq: number
   table: string
   from: string
-  to: string
+  // Null where the link names no column: it is to the other table's key.
+  to: string | null
 }
 
 const TABLES = new WeakMap<DatabaseSync, Table[]>()
@@ -68,13 +69,24 @@ function quoted(name: string): string {
 }
 
 // SQLite lists a table's foreign keys without the names their constraints
-// carry, so those are read from the statement that made the table.
-const NAMED_LINK = /CONSTRAINT\s+"([^"]+)"\s+FOREIGN\s+KEY\s*\(([^)]*)\)/gi
+// carry, so those are read from the statement that made the table. A name is
+// written bare or quoted in any of the ways SQLite takes.
+const NAMED_LINK =
+  /CONSTRAINT\s+("(?:[^"]|"")+"|`[^`]+`|\[[^\]]+\]|\w+)\s+FOREIGN\s+KEY\s*\(([^)]*)\)/gi
 
+function bare(name: string): string {
+  const written = name.trim()
+  if (written.startsWith('"')) return written.slice(1, -1).replaceAll('""', '"')
+  return /^[`[]/.test(written) ? written.slice(1, -1) : written
+}
+
+// A link's name by the columns it is from. SQLite reads a name in any case,
+// so the columns are compared in lower case.
 function linkNames(sql: string): Map<string, string> {
   const names = new Map<string, string>()
   for (const [, name, columns] of sql.matchAll(NAMED_LINK)) {
-    names.set((columns ?? '').replaceAll(/["\s]/g, ''), name ?? '')
+    const from = (columns ?? '').split(',').map((column) => bare(column).toLowerCase())
+    names.set(from.join(','), bare(name ?? ''))
   }
   return names
 }
@@ -89,11 +101,13 @@ function tableOf(db: DatabaseSync, name: string, sql: string): Table {
   for (const row of listed.sort((a, b) => b.id - a.id || a.seq - b.seq)) {
     const link = links.get(row.id) ?? { name: null, from: [], table: row.table, to: [] }
     link.from.push(row.from)
-    link.to.push(row.to)
+    link.to.push(row.to ?? '')
     links.set(row.id, link)
   }
   const names = linkNames(sql)
-  for (const link of links.values()) link.name = names.get(link.from.join(',')) ?? null
+  for (const link of links.values()) {
+    link.name = names.get(link.from.map((column) => column.toLowerCase()).join(',')) ?? null
+  }
   return {
     name,
     columns: info.map((c) => ({
@@ -110,6 +124,29 @@ function tableOf(db: DatabaseSync, name: string, sql: string): Table {
   }
 }
 
+function declared(table: Table, column: string): string {
+  const wanted = column.toLowerCase()
+  return table.columns.find((c) => c.name.toLowerCase() === wanted)?.name ?? column
+}
+
+// SQLite reads a name in any case and reports a link's as its REFERENCES
+// spells them, so each is set to the name its table declares. A link that
+// names no column is to the other table's key.
+function settle(tables: Table[]): void {
+  const named = new Map(tables.map((table) => [table.name.toLowerCase(), table]))
+  for (const table of tables) {
+    for (const link of table.links) {
+      const other = named.get(link.table.toLowerCase())
+      if (other === undefined) continue
+      link.table = other.name
+      link.from = link.from.map((column) => declared(table, column))
+      link.to = link.to.map((column, at) =>
+        column === '' ? (other.key[at] ?? '') : declared(other, column),
+      )
+    }
+  }
+}
+
 /** The tables of the database `db` is open on, in the order its schema declares them. */
 export function tablesOf(db: DatabaseSync): Table[] {
   const known = TABLES.get(db)
@@ -120,6 +157,7 @@ export function tablesOf(db: DatabaseSync): Table[] {
     )
     .all() as unknown as { name: string; sql: string }[]
   const tables = made.map(({ name, sql }) => tableOf(db, name, sql))
+  settle(tables)
   TABLES.set(db, tables)
   return tables
 }
