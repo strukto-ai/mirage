@@ -62,7 +62,8 @@ These send more of an agent's work to the workspace:
 | Adapter | A package hands the workspace to an agent framework in code. | Every call |
 
 To put every command an agent runs under the workspace's rules, use its shell
-or SSH. To let the agent's own file tools open the files, use FUSE.
+or SSH. With the shell, the agent's own file tools still work on the machine
+that hosts it. To let them open the workspace's files, use FUSE.
 
 ## Agent guides
 

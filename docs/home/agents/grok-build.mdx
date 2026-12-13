@@ -32,8 +32,10 @@ Grok Build's own shell and tools work in it.
 
 <Steps>
   <Step title="Install a FUSE driver">
-    Install a [FUSE driver](/home/setup/fuse). With npm, also add the
-    [FUSE binding](/typescript/setup/fuse#install).
+    Install a [FUSE driver](/home/setup/fuse). With npm, run
+    `npm install -g @struktoai/mirage-cli` again after the driver, because the
+    CLI compiles its FUSE binding as it installs. On macOS,
+    [link macFUSE's library](/typescript/setup/fuse#install) before that.
   </Step>
   <Step title="Give the mount a folder">
     ```yaml workspace.yaml
