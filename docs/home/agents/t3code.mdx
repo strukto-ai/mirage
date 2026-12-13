@@ -21,9 +21,27 @@ It reaches Mirage two ways, neither of which needs a
 | [Local ACP command](#local-acp-command) | Any ACP agent: Claude, Codex, Gemini CLI, Grok Build, OpenCode | The workspace's MCP tools, and each file read or write the agent asks t3code for |
 | [MCP](#mcp) | A built-in provider whose own config takes MCP servers | The workspace's MCP tools beside the agent's own |
 
-## Local ACP command
+## Install
 
-Create the workspace, as on the [ACP](/home/agents/acp#set-up) page, then in
+<CodeGroup>
+```bash uv
+uv tool install mirage-ai
+```
+```bash npm
+npm install -g @struktoai/mirage-cli
+```
+</CodeGroup>
+
+Install it on the environment that hosts t3code's server.
+
+## Workspace
+
+The workspace is separate from the machine that hosts t3code's server. The
+agents t3code runs send it commands and file calls, and they run there.
+
+### Local ACP command
+
+Create the workspace, as on the [ACP](/home/agents/acp#workspace) page, then in
 t3code:
 
 1. Open **Settings → Providers** and select **Add provider**.
@@ -35,7 +53,7 @@ t3code runs the command on the environment that hosts its server, so
 `mirage` and the agent must be installed there. [ACP](/home/agents/acp)
 lists each agent's command and what `mirage acp` changes.
 
-## MCP
+### MCP
 
 t3code's built-in providers load MCP servers from their own config on the
 environment. Add the workspace there for every project, with Claude Code's
@@ -48,3 +66,18 @@ claude mcp add -s user mirage -- mirage mcp -w demo
 The provider keeps its own tools as well, so it also works on the
 environment's files. Through a local ACP command, Claude's own tools are
 turned off and it works on the workspace alone.
+
+### On another machine
+
+Above, Mirage runs on the machine that hosts t3code's server. It can run on a
+[server](/home/access/http#launch-a-server) on another machine instead, and
+only the address changes. A `disk` mount is then a folder of that server.
+
+Log in and create the workspace as on the [ACP](/home/agents/acp#on-another-machine)
+page. The local ACP command then takes these arguments, one per row:
+`--context`, `remote`, `acp`, `-w`, `demo`, `--`, then the agent's command.
+For a built-in provider, add the workspace's MCP server with the same context:
+
+```bash
+claude mcp add -s user mirage -- mirage --context remote mcp -w demo
+```

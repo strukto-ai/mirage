@@ -1,6 +1,6 @@
 ---
 title: "ACP Agents with a Virtual Filesystem"
-sidebarTitle: Overview
+sidebarTitle: "Zed and JetBrains"
 description: Run an ACP agent on a Mirage workspace from Zed, a JetBrains IDE, t3code or another ACP client, with no machine.
 icon: arrows-left-right
 ---
@@ -29,9 +29,7 @@ off, so it works over MCP alone. Gemini CLI writes and edits files through
 the client, but reads them and runs commands with its own tools.
 
 The agent runs where the client starts it and nothing is uploaded, so no
-[machine](/home/setup/machine/overview) is needed. A workspace on a hosted
-server works the same way, reached with the CLI's
-[login](/home/access/cli#log-in).
+[machine](/home/setup/machine/overview) is needed.
 
 ## Clients
 
@@ -66,7 +64,10 @@ that `mirage acp` adds to the session request. See [Codewhale's editor setup](ht
 Codewhale's built-in file tools use the host filesystem. Use the Mirage MCP tools
 to read and write files in the Mirage workspace.
 
-## Set up
+## Workspace
+
+The workspace is separate from the machine that hosts the client. The agent
+sends it file calls and tool calls, and they run there.
 
 <Steps>
   <Step title="Install the CLI">
@@ -124,6 +125,70 @@ to read and write files in the Mirage workspace.
     </CodeGroup>
     Give the full path of `mirage` when the client does not start it from a
     shell that has it on its `PATH`.
+  </Step>
+</Steps>
+
+### On another machine
+
+Above, Mirage runs on the machine that hosts the client. It can run on a
+[server](/home/access/http#launch-a-server) on another machine instead, and
+only the address changes. A `disk` mount is then a folder of that server.
+
+<Steps>
+  <Step title="Log in">
+    ```bash
+    mirage login https://mirage.example.com \
+      --token "$MIRAGE_TOKEN" --name remote
+    ```
+
+    `mirage` commands then go to that server, saved under the name `remote`.
+    A server with browser sign-in needs no `--token`.
+    `mirage context use local` switches back to this computer.
+  </Step>
+  <Step title="Create the workspace">
+    ```yaml workspace.yaml
+    mounts:
+      /data: { vfs: ram, mode: write }
+    ```
+
+    ```bash
+    mirage workspace create workspace.yaml --id demo
+    ```
+  </Step>
+  <Step title="Add the agent to the client">
+    <CodeGroup>
+    ```json Zed
+    {
+      "agent_servers": {
+        "Claude on Mirage": {
+          "type": "custom",
+          "command": "mirage",
+          "args": ["--context", "remote", "acp", "-w", "demo", "--", "claude-agent-acp"],
+          "env": {}
+        }
+      }
+    }
+    ```
+    ```json JetBrains
+    {
+      "agent_servers": {
+        "Claude on Mirage": {
+          "command": "mirage",
+          "args": ["--context", "remote", "acp", "-w", "demo", "--", "claude-agent-acp"]
+        }
+      }
+    }
+    ```
+    </CodeGroup>
+  </Step>
+  <Step title="Check it">
+    Start a **Claude on Mirage** thread and ask it to run this with the `shell` tool of `mirage`:
+
+    ```bash
+    echo hello-remote > /data/hi.txt && cat /data/hi.txt
+    ```
+
+    It prints `hello-remote`.
   </Step>
 </Steps>
 

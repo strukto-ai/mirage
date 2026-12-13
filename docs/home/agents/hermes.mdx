@@ -12,17 +12,9 @@ icon: /images/hermes-logo.svg
 <img noZoom src="/images/hermes-banner-light.svg" alt="Mirage and Hermes Agent" className="block dark:hidden w-full rounded-xl" />
 <img noZoom src="/images/hermes-banner-dark.svg" alt="Mirage and Hermes Agent" className="hidden dark:block w-full rounded-xl" />
 
-[Hermes Agent](https://github.com/NousResearch/hermes-agent) runs its terminal and file tools on a terminal backend. Mirage reaches it three ways:
-
-| Way | Hermes runs | Mirage sees |
-| --- | --- | --- |
-| [Terminal backend](#terminal-backend) | every command and file tool in the workspace | everything |
-| [MCP](#mcp) | its own terminal, plus Mirage's tools | the calls to those tools |
-| [FUSE](#fuse) | its own terminal, in a folder that is the workspace | every file read and write |
-
 ## Install
 
-Install [Hermes Agent](https://hermes-agent.nousresearch.com/docs/getting-started/installation) 0.23.3 or later. The terminal backend needs nothing else; for MCP and FUSE, install the Mirage CLI:
+Install [Hermes Agent](https://hermes-agent.nousresearch.com/docs/getting-started/installation) 0.23.3 or later. The [terminal backend](#terminal-backend) needs nothing else; a local folder and MCP need the Mirage CLI:
 
 <CodeGroup>
 ```bash uv
@@ -33,7 +25,55 @@ npm install -g @struktoai/mirage-cli
 ```
 </CodeGroup>
 
+## Local folder
+
+Mirage makes the workspace a folder on the machine that hosts Hermes.
+Hermes' own terminal and tools work in it.
+
+<Steps>
+  <Step title="Install a FUSE driver">
+    Install a [FUSE driver](/home/setup/fuse). With uv, also install
+    `'mirage-ai[fuse]'`; with npm, add the
+    [FUSE binding](/typescript/setup/fuse#install).
+  </Step>
+  <Step title="Give the mount a folder">
+    ```yaml workspace-fuse.yaml
+    mounts:
+      /:
+        vfs: ram
+        mode: write
+        backend: fuse
+        mountpoint: /tmp/mirage-demo
+    ```
+
+    ```bash
+    mirage workspace create workspace-fuse.yaml --id demo-fuse
+    ```
+  </Step>
+  <Step title="Point Hermes at the folder">
+    ```bash
+    hermes config set terminal.backend local
+    hermes config set terminal.cwd /tmp/mirage-demo
+    ```
+  </Step>
+  <Step title="Check it">
+    Ask Hermes to run:
+
+    ```bash
+    echo hello > hello.txt && cat hello.txt
+    ```
+
+    It prints `hello`. Hermes' own terminal ran the command on this machine, and
+    `hello.txt` is now a file in the workspace.
+  </Step>
+</Steps>
+
 ## Workspace
+
+The workspace is separate from the machine that hosts Hermes. Hermes sends it
+commands and file calls, and they run there.
+
+### Create it
 
 ```yaml /Users/me/workspace.yaml
 processes: workspace
@@ -42,30 +82,57 @@ mounts:
   /project: { vfs: disk, mode: write, config: { root: /Users/me/project } }
 ```
 
-Hermes keeps its background-job logs in `/tmp`, and polls a background job from another session than the one that started it, so the terminal backend needs both lines.
+| Line | What it is |
+| --- | --- |
+| `processes: workspace` | Lets a session see the processes another session started. The terminal backend needs it: Hermes checks a background job from another session than the one that started it. |
+| `/tmp` | A folder kept in memory. The terminal backend needs it: Hermes keeps its background-job logs there. |
+| `/project` | The project folder. Replace `root` with the real path. |
 
-## Terminal backend
+### Terminal backend
+
+The plugin makes the workspace Hermes' terminal backend. Every command its
+terminal tool runs, and every `read_file`, `write_file`, `patch` and
+`search_files`, goes to the workspace.
 
 <div className="my-6">
   <img noZoom src="/images/agent-hermes-light.svg" alt="Inside Hermes, the mirage terminal backend runs every terminal and file tool in the workspace, an ask rule shows Hermes' approval card, and the workspace reads its keys from the Hermes profile." className="block dark:hidden w-full" />
   <img noZoom src="/images/agent-hermes-dark.svg" alt="Inside Hermes, the mirage terminal backend runs every terminal and file tool in the workspace, an ask rule shows Hermes' approval card, and the workspace reads its keys from the Hermes profile." className="hidden dark:block w-full" />
 </div>
 
-```bash
-hermes plugins install strukto-ai/mirage/plugins/hermes --enable
-hermes config set terminal.backend mirage
-hermes config set plugins.entries.mirage.settings.config /Users/me/workspace.yaml
-```
+<Steps>
+  <Step title="Install the plugin">
+    ```bash
+    hermes plugins install strukto-ai/mirage/plugins/hermes --enable
+    ```
 
-Hermes installs `mirage-ai` into its own environment. Every command its terminal tool runs, and every `read_file`, `write_file`, `patch` and `search_files`, now goes to the workspace.
+    Hermes installs `mirage-ai` into its own environment.
+  </Step>
+  <Step title="Point Hermes at the workspace">
+    ```bash
+    hermes config set terminal.backend mirage
+    hermes config set plugins.entries.mirage.settings.config /Users/me/workspace.yaml
+    ```
+  </Step>
+  <Step title="Check it">
+    Ask Hermes to run:
+
+    ```bash
+    echo hello > /tmp/hi.txt && cat /tmp/hi.txt
+    ```
+
+    It prints `hello`. `/tmp` is the workspace's own, so no `hi.txt` appears
+    in the computer's `/tmp`.
+  </Step>
+</Steps>
 
 - Each Hermes task gets its own sessions in the workspace, closed when the task ends. A background job lives as long as its task.
 - `python3`, `pip` and `git` run on a [machine](/home/setup/machine/overview); add one to the workspace YAML. Hermes' `execute_code` needs one with Python.
-- Hermes' `approvals.mode` still decides which commands ask first, and the workspace's [command rules](/home/configuration/session#command-rules) apply as well. An `ask` rule shows Hermes' own card, as below.
+- Hermes' `approvals.mode` still decides which commands ask first, and the workspace's [command rules](/home/configuration/session#command-rules) apply as well.
 
-### Asking a person
+#### Approval cards
 
-A workspace `ask` rule shows Hermes' approval card before the command runs:
+A workspace `ask` rule shows Hermes' approval card before the command runs.
+The card names the command and the rule's reason.
 
 ```yaml
 profiles:
@@ -75,16 +142,37 @@ profiles:
       rm: {decision: ask, reason: needs sign-off}
 ```
 
-- The card names the command and the rule's reason. A denied card runs none of the command.
-- Hermes keeps "session" and "always" answers, and you revoke them in Hermes. An answer covers every later command that asks about the same rules in that workspace YAML and profile; an edited rule asks again, and so does a command that asks about a different set of rules.
-- Hermes' approval settings apply. `--yolo` or `approvals.mode: off` runs the command without a card. Cron, `-q` and unattended platforms follow `approvals.cron_mode`, `single_query_mode` and `unattended_mode`, which deny by default, and with nobody to ask the command does not run.
-- The card appears in Hermes' terminal prompt and in its chat and Desktop approval cards. An approval transport does not receive it.
-- Mirage reads the command before it runs. A command that runs something Mirage cannot read there gets no card, and its asks are refused: a script or sourced file (`sh job.sh`, `source env.sh`, `./job.sh`), `eval` of a variable, a command word built as it runs (`$(...) a`), or a function or alias an earlier command defined, one named after a word Hermes runs around the command, such as `printf`, included. So are asks from a background command (`background: true` or a trailing `&`), from file or network rules, and from every command while a trap an earlier command set (`trap ... ERR`, or one for a signal) is in place.
-- Hermes' own dangerous-command check stays on, so a command it also flags, such as `rm` of an absolute path, asks twice.
+| When | What happens |
+| --- | --- |
+| The card is denied | None of the command runs. |
+| The answer is "session" or "always" | Hermes keeps it for every later command that asks about the same rules in that workspace YAML and profile. An edited rule asks again. Revoke an answer in Hermes. |
+| `--yolo` or `approvals.mode: off` is set | The command runs without a card. |
+| Nobody is there to ask: cron, `-q` or an unattended platform | `approvals.cron_mode`, `single_query_mode` or `unattended_mode` decides. Each denies by default, so the command does not run. |
+| Hermes' own dangerous-command check also flags the command, such as `rm` of an absolute path | It asks twice. |
+| The command runs something Mirage cannot read before it runs, such as a script | No card, and the ask is refused. |
 
-### Keys
+The card shows in Hermes' terminal prompt, chat and Desktop. An approval
+transport does not receive it.
 
-The terminal backend takes every key from the active Hermes profile. Workspaces are kept apart by YAML path and key values, so two profiles with different keys never share one. Set the key in Hermes and name it in the YAML:
+<Accordion title="Asks that get no card">
+  Mirage reads a command before it runs. An ask is refused, with no card,
+  when it comes from:
+
+  - a script or sourced file: `sh job.sh`, `source env.sh`, `./job.sh`
+  - `eval` of a variable
+  - a command word built as it runs: `$(...) a`
+  - a function or alias an earlier command defined, even one named after a
+    word Hermes runs around the command, such as `printf`
+  - a background command: `background: true` or a trailing `&`
+  - a file or network rule
+  - any command while a trap an earlier command set is in place:
+    `trap ... ERR`, or one for a signal
+</Accordion>
+
+#### Keys
+
+The terminal backend reads every key from the active Hermes profile. Set the
+key in Hermes and name it in the YAML:
 
 ```bash
 hermes config set GITHUB_TOKEN ghp_...
@@ -100,65 +188,113 @@ mounts:
     config: { token: "${GITHUB_TOKEN}", owner: strukto-ai, repo: mirage }
 ```
 
-`${NAME}`, a `{from: env, key: NAME}` [pointer](/home/service-credentials) and an `env:` entry with `from: env` all read `NAME` from the profile. A YAML that would reach a key any other way is refused, with each place named; [Limitations](#limitations) lists them.
+`${NAME}`, a `{from: env, key: NAME}` [pointer](/home/service-credentials) and
+an `env:` entry with `from: env` all read `NAME` from the profile. Two
+profiles with different keys never share a workspace. A YAML that would read a
+key from anywhere else is refused, with each place named;
+[Limitations](#limitations) lists them.
 
-## MCP
+### MCP
 
-```yaml ~/.hermes/config.yaml
-mcp_servers:
-  mirage:
-    command: mirage
-    args: [mcp, /Users/me/workspace.yaml]
-```
+`mirage mcp` gives Hermes seven more tools that work on the workspace:
+`shell`, `read`, `write`, `edit`, `ls`, `grep` and `glob`. Hermes keeps its
+own terminal.
 
-Hermes keeps its own terminal and gains the workspace's tools. `mirage mcp` starts the Mirage server when it is not running.
+<Steps>
+  <Step title="Add the server">
+    ```yaml ~/.hermes/config.yaml
+    mcp_servers:
+      mirage:
+        command: mirage
+        args: [mcp, /Users/me/workspace.yaml]
+    ```
 
-## FUSE
+    `mirage mcp` starts the Mirage server when it is not running.
+  </Step>
+  <Step title="Check it">
+    Ask Hermes to run this with the `shell` tool of `mirage`:
 
-Install a [FUSE driver](/home/setup/fuse), and with uv, `'mirage-ai[fuse]'`.
+    ```bash
+    echo hello > /tmp/mcp.txt && cat /tmp/mcp.txt
+    ```
 
-```yaml workspace-fuse.yaml
-mounts:
-  /:
-    vfs: ram
-    mode: write
-    backend: fuse
-    mountpoint: /tmp/mirage-demo
-```
+    It prints `hello`.
+  </Step>
+</Steps>
 
-```bash
-mirage workspace create workspace-fuse.yaml --id demo-fuse
-hermes config set terminal.backend local
-hermes config set terminal.cwd /tmp/mirage-demo
-```
+### On another machine
 
-Hermes' commands run on your computer in `/tmp/mirage-demo`, and each file they read or write goes through the workspace.
+Above, Mirage runs on the machine that hosts Hermes. With [MCP](#mcp) it can
+run on a [server](/home/access/http#launch-a-server) on another machine
+instead, and only the address changes. A `disk` mount is then a folder of that
+server.
+
+<Steps>
+  <Step title="Log in">
+    ```bash
+    mirage login https://mirage.example.com \
+      --token "$MIRAGE_TOKEN" --name remote
+    ```
+
+    `mirage` commands then go to that server, saved under the name `remote`.
+    A server with browser sign-in needs no `--token`.
+    `mirage context use local` switches back to this computer.
+  </Step>
+  <Step title="Create the workspace">
+    ```yaml workspace.yaml
+    mounts:
+      /data: { vfs: ram, mode: write }
+    ```
+
+    ```bash
+    mirage workspace create workspace.yaml --id demo
+    ```
+  </Step>
+  <Step title="Connect Hermes">
+    ```yaml ~/.hermes/config.yaml
+    mcp_servers:
+      mirage:
+        command: mirage
+        args: ["--context", "remote", "mcp", "-w", "demo"]
+    ```
+  </Step>
+  <Step title="Check it">
+    Ask Hermes to run this with the `shell` tool of `mirage`:
+
+    ```bash
+    echo hello-remote > /data/hi.txt && cat /data/hi.txt
+    ```
+
+    It prints `hello-remote`.
+  </Step>
+</Steps>
 
 ## Limitations
 
-These apply to the terminal backend. With MCP or FUSE the workspace runs in the Mirage CLI, outside Hermes, and none of them apply.
+These apply to the terminal backend only. With MCP or a local folder, the
+workspace runs in the Mirage CLI, outside Hermes.
 
-A Hermes plugin may take keys only from the Hermes profile, so the backend refuses a workspace YAML that would reach one any other way. These work once the YAML holds the key:
+A Hermes plugin may read keys only from the Hermes profile, so the backend
+refuses a workspace YAML that would find a key anywhere else on the computer.
+These work once the YAML holds the key:
 
-| In the YAML | Needs | Otherwise it reads |
-| --- | --- | --- |
-| An S3 or S3-compatible mount or `store:` group | a key pair, and no `aws_profile` | `~/.aws` |
-| An `e2b`, `daytona` or `boxd` machine | `api_key` | its SDK's environment variable |
-| An `ssh` mount or machine | `private_key` and `ssh_config: false`, and no `identity_file` | the ssh-agent, `~/.ssh/config` and the keys in `~/.ssh` |
-| A `kubernetes` machine | `server` and `token` (a static token, such as a ServiceAccount's), and no `context` | `~/.kube/config` |
-| A `postgres` dsn | a password | `PGPASSWORD` or `~/.pgpass` |
-| A `mongodb` or `gridfs` uri using `MONGODB-AWS` | an access key in the uri | `~/.aws` |
-| A `lancedb` `db://` uri | `api_key` | `LANCEDB_API_KEY` |
-| A `lancedb` `s3://` uri | a key pair in `storage_options` | `~/.aws` |
-| A policy program's `env` | `${NAME}`, not a key pointer | the process environment |
-
-These are not available:
-
-| Not available | Because |
+| In the YAML | Needs |
 | --- | --- |
-| A `lancedb` uri on another cloud, such as `gs://` or `az://` | it signs in with that cloud's own login |
-| A Google, Box or Dropbox mount, or the `gws` CLI, with a `refresh_token` or `client_secret` | Mirage would renew the OAuth token itself, which a Hermes plugin may not |
-| A `secrets:` block, or `from: dotenv`, `1password` or `aws-sm` in any `env:` block, including a session profile's | it is a key store other than Hermes |
-| A backend, CLI or runtime named by a `module:Class` reference, or one outside Mirage's own list | the backend cannot vouch for what that code reads |
+| An S3 or S3-compatible mount or `store:` group | a key pair, and no `aws_profile` |
+| An `e2b`, `daytona` or `boxd` machine | `api_key` |
+| An `ssh` mount or machine | `private_key` and `ssh_config: false`, and no `identity_file` |
+| A `kubernetes` machine | `server` and a static `token`, such as a ServiceAccount's, and no `context` |
+| A `postgres` dsn | a password |
+| A `mongodb` or `gridfs` uri using `MONGODB-AWS` | an access key in the uri |
+| A `lancedb` `db://` uri | `api_key` |
+| A `lancedb` `s3://` uri | a key pair in `storage_options` |
+| A policy program's `env` | `${NAME}`, not a key pointer |
 
-A Google, Box or Dropbox mount works with a short-lived `access_token` until it expires.
+These do not work:
+
+| In the YAML | Because |
+| --- | --- |
+| A `lancedb` uri on another cloud, such as `gs://` or `az://` | It signs in with that cloud's own login. |
+| A Google, Box or Dropbox mount, or the `gws` CLI, with a `refresh_token` or `client_secret` | Mirage would renew the token itself, which a Hermes plugin may not. A short-lived `access_token` works until it expires. |
+| A `secrets:` block, or `from: dotenv`, `1password` or `aws-sm` in any `env:` block, a session profile's included | It is a key store other than Hermes. |
+| A backend, CLI or runtime outside Mirage's own list, or one named by a `module:Class` reference | The backend cannot vouch for what that code reads. |

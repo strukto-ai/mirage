@@ -1,7 +1,7 @@
 ---
 title: "OpenAI Codex with a Virtual Filesystem"
 sidebarTitle: "OpenAI Codex"
-description: Connect Codex to a Mirage workspace through SSH, MCP, a FUSE mount or exec-server forward.
+description: Connect Codex to a Mirage workspace that runs locally or on a remote server, through SSH, MCP, a FUSE mount or exec-server forward.
 icon: /images/openai-logo.svg
 "og:image": "https://docs.mirage.strukto.ai/images/codex-og.png"
 "og:image:alt": "Mirage and OpenAI Codex"
@@ -19,13 +19,60 @@ icon: /images/openai-logo.svg
 uv tool install 'mirage-ai[ssh]'
 ```
 ```bash npm
-npm install -g @struktoai/mirage-cli
+npm install -g @struktoai/mirage-cli ssh2
 ```
 </CodeGroup>
 
 Install [Codex](https://github.com/openai/codex) separately.
 
+## Local folder
+
+Mirage makes the workspace a folder on the machine that hosts Codex. Codex's
+own shell and tools work in it.
+
+<Steps>
+  <Step title="Install a FUSE driver">
+    Install a [FUSE driver](/home/setup/fuse). With uv, also install
+    `'mirage-ai[fuse]'`; with npm, add the
+    [FUSE binding](/typescript/setup/fuse#install).
+  </Step>
+  <Step title="Give the mount a folder">
+    ```yaml workspace.yaml
+    mounts:
+      /:
+        vfs: ram
+        mode: write
+        backend: fuse
+        mountpoint: /tmp/mirage-demo
+    ```
+
+    ```bash
+    mirage workspace create workspace.yaml --id demo-fuse
+    ```
+  </Step>
+  <Step title="Start Codex in the folder">
+    ```bash
+    cd /tmp/mirage-demo && codex
+    ```
+  </Step>
+  <Step title="Check it">
+    Ask Codex to run:
+
+    ```bash
+    echo hello > hello.txt && cat hello.txt
+    ```
+
+    It prints `hello`. Codex's own shell ran the command on this machine, and
+    `hello.txt` is now a file in the workspace.
+  </Step>
+</Steps>
+
 ## Workspace
+
+The workspace is separate from the machine that hosts Codex. Codex sends it
+commands and file calls, and they run there.
+
+### Create it
 
 ```yaml workspace.yaml
 mounts:
@@ -38,7 +85,7 @@ mounts:
 mirage workspace create workspace.yaml --id demo
 ```
 
-## SSH
+### SSH
 
 <div className="my-6">
   <img noZoom src="/images/agent-codex-light.svg" alt="Codex reaches the Mirage server over SSH, where the codex-exec subsystem runs its commands and patches in the workspace." className="block dark:hidden w-full" />
@@ -63,37 +110,90 @@ codex -C /
 
 To add service CLIs and MCP servers, see the [Codex example](/home/examples/codex).
 
-## MCP
+### MCP
 
-<CodeGroup>
-```bash mirage mcp
-codex mcp add mirage -- mirage mcp -w demo
-```
-```bash Plugin
-codex plugin marketplace add strukto-ai/mirage
-codex plugin add mirage@mirage
-```
-</CodeGroup>
+`mirage mcp` gives Codex seven more tools that work on the workspace:
+`shell`, `read`, `write`, `edit`, `ls`, `grep` and `glob`.
 
-The plugin serves its own workspace from `.mirage/workspace.yaml`, not `demo`, and runs the npm CLI through `npx`, so it needs Node.js.
+<Steps>
+  <Step title="Add the server">
+    <CodeGroup>
+    ```bash mirage mcp
+    codex mcp add mirage -- mirage mcp -w demo
+    ```
+    ```bash Plugin
+    codex plugin marketplace add strukto-ai/mirage
+    codex plugin add mirage@mirage
+    ```
+    </CodeGroup>
 
-## FUSE
+    The plugin serves its own workspace from `.mirage/workspace.yaml`, not
+    `demo`, and runs the npm CLI through `npx`, so it needs Node.js.
+  </Step>
+  <Step title="Check it">
+    Start `codex` and ask it to run this with the `shell` tool of `mirage`:
 
-Install a [FUSE driver](/home/setup/fuse), and with uv, `'mirage-ai[fuse]'`.
+    ```bash
+    echo hello > /hi.txt && cat /hi.txt
+    ```
 
-```yaml workspace.yaml
-mounts:
-  /:
-    vfs: ram
-    mode: write
-    backend: fuse
-    mountpoint: /tmp/mirage-demo
-```
+    It prints `hello`.
+  </Step>
+</Steps>
 
-```bash
-mirage workspace create workspace.yaml --id demo-fuse
-cd /tmp/mirage-demo && codex
-```
+### On another machine
+
+Above, Mirage runs on the machine that hosts Codex. It can run on a
+[server](/home/access/http#launch-a-server) on another machine instead, and
+only the address changes. A `disk` mount is then a folder of that server.
+
+<Steps>
+  <Step title="Log in">
+    ```bash
+    mirage login https://mirage.example.com \
+      --token "$MIRAGE_TOKEN" --name remote
+    ```
+
+    `mirage` commands then go to that server, saved under the name `remote`.
+    A server with browser sign-in needs no `--token`.
+    `mirage context use local` switches back to this computer.
+  </Step>
+  <Step title="Create the workspace">
+    ```yaml workspace.yaml
+    mounts:
+      /data: { vfs: ram, mode: write }
+    ```
+
+    ```bash
+    mirage workspace create workspace.yaml --id demo
+    ```
+  </Step>
+  <Step title="Connect Codex">
+    <CodeGroup>
+    ```bash mirage mcp
+    codex mcp add mirage -- mirage --context remote mcp -w demo
+    ```
+    ```bash MCP by URL
+    codex mcp add mirage --url https://mirage.example.com/v1/workspaces/demo/mcp \
+      --bearer-token-env-var MIRAGE_TOKEN
+    ```
+    </CodeGroup>
+
+    By URL, Codex talks to the server itself and reads the token from
+    `MIRAGE_TOKEN`, so this computer needs no `mirage`. The server must list
+    its host name in
+    [`MIRAGE_ALLOWED_HOSTS`](/home/access/http#launch-a-server).
+  </Step>
+  <Step title="Check it">
+    Start `codex` and ask it to run this with the `shell` tool of `mirage`:
+
+    ```bash
+    echo hello-remote > /data/hi.txt && cat /data/hi.txt
+    ```
+
+    It prints `hello-remote`.
+  </Step>
+</Steps>
 
 ## Exec-server forward
 
