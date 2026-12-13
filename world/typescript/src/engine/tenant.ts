@@ -13,12 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { randomUUID } from 'node:crypto'
-import type { FakeConfig } from './config.ts'
+import type { SimConfig } from './config.ts'
 import { TenantError } from './errors.ts'
 import type { TenantKind } from './types.ts'
 
-export const RUN_HEADER = 'x-mirage-run'
-export const TENANT_HEADER = 'x-mirage-tenant'
+export const RUN_HEADER = 'x-simworld-run'
+export const TENANT_HEADER = 'x-simworld-tenant'
 export const RUN_QUERY = '_run'
 export const TENANT_QUERY = '_tenant'
 export const RUN_PREFIX = '_run'
@@ -60,7 +60,7 @@ export function checkName(kind: string, value: string): string {
 // decodeURIComponent throws a URIError on a malformed escape (`/_run/%ZZ`),
 // which is caller-controlled input and so must arrive as the same 400 an
 // illegal NAME gets. Left as a URIError it reached the internal 500 envelope,
-// which reports a fake bug for a typed URL.
+// which reports a sim bug for a typed URL.
 function decodeRun(raw: string): string {
   try {
     return decodeURIComponent(raw)
@@ -104,10 +104,10 @@ export function resolveRun(
 }
 
 // A tenant is a column inside one run file. The bearer fallback is what
-// lets a fake whose vendor partitions by token (notion's workspace) keep
-// answering on its real header instead of growing a mirage-only one, and it is
-// OPT-IN per fake rather than implied by `pk-column`. Reading it from every
-// pk-column fake meant an ordinary `Authorization: Bearer <token>` silently
+// lets a sim whose vendor partitions by token (notion's workspace) keep
+// answering on its real header instead of growing a simworld-only one, and it is
+// OPT-IN per sim rather than implied by `pk-column`. Reading it from every
+// pk-column sim meant an ordinary `Authorization: Bearer <token>` silently
 // selected an unseeded tenant and every read 404'd, which is a worse answer
 // than the 401 the real vendor gives: trello and linear are partitioned by the
 // mount, not by the token, and neither has any use for it.
@@ -139,13 +139,13 @@ export function resolveTenant(
   if (named !== undefined && named !== '') return checkName('tenant', named)
   if (credentialTenant !== undefined) return checkName('tenant', credentialTenant)
   if (!fromBearer) return DEFAULT_TENANT
-  // The bearer is a FALLBACK, not a request. A caller that spells the mirage
+  // The bearer is a FALLBACK, not a request. A caller that spells the simworld
   // header or the query parameter has asked for a tenant and gets told when the
   // name is illegal; a vendor auth header that happens to be a Bearer has asked
   // for nothing, so a token that is not a legal name selects the default rather
   // than failing the request. Throwing here reached the 500 envelope from
   // OUTSIDE the reset try/catch, so `Authorization: Bearer a/b` answered 500 on
-  // every route of every pk-column fake, where the fakes it replaces answered
+  // every route of every pk-column sim, where the sims it replaces answered
   // their own 401.
   const raw = bearer(headers) ?? requestToken
   if (raw === undefined) return DEFAULT_TENANT
@@ -156,7 +156,7 @@ export function resolveTenant(
 // Opt-in credential transport: named captures keep the private run separate
 // from a vendor-visible tenant. Explicit path/header/query selectors win.
 export function resolveIdentity(
-  config: FakeConfig,
+  config: SimConfig,
   headers: Headers,
   url: URL,
   fromPath?: string,

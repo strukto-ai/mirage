@@ -17,16 +17,16 @@ import { emit } from './engine/index.ts'
 import type { JsonValue } from './engine/index.ts'
 import { SimworldError } from './engine/errors.ts'
 import { launch } from './launcher/launch.ts'
-import { knownFakes, loadService, staleReadmes } from './launcher/registry.ts'
+import { knownSims, loadService, staleReadmes } from './launcher/registry.ts'
 import { scaffold } from './scaffold.ts'
 
 const USAGE = `usage: simworld <command>
 
   serve <service> [--fixture-root <dir>] [--port <n>] [--fixture <name>]
-      Run one fake. Prints <SERVICE>_URL=<origin> once it listens. With no
+      Run one sim. Prints <SERVICE>_URL=<origin> once it listens. With no
       fixture root it starts on an empty world.
   launch --config <file> [--fixture-root <dir>]
-      Run several fakes in one process, each on its own port.
+      Run several sims in one process, each on its own port.
   list
       Print the services.
   new <service> --fixture-root <dir>
@@ -60,7 +60,7 @@ function onlyFlags(argv: string[], flags: string[]): void {
 async function serveOne(argv: string[]): Promise<void> {
   const [name, ...rest] = argv
   if (name === undefined || name.startsWith('-')) {
-    throw new SimworldError(`serve takes a service. Known: ${knownFakes().join(', ')}`)
+    throw new SimworldError(`serve takes a service. Known: ${knownSims().join(', ')}`)
   }
   const service = await loadService(name)
   await service.serve(rest)
@@ -114,7 +114,7 @@ async function writeReadmes(argv: string[]): Promise<void> {
 const [command, ...argv] = process.argv.slice(2)
 if (command === 'serve') await serveOne(argv)
 else if (command === 'launch') await launchAll(argv)
-else if (command === 'list') process.stdout.write(`${knownFakes().join('\n')}\n`)
+else if (command === 'list') process.stdout.write(`${knownSims().join('\n')}\n`)
 else if (command === 'new') create(argv)
 else if (command === 'readme') await writeReadmes(argv)
 else if (command === '--help' || command === '-h') process.stdout.write(USAGE)

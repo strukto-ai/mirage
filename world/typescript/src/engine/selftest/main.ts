@@ -13,6 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { serve } from '../serve.ts'
-import { selftestFake } from './fake.ts'
+import { selftestSim } from './sim.ts'
 
-await serve(selftestFake)
+await serve(selftestSim)

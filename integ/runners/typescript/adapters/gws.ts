@@ -14,8 +14,8 @@
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { MailEntry } from '../../../../world/typescript/src/services/mail/rfc822.ts'
-import { buildRfc822 } from '../../../../world/typescript/src/services/mail/rfc822.ts'
+import type { MailEntry } from '../../../../world/typescript/src/sims/mail/rfc822.ts'
+import { buildRfc822 } from '../../../../world/typescript/src/sims/mail/rfc822.ts'
 import type { Target } from '../harness.ts'
 import { integRoot } from '../harness.ts'
 import { runId } from '../../../../world/typescript/src/engine/tenant.ts'

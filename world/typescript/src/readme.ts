@@ -18,12 +18,12 @@ import { counted, readSchema } from './engine/schema.ts'
 import type { Column, Table } from './engine/schema.ts'
 import { SEQ_FIELD, rootTable } from './engine/seed.ts'
 import { TENANT_FIELD } from './engine/tenant.ts'
-import type { FakeConfig } from './engine/config.ts'
+import type { SimConfig } from './engine/config.ts'
 
 // What a service's README.md is written from: its schema, and the names its
-// fake gives the tables.
+// sim gives the tables.
 export interface Described {
-  config: FakeConfig
+  config: SimConfig
   seedRoots?: Record<string, string>
 }
 
@@ -44,25 +44,25 @@ function typeOf(column: Column): [string, string] {
   return known
 }
 
-function resolves(fake: Described, tables: readonly Table[], key: string, table: Table): boolean {
+function resolves(sim: Described, tables: readonly Table[], key: string, table: Table): boolean {
   try {
-    return rootTable(tables, key, fake.seedRoots ?? {}).name === table.name
+    return rootTable(tables, key, sim.seedRoots ?? {}).name === table.name
   } catch (err: unknown) {
     if (err instanceof SeedError) return false
     throw err
   }
 }
 
-// The files a table's rows are read from: the names its fake declares, or the
+// The files a table's rows are read from: the names its sim declares, or the
 // table's own name in the plural.
-function filesOf(fake: Described, tables: readonly Table[], table: Table): string[] {
-  const declared = Object.entries(fake.seedRoots ?? {})
+function filesOf(sim: Described, tables: readonly Table[], table: Table): string[] {
+  const declared = Object.entries(sim.seedRoots ?? {})
     .filter(([, name]) => name === table.name)
     .map(([key]) => key)
   if (declared.length > 0) return declared
   const base = table.name.charAt(0).toLowerCase() + table.name.slice(1)
   const plural = base.endsWith('y') ? `${base.slice(0, -1)}ies` : `${base}s`
-  return [[plural, `${base}s`, base].find((key) => resolves(fake, tables, key, table)) ?? base]
+  return [[plural, `${base}s`, base].find((key) => resolves(sim, tables, key, table)) ?? base]
 }
 
 function columns(table: Table): Column[] {
@@ -91,12 +91,12 @@ function file(table: string): string {
 
 // Each column that names a row of another table, with the file and column it
 // names.
-function links(fake: Described, tables: readonly Table[], table: Table): Map<string, string> {
+function links(sim: Described, tables: readonly Table[], table: Table): Map<string, string> {
   const out = new Map<string, string>()
   for (const link of table.links) {
     const parent = tables.find((t) => t.name === link.table)
     if (parent === undefined) throw new SeedError(`${table.name} names no table ${link.table}`)
-    const [named] = filesOf(fake, tables, parent)
+    const [named] = filesOf(sim, tables, parent)
     link.from.forEach((name, at) => {
       const to = link.to[at]
       if (name !== TENANT_FIELD && to !== undefined && named !== undefined) {
@@ -109,12 +109,12 @@ function links(fake: Described, tables: readonly Table[], table: Table): Map<str
 
 // The tables whose rows may sit in a list under this table's row instead of
 // in a file of their own.
-function nests(fake: Described, tables: readonly Table[], table: Table): string[] {
+function nests(sim: Described, tables: readonly Table[], table: Table): string[] {
   const out: string[] = []
   for (const child of tables) {
     for (const link of child.links) {
       if (link.table !== table.name || link.name === null) continue
-      const [named] = filesOf(fake, tables, child)
+      const [named] = filesOf(sim, tables, child)
       if (named !== undefined) out.push(`\`${link.name}\` (${file(named)})`)
     }
   }
@@ -127,9 +127,9 @@ function noteOf(table: Table, column: Column, linked: Map<string, string>): stri
   return linked.get(column.name) ?? ''
 }
 
-function section(fake: Described, tables: readonly Table[], table: Table): string[] {
-  const [named, ...others] = filesOf(fake, tables, table)
-  const linked = links(fake, tables, table)
+function section(sim: Described, tables: readonly Table[], table: Table): string[] {
+  const [named, ...others] = filesOf(sim, tables, table)
+  const linked = links(sim, tables, table)
   const key = keyOf(table)
   const lines = [`## ${file(named ?? table.name)}`, '']
   const facts = [`Table \`${table.name}\``]
@@ -149,17 +149,17 @@ function section(fake: Described, tables: readonly Table[], table: Table): strin
     ]
     lines.push(`| ${cells.join(' | ')} |`)
   }
-  const nested = nests(fake, tables, table)
+  const nested = nests(sim, tables, table)
   if (nested.length > 0) lines.push('', `A row may nest ${nested.join(', ')}.`)
   lines.push('')
   return lines
 }
 
-function card(fake: Described, tables: readonly Table[]): string[] {
+function card(sim: Described, tables: readonly Table[]): string[] {
   const configs: string[] = ['configs:']
   const info: string[] = ['dataset_info:']
   for (const table of tables) {
-    for (const named of filesOf(fake, tables, table)) {
+    for (const named of filesOf(sim, tables, table)) {
       configs.push(`  - config_name: ${named}`, `    data_files: ${named}${TABLE_SUFFIX}`)
       info.push(`  - config_name: ${named}`, '    features:')
       for (const column of columns(table)) {
@@ -172,8 +172,8 @@ function card(fake: Described, tables: readonly Table[]): string[] {
 
 // A service's README.md: its data format, a table a section, and the header a
 // world published as a Hugging Face dataset carries.
-export function dataReadme(fake: Described): string {
-  const { service, tenantKind, schema } = fake.config
+export function dataReadme(sim: Described): string {
+  const { service, tenantKind, schema } = sim.config
   const tables = readSchema(schema)
   const rules = [
     'A row states its columns by name; one it leaves out takes its default.',
@@ -185,7 +185,7 @@ export function dataReadme(fake: Described): string {
     "A child row names its parent by the parent's key column, or sits in a list under its parent's row.",
   ]
   const lines = [
-    `# ${service} fake data`,
+    `# ${service} sim data`,
     '',
     'Generated by `pnpm run world readme` from `schema.sql`; edit that, not this.',
     '',
@@ -207,12 +207,12 @@ export function dataReadme(fake: Described): string {
     const key = keyOf(table)
       .map((name) => `\`${name}\``)
       .join(', ')
-    for (const named of filesOf(fake, tables, table)) {
+    for (const named of filesOf(sim, tables, table)) {
       lines.push(`| ${file(named)} | \`${table.name}\` | ${key} |`)
     }
   }
   lines.push('')
-  for (const table of tables) lines.push(...section(fake, tables, table))
+  for (const table of tables) lines.push(...section(sim, tables, table))
   lines.push(
     '## Dataset card',
     '',
@@ -220,7 +220,7 @@ export function dataReadme(fake: Described): string {
     'between `---` lines, and drop the tables it has no file for.',
     '',
     '```yaml',
-    ...card(fake, tables),
+    ...card(sim, tables),
     '```',
     '',
   )

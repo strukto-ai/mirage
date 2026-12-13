@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 
 import { start, writeFixture } from '../world/typescript/src/engine/index.ts'
 import type { JsonValue } from '../world/typescript/src/engine/index.ts'
-import { slackFake } from '../world/typescript/src/services/slack/fake.ts'
+import { slackSim } from '../world/typescript/src/sims/slack/sim.ts'
 
 type Json = Record<string, JsonValue>
 type Request = (method: string, args?: Record<string, string>) => Promise<Json>
@@ -241,7 +241,7 @@ async function main(): Promise<void> {
   const corpus = JSON.parse(readFileSync(CORPUS, 'utf8')) as Corpus
   const root = mkdtempSync(join(tmpdir(), 'slack-atlas-'))
   writeFixture('slack', 'atlas', root, corpus.workspace)
-  const fake = await start(slackFake, { fixture: 'atlas', fixtureRoot: root })
+  const fake = await start(slackSim, { fixture: 'atlas', fixtureRoot: root })
   let failed = 0
   let skipped = 0
   try {

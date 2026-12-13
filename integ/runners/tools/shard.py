@@ -167,7 +167,7 @@ def launched(manifest: dict, fakes: dict, host: str) -> set[str]:
     """The targets whose service the job's one fake launcher answers.
 
     An instance announces its `token`, or else the URL variable of the
-    fake it builds, which `fake` names when it differs from the key.
+    fake it builds, which `sim` names when it differs from the key.
 
     Args:
         manifest (dict): targets.json.
@@ -177,7 +177,7 @@ def launched(manifest: dict, fakes: dict, host: str) -> set[str]:
     tokens = {
         spec.get(
             "token",
-            f"{spec.get('fake', name).upper().replace('-', '_')}_URL",
+            f"{spec.get('sim', name).upper().replace('-', '_')}_URL",
         )
         for name, spec in fakes.items()
         if not name.startswith("_")

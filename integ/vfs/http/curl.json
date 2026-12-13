@@ -58,7 +58,7 @@
       "targets": [
         "http-ram"
       ],
-      "command": "curl -s -X PUT -H 'X-Mirage-Test: yes' {http}/echo",
+      "command": "curl -s -X PUT -H 'X-Simworld-Test: yes' {http}/echo",
       "expect": {
         "exit": 0,
         "stdout": "method=PUT\nheader=yes\nbody=\n",

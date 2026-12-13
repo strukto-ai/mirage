@@ -1,7 +1,7 @@
 [project]
 name = "simworld"
 version = "0.0.0"
-description = "Start Mirage's fake servers of the services it mounts and drive their control routes, for tests and agent environments."
+description = "Start simworld's sims, local servers that stand in for GitHub, Slack and other services, and drive their control routes, for tests and agent environments."
 license = "Apache-2.0"
 requires-python = ">=3.12"
 authors = [

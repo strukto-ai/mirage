@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url'
 
 import { start, writeFixture } from '../world/typescript/src/engine/index.ts'
 import type { JsonValue } from '../world/typescript/src/engine/index.ts'
-import { airtableFake } from '../world/typescript/src/services/airtable/fake.ts'
+import { airtableSim } from '../world/typescript/src/sims/airtable/sim.ts'
 
 type Json = Record<string, JsonValue>
 
@@ -99,7 +99,7 @@ async function main(): Promise<void> {
   const token = String(((corpus.workspace.tokens as Json[])[0] as Json).token)
   const root = mkdtempSync(join(tmpdir(), 'airtable-atlas-'))
   writeFixture('airtable', 'atlas', root, corpus.workspace)
-  const fake = await start(airtableFake, { fixture: 'atlas', fixtureRoot: root })
+  const fake = await start(airtableSim, { fixture: 'atlas', fixtureRoot: root })
   let failed = 0
   let skipped = 0
   try {

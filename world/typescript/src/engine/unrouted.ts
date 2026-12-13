@@ -14,11 +14,11 @@
 
 import type { Reply } from './types.ts'
 
-// Every fake but github 404'd an unimplemented endpoint in silence, so a route
+// Every sim but github 404'd an unimplemented endpoint in silence, so a route
 // nobody wrote read back to the caller as a legitimate empty result and to the
 // log as nothing at all. One line on stderr, one shape, and CI greps for it.
 export function unroutedLine(service: string, method: string, path: string): string {
-  return `${service} fake: no route for ${method} ${path}`
+  return `${service} sim: no route for ${method} ${path}`
 }
 
 export function unrouted(service: string, method: string, path: string): Reply {

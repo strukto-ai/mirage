@@ -58,14 +58,14 @@ export const config = parseConfig({
 `
 }
 
-function fakeTs(model: string, camel: string): string {
+function simTs(model: string, camel: string): string {
   return `${HEADER}
 
-import type { Fake } from '../../engine/index.ts'
+import type { Sim } from '../../engine/index.ts'
 import { config } from './config.ts'
 import { ${camel}Routes } from './routes.ts'
 
-export const ${camel}Fake: Fake = {
+export const ${camel}Sim: Sim = {
   config,
   seedRoots: { notes: '${model}Note' },
   routes: ${camel}Routes,
@@ -173,12 +173,12 @@ function register(name: string, dir: string, camel: string): void {
   lines.splice(
     last + 1,
     0,
-    `  ${key}: async () => serviceOf((await import('../services/${dir}/fake.ts')).${camel}Fake),`,
+    `  ${key}: async () => serviceOf((await import('../sims/${dir}/sim.ts')).${camel}Sim),`,
   )
   writeFileSync(REGISTRY, lines.join('\n'))
 }
 
-// A new service: its folder (config, fake, routes, schema), its line in the
+// A new service: its folder (config, sim, routes, schema), its line in the
 // registry and its first fixture under `fixtureRoot`. What it writes runs as
 // written: a notes API with a list, a read and a create, to be replaced route
 // by route with the vendor's own.
@@ -189,14 +189,14 @@ export function scaffold(name: string, fixtureRoot: string): string[] {
     )
   }
   const dir = name.replaceAll('-', '_')
-  const target = join(SRC, 'services', dir)
+  const target = join(SRC, 'sims', dir)
   if (existsSync(target)) throw new SimworldError(`${target} already exists`)
   const model = pascal(name)
   const camel = model.charAt(0).toLowerCase() + model.slice(1)
   const fixture = join(resolve(fixtureRoot), name, 'v1', 'notes.jsonl')
   const files: [string, string][] = [
     [join(target, 'config.ts'), configTs(name)],
-    [join(target, 'fake.ts'), fakeTs(model, camel)],
+    [join(target, 'sim.ts'), simTs(model, camel)],
     [join(target, 'routes.ts'), routesTs(model, camel)],
     [join(target, 'schema.sql'), schemaSql(model)],
   ]

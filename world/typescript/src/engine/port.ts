@@ -22,7 +22,7 @@ export function parsePort(argv: string[] = process.argv.slice(2), fallback = 0):
   return parseFlagPort('--port', argv, fallback)
 }
 
-// The fixture a standalone fake seeds at startup, so one server binary can
+// The fixture a standalone sim seeds at startup, so one server binary can
 // serve two scenarios without two launch scripts editing a config. `/reset`
 // has taken a fixture name since the engine existed; this is the same name asked
 // for once, before the socket opens.
@@ -34,11 +34,11 @@ export function parseFixture(argv: string[] = process.argv.slice(2)): string | u
   return raw
 }
 
-// Where this fake reads its fixtures from, absolute after resolution. It is a
+// Where this sim reads its fixtures from, absolute after resolution. It is a
 // launch argument and not a request field on purpose: a harness pointing a
-// fake at its own fixture tree is the operator, and used to have to bind-mount
+// sim at its own fixture tree is the operator, and used to have to bind-mount
 // files into the checkout to say so, one file at a time and then whole
-// directories once fakes began seeding from `sourceDir`. What a REQUEST may
+// directories once sims began seeding from `sourceDir`. What a REQUEST may
 // choose is unchanged -- a name, matched against NAME_RE and re-checked to
 // resolve inside this root.
 export function parseFixtureRoot(argv: string[] = process.argv.slice(2)): string | undefined {
@@ -50,19 +50,19 @@ export function parseFixtureRoot(argv: string[] = process.argv.slice(2)): string
 }
 
 // Every flag the engine itself understands. An argument outside this set is a
-// caller asking for something the fake will not do.
-// The flags EVERY fake takes. A fake that serves a second protocol on a second
+// caller asking for something the sim will not do.
+// The flags EVERY sim takes. A sim that serves a second protocol on a second
 // socket declares its own beside these rather than adding them here, because a
-// flag in this set is one every other fake's launcher silently accepts and
+// flag in this set is one every other sim's launcher silently accepts and
 // silently ignores.
 const KNOWN_FLAGS = new Set(['--port', '--fixture', '--fixture-root'])
 
 // Refused, not ignored, and that covers a bare word as well as a flag.
 // `parsePort` and `parseFixture` each scan argv for their own flag and skip
-// everything else, so a fake launched with anything they do not recognize
+// everything else, so a sim launched with anything they do not recognize
 // announced a healthy server seeded with the DEFAULT fixture: the caller asked
-// for one world and silently got another, which is the failure a fake exists to
-// make impossible. github is the worked example, since the fake it replaced
+// for one world and silently got another, which is the failure a sim exists to
+// make impossible. github is the worked example, since the sim it replaced
 // took a repeatable `--repo owner/name=<dir>` plus `--metadata`, `--commits`
 // and `--no-create-repos`, and none of those survive here.
 //
@@ -85,13 +85,13 @@ export function checkArgv(argv: string[] = process.argv.slice(2), extra: string[
   if (unexpected.length > 0) {
     throw new SimworldError(
       `unexpected argument${unexpected.length > 1 ? 's' : ''}: ${unexpected.join(', ')}. ` +
-        `This fake takes only ${[...known].sort().join(' and ')}; ` +
+        `This sim takes only ${[...known].sort().join(' and ')}; ` +
         `seed a scenario by naming a fixture under <fixture root>/<service>/.`,
     )
   }
 }
 
-// A flag's value by position, for a fake reading one of its OWN flags.
+// A flag's value by position, for a sim reading one of its OWN flags.
 // `parsePort` is this function bound to `--port`, so every socket's port is
 // read under ONE rule. The rule is strict on purpose: the fallback answers
 // only an ABSENT flag, a flag typed with no value is refused rather than

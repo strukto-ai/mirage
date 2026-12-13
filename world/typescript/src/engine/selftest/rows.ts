@@ -21,16 +21,16 @@ import { ROWS_PATH } from '../reset.ts'
 import { start } from '../serve.ts'
 import { DEFAULT_TENANT } from '../tenant.ts'
 import type { JsonValue } from '../types.ts'
-import { FIXTURES, selftestFake } from './fake.ts'
+import { FIXTURES, selftestSim } from './sim.ts'
 
 export async function runRowsTests(): Promise<void> {
   const [, argv] = command('selftest', 'worlds')
   assert.equal(
     argv[argv.indexOf('--fixture-root') + 1],
     resolve('worlds'),
-    "a relative fixture root is the caller's, whatever folder the fake runs in",
+    "a relative fixture root is the caller's, whatever folder the sim runs in",
   )
-  const started = await start(selftestFake, { fixtureRoot: FIXTURES })
+  const started = await start(selftestSim, { fixtureRoot: FIXTURES })
   const at = `${started.endpoint}/_run/a`
   const put = (body: JsonValue, method = 'PUT'): Promise<Response> =>
     fetch(`${at}${ROWS_PATH}`, { method, body: JSON.stringify(body) })
@@ -99,7 +99,7 @@ export async function runRowsTests(): Promise<void> {
   }
 
   // No fixture root is an empty world, which a run's own helpers fill.
-  const empty = await start(selftestFake, {})
+  const empty = await start(selftestSim, {})
   const root = empty.runtime.fixtureRoot
   const run = new Run(empty.endpoint, {})
   const names = async (): Promise<string[]> =>
@@ -109,12 +109,12 @@ export async function runRowsTests(): Promise<void> {
     assert.deepEqual(await names(), ['Main'])
     await run.runClock('2030-01-01T00:00:00.000Z')
     await run.reset()
-    assert.deepEqual(await names(), [], 'a reset is back to the world the fake started on')
+    assert.deepEqual(await names(), [], 'a reset is back to the world the sim started on')
     const refused = await run.request('POST', '/reset', { json: { fixture: 'other' } })
     assert.equal(refused.status, 400, 'an empty world has no other fixture to name')
   } finally {
     await run.close()
     await empty.close()
   }
-  assert.ok(!existsSync(root), 'the empty world goes with the fake')
+  assert.ok(!existsSync(root), 'the empty world goes with the sim')
 }

@@ -17,7 +17,7 @@ repos:
               typescript/.*|
               integ/truth\.txt|
               integ/fixtures/.*|
-              world/typescript/src/services/hf_hub/captured/.*
+              world/typescript/src/sims/hf_hub/captured/.*
           )$
       - name: mixed-line-ending
         id: mixed-line-ending
@@ -27,7 +27,7 @@ repos:
               typescript/.*|
               integ/truth\.txt|
               integ/fixtures/.*|
-              world/typescript/src/services/hf_hub/captured/.*
+              world/typescript/src/sims/hf_hub/captured/.*
           )$
       - id: trailing-whitespace
         name: Remove trailing whitespaces
@@ -36,7 +36,7 @@ repos:
               typescript/.*|
               integ/truth\.txt|
               integ/fixtures/.*|
-              world/typescript/src/services/hf_hub/captured/.*
+              world/typescript/src/sims/hf_hub/captured/.*
           )$
       - id: check-toml
         name: Check toml
@@ -90,8 +90,8 @@ repos:
               test/data/cursor\.md|
               typescript/.*|
               integ/fixtures/.*|
-              world/typescript/src/services/hf_hub/captured/.*|
-              world/typescript/src/services/[^/]+/README\.md
+              world/typescript/src/sims/hf_hub/captured/.*|
+              world/typescript/src/sims/[^/]+/README\.md
           )$
 
   - repo: https://github.com/sphinx-contrib/sphinx-lint

@@ -17,21 +17,21 @@ import type { Server } from 'node:http'
 import { resolve } from 'node:path'
 import { announceFor, emit } from './announce.ts'
 import type { Announce } from './types.ts'
-import type { Arm, Fake, Runtime } from './base.ts'
+import type { Arm, Sim, Runtime } from './base.ts'
 import { bindHost } from './bind.ts'
 import { emptyRoot } from './fixture.ts'
 import { createHttpServer, makeRuntime } from './http.ts'
 import { checkArgv, parseFixture, parseFixtureRoot, parseFlagPort, parsePort } from './port.ts'
 
 export interface StartOptions {
-  // The folder the fake reads its fixtures from: <root>/<service>/<name>/.
-  // With none the fake starts on an empty world.
+  // The folder the sim reads its fixtures from: <root>/<service>/<name>/.
+  // With none the sim starts on an empty world.
   fixtureRoot?: string | undefined
   // 0 picks an ephemeral port.
   port?: number | undefined
   // The fixture the default run is seeded with before the socket opens.
   fixture?: string | undefined
-  // The port of each listener the fake serves beside HTTP, by the name its
+  // The port of each listener the sim serves beside HTTP, by the name its
   // `arms.ports` declares; one not named here takes an ephemeral port.
   arms?: Record<string, number> | undefined
 }
@@ -52,18 +52,18 @@ function armFlag(name: string): string {
   return `--${name}-port`
 }
 
-// In-process: a host that already has an event loop starts the fake on an
+// In-process: a host that already has an event loop starts the sim on an
 // ephemeral port and gets a real teardown back. `close` disposes the pool as
 // well as the sockets, so a run leaves no SQLite files behind.
-export async function start(fake: Fake, opts: StartOptions): Promise<Started> {
-  const empty = opts.fixtureRoot === undefined ? emptyRoot(fake.config.service) : undefined
+export async function start(sim: Sim, opts: StartOptions): Promise<Started> {
+  const empty = opts.fixtureRoot === undefined ? emptyRoot(sim.config.service) : undefined
   const dropEmpty = (): void => {
     if (empty !== undefined) rmSync(empty, { recursive: true, force: true })
   }
-  const runtime = makeRuntime(fake, empty ?? resolve(opts.fixtureRoot ?? ''), opts.fixture)
-  // Seed the default run BEFORE listening. Every fake this engine replaces called
+  const runtime = makeRuntime(sim, empty ?? resolve(opts.fixtureRoot ?? ''), opts.fixture)
+  // Seed the default run BEFORE listening. Every sim this engine replaces called
   // seed() inside its own startServer, so it answered the fixture the instant
-  // the socket opened; a fake that served nothing until the first /reset
+  // the socket opened; a sim that served nothing until the first /reset
   // would be empty for any caller that does not reset first, which is a
   // behaviour change no test asks for. Seeding before listen also means there
   // is no window where the port is open and the data is not there.
@@ -81,7 +81,7 @@ export async function start(fake: Fake, opts: StartOptions): Promise<Started> {
   })
   const address = server.address()
   if (address === null || typeof address === 'string') {
-    throw new Error(`${fake.config.service} fake: no port`)
+    throw new Error(`${sim.config.service} sim: no port`)
   }
   const closeHttp = async (): Promise<void> => {
     // `server.close()` stops new connections and then WAITS for the open
@@ -91,7 +91,7 @@ export async function start(fake: Fake, opts: StartOptions): Promise<Started> {
     // only caller was a signal handler on a process CI was about to kill
     // anyway; the moment something awaits a teardown it hangs instead.
     // This is http.Server's method, not net.Server's, which is the same
-    // distinction the mail fake's two sockets get wrong in the other
+    // distinction the mail sim's two sockets get wrong in the other
     // direction.
     await new Promise<void>((done) => {
       server.close(() => {
@@ -106,17 +106,17 @@ export async function start(fake: Fake, opts: StartOptions): Promise<Started> {
   // arms that refuse their ports have to take the listener down with them.
   // Leaving it up leaks a socket and a SQLite pool nothing holds a handle to.
   let arm: Arm | undefined
-  if (fake.arms !== undefined) {
+  if (sim.arms !== undefined) {
     const ports: Record<string, number> = {}
-    for (const name of Object.keys(fake.arms.ports)) ports[name] = opts.arms?.[name] ?? 0
+    for (const name of Object.keys(sim.arms.ports)) ports[name] = opts.arms?.[name] ?? 0
     try {
-      arm = await fake.arms.start(runtime, ports)
+      arm = await sim.arms.start(runtime, ports)
     } catch (err) {
       await closeHttp()
       throw err
     }
   }
-  const http = announceFor(fake.config.service, address.port)
+  const http = announceFor(sim.config.service, address.port)
   return {
     endpoint: http.url,
     port: address.port,
@@ -133,18 +133,18 @@ export async function start(fake: Fake, opts: StartOptions): Promise<Started> {
 // From a command line: parse the flags, listen, announce on stdout, and tear
 // down on the signals a supervisor sends. The announce lines are the only
 // thing a runner parses, so they are written after every listener is up and
-// never before. An argument outside the engine's flags, the fake's arms' and the
-// fake's own is refused before any port is taken, so a bad launch fails
+// never before. An argument outside the engine's flags, the sim's arms' and the
+// sim's own is refused before any port is taken, so a bad launch fails
 // without ever announcing.
-export async function serve(fake: Fake, argv: string[] = process.argv.slice(2)): Promise<Started> {
-  const arms = fake.arms?.ports ?? {}
-  checkArgv(argv, [...Object.keys(arms).map(armFlag), ...(fake.flags ?? [])])
+export async function serve(sim: Sim, argv: string[] = process.argv.slice(2)): Promise<Started> {
+  const arms = sim.arms?.ports ?? {}
+  checkArgv(argv, [...Object.keys(arms).map(armFlag), ...(sim.flags ?? [])])
   const ports: Record<string, number> = {}
   for (const [name, fallback] of Object.entries(arms)) {
     ports[name] = parseFlagPort(armFlag(name), argv, fallback)
   }
-  const started = await start(fake, {
-    port: parsePort(argv, fake.config.defaultPort),
+  const started = await start(sim, {
+    port: parsePort(argv, sim.config.defaultPort),
     fixture: parseFixture(argv),
     fixtureRoot: parseFixtureRoot(argv),
     arms: ports,

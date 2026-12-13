@@ -23,8 +23,8 @@ import { SRC, fixtures } from './paths.ts'
 // called with the fixture root. The engine's own carries its fixtures; every
 // other one reads the fixture root the command line names (paths.ts).
 function selftests(): string[] {
-  return readdirSync(join(SRC, 'services'))
-    .filter((dir) => existsSync(join(SRC, 'services', dir, 'selftest.ts')))
+  return readdirSync(join(SRC, 'sims'))
+    .filter((dir) => existsSync(join(SRC, 'sims', dir, 'selftest.ts')))
     .map((dir) => dir.replaceAll('_', '-'))
     .sort()
 }
@@ -33,7 +33,7 @@ const name = process.argv[2]
 if (name === 'engine') await import('./engine/selftest/run.ts')
 else if (name === 'launcher') await import('./launcher/selftest.ts')
 else if (name !== undefined && selftests().includes(name)) {
-  const loaded = (await import(`./services/${name.replaceAll('-', '_')}/selftest.ts`)) as {
+  const loaded = (await import(`./sims/${name.replaceAll('-', '_')}/selftest.ts`)) as {
     selftest?: (fixtureRoot: string) => Promise<void>
   }
   await loaded.selftest?.(fixtures())

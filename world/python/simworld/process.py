@@ -29,7 +29,7 @@ from simworld.constants import (
 
 
 def home() -> Path:
-    """The folder of the TypeScript package that holds the fakes.
+    """The folder of the TypeScript package that holds the sims.
 
     ``SIMWORLD_HOME`` names it, from the caller's working directory
     when relative. Without one it is the folder beside this package in a
@@ -49,14 +49,14 @@ def command(
     fixture: str | None = None,
     flags: Sequence[str] = (),
 ) -> list[str]:
-    """The command line that serves one fake.
+    """The command line that serves one sim.
 
     Args:
         service (str): the service, as ``simworld list`` names it.
-        fixture_root (str | Path | None): the folder the fake reads its
+        fixture_root (str | Path | None): the folder the sim reads its
             fixtures from, ``<root>/<service>/<name>/``; if None it
             starts on an empty world. A relative one is the caller's, so
-            it is resolved before the fake's folder becomes the working
+            it is resolved before the sim's folder becomes the working
             directory.
         port (int): the port it listens on; 0 picks a free one.
         fixture (str | None): the fixture it starts with; ``v1`` if None.
@@ -83,7 +83,7 @@ def origin_of(line: str) -> str | None:
     """The origin an announce line names, None for any other line.
 
     Args:
-        line (str): one line a fake printed.
+        line (str): one line a sim printed.
     """
     match = ANNOUNCE_RE.match(line.strip())
     return match.group(2).rstrip("/") if match else None
@@ -98,9 +98,9 @@ def serve(
     env: Mapping[str, str] | None = None,
     flags: Sequence[str] = (),
 ) -> Iterator[str]:
-    """Run one fake while the context lasts and yield its origin.
+    """Run one sim while the context lasts and yield its origin.
 
-    A fake that exits before it announces fails at once, with its status;
+    A sim that exits before it announces fails at once, with its status;
     one still starting after ``START_SECONDS`` fails as slow, not as
     missing.
     The wait is a selector, not ``select()``: a caller may hold
@@ -109,12 +109,12 @@ def serve(
 
     Args:
         service (str): the service, as ``simworld list`` names it.
-        fixture_root (str | Path | None): the folder the fake reads its
+        fixture_root (str | Path | None): the folder the sim reads its
             fixtures from; if None it starts on an empty world.
         port (int): the port it listens on; 0 picks a free one.
         fixture (str | None): the fixture it starts with; ``v1`` if None.
         env (Mapping[str, str] | None): variables added to this
-            process's own for the fake.
+            process's own for the sim.
         flags (Sequence[str]): the service's own flags and their values.
     """
     process = subprocess.Popen(
@@ -131,20 +131,20 @@ def serve(
             ready = waiting.select(START_SECONDS)
         if not ready:
             raise RuntimeError(
-                f"{service} fake did not announce its origin within "
+                f"{service} sim did not announce its origin within "
                 f"{START_SECONDS} s"
             )
         line = process.stdout.readline()
         if not line:
             raise RuntimeError(
-                f"{service} fake exited (status "
+                f"{service} sim exited (status "
                 f"{process.wait(STOP_SECONDS)}) before it announced its "
                 f"origin; run pnpm install in {home()}"
             )
         origin = origin_of(line)
         if origin is None:
             raise RuntimeError(
-                f"{service} fake said {line.strip()!r} before its origin"
+                f"{service} sim said {line.strip()!r} before its origin"
             )
         yield origin
     finally:
@@ -165,17 +165,17 @@ async def start(
     env: Mapping[str, str] | None = None,
     flags: Sequence[str] = (),
 ) -> tuple[str, asyncio.subprocess.Process]:
-    """Start one fake on the running loop and answer its origin and its
+    """Start one sim on the running loop and answer its origin and its
     process; :func:`stop` ends it.
 
     Args:
         service (str): the service, as ``simworld list`` names it.
-        fixture_root (str | Path | None): the folder the fake reads its
+        fixture_root (str | Path | None): the folder the sim reads its
             fixtures from; if None it starts on an empty world.
         port (int): the port it listens on; 0 picks a free one.
         fixture (str | None): the fixture it starts with; ``v1`` if None.
         env (Mapping[str, str] | None): variables added to this
-            process's own for the fake.
+            process's own for the sim.
         flags (Sequence[str]): the service's own flags and their values.
     """
     process = await asyncio.create_subprocess_exec(
@@ -191,15 +191,15 @@ async def start(
     if origin is None:
         assert process.stderr is not None
         detail = (await process.stderr.read()).decode().strip()
-        raise RuntimeError(f"{service} fake failed to start: {line}{detail}")
+        raise RuntimeError(f"{service} sim failed to start: {line}{detail}")
     return origin, process
 
 
 async def stop(process: asyncio.subprocess.Process) -> None:
-    """End a fake :func:`start` started.
+    """End a sim :func:`start` started.
 
     Args:
-        process (asyncio.subprocess.Process): the running fake.
+        process (asyncio.subprocess.Process): the running sim.
     """
     if process.returncode is None:
         process.terminate()

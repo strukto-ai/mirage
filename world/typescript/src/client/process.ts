@@ -15,14 +15,14 @@
 import { join, resolve } from 'node:path'
 import { PACKAGE } from '../paths.ts'
 
-/** The environment variable a fake reads a bearer-token pattern from. */
-export const RUN_TOKEN_ENV = 'MIRAGE_RUN_TOKEN_PATTERN'
+/** The environment variable a sim reads a bearer-token pattern from. */
+export const RUN_TOKEN_ENV = 'SIMWORLD_RUN_TOKEN_PATTERN'
 /** A bearer token that names its run and tenant (`runToken`). */
 export const RUN_TOKENS = '^run:(?<run>[^:]+):(?<tenant>[^:]+)$'
 
 /** What `command` takes beyond the service and its fixture root. */
 export interface CommandOptions {
-  /** The port the fake listens on; 0, the default, picks a free one. */
+  /** The port the sim listens on; 0, the default, picks a free one. */
   port?: number
   /** The fixture it starts with; `v1` when left out. */
   fixture?: string
@@ -31,11 +31,11 @@ export interface CommandOptions {
 }
 
 /**
- * The command line that serves one fake: the program, then its arguments.
+ * The command line that serves one sim: the program, then its arguments.
  * Run it from `PACKAGE`; the first line it prints is `<SERVICE>_URL=<origin>`.
  *
  * @param service the service, as `simworld list` names it.
- * @param fixtureRoot the folder the fake reads its fixtures from,
+ * @param fixtureRoot the folder the sim reads its fixtures from,
  *   `<root>/<service>/<name>/`; with none it starts on an empty world. A
  *   relative one is the caller's, so it is resolved before `PACKAGE` becomes
  *   the working directory.

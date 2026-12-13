@@ -9,7 +9,7 @@ import {
   S3Client,
 } from '@aws-sdk/client-s3'
 import { start } from '../../world/typescript/src/engine/index.ts'
-import { slackFake } from '../../world/typescript/src/services/slack/fake.ts'
+import { slackSim } from '../../world/typescript/src/sims/slack/sim.ts'
 
 interface Gate {
   entered: boolean
@@ -46,10 +46,10 @@ export async function startMounts(tenants: string[]) {
   const gates = new Map<string, Gate>()
   const slack = await start(
     {
-      ...slackFake,
+      ...slackSim,
       defaultTenants: tenants,
       routes: () =>
-        slackFake.routes().map((route) => ({
+        slackSim.routes().map((route) => ({
           ...route,
           handler: async (ctx) => {
             const gate = gates.get(ctx.tenant)

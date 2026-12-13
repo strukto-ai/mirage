@@ -20,7 +20,7 @@ import { start } from '../serve.ts'
 import { count, one, open } from '../sql.ts'
 import { resolveIdentity } from '../tenant.ts'
 import { Router } from '../route.ts'
-import { FIXTURES, selftestFake } from './fake.ts'
+import { FIXTURES, selftestSim } from './sim.ts'
 
 const PATTERN = '^draw:(?<run>[^:]+):(?<tenant>[^:]+)$'
 
@@ -36,11 +36,11 @@ function gate(): { wait: Promise<void>; release: () => void } {
 
 export async function runLifecycleTests(): Promise<void> {
   const config = parseConfig({
-    ...selftestFake.config,
+    ...selftestSim.config,
     runTokenPattern: PATTERN,
     tenantFromBearer: true,
   })
-  const url = new URL('http://fake/boards')
+  const url = new URL('http://sim/boards')
   assert.deepEqual(resolveIdentity(config, { authorization: 'Bearer draw:a:ws' }, url), {
     run: 'a',
     tenant: 'ws',
@@ -60,7 +60,7 @@ export async function runLifecycleTests(): Promise<void> {
   assert.deepEqual(
     resolveIdentity(
       config,
-      { authorization: 'Bearer draw:a:ws', 'x-mirage-run': 'b', 'x-mirage-tenant': 'other' },
+      { authorization: 'Bearer draw:a:ws', 'x-simworld-run': 'b', 'x-simworld-tenant': 'other' },
       url,
       'path',
     ),
@@ -70,7 +70,7 @@ export async function runLifecycleTests(): Promise<void> {
     resolveIdentity(
       config,
       { authorization: 'Bearer draw:a:ws' },
-      new URL('http://fake/boards?_run=q&_tenant=t'),
+      new URL('http://sim/boards?_run=q&_tenant=t'),
     ),
     { run: 'q', tenant: 't' },
   )
@@ -84,10 +84,7 @@ export async function runLifecycleTests(): Promise<void> {
     { run: 'default', tenant: 'default' },
   )
 
-  const started = await start(
-    { ...selftestFake, config },
-    { fixture: 'alt', fixtureRoot: FIXTURES },
-  )
+  const started = await start({ ...selftestSim, config }, { fixture: 'alt', fixtureRoot: FIXTURES })
   const { runtime, endpoint } = started
   try {
     await runtime.reset({ run: 'a', tenants: ['ws'], fixture: 'v1' })

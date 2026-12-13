@@ -20,7 +20,7 @@ import { tablesOf } from './schema.ts'
 import { planFixture, seedFixture, writePlan } from './seed.ts'
 import { transaction } from './sql.ts'
 import { checkName, DEFAULT_RUN, DEFAULT_TENANT } from './tenant.ts'
-import type { Fake, RunState } from './base.ts'
+import type { Sim, RunState } from './base.ts'
 import type { RunPool } from './db.ts'
 import type { JsonValue, ResetRequest, ResetResponse, SeedReport } from './types.ts'
 
@@ -88,11 +88,11 @@ export function parseResetBody(
 // reset is expressible as a delete restricted to the named tenants, which
 // leaves the other host's rows, clock and counters untouched.
 //
-// A fake with no tenant column has nothing to restrict by, so it keeps
+// A sim with no tenant column has nothing to restrict by, so it keeps
 // recreating the file. That is not a gap: `tenantKind: 'none'` means one world
 // per run, and recreating it IS the scoped reset for a single tenant.
 export async function applyReset(
-  fake: Fake,
+  sim: Sim,
   pool: RunPool,
   state: (run: string) => RunState,
   req: ResetRequest,
@@ -103,8 +103,8 @@ export async function applyReset(
   // leaves them with neither their data nor the seed they asked for. It did
   // not matter when a reset recreated the whole file, because that file was
   // gone either way; it matters now that a reset is a delete.
-  const fixture = loadFixture(fake.config.service, req.fixture, fixtureRoot, fake.config.schema)
-  const scoped = fake.config.tenantKind !== 'none'
+  const fixture = loadFixture(sim.config.service, req.fixture, fixtureRoot, sim.config.schema)
+  const scoped = sim.config.tenantKind !== 'none'
   // A run that does not exist yet can be COPIED into being from a template
   // that is already seeded, which is the difference between a file copy and a
   // full seed. It is only sound because seeding is deterministic: seedFixture
@@ -123,10 +123,10 @@ export async function applyReset(
     for (const tenant of req.tenants) {
       const rows = seedFixture(sql, fixture, {
         tenant,
-        tenantKind: fake.config.tenantKind,
-        ...(fake.seedRoots === undefined ? {} : { roots: fake.seedRoots }),
+        tenantKind: sim.config.tenantKind,
+        ...(sim.seedRoots === undefined ? {} : { roots: sim.seedRoots }),
       })
-      await fake.afterSeed?.(sql, tenant, rows, req.extras, fixtureRoot, req.epoch)
+      await sim.afterSeed?.(sql, tenant, rows, req.extras, fixtureRoot, req.epoch)
       out.push({ tenant, rows })
       onSeeded?.(tenant)
     }
@@ -143,9 +143,9 @@ export async function applyReset(
       st.markSeeded(tenant)
     }
     // `fresh` means the run had no database, so a cache keyed by one has
-    // nothing here to forget. Fired anyway, for a fake that keys its own some
+    // nothing here to forget. Fired anyway, for a sim that keys its own some
     // other way.
-    fake.afterReset?.(sql, req.tenants)
+    sim.afterReset?.(sql, req.tenants)
     return {
       ok: true,
       run: req.run,
@@ -180,10 +180,10 @@ export async function applyReset(
     // Reported rather than propagated: a throw here would replace the seed's
     // own exception on its way to the 500 envelope.
     try {
-      fake.afterReset?.(sql, req.tenants)
+      sim.afterReset?.(sql, req.tenants)
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err)
-      process.stderr.write(`${fake.config.service} fake: afterReset: ${message}\n`)
+      process.stderr.write(`${sim.config.service} sim: afterReset: ${message}\n`)
     }
   }
 }
@@ -191,23 +191,23 @@ export async function applyReset(
 // A tenant's rows of the tables `rows` names, spelled as a fixture spells them,
 // in place of what those tables held. Every other table keeps its own, so
 // callers that each hold a part of one world load it in any order. A row
-// naming another tenant is refused; a fake with no tenant column has its
+// naming another tenant is refused; a sim with no tenant column has its
 // tables replaced whole.
 export function replaceRows(
-  fake: Fake,
+  sim: Sim,
   pool: RunPool,
   run: string,
   tenant: string,
   rows: Record<string, JsonValue>,
 ): Record<string, number> {
-  const { tenantKind } = fake.config
+  const { tenantKind } = sim.config
   const sql = pool.sql(run)
   // Checked whole before anything goes, then cleared and written as one
   // transaction: a bad row leaves the tables as they were.
   const plan = planFixture(tablesOf(sql), rows, {
     tenant,
     tenantKind,
-    roots: fake.seedRoots ?? {},
+    roots: sim.seedRoots ?? {},
     sameTenant: true,
   })
   try {
@@ -217,7 +217,7 @@ export function replaceRows(
       return writePlan(sql, plan)
     })
   } finally {
-    fake.afterRows?.(sql, [tenant])
+    sim.afterRows?.(sql, [tenant])
   }
 }
 
@@ -262,6 +262,6 @@ export function withPathRun(body: JsonValue, pathRun: string | undefined): JsonV
   return { ...(body as Record<string, JsonValue>), run: pathRun }
 }
 
-export function defaultTenantsOf(fake: Fake): string[] {
-  return fake.defaultTenants ?? [DEFAULT_TENANT]
+export function defaultTenantsOf(sim: Sim): string[] {
+  return sim.defaultTenants ?? [DEFAULT_TENANT]
 }

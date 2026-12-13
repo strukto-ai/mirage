@@ -21,7 +21,7 @@ import type { JsonValue, Reply, RouteMatch } from './types.ts'
 
 // The per-request context. It is `RouteMatch` (params, query, body, run,
 // tenant) plus the four things every handler reached for by hand in the old
-// fakes: the run's database, the clock, the minter, and the raw headers.
+// sims: the run's database, the clock, the minter, and the raw headers.
 export interface Ctx extends RouteMatch {
   sql: DatabaseSync
   clock: Clock
@@ -73,10 +73,10 @@ export function compilePath(path: string): { pattern: RegExp; params: string[] }
       return '([^/]+)'
     })
   // No `/?` here. A vendor API answers the path it documents, not that path
-  // with a trailing slash, and the fakes this engine replaces 404'd on one. The
+  // with a trailing slash, and the sims this engine replaces 404'd on one. The
   // permissive spelling made every route match both, which is a divergence on
   // every service at once (discord's /users/@me/guilds/ was 200 here and 404
-  // on the python fake). A fake that genuinely wants both declares both.
+  // on the python sim). A sim that genuinely wants both declares both.
   return { pattern: new RegExp(`^${body}$`), params }
 }
 
@@ -137,7 +137,7 @@ export class Router {
     return null
   }
 
-  // Generalizes the per-workspace serialize() the notion fake carried before
+  // Generalizes the per-workspace serialize() the notion sim carried before
   // it moved onto the engine. One event loop answers every
   // request, so two writes to the same rows interleave at any await: both
   // read, both write back, the later one silently drops the earlier change.

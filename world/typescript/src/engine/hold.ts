@@ -49,7 +49,7 @@ function isObject(v: JsonValue | undefined): v is Record<string, JsonValue> {
 }
 
 // What a hold body names: `{"routes": [[method, route], ...]}`, each a route
-// this fake declares, so a typo is refused rather than never matching, and an
+// this sim declares, so a typo is refused rather than never matching, and an
 // optional `query`, the query string a caught request is asked with.
 export function parseHoldsBody(
   raw: Buffer,
@@ -76,7 +76,7 @@ export function parseHoldsBody(
     }
     const upper = method.toUpperCase()
     if (pair.length !== 2 || !declares(upper, route)) {
-      throw new HoldsBodyError(`a hold names no route this fake declares: ${upper} ${route}`)
+      throw new HoldsBodyError(`a hold names no route this sim declares: ${upper} ${route}`)
     }
     return { method: upper, route }
   })

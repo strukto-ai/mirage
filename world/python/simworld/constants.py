@@ -15,7 +15,7 @@
 import re
 
 HOME_ENV = "SIMWORLD_HOME"
-RUN_TOKEN_ENV = "MIRAGE_RUN_TOKEN_PATTERN"
+RUN_TOKEN_ENV = "SIMWORLD_RUN_TOKEN_PATTERN"
 RUN_TOKENS = "^run:(?<run>[^:]+):(?<tenant>[^:]+)$"
 ANNOUNCE_RE = re.compile(r"^([A-Z0-9_]+_URL)=(\S+)$")
 START_SECONDS = 20

@@ -258,7 +258,7 @@ export class RunPool {
   }
 
   // /reset recreates the run rather than deleting rows: a copy of the
-  // template is one syscall and cannot leave a table the fake forgot to clear.
+  // template is one syscall and cannot leave a table the sim forgot to clear.
   async recreate(run: string): Promise<DatabaseSync> {
     await this.drop(run)
     return this.sql(run)

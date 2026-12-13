@@ -41,8 +41,8 @@ export type TenantSnapshot = {
 // A run's world, as GET /_world/runs/<run>/snapshot answers it and POST
 // /_world/runs/<run>/load takes it back: the run's SQLite file whole (base64),
 // the state each tenant keeps beside it, and the fixture a bare /reset of the
-// run would reseed from. `service` and `schema` (the digest of the fake's
-// schema.sql) name what can load it, so a snapshot of another fake, or of
+// run would reseed from. `service` and `schema` (the digest of the sim's
+// schema.sql) name what can load it, so a snapshot of another sim, or of
 // this one before its schema changed, is refused rather than served wrong.
 export type RunSnapshot = {
   service: string
@@ -184,12 +184,12 @@ export function parseSnapshot(
 ): LoadedSnapshot {
   const s = exactly(raw, FIELDS, 'a snapshot')
   if (s.service !== service) {
-    throw new SnapshotError(`a snapshot of the ${String(s.service)} fake, not ${service}`)
+    throw new SnapshotError(`a snapshot of the ${String(s.service)} sim, not ${service}`)
   }
   if (s.schema !== schema) {
     throw new SnapshotError(`a snapshot of another ${service} schema`)
   }
-  // Checked now as /reset checks a name, and found under this fake's
+  // Checked now as /reset checks a name, and found under this sim's
   // fixtures, since a bare reset of the loaded run reseeds from it.
   if (typeof s.fixture !== 'string') throw new SnapshotError('a snapshot fixture must be a name')
   let fixture: string
@@ -200,7 +200,7 @@ export function parseSnapshot(
     throw err
   }
   if (!existsSync(fixture)) {
-    throw new SnapshotError(`a snapshot fixture this fake has not: ${service}/${s.fixture}`)
+    throw new SnapshotError(`a snapshot fixture this sim has not: ${service}/${s.fixture}`)
   }
   if (typeof s.db !== 'string') throw new SnapshotError('a snapshot db must be base64')
   const db = Buffer.from(s.db, 'base64')

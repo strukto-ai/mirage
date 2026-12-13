@@ -21,13 +21,13 @@ import { REQUESTS_PATH } from '../request.ts'
 import type { RequestReport } from '../request.ts'
 import { start } from '../serve.ts'
 import type { JsonValue } from '../types.ts'
-import { FIXTURES, selftestFake } from './fake.ts'
+import { FIXTURES, selftestSim } from './sim.ts'
 
 const CARDS: [string, string] = ['GET', '/boards/:board/cards']
 const NEW_CARD: [string, string] = ['POST', '/boards/:board/cards']
 
 export async function runHoldTests(): Promise<void> {
-  const started = await start(selftestFake, { fixtureRoot: FIXTURES })
+  const started = await start(selftestSim, { fixtureRoot: FIXTURES })
   const { runtime, endpoint } = started
   const under = (run: string, path: string): string => `${endpoint}/_run/${run}${path}`
   const control = (
@@ -39,7 +39,7 @@ export async function runHoldTests(): Promise<void> {
   ): Promise<Response> =>
     fetch(under(run, path), {
       method,
-      headers: { 'Content-Type': 'application/json', 'x-mirage-tenant': tenant },
+      headers: { 'Content-Type': 'application/json', 'x-simworld-tenant': tenant },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     })
   const hold = async (run: string, ...routes: [string, string][]): Promise<number> => {
@@ -53,7 +53,7 @@ export async function runHoldTests(): Promise<void> {
     control(run, `${HOLDS_PATH}/${String(id)}`, 'DELETE', body)
   const titles = async (run: string, tenant = 's1'): Promise<string[]> => {
     const res = await fetch(under(run, '/boards/brd_1/cards'), {
-      headers: { 'x-mirage-tenant': tenant, [SETUP_HEADER]: '1' },
+      headers: { 'x-simworld-tenant': tenant, [SETUP_HEADER]: '1' },
     })
     return ((await res.json()) as { cards: { title: string }[] }).cards.map((c) => c.title)
   }
@@ -62,7 +62,7 @@ export async function runHoldTests(): Promise<void> {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-mirage-tenant': 's1',
+        'x-simworld-tenant': 's1',
         ...(setup ? { [SETUP_HEADER]: '1' } : {}),
       },
       body: JSON.stringify({ title }),
@@ -97,7 +97,7 @@ export async function runHoldTests(): Promise<void> {
 
     const either = await hold('a', CARDS, NEW_CARD)
     const listing = fetch(under('a', '/boards/brd_1/cards'), {
-      headers: { 'x-mirage-tenant': 's1' },
+      headers: { 'x-simworld-tenant': 's1' },
     })
     assert.equal(
       ((await caught('a', either)) as { method: string }).method,
@@ -111,11 +111,11 @@ export async function runHoldTests(): Promise<void> {
     const queryHold = await control('a', HOLDS_PATH, 'POST', { routes: [CARDS], query: 'limit=1' })
     const byQuery = ((await queryHold.json()) as { hold: number }).hold
     const plain = await fetch(under('a', '/boards/brd_1/cards'), {
-      headers: { 'x-mirage-tenant': 's1' },
+      headers: { 'x-simworld-tenant': 's1' },
     })
     assert.equal(plain.status, 200, 'a hold with a query lets a request without it go on')
     const limited = fetch(under('a', '/boards/brd_1/cards?limit=1'), {
-      headers: { 'x-mirage-tenant': 's1' },
+      headers: { 'x-simworld-tenant': 's1' },
     })
     assert.equal(
       ((await caught('a', byQuery)) as { path: string }).path,
@@ -131,7 +131,9 @@ export async function runHoldTests(): Promise<void> {
     )
 
     const faulted = await hold('a', CARDS)
-    const late = fetch(under('a', '/boards/brd_1/cards'), { headers: { 'x-mirage-tenant': 's1' } })
+    const late = fetch(under('a', '/boards/brd_1/cards'), {
+      headers: { 'x-simworld-tenant': 's1' },
+    })
     await caught('a', faulted)
     await control('a', FAULTS_PATH, 'POST', {
       plans: [{ method: 'GET', route: CARDS[1], status: 503 }],
@@ -158,7 +160,7 @@ export async function runHoldTests(): Promise<void> {
 
     const dropped = await hold('a', CARDS)
     const stranded = fetch(under('a', '/boards/brd_1/cards'), {
-      headers: { 'x-mirage-tenant': 's1' },
+      headers: { 'x-simworld-tenant': 's1' },
     })
     await caught('a', dropped)
     await runtime.drop('a')
@@ -167,11 +169,11 @@ export async function runHoldTests(): Promise<void> {
     await runtime.reset({ run: 'a', tenants: ['s1', 's2'] })
     const armed = await hold('a', CARDS)
     const other = await fetch(under('a', '/boards/brd_1/cards'), {
-      headers: { 'x-mirage-tenant': 's2' },
+      headers: { 'x-simworld-tenant': 's2' },
     })
     assert.equal(other.status, 200, "one tenant's hold never catches another's request")
     const setup = await fetch(under('a', '/boards/brd_1/cards'), {
-      headers: { 'x-mirage-tenant': 's1', [SETUP_HEADER]: '1' },
+      headers: { 'x-simworld-tenant': 's1', [SETUP_HEADER]: '1' },
     })
     assert.equal(setup.status, 200, 'a setup request is never held')
     assert.deepEqual(await (await release('a', armed)).json(), { caught: false })
@@ -192,7 +194,7 @@ export async function runHoldTests(): Promise<void> {
       plans: [{ method: 'GET', route: CARDS[1], status: 200, text }],
     })
     const raw = await fetch(under('a', '/boards/brd_1/cards'), {
-      headers: { 'x-mirage-tenant': 's1' },
+      headers: { 'x-simworld-tenant': 's1' },
     })
     assert.equal(await raw.text(), text, 'a fault text is sent as written')
     assert.equal(raw.headers.get('content-type'), 'application/json')
@@ -208,7 +210,7 @@ export async function runHoldTests(): Promise<void> {
       ],
     })
     const typed = await fetch(under('a', '/boards/brd_1/cards'), {
-      headers: { 'x-mirage-tenant': 's1' },
+      headers: { 'x-simworld-tenant': 's1' },
     })
     await typed.text()
     assert.equal(
@@ -223,7 +225,7 @@ export async function runHoldTests(): Promise<void> {
       ],
     })
     const one = (board: string): Promise<Response> =>
-      fetch(under('a', `/boards/${board}/cards`), { headers: { 'x-mirage-tenant': 's1' } })
+      fetch(under('a', `/boards/${board}/cards`), { headers: { 'x-simworld-tenant': 's1' } })
     assert.deepEqual(
       [(await one('brd_1')).status, (await one('brd_2')).status, (await one('brd_2')).status],
       [200, 403, 403],
@@ -243,7 +245,7 @@ export async function runHoldTests(): Promise<void> {
       plans: [{ method: 'GET', route: CARDS[1], query: '', status: 403, times: 9 }],
     })
     const asked = (query: string): Promise<Response> =>
-      fetch(under('a', `/boards/brd_1/cards${query}`), { headers: { 'x-mirage-tenant': 's1' } })
+      fetch(under('a', `/boards/brd_1/cards${query}`), { headers: { 'x-simworld-tenant': 's1' } })
     assert.deepEqual(
       [(await asked('?limit=1')).status, (await asked('')).status],
       [200, 403],
@@ -269,7 +271,7 @@ export async function runHoldTests(): Promise<void> {
 
     const badBodies: [JsonValue, string][] = [
       [{ routes: [] }, 'no routes'],
-      [{ routes: [['GET', '/nowhere']] }, 'a route the fake does not declare'],
+      [{ routes: [['GET', '/nowhere']] }, 'a route the sim does not declare'],
       [{ routes: [['GET']] }, 'a pair that is not one'],
     ]
     for (const [body, why] of badBodies) {

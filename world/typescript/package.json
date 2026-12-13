@@ -2,7 +2,7 @@
   "name": "@struktoai/simworld",
   "version": "0.0.0",
   "private": true,
-  "description": "Fake servers of the services Mirage mounts, for tests and agent environments",
+  "description": "Local servers that stand in for GitHub, Slack, Google Workspace and other services, for tests and agent environments",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
@@ -11,7 +11,7 @@
   "scripts": {
     "world": "tsx src/cli.ts",
     "selftest": "tsx src/selftest.ts",
-    "hf-mcp:capture": "tsx src/services/hf_hub/capture.ts",
+    "hf-mcp:capture": "tsx src/sims/hf_hub/capture.ts",
     "typecheck": "node ../../typescript/node_modules/typescript7/bin/tsc -p tsconfig.json",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",

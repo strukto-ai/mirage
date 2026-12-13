@@ -25,7 +25,7 @@ import {
   serve,
   start,
 } from '../engine/index.ts'
-import type { Announce, Fake, JsonValue } from '../engine/index.ts'
+import type { Announce, Sim, JsonValue } from '../engine/index.ts'
 import { SimworldError } from '../engine/errors.ts'
 import { SRC } from '../paths.ts'
 import { dataReadme } from '../readme.ts'
@@ -62,32 +62,32 @@ export function portOf(extras: Record<string, JsonValue>, key: string): number {
   return v
 }
 
-// The service a fake on the engine makes. A launcher entry names an arm's port
+// The service a sim on the engine makes. A launcher entry names an arm's port
 // `<name>Port`, and one it does not name takes an ephemeral port.
-function serviceOf(fake: Fake): Service {
+function serviceOf(sim: Sim): Service {
   return {
-    readme: () => dataReadme(fake),
+    readme: () => dataReadme(sim),
     launch: async (o) => {
       const arms: Record<string, number> = {}
-      for (const name of Object.keys(fake.arms?.ports ?? {})) {
+      for (const name of Object.keys(sim.arms?.ports ?? {})) {
         arms[name] = portOf(o.extras, `${name}Port`)
       }
-      const started = await start(fake, {
+      const started = await start(sim, {
         port: o.port,
         fixture: o.fixture,
         fixtureRoot: o.fixtureRoot,
         arms,
       })
       const [http, ...rest] = started.announces
-      const first = http ?? announceFor(fake.config.service, started.port)
+      const first = http ?? announceFor(sim.config.service, started.port)
       return {
-        name: fake.config.service,
+        name: sim.config.service,
         announces: [o.token === undefined ? first : { token: o.token, url: first.url }, ...rest],
         close: started.close,
       }
     },
     serve: async (argv) => {
-      await serve(fake, argv)
+      await serve(sim, argv)
     },
   }
 }
@@ -95,40 +95,39 @@ function serviceOf(fake: Fake): Service {
 const WANDB_PORT = 5093
 const WANDB_TOKEN = 'WANDB_BASE_URL'
 
-// One line per service, each loading its fake only when asked for: a command
-// line that serves one fake imports that fake and no other.
-// Every folder under services/ has a line here, which the launcher selftest
+// One line per service, each loading its sim only when asked for: a command
+// line that serves one sim imports that sim and no other.
+// Every folder under sims/ has a line here, which the launcher selftest
 // checks against the directory listing: a service added and forgotten here
 // could not be started at all, and nothing else would say so. notion is
 // hostable with the caveat that the vendored upstream MCP server beside it is
 // a separate process nothing here manages.
 const REGISTRY: Record<string, () => Promise<Service>> = {
-  airtable: async () => serviceOf((await import('../services/airtable/fake.ts')).airtableFake),
-  box: async () => serviceOf((await import('../services/box/fake.ts')).boxFake),
-  databricks: async () =>
-    serviceOf((await import('../services/databricks/fake.ts')).databricksFake),
-  dify: async () => serviceOf((await import('../services/dify/fake.ts')).difyFake),
-  discord: async () => serviceOf((await import('../services/discord/fake.ts')).discordFake),
-  dropbox: async () => serviceOf((await import('../services/dropbox/fake.ts')).dropboxFake),
-  gcs: async () => serviceOf((await import('../services/gcs/fake.ts')).gcsFake),
-  github: async () => serviceOf((await import('../services/github/fake.ts')).githubFake),
-  gws: async () => serviceOf((await import('../services/gws/fake.ts')).gwsFake),
-  hf: async () => serviceOf((await import('../services/hf/fake.ts')).hfFake),
-  'hf-hub': async () => serviceOf((await import('../services/hf_hub/fake.ts')).hfHubFake),
-  http: async () => serviceOf((await import('../services/http/fake.ts')).httpFake),
-  hubspot: async () => serviceOf((await import('../services/hubspot/fake.ts')).hubspotFake),
-  linear: async () => serviceOf((await import('../services/linear/fake.ts')).linearFake),
-  mail: async () => serviceOf((await import('../services/mail/fake.ts')).mailFake),
-  mem0: async () => serviceOf((await import('../services/mem0/fake.ts')).mem0Fake),
-  notion: async () => serviceOf((await import('../services/notion/fake.ts')).notionFake),
-  onedrive: async () => serviceOf((await import('../services/onedrive/fake.ts')).onedriveFake),
-  onenote: async () => serviceOf((await import('../services/onenote/fake.ts')).onenoteFake),
-  outlook: async () => serviceOf((await import('../services/outlook/fake.ts')).outlookFake),
-  slack: async () => serviceOf((await import('../services/slack/fake.ts')).slackFake),
-  tavily: async () => serviceOf((await import('../services/tavily/fake.ts')).tavilyFake),
-  trello: async () => serviceOf((await import('../services/trello/fake.ts')).trelloFake),
+  airtable: async () => serviceOf((await import('../sims/airtable/sim.ts')).airtableSim),
+  box: async () => serviceOf((await import('../sims/box/sim.ts')).boxSim),
+  databricks: async () => serviceOf((await import('../sims/databricks/sim.ts')).databricksSim),
+  dify: async () => serviceOf((await import('../sims/dify/sim.ts')).difySim),
+  discord: async () => serviceOf((await import('../sims/discord/sim.ts')).discordSim),
+  dropbox: async () => serviceOf((await import('../sims/dropbox/sim.ts')).dropboxSim),
+  gcs: async () => serviceOf((await import('../sims/gcs/sim.ts')).gcsSim),
+  github: async () => serviceOf((await import('../sims/github/sim.ts')).githubSim),
+  gws: async () => serviceOf((await import('../sims/gws/sim.ts')).gwsSim),
+  hf: async () => serviceOf((await import('../sims/hf/sim.ts')).hfSim),
+  'hf-hub': async () => serviceOf((await import('../sims/hf_hub/sim.ts')).hfHubSim),
+  http: async () => serviceOf((await import('../sims/http/sim.ts')).httpSim),
+  hubspot: async () => serviceOf((await import('../sims/hubspot/sim.ts')).hubspotSim),
+  linear: async () => serviceOf((await import('../sims/linear/sim.ts')).linearSim),
+  mail: async () => serviceOf((await import('../sims/mail/sim.ts')).mailSim),
+  mem0: async () => serviceOf((await import('../sims/mem0/sim.ts')).mem0Sim),
+  notion: async () => serviceOf((await import('../sims/notion/sim.ts')).notionSim),
+  onedrive: async () => serviceOf((await import('../sims/onedrive/sim.ts')).onedriveSim),
+  onenote: async () => serviceOf((await import('../sims/onenote/sim.ts')).onenoteSim),
+  outlook: async () => serviceOf((await import('../sims/outlook/sim.ts')).outlookSim),
+  slack: async () => serviceOf((await import('../sims/slack/sim.ts')).slackSim),
+  tavily: async () => serviceOf((await import('../sims/tavily/sim.ts')).tavilySim),
+  trello: async () => serviceOf((await import('../sims/trello/sim.ts')).trelloSim),
   wandb: async () => {
-    const { startWandb } = await import('../services/wandb/fake.ts')
+    const { startWandb } = await import('../sims/wandb/sim.ts')
     const launch = async (o: EntryOpts): Promise<Instance> => {
       const empty = o.fixtureRoot === undefined ? emptyRoot('wandb') : undefined
       const started = await startWandb(empty ?? o.fixtureRoot ?? '', o.port, o.fixture)
@@ -167,14 +166,14 @@ const REGISTRY: Record<string, () => Promise<Service>> = {
 
 // Every service the registry knows, so a config can be checked without
 // starting anything.
-export function knownFakes(): string[] {
+export function knownSims(): string[] {
   return Object.keys(REGISTRY).sort()
 }
 
 export async function loadService(name: string): Promise<Service> {
   const load = REGISTRY[name]
   if (load === undefined) {
-    throw new SimworldError(`no fake named ${name}. Known: ${knownFakes().join(', ')}`)
+    throw new SimworldError(`no sim named ${name}. Known: ${knownSims().join(', ')}`)
   }
   return load()
 }
@@ -183,10 +182,10 @@ export async function loadService(name: string): Promise<Service> {
 // text it should hold.
 export async function staleReadmes(): Promise<{ path: string; text: string }[]> {
   const stale: { path: string; text: string }[] = []
-  for (const name of knownFakes()) {
+  for (const name of knownSims()) {
     const text = (await loadService(name)).readme?.()
     if (text === undefined) continue
-    const path = join(SRC, 'services', name.replaceAll('-', '_'), 'README.md')
+    const path = join(SRC, 'sims', name.replaceAll('-', '_'), 'README.md')
     if (!existsSync(path) || readFileSync(path, 'utf8') !== text) stale.push({ path, text })
   }
   return stale

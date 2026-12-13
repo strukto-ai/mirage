@@ -16,15 +16,15 @@ import assert from 'node:assert/strict'
 import { CLOCK_PATH } from '../clock.ts'
 import { start } from '../serve.ts'
 import type { JsonValue } from '../types.ts'
-import { FIXTURES, selftestFake } from './fake.ts'
+import { FIXTURES, selftestSim } from './sim.ts'
 
 export async function runClockTests(): Promise<void> {
-  const started = await start(selftestFake, { fixtureRoot: FIXTURES })
+  const started = await start(selftestSim, { fixtureRoot: FIXTURES })
   const { runtime, endpoint } = started
   const set = (body: JsonValue, method = 'POST'): Promise<Response> =>
     fetch(`${endpoint}/_run/a${CLOCK_PATH}`, {
       method,
-      headers: { 'x-mirage-tenant': 's1' },
+      headers: { 'x-simworld-tenant': 's1' },
       body: JSON.stringify(body),
     })
   try {

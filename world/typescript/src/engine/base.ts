@@ -19,12 +19,12 @@ import { Holds } from './hold.ts'
 import { Requests } from './request.ts'
 import { Minter } from './mint.ts'
 import { RunPool } from './db.ts'
-import type { FakeConfig } from './config.ts'
+import type { SimConfig } from './config.ts'
 import type { Route, Router } from './route.ts'
 import type { RunSnapshot } from './snapshot.ts'
 import type { Announce, JsonValue, MintSharing, Reply, ResetResponse } from './types.ts'
 
-// A listener a fake serves BESIDE its HTTP one: mail's IMAP and SMTP sockets,
+// A listener a sim serves BESIDE its HTTP one: mail's IMAP and SMTP sockets,
 // hf_hub's MCP endpoint.
 export interface Arm {
   announces: Announce[]
@@ -33,10 +33,10 @@ export interface Arm {
 
 // What a service implements. Everything else in the engine is machinery around
 // these members: there is no base class to extend and no lifecycle to
-// override, because a fake that can only declare things cannot drift from the
+// override, because a sim that can only declare things cannot drift from the
 // others in how it resets, tenants, seeds or serializes.
-export interface Fake {
-  config: FakeConfig
+export interface Sim {
+  config: SimConfig
   routes: () => Route[]
   // Fixture-shape hooks, both optional. `seedRoots` names the tables: a
   // world's `<name>.jsonl`, and the key `PUT /_world/rows` takes, to the table
@@ -46,11 +46,11 @@ export interface Fake {
   // fixture's own ids, say), on the database the rows were just seeded into.
   seedRoots?: Record<string, string>
   // `fixtureRoot` is passed rather than imported, because `--fixture-root`
-  // moves it: a fake that expands a `sourceDir` into file rows (github, hf_hub)
+  // moves it: a sim that expands a `sourceDir` into file rows (github, hf_hub)
   // has to read the tree under the root this SERVER was launched with, and a
   // module constant would keep reading the checkout's own.
   // `epoch` is the reset's own, and it is passed for the same reason
-  // `fixtureRoot` is: a fake whose seed WRITES a timestamp (gws stamps a
+  // `fixtureRoot` is: a sim whose seed WRITES a timestamp (gws stamps a
   // createdTime on every row it seeds through the Drive table) has to stamp
   // the one this reset asked for. It participates in the template key, so two
   // epochs are two templates rather than one carrying the first caller's
@@ -63,7 +63,7 @@ export interface Fake {
     fixtureRoot: string,
     epoch: string | undefined,
   ) => Promise<void> | void
-  // What a fake has to FORGET when a /reset has replaced a tenant's rows
+  // What a sim has to FORGET when a /reset has replaced a tenant's rows
   // underneath it -- today gws and its cached tenant world. An engine hook because
   // there is no other way in: /reset is answered in `answer()` before the router
   // matches, so no route can see one. It is handed the run's database because
@@ -71,10 +71,10 @@ export interface Fake {
   // reached one, successful or not: a reset that threw has already cleared
   // rows, so a view built before it is stale either way.
   afterReset?: (sql: DatabaseSync, tenants: readonly string[]) => void
-  // What a fake has to forget when PUT /_world/rows has replaced some of a
+  // What a sim has to forget when PUT /_world/rows has replaced some of a
   // tenant's tables underneath it: what it caches of those rows, and nothing
   // a reset would also clear, since every other table keeps its rows. It is
-  // also where a fake derives again the rows `afterSeed` derives from those
+  // also where a sim derives again the rows `afterSeed` derives from those
   // tables (trello's people), because a replacement never runs `afterSeed`.
   afterRows?: (sql: DatabaseSync, tenants: readonly string[]) => void
   defaultTenants?: string[]
@@ -83,18 +83,18 @@ export interface Fake {
     url: URL,
     body: Buffer,
   ) => string | undefined
-  // How this fake refuses a tenant it was never seeded with, and by being
+  // How this sim refuses a tenant it was never seeded with, and by being
   // present, THAT it refuses one at all. Declaring it is opt-in for the same
   // reason tenantFromBearer is: what an unseeded tenant means is the vendor's
   // question, not the engine's. Notion hands an integration one workspace that
   // has to exist, so an unknown one is a bad token. Dropbox mints an account
   // per mount and never resets it, so an unseeded tenant there is an ordinary
-  // EMPTY account and refusing it broke every dropbox case. A fake that says
+  // EMPTY account and refusing it broke every dropbox case. A sim that says
   // nothing keeps serving unseeded tenants, which is what it did before.
   unknownTenant?: (tenant: string) => Reply
-  // The listeners this fake serves beside HTTP, started over the SAME runtime,
+  // The listeners this sim serves beside HTTP, started over the SAME runtime,
   // which is the whole point: several sockets over one store. Declared here
-  // so every way of starting the fake (`start`, a command line, the launcher)
+  // so every way of starting the sim (`start`, a command line, the launcher)
   // opens, announces and closes them the same way. `ports` names each
   // listener and the port a command line binds when it does not name one;
   // the flag is `--<name>-port` and a launcher entry's key `<name>Port`.
@@ -102,7 +102,7 @@ export interface Fake {
     ports: Record<string, number>
     start: (runtime: Runtime, ports: Record<string, number>) => Promise<Arm>
   }
-  // Launch flags beyond the engine's own and its arms' that this fake reads
+  // Launch flags beyond the engine's own and its arms' that this sim reads
   // itself, each taking one value.
   flags?: string[]
 }
@@ -131,7 +131,7 @@ export class RunState {
   // The tenants this run has actually been seeded with, which `tenants` alone
   // cannot answer: `of` mints state for ANY legal name on first sight, so a
   // tenant nobody seeded is indistinguishable from a seeded one until the
-  // fake's first query comes back empty. Only `reset` records here.
+  // sim's first query comes back empty. Only `reset` records here.
   private readonly seeded = new Set<string>()
   private readonly sharing: MintSharing
   private readonly format: string
@@ -203,7 +203,7 @@ export class RunState {
 }
 
 export interface Runtime {
-  fake: Fake
+  sim: Sim
   pool: RunPool
   router: Router
   fixtureRoot: string
@@ -218,10 +218,10 @@ export interface Runtime {
   dispose: () => Promise<void>
 }
 
-export function makeState(fake: Fake): RunState {
-  return new RunState(fake.config.mintSharing, fake.config.mintFormat)
+export function makeState(sim: Sim): RunState {
+  return new RunState(sim.config.mintSharing, sim.config.mintFormat)
 }
 
-export function makePool(fake: Fake): RunPool {
-  return new RunPool({ service: fake.config.service, schema: fake.config.schema })
+export function makePool(sim: Sim): RunPool {
+  return new RunPool({ service: sim.config.service, schema: sim.config.schema })
 }
