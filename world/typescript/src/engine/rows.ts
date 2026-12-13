@@ -191,7 +191,7 @@ export function readRows(
 // one that states no `seq` after the rows it holds when `after` is set.
 function planned(scope: Scope, rows: Record<string, JsonValue>, after: boolean): SeedPlan {
   const first = (table: Table): number => {
-    if (!after || !table.columns.some((c) => c.name === SEQ_FIELD)) return 0
+    if (!table.columns.some((c) => c.name === SEQ_FIELD)) return 0
     const [terms, params] = matching(scope, table, new URLSearchParams())
     const top = one<{ top: number | null }>(
       scope.sql,
@@ -205,7 +205,7 @@ function planned(scope: Scope, rows: Record<string, JsonValue>, after: boolean):
     tenantKind: scope.sim.config.tenantKind,
     roots: scope.sim.seedRoots ?? {},
     sameTenant: true,
-    first,
+    ...(after ? { first } : {}),
   })
 }
 
@@ -284,13 +284,14 @@ export async function changeRows(
     scope,
     () => {
       // Named, because SQLite answers a bare `rowid` under the name of the
-      // table's own INTEGER PRIMARY KEY column when it has one.
-      const found = all<{ rowid: number }>(
+      // table's own INTEGER PRIMARY KEY column when it has one, and read as
+      // text, because such a key may pass what a JavaScript number carries.
+      const found = all<{ rowid: string }>(
         scope.sql,
-        `SELECT rowid AS rowid FROM ${quoted(table.name)} WHERE ${terms}`,
+        `SELECT CAST(rowid AS TEXT) AS rowid FROM ${quoted(table.name)} WHERE ${terms}`,
         ...params,
       )
-      for (const { rowid } of found) update(scope.sql, table.name, set, { rowid })
+      for (const { rowid } of found) update(scope.sql, table.name, set, { rowid: BigInt(rowid) })
       return found.length
     },
     (changed) => ({ [table.name]: changed }),

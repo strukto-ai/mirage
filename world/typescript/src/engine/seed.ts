@@ -69,6 +69,9 @@ const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$
 
 const INT64_MIN = -(2n ** 63n)
 const INT64_MAX = 2n ** 63n - 1n
+// The least of them as a number, which carries it exactly; the greatest it
+// cannot, so a number is within 64 bits when it is below this one negated.
+const INT64_FLOOR = -(2 ** 63)
 
 /**
  * The whole number `text` states as its digits, or null when it states none
@@ -114,6 +117,10 @@ export function cell(table: Table, column: Column, value: JsonValue): Cell {
   if (typeof value !== 'number') throw refuse('a number')
   if (column.type === 'REAL') return value
   if (!Number.isInteger(value)) throw refuse('a whole number')
+  // SQLite keeps a number past 64 bits as a REAL, which no BIGINT reads back.
+  if (column.type === 'BIGINT' && (value < INT64_FLOOR || value >= -INT64_FLOOR)) {
+    throw refuse('a whole number of 64 bits')
+  }
   return value
 }
 
@@ -157,8 +164,9 @@ function nestsOf(tables: readonly Table[]): Map<string, Map<string, Nest>> {
   return out
 }
 
-// The `seq` of a row that states none: its place in the list that states it,
-// or the table's next in a load beside the rows the table holds.
+// The `seq` a row takes when it states none: its place in the list that states
+// it, or the table's next in a load beside the rows the table holds. A row
+// that states its own still takes its turn, so the next row's is not the same.
 function seqOf(plan: Building, table: Table, at: number): number {
   const { first } = plan.opts
   if (first === undefined) return at
@@ -190,7 +198,10 @@ function add(
   // A table is read back in the order its fixture states, so every listable
   // one carries seq and the seeder stamps it in that order. A row that states
   // its own seq keeps it.
-  if (columns.has(SEQ_FIELD) && !(SEQ_FIELD in row)) out[SEQ_FIELD] = seqOf(plan, table, at)
+  if (columns.has(SEQ_FIELD)) {
+    const seq = seqOf(plan, table, at)
+    if (!(SEQ_FIELD in row)) out[SEQ_FIELD] = seq
+  }
   const nested: [Nest, string, JsonValue][] = []
   for (const [key, value] of Object.entries(row)) {
     const column = columns.get(key)

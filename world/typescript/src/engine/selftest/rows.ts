@@ -123,7 +123,8 @@ export async function runRowsTests(): Promise<void> {
       assert.deepEqual(await titles(), ['zebra', 'apple', 'mango', 'kiwi'], 'and none is added')
 
       // Rows nested under an added row go after their own table's last too,
-      // on one count over every row of that table the call states.
+      // on one count over every row of that table the call states. A row that
+      // states its own seq takes its turn in the count all the same.
       const later = {
         id: 'brd_9',
         name: 'Later',
@@ -134,7 +135,10 @@ export async function runRowsTests(): Promise<void> {
       }
       await mine.addRows({
         boards: [later],
-        cards: [{ id: 'crd_w', boardId: 'brd_9', title: 'w' }],
+        cards: [
+          { id: 'crd_w', boardId: 'brd_9', title: 'w', seq: 6 },
+          { id: 'crd_v', boardId: 'brd_9', title: 'v' },
+        ],
       })
       assert.deepEqual(
         (await mine.rows('cards', { boardId: 'brd_9' })).map((row) => [row.id, row.seq]),
@@ -142,9 +146,10 @@ export async function runRowsTests(): Promise<void> {
           ['crd_x', 4],
           ['crd_y', 5],
           ['crd_w', 6],
+          ['crd_v', 7],
         ],
       )
-      assert.equal(await mine.removeRows('cards', { boardId: 'brd_9' }), 3)
+      assert.equal(await mine.removeRows('cards', { boardId: 'brd_9' }), 4)
       assert.equal(await mine.removeRows('boards', { id: 'brd_9' }), 1)
 
       assert.equal(
@@ -246,7 +251,33 @@ export async function runRowsTests(): Promise<void> {
         })
         assert.equal(stating.status, 400, `no row states ${past}`)
       }
+      const wide = await mine.request('POST', ROWS_PATH, {
+        json: { tallies: [{ cardId: 'crd_p', votes: 2 ** 63 }] },
+      })
+      assert.equal(wide.status, 400, 'nor as a number, which SQLite would keep as a REAL')
+      await mine.addRows({ tallies: [{ pk: 2 ** 53, cardId: 'crd_w', votes: 2 ** 62 }] })
+      assert.equal(
+        await mine.changeRows('tallies', { cardId: 'crd_w' }, { votes: 3 }),
+        1,
+        'a row whose own number passes what a JavaScript number carries is changed too',
+      )
+      assert.equal(await mine.removeRows('tallies', { cardId: 'crd_w' }), 1)
       assert.equal(await mine.removeRows('tallies'), 2)
+
+      // Tables put in place whole number each list from 0, as a reset does.
+      await mine.replaceRows({
+        boards: [
+          { id: 'brd_1', name: 'One', cards: [{ id: 'crd_1', title: 'one' }] },
+          { id: 'brd_2', name: 'Two', cards: [{ id: 'crd_2', title: 'two' }] },
+        ],
+      })
+      assert.deepEqual(
+        (await mine.rows('cards')).map((row) => [row.id, row.seq]),
+        [
+          ['crd_1', 0],
+          ['crd_2', 0],
+        ],
+      )
     } finally {
       await mine.close(false)
     }
