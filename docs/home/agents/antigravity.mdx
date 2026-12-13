@@ -25,7 +25,71 @@ npm install -g @struktoai/mirage-cli
 
 Install [Antigravity](https://antigravity.google) separately.
 
+## Local folder
+
+Mirage makes the workspace a folder on the machine that hosts Antigravity.
+Antigravity's own shell and tools work in it.
+
+<Steps>
+  <Step title="Install a FUSE driver">
+    Install a [FUSE driver](/home/setup/fuse), then install the CLI again
+    with FUSE support:
+
+    <CodeGroup>
+    ```bash uv
+    uv tool install 'mirage-ai[fuse]'
+    ```
+    ```bash npm
+    npm install -g --allow-git=all --allow-scripts=@zkochan/fuse-native \
+      @struktoai/mirage-cli
+    ```
+    </CodeGroup>
+
+    The npm CLI compiles its FUSE binding as it installs, so it comes after
+    the driver. The two flags let npm 12 fetch the binding's git dependency
+    and run its build; older npm versions need neither. On macOS, the build
+    also needs [macFUSE's library linked](/typescript/setup/fuse#install)
+    first.
+  </Step>
+  <Step title="Give the mount a folder">
+    ```yaml workspace.yaml
+    mounts:
+      /:
+        vfs: ram
+        mode: write
+        backend: fuse
+        mountpoint: /tmp/mirage-demo
+    ```
+
+    ```bash
+    mirage workspace create workspace.yaml --id demo-fuse
+    ```
+  </Step>
+  <Step title="Start Antigravity in the folder">
+    ```bash
+    cd /tmp/mirage-demo && agy
+    ```
+
+    In the Antigravity app, open `/tmp/mirage-demo` as the project folder.
+  </Step>
+  <Step title="Check it">
+    Ask Antigravity to run:
+
+    ```bash
+    echo hello > hello.txt && cat hello.txt
+    ```
+
+    It prints `hello`. Antigravity's own shell ran the command on this machine, and
+    `hello.txt` is now a file in the workspace.
+  </Step>
+</Steps>
+
 ## Workspace
+
+The workspace is separate from the machine that hosts Antigravity. Antigravity
+sends it commands and file calls, and they run there.
+
+### Create it
 
 ```yaml workspace.yaml
 mounts:
@@ -38,7 +102,7 @@ mounts:
 mirage workspace create workspace.yaml --id demo
 ```
 
-## MCP
+### MCP
 
 <CodeGroup>
 ```json .agents/mcp_config.json
@@ -56,25 +120,52 @@ agy plugin install ./mirage/plugins/mirage
 
 `~/.gemini/config/mcp_config.json` adds the server to every project. The plugin serves its own workspace from `.mirage/workspace.yaml`, not `demo`, and runs the npm CLI through `npx`, so it needs Node.js.
 
-## FUSE
+### On another machine
 
-Install a [FUSE driver](/home/setup/fuse), and with uv, `'mirage-ai[fuse]'`.
+Above, Mirage runs on the machine that hosts Antigravity. It can run on a
+[server](/home/access/http#launch-a-server) on another machine instead, and
+only the address changes. A `disk` mount is then a folder of that server.
 
-```yaml workspace.yaml
-mounts:
-  /:
-    vfs: ram
-    mode: write
-    backend: fuse
-    mountpoint: /tmp/mirage-demo
-```
+<Steps>
+  <Step title="Log in">
+    ```bash
+    mirage login https://mirage.example.com \
+      --token "$MIRAGE_TOKEN" --name remote
+    ```
 
-```bash
-mirage workspace create workspace.yaml --id demo-fuse
-cd /tmp/mirage-demo && agy
-```
+    `mirage` commands then go to that server, saved under the name `remote`.
+    A server with browser sign-in needs no `--token`.
+    `mirage context use local` switches back to this computer.
+  </Step>
+  <Step title="Create the workspace">
+    ```yaml workspace.yaml
+    mounts:
+      /data: { vfs: ram, mode: write }
+    ```
 
-In the Antigravity app, open `/tmp/mirage-demo` as the project folder.
+    ```bash
+    mirage workspace create workspace.yaml --id demo
+    ```
+  </Step>
+  <Step title="Connect Antigravity">
+    ```json .agents/mcp_config.json
+    {
+      "mcpServers": {
+        "mirage": { "command": "mirage", "args": ["--context", "remote", "mcp", "-w", "demo"] }
+      }
+    }
+    ```
+  </Step>
+  <Step title="Check it">
+    Ask Antigravity to run this with the `shell` tool of `mirage`:
+
+    ```bash
+    echo hello-remote > /data/hi.txt && cat /data/hi.txt
+    ```
+
+    It prints `hello-remote`.
+  </Step>
+</Steps>
 
 ## SSH
 

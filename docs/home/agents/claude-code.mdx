@@ -1,7 +1,7 @@
 ---
 title: "Claude Code with a Virtual Filesystem"
 sidebarTitle: "Claude Code"
-description: Connect Claude Code to a Mirage workspace through its shell, MCP or a FUSE mount.
+description: Connect Claude Code to a Mirage workspace that runs locally or on a remote server, through its shell, MCP or a FUSE mount.
 icon: /images/claude-logo.svg
 "og:image": "https://docs.mirage.strukto.ai/images/claude-code-og.png"
 "og:image:alt": "Mirage and Claude Code"
@@ -25,72 +25,62 @@ npm install -g @struktoai/mirage-cli
 
 Install [Claude Code](https://docs.claude.com/en/docs/claude-code/setup) separately.
 
-## Workspace
+## Local folder
 
-```yaml workspace.yaml
-mounts:
-  /Users/me/project: { vfs: disk, mode: write, config: { root: /Users/me/project } }
-  /tmp: { vfs: disk, mode: write, config: { root: /tmp } }
-  /data: { vfs: ram, mode: write }
-```
+Mirage makes the workspace a folder on the machine that hosts Claude Code.
+Claude Code's own shell and tools work in it.
 
-```bash
-mirage workspace create workspace.yaml --id demo
-```
+<Steps>
+  <Step title="Install a FUSE driver">
+    Install a [FUSE driver](/home/setup/fuse), then install the CLI again
+    with FUSE support:
 
-The project and `/tmp` mounts keep Claude's paths and working directory the same inside the workspace.
+    <CodeGroup>
+    ```bash uv
+    uv tool install 'mirage-ai[fuse]'
+    ```
+    ```bash npm
+    npm install -g --allow-git=all --allow-scripts=@zkochan/fuse-native \
+      @struktoai/mirage-cli
+    ```
+    </CodeGroup>
 
-## Shell
+    The npm CLI compiles its FUSE binding as it installs, so it comes after
+    the driver. The two flags let npm 12 fetch the binding's git dependency
+    and run its build; older npm versions need neither. On macOS, the build
+    also needs [macFUSE's library linked](/typescript/setup/fuse#install)
+    first.
+  </Step>
+  <Step title="Give the mount a folder">
+    ```yaml workspace.yaml
+    mounts:
+      /:
+        vfs: ram
+        mode: write
+        backend: fuse
+        mountpoint: /tmp/mirage-demo
+    ```
 
-```json .claude/settings.json
-{
-  "env": {
-    "CLAUDE_CODE_SHELL": "/Users/me/.local/bin/mirage-bash",
-    "MIRAGE_WORKSPACE": "demo"
-  }
-}
-```
+    ```bash
+    mirage workspace create workspace.yaml --id demo-fuse
+    ```
+  </Step>
+  <Step title="Start Claude in the folder">
+    ```bash
+    cd /tmp/mirage-demo && claude
+    ```
+  </Step>
+  <Step title="Check it">
+    Ask Claude to run:
 
-Use the path `command -v mirage-bash` prints. Every command Claude's Bash tool runs now goes to the workspace.
+    ```bash
+    echo hello > hello.txt && cat hello.txt
+    ```
 
-<div className="my-6">
-  <img noZoom src="/images/agent-claude-code-light.svg" alt="Claude Code's Bash tool runs mirage-bash, which sends each command to the workspace on the Mirage server; its Read, Edit, Write, Glob and Grep tools still work on this computer." className="block dark:hidden w-full" />
-  <img noZoom src="/images/agent-claude-code-dark.svg" alt="Claude Code's Bash tool runs mirage-bash, which sends each command to the workspace on the Mirage server; its Read, Edit, Write, Glob and Grep tools still work on this computer." className="hidden dark:block w-full" />
-</div>
-
-Claude's Read, Edit, Write, Glob and Grep tools, greyed above, still work on this computer, which is why the workspace mounts the project and `/tmp` at their own paths. To give those tools a service mount as well, see [FUSE](#fuse). To add service CLIs and MCP servers, see the [Claude Code example](/home/examples/claude-code).
-
-## MCP
-
-<CodeGroup>
-```bash mirage mcp
-claude mcp add mirage -- mirage mcp -w demo
-```
-```text Plugin
-/plugin marketplace add strukto-ai/mirage
-/plugin install mirage@mirage
-```
-</CodeGroup>
-
-The plugin serves its own workspace from `.mirage/workspace.yaml`, not `demo`, and runs the npm CLI through `npx`, so it needs Node.js.
-
-## FUSE
-
-Install a [FUSE driver](/home/setup/fuse), and with uv, `'mirage-ai[fuse]'`.
-
-```yaml workspace.yaml
-mounts:
-  /:
-    vfs: ram
-    mode: write
-    backend: fuse
-    mountpoint: /tmp/mirage-demo
-```
-
-```bash
-mirage workspace create workspace.yaml --id demo-fuse
-cd /tmp/mirage-demo && claude
-```
+    It prints `hello`. Claude's own shell ran the command on this machine, and
+    `hello.txt` is now a file in the workspace.
+  </Step>
+</Steps>
 
 With the [shell](#shell) set up instead, a mount with no folder on this
 computer, such as S3, is reachable from Bash only. Set its `mountpoint` to its
@@ -111,3 +101,161 @@ mounts:
 
 The folder keeps the mount's mode and [VFS policies](/home/policy/vfs). It
 holds no CLIs, and session profiles do not apply to it.
+
+## Workspace
+
+The workspace is separate from the machine that hosts Claude Code. Claude Code
+sends it commands and file calls, and they run there.
+
+### Create it
+
+```yaml workspace.yaml
+mounts:
+  /Users/me/project: { vfs: disk, mode: write, config: { root: /Users/me/project } }
+  /tmp: { vfs: disk, mode: write, config: { root: /tmp } }
+  /data: { vfs: ram, mode: write }
+```
+
+```bash
+mirage workspace create workspace.yaml --id demo
+```
+
+| Mount | What it is |
+| --- | --- |
+| `/Users/me/project` | The project folder, at the path it has on the computer. Replace both paths with the real one. |
+| `/tmp` | The computer's `/tmp`, which Claude's shell uses. |
+| `/data` | A folder kept in memory, which exists only in the workspace. |
+
+### Shell
+
+[`CLAUDE_CODE_SHELL`](https://code.claude.com/docs/en/env-vars) names the
+shell Claude Code runs its Bash tool commands in. `mirage-bash`, installed
+with the CLI, takes each command and runs it in the workspace
+`MIRAGE_WORKSPACE` names.
+
+<Steps>
+  <Step title="Find mirage-bash">
+    ```bash
+    command -v mirage-bash
+    ```
+
+    ```text
+    /Users/me/.local/bin/mirage-bash
+    ```
+  </Step>
+  <Step title="Set it as Claude's shell">
+    ```json .claude/settings.json
+    {
+      "env": {
+        "CLAUDE_CODE_SHELL": "/Users/me/.local/bin/mirage-bash",
+        "MIRAGE_WORKSPACE": "demo"
+      }
+    }
+    ```
+  </Step>
+  <Step title="Check it">
+    Start `claude` in the project and ask it to run:
+
+    ```bash
+    echo hello > /data/hi.txt && cat /data/hi.txt
+    ```
+
+    It prints `hello`. `/data` exists only in the workspace, so the command
+    ran there.
+  </Step>
+</Steps>
+
+<div className="my-6">
+  <img noZoom src="/images/agent-claude-code-light.svg" alt="Claude Code's Bash tool runs mirage-bash, which sends each command to the workspace; its Read, Edit, Write, Glob and Grep tools still work on this computer." className="block dark:hidden w-full" />
+  <img noZoom src="/images/agent-claude-code-dark.svg" alt="Claude Code's Bash tool runs mirage-bash, which sends each command to the workspace; its Read, Edit, Write, Glob and Grep tools still work on this computer." className="hidden dark:block w-full" />
+</div>
+
+Claude's Read, Edit, Write, Glob and Grep tools, greyed above, still work on
+this computer, which is why the workspace mounts the project and `/tmp` at
+their own paths. To give those tools a service mount as well, see
+[Local folder](#local-folder). To add service CLIs and MCP servers, see the
+[Claude Code example](/home/examples/claude-code).
+
+### MCP
+
+`mirage mcp` gives Claude seven more tools that work on the workspace:
+`shell`, `read`, `write`, `edit`, `ls`, `grep` and `glob`.
+
+<Steps>
+  <Step title="Add the server">
+    <CodeGroup>
+    ```bash mirage mcp
+    claude mcp add mirage -- mirage mcp -w demo
+    ```
+    ```text Plugin
+    /plugin marketplace add strukto-ai/mirage
+    /plugin install mirage@mirage
+    ```
+    </CodeGroup>
+
+    The plugin serves its own workspace from `.mirage/workspace.yaml`, not
+    `demo`, and runs the npm CLI through `npx`, so it needs Node.js.
+  </Step>
+  <Step title="Check it">
+    Start `claude` and ask it to run this with the `shell` tool of `mirage`:
+
+    ```bash
+    echo hello > /data/mcp.txt && cat /data/mcp.txt
+    ```
+
+    It prints `hello`.
+  </Step>
+</Steps>
+
+### On another machine
+
+Above, Mirage runs on the machine that hosts Claude Code. It can run on a
+[server](/home/access/http#launch-a-server) on another machine instead, and
+only the address changes. A `disk` mount is then a folder of that server.
+
+<Steps>
+  <Step title="Log in">
+    ```bash
+    mirage login https://mirage.example.com \
+      --token "$MIRAGE_TOKEN" --name remote
+    ```
+
+    `mirage` commands then go to that server, saved under the name `remote`.
+    A server with browser sign-in needs no `--token`.
+    `mirage context use local` switches back to this computer.
+  </Step>
+  <Step title="Create the workspace">
+    ```yaml workspace.yaml
+    mounts:
+      /data: { vfs: ram, mode: write }
+    ```
+
+    ```bash
+    mirage workspace create workspace.yaml --id demo
+    ```
+  </Step>
+  <Step title="Connect Claude Code">
+    <CodeGroup>
+    ```bash mirage mcp
+    claude mcp add mirage -- mirage --context remote mcp -w demo
+    ```
+    ```bash MCP by URL
+    claude mcp add --transport http mirage https://mirage.example.com/v1/workspaces/demo/mcp \
+      --header "Authorization: Bearer $MIRAGE_TOKEN"
+    ```
+    </CodeGroup>
+
+    By URL, Claude Code talks to the server itself, so this computer needs no
+    `mirage`. The server must list its host name in
+    [`MIRAGE_ALLOWED_HOSTS`](/home/access/http#launch-a-server).
+  </Step>
+  <Step title="Check it">
+    Start `claude` and ask it to run this with the `shell` tool of `mirage`:
+
+    ```bash
+    echo hello-remote > /data/hi.txt && cat /data/hi.txt
+    ```
+
+    It prints `hello-remote`.
+  </Step>
+</Steps>

@@ -58,64 +58,79 @@ structuredData:
         text: "You can add a custom filesystem. See Add a VFS for the required API and examples."
 ---
 
-LLMs are post-trained in terminal environments, so AI agents are most familiar
-with the terminal interface. But a terminal today is bound to a single machine
-and its operating system kernel, with its files and its computation on that
-same machine.
+Mirage is a virtual terminal for AI agents. Services such as S3, Google Drive,
+Slack and Gmail appear in it as folders, and an agent works on them with the
+commands it already knows, such as `ls`, `cat` and `grep`.
 
-Mirage is a virtual terminal for AI agents that separates the terminal
-interface from the data storage and the computing machines. It virtualizes the
-shell, the filesystem, the CLIs and the machines. Each virtual terminal starts
-with only KBs of memory, so AI agents can use terminal environments
-everywhere, inside an application, a mobile app, a browser tab, a FastAPI or
-Express server, and even an edge device such as a Raspberry Pi.
+Here one session searches three services at once. Its profile hides
+`/s3/secrets` and denies posting to Slack:
 
-- **Controllable.** Each agent gets only the files, commands, credentials and
-  machines its profile allows.
-- **Scriptable.** The whole terminal is defined in code or one config file, from
-  its filesystems, CLIs and machines to its rules.
-- **Managed.** State lives on infrastructure that already runs, such as RAM,
-  disk, Redis or S3, and every command is recorded and can be exported as an
-  OpenTelemetry trace.
-- **Lightweight.** Each workspace takes only KBs of memory and Mirage is async
-  from the shell down to each service call, so one process serves many agents at
-  once. It can be deployed almost everywhere, to a Python or TypeScript server,
-  a browser tab, a Cloudflare Worker or a Raspberry Pi.
+```console
+$ grep -rlw invoice /s3 /slack /gmail
+/s3/billing/2026-10.csv
+/gmail/INBOX/2026-10-21/Invoice_1042__18f3a9c2b7d1e0f4.gmail.json
+$ cat /s3/secrets/aws.txt
+cat: /s3/secrets/aws.txt: No such file or directory
+$ slack send-message --channel general --text "report is up"
+slack: Permission denied
+```
 
-## Architecture
+## Start here
 
-<img noZoom src="/images/mirage-overview-light.svg" alt="Mirage connects agents to files, tools, machines and runtimes, with access controls and notifications" className="block dark:hidden w-full" />
-<img noZoom src="/images/mirage-overview-dark.svg" alt="Mirage connects agents to files, tools, machines and runtimes, with access controls and notifications" className="hidden dark:block w-full" />
+<CardGroup cols={2}>
+  <Card title="Using a coding agent?" icon="robot" href="/home/agents">
+    Connect Claude Code, Codex or another agent to a workspace.
+  </Card>
+  <Card title="Building an agent?" icon="code">
+    Add a terminal to a [Python](/python/quickstart) or [TypeScript](/typescript/quickstart) app.
+  </Card>
+  <Card title="Want to try it first?" icon="terminal" href="/home/access/cli#quickstart">
+    Create a workspace from the command line. No credentials needed.
+  </Card>
+  <Card title="Looking for examples?" icon="square-terminal" href="/home/examples/in-process-terminal">
+    In-process, multi-machine, secured and infra-agnostic terminals, plus Claude Code and Codex.
+  </Card>
+</CardGroup>
 
-- **[Virtual filesystem](/home/setup/vfs).** Virtualize S3, Drive, Slack, databases and more under one root, accessible with `ls`, `cat`, `grep` and `find`.
-- **[Virtual CLIs](/home/setup/clis).** Give agents commands such as `git`, `slack` and `ntn`, with credentials configured per tool, and turn any remote [MCP server](/home/setup/cli/mcp) or [OpenAPI spec](/home/setup/cli/openapi) into a CLI.
-- **[Mirage Shell](/home/core/shell).** Compose files, CLIs and machines with pipes, redirects, variables and jobs.
-- **[Session profiles](/home/configuration/session).** Choose what each agent can run and which files and folders it can see.
-- **[Policy engine](/home/policy/policies).** Apply rules to commands, file operations and connections before they run.
-- **[Machines](/home/setup/machine/overview).** Run programs in the workspace, on your host, or on a container, microVM, cloud sandbox or SSH host.
-  - **[Runtimes](/home/setup/runtime/overview).** Run Python and JavaScript on an interpreter inside a machine.
-- **[Service credentials](/home/service-credentials).** Connect credentials from environment variables, dotenv, AWS Secrets Manager or 1Password.
-- **[Notifications](/home/notifications).** Notify agents about external file or directory changes in the virtual filesystem.
+## Why Mirage
 
-## Benefits
+AI agents know the terminal best, because LLMs are post-trained in terminal
+environments. But a terminal is normally bound to one machine, with its files
+and its computation on that machine. Mirage separates the terminal from both.
 
 - **Fewer tokens.** One shell interface replaces a tool per service, so agents
   use up to 90% fewer tokens than with MCP tools
   ([AgentVFS](https://agentvfs.org/blogs/agentvfs-1)).
-- **Low cost.** A sandbox reserves memory for every agent, busy or idle. An idle
-  Mirage terminal is a record of about 10 KB in your server's memory, so one
-  server holds thousands. See the
-  [comparison](/home/examples/in-process-terminal#infrastructure-cost).
-- **Deep integration with each service.** The virtual filesystem translates
-  Unix commands into each service's own features, so `grep` or `rg` runs as
-  the service's search instead of reading every file. See
-  [Search](/home/integration/search).
-- **Full control and safety.** Choose which files each agent can see and which
-  commands it can run with [session profiles](/home/configuration/session) and
-  [policies](/home/policy/overview). Agents use
-  [credentials](/home/service-credentials) without seeing them: keys stay in
-  the server's memory, never in a file or variable an agent can read, so an
-  agent cannot leak them.
+- **Low cost.** An idle terminal is a record of about 10 KB in the server's
+  memory, so one server holds thousands
+  ([comparison](/home/examples/in-process-terminal#infrastructure-cost)).
+- **Deep integration.** `grep` or `rg` runs as each service's own search
+  instead of reading every file ([Search](/home/integration/search)).
+- **Controllable.** Each agent gets only the files, commands, credentials and
+  machines its [profile](/home/configuration/session) allows, and uses
+  [credentials](/home/service-credentials) without seeing them.
+- **Scriptable.** The whole terminal is defined in code or one config file,
+  from its filesystems, CLIs and machines to its rules.
+- **Managed.** State lives on infrastructure that already runs, such as RAM,
+  disk, Redis or S3, and every command is recorded and can be exported as an
+  OpenTelemetry trace.
+- **Lightweight.** A terminal starts with only KBs of memory and runs inside
+  an application, a browser tab, a Cloudflare Worker or a Raspberry Pi.
+
+## What a workspace holds
+
+A workspace is one virtual terminal. It holds:
+
+| Part | What it gives an agent |
+| --- | --- |
+| [Virtual&nbsp;filesystem](/home/setup/vfs) | Services as folders: S3, Drive, Slack, databases and more, reached with `ls`, `cat`, `grep` and `find`. [Notifications](/home/notifications) report changes made outside. |
+| [Virtual&nbsp;CLIs](/home/setup/clis) | Commands such as `git`, `slack` and `ntn`, with credentials set per tool, composed in a bash-compatible [shell](/home/core/shell). |
+| [Profiles](/home/configuration/session) and [policy](/home/policy/overview) | What each agent may see and which commands it may run. |
+| [Machines](/home/setup/machine/overview) | Where programs such as `python3` run: in Mirage, on the host, or on a container or sandbox. |
+| [Service&nbsp;credentials](/home/service-credentials) | Keys an agent uses without seeing them. |
+
+<img noZoom src="/images/mirage-overview-light.svg" alt="Mirage connects agents to files, tools, machines and runtimes, with access controls and notifications" className="block dark:hidden w-full" />
+<img noZoom src="/images/mirage-overview-dark.svg" alt="Mirage connects agents to files, tools, machines and runtimes, with access controls and notifications" className="hidden dark:block w-full" />
 
 ## Try Mirage
 
@@ -178,12 +193,8 @@ The search prints:
 ```
 
 `/data` is a path inside Mirage. Replace RAM with a [supported VFS](/home/setup/vfs)
-to use the same commands on your own data. Continue with the
+to run the same commands on real data. Continue with the
 [Python](/python/quickstart) or [TypeScript](/typescript/quickstart) quickstart.
-
-## Example Use Cases
-
-See the [examples](/home/examples/in-process-terminal).
 
 ## FAQ
 
@@ -220,33 +231,16 @@ See the [examples](/home/examples/in-process-terminal).
   </Accordion>
 </AccordionGroup>
 
-## Explore Mirage
-
-<CardGroup cols={2}>
-  <Card title="Python Quickstart" icon="python" href="/python/quickstart">
-    Create a workspace, add virtual filesystems, and run shell commands in minutes.
-  </Card>
-  <Card title="TypeScript Quickstart" icon="js" href="/typescript/quickstart">
-    Same Workspace API in Node, browser, and edge runtimes.
-  </Card>
-  <Card title="CLI" icon="terminal" href="/home/access/cli">
-    Drive workspaces from the shell: create, run shell lines, snapshot, and restore.
-  </Card>
-  <Card title="Supported VFS" icon="grid-2" href="/home/setup/vfs">
-    Compare supported VFS types and connect S3, Drive, Slack and more.
-  </Card>
-</CardGroup>
-
 ## Community & Support
 
-To let your coding agent search these docs, connect it to the docs MCP server at `https://docs.mirage.strukto.ai/mcp`.
+To let a coding agent search these docs, connect it to the docs MCP server at `https://docs.mirage.strukto.ai/mcp`.
 
 <CardGroup cols={2}>
   <Card title="Need Help?" icon="circle-question" href="/home/troubleshooting">
     Setup failures, credential issues, and FUSE gotchas.
   </Card>
   <Card title="Book a Call" icon="calendar" href="https://cal.com/strukto/30min">
-    Talk to the team directly if you are blocked.
+    Talk to the team directly.
   </Card>
   <Card title="Join our Discord" icon="discord" href="https://discord.gg/u8BPQ65KsS">
     Chat with the community and get help from the team.
