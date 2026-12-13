@@ -243,6 +243,35 @@ async def test_a_cancelled_run_cancels_the_write_its_sink_holds():
         await execution.close()
 
 
+# A write queued behind the one a sink holds may not have started when
+# the run stops, and a cancel of it alone never reaches the one ahead.
+# The sink's own cleanup still runs to its end, cancelled once.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("waiting", [False, True])
+async def test_a_stop_cancels_the_write_ahead_of_one_never_started(waiting):
+    entered = asyncio.Event()
+    cancelled: list[bytes] = []
+
+    async def output(data: bytes) -> None:
+        entered.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            await asyncio.sleep(0)
+            cancelled.append(data)
+            raise
+
+    prints = monty_execution._Prints(output, _no_errors)
+    prints("stdout", "1\n")
+    await entered.wait()
+    if waiting:
+        prints("stdout", "2\n")
+        await asyncio.sleep(0)
+    prints("stdout", "3\n")
+    await prints.stop()
+    assert cancelled == [b"1\n"]
+
+
 @pytest.mark.asyncio
 async def test_a_program_monty_would_run_is_found_clean_and_not_run():
     assert (

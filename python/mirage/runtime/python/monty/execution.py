@@ -480,8 +480,8 @@ class _Prints:
 
     Monty calls back on the loop without waiting, so a write for a sink
     is chained behind the one before it; the first that fails stops the
-    rest, and ``end`` reports it. ``stop`` cancels the write a sink
-    still holds when the run is cancelled, so none outlives the run.
+    rest, and ``end`` reports it. ``stop`` cancels every write not yet
+    finished when the run is cancelled, so none outlives the run.
 
     Args:
         output (OutputFn): where stdout goes.
@@ -491,6 +491,7 @@ class _Prints:
     def __init__(self, output: OutputFn, errors: OutputFn) -> None:
         self._sinks = {"stdout": output, "stderr": errors}
         self._writing: asyncio.Task[None] | None = None
+        self._unfinished: set[asyncio.Task[None]] = set()
         self._stopped = False
 
     def __call__(self, stream: str, text: str) -> None:
@@ -501,6 +502,8 @@ class _Prints:
         self._writing = asyncio.ensure_future(
             self._hand(self._writing, sink, text.encode())
         )
+        self._unfinished.add(self._writing)
+        self._writing.add_done_callback(self._unfinished.discard)
 
     async def _hand(
         self, before: asyncio.Task[None] | None, sink: OutputFn, data: bytes
@@ -516,11 +519,13 @@ class _Prints:
             await self._writing
 
     async def stop(self) -> None:
-        """Skip the writes still queued and cancel the one its sink
-        holds, unless a cancel already reached it, then wait for it."""
+        """Skip the writes still queued and cancel each one not yet
+        finished, unless a cancel already reached it, then wait for them:
+        a cancel of the newest alone never reaches the one a sink holds
+        when the newest has not started."""
         self._stopped = True
-        if self._writing is None:
-            return
-        if not self._writing.cancelling():
-            self._writing.cancel()
-        await asyncio.gather(self._writing, return_exceptions=True)
+        unfinished = list(self._unfinished)
+        for write in unfinished:
+            if not write.cancelling():
+                write.cancel()
+        await asyncio.gather(*unfinished, return_exceptions=True)

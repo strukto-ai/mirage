@@ -15,12 +15,16 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
+import functools
 import logging
 import time as _time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, datetime, tzinfo
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from mirage.errors import FsCondition, classify
 from mirage.io.memory import check_memory
@@ -79,9 +83,9 @@ class MontyFs(AbstractOS):
 
     The callbacks are synchronous and the file API's hop waits on the
     loop, while Monty calls a handler on that loop and awaits a
-    coroutine answer. So each call runs on a thread of the loop's
-    default executor, which caps the calls waiting on I/O at once at
-    that pool's size.
+    coroutine answer. So each call runs on a thread of the adapter's
+    own (``_threads``), whose count caps the calls waiting on I/O at
+    once.
 
     Args:
         files (RuntimeFiles | None): the execution's file API, built with
@@ -89,6 +93,15 @@ class MontyFs(AbstractOS):
             every path is out of view.
         environ (dict[str, str]): the guest's environment.
     """
+
+    # The threads a file call waits on the loop from, every instance's.
+    # They are the adapter's own: a mount's I/O runs on the loop's
+    # default executor (a disk read, a stat), so a call waiting there
+    # would hold a thread the I/O it waits for needs, and once every
+    # thread is held no call can finish.
+    _threads: ClassVar[ThreadPoolExecutor] = ThreadPoolExecutor(
+        thread_name_prefix="mirage-monty"
+    )
 
     def __init__(
         self, files: RuntimeFiles | None, environ: dict[str, str]
@@ -125,13 +138,26 @@ class MontyFs(AbstractOS):
             return super().__call__(
                 name=name, args=args, kwargs=kwargs, is_async=False, **future
             )
-        return asyncio.to_thread(
-            super().__call__,
-            name=name,
-            args=args,
-            kwargs=kwargs,
-            is_async=False,
-            **future,
+        return self._on_thread(
+            functools.partial(
+                super().__call__,
+                name=name,
+                args=args,
+                kwargs=kwargs,
+                is_async=False,
+                **future,
+            )
+        )
+
+    async def _on_thread(self, call: Callable[[], Any]) -> Any:
+        """Answer a call from one of the adapter's threads, the caller's
+        context variables with it, as ``asyncio.to_thread`` carries them.
+
+        Args:
+            call (Callable[[], Any]): the call, which waits on the loop.
+        """
+        return await asyncio.get_running_loop().run_in_executor(
+            self._threads, contextvars.copy_context().run, call
         )
 
     def datetime_now(self, tz: tzinfo | None = None) -> datetime:
@@ -423,7 +449,10 @@ class MontyFs(AbstractOS):
         """Write only these bytes, where monty says they go.
 
         Monty hands a binary write its position and nothing else, and
-        resending the file for each turns a write loop quadratic. Bytes
+        resending the file for each turns a write loop quadratic. So
+        does a positioned write on a mount with no op for one, which
+        reads and rewrites the file: bytes that start at the end go as
+        an append, which more mounts carry as these bytes alone. Bytes
         that start past the end are refused, as the engine asks, or one
         byte at a huge offset would grow the file by the whole offset;
         an empty write lands nowhere, so it is never refused for where
@@ -440,12 +469,14 @@ class MontyFs(AbstractOS):
         with as_guest_error(str(target)):
             fh = files.open(str(target), mode)
             try:
-                past = bool(data) and offset > files.fstat(fh).size
-                if data and not past:
+                size = files.fstat(fh).size
+                if data and offset < size:
                     files.pwrite(fh, offset, bytes(data))
             finally:
                 files.close(fh)
-        if past:
+            if data and offset == size:
+                files.append(str(target), bytes(data))
+        if data and offset > size:
             raise ValueError("write offset is past the end of the file")
         return len(data)
 

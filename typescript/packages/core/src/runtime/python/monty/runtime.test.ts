@@ -560,6 +560,27 @@ describe('MontyRuntime', () => {
     expect(writes).toEqual([])
   }, 30_000)
 
+  it('a binary write at the end carries the delta as an append', async () => {
+    // Monty hands a binary write its position, and a mount with an append
+    // op and no positioned write reads and rewrites the whole file for
+    // one (python's test_monty_binary_write_at_the_end_sends_only_the_new_bytes).
+    const { dispatch, appends, writes, files } = makeBridge({})
+    const result = await run(
+      make(dispatch),
+      "with open('/s3/out.bin', 'wb') as f:\n" +
+        "    for part in [b'a', b'b', b'c']:\n" +
+        '        f.write(part)',
+    )
+    expect(result.exitCode).toBe(0)
+    expect(text(files.get('/s3/out.bin') ?? new Uint8Array())).toBe('abc')
+    expect(appends.map(([p, b]) => [p, text(b)])).toEqual([
+      ['/s3/out.bin', 'a'],
+      ['/s3/out.bin', 'b'],
+      ['/s3/out.bin', 'c'],
+    ])
+    expect(writes).toEqual([])
+  }, 30_000)
+
   it('append falls back to whole-file writes when the mount has no append op', async () => {
     const { dispatch, appends, writes, files } = makeBridge(
       { '/s3/log.txt': new TextEncoder().encode('a') },
