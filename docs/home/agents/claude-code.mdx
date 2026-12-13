@@ -32,11 +32,24 @@ Claude Code's own shell and tools work in it.
 
 <Steps>
   <Step title="Install a FUSE driver">
-    Install a [FUSE driver](/home/setup/fuse). With uv, also install
-    `'mirage-ai[fuse]'`. With npm, run `npm install -g @struktoai/mirage-cli`
-    again after the driver, because the CLI compiles its FUSE binding as it
-    installs. On macOS, [link macFUSE's library](/typescript/setup/fuse#install)
-    before that.
+    Install a [FUSE driver](/home/setup/fuse), then install the CLI again
+    with FUSE support:
+
+    <CodeGroup>
+    ```bash uv
+    uv tool install 'mirage-ai[fuse]'
+    ```
+    ```bash npm
+    npm install -g --allow-git=all --allow-scripts=@zkochan/fuse-native \
+      @struktoai/mirage-cli
+    ```
+    </CodeGroup>
+
+    The npm CLI compiles its FUSE binding as it installs, so it comes after
+    the driver. The two flags let npm 12 fetch the binding's git dependency
+    and run its build; older npm versions need neither. On macOS, the build
+    also needs [macFUSE's library linked](/typescript/setup/fuse#install)
+    first.
   </Step>
   <Step title="Give the mount a folder">
     ```yaml workspace.yaml
