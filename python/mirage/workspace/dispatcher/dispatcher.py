@@ -1873,6 +1873,11 @@ class Dispatcher:
         prune = name == "files_containing" and kwargs.pop("prune", False)
         grouped = name == "search_files"
         search_prune = grouped and bool(kwargs.pop("prune", False))
+        # A policy installed during admission or mount setup must also
+        # invalidate permission to skip omitted files.
+        search_policy_generation = (
+            self._namespace.registry.policies.generation if grouped else None
+        )
         seat: WriteSeat | None = kwargs.pop("batch", None)
         stream = name == "read" and bool(kwargs.pop("stream", False))
         direct = name == "read" and bool(kwargs.pop("direct", False))
@@ -2115,12 +2120,13 @@ class Dispatcher:
             return _seen_held(
                 stage, call, _unfollowed(call, served)
             ), IOResult()
-        if grouped:
+        if search_policy_generation is not None:
             return (
                 await self._search_batch(
                     call,
                     mount,
                     search_prune,
+                    search_policy_generation,
                     lambda: self._perform(
                         name, kwargs, caller, call, mount, boundary, mark
                     ),
@@ -2139,6 +2145,7 @@ class Dispatcher:
         call: _Call,
         mount: MountEntry,
         prune: bool,
+        policy_generation: int,
         collect: Callable[[], Awaitable[list[FileEntry] | None]],
     ) -> SearchBatch | None:
         """Capture freshness before running the mount's grouped search."""
@@ -2148,7 +2155,6 @@ class Dispatcher:
         count = changes.count
         links = self._namespace.symlink_targets()
         policies = self._namespace.registry.policies
-        policy_generation = policies.generation
         result = await collect()
         if result is None or self._namespace.try_mount_for(scope) is not mount:
             return None

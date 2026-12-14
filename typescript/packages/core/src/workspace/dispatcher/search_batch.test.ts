@@ -206,35 +206,49 @@ it('expires a contradictory listing after serving a search hit', async () => {
   }
 })
 
-it('discards a hit changed during postVfs', async () => {
-  const mount = new IndexedRAM([hit('/db/a', 'a')])
-  mount.store.files.set('/a', encode('apple'))
-  const ws = new Workspace({ '/db': [mount, MountMode.WRITE] })
-  try {
-    await setCurrentSession(new SessionState({ sessionId: 'search' }), async () => {
-      const batch = await search(ws, '/db')
-      const missed = PathSpec.fromStrPath('/db/b')
-      expect(batch.coversTree && batch.candidatesCurrent(missed)).toBe(true)
-      ws.policies.add({
-        async postVfs(ctx) {
-          if (ctx.call.name === 'read') {
-            mount.store.files.set('/a', encode('changed'))
-            await ws.notify(
-              new FileEvent({ kind: FileChangeKind.UPDATE, path: ctx.path, timestamp: new Date() }),
-            )
-          }
-          return null
-        },
+it.each([true, false])(
+  'discards a hit changed during postVfs (registered during setup: %s)',
+  async (duringSetup) => {
+    const mount = new IndexedRAM([hit('/db/a', 'a')])
+    mount.store.files.set('/a', encode('apple'))
+    const ws = new Workspace({ '/db': [mount, MountMode.WRITE] })
+    try {
+      await setCurrentSession(new SessionState({ sessionId: 'search' }), async () => {
+        const registerPolicy = () => {
+          ws.policies.add({
+            async postVfs(ctx) {
+              if (ctx.call.name === 'read') {
+                mount.store.files.set('/a', encode('changed'))
+                await ws.notify(
+                  new FileEvent({
+                    kind: FileChangeKind.UPDATE,
+                    path: ctx.path,
+                    timestamp: new Date(),
+                  }),
+                )
+              }
+              return null
+            },
+          })
+          return Promise.resolve()
+        }
+        if (duringSetup) ws.namespace.mountFor('/db').beforeUse = registerPolicy
+        const batch = await search(ws, '/db')
+        const missed = PathSpec.fromStrPath('/db/b')
+        if (!duringSetup) {
+          expect(batch.coversTree && batch.candidatesCurrent(missed)).toBe(true)
+          await registerPolicy()
+        }
+        expect(batch.coversTree).toBe(false)
+        expect(batch.candidatesCurrent(missed)).toBe(false)
+        await expect(batch.read(PathSpec.fromStrPath('/db/a'))).resolves.toBeNull()
+        expect(mount.store.files.get('/a')).toEqual(encode('changed'))
       })
-      expect(batch.coversTree).toBe(false)
-      expect(batch.candidatesCurrent(missed)).toBe(false)
-      await expect(batch.read(PathSpec.fromStrPath('/db/a'))).resolves.toBeNull()
-      expect(mount.store.files.get('/a')).toEqual(encode('changed'))
-    })
-  } finally {
-    await ws.close()
-  }
-})
+    } finally {
+      await ws.close()
+    }
+  },
+)
 
 it.each(['rg', 'grep -r'])('%s observes writes during candidate collection', async (command) => {
   const mount = new IndexedRAM([hit('/db/a', 'a', 'apple OLD\n')])

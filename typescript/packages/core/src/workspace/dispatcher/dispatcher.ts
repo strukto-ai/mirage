@@ -1402,6 +1402,9 @@ export class Dispatcher {
     const prune = name === 'files_containing' && kwargs?.prune === true
     const grouped = name === 'search_files'
     const searchPrune = grouped && kwargs?.prune === true
+    // A policy installed during admission or mount setup must also
+    // invalidate permission to skip omitted files.
+    const searchPolicyGeneration = grouped ? this.policies.generation : null
     if (prune || (grouped && kwargs !== undefined && 'prune' in kwargs)) {
       kwargs = { ...kwargs }
       delete kwargs.prune
@@ -1660,9 +1663,9 @@ export class Dispatcher {
     }
     const cached = await this.serveCached(call, mount, boundary, mark)
     if (cached !== null) return [seenHeld(stage, call, unfollowed(call, cached)), new IOResult()]
-    if (grouped)
+    if (searchPolicyGeneration !== null)
       return [
-        await this.searchBatch(call, mount, searchPrune, () =>
+        await this.searchBatch(call, mount, searchPrune, searchPolicyGeneration, () =>
           this.perform(name, call, mount, vfs, scope, mode, boundary, mark),
         ),
         new IOResult(),
@@ -1677,6 +1680,7 @@ export class Dispatcher {
     call: Call,
     mount: MountEntry,
     prune: boolean,
+    policyGeneration: number,
     collect: () => Promise<unknown>,
   ): Promise<SearchBatch | null> {
     const scope = call.path.virtual
@@ -1685,7 +1689,6 @@ export class Dispatcher {
     const count = changes.count
     const links = this.namespace.symlinkTargets()
     const searcher = (call.caller ?? currentCaller()).session
-    const policyGeneration = this.policies.generation
     const result = (await collect()) as FileEntry[] | null
     if (result === null || this.namespace.tryMountFor(scope) !== mount) return null
 

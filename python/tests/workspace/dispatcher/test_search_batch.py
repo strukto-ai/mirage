@@ -215,7 +215,10 @@ async def test_search_hit_expires_a_contradictory_listing() -> None:
 
 
 @pytest.mark.asyncio
-async def test_search_discards_a_hit_changed_during_post_vfs() -> None:
+@pytest.mark.parametrize("during_setup", [True, False])
+async def test_search_discards_a_hit_changed_during_post_vfs(
+    during_setup: bool,
+) -> None:
     mount = IndexedRAM([hit("/db/a", "a")])
     mount._store.files["/a"] = b"apple"
     ws = Workspace({"/db": (mount, MountMode.WRITE)})
@@ -233,12 +236,18 @@ async def test_search_discards_a_hit_changed_during_post_vfs() -> None:
                     )
                 )
 
+    async def register_policy() -> None:
+        ws.policies.add(ChangeOnRead())
+
+    if during_setup:
+        ws._registry.mount_for("/db").before_use = register_policy
     token = set_current_session(SessionState(session_id="search"))
     try:
         batch = await search(ws, "/db")
         missed = PathSpec.from_str_path("/db/b")
-        assert batch.covers_tree and batch.candidates_current(missed)
-        ws.policies.add(ChangeOnRead())
+        if not during_setup:
+            assert batch.covers_tree and batch.candidates_current(missed)
+            await register_policy()
         assert not batch.covers_tree and not batch.candidates_current(missed)
         assert await batch.read(path) is None
         assert mount._store.files["/a"] == b"changed"
