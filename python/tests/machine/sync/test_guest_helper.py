@@ -457,3 +457,12 @@ async def test_finds_a_guest_put_in_the_machine_home(host):
     assert await locate_guest(host.machine) == GuestInstall(
         str(home / ".mirage/bin/mirage-fuse"), str(home / ".mirage/sync")
     )
+
+
+@pytest.mark.asyncio
+async def test_drops_a_transfer_it_uploaded(host):
+    transfer = await host.helper.upload(b"part")
+    folder = Path(host.install.home) / "transfers" / transfer.id
+    assert folder.is_dir()
+    await host.helper.drop_transfer(transfer.id)
+    assert not folder.exists()

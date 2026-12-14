@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+from dataclasses import asdict
 from typing import Any
 
 from mirage.machine.constants import PROCESS
@@ -79,7 +80,7 @@ def supervisor_argv(
         body["discard_attempt"] = {"attempt": attempt, "sha256": sha256}
     if request.patch is not None:
         base, archive = request.patch
-        body["patch"] = {"base": base, "archive": archive.wire()}
+        body["patch"] = {"base": base, "archive": asdict(archive)}
     if request.freeze_ms is not None:
         body["freeze_ms"] = request.freeze_ms
     if run.group:

@@ -132,7 +132,7 @@ export function sealedOf(value: unknown): SealedCapture {
     exit: nullableCountOf(object, 'exit'),
     proof,
     blockers: listOf(object, 'blockers'),
-    carry: object.carry === null ? null : transferOf(object.carry),
+    carry: object.carry == null ? null : transferOf(object.carry),
     scratch: textsOf(object, 'scratch'),
     excluded: textsOf(object, 'excluded'),
   }
@@ -141,7 +141,7 @@ export function sealedOf(value: unknown): SealedCapture {
 /** One replica's record. */
 export function rootOf(value: unknown): GuestRoot {
   const object = objectOf(value, 'replica')
-  const sealed = object.sealed === null ? null : objectOf(object.sealed, 'seal')
+  const sealed = object.sealed == null ? null : objectOf(object.sealed, 'seal')
   return {
     root: textOf(object, 'root'),
     path: textOf(object, 'path'),
@@ -152,7 +152,7 @@ export function rootOf(value: unknown): GuestRoot {
       sealed === null
         ? null
         : { attempt: textOf(sealed, 'attempt'), sha256: textOf(sealed, 'sha256') },
-    armed: object.armed === null ? null : textOf(object, 'armed'),
+    armed: object.armed == null ? null : textOf(object, 'armed'),
     execActive: object.exec_active === true,
   }
 }
@@ -225,7 +225,7 @@ export class GuestHelper {
     const record = listOf(reply, 'roots')[0]
     if (record === undefined) return null
     const claim = objectOf(record, 'replica').claim
-    if (claim === null) return null
+    if (claim == null) return null
     const known = GUEST_CLAIMS.find((name) => name === claim)
     if (known === undefined) throw new GuestProtocolError('claim is not a known claim')
     return known
@@ -341,7 +341,7 @@ export class GuestHelper {
 
   /** Remove transfer `id` from the guest. */
   async dropTransfer(id: string, signal?: AbortSignal): Promise<void> {
-    await this.request('drop_transfer', { id }, signal)
+    await this.request('drop_transfer', {}, signal, id)
   }
 
   /** Upload `source` as a new transfer, in parts, and return its reference. */
@@ -360,7 +360,11 @@ export class GuestHelper {
       if (size === 0) throw new GuestProtocolError('a transfer cannot be empty')
       return { id, parts, size, sha256: digest.digest() }
     } catch (error) {
-      if (parts > 0) await this.dropTransfer(id).catch(() => undefined)
+      if (parts > 0) {
+        await this.dropTransfer(id).catch((cause: unknown) => {
+          logger.debug?.(`could not drop transfer ${id}: ${String(cause)}`)
+        })
+      }
       throw error
     } finally {
       digest.close()

@@ -65,15 +65,6 @@ class GuestTransfer:
     size: int
     sha256: str
 
-    def wire(self) -> dict[str, Any]:
-        """The reference as the guest reads it."""
-        return {
-            "id": self.id,
-            "parts": self.parts,
-            "size": self.size,
-            "sha256": self.sha256,
-        }
-
 
 @dataclass(frozen=True, slots=True)
 class SealedCapture:

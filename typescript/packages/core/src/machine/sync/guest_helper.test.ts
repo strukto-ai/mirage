@@ -337,6 +337,14 @@ describe.skipIf(!built)('a supervised run on a local machine', () => {
     await host.helper.dropRoot(replica)
   })
 
+  it('drops a transfer it uploaded', async () => {
+    const transfer = await host.helper.upload(new TextEncoder().encode('part'))
+    const folder = join(host.install.home, 'transfers', transfer.id)
+    expect(existsSync(folder)).toBe(true)
+    await host.helper.dropTransfer(transfer.id)
+    expect(existsSync(folder)).toBe(false)
+  })
+
   it('reports a refusal from pre before the program runs', async () => {
     const spent = await host.armed('r1')
     await host.run('r1', 'true', spent)

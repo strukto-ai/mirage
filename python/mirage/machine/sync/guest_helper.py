@@ -17,6 +17,7 @@ import json
 import logging
 import uuid
 from collections.abc import AsyncIterator, Mapping
+from dataclasses import asdict
 from typing import Any, Literal, cast
 
 from mirage.io.stream import rechunk
@@ -370,7 +371,7 @@ class GuestHelper:
                     "path": path,
                     "incarnation": incarnation,
                     "revision": revision,
-                    "archive": archive.wire(),
+                    "archive": asdict(archive),
                 },
             )
         )
@@ -488,7 +489,7 @@ class GuestHelper:
         Args:
             id (str): the transfer.
         """
-        await self._request("drop_transfer", {"id": id})
+        await self._request("drop_transfer", id=id)
 
     async def upload(self, source: ByteSource) -> GuestTransfer:
         """Upload ``source`` as a new transfer, in parts, and return its

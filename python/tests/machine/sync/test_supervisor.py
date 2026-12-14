@@ -102,7 +102,15 @@ def test_sends_what_the_run_settles_before_its_program():
     } == {
         "ack": {"attempt": "r0", "sha256": "b" * 64, "revision": 6},
         "discard_attempt": {"attempt": "q0", "sha256": "c" * 64},
-        "patch": {"base": 6, "archive": ARCHIVE.wire()},
+        "patch": {
+            "base": 6,
+            "archive": {
+                "id": "x1",
+                "parts": 1,
+                "size": 10,
+                "sha256": "a" * 64,
+            },
+        },
         "freeze_ms": 250,
         "group": "/cg/t1/n1",
         "umask": "0022",
