@@ -349,6 +349,31 @@ describe('the server API in workerd', () => {
     expect([ran.exit_code, ran.stdout]).toEqual([0, '8\n'])
   })
 
+  // Monty does not wait for a reader, so what a program has printed and its
+  // reader has not taken counts against max_memory. A Worker has no process
+  // to stop, so the program runs to its end with its later prints dropped,
+  // and still ends as one out of memory does.
+  it('ends a python3 that prints past max_memory as out of memory', async () => {
+    await call('POST', '/v1/workspaces', {
+      id: 'flood',
+      config: {
+        mounts: { '/': { vfs: 'ram' } },
+        mode: 'exec',
+        max_memory: '8MB',
+        machines: { py: { provider: 'in_process', runtime: 'monty' } },
+      },
+    })
+    const ran = await shell(
+      'flood',
+      'python3 -c \'for i in range(400): print("x" * 100000)\' | sleep 1; echo "${PIPESTATUS[0]}"',
+    )
+    expect([ran.exit_code, ran.stdout, ran.stderr]).toEqual([
+      0,
+      '1\n',
+      'MemoryError: memory exhausted\n',
+    ])
+  })
+
   it('runs no interpreter a config does not name, and refuses QuickJS and a remote Monty', async () => {
     const config = { mounts: { '/': { vfs: 'ram' } }, mode: 'exec' }
     await call('POST', '/v1/workspaces', { id: 'nojs', config })

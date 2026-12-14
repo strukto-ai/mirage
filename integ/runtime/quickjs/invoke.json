@@ -210,7 +210,7 @@
     },
     {
       "id": "a_max_memory_below_its_start_refuses_the_run",
-      "note": "QuickJS starts on 4 wasm pages (256 KiB), so a workspace with less left refuses the run rather than lending it more.",
+      "note": "QuickJS starts on 35 wasm pages (2240 KiB), so a workspace with less left refuses the run rather than lending it more.",
       "world": {
         "machines": {
           "quickjs": {

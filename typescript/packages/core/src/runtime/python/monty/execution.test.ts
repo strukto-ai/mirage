@@ -14,6 +14,7 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { CommandTimeoutError } from '../../../errors/types.ts'
+import { MemoryBudget, runWithMemory } from '../../../io/memory.ts'
 import { FileStat, FileType, PathSpec } from '../../../types.ts'
 import { filesOver } from '../../../../tests/runtime/fixtures/bridge.ts'
 import { PrefixResolver } from '../../resolver.ts'
@@ -367,6 +368,67 @@ describe('MontyExecution.run', () => {
       stop.abort()
       const result = await run
       expect(result.exitCode).toBe(1)
+    } finally {
+      await execution.close()
+    }
+  }, 30_000)
+
+  // A reader that falls behind holds nothing back, so the prints it has not
+  // taken count against the workspace's memory room. The run ends as a
+  // program out of memory does: its worker is stopped, so a program that
+  // never ends does, and the write its sink still holds is not waited for.
+  it('ends a run that prints past the memory room as out of memory', async () => {
+    const execution = new MontyExecution()
+    let taken = 0
+    const output = (): Promise<void> => {
+      taken += 1
+      return new Promise<void>(() => undefined)
+    }
+    let said = ''
+    const errors = (data: Uint8Array): Promise<void> => {
+      said += new TextDecoder().decode(data)
+      return Promise.resolve()
+    }
+    try {
+      const result = await runWithMemory(new MemoryBudget(8 << 20, () => 0), () =>
+        execution.run(
+          { code: 'while True:\n    print("x" * 100000)\n', args: [], stdin: null },
+          { stdin: null, flags: {}, cwd: PathSpec.fromStrPath('/') },
+          null,
+          output,
+          errors,
+        ),
+      )
+      expect(result.exitCode).toBe(1)
+      expect(said).toBe('MemoryError: memory exhausted\n')
+      expect(taken).toBe(1)
+    } finally {
+      await execution.close()
+    }
+  }, 30_000)
+
+  // What a sink has taken no longer counts: a reader that keeps up prints
+  // many times the room.
+  it('prints many times the memory room to a reader that keeps up', async () => {
+    const execution = new MontyExecution()
+    let taken = 0
+    const output = (data: Uint8Array): Promise<void> => {
+      taken += data.length
+      return Promise.resolve()
+    }
+    const code = 'import os\nfor i in range(40):\n    print("x" * 999999)\n    os.getenv("X")\n'
+    try {
+      const result = await runWithMemory(new MemoryBudget(8 << 20, () => 0), () =>
+        execution.run(
+          { code, args: [], stdin: null },
+          { stdin: null, flags: {}, cwd: PathSpec.fromStrPath('/') },
+          null,
+          output,
+          () => Promise.resolve(),
+        ),
+      )
+      expect(result.exitCode).toBe(0)
+      expect(taken).toBe(40_000_000)
     } finally {
       await execution.close()
     }

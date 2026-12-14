@@ -17,6 +17,8 @@ import threading
 
 import pytest
 
+from mirage.io.errors import MemoryExhausted
+from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.runtime.python.monty import execution as monty_execution
 from mirage.runtime.python.monty.execution import (
     CompileError,
@@ -291,6 +293,92 @@ async def test_a_write_that_fails_drops_the_rest_and_end_reports_it():
     prints("stdout", "3\n")
     await prints.stop()
     assert taken == [b"1\n"]
+
+
+# A reader that falls behind holds nothing back, so the prints it has
+# not taken count against the workspace's memory room: the write that
+# passes it raises and the rest are dropped, the held one included.
+@pytest.mark.asyncio
+async def test_a_write_past_the_memory_room_raises_and_drops_the_rest():
+    entered = asyncio.Event()
+    taken: list[bytes] = []
+
+    async def output(data: bytes) -> None:
+        taken.append(data)
+        entered.set()
+        await asyncio.Event().wait()
+
+    async def fill() -> monty_execution._Prints:
+        prints = monty_execution._Prints(output, _no_errors)
+        prints("stdout", "a" * 40)
+        await entered.wait()
+        prints("stdout", "b" * 60)
+        assert prints.exhausted is None
+        with pytest.raises(MemoryExhausted):
+            prints("stdout", "c")
+        return prints
+
+    prints = await run_with_memory(MemoryBudget(100, lambda: 0), fill())
+    assert isinstance(prints.exhausted, MemoryExhausted)
+    prints("stdout", "late")
+    await asyncio.wait_for(prints.stop(), 30)
+    assert taken == [b"a" * 40]
+
+
+# What a sink has taken no longer counts: a reader that keeps up prints
+# many times the room.
+@pytest.mark.asyncio
+async def test_prints_a_sink_has_taken_leave_the_memory_room():
+    taken = 0
+
+    async def output(data: bytes) -> None:
+        nonlocal taken
+        taken += len(data)
+
+    async def fill() -> None:
+        prints = monty_execution._Prints(output, _no_errors)
+        for _ in range(50):
+            prints("stdout", "x" * 80)
+            await asyncio.sleep(0)
+        await prints.end()
+        assert prints.exhausted is None
+
+    await run_with_memory(MemoryBudget(100, lambda: 0), fill())
+    assert taken == 4000
+
+
+# The run itself ends as a program out of memory does: its worker is
+# stopped, so a program that never ends does, and the write its sink
+# still holds is not waited for.
+@pytest.mark.asyncio
+async def test_a_run_printing_past_the_memory_room_ends_out_of_memory():
+    execution = MontyExecution()
+    taken: list[bytes] = []
+    said: list[bytes] = []
+
+    async def output(data: bytes) -> None:
+        taken.append(data)
+        await asyncio.Event().wait()
+
+    async def errors(data: bytes) -> None:
+        said.append(data)
+
+    code = 'while True:\n    print("x" * 100000)\n'
+    try:
+        result = await asyncio.wait_for(
+            run_with_memory(
+                MemoryBudget(8 << 20, lambda: 0),
+                execution.run(
+                    Program(code=code), None, MontyFs(None, {}), output, errors
+                ),
+            ),
+            30,
+        )
+        assert result.exit_code == 1
+        assert b"".join(said) == b"MemoryError: memory exhausted\n"
+        assert len(taken) == 1
+    finally:
+        await execution.close()
 
 
 @pytest.mark.asyncio

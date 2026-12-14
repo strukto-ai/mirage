@@ -27,7 +27,8 @@ from typing import Any
 
 from mirage.concurrency.limiter import owned_task
 from mirage.context.session_context import current_caller
-from mirage.io.memory import memory_room
+from mirage.io.errors import MemoryExhausted
+from mirage.io.memory import memory_budget, memory_room
 from mirage.io.types import materialize
 from mirage.runtime.python.execution import main_filename
 from mirage.runtime.python.monty.constants import (
@@ -288,7 +289,14 @@ class MontyExecution:
                 code = 1
                 said = self._error_message(exc)
                 note = f"{self.name}: remote server: {said}\n".encode()
-            await prints.end()
+            if prints.exhausted is None:
+                await prints.end()
+            else:
+                # The run ends as a program out of memory does, whatever
+                # stopping its worker made of the feed.
+                await prints.stop()
+                code = 1
+                note = f"MemoryError: {prints.exhausted}\n".encode()
         except BaseException:
             await prints.stop()
             raise
@@ -376,11 +384,25 @@ class MontyExecution:
                 # and pool teardown would block on it uninterruptibly.
                 worker_pid = session.worker_pid
                 let_go = hold_worker(worker_pid)
+
+                def printed(stream: str, text: str) -> None:
+                    # Monty goes on printing whatever its callback
+                    # raises, so the write that passes the memory room
+                    # stops the worker here.
+                    try:
+                        prints(stream, text)
+                    except MemoryExhausted:
+                        logger.debug(
+                            "monty worker %s printed past the memory room",
+                            worker_pid,
+                        )
+                        _kill_worker(worker_pid)
+
                 try:
                     await session.feed_run(
                         program.code,
                         inputs=inputs,
-                        print_callback=prints,
+                        print_callback=printed,
                         cwd=start,
                         os=fs,
                         external_lookup=(
@@ -481,18 +503,28 @@ class _Prints:
 
     Monty calls back on the loop without waiting, so a write is queued
     and one task hands the queue on in order; the first write that fails
-    drops the rest, and ``end`` reports it. ``stop`` cancels that task
-    when the run is cancelled, so no write outlives the run, however many
-    are queued.
+    drops the rest, and ``end`` reports it. A reader that falls behind
+    holds nothing back, so what is queued counts against the memory room
+    of the workspace the run began in, as any object a command builds
+    does: the write that passes it raises and drops the rest. ``stop``
+    cancels that task when the run is cancelled, so no write outlives
+    the run, however many are queued.
 
     Args:
         output (OutputFn): where stdout goes.
         errors (OutputFn): where stderr goes.
+
+    Attributes:
+        exhausted (MemoryExhausted | None): what the write that passed
+            the memory room raised, None while the queue has fitted.
     """
 
     def __init__(self, output: OutputFn, errors: OutputFn) -> None:
         self._sinks = {"stdout": output, "stderr": errors}
         self._queued: deque[tuple[OutputFn, bytes]] = deque()
+        self._held = 0
+        self._budget = memory_budget()
+        self.exhausted: MemoryExhausted | None = None
         self._writing: asyncio.Task[None] | None = None
         self._stopped = False
 
@@ -503,7 +535,13 @@ class _Prints:
             return
         if self._stopped:
             return
-        self._queued.append((sink, text.encode()))
+        data = text.encode()
+        self._held += len(data)
+        if self._budget is not None and self._held > self._budget.room():
+            self.exhausted = MemoryExhausted()
+            self._drop()
+            raise self.exhausted
+        self._queued.append((sink, data))
         if self._writing is None or self._writing.done():
             self._writing = asyncio.ensure_future(self._hand_on())
 
@@ -512,6 +550,7 @@ class _Prints:
             while self._queued:
                 sink, data = self._queued.popleft()
                 await sink(data)
+                self._held -= len(data)
         except BaseException:
             self._drop()
             raise
