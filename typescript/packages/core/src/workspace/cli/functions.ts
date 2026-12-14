@@ -72,6 +72,9 @@ export class CLIFunction {
    * @param inputSchema the JSON schema of the one object it takes.
    * @param lower the words that object becomes after `words`; throws for
    *   one it cannot spell.
+   * @param opening the words the line opens with in place of `words`, each
+   *   command's own options after its word, for a subcommand under commands
+   *   that take options; null when none does.
    */
   constructor(
     readonly name: string,
@@ -79,11 +82,13 @@ export class CLIFunction {
     readonly description: string,
     readonly inputSchema: Readonly<Record<string, JsonValue>>,
     readonly lower: (given: Readonly<Record<string, JsonValue>>) => string[],
+    readonly opening: ((given: Readonly<Record<string, JsonValue>>) => string[]) | null = null,
   ) {}
 
   /** The shell line a call with `given` runs; throws for an argument the subcommand cannot take. */
   line(given: Readonly<Record<string, JsonValue>>): string {
-    return shellJoin([...this.words, ...this.lower(given)])
+    const opening = this.opening === null ? this.words : this.opening(given)
+    return shellJoin([...opening, ...this.lower(given)])
   }
 }
 
@@ -248,16 +253,22 @@ export function takesProperties(leaf: CommandSpec): boolean {
  * property per option, named as its long spelling reads with underscores,
  * and one per operand, named in lower case. A boolean option is true or
  * false, its `--no-` twin false; one that repeats and an operand that takes
- * several are lists. Mirrors Python's `spec_function`.
+ * several are lists. An option of a command above it is a property too,
+ * unless the subcommand or a nearer command has one of the same name, and
+ * goes after that command's own word, as each command reads its options
+ * before the word that names the next. Mirrors Python's `spec_function`.
  *
  * @param name what a program calls it by.
  * @param words the words its line opens with.
  * @param spec the subcommand, one `takesProperties` holds for.
+ * @param parents the commands above it, the root first, one for each of
+ *   `words` before its last.
  */
 export function specFunction(
   name: string,
   words: readonly string[],
   spec: CommandSpec,
+  parents: readonly CommandSpec[] = [],
 ): CLIFunction {
   const options = new Set(
     spec.arguments.map(argumentDest).filter((spelled) => spelled.startsWith('-')),
@@ -328,13 +339,69 @@ export function specFunction(
       required: false,
     })
   }
+  const lower = (given: Readonly<Record<string, JsonValue>>): string[] =>
+    flagWords(inputs, switches, operands, given)
+  const levels = parents.map(optionsOf)
+  const owned = new Map<string, number>()
+  for (let index = levels.length - 1; index >= 0; index -= 1) {
+    const level = levels[index]
+    if (level === undefined || level === null) continue
+    const shown = level.inputSchema.properties
+    const wanted = level.inputSchema.required
+    const own = typeof shown === 'object' && shown !== null && !Array.isArray(shown) ? shown : {}
+    for (const [key, schema] of Object.entries(own)) {
+      if (Object.hasOwn(properties, key)) continue
+      properties[key] = schema
+      owned.set(key, index)
+      if (Array.isArray(wanted) && wanted.includes(key)) required.push(key)
+    }
+  }
   return new CLIFunction(
     name,
     words,
     spec.description ?? '',
     { type: 'object', properties, ...(required.length > 0 ? { required } : {}) },
-    (given) => flagWords(inputs, switches, operands, given),
+    owned.size > 0 ? (given) => lower(unowned(owned, given)) : lower,
+    owned.size > 0 ? (given) => opened(words, levels, owned, given) : null,
   )
+}
+
+function optionsOf(parent: CommandSpec): CLIFunction | null {
+  const init: CommandSpecInit = parent
+  const own = new CommandSpec({
+    ...init,
+    subcommands: [],
+    arguments: parent.arguments.filter((argument) => argumentDest(argument).startsWith('-')),
+  })
+  if (own.arguments.length === 0 || !takesProperties(own)) return null
+  return specFunction('', [], own)
+}
+
+function unowned(
+  owned: ReadonlyMap<string, number>,
+  given: Readonly<Record<string, JsonValue>>,
+): Record<string, JsonValue> {
+  return Object.fromEntries(Object.entries(given).filter(([key]) => !owned.has(key)))
+}
+
+function opened(
+  words: readonly string[],
+  levels: readonly (CLIFunction | null)[],
+  owned: ReadonlyMap<string, number>,
+  given: Readonly<Record<string, JsonValue>>,
+): string[] {
+  const out: string[] = []
+  words.forEach((word, index) => {
+    out.push(word)
+    const level = levels[index] ?? null
+    if (level !== null)
+      out.push(
+        ...level.lower(
+          Object.fromEntries(Object.entries(given).filter(([key]) => owned.get(key) === index)),
+        ),
+      )
+  })
+  return out
 }
 
 /**
@@ -411,10 +478,22 @@ export function functionsOf(install: CLIInstall): CLIFunction[] {
     found.push(
       ownsArgv(cli) || !takesProperties(leaf)
         ? new CLIFunction(name, words, leaf.description ?? '', WORDS_SCHEMA, typedWords)
-        : specFunction(name, words, leaf),
+        : specFunction(name, words, leaf, parentsOf(cli.spec, path)),
     )
   }
   return found
+}
+
+function parentsOf(root: CommandSpec, path: readonly string[]): CommandSpec[] {
+  const chain: CommandSpec[] = []
+  let node = root
+  for (const verb of path) {
+    chain.push(node)
+    const next = node.subcommands.find((child) => child.name === verb)
+    if (next === undefined) break
+    node = next
+  }
+  return chain
 }
 
 /**

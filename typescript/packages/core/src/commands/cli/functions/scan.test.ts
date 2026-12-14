@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { FunctionsError } from './errors.ts'
-import { scan, schemaOf } from './scan.ts'
+import { headerColon, scan, schemaOf } from './scan.ts'
 
 const SOURCE = `RATES = {"standard": 5, "express": 15}
 
@@ -177,5 +177,21 @@ describe('scan', () => {
       required: ['key'],
     })
     expect([phantom?.name, phantom?.description]).toEqual(['phantom', 'The real one.'])
+  })
+
+  it('does not end a header at a colon inside its return annotation', () => {
+    const source = [
+      'from typing import Annotated',
+      '',
+      '',
+      'def f() -> Annotated[str, {"x": 1}]:',
+      '    """F."""',
+      '    return "ok"',
+      '',
+    ].join('\n')
+    const [found] = scan(source)
+    expect([found?.name, found?.description]).toEqual(['f', 'F.'])
+    expect(headerColon('x) -> dict[str, int]: y', 2)).toBe(20)
+    expect(headerColon('x) -> int', 2)).toBe(-1)
   })
 })

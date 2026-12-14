@@ -212,11 +212,14 @@ Every subcommand of every installed CLI, whatever it was built from:
 A call to an MCP tool, an operation or a function sends its arguments as
 given: an empty list goes as the option's `--no-` spelling, such as
 `--no-labels`, and `None` (`null` in JavaScript) as a JSON option's `null`.
-A key left out is not sent.
+A key left out is not sent. In Python, an argument JSON cannot hold as it
+is, such as a set, `NaN` or a key that is not a string, raises `TypeError`
+before the call runs.
 
 For a hand-written CLI, an option's key is its long name with underscores
-and an operand's is its name in lower case. A boolean option takes `true`
-or `false`, and one that repeats takes a list:
+and an operand's is its name in lower case. An option of a parent command
+is a key too, and the line gives it before that command's next word. A
+boolean option takes `true` or `false`, and one that repeats takes a list:
 
 ```python
 await mcp__gh__pr_list(state="open", draft=False, json="number,title", limit=5)
@@ -368,8 +371,9 @@ mirage workspace tools code_execute quickjs -w demo < second.js
 ```
 
 - A value is kept as JSON, so changing the copy a program loaded leaves the
-  stored one as it was. A value JSON cannot hold, such as a function or
-  `NaN`, is refused with a `TypeError`.
+  stored one as it was, and a tuple comes back as a list. A value JSON
+  cannot hold as it is, such as a function, `NaN` or a key that is not a
+  string, is refused with a `TypeError`.
 - A session's values hold at most the workspace's `max_env` bytes of JSON,
   2 MiB by default. Past it `store` raises `ValueError` in Python and throws
   `RangeError` in JavaScript.
@@ -446,6 +450,9 @@ the tool in the same process:
   error.
 - Calls inside one `node` program run one at a time, in the order made.
   `Promise.all` over several still resolves.
+- Each call runs one process deeper than the program that made it. A call
+  past 16 levels, such as one from a functions file's function that keeps
+  calling itself, fails with `process nesting limit (16) reached`.
 - Of Codex's helpers, `text`, `exit`, `store` and `load` are offered;
   `image`, `audio`, `generatedImage`, `notify` and `yield_control` are not.
   Claude Code's variables that outlive a call are not either: `store` keeps

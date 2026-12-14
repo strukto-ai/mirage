@@ -79,6 +79,10 @@ class CLIFunction:
         lower (Callable[[Mapping[str, JsonValue]], list[str]]): the words
             that object becomes after ``words``; raises ``ValueError`` for
             one it cannot spell.
+        opening (Callable[[Mapping[str, JsonValue]], list[str]] | None):
+            the words the line opens with in place of ``words``, each
+            command's own options after its word, for a subcommand under
+            commands that take options; None when none does.
     """
 
     name: str
@@ -86,6 +90,7 @@ class CLIFunction:
     description: str
     input_schema: Mapping[str, JsonValue]
     lower: Callable[[Mapping[str, JsonValue]], list[str]]
+    opening: Callable[[Mapping[str, JsonValue]], list[str]] | None = None
 
     def line(self, arguments: Mapping[str, JsonValue]) -> str:
         """The shell line a call with ``arguments`` runs.
@@ -96,7 +101,10 @@ class CLIFunction:
         Raises:
             ValueError: an argument the subcommand cannot take.
         """
-        return shell_join([*self.words, *self.lower(arguments)])
+        opening = (
+            self.words if self.opening is None else self.opening(arguments)
+        )
+        return shell_join([*opening, *self.lower(arguments)])
 
 
 def identifier(*parts: str) -> str:
@@ -289,19 +297,27 @@ def takes_properties(leaf: CommandSpec) -> bool:
 
 
 def spec_function(
-    name: str, words: tuple[str, ...], spec: CommandSpec
+    name: str,
+    words: tuple[str, ...],
+    spec: CommandSpec,
+    parents: Sequence[CommandSpec] = (),
 ) -> CLIFunction:
     """A subcommand that parses its line through its spec, as a function:
     one property per option, named as its long spelling reads with
     underscores, and one per operand, named in lower case. A boolean
     option is true or false, its ``--no-`` twin false; one that repeats
-    and an operand that takes several are lists.
+    and an operand that takes several are lists. An option of a command
+    above it is a property too, unless the subcommand or a nearer command
+    has one of the same name, and goes after that command's own word, as
+    each command reads its options before the word that names the next.
 
     Args:
         name (str): what a program calls it by.
         words (tuple[str, ...]): the words its line opens with.
         spec (CommandSpec): the subcommand, one ``takes_properties``
             holds for.
+        parents (Sequence[CommandSpec]): the commands above it, the root
+            first, one for each of ``words`` before its last.
     """
     options = {
         argument_dest(argument): argument
@@ -354,6 +370,24 @@ def spec_function(
         if argument.required:
             required.append(key)
         inputs.append(FlagInput(spelled, key, kind, many))
+    lower = functools.partial(
+        flag_words, tuple(inputs), switches, tuple(operands)
+    )
+    levels = [_options_of(parent) for parent in parents]
+    owned: dict[str, int] = {}
+    for index in reversed(range(len(levels))):
+        level = levels[index]
+        if level is None:
+            continue
+        shown = level.input_schema.get("properties")
+        wanted = level.input_schema.get("required")
+        for key, schema in (shown if isinstance(shown, dict) else {}).items():
+            if key in properties:
+                continue
+            properties[key] = schema
+            owned[key] = index
+            if isinstance(wanted, list) and key in wanted:
+                required.append(key)
     return CLIFunction(
         name,
         words,
@@ -363,10 +397,55 @@ def spec_function(
             "properties": properties,
             **({"required": required} if required else {}),
         },
-        functools.partial(
-            flag_words, tuple(inputs), switches, tuple(operands)
+        functools.partial(_unowned, frozenset(owned), lower)
+        if owned
+        else lower,
+        (
+            functools.partial(_opened, words, tuple(levels), owned)
+            if owned
+            else None
         ),
     )
+
+
+def _options_of(parent: CommandSpec) -> CLIFunction | None:
+    own = replace(
+        parent,
+        subcommands=(),
+        arguments=tuple(
+            argument
+            for argument in parent.arguments
+            if argument_dest(argument).startswith("-")
+        ),
+    )
+    if not own.arguments or not takes_properties(own):
+        return None
+    return spec_function("", (), own)
+
+
+def _unowned(
+    owned: frozenset[str],
+    lower: Callable[[Mapping[str, JsonValue]], list[str]],
+    arguments: Mapping[str, JsonValue],
+) -> list[str]:
+    return lower({k: v for k, v in arguments.items() if k not in owned})
+
+
+def _opened(
+    words: tuple[str, ...],
+    levels: tuple[CLIFunction | None, ...],
+    owned: Mapping[str, int],
+    arguments: Mapping[str, JsonValue],
+) -> list[str]:
+    opened: list[str] = []
+    for index, word in enumerate(words):
+        opened.append(word)
+        level = levels[index] if index < len(levels) else None
+        if level is not None:
+            opened += level.lower(
+                {k: v for k, v in arguments.items() if owned.get(k) == index}
+            )
+    return opened
 
 
 def _sourced(
@@ -461,8 +540,19 @@ def functions_of(install: CLIInstall) -> list[CLIFunction]:
                 )
             )
         else:
-            found.append(spec_function(name, words, leaf))
+            found.append(
+                spec_function(name, words, leaf, _parents_of(cli.spec, path))
+            )
     return found
+
+
+def _parents_of(root: CommandSpec, path: tuple[str, ...]) -> list[CommandSpec]:
+    chain: list[CommandSpec] = []
+    node = root
+    for verb in path:
+        chain.append(node)
+        node = next(child for child in node.subcommands if child.name == verb)
+    return chain
 
 
 def installed_functions(
@@ -493,10 +583,16 @@ def _parsed(text: str) -> JsonValue:
     if text[:1] not in "{[":
         return text
     try:
-        value: JsonValue = json.loads(text)
+        value: JsonValue = json.loads(text, parse_constant=_no_constant)
     except ValueError:
         return text
     return value
+
+
+def _no_constant(name: str) -> JsonValue:
+    # NaN and Infinity are Python's words, not JSON's: JSON.parse refuses
+    # them, so a text holding one stays text on both hosts.
+    raise ValueError(f"{name} is not JSON")
 
 
 async def call_function(

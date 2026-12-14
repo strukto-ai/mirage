@@ -862,6 +862,30 @@ async def test_a_stored_value_reaches_a_later_program_of_the_same_session():
 
 
 @pytest.mark.asyncio
+async def test_a_closed_session_drops_its_values_when_its_record_fails_to_go(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    ws.create_session("other")
+    try:
+        await Session(ws, "other").tools.code_execute("monty", "store('k', 1)")
+        assert "other" in ws.registry.stored
+
+        async def failed(ids: list[str]) -> None:
+            raise OSError("the disk went away")
+
+        monkeypatch.setattr(ws._session_mgr._store, "delete", failed)
+        with pytest.raises(OSError, match="the disk went away"):
+            await ws.close_session("other")
+        monkeypatch.undo()
+        assert "other" not in ws.registry.stored
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_code_execute_names_a_runtime_its_workspace_does_not_run():
     ws = Workspace(
         {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]

@@ -49,6 +49,23 @@ export function closing(text: string, start: number): number {
 }
 
 /**
+ * Where a function's header ends: the first `:` from `start` outside
+ * brackets, past a return annotation such as `Annotated[str, {"x": 1}]`, in
+ * source blanked as `closing` reads it; -1 when there is none. Mirrors
+ * Python's `header_colon`.
+ */
+export function headerColon(text: string, start: number): number {
+  let depth = 0
+  for (let at = start; at < text.length; at += 1) {
+    const char = text.charAt(at)
+    if (OPEN.includes(char)) depth += 1
+    else if (CLOSE.includes(char)) depth -= 1
+    else if (char === ':' && depth === 0) return at
+  }
+  return -1
+}
+
+/**
  * The index past the string literal that opens at `start`, a triple-quoted
  * one included; -1 when it never closes. Mirrors Python's `quoted`.
  */
@@ -246,7 +263,7 @@ export function scan(source: string): ScriptFunction[] {
     if (found.has(name)) throw new FunctionsError(`function '${name}' is defined twice`)
     const open = header.index + header[0].length
     const end = closing(code, open - 1)
-    const colon = end < 0 ? -1 : code.indexOf(':', end)
+    const colon = end < 0 ? -1 : headerColon(code, end + 1)
     if (colon < 0) throw new FunctionsError(`function '${name}': its header never closes`)
     const [doc, notes] = described(docstring(bare.slice(colon + 1)))
     if (doc === '') {

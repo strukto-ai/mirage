@@ -88,6 +88,10 @@ describe('functionsCli', () => {
     expect(program('', cheapest)).toContain(
       '_said = _asyncio.run(cheapest(**_json.loads(_words[1])))',
     )
+    const own = 'def _json(x):\n    return x\n__said = 1\n'
+    expect(program(own, cheapest)).toContain(
+      '___said = ___asyncio.run(cheapest(**___json.loads(___words[1])))',
+    )
   })
 
   it('refuses an argument no option can carry', () => {

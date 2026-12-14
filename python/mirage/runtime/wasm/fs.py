@@ -333,8 +333,9 @@ class WasiFs:
             data (bytes): the bytes of one write.
 
         Raises:
-            OSError: EFBIG, the write would take what the host keeps
-                past its room; the line it was part of is dropped.
+            OSError: EFBIG, the write, or an answer one of its lines
+                got, would take what the host keeps past its room; that
+                answer and the lines after it are dropped.
         """
         assert self._ask is not None
         held = len(self._asking) + len(data) + len(self._answers)
@@ -343,7 +344,12 @@ class WasiFs:
             raise OSError(errno.EFBIG, "host descriptor is full")
         *lines, self._asking = (self._asking + data).split(b"\n")
         for line in lines:
-            self._answers += self._ask(line) + b"\n"
+            answer = self._ask(line) + b"\n"
+            held = len(self._asking) + len(self._answers) + len(answer)
+            if self._room is not None and held > self._room:
+                self._asking = b""
+                raise OSError(errno.EFBIG, "host descriptor is full")
+            self._answers += answer
 
     def _answered(self, size: int) -> bytes:
         """Hand the guest the answers it has not read yet.

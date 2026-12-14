@@ -94,7 +94,7 @@ async def test_a_call_is_answered_with_its_value_on_one_line():
         StoredValues(),
         '["call", "echo", {"text": "a\\nb é"}]'.encode(),
     )
-    assert said.decode() == '{"value": {"got": {"text": "a\\nb é"}}}'
+    assert said.decode() == '{"value":{"got":{"text":"a\\nb é"}}}'
 
 
 @pytest.mark.asyncio
@@ -152,6 +152,20 @@ async def test_a_stored_value_is_loaded_back_and_a_missing_one_is_none():
     }
     assert await _asked('["store", 1, 2]', stored) == {
         "error": {"name": "TypeError", "message": "store key must be a string"}
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_lone_surrogate_is_stored_and_answered_escaped_as_javascript_does():
+    stored = StoredValues(room=8)
+    assert await _asked('["store", "s", "\\ud800"]', stored) == {}
+    loaded = await answer(FUNCTIONS, stored, b'["load", "s"]')
+    assert loaded == b'{"value":"\\ud800"}'
+    assert await _asked('["store", "s", "\\ud800\\ud800"]', stored) == {
+        "error": {
+            "name": "RangeError",
+            "message": "store: the stored values would pass 8 bytes",
+        }
     }
 
 
@@ -283,6 +297,7 @@ async def _executed(mode: str, code: str) -> tuple[str, bool]:
         mode=MountMode.EXEC,
         machines=[QuickJsRuntime()],
         code_mode=mode,
+        max_env=4096,
     )
     ws.register_cli("notes", NOTES)
     try:
@@ -311,6 +326,46 @@ async def test_code_execute_returns_a_js_programs_last_expression_as_claude_code
     )
     assert failed
     assert said.startswith("McpToolError: add: refused\n")
+
+
+STORING = """
+const refused = []
+const values = [NaN, Infinity, () => 1, new Map(), { a: [1, -Infinity] }]
+for (const value of [...values, [undefined], 10n]) {
+  try {
+    store('k', value)
+  } catch (error) {
+    refused.push(error instanceof TypeError)
+  }
+}
+const loop = {}
+loop.self = loop
+try {
+  store('k', loop)
+} catch (error) {
+  refused.push(error.message)
+}
+store('k', { a: undefined, b: 1 })
+text(refused.join(' '))
+text(load('k'))
+try {
+  store('big', 'x'.repeat(5000))
+} catch (error) {
+  text([error instanceof RangeError, error.name, error.message].join(' | '))
+}
+"""
+
+
+@live
+@pytest.mark.asyncio
+async def test_store_refuses_what_json_would_change_and_throws_a_real_range_error():
+    assert await _executed("codex", STORING) == (
+        "true true true true true true true "
+        'Unable to store "k". Only plain serializable objects can be stored.\n'
+        '{"b":1}\n'
+        "true | RangeError | store: the stored values would pass 4096 bytes\n",
+        False,
+    )
 
 
 @live

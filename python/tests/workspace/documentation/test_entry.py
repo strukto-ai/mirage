@@ -106,6 +106,23 @@ def test_an_entry_gives_each_value_its_type_and_only_a_real_default():
     )
 
 
+def test_a_required_list_or_boolean_shows_its_two_spellings_as_one_choice():
+    schema = {
+        "type": "object",
+        "properties": {
+            "labels": {"type": "array", "items": {"type": "string"}},
+            "urgent": {"type": "boolean"},
+        },
+        "required": ["labels", "urgent"],
+    }
+    spec, _ = flag_leaf("tag", "", schema)
+    assert entry_of(("tool", "tag"), spec) == (
+        "tool tag (--labels str (repeat: --labels a --labels b) | "
+        "--no-labels) --[no-]urgent\n"
+        "  --no-labels: set --labels to an empty list."
+    )
+
+
 def test_a_number_with_choices_shows_its_choices():
     spec = CommandSpec(
         name="run",

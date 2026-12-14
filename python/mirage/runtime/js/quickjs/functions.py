@@ -16,6 +16,7 @@ import json
 from collections.abc import Mapping, Sequence
 from importlib.resources import files
 
+from mirage.core.render.json import ecma_json_text
 from mirage.runtime.errors import FunctionError
 from mirage.runtime.stored import StoredValues
 from mirage.runtime.types import CodeMode, FunctionCall
@@ -50,7 +51,7 @@ def functions_preamble(names: Sequence[str], mode: CodeMode) -> str:
 
 def _failed(name: str, message: str) -> bytes:
     said: JsonValue = {"error": {"name": name, "message": message}}
-    return json.dumps(said, ensure_ascii=False).encode()
+    return ecma_json_text(said).encode()
 
 
 async def answer(
@@ -109,4 +110,4 @@ async def answer(
 
 
 def _valued(value: JsonValue) -> bytes:
-    return json.dumps({"value": value}, ensure_ascii=False).encode()
+    return ecma_json_text({"value": value}).encode()

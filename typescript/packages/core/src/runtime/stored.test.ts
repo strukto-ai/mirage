@@ -44,6 +44,18 @@ describe('StoredValues', () => {
     expect(stored.load('fine')).toEqual({ b: [1, null] })
   })
 
+  it('counts the bytes JSON.stringify writes, as the python host does', () => {
+    const stored = new StoredValues(9)
+    stored.store('a', [1, 2, 3, 4])
+    expect(() => {
+      stored.store('a', [1, 2, 3, 4, 5])
+    }).toThrow(new RangeError('store: the stored values would pass 9 bytes'))
+    stored.store('a', { k: 1.0 })
+    expect(stored.load('a')).toEqual({ k: 1 })
+    stored.store('a', '\ud800')
+    expect(stored.load('a')).toBe('\ud800')
+  })
+
   it('holds no more than its room', () => {
     const stored = new StoredValues(12)
     stored.store('a', '12345678')

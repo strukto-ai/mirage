@@ -31,6 +31,7 @@ import { enoent, isWalkError, walkRefusal } from '../../../errors/fs.ts'
 import { formatFsError } from '../../../errors/render.ts'
 import { CommandTimeoutError, WalkLimitError } from '../../../errors/types.ts'
 import { PipeClosed } from '../../../io/errors.ts'
+import { PROCESS_DEPTH_LIMIT } from '../../../execution/constants.ts'
 import type { ProcessTable } from '../../../execution/process/table.ts'
 import { type ByteSource, IOResult } from '../../../io/types.ts'
 import { SyncModeNotImplementedError } from '../../../machine/sync/errors.ts'
@@ -99,7 +100,9 @@ export function nestedShell(
  * The entry point a program's function calls run their lines through: the
  * program's session one process deeper, so a call that starts a program of
  * its own (a functions file's `python3`) runs as the caller's child and never
- * waits for the worker the caller holds. Mirrors Python's `call_shell`.
+ * waits for the worker the caller holds. A call past `PROCESS_DEPTH_LIMIT`
+ * fails, as a spawn there does, so a function that calls itself cannot
+ * start programs without end. Mirrors Python's `call_shell`.
  *
  * @param executeFn runs a line in a session.
  * @param session the session the calling program runs in.
@@ -110,13 +113,18 @@ export function callShell(
   session: SessionState,
   signal: AbortSignal | undefined,
 ): ShellFn {
-  return (line: string, stdin: ByteSource | null = null) =>
-    executeFn(line, {
+  return (line: string, stdin: ByteSource | null = null) => {
+    if (session.processDepth >= PROCESS_DEPTH_LIMIT) {
+      const said = `process nesting limit (${String(PROCESS_DEPTH_LIMIT)}) reached\n`
+      return Promise.resolve(new IOResult({ exitCode: 1, stderr: encodeText(said) }))
+    }
+    return executeFn(line, {
       sessionId: session.sessionId,
       session: session.fork({ processDepth: session.processDepth + 1 }),
       stdin,
       ...(signal !== undefined ? { signal } : {}),
     })
+  }
 }
 
 /**

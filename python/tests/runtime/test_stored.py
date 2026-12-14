@@ -41,6 +41,25 @@ def test_a_key_must_be_a_string_and_a_value_one_json_carries():
         stored.store("nan", float("nan"))
 
 
+def test_a_key_that_is_not_a_string_is_refused_at_any_depth():
+    stored = StoredValues()
+    for value in ({1: "a"}, {"rows": [{None: 1}]}, {"a": {(1, 2): "b"}}):
+        with pytest.raises(TypeError, match="Only plain serializable objects"):
+            stored.store("k", value)
+    assert not stored.has("k")
+
+
+def test_the_bytes_counted_are_those_json_stringify_writes():
+    stored = StoredValues(room=9)
+    stored.store("a", [1, 2, 3, 4])
+    with pytest.raises(ValueError, match="would pass 9 bytes"):
+        stored.store("a", [1, 2, 3, 4, 5])
+    stored.store("a", {"k": 1.0})
+    assert stored.load("a") == {"k": 1}
+    stored.store("a", "\ud800")
+    assert stored.load("a") == "\ud800"
+
+
 def test_the_values_hold_no_more_than_their_room():
     stored = StoredValues(room=12)
     stored.store("a", "12345678")

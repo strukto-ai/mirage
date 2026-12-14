@@ -189,6 +189,32 @@ describe('the host descriptor', () => {
     expect(write('d\n')).toBe(OK)
     expect(asked).toEqual(['abc', 'd'])
   })
+
+  it('refuses an answer past its room, and the lines after it', () => {
+    const asked: string[] = []
+    const wasi = new WasiFs(
+      view(),
+      null,
+      () => true,
+      () => false,
+      ['qjs'],
+      [],
+      0,
+      (line) => {
+        const text = new TextDecoder().decode(line)
+        asked.push(text)
+        return ENC.encode(text === 'big' ? 'x'.repeat(9) : 'ok')
+      },
+      10,
+    ) as WasiFs & { memory: WebAssembly.Memory }
+    wasi.memory = new WebAssembly.Memory({ initial: 1 })
+    const length = put(wasi, PATH, 'a\nbig\nc\n')
+    const iov = new DataView(wasi.memory.buffer)
+    iov.setUint32(OUT + 64, PATH, true)
+    iov.setUint32(OUT + 68, length, true)
+    expect(wasi.fd_write(HOST_FD, OUT + 64, 1, OUT)).toBe(wasiErrno('EFBIG'))
+    expect(asked).toEqual(['a', 'big'])
+  })
 })
 
 describe('wasiImports', () => {

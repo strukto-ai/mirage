@@ -645,6 +645,28 @@ describe('code_execute', () => {
     }
   }, 30_000)
 
+  it("drops a closed session's values when its record fails to go", async () => {
+    const own = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+    )
+    own.createSession('other')
+    try {
+      await new Session(own, 'other').tools.codeExecute('monty', "store('k', 1)")
+      expect(own.registry.stored.has('other')).toBe(true)
+      const manager = (
+        own as unknown as { sessionManager: { sessionStore: { delete: () => Promise<void> } } }
+      ).sessionManager
+      vi.spyOn(manager.sessionStore, 'delete').mockRejectedValueOnce(
+        new Error('the disk went away'),
+      )
+      await expect(own.closeSession('other')).rejects.toThrow('the disk went away')
+      expect(own.registry.stored.has('other')).toBe(false)
+    } finally {
+      await own.close()
+    }
+  }, 30_000)
+
   it('names a runtime its workspace does not run', async () => {
     const own = new Workspace(
       { '/': new RAMVFS() },

@@ -235,7 +235,10 @@
   },
   "core/render/json": {
    "python_only": {
-    "ecma_numbers": "orjson writes a float its own way; TypeScript's JSON.stringify already spells each number as ECMAScript does."
+    "ecma_numbers": "orjson writes a float its own way; TypeScript's JSON.stringify already spells each number as ECMAScript does.",
+    "ecma_json_text": "TypeScript writes this text with JSON.stringify itself. Python spells it out so stored values and bridge answers count the same bytes on both hosts, and so a key that is not a string, a number that is not finite or a lone surrogate is refused or escaped as JSON.stringify does.",
+    "_ecma_text": "The recursive half of ecma_json_text. TypeScript writes this text with JSON.stringify itself. Python spells it out so stored values and bridge answers count the same bytes on both hosts, and so a key that is not a string, a number that is not finite or a lone surrogate is refused or escaped as JSON.stringify does.",
+    "_SURROGATE": "The lone surrogates ecma_json_text escapes, as JSON.stringify does."
    }
   },
   "concurrency/worker": {
@@ -2160,6 +2163,11 @@
   "runtime/stored": {
    "typescript_only": {
     "sameJson": "JSON.stringify writes NaN, infinity and undefined as null instead of failing, so a value is checked before it is kept. Python's json.dumps(allow_nan=False) refuses such a value itself."
+   }
+  },
+  "workspace/cli/functions": {
+   "python_only": {
+    "_no_constant": "JSON.parse refuses NaN and Infinity itself; Python's json.loads takes them unless parse_constant refuses, so a CLI's text holding one stays text on both hosts."
    }
   }
  }

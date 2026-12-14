@@ -81,7 +81,7 @@ import { statedProcesses, type ProcessPermissions } from '../../execution/proces
 import { ProcessInput, ProcessOutput } from '../../execution/process/stdio.ts'
 import { ProcessTable } from '../../execution/process/table.ts'
 import type { Process, ProcessState, SpawnRequest } from '../../execution/process/types.ts'
-import { LINE_STOP_SIGNAL, LOCAL_MACHINE } from '../../execution/constants.ts'
+import { LINE_STOP_SIGNAL, LOCAL_MACHINE, PROCESS_DEPTH_LIMIT } from '../../execution/constants.ts'
 import type { ProcessId } from '../../execution/types.ts'
 import {
   type JobId,
@@ -1385,7 +1385,8 @@ export class Workspace {
 
   private spawnForSession(request: SpawnRequest, session: SessionState): ChildProcess {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
-    if (session.processDepth >= 16) throw new Error('process nesting limit (16) reached')
+    if (session.processDepth >= PROCESS_DEPTH_LIMIT)
+      throw new Error(`process nesting limit (${String(PROCESS_DEPTH_LIMIT)}) reached`)
     const argv = [...request.argv]
     literalTree(argv)
     const head = argv[0] ?? ''
@@ -2136,15 +2137,22 @@ export class Workspace {
   async closeSession(sessionId: string): Promise<void> {
     // The manager refuses the default and an unknown id first; a session
     // that did close takes its jobs with it, so a later session reusing
-    // the id inherits nothing. Its lines are cancelled first, as a hangup
-    // ends a terminal's foreground job.
+    // the id inherits nothing, even when its durable record failed to go.
+    // Its lines are cancelled first, as a hangup ends a terminal's
+    // foreground job.
     if (sessionId !== this.defaultSessionId) await this.cancel(sessionId)
-    await this.sessionManager.close(sessionId)
-    await this.documents.releaseSession(sessionId)
-    await this.jobTable.closeSession(sessionId)
-    this.toolTables.delete(sessionId)
-    this.reads.delete(sessionId)
-    this.registry.stored.delete(sessionId)
+    const wasOpen = this.sessionManager.has(sessionId)
+    try {
+      await this.sessionManager.close(sessionId)
+    } finally {
+      if (wasOpen && !this.sessionManager.has(sessionId)) {
+        this.toolTables.delete(sessionId)
+        this.reads.delete(sessionId)
+        this.registry.stored.delete(sessionId)
+        await this.documents.releaseSession(sessionId)
+        await this.jobTable.closeSession(sessionId)
+      }
+    }
   }
 
   /**

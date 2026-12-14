@@ -100,6 +100,22 @@ describe('entryOf', () => {
     )
   })
 
+  it('shows the two spellings of a required list or boolean as one choice', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        labels: { type: 'array', items: { type: 'string' } },
+        urgent: { type: 'boolean' },
+      },
+      required: ['labels', 'urgent'],
+    }
+    const [spec] = flagLeaf('tag', '', schema)
+    expect(entryOf(['tool', 'tag'], spec)).toBe(
+      'tool tag (--labels str (repeat: --labels a --labels b) | --no-labels) --[no-]urgent\n' +
+        '  --no-labels: set --labels to an empty list.',
+    )
+  })
+
   it('shows the choices of a number with choices', () => {
     const spec = new CommandSpec({
       name: 'run',

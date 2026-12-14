@@ -233,8 +233,9 @@ export class WasiFs {
 
   /**
    * Take what the guest wrote to its host descriptor, asking the host each
-   * line it completes; false, the line it was part of dropped, when what the
-   * host keeps would pass its room.
+   * line it completes; false when the write, or an answer one of its lines
+   * got, would take what the host keeps past its room, that answer and the
+   * lines after it dropped.
    */
   private asked(data: Uint8Array): boolean {
     if (this.ask === null) return true
@@ -243,12 +244,20 @@ export class WasiFs {
       this.asking = new Uint8Array()
       return false
     }
-    let rest = concat([this.asking, data])
-    for (let at = rest.indexOf(10); at >= 0; at = rest.indexOf(10)) {
-      this.answers = concat([this.answers, this.ask(rest.subarray(0, at)), Uint8Array.of(10)])
-      rest = rest.subarray(at + 1)
+    const written = concat([this.asking, data])
+    const end = written.lastIndexOf(10)
+    this.asking = written.subarray(end + 1)
+    let from = 0
+    for (let at = written.indexOf(10); at >= 0; at = written.indexOf(10, from)) {
+      const answer = concat([this.ask(written.subarray(from, at)), Uint8Array.of(10)])
+      from = at + 1
+      const kept = this.asking.length + this.answers.length + answer.length
+      if (this.room !== null && kept > this.room) {
+        this.asking = new Uint8Array()
+        return false
+      }
+      this.answers = concat([this.answers, answer])
     }
-    this.asking = rest
     return true
   }
 

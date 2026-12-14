@@ -363,18 +363,26 @@
           }
         },
         {
-          "command": "python3 -c 'store(\"t\", (1, 2))\nstore(\"d\", {1: \"a\"})\nprint(load(\"t\"), load(\"d\"))'",
+          "command": "python3 -c 'store(\"t\", (1, 2.0))\nprint(load(\"t\"))'",
           "expect": {
             "exit": 0,
-            "stdout": "[1, 2] {'1': 'a'}\n",
+            "stdout": "[1, 2]\n",
             "stderr": ""
           }
         },
         {
-          "command": "python3 -c 'for value in ({1, 2}, b\"ab\", print):\n    try:\n        store(\"v\", value)\n    except TypeError as e:\n        print(e)'",
+          "command": "python3 -c 'for value in ({1, 2}, b\"ab\", print, {1: \"a\"}, {\"a\": [float(\"inf\")]}):\n    try:\n        store(\"v\", value)\n    except TypeError as e:\n        print(e)'",
           "expect": {
             "exit": 0,
-            "stdout": "Unable to store \"v\". Only plain serializable objects can be stored.\nUnable to store \"v\". Only plain serializable objects can be stored.\nUnable to store \"v\". Only plain serializable objects can be stored.\n",
+            "stdout": "Unable to store \"v\". Only plain serializable objects can be stored.\nUnable to store \"v\". Only plain serializable objects can be stored.\nUnable to store \"v\". Only plain serializable objects can be stored.\nUnable to store \"v\". Only plain serializable objects can be stored.\nUnable to store \"v\". Only plain serializable objects can be stored.\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e 'for (const v of [NaN, () => 1, new Map(), {a: [Infinity]}, [undefined]]) { try { store(\"v\", v) } catch (e) { text(e instanceof TypeError) } }'",
+          "expect": {
+            "exit": 0,
+            "stdout": "true\ntrue\ntrue\ntrue\ntrue\n",
             "stderr": ""
           }
         },
@@ -387,10 +395,10 @@
           }
         },
         {
-          "command": "node -e 'try { store(\"big\", \"x\".repeat(2097152)) } catch (e) { text(e.name + \" \" + e.message) }'",
+          "command": "node -e 'try { store(\"big\", \"x\".repeat(2097152)) } catch (e) { text((e instanceof RangeError) + \" \" + e.name + \" \" + e.message) }'",
           "expect": {
             "exit": 0,
-            "stdout": "RangeError store: the stored values would pass 2097152 bytes\n",
+            "stdout": "true RangeError store: the stored values would pass 2097152 bytes\n",
             "stderr": ""
           }
         }
@@ -483,10 +491,62 @@
           }
         },
         {
-          "command": "python3 -c 'try:\n    await mcp__orders__echo(meta={1, 2})\nexcept TypeError as e:\n    print(e)'",
+          "command": "python3 -c 'for value in ({1, 2}, {1: \"a\"}, float(\"nan\")):\n    try:\n        await mcp__orders__echo(meta=value)\n    except TypeError as e:\n        print(e)'",
           "expect": {
             "exit": 0,
-            "stdout": "the value is not JSON serializable\n",
+            "stdout": "the value is not JSON serializable\nthe value is not JSON serializable\nthe value is not JSON serializable\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'said = await mcp__orders__tags(labels=(\"a\", \"b\"))\nprint(said[\"content\"][0][\"text\"])'",
+          "expect": {
+            "exit": 0,
+            "stdout": "2\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "a_functions_file_keeps_its_own_helpers",
+      "note": "The call a functions file's program ends with binds names of its own, and none replaces a private helper of the file's, such as _json or _asyncio.",
+      "world": {
+        "machines": {
+          "monty": {
+            "provider": "in_process",
+            "runtime": "monty"
+          }
+        },
+        "clis": {
+          "orders": {
+            "functions": "def _json(value):\n    return f\"<{value}>\"\n\n\ndef _asyncio():\n    return \"helper\"\n\n\ndef wrap(text: str) -> str:\n    \"\"\"Wrap a text.\"\"\"\n    return _json(text) + \" \" + _asyncio()\n\n\nasync def later(text: str) -> str:\n    \"\"\"Wrap a text later.\"\"\"\n    return _json(text)\n",
+            "machine": "in_process"
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "orders wrap --text a",
+          "expect": {
+            "exit": 0,
+            "stdout": "<a> helper\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "orders later --text b",
+          "expect": {
+            "exit": 0,
+            "stdout": "<b>\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'said = await mcp__orders__wrap(text=\"c\")\nprint(said[\"content\"][0][\"text\"])'",
+          "expect": {
+            "exit": 0,
+            "stdout": "<c> helper\n",
             "stderr": ""
           }
         }

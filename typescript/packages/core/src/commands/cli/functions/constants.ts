@@ -20,18 +20,20 @@ export const NAME = 'functions'
 // `asyncio.run` (a module-level `await` is Monty's alone), and what it
 // returned printed, a string as it is and any other value as JSON. `argv`
 // is Monty's global; another interpreter keeps the words in `sys.argv`.
+// Each name the call binds opens with `{p}`, underscores enough that the
+// file uses none of them, so none replaces one of its own.
 export const INTERPRETER = 'python3'
 export const CALL = `
 try:
-    _words = argv
+    {p}words = argv
 except NameError:
-    import sys as _sys
-    _words = _sys.argv
-import asyncio as _asyncio
-import json as _json
-_said = {call}
-if _said is not None:
-    print(_said if isinstance(_said, str) else _json.dumps(_said))
+    import sys as {p}sys
+    {p}words = {p}sys.argv
+import asyncio as {p}asyncio
+import json as {p}json
+{p}said = {call}
+if {p}said is not None:
+    print({p}said if isinstance({p}said, str) else {p}json.dumps({p}said))
 `
-export const CALLED = '{name}(**_json.loads(_words[1]))'
-export const AWAITED = '_asyncio.run({called})'
+export const CALLED = '{name}(**{p}json.loads({p}words[1]))'
+export const AWAITED = '{p}asyncio.run({called})'

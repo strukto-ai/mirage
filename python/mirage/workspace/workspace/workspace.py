@@ -65,7 +65,7 @@ from mirage.context.session_context import run_as_process
 from mirage.core.history.constants import HISTFILESIZE
 from mirage.errors.fs import enoent
 from mirage.events.base import EventRuntime
-from mirage.execution.constants import LINE_STOP_SIGNAL
+from mirage.execution.constants import LINE_STOP_SIGNAL, PROCESS_DEPTH_LIMIT
 from mirage.execution.context import new_line_id
 from mirage.execution.job import Job, JobState, JobTable
 from mirage.execution.job.constants import HANGUP_EXIT_CODE, HANGUP_SIGNAL
@@ -1859,8 +1859,10 @@ class Workspace:
     ) -> ChildProcess:
         if self._closing or self._closed:
             raise RuntimeError("Workspace is closed")
-        if session.process_depth >= 16:
-            raise RuntimeError("process nesting limit (16) reached")
+        if session.process_depth >= PROCESS_DEPTH_LIMIT:
+            raise RuntimeError(
+                f"process nesting limit ({PROCESS_DEPTH_LIMIT}) reached"
+            )
         argv = tuple(request.argv)
         literal_tree(argv)
         head = argv[0]
@@ -3932,16 +3934,21 @@ class Workspace:
     async def close_session(self, session_id: str) -> None:
         # The manager refuses the default and an unknown id first; a
         # session that did close takes its jobs with it, so a later
-        # session reusing the id inherits nothing. Its lines are
-        # cancelled first, as a hangup ends a terminal's foreground job.
+        # session reusing the id inherits nothing, even when its durable
+        # record failed to go. Its lines are cancelled first, as a hangup
+        # ends a terminal's foreground job.
         if session_id != self._session_mgr.default_id:
             await self.cancel(session_id)
-        await self._session_mgr.close(session_id)
-        await self._documents.release_session(session_id)
-        await self.job_table.close_session(session_id)
-        self._tools.pop(session_id, None)
-        self._reads.pop(session_id, None)
-        self._registry.stored.pop(session_id, None)
+        was_open = self._session_mgr.has(session_id)
+        try:
+            await self._session_mgr.close(session_id)
+        finally:
+            if was_open and not self._session_mgr.has(session_id):
+                self._tools.pop(session_id, None)
+                self._reads.pop(session_id, None)
+                self._registry.stored.pop(session_id, None)
+                await self._documents.release_session(session_id)
+                await self.job_table.close_session(session_id)
 
     # ── mount management ────────────────────────────────────────────────────
 

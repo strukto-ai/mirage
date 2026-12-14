@@ -94,6 +94,11 @@ def test_a_call_runs_the_files_text_then_an_async_function_by_asyncio_run():
         "_said = _asyncio.run(cheapest(**_json.loads(_words[1])))"
         in program("", cheapest)
     )
+    own = "def _json(x):\n    return x\n__said = 1\n"
+    assert (
+        "___said = ___asyncio.run(cheapest(**___json.loads(___words[1])))"
+        in program(own, cheapest)
+    )
 
 
 def test_an_argument_no_option_can_carry_is_refused():

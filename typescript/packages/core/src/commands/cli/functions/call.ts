@@ -30,12 +30,19 @@ const ENCODER = new TextEncoder()
  * The program one call of a file's function runs: the file's text, then the
  * call with the keyword arguments its first word carries as JSON, an
  * `async def` run by `asyncio.run` so CPython runs it as Monty does, what it
- * returned printed. Mirrors Python's `program`.
+ * returned printed. The names the call binds open with underscores enough
+ * that the file's text holds none of them, so a helper of the file's own,
+ * such as `_json`, stays its own. Mirrors Python's `program`.
  */
 export function program(source: string, one: ScriptFunction): string {
-  const called = CALLED.replace('{name}', one.name)
-  const call = one.awaits ? AWAITED.replace('{called}', called) : called
-  return `${source}\n${CALL.replace('{call}', call)}`
+  const names = new Set(
+    [...(CALL + CALLED + AWAITED).matchAll(/\{p\}(\w+)/g)].map((found) => found[1] ?? ''),
+  )
+  let prefix = '_'
+  while ([...names].some((name) => source.includes(prefix + name))) prefix += '_'
+  const called = CALLED.replace('{name}', one.name).replaceAll('{p}', prefix)
+  const call = one.awaits ? AWAITED.replace('{called}', called).replaceAll('{p}', prefix) : called
+  return `${source}\n${CALL.replace('{call}', call).replaceAll('{p}', prefix)}`
 }
 
 /**

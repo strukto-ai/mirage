@@ -55,6 +55,27 @@ def closing(text: str, start: int) -> int:
     return -1
 
 
+def header_colon(text: str, start: int) -> int:
+    """Where a function's header ends: the first ``:`` from ``start``
+    outside brackets, past a return annotation such as
+    ``Annotated[str, {"x": 1}]``, in source blanked as ``closing``
+    reads it; -1 when there is none.
+
+    Args:
+        text (str): the blanked source.
+        start (int): the index past the parameters' closing bracket.
+    """
+    depth = 0
+    for at in range(start, len(text)):
+        if text[at] in OPEN:
+            depth += 1
+        elif text[at] in CLOSE:
+            depth -= 1
+        elif text[at] == ":" and depth == 0:
+            return at
+    return -1
+
+
 def quoted(text: str, start: int) -> int:
     """The index past the string literal that opens at ``start``, a
     triple-quoted one included; -1 when it never closes.
@@ -263,7 +284,7 @@ def scan(source: str) -> tuple[ScriptFunction, ...]:
         if name in found:
             raise FunctionsError(f"function {name!r} is defined twice")
         end = closing(code, header.end() - 1)
-        colon = -1 if end < 0 else code.find(":", end)
+        colon = -1 if end < 0 else header_colon(code, end + 1)
         if colon < 0:
             raise FunctionsError(f"function {name!r}: its header never closes")
         doc, notes = described(docstring(bare[colon + 1 :]))

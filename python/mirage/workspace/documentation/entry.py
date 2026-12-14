@@ -241,6 +241,13 @@ def entry_of(words: tuple[str, ...], spec: CommandSpec) -> str:
         if argument.action == "store_true"
         and argument.names[0].startswith("--")
     } & booleans
+    either = {
+        f"--no-{argument.names[0][2:]}"
+        for argument in spec.arguments
+        if argument.action in ("append", "extend")
+        and argument.names[0].startswith("--")
+        and "(required: " in (argument.help or "")
+    } & booleans
     schemas = _schemas(spec.epilog)
     slots: list[str] = []
     notes: list[str] = []
@@ -279,7 +286,10 @@ def entry_of(words: tuple[str, ...], spec: CommandSpec) -> str:
                 slot += f"={fallback}"
             if argument.action in ("append", "extend"):
                 slot += f" (repeat: {name} a {name} b)"
-        slots.append(slot if required else f"[{slot}]")
+            if f"--no-{name[2:]}" in either:
+                slot = f"({slot} | --no-{name[2:]})"
+        if name not in either:
+            slots.append(slot if required else f"[{slot}]")
         note = note_of(re.sub(r"\s*\(required: .*\)$", "", text), own)
         if argument.action == "store_true" and fallback not in (None, "false"):
             note = " ".join(t for t in (note, f"(default: {fallback})") if t)

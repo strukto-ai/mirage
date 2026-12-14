@@ -11,3 +11,7 @@ HISTORY_SECONDS = 3600.0
 # What a line a cancel or an abort stopped ends with: an interrupt, as a
 # shell's line ends on ^C.
 LINE_STOP_SIGNAL = 2
+
+# How deep processes nest: a child a program spawns, or a function call
+# it makes, deeper than this is refused.
+PROCESS_DEPTH_LIMIT = 16

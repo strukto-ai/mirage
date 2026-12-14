@@ -12,15 +12,19 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import pytest
+
 from mirage.core.render.json import (
     compact_json_bytes,
     compact_json_text,
+    ecma_json_text,
     json_bytes,
     json_text,
     jsonl_bytes,
     number_text,
     value_text,
 )
+from mirage.types import JsonValue
 
 # Byte-for-byte the fixture in the typescript twin
 # (packages/core/src/core/render/json.test.ts). Both languages pin the same
@@ -125,6 +129,32 @@ def test_value_text_spells_a_float_the_way_typescript_does():
     assert value_text(1e-7) == "1e-7"
     assert value_text(1e21) == "1e+21"
     assert value_text({"a": 1e-7, "b": [1e21]}) == '{"a":1e-7,"b":[1e+21]}'
+
+
+def test_ecma_json_text_writes_what_json_stringify_writes():
+    assert ecma_json_text(PAYLOAD) == COMPACT
+    assert ecma_json_text({"k": (1, 2.0), "n": None, "t": True}) == (
+        '{"k":[1,2],"n":null,"t":true}'
+    )
+    assert ecma_json_text([1e-7, 1e16, -0.0]) == "[1e-7,10000000000000000,0]"
+    assert ecma_json_text('a \x7f\x01"\\\ud800') == (
+        '"a \x7f\\u0001\\"\\\\\\ud800"'
+    )
+
+
+def test_ecma_json_text_refuses_what_json_cannot_hold_as_it_is():
+    loop: list[JsonValue] = []
+    loop.append(loop)
+    for value, error in (
+        ({1: "a"}, "a key must be a string, not int"),
+        ({"a": {1, 2}}, "set is not JSON serializable"),
+        ([b"x"], "bytes is not JSON serializable"),
+        (loop, "a value inside itself is not JSON serializable"),
+    ):
+        with pytest.raises(TypeError, match=error):
+            ecma_json_text(value)
+    with pytest.raises(ValueError, match="nan is not a JSON number"):
+        ecma_json_text({"a": [float("nan")]})
 
 
 def test_jsonl_numbers_match_ecmascript_inside_nested_cells():

@@ -239,6 +239,75 @@ def test_an_option_that_takes_an_optional_value_keeps_its_words():
     assert log.line({"args": ["--pretty=oneline"]}) == "log --pretty=oneline"
 
 
+AS_JSON = Argument("--json", action="store_true")
+TENANTS = CLI(
+    spec=CommandSpec(
+        name="pager",
+        arguments=(
+            Argument("--tenant", required=True, help="The tenant."),
+            AS_JSON,
+        ),
+        subcommands=(
+            CommandSpec(
+                name="incident",
+                arguments=(Argument("--region"),),
+                subcommands=(
+                    CommandSpec(
+                        name="list",
+                        description="List incidents.",
+                        arguments=(AS_JSON, Argument("--limit", type="int")),
+                    ),
+                ),
+            ),
+        ),
+    ),
+    handlers={"incident list": CLIHandler(fn=listed)},
+)
+
+
+def test_a_parent_commands_options_are_properties_after_its_own_word():
+    (listing,) = functions_of(CLIInstall("pager", TENANTS))
+    assert listing.input_schema == {
+        "type": "object",
+        "properties": {
+            "json": {"type": "boolean"},
+            "limit": {"type": "integer"},
+            "region": {"type": "string"},
+            "tenant": {"type": "string", "description": "The tenant."},
+        },
+        "required": ["tenant"],
+    }
+    given: dict[str, JsonValue] = {
+        "tenant": "acme",
+        "region": "eu",
+        "json": True,
+        "limit": 2,
+    }
+    assert listing.line(given) == (
+        "pager --tenant=acme incident --region=eu list --json --limit=2"
+    )
+    with pytest.raises(ValueError, match="unknown argument: nope"):
+        listing.line({"tenant": "acme", "nope": 1})
+    argv = [
+        "--tenant=acme",
+        "incident",
+        "--region=eu",
+        "list",
+        "--json",
+        "--limit=2",
+    ]
+    walked = walk("pager", TENANTS.spec, argv)
+    assert walked.leaf is not None
+    parsed = parse_leaf(TENANTS, walked, "/", "pager incident list")
+    assert not (
+        parsed.option_error_kinds
+        + parsed.missing_required_options
+        + parsed.missing_required_operands
+    )
+    plain = functions_of(CLIInstall("pager", PAGER))
+    assert [function.opening for function in plain] == [None, None, None]
+
+
 def _sample(schema: Mapping[str, JsonValue]) -> JsonValue:
     choices = schema.get("enum")
     if isinstance(choices, list):

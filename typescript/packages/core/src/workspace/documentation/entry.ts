@@ -204,6 +204,17 @@ export function entryOf(path: readonly string[], spec: CommandSpec): string {
       .map((a) => `--no-${(a.names[0] ?? '').slice(2)}`)
       .filter((name) => booleans.has(name)),
   )
+  const either = new Set(
+    spec.arguments
+      .filter(
+        (a) =>
+          (a.action === 'append' || a.action === 'extend') &&
+          (a.names[0] ?? '').startsWith('--') &&
+          (a.help ?? '').includes('(required: '),
+      )
+      .map((a) => `--no-${(a.names[0] ?? '').slice(2)}`)
+      .filter((name) => booleans.has(name)),
+  )
   const shown = schemas(spec.epilog)
   const slots: string[] = []
   const notes: string[] = []
@@ -237,8 +248,9 @@ export function entryOf(path: readonly string[], spec: CommandSpec): string {
       if (fallback !== null) slot += `=${fallback}`
       if (argument.action === 'append' || argument.action === 'extend')
         slot += ` (repeat: ${name} a ${name} b)`
+      if (either.has(`--no-${name.slice(2)}`)) slot = `(${slot} | --no-${name.slice(2)})`
     }
-    slots.push(required ? slot : `[${slot}]`)
+    if (!either.has(name)) slots.push(required ? slot : `[${slot}]`)
     let note = noteOf(text.replace(/\s*\(required: .*\)$/, ''), own)
     if (argument.action === 'store_true' && fallback !== null && fallback !== 'false')
       note = note === null ? `(default: ${fallback})` : `${note} (default: ${fallback})`

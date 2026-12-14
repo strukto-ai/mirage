@@ -14,6 +14,7 @@
 
 import json
 
+from mirage.core.render.json import ecma_json_text
 from mirage.types import JsonValue
 
 
@@ -21,7 +22,9 @@ class StoredValues:
     """What one session's programs keep for a later program, as Codex's
     code mode keeps them: ``store(key, value)`` puts a copy of a JSON
     value under a string key and ``load(key)`` gives a copy back. The
-    values together hold at most ``room`` bytes of JSON.
+    values together hold at most ``room`` bytes of JSON, written as
+    JavaScript's ``JSON.stringify`` writes it, so both hosts count the
+    same bytes.
 
     Args:
         room (int | None): the bytes the values may hold, the workspace's
@@ -42,16 +45,18 @@ class StoredValues:
 
         Raises:
             TypeError: the key is not a string, or JSON cannot carry the
-                value.
+                value as it is: a key in it that is not a string, a
+                number that is not finite, or a value JSON has no type
+                for.
             ValueError: the values would pass their room.
         """
         if not isinstance(key, str):
             raise TypeError("store key must be a string")
         try:
-            text = json.dumps(value, ensure_ascii=False, allow_nan=False)
+            text = ecma_json_text(value)
         except (TypeError, ValueError):
             raise TypeError(
-                f"Unable to store {json.dumps(key, ensure_ascii=False)}. "
+                f"Unable to store {ecma_json_text(key)}. "
                 "Only plain serializable objects can be stored."
             ) from None
         held = self._held - self._bytes(key) + len(text.encode())

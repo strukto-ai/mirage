@@ -20,15 +20,34 @@
     asked.puts(JSON.stringify(request) + '\n')
     asked.flush()
     const line = answers.getline()
-    if (line === null) throw new RangeError('the host took no request this large')
+    if (line === null) throw new RangeError('the host could not hold this request or its answer')
     return JSON.parse(line)
   }
+  // A failure the host names after a builtin error is that builtin, so
+  // `instanceof RangeError` catches it; any other keeps its own name.
+  const builtins = { __proto__: null, TypeError, RangeError, ReferenceError }
   const thrown = (answer, toolName, from) => {
-    const error = new Error(answer.error.message)
-    error.name = answer.error.name
+    const { name, message } = answer.error
+    const Kind = builtins[name] ?? Error
+    const error = new Kind(message)
+    if (Kind === Error) error.name = name
     if (toolName !== undefined) error.toolName = toolName
     Error.captureStackTrace(error, from)
     return error
+  }
+  // Whether JSON holds the value as it is: no undefined, function, symbol
+  // or bigint, no number that is not finite, and no object but an array or
+  // a plain one, nor one inside itself. A property left undefined is
+  // dropped, as JSON.stringify drops it.
+  const plain = (value, inside) => {
+    if (value === null || typeof value === 'string' || typeof value === 'boolean') return true
+    if (typeof value === 'number') return Number.isFinite(value)
+    if (typeof value !== 'object' || inside.includes(value)) return false
+    const within = [...inside, value]
+    if (Array.isArray(value)) return value.every((item) => plain(item, within))
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return false
+    return Object.values(value).every((item) => item === undefined || plain(item, within))
   }
 
   // The helpers go first, so no function can take a helper's name.
@@ -46,7 +65,7 @@
   // What one program keeps for a later one of the same session.
   define('store', function store(key, value) {
     const name = String(key)
-    if (value === undefined) {
+    if (!plain(value, [])) {
       throw new TypeError(
         `Unable to store ${JSON.stringify(name)}. Only plain serializable objects can be stored.`,
       )

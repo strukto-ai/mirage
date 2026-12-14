@@ -21,6 +21,7 @@ from typing import Any, ClassVar
 
 from mirage.commands.config import Context
 from mirage.concurrency.limiter import settle
+from mirage.core.render.json import ecma_json_text
 from mirage.execution.types import MachineName
 from mirage.runtime.config import RuntimeConfig, memory_limit
 from mirage.runtime.constants import REMOTE
@@ -49,11 +50,14 @@ async def called(
     call: FunctionCall, /, *given: JsonValue, **named: JsonValue
 ) -> JsonValue:
     """One function call a program makes, as Python spells it: its
-    arguments as one dict, as keywords, or both, a keyword winning. An
-    argument JSON cannot hold raises ``TypeError``, and a call that fails
-    raises ``RuntimeError``, the builtin Monty hands on with its message.
-    ``call`` is positional-only, so a function may take an argument named
-    ``call``.
+    arguments as one dict, as keywords, or both, a keyword winning. The
+    function gets them as JSON reads them back, a tuple as a list and
+    ``2.0`` as ``2``, as the TypeScript host hands them. An argument JSON
+    cannot hold as it is, such as a set, a key that is not a string or a
+    number that is not finite, raises ``TypeError``, and a call that
+    fails raises ``RuntimeError``, the builtin Monty hands on with its
+    message. ``call`` is positional-only, so a function may take an
+    argument named ``call``.
 
     Args:
         call (FunctionCall): the function.
@@ -68,11 +72,12 @@ async def called(
         arguments.update(one)
     arguments.update(named)
     try:
-        json.dumps(arguments)
+        text = ecma_json_text(arguments)
     except (TypeError, ValueError):
         raise TypeError("the value is not JSON serializable") from None
+    sent: dict[str, JsonValue] = json.loads(text)
     try:
-        return await call(arguments)
+        return await call(sent)
     except FunctionError as error:
         raise RuntimeError(str(error)) from error
 

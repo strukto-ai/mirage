@@ -40,6 +40,7 @@ from mirage.errors.types import (
     NoMountError,
     WalkLimitError,
 )
+from mirage.execution.constants import PROCESS_DEPTH_LIMIT
 from mirage.io import IOResult
 from mirage.io.errors import PipeClosed
 from mirage.io.types import ByteSource
@@ -229,6 +230,8 @@ def call_shell(execute_fn: ExecuteFn, session: SessionState) -> ShellFn:
     through: the program's session one process deeper, so a call that
     starts a program of its own (a functions file's ``python3``) runs as
     the caller's child and never waits for the worker the caller holds.
+    A call past ``PROCESS_DEPTH_LIMIT`` fails, as a spawn there does, so
+    a function that calls itself cannot start programs without end.
 
     Args:
         execute_fn (ExecuteFn): runs a line in a session.
@@ -236,6 +239,9 @@ def call_shell(execute_fn: ExecuteFn, session: SessionState) -> ShellFn:
     """
 
     async def shell(line: str, stdin: ByteSource | None = None) -> IOResult:
+        if session.process_depth >= PROCESS_DEPTH_LIMIT:
+            said = f"process nesting limit ({PROCESS_DEPTH_LIMIT}) reached\n"
+            return IOResult(exit_code=1, stderr=said.encode())
         return await execute_fn(
             line,
             session_id=session.session_id,

@@ -236,6 +236,59 @@ describe('functionsOf', () => {
     expect(log?.line({ args: ['--pretty=oneline'] })).toBe('log --pretty=oneline')
   })
 
+  it("makes a parent command's options properties, each after its own word", () => {
+    const asJson = new Argument('--json', { action: 'store_true' })
+    const tenants = new CLI({
+      spec: new CommandSpec({
+        name: 'pager',
+        arguments: [new Argument('--tenant', { required: true, help: 'The tenant.' }), asJson],
+        subcommands: [
+          new CommandSpec({
+            name: 'incident',
+            arguments: [new Argument('--region')],
+            subcommands: [
+              new CommandSpec({
+                name: 'list',
+                description: 'List incidents.',
+                arguments: [asJson, new Argument('--limit', { type: 'int' })],
+              }),
+            ],
+          }),
+        ],
+      }),
+      handlers: { 'incident list': new CLIHandler({ fn: listed }) },
+    })
+    const [listing] = functionsOf(installOf('pager', tenants))
+    expect(listing?.inputSchema).toEqual({
+      type: 'object',
+      properties: {
+        json: { type: 'boolean' },
+        limit: { type: 'integer' },
+        region: { type: 'string' },
+        tenant: { type: 'string', description: 'The tenant.' },
+      },
+      required: ['tenant'],
+    })
+    expect(listing?.line({ tenant: 'acme', region: 'eu', json: true, limit: 2 })).toBe(
+      'pager --tenant=acme incident --region=eu list --json --limit=2',
+    )
+    expect(() => listing?.line({ tenant: 'acme', nope: 1 })).toThrow('unknown argument: nope')
+    const argv = ['--tenant=acme', 'incident', '--region=eu', 'list', '--json', '--limit=2']
+    const walked = walk('pager', tenants.spec, argv)
+    expect(walked.leaf).not.toBeNull()
+    const parsed = parseLeaf(tenants, walked, '/', 'pager incident list')
+    expect([
+      ...parsed.optionErrorKinds,
+      ...parsed.missingRequiredOptions,
+      ...parsed.missingRequiredOperands,
+    ]).toEqual([])
+    expect(functionsOf(installOf('pager', PAGER)).map((one) => one.opening)).toEqual([
+      null,
+      null,
+      null,
+    ])
+  })
+
   it.each(knownCliNames())('spells every property of %s as a line its parser takes', (head) => {
     const cli = cliSpecFor(head)
     for (const one of functionsOf(installOf(head, cli))) {

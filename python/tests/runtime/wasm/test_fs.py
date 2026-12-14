@@ -173,6 +173,23 @@ def test_the_host_descriptor_keeps_no_more_than_its_room():
     assert host._answered(100) == b"ok\nok\n"
 
 
+def test_an_answer_past_the_room_is_refused_with_the_lines_after_it():
+    asked: list[bytes] = []
+
+    def ask(line: bytes) -> bytes:
+        asked.append(line)
+        return b"x" * 9 if line == b"big" else b"ok"
+
+    host = WasiFs(
+        WasmView(), None, output=_dropped, errors=_dropped, ask=ask, room=10
+    )
+    with pytest.raises(OSError) as full:
+        host._asked(b"a\nbig\nc\n")
+    assert full.value.errno == errno.EFBIG
+    assert asked == [b"a", b"big"]
+    assert host._answered(100) == b"ok\n"
+
+
 def test_unpack_iovs_decodes_pointer_length_pairs():
     raw = struct.pack("<IIII", 16, 128, 4096, 64)
     assert unpack_iovs(raw, 2) == [(16, 128), (4096, 64)]

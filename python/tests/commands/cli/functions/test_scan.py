@@ -15,7 +15,11 @@
 import pytest
 
 from mirage.commands.cli.functions.errors import FunctionsError
-from mirage.commands.cli.functions.scan import scan, schema_of
+from mirage.commands.cli.functions.scan import (
+    header_colon,
+    scan,
+    schema_of,
+)
 
 SOURCE = '''RATES = {"standard": 5, "express": 15}
 
@@ -209,3 +213,18 @@ def test_a_comment_in_a_header_and_a_def_in_a_string_are_not_code():
         "required": ["key"],
     }
     assert (phantom.name, phantom.description) == ("phantom", "The real one.")
+
+
+def test_a_colon_inside_a_return_annotation_does_not_end_the_header():
+    source = (
+        "from typing import Annotated\n"
+        "\n"
+        "\n"
+        'def f() -> Annotated[str, {"x": 1}]:\n'
+        '    """F."""\n'
+        '    return "ok"\n'
+    )
+    (found,) = scan(source)
+    assert (found.name, found.description) == ("f", "F.")
+    assert header_colon("x) -> dict[str, int]: y", 2) == 20
+    assert header_colon("x) -> int", 2) == -1

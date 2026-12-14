@@ -34,28 +34,33 @@ import { MontyExecution } from './execution.ts'
 
 // A value as Monty hands it, read as the JSON value it is: a dict comes as a
 // `Map`, a list or a tuple as an array, and a call's keywords as one plain
-// object. A value JSON cannot hold, such as a set, bytes, a date, a function,
-// an instance or an int past 2**53, throws a TypeError, as Python's json
-// refuses it.
-function plain(value: unknown): JsonValue {
-  if (value === null || ['string', 'number', 'boolean'].includes(typeof value))
-    return value as JsonValue
-  if (Array.isArray(value)) return value.map(plain)
+// object. A value JSON cannot hold as it is, such as a set, bytes, a date, a
+// function, an instance, a key that is not a string, a number that is not
+// finite, an int past 2**53 or a value inside itself, throws a TypeError, as
+// the python host refuses it.
+function plain(value: unknown, inside: readonly unknown[] = []): JsonValue {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value !== 'object' || inside.includes(value))
+    throw new TypeError('the value is not JSON serializable')
+  const within = [...inside, value]
+  if (Array.isArray(value)) return value.map((item: unknown) => plain(item, within))
   if (value instanceof Map) {
     return Object.fromEntries(
       [...value].map(([key, item]: [unknown, unknown]) => {
-        if (key !== null && !['string', 'number', 'boolean'].includes(typeof key))
-          throw new TypeError('the value is not JSON serializable')
-        return [String(key), plain(item)]
+        if (typeof key !== 'string') throw new TypeError('the value is not JSON serializable')
+        return [key, plain(item, within)]
       }),
     )
   }
   if (
-    typeof value === 'object' &&
     [Object.prototype, null].includes(Object.getPrototypeOf(value) as object | null) &&
     !Object.hasOwn(value, '__monty_type__')
-  )
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, plain(item)]))
+  ) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, plain(item, within)]),
+    )
+  }
   throw new TypeError('the value is not JSON serializable')
 }
 
@@ -76,7 +81,8 @@ export async function called(call: FunctionCall, ...raw: unknown[]): Promise<Jso
     const read = plain(one)
     if (typeof read !== 'object' || read === null || Array.isArray(read))
       throw new TypeError('takes one dict of arguments, or keywords')
-    Object.assign(given, read)
+    // Defined, not assigned: an argument named `__proto__` stays a key.
+    Object.defineProperties(given, Object.getOwnPropertyDescriptors(read))
   }
   try {
     return await call(given)

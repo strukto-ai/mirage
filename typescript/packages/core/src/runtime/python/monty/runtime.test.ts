@@ -18,6 +18,8 @@ import type { BridgeDispatchFn, Program, RunAnswer } from '../../types.ts'
 import { answerOf } from '../../binding.ts'
 import { MontyRuntime } from './index.ts'
 import { MontyUnavailableError } from './errors.ts'
+import { called } from './runtime.ts'
+import type { JsonValue } from '../../../types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { ContentType, FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
@@ -1090,4 +1092,27 @@ describe('a remote monty', () => {
     }
     expect(remote.asked.map(([url]) => url)).toEqual(['https://logfire-eu.pydantic.dev'])
   }, 30_000)
+})
+
+describe('called', () => {
+  it('keeps an argument named __proto__ as a key of its own', async () => {
+    const got: Readonly<Record<string, JsonValue>>[] = []
+    const call = (given: Readonly<Record<string, JsonValue>>): Promise<JsonValue> => {
+      got.push(given)
+      return Promise.resolve(null)
+    }
+    await called(call, new Map<unknown, unknown>([['__proto__', 1]]), { a: 2 })
+    expect(
+      got.map((one) => [Object.keys(one), Object.getPrototypeOf(one) as object | null]),
+    ).toEqual([[['__proto__', 'a'], Object.prototype]])
+  })
+
+  it('refuses a key that is not a string and a number that is not finite', async () => {
+    const call = (): Promise<JsonValue> => Promise.resolve(null)
+    for (const raw of [new Map([[1, 'a']]), { a: Number.NaN }, { a: [Infinity] }]) {
+      await expect(called(call, raw)).rejects.toThrow(
+        new TypeError('the value is not JSON serializable'),
+      )
+    }
+  })
 })
