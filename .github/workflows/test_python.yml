@@ -275,6 +275,14 @@ jobs:
         working-directory: python
         run: uv run pytest ../world/python/tests -p no:cacheprovider
 
+      # What a user installs: the npm tarball and the wheel, each put into
+      # an empty folder and asked to serve a sim, the wheel on the Node it
+      # depends on.
+      - name: Install simworld from its tarball and its wheel
+        if: matrix.shard == 1
+        working-directory: python
+        run: uv run python ../scripts/check_simworld_install.py
+
       # Its missing_lines name what is left to test.
       - name: Upload this half's coverage
         uses: actions/upload-artifact@v7

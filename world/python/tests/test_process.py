@@ -13,11 +13,13 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+import sys
 from pathlib import Path
 
 import aiohttp
 import pytest
 import simworld
+from simworld import process
 from simworld.process import origin_of
 
 
@@ -50,6 +52,38 @@ def test_a_relative_home_is_the_callers(
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("SIMWORLD_HOME", "sims")
     assert simworld.home() == Path.cwd() / "sims"
+
+
+def test_a_checkout_runs_its_source(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SIMWORLD_HOME", raising=False)
+    root = simworld.home()
+    argv, cwd = process.program()
+    assert argv == [
+        str(root / "node_modules" / ".bin" / "tsx"),
+        str(root / "src" / "cli.ts"),
+    ]
+    assert cwd == root
+
+
+def test_an_installed_package_runs_the_server_it_ships(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("SIMWORLD_HOME", raising=False)
+    monkeypatch.delenv("SIMWORLD_NODE", raising=False)
+    monkeypatch.setattr(process, "home", lambda: tmp_path / "typescript")
+    argv, cwd = process.program()
+    assert argv == [process.node(), str(process.SERVER)]
+    assert Path(argv[0]).is_file()
+    assert process.SERVER.parent == Path(simworld.__file__).parent / "server"
+    assert cwd is None
+    assert simworld.command("trello")[:3] == [*argv, "serve"]
+
+
+def test_the_environment_names_another_node(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SIMWORLD_NODE", "/opt/node/bin/node")
+    assert process.node() == "/opt/node/bin/node"
 
 
 def test_command_serves_the_service_on_its_fixture_root(
@@ -421,6 +455,17 @@ async def test_rows_loaded_into_trello_keep_a_person_on_no_board() -> None:
                 assert actions[0]["memberCreator"]["username"] == "cy"
         finally:
             await run.close()
+
+
+def test_a_sim_that_says_nothing_fails_as_slow(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    silent = [sys.executable, "-c", "import time; time.sleep(60)"]
+    monkeypatch.setattr(process, "program", lambda: (silent, None))
+    monkeypatch.setattr(process, "START_SECONDS", 0.2)
+    with pytest.raises(RuntimeError, match="did not announce"):
+        with simworld.serve("trello"):
+            pass
 
 
 def test_a_sim_that_cannot_start_fails_with_its_status(

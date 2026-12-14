@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  // The types of what the package exports, beside the bundle that runs it.
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "declarationMap": false,
+    "incremental": false,
+    "rootDir": "src",
+    "outDir": "dist/types"
+  },
+  "include": ["src/client/index.ts"]
+}

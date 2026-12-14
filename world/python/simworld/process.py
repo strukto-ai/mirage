@@ -14,32 +14,66 @@
 
 import asyncio
 import os
-import selectors
+import queue
 import subprocess
+import threading
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
+from nodejs_wheel.executable import ROOT_DIR
+
 from simworld.constants import (
     ANNOUNCE_RE,
     HOME_ENV,
+    NODE_ENV,
     START_SECONDS,
     STOP_SECONDS,
 )
 
+SERVER = Path(__file__).resolve().parent / "server" / "cli.mjs"
+
 
 def home() -> Path:
-    """The folder of the TypeScript package that holds the sims.
+    """The folder of a checkout's TypeScript package, which holds the
+    sims as source.
 
     ``SIMWORLD_HOME`` names it, from the caller's working directory
     when relative. Without one it is the folder beside this package in a
-    Mirage checkout, ``world/typescript``. It needs ``pnpm install`` run
-    in it once.
+    checkout, ``world/typescript``, which needs ``pnpm install`` run in it
+    once. An installed package has no such folder: it runs the server it
+    ships.
     """
     named = os.environ.get(HOME_ENV)
     if named:
         return Path(os.path.abspath(named))
     return Path(__file__).resolve().parents[2] / "typescript"
+
+
+def node() -> str:
+    """The Node an installed package runs its server on: the one
+    ``SIMWORLD_NODE`` names, else the one this package depends on."""
+    named = os.environ.get(NODE_ENV)
+    if named:
+        return named
+    if os.name == "nt":
+        return os.path.join(ROOT_DIR, "node.exe")
+    return os.path.join(ROOT_DIR, "bin", "node")
+
+
+def program() -> tuple[list[str], Path | None]:
+    """The command that runs the sims' command line, and the folder it
+    runs from.
+
+    A checkout runs its source: the folder ``SIMWORLD_HOME`` names, or the
+    one this package sits beside. An installed package runs the server it
+    ships, from any folder.
+    """
+    root = home()
+    cli = root / "src" / "cli.ts"
+    if os.environ.get(HOME_ENV) or cli.is_file():
+        return [str(root / "node_modules" / ".bin" / "tsx"), str(cli)], root
+    return [node(), str(SERVER)], None
 
 
 def command(
@@ -63,15 +97,7 @@ def command(
         flags (Sequence[str]): the service's own flags and their values,
             such as ``("--mcp-port", "0")``.
     """
-    root = home()
-    argv = [
-        str(root / "node_modules" / ".bin" / "tsx"),
-        str(root / "src" / "cli.ts"),
-        "serve",
-        service,
-        "--port",
-        str(port),
-    ]
+    argv = [*program()[0], "serve", service, "--port", str(port)]
     if fixture_root is not None:
         argv += ["--fixture-root", os.path.abspath(fixture_root)]
     if fixture is not None:
@@ -103,9 +129,9 @@ def serve(
     A sim that exits before it announces fails at once, with its status;
     one still starting after ``START_SECONDS`` fails as slow, not as
     missing.
-    The wait is a selector, not ``select()``: a caller may hold
-    thousands of descriptors, and ``select()`` refuses one numbered 1024
-    or more.
+    The wait is a thread that reads the line: Windows has no selector
+    that waits on a pipe, and ``select()`` refuses a descriptor numbered
+    1024 or more, which a caller holding thousands of them reaches.
 
     Args:
         service (str): the service, as ``simworld list`` names it.
@@ -119,27 +145,31 @@ def serve(
     """
     process = subprocess.Popen(
         command(service, fixture_root, port, fixture, flags),
-        cwd=home(),
+        cwd=program()[1],
         stdout=subprocess.PIPE,
         text=True,
         env={**os.environ, **(env or {})},
     )
     assert process.stdout is not None
+    out = process.stdout
+    said: queue.Queue[str] = queue.Queue()
+    reader = threading.Thread(
+        target=lambda: said.put(out.readline()), daemon=True
+    )
+    reader.start()
     try:
-        with selectors.DefaultSelector() as waiting:
-            waiting.register(process.stdout, selectors.EVENT_READ)
-            ready = waiting.select(START_SECONDS)
-        if not ready:
+        try:
+            line = said.get(timeout=START_SECONDS)
+        except queue.Empty:
             raise RuntimeError(
                 f"{service} sim did not announce its origin within "
                 f"{START_SECONDS} s"
-            )
-        line = process.stdout.readline()
+            ) from None
         if not line:
             raise RuntimeError(
                 f"{service} sim exited (status "
                 f"{process.wait(STOP_SECONDS)}) before it announced its "
-                f"origin; run pnpm install in {home()}"
+                f"origin; it was started as {program()[0]}"
             )
         origin = origin_of(line)
         if origin is None:
@@ -154,7 +184,8 @@ def serve(
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
-        process.stdout.close()
+        reader.join(STOP_SECONDS)
+        out.close()
 
 
 async def start(
@@ -180,7 +211,7 @@ async def start(
     """
     process = await asyncio.create_subprocess_exec(
         *command(service, fixture_root, port, fixture, flags),
-        cwd=str(home()),
+        cwd=program()[1],
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         env={**os.environ, **(env or {})},

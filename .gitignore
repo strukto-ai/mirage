@@ -249,3 +249,6 @@ integ/.cli-ref.*
 
 # The mirage-fuse executables packed into its npm package
 rust/fuse/bin/mirage-fuse-*
+
+# The server the simworld wheel ships, copied in by world/typescript/scripts/build.mjs
+world/python/simworld/server/

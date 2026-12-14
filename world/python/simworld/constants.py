@@ -15,6 +15,7 @@
 import re
 
 HOME_ENV = "SIMWORLD_HOME"
+NODE_ENV = "SIMWORLD_NODE"
 RUN_TOKEN_ENV = "SIMWORLD_RUN_TOKEN_PATTERN"
 RUN_TOKENS = "^run:(?<run>[^:]+):(?<tenant>[^:]+)$"
 ANNOUNCE_RE = re.compile(r"^([A-Z0-9_]+_URL)=(\S+)$")
