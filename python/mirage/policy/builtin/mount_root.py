@@ -15,7 +15,12 @@
 from collections.abc import Sequence
 
 from mirage.commands.builtin.generic.tar.mode import is_create_mode
-from mirage.commands.spec.compile import expand_table_long
+from mirage.commands.spec import SPECS
+from mirage.commands.spec.compile import (
+    compile_spec,
+    expand_long,
+    expand_table_long,
+)
 from mirage.commands.spec.long_options import GNU_LONG_OPTIONS
 from mirage.errors.fs import ebusy, eexist, einval, eisdir
 from mirage.policy.base import Policy
@@ -88,26 +93,33 @@ def has_symlink_flag(argv: tuple[str, ...]) -> bool:
 
 
 def zip_deletes(argv: tuple[str, ...]) -> bool:
-    """Whether a zip line deletes members, by raw token scan: the policy
-    fires before flag parsing. A ``d`` inside the value of ``-b``, ``-x``
-    or ``-i`` is that value, and a word after one of them is not read.
+    """Whether a zip line deletes members. The policy runs before parsing,
+    so use zip's option table to skip values and resolve abbreviations.
 
     Args:
         argv (tuple[str, ...]): raw argv after the command name.
     """
+    spec = compile_spec(SPECS["zip"])
     skip = False
     for tok in argv:
         if skip:
             skip = False
         elif tok == "--":
             return False
-        elif tok == "--delete":
-            return True
-        elif tok.startswith("-") and not tok.startswith("--"):
+        elif tok.startswith("--"):
+            if "=" in tok:
+                continue
+            options = expand_long(spec, tok)
+            if options == ("--delete",):
+                return True
+            skip = (
+                len(options) == 1 and options[0] in spec.long_value_spellings
+            )
+        elif tok.startswith("-"):
             for pos, letter in enumerate(tok[1:], 1):
                 if letter == "d":
                     return True
-                if letter in "bxi":
+                if f"-{letter}" in spec.value_spellings:
                     skip = pos == len(tok) - 1
                     break
     return False

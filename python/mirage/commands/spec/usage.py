@@ -476,6 +476,14 @@ def missing_value_error(
         token (str): long token ('--max-depth') or short char ('m').
         builtin (bool): as in :func:`usage_exit_code`.
     """
+    if builtin and cmd_name == "unzip" and token == "d":
+        return (
+            b"error:  must specify directory to which to extract with -d option\n",
+            10,
+        )
+    if builtin and cmd_name == "xxd":
+        page = help_page(cmd_name, SPECS[cmd_name])
+        return page[page.index(b"Usage: ") :], 1
     if builtin and cmd_name == "tree":
         said = token if token.startswith("--") else f"-{token} option."
         return encode_text(f"tree: Missing argument to {said}\n"), 1

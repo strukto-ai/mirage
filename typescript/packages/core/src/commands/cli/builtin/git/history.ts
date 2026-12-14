@@ -74,6 +74,8 @@ const PLUMBING_DIFF: DiffFlags = {
   summary: false,
   patch: false,
   noPatch: false,
+  check: false,
+  terminator: '\n',
   renames: null,
   merge: 'off',
   raw: false,
@@ -245,7 +247,7 @@ export function prettyFormat(fl: FlagView): LogFormat {
     if (key === 'oneline') {
       if (raw === true) pretty = { kind: 'oneline', template: null }
     } else if (typeof raw === 'string') {
-      pretty = parsePretty(raw)
+      pretty = parsePretty(raw, fl.raw('date') !== undefined)
     } else if (raw === true) {
       if (key === 'format') throw new UnrecognizedArgumentError('--format')
       pretty = MEDIUM

@@ -141,7 +141,7 @@ fn separator(zero_terminated: bool) -> u8 {
 const RECORD_OVERHEAD: usize = 64;
 
 /// A record of a run, its bytes at `lo..hi` of the buffered data.
-trait Span: Copy + Default + Send + Sync + 'static {
+trait Span: Copy + Send + Sync + 'static {
     fn new(lo: usize, hi: usize) -> Self;
 
     fn lo(&self) -> usize;
@@ -378,6 +378,18 @@ const STEP: usize = 4 * 1024;
 /// of long records ends sooner.
 const BLOCK: usize = 512;
 
+/// Only a left run is copied. The final merge subsumes all earlier left
+/// runs on that side, so only the right subtree can require more space.
+fn merge_capacity(mut bounds: &[usize]) -> usize {
+    let mut capacity = 0;
+    while bounds.len() > 2 {
+        let mid = (bounds.len() - 1).next_power_of_two() / 2;
+        capacity = capacity.max(bounds[mid] - bounds[0]);
+        bounds = &bounds[mid..];
+    }
+    capacity
+}
+
 /// Where a run is: its records are sorted a block at a time, the blocks
 /// merged a step at a time, and the run then written a piece at a time.
 enum Phase<S> {
@@ -385,9 +397,8 @@ enum Phase<S> {
     Blocks {
         next: usize,
     },
-    /// Merging the sorted runs `bounds` marks, in pairs, from `spans` into
-    /// `scratch`: the pair whose left run is run `pair`, at `left`, `right`
-    /// and `out`.
+    /// Merge from `scratch[left..]` and `spans[right..]` into `spans[out..]`.
+    /// Only the left run needs a copy. Output cannot overtake the right.
     Merge {
         pair: usize,
         left: usize,
@@ -417,7 +428,7 @@ struct Sorter<S> {
     found_bytes: usize,
     data: Vec<u8>,
     spans: Vec<S>,
-    /// Where a merge pass writes, freed once a run's passes are done.
+    /// The left run of the current pair.
     scratch: Vec<S>,
     /// The most records a run's merge passes have held: each run's
     /// `scratch` is allocated that large, so it takes the block the last
@@ -437,7 +448,15 @@ struct Sorter<S> {
 }
 
 impl<S: Span> Sorter<S> {
-    fn new(compare: Compare, separator: u8, run_bytes: usize, found_bytes: usize) -> Self {
+    fn new(mut compare: Compare, separator: u8, run_bytes: usize, found_bytes: usize) -> Self {
+        // A plain whole-line key duplicates the bytewise tie breaker.
+        if !compare.unique
+            && !compare.stable
+            && let Some(reverse) = compare.whole_order()
+        {
+            compare.keys.clear();
+            compare.reverse = reverse;
+        }
         Sorter {
             compare,
             separator,
@@ -552,10 +571,8 @@ impl<S: Span> Sorter<S> {
         let count = self.spans.len();
         if next >= count {
             self.phase = if self.bounds.len() > 2 {
-                self.scratch_len = self.scratch_len.max(count);
-                self.scratch.clear();
+                self.scratch_len = self.scratch_len.max(merge_capacity(&self.bounds));
                 self.scratch.reserve_exact(self.scratch_len);
-                self.scratch.resize(count, S::default());
                 self.first_pair()
             } else {
                 Phase::Write {
@@ -583,10 +600,18 @@ impl<S: Span> Sorter<S> {
             }
         }
         let (data, compare, found) = (&self.data, &self.compare, &self.found);
-        self.spans[next..end].sort_by(|&a, &b| {
+        let order = |&a: &S, &b: &S| {
             S::by_found(compare, data, found, a, b)
                 .unwrap_or_else(|| compare.records(a.bytes(data), b.bytes(data)))
-        });
+        };
+        self.spans[next..end].sort_by(order);
+        if next > 0
+            && self.spans[next - 1].bytes(data).len() <= COST_BYTES
+            && self.spans[next].bytes(data).len() <= COST_BYTES
+            && order(&self.spans[next - 1], &self.spans[next]) != Ordering::Greater
+        {
+            self.bounds.pop();
+        }
         self.bounds.push(end);
         self.phase = Phase::Blocks { next: end };
         // A record has its keys found, then meets about log2(BLOCK) others.
@@ -618,13 +643,7 @@ impl<S: Span> Sorter<S> {
         let mut work = 0;
         while work < budget {
             if pair >= runs {
-                std::mem::swap(&mut self.spans, &mut self.scratch);
-                let count = self.spans.len();
-                let mut bounds: Vec<usize> = self.bounds.iter().copied().step_by(2).collect();
-                if bounds.last() != Some(&count) {
-                    bounds.push(count);
-                }
-                self.bounds = bounds;
+                self.bounds.truncate(runs.div_ceil(2) + 1);
                 self.phase = if self.bounds.len() > 2 {
                     self.first_pair()
                 } else {
@@ -639,27 +658,38 @@ impl<S: Span> Sorter<S> {
             }
             let mid = self.bounds[pair + 1];
             let hi = self.bounds[(pair + 2).min(runs)];
-            if out == hi {
+            let lo = self.bounds[pair];
+            if left == mid - lo || mid == hi {
+                // The remaining right records are already in place.
+                self.bounds[pair / 2 + 1] = hi;
+                self.scratch.clear();
                 pair += 2;
-                left = hi;
+                left = 0;
                 right = self.bounds[(pair + 1).min(runs)];
+                out = hi;
                 continue;
             }
-            let take_left = if left >= mid {
-                false
-            } else if right >= hi {
+            let start = lo + self.scratch.len();
+            if start < mid {
+                let n = (mid - start).min(budget - work);
+                self.scratch
+                    .extend_from_slice(&self.spans[start..start + n]);
+                work += n;
+                continue;
+            }
+            let take_left = if right >= hi {
                 true
             } else {
                 let Some(order) =
-                    self.order(self.spans[right], self.spans[left], &mut work, budget)
+                    self.order(self.spans[right], self.scratch[left], &mut work, budget)
                 else {
                     break;
                 };
                 order != Ordering::Less
             };
-            self.scratch[out] = if take_left {
+            self.spans[out] = if take_left {
                 left += 1;
-                self.spans[left - 1]
+                self.scratch[left - 1]
             } else {
                 right += 1;
                 self.spans[right - 1]

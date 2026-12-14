@@ -19,6 +19,7 @@ from mirage.commands.cli.builtin.git.errors import (
     AmbiguousArgumentError,
     GitError,
     InvalidRevisionNameError,
+    NoSuchPathError,
     PatternCompileError,
     UsageError,
 )
@@ -62,7 +63,13 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import ByteSource, IOResult
 from mirage.io.yield_budget import YieldBudget
 from mirage.rs.errors import RegexError
-from mirage.rs.regex import PosixRegex, posix_escape, posix_regex
+from mirage.rs.regex import (
+    LineRegex,
+    PosixRegex,
+    Span,
+    posix_escape,
+    posix_regex,
+)
 from mirage.shell.bytes import (
     byte_view,
     encode_text,
@@ -72,6 +79,7 @@ from mirage.shell.bytes import (
 from mirage.types import PathSpec
 
 logger = logging.getLogger(__name__)
+NEWLINE = b"\n"
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,8 +87,12 @@ class GrepFlags:
     """A compiled search and its presentation, independent of content source.
 
     Args:
-        patterns (tuple[Callable[[str], Awaitable[bool]], ...]): alternative
+        patterns (tuple[PosixRegex, ...]): alternative
             line matchers.
+        fragments (LineRegex | None): shared matcher for -o output.
+        whole_word (bool): require a nonempty word match.
+        only (bool): show each nonempty matching fragment.
+        column (bool): include the byte column.
         invert (bool): select nonmatching lines.
         numbers (bool): include line numbers.
         count (bool): print each matching file's line count.
@@ -100,7 +112,11 @@ class GrepFlags:
         ignore_case (bool): letters match in either case.
     """
 
-    patterns: tuple[Callable[[str], Awaitable[bool]], ...]
+    patterns: tuple[PosixRegex, ...]
+    fragments: LineRegex | None
+    whole_word: bool
+    only: bool
+    column: bool
     invert: bool
     numbers: bool
     count: bool
@@ -117,28 +133,6 @@ class GrepFlags:
     limit: int = -1
     needles: tuple[bytes, ...] | None = None
     ignore_case: bool = False
-
-
-def _line_matcher(
-    pattern: PosixRegex, nonempty: bool
-) -> Callable[[str], Awaitable[bool]]:
-    """A line test for one pattern; under -w only a match that consumes
-    something counts, so an empty match does not select the line.
-
-    Args:
-        pattern (PosixRegex): the compiled expression.
-        nonempty (bool): require a match that consumes input.
-    """
-
-    async def matches(line: str) -> bool:
-        if not nonempty:
-            return await pattern.search(line) is not None
-        return any(
-            span[0] is not None and span[0][0] != span[0][1]
-            for span in await pattern.all(line)
-        )
-
-    return matches
 
 
 def parse_flags(
@@ -164,10 +158,42 @@ def parse_flags(
         fixed = name == "fixed_strings"
     ignore_case = fl.as_bool("ignore_case")
     whole_word = fl.as_bool("word_regexp")
+    only = fl.as_bool("only_matching") and not fl.as_bool("invert_match")
+    parts = [part for value in patterns for part in value.split("\n")]
+    listing = (
+        "files_without_match"
+        if fl.as_bool("files_without_match")
+        else "files_with_matches"
+        if fl.as_bool("files_with_matches")
+        else ""
+    )
+    count = fl.as_bool("count")
+    quiet = fl.as_bool("quiet")
     compiled = []
+    fragments = None
+    refusal = None
     needles: tuple[bytes, ...] | None = ()
-    for value in patterns:
-        for part in value.split("\n"):
+    if only and not (listing or count or quiet):
+        try:
+            fragments = LineRegex(
+                [byte_view(part, utf8) for part in parts],
+                "fixed"
+                if fixed
+                else "extended"
+                if syntax is RegexSyntax.EXTENDED
+                else "basic",
+                ignore_case,
+                utf8,
+                whole_word,
+                git=True,
+            )
+        except RegexError as exc:
+            # Compile separately below to name the offending -e argument.
+            refusal = exc
+    if fragments is not None:
+        needles = fragments.needles
+    else:
+        for part in parts:
             view = byte_view(part, utf8)
             try:
                 pattern = posix_regex(
@@ -180,19 +206,16 @@ def parse_flags(
                 )
             except RegexError as exc:
                 raise PatternCompileError(origin, part, exc.message) from exc
-            compiled.append(_line_matcher(pattern, whole_word))
+            compiled.append(pattern)
             needles = (
                 None
                 if needles is None or pattern.needles is None
                 else needles + pattern.needles
             )
-    listing = (
-        "files_without_match"
-        if fl.as_bool("files_without_match")
-        else "files_with_matches"
-        if fl.as_bool("files_with_matches")
-        else ""
-    )
+        if refusal:
+            raise PatternCompileError(
+                origin, parts[0], refusal.message
+            ) from refusal
     filename = True
     for name in fl.typed_order("h", "H"):
         filename = name == "H"
@@ -208,13 +231,20 @@ def parse_flags(
         amount = max(int(str(spelled)), 0)
         before = before if name == "after_context" else amount
         after = after if name == "before_context" else amount
+    numbers = False
+    for name, _ in fl.occurrences("line_number", "no_line_number"):
+        numbers = name == "line_number"
     return GrepFlags(
         tuple(compiled),
+        fragments,
+        whole_word,
+        only,
+        fl.as_bool("column"),
         fl.as_bool("invert_match"),
-        fl.as_bool("line_number"),
-        fl.as_bool("count"),
+        numbers,
+        count,
         listing,
-        fl.as_bool("quiet"),
+        quiet,
         filename,
         fl.as_bool("null"),
         binary,
@@ -226,6 +256,44 @@ def parse_flags(
         fl.as_int("max_count", -1),
         needles,
         ignore_case,
+    )
+
+
+async def _matches(line: str, flags: GrepFlags) -> list[Span]:
+    if flags.fragments:
+        return await flags.fragments.extents(line)
+    best: Span | None = None
+    for pattern in flags.patterns:
+        if flags.whole_word:
+            span = None
+            for groups in await pattern.all(line):
+                if groups[0] and groups[0][0] != groups[0][1]:
+                    span = groups[0]
+                    break
+        else:
+            hit = await pattern.search(line)
+            span = hit[0] if hit else None
+        if span and (best is None or span[0] < best[0]):
+            best = span
+            if not flags.column or best[0] == 0:
+                break
+    return [best] if best else []
+
+
+def _row(
+    flags: GrepFlags,
+    name: bytes,
+    mark: bytes,
+    number: int,
+    text: bytes,
+    column: int = 0,
+) -> bytes:
+    return (
+        (name + mark if flags.filename and not flags.heading else b"")
+        + (str(number).encode() + mark if flags.numbers else b"")
+        + (str(column).encode() + mark if column else b"")
+        + text
+        + NEWLINE
     )
 
 
@@ -242,67 +310,117 @@ async def searched(
     binary = b"\0" in data[:BINARY_SNIFF] and flags.binary != "text"
     if binary and flags.binary == "skip":
         return b"", False
-    lines = byte_view(data, flags.utf8).split("\n")
-    if lines[-1] == "":
-        lines.pop()
-    selected: list[tuple[int, str]] = []
-    budget = YieldBudget()
-    for number, line in enumerate(lines, 1):
-        if len(selected) == flags.limit:
-            break
-        await budget.run()
-        hit = False
-        for matches in flags.patterns:
-            if await matches(line):
-                hit = True
-                break
-        if hit != flags.invert:
-            selected.append((number, line))
-    matched = bool(selected)
-    found = not matched if flags.listing == "files_without_match" else matched
-    if not found or flags.quiet:
-        return b"", found
     name = encode_text(label)
     sep = b"\0" if flags.nul else b":"
+    context_sep = b"\0" if flags.nul else b"-"
+    rows = bytearray()
+    budget = YieldBudget()
+    count = number = last = after = offset = 0
+    previous = pending = 0
+    single = (
+        flags.patterns[0]
+        if len(flags.patterns) == 1
+        and not (flags.whole_word or flags.only or flags.column)
+        else None
+    )
+    needle = (
+        flags.needles[0]
+        if flags.needles and len(flags.needles) == 1 and not flags.ignore_case
+        else None
+    )
+    while offset < len(data):
+        if count == flags.limit and number >= after:
+            break
+        stop = data.find(NEWLINE, offset)
+        if stop < 0:
+            stop = len(data)
+        raw = data[offset:stop]
+        offset = stop + 1
+        number += 1
+        await budget.run()
+        line = byte_view(raw, flags.utf8)
+        candidate = needle is None or needle in raw
+        spans = (
+            await _matches(line, flags) if candidate and not single else None
+        )
+        hit = candidate and (
+            await single.search(line) is not None if single else bool(spans)
+        )
+        selected = count != flags.limit and hit != flags.invert
+        if not selected and number > after:
+            if flags.before and not flags.only:
+                if pending == flags.before:
+                    previous = data.index(NEWLINE, previous) + 1
+                else:
+                    pending += 1
+            continue
+        if selected:
+            count += 1
+            if flags.quiet or flags.listing or (binary and not flags.count):
+                break
+            if flags.count:
+                continue
+            after = number + flags.after
+        gap = number - last - pending - 1
+        if last and gap > 0 and (flags.before or flags.after):
+            # Git considers even a suppressed -o context line for a separator.
+            extra = (
+                min(flags.before, gap - 1) if flags.only and selected else 0
+            )
+            rows.extend(b"--\n" * (1 + extra))
+        while pending:
+            stop = data.index(NEWLINE, previous)
+            rows.extend(
+                _row(
+                    flags,
+                    name,
+                    context_sep,
+                    number - pending,
+                    data[previous:stop],
+                )
+            )
+            previous = stop + 1
+            pending -= 1
+        previous = offset
+        if flags.only and not spans:
+            continue
+        mark = sep if selected else context_sep
+        column = 0
+        if flags.column and (spans or selected):
+            start = spans[0][0] if spans else 0
+            column = 1 + len(from_byte_view(line[:start], flags.utf8))
+        if flags.only:
+            end = 0
+            for start, stop in spans or ():
+                if start == stop:
+                    continue
+                fragment = from_byte_view(line[start:stop], flags.utf8)
+                rows.extend(_row(flags, name, mark, number, fragment, column))
+                if column:
+                    # Git adds the bytes consumed through this match, including gaps.
+                    column += len(from_byte_view(line[end:stop], flags.utf8))
+                end = stop
+            if not end:
+                continue
+        else:
+            rows.extend(_row(flags, name, mark, number, raw, column))
+        last = number
+    found = (
+        (count == 0) if flags.listing == "files_without_match" else count > 0
+    )
+    if not found or flags.quiet:
+        return b"", found
     if flags.listing:
         return name + (b"\0" if flags.nul else b"\n"), True
-    named = flags.filename and not flags.heading
-    prefix = name + sep if flags.filename else b""
     if flags.count:
-        return prefix + str(len(selected)).encode() + b"\n", True
+        return (name + sep if flags.filename else b"") + str(
+            count
+        ).encode() + b"\n", True
     if binary:
         return b"Binary file " + name + b" matches\n", True
-    context_sep = b"\0" if flags.nul else b"-"
-
-    def row(number: int, text: str, mark: bytes) -> bytes:
-        return (
-            (name + mark if named else b"")
-            + (str(number).encode() + mark if flags.numbers else b"")
-            + from_byte_view(text, flags.utf8)
-            + b"\n"
-        )
-
-    chosen = {number for number, _ in selected}
-    rows = [name + b"\n"] if flags.filename and flags.heading else []
-    last = 0
-    opened_group = False
-    for number, line in selected:
-        first = max(number - flags.before, last + 1)
-        if (flags.before or flags.after) and opened_group and first > last + 1:
-            rows.append(b"--\n")
-        rows.extend(
-            row(above, lines[above - 1], context_sep)
-            for above in range(first, number)
-        )
-        rows.append(row(number, line, sep))
-        opened_group = True
-        last = number
-        for below in range(number + 1, number + flags.after + 1):
-            if below > len(lines) or below in chosen:
-                break
-            rows.append(row(below, lines[below - 1], context_sep))
-            last = below
-    return b"".join(rows), True
+    if rows and flags.filename and flags.heading:
+        rows[:0] = name + b"\n"
+    return bytes(rows), True
 
 
 def search_entries(repo: BaseRepo, name: str) -> Tree:
@@ -353,6 +471,9 @@ async def grep(
         marked = "--" in words
         cut = words.index("--") if marked else len(words)
         words, pathspecs = words[:cut], words[cut + 1 :]
+    threads = fl.as_int("threads", 0)
+    if threads < 0:
+        raise GitError(f"invalid number of threads specified ({threads})")
     flags = parse_flags(fl, patterns, origin, utf8_locale(ctx.env))
     repo, location = await opened(ctx, fl)
     assert ctx.vfs is not None
@@ -370,15 +491,22 @@ async def grep(
         raise GitError(
             "--[no-]exclude-standard cannot be used for tracked contents"
         )
-    if untracked:
-        pathspecs = words + pathspecs
-        words = []
+    if untracked and marked and words:
+        raise GitError("--no-index or --untracked cannot be used with revs")
     sources: list[tuple[str, Tree]] = []
     for index, word in enumerate(words):
         if word.startswith("-"):
             raise GitError(
                 f"option '{word}' must come before non-option arguments"
             )
+        if untracked:
+            relative = repo_relative(location, start, word)
+            if not any(char in word for char in "*?[") and not await exists(
+                ctx.vfs, location.worktree.join(relative)
+            ):
+                raise NoSuchPathError(word)
+            pathspecs.append(word)
+            continue
         try:
             sources.append(
                 (word, await asyncio.to_thread(search_entries, repo, word))

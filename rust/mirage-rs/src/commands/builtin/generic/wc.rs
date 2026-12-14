@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 
 use serde::Deserialize;
 
+use crate::commands::builtin::utils::integer;
 use crate::utils::utf8::{Decoder, INVALID, ascii_run};
 use crate::utils::width::{advance_column, is_space};
 use crate::{Stream, StreamError, constants::OUTPUT, parse_config};
@@ -29,9 +30,9 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
             } else {
                 rows.iter()
                     .flat_map(|row| &row.values)
-                    .map(|n| n.to_string().len())
                     .max()
-                    .unwrap_or(1)
+                    .and_then(|n| n.checked_ilog10())
+                    .map_or(1, |log| log as usize + 1)
             }
         });
         return Ok(Box::new(Report {
@@ -99,7 +100,8 @@ fn quoted_label(name: &[u8], out: &mut Vec<u8>) {
                 out.extend_from_slice(&[b'\\', named]);
             } else {
                 for &byte in &tail[..width] {
-                    out.extend_from_slice(format!("\\{byte:03o}").as_bytes());
+                    out.push(b'\\');
+                    integer::digits(byte.into(), 8, 3, out);
                 }
             }
         } else if tail[0] == b'\'' {
@@ -138,12 +140,7 @@ impl Report {
                     if index != 0 {
                         self.pending.push(b' ');
                     }
-                    let number = value.to_string();
-                    self.pending.resize(
-                        self.pending.len() + self.width.saturating_sub(number.len()),
-                        b' ',
-                    );
-                    self.pending.extend_from_slice(number.as_bytes());
+                    integer::decimal(*value, false, self.width, &mut self.pending);
                 }
                 if let Some(label) = row.label {
                     self.pending.push(b' ');
@@ -279,17 +276,16 @@ impl Stream for Wc {
             counts.words += 1;
             counts.in_word = false;
         }
-        let Counts {
-            lines,
-            words,
-            bytes,
-            chars,
-            max_line_length,
-            ..
-        } = *counts;
-        out.extend_from_slice(
-            format!("{lines} {words} {bytes} {chars} {max_line_length}").as_bytes(),
-        );
+        integer::decimal(counts.lines, false, 0, out);
+        for value in [
+            counts.words,
+            counts.bytes,
+            counts.chars,
+            counts.max_line_length,
+        ] {
+            out.push(b' ');
+            integer::decimal(value, false, 0, out);
+        }
         Ok(())
     }
 }

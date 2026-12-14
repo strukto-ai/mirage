@@ -87,11 +87,14 @@ def _words(data: bytes) -> tuple[int, ...]:
 
 
 def _spans(subject: _Subject, data: bytes) -> list[Span]:
-    words = _words(data)
-    return [
-        (subject.index(words[at]), subject.index(words[at + 1]))
-        for at in range(0, len(words), 2)
-    ]
+    spans: list[Span] = []
+    previous = end = 0
+    for start, stop in struct.iter_unpack("<II", data):
+        begin = end if start == previous else subject.index(start)
+        end = subject.index(stop)
+        spans.append((begin, end))
+        previous = stop
+    return spans
 
 
 def _open(config: Mapping[str, JsonValue]) -> OpenStream:
@@ -364,6 +367,7 @@ class LineRegex:
         utf8 (bool): the lines are text under a UTF-8 locale.
         word (bool): -w.
         line (bool): -x, which outranks -w.
+        git (bool): Git's POSIX syntax and empty-match rules for -o.
 
     Raises:
         RegexError: a pattern GNU grep refuses, in its wording.
@@ -377,6 +381,8 @@ class LineRegex:
         utf8: bool = False,
         word: bool = False,
         line: bool = False,
+        *,
+        git: bool = False,
     ) -> None:
         self.utf8 = utf8
         self.ignore_case = ignore_case
@@ -392,6 +398,7 @@ class LineRegex:
                 "utf8": utf8,
                 "word": word,
                 "line": line,
+                "git": git,
             }
         )
         meta = self._streams.metadata

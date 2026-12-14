@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { UNMERGED } from './constants.ts'
 import type { Change } from './diff_output.ts'
 import { GitError } from './errors.ts'
 import { lineOpcodes } from './opcodes.ts'
@@ -139,7 +140,7 @@ export async function checkChanges(
 ): Promise<string> {
   const out: string[] = []
   for (const row of rows) {
-    if (row.new === null) continue
+    if (row.new === null || row.status === UNMERGED) continue
     const old = await blobData(repo, row.old),
       fresh = await blobData(repo, row.new)
     if (!fresh.subarray(0, BINARY_SNIFF).includes(0))

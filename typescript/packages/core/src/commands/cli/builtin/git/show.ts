@@ -26,19 +26,17 @@ import { FlagView } from '../../../spec/flag_view.ts'
 import { AmbiguousArgumentError, GitError, UsageError } from './errors.ts'
 import type { CommitFacts, LogFormat } from './format.ts'
 import { decorations, displayed, prettyFormat } from './history.ts'
+import { compared } from './diff.ts'
 import {
   commitDeltas,
   commitEntry,
   shows,
-  commitOutput,
+  commitResult,
   commitShown,
   changedEntries,
   commitSides,
-  compare,
   entries,
-  filtered,
   parseDiffFlags,
-  renderChanges,
   renamesEnabled,
   type DiffFlags,
 } from './diff_output.ts'
@@ -54,7 +52,6 @@ import {
   checkOperands,
   loneHelp,
   optionOperand,
-  revisionArg,
   splitMarked,
   startPoint,
   verbUsage,
@@ -254,7 +251,7 @@ export async function show(
         decor,
         parsed.diff.summary && !parsed.diff.noPatch && parsed.pretty.kind !== 'oneline',
       )
-      parts.push(encodeText(`${shownOne && !terminated ? '\n' : ''}${entry}`))
+      parts.push(encodeText(`${shownOne && !terminated ? parsed.diff.terminator : ''}${entry}`))
       shownOne = true
     }
     return concat(parts)
@@ -266,22 +263,15 @@ async function twoTrees(
   repo: Repo,
   first: string,
   second: string,
-  flags: DiffFlags,
   recursive: boolean,
-): Promise<Side[]> {
+  pathspecs: readonly string[],
+): Promise<Side> {
   const [left, right] = [await treeId(repo, first), await treeId(repo, second)]
-  if (recursive) return [await changedEntries(repo, left, right, flags.pathspecs)]
+  if (recursive) return changedEntries(repo, left, right, pathspecs)
   return [
-    [
-      await entries(repo, left, recursive, flags.pathspecs),
-      await entries(repo, right, recursive, flags.pathspecs),
-    ],
+    await entries(repo, left, recursive, pathspecs),
+    await entries(repo, right, recursive, pathspecs),
   ]
-}
-
-async function treesOutput(repo: Repo, side: Side, flags: DiffFlags): Promise<[string, boolean]> {
-  const rows = await compare(repo, side[0], side[1], flags.renames)
-  return [await renderChanges(repo, rows, flags), filtered(rows, flags).length > 0]
 }
 
 /**
@@ -315,11 +305,13 @@ export async function diffTree(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags)
-  if (optionOperand(ctx, texts, loneHelp(ctx, texts)) !== null) {
+  const [revisions, paths] = splitMarked(texts, ctx.argv ?? [])
+  const first = revisions[0]
+  if (optionOperand(ctx, texts, loneHelp(ctx, texts)) !== null || first === undefined) {
     throw new UsageError('', verbUsage(ctx))
   }
   const repo = await opened(ctx, fl)
-  let parsed = parseDiffFlags(
+  const parsed = parseDiffFlags(
     fl,
     false,
     'off',
@@ -327,28 +319,12 @@ export async function diffTree(
     false,
     await configBool(repo, 'core.quotepath', true),
   )
-  const quiet = fl.asBool('quiet')
-  const report = quiet || fl.asBool('exit_code')
-  if (quiet) parsed = { ...parsed, noPatch: true }
-  const [revisions, paths] = splitMarked(texts, ctx.argv ?? [])
-  const first = revisionArg(revisions)
   const [second, spare] = await secondTree(fl, repo, revisions.slice(1))
   const pathspecs = pathspecPatterns(repo.location, startPoint(fl).virtual, [...spare, ...paths])
-  const flags = { ...parsed, pathspecs }
-  const recursive = fl.asBool('r') || flags.patch
+  const recursive = fl.asBool('r') || parsed.patch
   if (second !== null) {
-    const pair = await twoTrees(repo, first, second, flags, recursive)
-    const renderTrees = async (shown: Delta[]): Promise<ByteSource | null> => {
-      const side = shownSides(shown, 1)[0] ?? [new Map(), new Map()]
-      const [body, differs] = await treesOutput(repo, side, flags)
-      if (report && differs) treesIo.exitCode = 1
-      if (quiet) return null
-      return body === '' ? null : encodeText(body)
-    }
-    const treesIo = new IOResult({
-      rows: { items: deltas(repo.location, pair), render: renderTrees },
-    })
-    return [null, treesIo]
+    const pair = await twoTrees(repo, first, second, recursive, pathspecs)
+    return compared(repo, parsed, pair, fl)
   }
   const found = await resolveObject(repo, first)
   if (found.type === 'tree') {
@@ -360,15 +336,23 @@ export async function diffTree(
     ]
   }
   const commit = await commitFacts(repo, await resolveCommit(repo, first))
+  const flags = { ...parsed, pathspecs }
   const sides = await commitSides(repo, commit, flags, recursive, fl.asBool('root'))
+  const quiet = fl.asBool('quiet')
+  const report = quiet || fl.asBool('exit_code')
+  const header = fl.asBool('no_commit_id') ? '' : commit.oid + '\n'
   const render = async (shown: Delta[]): Promise<ByteSource> => {
-    const bodies = (
-      await commitOutput(repo, commit, flags, shownSides(shown, sides.length))
-    ).filter((body) => body !== null)
-    const out = bodies
-      .map((body) => (fl.asBool('no_commit_id') ? '' : commit.oid + '\n') + body)
-      .join('')
-    if (report && bodies.length > 0) io.exitCode = 1
+    const [bodies, changed] = await commitResult(
+      repo,
+      commit,
+      flags,
+      shownSides(shown, sides.length),
+      report,
+      quiet,
+    )
+    let out = ''
+    for (const body of bodies) if (body !== null) out += header + body
+    if (changed) io.exitCode = 1
     return encodeText(out)
   }
   const io = new IOResult({ rows: { items: deltas(repo.location, sides), render } })

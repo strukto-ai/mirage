@@ -361,6 +361,10 @@ describe('git add', () => {
     const [, out] = await h.run('status')
     expect(out).toContain('\tnew file:   sub\n')
     expect(out).toContain('\tmodified:   sub (modified content)\n')
+    const args = ['diff', '--numstat', '--stat', '-p', '--', 'sub']
+    const expected = git(await h.drain(), args)
+    expect(await h.run(args.join(' '))).toEqual([0, expected, ''])
+    expect(await h.run('diff -w --exit-code --numstat --stat -p -- sub')).toEqual([1, expected, ''])
   })
 
   // git 2.47.3: `m` for modified content and `?` for untracked content alone

@@ -205,6 +205,8 @@ export const SPECS: Record<string, CommandSpec> = {
   // xxd spells its long names with one dash, each beside its letter.
   xxd: new CommandSpec({
     arguments: [
+      new Argument('-h', { action: 'store_true' }),
+      new Argument('-v', { action: 'store_true' }),
       new Argument(['-r', '-revert'], { action: 'store_true' }),
       new Argument(['-p', '-ps', '-postscript', '-plain'], { action: 'store_true' }),
       new Argument(['-l', '-len']),

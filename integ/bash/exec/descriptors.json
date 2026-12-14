@@ -464,6 +464,41 @@
         "stderr": "x"
       },
       "note": "bash 5.2: a stream dup'd from stdin (`exec 1<&0`) reads what stdin reads, and keeps the file `exec <f` bound after `exec 0<&-`, since a dup copies the open file. The dup shares the offset too, so the second read is at EOF. In a subshell so the battery's shared session keeps its streams."
+    },
+    {
+      "id": "exec_rebound_input_keeps_its_dup_and_caller_stdin",
+      "seq": 980024,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "echo original > /data/exec_orig && echo rebound > /data/exec_inner && ( exec 3</data/exec_orig; { exec 3</data/exec_inner; exec 4<&3; } 3</dev/null; cat <&3; cat <&4 ) && { { exec 1<&0; } >/dev/null; cat; } </data/exec_orig && rm /data/exec_orig /data/exec_inner",
+      "expect": {
+        "exit": 0,
+        "stdout": "original\nrebound\noriginal\n",
+        "stderr": ""
+      }
     }
   ]
 }

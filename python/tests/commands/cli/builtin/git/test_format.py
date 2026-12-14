@@ -271,10 +271,10 @@ def test_render_template_keeps_unknown_placeholders_verbatim():
 
 
 def test_render_template_folds_a_multiline_subject_paragraph():
-    commit = _commit(b"line one\nline two\n\nbody\n")
+    commit = _commit(b" \t\r\n\nline one\nline two\n\nbody\n")
     assert (
-        git_format.render_template("%s", commit, 7, None)
-        == "line one line two"
+        git_format.render_template("%s|%f", commit, 7, None)
+        == "line one line two|line-one"
     )
 
 

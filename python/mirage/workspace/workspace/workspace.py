@@ -38,7 +38,7 @@ from typing import Any, BinaryIO, Literal, TypeVar, overload
 
 from pydantic import BaseModel
 
-from mirage.bridge.sync import SyncBridge, handed, serving
+from mirage.bridge.sync import SyncBridge, blocking, handed, serving
 from mirage.cache.file.config import CacheConfig
 from mirage.cache.file.mixin import FileCacheMixin
 from mirage.cache.index import NULL_INDEX, IndexConfig
@@ -2060,12 +2060,13 @@ class Workspace:
                     raise self._close_error
             else:
                 assert self._vfs_loop is not None
-                self._sync_bridge.close_sync(
-                    partial(
-                        self._close, drop_state=False, blocked_loop=caller
-                    ),
-                    self._vfs_loop,
-                )
+                with blocking():
+                    self._sync_bridge.close_sync(
+                        partial(
+                            self._close, drop_state=False, blocked_loop=caller
+                        ),
+                        self._vfs_loop,
+                    )
         finally:
             loop, self._vfs_loop = self._vfs_loop, None
             self._sync_bridge.shutdown()

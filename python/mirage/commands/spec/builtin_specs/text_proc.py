@@ -268,7 +268,7 @@ SPECS: dict[str, CommandSpec] = {
             Argument("-n", "--digits"),
             Argument("--silent", action="store_true"),
             Argument("-k", "--keep-files", action="store_true"),
-            Argument("-s", "--quiet", action="store_true"),
+            Argument("-s", "-q", "--quiet", action="store_true"),
             Argument("-b", "--suffix-format"),
             Argument("--suppress-matched", action="store_true"),
             Argument("-z", "--elide-empty-files", action="store_true"),

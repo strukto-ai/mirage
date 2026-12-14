@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 
 def grep_command(text: str, scopes: list[str], ignore_case: bool) -> str:
-    """The grep that lists the files under ``scopes`` holding ``text``.
+    """List candidate files under ``scopes`` in one remote grep.
 
     Args:
         text (str): the plain text.
@@ -43,16 +43,10 @@ async def files_containing(
     under: list[PathSpec],
     ignore_case: bool,
 ) -> list[PathSpec] | None:
-    """The files under ``under`` whose bytes hold ``text``, as grep where
-    they are finds them.
+    """List candidates for ``text``, including files with UTF-16 byte order marks.
 
-    The answer is exact, since every file is searched, so a whole word is
-    asked as plain text: a file the word only sits inside is one more
-    read. Only an exit of 0 or 1 with nothing on stderr, and output that
-    is NUL-ended names, answers: a host that runs no commands (one forced
-    to internal-sftp says so on stdout and exits 1), a grep that refuses
-    an option (busybox exits 1 for one), or a file it could not read
-    (which the walk then reports) leaves every file to be read.
+    The caller verifies each match after decoding. If the server cannot
+    search every file or return NUL-delimited names, fall back to reads.
 
     Args:
         run (RunFn): runs a line where the files are.

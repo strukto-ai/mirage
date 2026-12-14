@@ -20,16 +20,10 @@ import { getLogger } from '@struktoai/mirage-core/utils/log'
 const logger = getLogger('mirage.core.ssh.search')
 
 /**
- * The files under `under` whose bytes hold `text`, as grep on the server
- * finds them.
+ * List candidates for `text`, including files with UTF-16 byte order marks.
  *
- * The answer is exact, since every file is searched, so a whole word is asked
- * as plain text: a file the word only sits inside is one more read. Only an
- * exit of 0 or 1 with nothing on stderr, and output that is NUL-ended names,
- * answers: a server that runs no commands (one forced to internal-sftp says
- * so on stdout and exits 1), a grep that refuses an option (busybox exits 1
- * for one), or a file it could not read (which the walk then reports) leaves
- * every file to be read. Mirrors Python's `files_containing`.
+ * The caller verifies each match after decoding. If the server cannot
+ * search every file or return NUL-delimited names, fall back to reads.
  */
 export async function filesContaining(
   accessor: SSHAccessor,

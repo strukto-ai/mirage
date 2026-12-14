@@ -1,6 +1,139 @@
 {
   "cases": [
     {
+      "id": "pinned_revisions_bypass_current_content_shortcuts",
+      "world": {
+        "builtin_clis": ["git"],
+        "track_reads": true,
+        "mounts": {
+          "/data": {
+            "vfs": "shortcuts",
+            "search_covers_tree": true,
+            "files": {
+              "note.txt": "current version\n"
+            },
+            "pinned_files": {
+              "note.txt": "first\nneedle in snapshot\nlast\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -rF needle /data",
+          "expect": {
+            "exit": 0,
+            "stdout": "/data/note.txt:needle in snapshot\n",
+            "stderr": "",
+            "backend_reads": {
+              "/data/note.txt": 1
+            }
+          }
+        },
+        {
+          "command": "rg -F needle /data/note.txt",
+          "expect": {
+            "exit": 0,
+            "stdout": "needle in snapshot\n",
+            "stderr": "",
+            "native_calls": [],
+            "backend_reads": {
+              "/data/note.txt": 1
+            }
+          }
+        },
+        {
+          "command": "head -n 1 /data/note.txt",
+          "expect": {
+            "exit": 0,
+            "stdout": "first\n",
+            "stderr": "",
+            "native_calls": [],
+            "backend_reads": {
+              "/data/note.txt": 1
+            }
+          }
+        },
+        {
+          "command": "tail -n 1 /data/note.txt",
+          "expect": {
+            "exit": 0,
+            "stdout": "last\n",
+            "stderr": "",
+            "native_calls": [],
+            "backend_reads": {
+              "/data/note.txt": 1
+            }
+          }
+        },
+        {
+          "command": "wc -l /data/note.txt",
+          "expect": {
+            "exit": 0,
+            "stdout": "3 /data/note.txt\n",
+            "stderr": "",
+            "native_calls": [],
+            "backend_reads": {
+              "/data/note.txt": 1
+            }
+          }
+        },
+        {
+          "command": "git init -q -b main /data && git -C /data add note.txt && git -C /data grep needle",
+          "expect": {
+            "exit": 0,
+            "stdout": "note.txt:needle in snapshot\n",
+            "stderr": "",
+            "native_calls": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "recursive_grep_preserves_unicode_case_folding_with_tree_search",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/data": {
+            "vfs": "shortcuts",
+            "search_covers_tree": true,
+            "files": {
+              "folded.txt": "ſanta\n",
+              "other.txt": "reindeer\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -rF reindeer /data",
+          "expect": {
+            "exit": 0,
+            "stdout": "/data/other.txt:reindeer\n",
+            "stderr": "",
+            "native_calls": [
+              "files_containing"
+            ],
+            "backend_reads": {
+              "/data/folded.txt": 0,
+              "/data/other.txt": 1
+            }
+          }
+        },
+        {
+          "command": "LC_ALL=C.UTF-8 grep -riF santa /data",
+          "expect": {
+            "exit": 0,
+            "stdout": "/data/folded.txt:ſanta\n",
+            "stderr": "",
+            "backend_reads": {
+              "/data/folded.txt": 1
+            }
+          }
+        }
+      ]
+    },
+    {
       "id": "head_uses_native_shortcut_without_hooks",
       "world": {
         "track_reads": true,

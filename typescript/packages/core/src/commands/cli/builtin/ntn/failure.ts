@@ -13,6 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { CommandFnResult, Context } from '../../../config.ts'
+import { FlagView, specFlagNames } from '../../../spec/flag_view.ts'
+import { CLAP_EXIT } from '../../constants.ts'
+import { clapConflict } from '../../refusal.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { NotionAPIError } from '../../../../core/notion/client.ts'
 import type { CLIVerbFn } from '../../types.ts'
@@ -108,6 +111,22 @@ export function guarded(fn: CLIVerbFn<NtnAccessor>): CLIVerbFn<NtnAccessor> {
     texts: string[],
     ctx: Context,
   ): Promise<CommandFnResult> => {
+    if (ctx.spec) {
+      const fl = new FlagView(ctx.flags, ctx.spec)
+      const used: string[] = []
+      const modes: string[] = []
+      for (const name of fl.typedOrder(...specFlagNames(ctx.spec))) {
+        const flag = '--' + name.replaceAll('_', '-')
+        used.push(flag)
+        if ((name === 'json' || name === 'plain') && fl.asBool(name)) modes.push(flag)
+      }
+      if (modes[0] && modes[1]) {
+        const verbs = ctx.argv?.slice(0, ctx.spec.name === 'whoami' ? 1 : 2) ?? []
+        const prog = [ctx.cliName ?? 'ntn', ...verbs].join(' ')
+        const error = clapConflict(prog, ctx.spec, modes[0], modes[1], used, texts.length)
+        return [null, new IOResult({ stderr: ENC.encode(error), exitCode: CLAP_EXIT })]
+      }
+    }
     try {
       return await fn(accessor, paths, texts, ctx)
     } catch (err) {

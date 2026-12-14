@@ -22,10 +22,16 @@ from dulwich.repo import BaseRepo
 from mirage.commands.cli.builtin.git.changes import pair_renames
 from mirage.commands.cli.builtin.git.combined import combined_lines
 from mirage.commands.cli.builtin.git.constants import (
+    GITLINK,
     TEMPLATE_KINDS,
     TERMINATED_KINDS,
+    UNMERGED,
 )
-from mirage.commands.cli.builtin.git.errors import DiffFilterError, GitError
+from mirage.commands.cli.builtin.git.errors import (
+    DiffFilterError,
+    GitError,
+    UsageError,
+)
 from mirage.commands.cli.builtin.git.format import (
     CommitDisplay,
     Decorations,
@@ -58,6 +64,7 @@ from mirage.commands.cli.builtin.git.seen import (
 )
 from mirage.commands.cli.builtin.git.summary import (
     BINARY_SNIFF,
+    STAT_WIDTH,
     FileStat,
     diffstat,
     stat_table,
@@ -65,16 +72,17 @@ from mirage.commands.cli.builtin.git.summary import (
 from mirage.commands.cli.builtin.git.tree import tree_entries
 from mirage.commands.cli.builtin.git.types import RepoLocation
 from mirage.commands.cli.builtin.git.util import maybe_bool, multivar
+from mirage.commands.spec.constants import INT_VALUE
 from mirage.commands.spec.flag_view import FlagView
 from mirage.shell.bytes import encode_text
 from mirage.workspace.files import Files
 
 RENAME_SCORE = 50
+MAX_CONTEXT = 2**31 - 1
 CHANGE_CLASSES = "ACDMRTUXB"
 # What a combined diff's mode line starts with; ``log --graph`` prints
 # that line with no graph in front of it.
 COMBINED_MODE = "mode "
-UNMERGED = "U"
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,11 +92,15 @@ class DiffFlags:
     name_only: bool = False
     name_status: bool = False
     stat: bool = False
+    stat_width: int = STAT_WIDTH
+    ignore: str = ""
     numstat: bool = False
     shortstat: bool = False
     summary: bool = False
     patch: bool = False
     no_patch: bool = False
+    check: bool = False
+    terminator: str = "\n"
     renames: int | None = None
     merge: str = "off"
     raw: bool = False
@@ -104,6 +116,7 @@ class DiffFlags:
     index_width: int | None = None
     raw_width: int | None = None
     work_tree: bool = False
+    reversed_sides: bool = False
     same_as_index: frozenset[bytes] = frozenset()
     unmerged: Mapping[
         bytes,
@@ -194,7 +207,7 @@ def _prefixes_of(
             source = value
         elif name == "dst_prefix" and isinstance(value, str):
             target = value
-    return source, target
+    return (target, source) if fl.as_bool("R") else (source, target)
 
 
 async def prefix_config(
@@ -244,28 +257,60 @@ def parse_diff_flags(
     quote_path_fully: bool = True,
     prefix_settings: dict[str, str | None] | None = None,
 ) -> DiffFlags:
-    modes = [
-        fl.as_bool(key)
-        for key in (
-            "name_only",
-            "name_status",
-            "stat",
-            "numstat",
-            "shortstat",
-            "summary",
-            "raw",
+    modes: set[str] = set()
+    threshold = RENAME_SCORE if porcelain and default_renames else None
+    for option, value in fl.occurrences(
+        "name_only",
+        "name_status",
+        "check",
+        "stat",
+        "numstat",
+        "shortstat",
+        "summary",
+        "raw",
+        "patch",
+        "no_patch",
+        "unified",
+        "find_renames",
+        "no_renames",
+        "patch_with_stat",
+        "patch_with_raw",
+        "stat_width",
+    ):
+        if value is False:
+            continue
+        if option == "no_renames":
+            threshold = None
+        elif option == "find_renames":
+            threshold = (
+                similarity(value)
+                if isinstance(value, str) and value
+                else RENAME_SCORE
+            )
+        elif option == "no_patch":
+            modes = {option}
+        elif option in ("name_only", "name_status", "check"):
+            modes.add(option)
+        else:
+            modes.discard("no_patch")
+            if option == "stat_width":
+                modes.add("stat")
+            elif option.startswith("patch_with_"):
+                modes.update(("patch", option.removeprefix("patch_with_")))
+            else:
+                modes.add("patch" if option == "unified" else option)
+    if (
+        len(
+            modes.intersection(
+                ("name_only", "name_status", "check", "no_patch")
+            )
         )
-    ]
-    rename = fl.raw("find_renames")
-    threshold = None
-    if rename is not None and rename is not False:
-        threshold = RENAME_SCORE
-        if isinstance(rename, str) and rename:
-            threshold = similarity(rename)
-    elif porcelain and default_renames:
-        threshold = RENAME_SCORE
-    if fl.as_bool("no_renames"):
-        threshold = None
+        > 1
+    ):
+        raise GitError(
+            "options '--name-only', '--name-status', '--check', and '-s' "
+            "cannot be used together"
+        )
     merge = fl.as_str("diff_merges", default_merge)
     if fl.as_bool("m"):
         merge = "separate"
@@ -291,56 +336,75 @@ def parse_diff_flags(
         "first-parent",
     ):
         raise GitError(f"invalid value for '--diff-merges': '{merge}'")
-    context = fl.as_int("unified")
-    if context is not None and context < 0:
+    # A bare -U requests a patch and keeps any earlier explicit count.
+    unified = fl.occurrences("unified")
+    context = HUNK_CONTEXT
+    for _, value in unified:
+        if value is True:
+            continue
+        if value and not INT_VALUE.match(str(value)):
+            raise UsageError("", "error: --unified expects a numerical value")
+        # A context beyond the line limit covers the whole file. Clamp
+        # before converting arbitrary runs of digits to a Python integer.
+        context = int(
+            max(-MAX_CONTEXT, min(MAX_CONTEXT, float(str(value or 0))))
+        )
+    if context < 0:
         raise GitError("negative context length")
-    patch = (
-        fl.as_bool("patch")
-        or fl.as_bool("function_context")
-        or context is not None
-        or (
-            (
-                default_patch
-                or fl.as_bool("cc")
-                or (porcelain and fl.as_bool("c"))
-            )
-            and not any(modes)
+    patch = "patch" in modes or (
+        not modes
+        and (
+            default_patch
+            or fl.as_bool("cc")
+            or (porcelain and fl.as_bool("c"))
         )
     )
-    abbrev_wanted = fl.raw("abbrev")
-    full_index = fl.as_bool("full_index")
+    abbreviations = fl.occurrences("abbrev", "no_abbrev")
+    option, requested = abbreviations[-1] if abbreviations else ("", None)
+    named = (
+        abbrev_width(requested, OID_HEX)
+        if isinstance(requested, str)
+        else None
+    )
+    width = fl.as_str("stat_width")
+    if width and not INT_VALUE.match(width):
+        raise UsageError("", "error: stat-width expects a numerical value")
+    stat_width = int(max(-MAX_CONTEXT, min(MAX_CONTEXT, float(width or 0))))
+    ignore = ""
+    for flag, mode in (
+        ("ignore_all_space", "all"),
+        ("ignore_space_change", "change"),
+        ("ignore_space_at_eol", "eol"),
+        ("ignore_cr_at_eol", "cr"),
+    ):
+        if fl.as_bool(flag):
+            ignore = mode
+            break
     return DiffFlags(
+        stat_width=STAT_WIDTH if stat_width in (-1, 0) else stat_width,
+        ignore=ignore,
         diff_filter=diff_filter_of(fl.as_str("diff_filter")),
         prefixes=_prefixes_of(fl, prefix_settings or {}),
-        index_width=(
-            OID_HEX
-            if full_index
-            else None
-            if not isinstance(abbrev_wanted, str)
-            else abbrev_width(abbrev_wanted, OID_HEX)
-        ),
-        raw_width=(
-            OID_HEX
-            if fl.as_bool("no_abbrev")
-            else None
-            if not isinstance(abbrev_wanted, str)
-            else abbrev_width(abbrev_wanted, OID_HEX)
-        ),
+        index_width=OID_HEX if fl.as_bool("full_index") else named,
+        raw_width=OID_HEX if option == "no_abbrev" else named,
+        reversed_sides=fl.as_bool("R"),
         function_context=fl.as_bool("function_context"),
         force_text=fl.as_bool("text"),
-        context=HUNK_CONTEXT if context is None else context,
-        name_only=modes[0],
-        name_status=modes[1],
-        stat=modes[2],
-        numstat=modes[3],
-        shortstat=modes[4],
-        summary=modes[5],
+        context=context,
+        name_only="name_only" in modes,
+        name_status="name_status" in modes,
+        stat="stat" in modes,
+        numstat="numstat" in modes,
+        shortstat="shortstat" in modes,
+        summary="summary" in modes,
         patch=patch,
-        no_patch=fl.as_bool("no_patch"),
+        no_patch="no_patch" in modes,
+        check="check" in modes,
+        terminator="\0" if fl.as_bool("z") else "\n",
         renames=threshold,
         merge=merge,
-        raw=modes[6] or not porcelain and not any(modes) and not patch,
-        abbrev=porcelain or abbrev_wanted is True,
+        raw="raw" in modes or not porcelain and not modes and not patch,
+        abbrev=porcelain or requested is True,
         quote_path_fully=quote_path_fully,
     )
 
@@ -483,6 +547,7 @@ def _unmerged_patch(repo: BaseRepo, path: bytes, flags: DiffFlags) -> bytes:
         flags.prefixes,
         flags.index_width,
         True,
+        flags.ignore,
     )
 
 
@@ -522,23 +587,33 @@ def render_changes(
         origin = row.old_path.decode("utf-8", errors="surrogateescape")
         shown = quote_path(name, False, fully)
         status = f"R{row.score:03d}" if row.status == "R" else row.status
-        paths = (
-            f"{quote_path(origin, False, fully)}\t{shown}"
-            if row.status == "R"
-            else shown
-        )
+        nul = flags.terminator == "\0"
+        field = "\0" if nul else "\t"
+        paths = name if nul else shown
+        if row.status == "R":
+            paths = (
+                (origin if nul else quote_path(origin, False, fully))
+                + field
+                + paths
+            )
         if flags.name_only:
-            lines.append(shown)
+            lines.append(name if nul else shown)
             continue
         if flags.name_status:
-            lines.append(f"{status}\t{paths}")
+            lines.append(status + field + paths)
             continue
         if flags.raw:
+            known = _shows_new_id(row, flags)
+            old = row.old if known or not flags.reversed_sides else None
+            new = (
+                row.new
+                if row.status != UNMERGED and (known or flags.reversed_sides)
+                else None
+            )
             lines.append(
                 f":{_mode(row.old):06o} {_mode(row.new):06o} "
-                f"{short_oid(row.old, width)} "
-                f"{short_oid(row.new if _shows_new_id(row, flags) else None, width)} "
-                f"{status}\t{paths}"
+                f"{short_oid(old, width)} {short_oid(new, width)} "
+                f"{status}{field}{paths}"
             )
         display = (
             rename_name(origin, name, fully) if row.status == "R" else shown
@@ -547,22 +622,33 @@ def render_changes(
             stats.append(
                 FileStat(display, 0, 0, False, 0, 0, True)
                 if row.status == UNMERGED
-                else _row_stat(repo, row, display)
+                else _row_stat(repo, row, display, flags.ignore)
             )
+            if flags.ignore and _unchanged(row, stats[-1]):
+                stats.pop()
+                continue
         if flags.numstat:
             counts = (
                 "-\t-"
                 if stats[-1].binary
                 else f"{stats[-1].insertions}\t{stats[-1].deletions}"
             )
-            numbers.append(f"{counts}\t{display}")
+            path = display
+            if nul:
+                path = "\0" + paths if row.status == "R" else name
+            numbers.append(f"{counts}\t{path}")
         if flags.summary:
             summaries.extend(_summary_lines(row, display, shown))
-        if flags.patch and row.path in flags.unmerged:
+        if not flags.patch:
+            continue
+        stages = flags.unmerged.get(row.path)
+        if stages and stages[0] and stages[1]:
             if row.path not in combined:
                 combined.add(row.path)
                 patches.append(_unmerged_patch(repo, row.path, flags))
-        elif flags.patch:
+        elif row.status == UNMERGED:
+            patches.append(b"* Unmerged path " + row.path + b"\n")
+        else:
             patches.append(
                 file_patch(
                     repo,
@@ -579,18 +665,22 @@ def render_changes(
                     flags.function_context,
                     flags.force_text,
                     flags.prefixes,
+                    flags.ignore,
                 )
             )
+    output = encode_text(
+        "".join(line + flags.terminator for line in lines + numbers)
+    )
     if not (flags.name_only or flags.name_status):
-        table = stat_table(stats)
-        lines += (
-            numbers
-            + (table if flags.stat else table[-1:] if flags.shortstat else [])
-            + summaries
-        )
-    output = encode_text("".join(line + "\n" for line in lines))
+        table = stat_table(stats, flags.stat_width)
+        text = (
+            table if flags.stat else table[-1:] if flags.shortstat else []
+        ) + summaries
+        output += encode_text("".join(line + "\n" for line in text))
     body = b"".join(patches)
-    return output + (b"\n" if output and body else b"") + body
+    return (
+        output + (flags.terminator.encode() if output and body else b"") + body
+    )
 
 
 def commit_summary(
@@ -627,13 +717,43 @@ def _mode(entry: tuple[int, bytes] | None) -> int:
     return entry[0] if entry else 0
 
 
-def _row_stat(repo: BaseRepo, row: Change, display: str) -> FileStat:
+def _unchanged(row: Change, stat: FileStat) -> bool:
+    return (
+        row.status == "M"
+        and _mode(row.old) != GITLINK
+        and _mode(row.old) == _mode(row.new)
+        and not (stat.binary or stat.insertions or stat.deletions)
+    )
+
+
+def differs(
+    repo: BaseRepo, rows: list[Change], flags: DiffFlags, quiet: bool
+) -> bool:
+    raw_only = flags.raw and not (
+        flags.stat or flags.numstat or flags.shortstat
+    )
+    if not flags.ignore or (
+        not quiet
+        and (flags.name_only or flags.name_status or flags.check or raw_only)
+    ):
+        return bool(rows)
+    return any(
+        row.status != "M"
+        or not _unchanged(row, _row_stat(repo, row, "", flags.ignore))
+        for row in rows
+    )
+
+
+def _row_stat(
+    repo: BaseRepo, row: Change, display: str, ignore: str = ""
+) -> FileStat:
     """The diffstat row for one change, named the way git prints it.
 
     Args:
         repo (BaseRepo): repository to read blobs from.
         row (Change): the paired delta.
         display (str): the quoted or rename-folded name.
+        ignore (str): whitespace comparison mode.
     """
     before = {row.path: row.old} if row.old else {}
     after = {row.path: row.new} if row.new else {}
@@ -641,7 +761,7 @@ def _row_stat(repo: BaseRepo, row: Change, display: str) -> FileStat:
     for side in (row.old, row.new):
         if side is not None:
             readable(repo, side[1])
-    counted = diffstat(repo.object_store, before, after)
+    counted = diffstat(repo.object_store, before, after, ignore)
     if counted:
         return replace(counted[0], path=display)
     fresh = diffstat(repo.object_store, {}, after)[0]
@@ -820,28 +940,11 @@ def _rows_of(
         after (dict): the new side.
         flags (DiffFlags): the diff flags.
     """
+    if flags.reversed_sides:
+        before, after = after, before
     return picked(
         repo, compare(repo, before, after, flags.renames), flags.pickaxe
     )
-
-
-def _block(
-    repo: BaseRepo,
-    before: dict[bytes, tuple[int, bytes]],
-    after: dict[bytes, tuple[int, bytes]],
-    flags: DiffFlags,
-) -> bytes | None:
-    """One comparison's diff block, None when its sides do not differ or
-    the pickaxe keeps none of its pairs.
-
-    Args:
-        repo (BaseRepo): repository to read.
-        before (dict): the old side, path to (mode, id).
-        after (dict): the new side.
-        flags (DiffFlags): the diff flags.
-    """
-    rows = _rows_of(repo, before, after, flags)
-    return render_changes(repo, rows, flags) if filtered(rows, flags) else None
 
 
 def commit_sides(
@@ -967,19 +1070,46 @@ def commit_shown(
 def commit_output(
     repo: BaseRepo, commit: Commit, flags: DiffFlags, sides: list[Side]
 ) -> list[bytes | None]:
+    return commit_result(repo, commit, flags, sides)[0]
+
+
+def commit_result(
+    repo: BaseRepo,
+    commit: Commit,
+    flags: DiffFlags,
+    sides: list[Side],
+    report: bool = False,
+    quiet: bool = False,
+) -> tuple[list[bytes | None], bool]:
     """A commit's diff blocks, one per comparison ``commit_sides`` made.
 
-    A comparison that does not differ is None, so its header is not
-    printed either (pinned against git 2.54).
+    A skipped comparison has no header. An ignored whitespace change
+    still prints the commit id, even when the exit status is zero.
+    A combined merge diff leaves the status zero even with changes.
 
     Args:
         repo (BaseRepo): repository to read.
         commit (Commit): the commit to diff.
         flags (DiffFlags): the diff flags.
         sides (list[Side]): its comparisons, as the session sees them.
+        report (bool): compute the exit status for diff-tree.
+        quiet (bool): compare content without rendering a patch.
     """
     if not sides or not is_combined(commit, flags):
-        return [_block(repo, before, after, flags) for before, after in sides]
+        bodies: list[bytes | None] = []
+        changed = False
+        for before, after in sides:
+            rows = _rows_of(repo, before, after, flags)
+            kept = filtered(rows, flags)
+            if not kept:
+                bodies.append(None)
+                continue
+            bodies.append(b"" if quiet else render_changes(repo, rows, flags))
+            if report and not changed:
+                changed = differs(repo, kept, flags, quiet)
+        return bodies, changed
+    if quiet or flags.no_patch:
+        return ([b""] if report else []), False
     comparisons = [
         _rows_of(repo, before, after, flags) for before, after in sides
     ]
@@ -988,9 +1118,7 @@ def commit_output(
     )
     maps = [{row.path: row for row in rows} for rows in comparisons]
     common = _combined_paths(maps, common, flags)
-    if flags.no_patch:
-        return []
-    width = abbrev_for(repo) if flags.abbrev else OID_HEX
+    width = flags.raw_width or (abbrev_for(repo) if flags.abbrev else OID_HEX)
     names = flags.name_only or flags.name_status
     stat = (
         render_changes(
@@ -1007,15 +1135,17 @@ def commit_output(
     lines = []
     for path in sorted(common) if names or flags.raw else []:
         status = "".join(m[path].status for m in maps)
-        shown = quote_path(
-            path.decode("utf-8", errors="surrogateescape"),
-            False,
-            flags.quote_path_fully,
+        name = path.decode("utf-8", errors="surrogateescape")
+        shown = (
+            name
+            if flags.terminator == "\0"
+            else quote_path(name, False, flags.quote_path_fully)
         )
+        field = "\0" if flags.terminator == "\0" else "\t"
         if flags.name_only:
             lines.append(shown)
         elif flags.name_status:
-            lines.append(f"{status}\t{shown}")
+            lines.append(status + field + shown)
         else:
             ends = [*(m[path].old for m in maps), maps[0][path].new]
             lines.append(
@@ -1023,9 +1153,11 @@ def commit_output(
                 + " ".join(f"{_mode(e):06o}" for e in ends)
                 + " "
                 + " ".join(short_oid(e, width) for e in ends)
-                + f" {status}\t{shown}"
+                + f" {status}{field}{shown}"
             )
-    head = stat + encode_text("".join(line + "\n" for line in lines))
+    head = stat + encode_text(
+        "".join(line + flags.terminator for line in lines)
+    )
     patch = (
         combined_patch(
             repo,
@@ -1036,11 +1168,15 @@ def commit_output(
             flags.context,
             flags.prefixes,
             flags.index_width,
+            ignore=flags.ignore,
         )
         if flags.patch and not names
         else b""
     )
-    return [head + (b"\n" if head and patch else b"") + patch]
+    body = (
+        head + (flags.terminator.encode() if head and patch else b"") + patch
+    )
+    return [body], False
 
 
 def _combined_paths(
@@ -1077,6 +1213,7 @@ def combined_patch(
     prefixes: tuple[str, str] = ("a/", "b/"),
     index_width: int | None = None,
     work_tree: bool = False,
+    ignore: str = "",
 ) -> bytes:
     """Render ``-c``/``--cc`` for the paths that differ from every parent.
 
@@ -1096,6 +1233,7 @@ def combined_patch(
             repository's abbreviation.
         work_tree (bool): whether the new side is the working tree, whose
             id git shows as zeros.
+        ignore (str): whitespace comparison mode.
     """
     out = []
     for path in sorted(paths):
@@ -1115,11 +1253,12 @@ def combined_patch(
                 text_lines(new_data),
                 dense,
                 context,
+                ignore,
             )
         )
         mode = new[0] if new else 0
         moved = any((entry[0] if entry else 0) != mode for entry in old)
-        if not (binary or body or moved):
+        if not (binary or body or moved or work_tree):
             continue
         deleted = new is None
         created = not deleted and all(row.status == "A" for row in changes)
@@ -1203,9 +1342,8 @@ def is_combined(commit: Commit, flags: DiffFlags) -> bool:
     )
 
 
-def separator_line(commit: Commit, kind: str, flags: DiffFlags) -> str | None:
-    """The line git prints between a commit's text and its diff, None
-    for none.
+def separator_line(commit: Commit, kind: str, flags: DiffFlags) -> str:
+    """The separator between a commit's text and its diff, terminator included.
 
     ``---`` when both a diffstat and a patch follow, otherwise an empty
     line, and none under oneline. A combined diff (``-c``, ``--cc``)
@@ -1218,10 +1356,10 @@ def separator_line(commit: Commit, kind: str, flags: DiffFlags) -> str | None:
         flags (DiffFlags): the diff flags.
     """
     if is_combined(commit, flags):
-        return ""
+        return flags.terminator
     if kind == "oneline":
-        return None
-    return "---" if flags.stat and flags.patch else ""
+        return ""
+    return "---\n" if flags.stat and flags.patch else "\n"
 
 
 def join_output(
@@ -1235,7 +1373,7 @@ def join_output(
 ) -> bytes:
     if not bodies:
         return header
-    line = separator_line(commit, kind, flags)
+    line = separator_line(commit, kind, flags).encode()
     blocks = []
     for index, body in enumerate(bodies):
         if body is None:
@@ -1249,13 +1387,15 @@ def join_output(
             head = head.replace(
                 full.encode(), f"{full} (from {parent})".encode(), 1
             )
-        gap = (
-            f"{line}\n".encode() if head and body and line is not None else b""
-        )
-        if not body and head and (empty_summary or is_combined(commit, flags)):
+        gap = line if head and (body or is_combined(commit, flags)) else b""
+        if not body and head and not gap and empty_summary:
             gap = b"\n"
         blocks.append(head + gap + body)
-    separator = b"\n" if kind not in TEMPLATE_KINDS + TERMINATED_KINDS else b""
+    separator = (
+        flags.terminator.encode()
+        if kind not in TEMPLATE_KINDS + TERMINATED_KINDS
+        else b""
+    )
     return separator.join(blocks) or header
 
 
@@ -1288,13 +1428,16 @@ def commit_entry(
         parents (Sequence[bytes] | None): the parents the header
             prints, the commit's own when None.
     """
-    header = commit_header(commit, display, abbrev_for(repo), decor, parents)
+    width = diff.raw_width or abbrev_for(repo)
+    header = commit_header(
+        commit, display, width, decor, parents, diff.terminator
+    )
     return join_output(
         commit,
         header,
         commit_output(repo, commit, diff, sides),
         display.pretty.kind,
-        abbrev_for(repo),
+        width,
         diff,
         empty_summary,
     )

@@ -155,6 +155,8 @@ SPECS: dict[str, CommandSpec] = {
     # xxd spells its long names with one dash, each beside its letter.
     "xxd": CommandSpec(
         arguments=(
+            Argument("-h", action="store_true"),
+            Argument("-v", action="store_true"),
             Argument("-r", "-revert", action="store_true"),
             Argument(
                 "-p", "-ps", "-postscript", "-plain", action="store_true"

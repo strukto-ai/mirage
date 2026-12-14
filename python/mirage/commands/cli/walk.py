@@ -90,6 +90,10 @@ from mirage.types import PathSpec
 # it does not know.
 PASSTHROUGH_REST = Argument("args", nargs="*", metavar="")
 
+# Cobra accepts a leaf's repository selector before the verb, too.
+# Keep its original position in the policy's word and flag records.
+GH_GROUP = CommandSpec(name="gh", arguments=(Argument("-R", "--repo"),))
+
 
 def _verb_display(child: CommandSpec) -> str:
     """A subcommand's row label: ``name (alias, ...)`` like argparse.
@@ -398,7 +402,8 @@ def leaf_parse(
     return LeafParse(
         spec,
         mirage_help,
-        root.usage_style not in (UsageStyle.COBRA, UsageStyle.COMMANDER),
+        root.usage_style not in (UsageStyle.COBRA, UsageStyle.COMMANDER)
+        and leaf.usage_style is not UsageStyle.CLAP,
         (
             GIT_LONG_OPTIONS.get(" ".join(path), ())
             if root.name == "git"
@@ -554,6 +559,7 @@ def listed_node(
         if style
         in (
             UsageStyle.ARGPARSE,
+            UsageStyle.CLAP,
             UsageStyle.COBRA,
             UsageStyle.POPPLER,
             UsageStyle.COMMANDER,
@@ -1249,6 +1255,7 @@ def walk(
     # Read once off the root and never off a node: a program answers in
     # one voice at every level, so a subcommand cannot pick its own.
     style = spec.usage_style
+    gh = style is UsageStyle.COBRA and spec.name == "gh"
     path: tuple[str, ...] = ()
     positions: tuple[int, ...] = ()
     flags: WalkFlagBag = WalkFlagBag()
@@ -1284,6 +1291,18 @@ def walk(
         # its remaining argv rides the ordinary spec machinery for
         # validation, then passes to the program verbatim.
         if not node.subcommands:
+            if (
+                gh
+                and "--repo" in flags
+                and "--repo" not in compile_spec(node).dest
+            ):
+                return _usage_error(
+                    " ".join((head, *path)),
+                    node,
+                    "unknown option: --repo",
+                    style,
+                    token="--repo",
+                )
             flags.occurrences = [(t.dest, t.value) for t in taken]
             return WalkResult(
                 leaf=node,
@@ -1295,7 +1314,7 @@ def walk(
                 argv=tuple(argv[i:]),
             )
         name = " ".join((head,) + path)
-        cs = compile_spec(node)
+        cs = compile_spec(GH_GROUP if gh and not node.arguments else node)
         start = i
         descended = False
         options_ended = False
@@ -1605,6 +1624,21 @@ def walk(
             # `gws co` render as `gws checkout`).
             child = None if token.startswith("-") else find_child(node, token)
             if child is None:
+                if (
+                    style is UsageStyle.CLAP
+                    and token == "help"
+                    and not options_ended
+                ):
+                    topic = find_node(node, argv[i + 1 :])
+                    if topic is not None:
+                        target, verbs = topic
+                        return WalkResult(
+                            output=encode_text(
+                                node_help(
+                                    " ".join((name, *verbs)), target, style
+                                )
+                            )
+                        )
                 if style is UsageStyle.COBRA:
                     text = cobra_refusal(
                         unknown_command(token, name, node), name, node

@@ -269,7 +269,7 @@
       "command": "man gh | sed -n '3,4p;/^SYNOPSIS/,/^$/p'; man gh | sed -n '/^COMMANDS/,$p' | head -6",
       "expect": {
         "exit": 0,
-        "stdout": "NAME\n       gh - GitHub CLI\nSYNOPSIS\n       gh [-h] {auth,help,version\n       (--version),api,issue,pr,repo,release,run,workflow,search,cache,gist,label,org,ruleset,secret,variable}\n       ...\n\nCOMMANDS\n       auth   Manage authentication\n\n       help   Help about any command\n\n       version (--version)\n",
+        "stdout": "NAME\n       gh - GitHub CLI\nSYNOPSIS\n       gh [-h] {auth,help,version\n       (--version),api,issue,pr,repo,release,run,workflow,search,cache,gist,label,org,ruleset\n       (rs),secret,variable} ...\n\nCOMMANDS\n       auth   Manage authentication\n\n       help   Help about any command\n\n       version (--version)\n",
         "stderr": ""
       }
     },
@@ -2466,7 +2466,7 @@
       "command": "gh help | head -1; gh help repo fork | grep -c -- --default-branch-only; gh help repo nosuch | head -1",
       "expect": {
         "exit": 0,
-        "stdout": "usage: gh [-h] {auth,help,version (--version),api,issue,pr,repo,release,run,workflow,search,cache,gist,label,org,ruleset,secret,variable} ...\n2\nusage: gh repo [-h] {list (ls),clone,view,create,fork,rename,edit,delete,archive,sync,unarchive,autolink,deploy-key,gitignore,license} ...\n",
+        "stdout": "usage: gh [-h] {auth,help,version (--version),api,issue,pr,repo,release,run,workflow,search,cache,gist,label,org,ruleset (rs),secret,variable} ...\n2\nusage: gh repo [-h] {list (ls),clone,view,create (new),fork,rename,edit,delete,archive,sync,unarchive,autolink,deploy-key,gitignore,license} ...\n",
         "stderr": ""
       }
     },
@@ -2597,7 +2597,7 @@
       "expect": {
         "exit": 0,
         "stdout": "rc=1\n",
-        "stderr": "invalid limit: 0\n\nUsage:  gh issue list [flags]\n\nFlags:\n      --app string         Filter by GitHub App author\n  -a, --assignee string    Filter by assignee\n  -A, --author string      Filter by author\n  -q, --jq expression      Filter JSON output using a jq expression\n      --json fields        Output JSON with the specified fields\n  -l, --label strings      Filter by label\n  -L, --limit int          Maximum number of issues to fetch (default 30)\n      --mention string     Filter by mention\n  -m, --milestone string   Filter by milestone number or title\n  -S, --search query       Search issues with query\n  -s, --state string       Filter by state: {open|closed|all} (default \"open\")\n  -t, --template string    Format JSON output using a Go template; see \"gh help formatting\"\n  \ninvalid limit: 0\n\nUsage:  gh run list [flags]\n\nFlags:\n  -a, --all               Include disabled workflows\n  -b, --branch string     Filter runs by branch\n  -c, --commit SHA        Filter runs by the SHA of the commit\n      --created date      Filter runs by the date it was created\n  -e, --event event       Filter runs by which event triggered the run\n  -q, --jq expression     Filter JSON output using a jq expression\n      --json fields       Output JSON with the specified fields\n  -L, --limit int         Maximum number of runs to fetch (default 20)\n  -s, --status string     Filter runs by status: {queued|completed|in_progress|requested|waiting|pending|action_required|cancelled|failure|neutral|skipped|stale|startup_failure|success|timed_out}\n  -t, --template string   Format JSON output using a Go template; see \"gh help formatting\"\n  -u, --user string       Filter runs by user who triggered the run\n  -w, --workflow string   Filter runs by workflow\n  \ninvalid limit: 0\n\nUsage:  gh repo list [<owner>] [flags]\n\nFlags:\n  -q, --jq expression     Filter JSON output using a jq expression\n      --json fields       Output JSON with the specified fields\n  -L, --limit int         Maximum number of repositories to list (default 30)\n  -t, --template string   Format JSON output using a Go template; see \"gh help formatting\"\n  \ninvalid limit: 0\n\nUsage:  gh workflow list [flags]\n\nFlags:\n  -a, --all               Include disabled workflows\n  -q, --jq expression     Filter JSON output using a jq expression\n      --json fields       Output JSON with the specified fields\n  -L, --limit int         Maximum number of workflows to fetch (default 50)\n  -t, --template string   Format JSON output using a Go template; see \"gh help formatting\"\n  \ninvalid value for --limit: 0\n\nUsage:  gh pr list [flags]\n\nFlags:\n      --app string        Filter by GitHub App author\n  -a, --assignee string   Filter by assignee\n  -A, --author string     Filter by author\n  -B, --base string       Filter by base branch\n  -d, --draft             Filter by draft state\n  -H, --head string       Filter by head branch (\"<owner>:<branch>\" syntax not supported)\n  -q, --jq expression     Filter JSON output using a jq expression\n      --json fields       Output JSON with the specified fields\n  -l, --label strings     Filter by label\n  -L, --limit int         Maximum number of items to fetch (default 30)\n  -S, --search query      Search pull requests with query\n  -s, --state string      Filter by state: {open|closed|merged|all} (default \"open\")\n  -t, --template string   Format JSON output using a Go template; see \"gh help formatting\"\n  \ninvalid argument \"abc\" for \"-L, --limit\" flag: strconv.ParseInt: parsing \"abc\": invalid syntax\n\nUsage:  gh issue list [flags]\n\nFlags:\n      --app string         Filter by GitHub App author\n  -a, --assignee string    Filter by assignee\n  -A, --author string      Filter by author\n  -q, --jq expression      Filter JSON output using a jq expression\n      --json fields        Output JSON with the specified fields\n  -l, --label strings      Filter by label\n  -L, --limit int          Maximum number of issues to fetch (default 30)\n      --mention string     Filter by mention\n  -m, --milestone string   Filter by milestone number or title\n  -S, --search query       Search issues with query\n  -s, --state string       Filter by state: {open|closed|all} (default \"open\")\n  -t, --template string    Format JSON output using a Go template; see \"gh help formatting\"\n  \nflag needs an argument: --limit\n\nUsage:  gh issue list [flags]\n\nFlags:\n      --app string         Filter by GitHub App author\n  -a, --assignee string    Filter by assignee\n  -A, --author string      Filter by author\n  -q, --jq expression      Filter JSON output using a jq expression\n      --json fields        Output JSON with the specified fields\n  -l, --label strings      Filter by label\n  -L, --limit int          Maximum number of issues to fetch (default 30)\n      --mention string     Filter by mention\n  -m, --milestone string   Filter by milestone number or title\n  -S, --search query       Search issues with query\n  -s, --state string       Filter by state: {open|closed|all} (default \"open\")\n  -t, --template string    Format JSON output using a Go template; see \"gh help formatting\"\n  \n"
+        "stderr": "invalid limit: 0\n\nUsage:  gh issue list [flags]\n\nFlags:\n      --app string         Filter by GitHub App author\n  -a, --assignee string    Filter by assignee\n  -A, --author string      Filter by author\n  -q, --jq expression      Filter JSON output using a jq expression\n      --json fields        Output JSON with the specified fields\n  -l, --label strings      Filter by label\n  -L, --limit int          Maximum number of issues to fetch (default 30)\n      --mention string     Filter by mention\n  -m, --milestone string   Filter by milestone number or title\n  -S, --search query       Search issues with query\n  -s, --state string       Filter by state: {open|closed|all} (default \"open\")\n  -t, --template string    Format JSON output using a Go template; see \"gh help formatting\"\n  \ninvalid limit: 0\n\nUsage:  gh run list [flags]\n\nFlags:\n  -a, --all               Include disabled workflows\n  -b, --branch string     Filter runs by branch\n  -c, --commit SHA        Filter runs by the SHA of the commit\n      --created date      Filter runs by the date it was created\n  -e, --event event       Filter runs by which event triggered the run\n  -q, --jq expression     Filter JSON output using a jq expression\n      --json fields       Output JSON with the specified fields\n  -L, --limit int         Maximum number of runs to fetch (default 20)\n  -s, --status string     Filter runs by status: {queued|completed|in_progress|requested|waiting|pending|action_required|cancelled|failure|neutral|skipped|stale|startup_failure|success|timed_out}\n  -t, --template string   Format JSON output using a Go template; see \"gh help formatting\"\n  -u, --user string       Filter runs by user who triggered the run\n  -w, --workflow string   Filter runs by workflow\n  \ninvalid limit: 0\n\nUsage:  gh repo list [<owner>] [flags]\n\nFlags:\n      --archived            Show only archived repositories\n      --fork                Show only forks\n  -q, --jq expression       Filter JSON output using a jq expression\n      --json fields         Output JSON with the specified fields\n  -l, --language string     Filter by primary coding language\n  -L, --limit int           Maximum number of repositories to list (default 30)\n      --no-archived         Omit archived repositories\n      --source              Show only non-forks\n  -t, --template string     Format JSON output using a Go template; see \"gh help formatting\"\n      --topic strings       Filter by topic\n      --visibility string   Filter by repository visibility: {public|private|internal}\n  \ninvalid limit: 0\n\nUsage:  gh workflow list [flags]\n\nFlags:\n  -a, --all               Include disabled workflows\n  -q, --jq expression     Filter JSON output using a jq expression\n      --json fields       Output JSON with the specified fields\n  -L, --limit int         Maximum number of workflows to fetch (default 50)\n  -t, --template string   Format JSON output using a Go template; see \"gh help formatting\"\n  \ninvalid value for --limit: 0\n\nUsage:  gh pr list [flags]\n\nFlags:\n      --app string        Filter by GitHub App author\n  -a, --assignee string   Filter by assignee\n  -A, --author string     Filter by author\n  -B, --base string       Filter by base branch\n  -d, --draft             Filter by draft state\n  -H, --head string       Filter by head branch (\"<owner>:<branch>\" syntax not supported)\n  -q, --jq expression     Filter JSON output using a jq expression\n      --json fields       Output JSON with the specified fields\n  -l, --label strings     Filter by label\n  -L, --limit int         Maximum number of items to fetch (default 30)\n  -S, --search query      Search pull requests with query\n  -s, --state string      Filter by state: {open|closed|merged|all} (default \"open\")\n  -t, --template string   Format JSON output using a Go template; see \"gh help formatting\"\n  \ninvalid argument \"abc\" for \"-L, --limit\" flag: strconv.ParseInt: parsing \"abc\": invalid syntax\n\nUsage:  gh issue list [flags]\n\nFlags:\n      --app string         Filter by GitHub App author\n  -a, --assignee string    Filter by assignee\n  -A, --author string      Filter by author\n  -q, --jq expression      Filter JSON output using a jq expression\n      --json fields        Output JSON with the specified fields\n  -l, --label strings      Filter by label\n  -L, --limit int          Maximum number of issues to fetch (default 30)\n      --mention string     Filter by mention\n  -m, --milestone string   Filter by milestone number or title\n  -S, --search query       Search issues with query\n  -s, --state string       Filter by state: {open|closed|all} (default \"open\")\n  -t, --template string    Format JSON output using a Go template; see \"gh help formatting\"\n  \nflag needs an argument: --limit\n\nUsage:  gh issue list [flags]\n\nFlags:\n      --app string         Filter by GitHub App author\n  -a, --assignee string    Filter by assignee\n  -A, --author string      Filter by author\n  -q, --jq expression      Filter JSON output using a jq expression\n      --json fields        Output JSON with the specified fields\n  -l, --label strings      Filter by label\n  -L, --limit int          Maximum number of issues to fetch (default 30)\n      --mention string     Filter by mention\n  -m, --milestone string   Filter by milestone number or title\n  -S, --search query       Search issues with query\n  -s, --state string       Filter by state: {open|closed|all} (default \"open\")\n  -t, --template string    Format JSON output using a Go template; see \"gh help formatting\"\n  \n"
       }
     },
     {
@@ -3364,6 +3364,97 @@
       "expect": {
         "exit": 0,
         "stdout": "no required checks reported on the 'watched' branch\nexit=1\ndeploy\tpending\t0\t\t\nexit=8\nexit=124\nRefreshing checks status every 1 seconds. Press Ctrl+C to quit.\n\nlint\tfail\t0\t\tbroke\ndeploy\tpending\t0\t\t\nlint\tfail\t0\t\tbroke\ndeploy\tpending\t0\t\t\nexit=1\n[{\"bucket\":\"pending\",\"name\":\"deploy\"},{\"bucket\":\"fail\",\"name\":\"lint\"}]\nexit=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gh_aliases_resolve_canonical_help",
+      "seq": 19127930,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh repo new --help | head -1 | cut -d ' ' -f1-4; gh release new --help | head -1 | cut -d ' ' -f1-4; gh rs ls --help | head -1 | cut -d ' ' -f1-4",
+      "expect": {
+        "exit": 0,
+        "stdout": "usage: gh repo create\nusage: gh release create\nusage: gh ruleset list\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gh_repo_option_before_the_verb",
+      "seq": 19127931,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh -R integ/repo-cli pr diff 2>&1 | head -1; gh pr --repo=integ/repo-cli checks 2>&1 | head -1; gh --repo integ/repo-cli repo list 2>&1 | head -1",
+      "expect": {
+        "exit": 0,
+        "stdout": "argument required when using the `--repo` flag\nargument required when using the `--repo` flag\nunknown flag: --repo\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gh_auth_status_h_requires_hostname",
+      "seq": 19127932,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh auth status -h",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "flag needs an argument: 'h' in -h\n\nUsage:  gh auth status [flags]\n\nFlags:\n  -h, --hostname string   The hostname of the GitHub instance authenticated with\n  \n"
+      }
+    },
+    {
+      "id": "gh_auth_status_mismatched_host",
+      "seq": 19127933,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh auth status --hostname other.invalid",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "no account configured for the requested hostname\n"
+      }
+    },
+    {
+      "id": "gh_repo_list_filter_before_limit",
+      "seq": 19127934,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh repo ls integ-user -L 1 --fork --visibility private --topic keep --topic alpha --json name; gh repo list integ-user --topic keep,absent --json name; gh repo list integ -l python --no-archived --source --visibility public -L1 --json name; gh repo list integ --archived --json name",
+      "expect": {
+        "exit": 0,
+        "stdout": "[{\"name\":\"settings\"}]\n[]\n[{\"name\":\"repo-cli\"}]\n[]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gh_repo_list_incompatible_filters",
+      "seq": 19127935,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh repo list --archived --no-archived 2>&1 | head -1; gh repo list --source --fork 2>&1 | head -1",
+      "expect": {
+        "exit": 0,
+        "stdout": "cannot specify both --archived and --no-archived\ncannot specify both --fork and --source\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gh_repo_view_readme_branch",
+      "seq": 19127936,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh repo view integ/repo-cli -b main | sed -n '4p'; gh repo view integ/repo-cli -b nonexistent | grep -c '^#' || true",
+      "expect": {
+        "exit": 0,
+        "stdout": "# repo-v1\n0\n",
         "stderr": ""
       }
     }

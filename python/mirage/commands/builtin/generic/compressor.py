@@ -551,13 +551,10 @@ async def _leading(
 async def _resumed(
     first: bytes | None, rest: AsyncIterator[bytes]
 ) -> AsyncIterator[bytes]:
-    try:
-        if first is not None:
-            yield first
-            async for chunk in rest:
-                yield chunk
-    finally:
-        await close_quietly(rest)
+    if first is not None:
+        yield first
+        async for chunk in rest:
+            yield chunk
 
 
 async def compress_files(
@@ -795,7 +792,6 @@ async def compress_files(
                     why=fs_strerror(exc) or str(exc),
                 )
                 continue
-            opened = _resumed(first, reading)
             try:
                 if (
                     tool.checks_suffix_to_stdout
@@ -838,9 +834,10 @@ async def compress_files(
                 read_in = [0]
                 written = [0]
                 heard: list[CodecNotes] = []
+                source_bytes = _counted(_resumed(first, reading), read_in)
                 coded = _counted(
                     decode_stream(
-                        _counted(opened, read_in),
+                        source_bytes,
                         tool.codec,
                         flags.test,
                         {**tool.decode_options, **verbosity},
@@ -849,7 +846,7 @@ async def compress_files(
                     )
                     if decoding
                     else encode_stream(
-                        _counted(opened, read_in),
+                        source_bytes,
                         tool.codec,
                         flags.level,
                         {**tool.encode_options, **verbosity},
@@ -948,7 +945,7 @@ async def compress_files(
                 if not flags.keep:
                     await remove_input(p, link, unlink, resolver)
             finally:
-                await close_quietly(opened)
+                await close_quietly(reading)
 
     async def run() -> AsyncIterator[bytes]:
         async with aclosing(inputs()) as each:

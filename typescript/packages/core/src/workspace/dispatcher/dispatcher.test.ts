@@ -1664,13 +1664,16 @@ describe('a cold read keeps its bytes for the next reader', () => {
     }
   })
 
-  it('keeps nothing from a natively ranged read', async () => {
-    // A store that serves a range itself moved only that range.
+  it.each([
+    ['/data/f.txt', false],
+    ['/data/f.count', true],
+  ])('fetches only the requested range of %s', async (path, raw) => {
     const { ws } = counted(false, '.count')
-    await ws.vfs.write('/data/f.txt', '0123456789')
-    await ws.cache.remove('/data/f.txt')
-    expect(DEC.decode(await ws.vfs.read('/data/f.txt', { offset: 2, size: 3 }))).toBe('234')
-    expect(await ws.cache.exists('/data/f.txt')).toBe(false)
+    await ws.vfs.write(path, '0123456789')
+    await ws.cache.remove(path)
+    expect(DEC.decode(await ws.vfs.read(path, { offset: 2, size: 3, raw }))).toBe('234')
+    expect(ws.records.at(-1)?.bytes).toBe(3)
+    expect(await ws.cache.exists(path)).toBe(false)
   })
 
   it('keeps nothing when a write races the fetch', async () => {

@@ -19,6 +19,34 @@ import { lineFacts } from '../../../workspace/lookup/constants.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { FaultRAM } from '../../../test-utils.ts'
 
+class TrackedInput extends RAMVFS {
+  closed = false
+
+  override async *read(): AsyncGenerator<Uint8Array> {
+    try {
+      yield await Promise.resolve(new TextEncoder().encode('first'))
+      throw new Error('skipped input read past its first chunk')
+    } finally {
+      this.closed = true
+    }
+  }
+}
+
+it.each(['gzip f.gz', 'gunzip f', 'bzip2 f.bz2', 'xz f.xz', 'xz f'])(
+  'closes the skipped input in %s',
+  async (line) => {
+    const files = new TrackedInput()
+    const ws = new Workspace({ '/data': files }, { mode: MountMode.WRITE })
+    try {
+      await ws.shell('cd /data && touch f f.gz f.bz2 f.xz')
+      await ws.shell(line)
+      expect(files.closed).toBe(true)
+    } finally {
+      await ws.close()
+    }
+  },
+)
+
 it.each([
   [['xz', '-t', '/d/a'], false],
   [['xz', '-t', '-z', '/d/a'], true],

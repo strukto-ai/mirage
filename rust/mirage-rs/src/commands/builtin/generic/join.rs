@@ -1,7 +1,11 @@
 use serde::{Deserialize, Serialize};
 
 use crate::commands::builtin::utils::records::{Records, Take};
-use crate::{Stream, StreamError, constants::OUTPUT, parse_config};
+use crate::{
+    Stream, StreamError,
+    constants::{KEPT, OUTPUT},
+    parse_config,
+};
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -62,13 +66,13 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
             shown: config.unpaired[n],
             input: Records::default(),
             count: 0,
-            last: None,
             reported: false,
             line: None,
         }),
         config,
         layout,
         phase: Phase::Open(0),
+        groups: [Vec::new(), Vec::new()],
         lone_seen: false,
         stderr: Vec::new(),
         status: 0,
@@ -403,12 +407,12 @@ struct Side {
     shown: bool,
     input: Records,
     count: u64,
-    last: Option<Vec<u8>>,
     reported: bool,
     line: Option<Line>,
 }
 
 /// Where the walk is: each phase that reads waits there for its input.
+#[derive(Clone, Copy)]
 enum Phase {
     /// Taking each file's first record.
     Open(usize),
@@ -417,28 +421,15 @@ enum Phase {
     Compare,
     /// Taking the next record of the file whose line went unpaired.
     Unpaired(usize),
-    /// Gathering each file's run of records with the key `rank`.
-    Group {
-        side: usize,
-        groups: Vec<Vec<Line>>,
-    },
-    /// Printing the product of two groups, at pair `(i, j)`.
-    Pairs {
-        groups: [Vec<Line>; 2],
-        i: usize,
-        j: usize,
-    },
+    /// Gathering each file's run of records with the same key.
+    Group(usize),
+    /// Printing the product of two groups, at pair (left, right).
+    Pairs(usize, usize),
     /// Past the other file's end, reading on only to print or check order.
     Tail(usize),
     /// Taking the next record there.
     TailRead(usize),
     Done,
-}
-
-enum Advance {
-    Taken,
-    Wait,
-    Halt,
 }
 
 /// GNU join's walk of two sorted inputs, which `wants` names one at a time,
@@ -452,6 +443,7 @@ struct Join {
     sides: [Side; 2],
     layout: Option<Vec<[u64; 2]>>,
     phase: Phase,
+    groups: [Vec<Line>; 2],
     lone_seen: bool,
     stderr: Vec<u8>,
     status: i32,
@@ -507,37 +499,46 @@ impl Join {
         }
     }
 
-    fn advance(&mut self, side: usize) -> Advance {
+    /// Wait in the current phase if the input has not arrived yet.
+    fn advance(&mut self, side: usize) -> bool {
         let line = match self.sides[side].input.next(self.terminator) {
-            Take::Wait => return Advance::Wait,
+            Take::Wait => return false,
             Take::End => {
                 self.sides[side].line = None;
-                return Advance::Taken;
+                return true;
             }
             Take::Record(text) => text,
         };
         self.sides[side].count += 1;
         let line = self.split(side, line);
-        let disordered = self.sides[side]
-            .last
-            .as_ref()
-            .is_some_and(|last| self.compare(line.key(), last).is_lt());
-        if disordered && self.config.order != Order::Off && self.out_of_order(side, &line) {
-            return Advance::Halt;
+        let check = match self.config.order {
+            Order::Off => false,
+            Order::Warn => self.lone_seen && !self.sides[side].reported,
+            Order::Fail => true,
+        };
+        if check {
+            // Every record in the group compares equal to its first key.
+            let previous = match self.phase {
+                Phase::Group(_) => self.groups[side].first(),
+                Phase::Unpaired(_) | Phase::TailRead(_) => self.sides[side].line.as_ref(),
+                _ => None,
+            };
+            if let Some(previous) = previous {
+                if self.compare(line.key(), previous.key()).is_lt()
+                    && self.out_of_order(side, &line)
+                {
+                    self.groups = Default::default();
+                    self.phase = Phase::Done;
+                    return false;
+                }
+            }
         }
-        let state = &mut self.sides[side];
-        let last = state.last.get_or_insert_with(Vec::new);
-        last.clear();
-        last.extend_from_slice(line.key());
-        state.line = Some(line);
-        Advance::Taken
+        self.sides[side].line = Some(line);
+        true
     }
 
     fn out_of_order(&mut self, side: usize, line: &Line) -> bool {
         let state = &mut self.sides[side];
-        if self.config.order == Order::Warn && (state.reported || !self.lone_seen) {
-            return false;
-        }
         let shown = line.text.split(|b| *b == 0).next().unwrap_or_default();
         self.stderr.extend_from_slice(b"join: ");
         self.stderr.extend_from_slice(&self.config.names[side]);
@@ -573,92 +574,60 @@ impl Join {
         self.layout = Some(layout);
     }
 
-    fn print(&self, values: &[&[u8]], out: &mut Vec<u8>) {
-        for (n, value) in values.iter().enumerate() {
-            if n > 0 {
-                out.extend_from_slice(&self.config.separator);
+    fn print_field(&self, value: &[u8], first: bool, out: &mut Vec<u8>) {
+        if !first {
+            out.extend_from_slice(&self.config.separator);
+        }
+        match &self.config.filler {
+            Some(filler) if value.is_empty() => out.extend_from_slice(filler),
+            _ => out.extend_from_slice(value),
+        }
+    }
+
+    /// A joined line shows FILE1's spelling of the key, as -i joins `a`
+    /// with `A`.
+    fn print(&self, lines: [Option<&Line>; 2], out: &mut Vec<u8>) {
+        let key = lines[0].or(lines[1]).unwrap().key();
+        if let Some(layout) = &self.layout {
+            for (at, &[number, index]) in layout.iter().enumerate() {
+                let value = if number == 0 {
+                    key
+                } else {
+                    match (lines[(number - 1) as usize], usize::try_from(index)) {
+                        (Some(line), Ok(i)) if i < line.fields.len() => line.field(line.fields[i]),
+                        _ => &[],
+                    }
+                };
+                self.print_field(value, at == 0, out);
             }
-            match &self.config.filler {
-                Some(filler) if value.is_empty() => out.extend_from_slice(filler),
-                _ => out.extend_from_slice(value),
+        } else {
+            self.print_field(key, true, out);
+            for (side, line) in lines.into_iter().enumerate() {
+                let Some(line) = line else { continue };
+                for (index, &span) in line.fields.iter().enumerate() {
+                    if index as u64 != self.sides[side].key {
+                        self.print_field(line.field(span), false, out);
+                    }
+                }
             }
         }
         out.push(self.terminator);
     }
 
-    fn others<'a>(&self, line: &'a Line, side: usize) -> impl Iterator<Item = &'a [u8]> {
-        let skip = self.sides[side].key;
-        line.fields
-            .iter()
-            .enumerate()
-            .filter(move |(i, _)| *i as u64 != skip)
-            .map(|(_, span)| line.field(*span))
-    }
-
-    fn pick<'a>(&self, lines: [Option<&'a Line>; 2], key: &'a [u8]) -> Vec<&'a [u8]> {
-        let layout = self.layout.as_deref().unwrap_or_default();
-        layout
-            .iter()
-            .map(|[number, index]| match number {
-                0 => key,
-                _ => lines[(*number - 1) as usize]
-                    .and_then(|line| {
-                        let index = usize::try_from(*index).ok()?;
-                        line.fields.get(index).map(|span| line.field(*span))
-                    })
-                    .unwrap_or_default(),
-            })
-            .collect()
-    }
-
-    /// A joined line shows FILE1's spelling of the key, as -i joins `a`
-    /// with `A`.
-    fn print_pair(&self, left: &Line, right: &Line, out: &mut Vec<u8>) {
-        let values: Vec<&[u8]> = if self.layout.is_none() {
-            std::iter::once(left.key())
-                .chain(self.others(left, 0))
-                .chain(self.others(right, 1))
-                .collect()
-        } else {
-            self.pick([Some(left), Some(right)], left.key())
-        };
-        self.print(&values, out);
-    }
-
-    fn print_alone(&self, side: usize, line: &Line, out: &mut Vec<u8>) {
-        let values: Vec<&[u8]> = if self.layout.is_none() {
-            std::iter::once(line.key())
-                .chain(self.others(line, side))
-                .collect()
-        } else {
-            let mut lines = [None, None];
-            lines[side] = Some(line);
-            self.pick(lines, line.key())
-        };
-        self.print(&values, out);
-    }
-
     fn print_current(&self, side: usize, out: &mut Vec<u8>) {
-        if let Some(line) = &self.sides[side].line {
-            self.print_alone(side, line, out);
+        if self.sides[side].shown {
+            let mut lines = [None, None];
+            lines[side] = self.sides[side].line.as_ref();
+            self.print(lines, out);
         }
     }
 
     fn pump(&mut self, out: &mut Vec<u8>) {
         loop {
-            let phase = std::mem::replace(&mut self.phase, Phase::Done);
-            let advanced = |join: &mut Self, side: usize, phase: Phase| match join.advance(side) {
-                Advance::Taken => true,
-                Advance::Wait => {
-                    join.phase = phase;
-                    false
-                }
-                Advance::Halt => false,
-            };
-            match phase {
+            match self.phase {
                 Phase::Open(side) | Phase::AfterHeader(side) => {
-                    let header = matches!(phase, Phase::AfterHeader(_));
-                    if !advanced(self, side, phase) {
+                    let header = matches!(self.phase, Phase::AfterHeader(_));
+                    if !self.advance(side) {
                         return;
                     }
                     if side == 0 {
@@ -670,23 +639,14 @@ impl Join {
                         continue;
                     }
                     self.phase = Phase::Compare;
-                    let lines = self.sides.iter().filter(|s| s.line.is_some()).count();
-                    if !header && self.config.header && lines > 0 {
-                        // The header lines print even under -v, the lone one
-                        // when the other file is empty, and nothing after them
-                        // is compared with them.
+                    if !header {
                         self.settle_layout();
-                        match (&self.sides[0].line, &self.sides[1].line) {
-                            (Some(left), Some(right)) => self.print_pair(left, right, out),
-                            (Some(_), None) => self.print_current(0, out),
-                            _ => self.print_current(1, out),
+                        let lines = [self.sides[0].line.as_ref(), self.sides[1].line.as_ref()];
+                        if self.config.header && lines.iter().any(Option::is_some) {
+                            // Even -v prints headers, which never affect order checks.
+                            self.print(lines, out);
+                            self.phase = Phase::AfterHeader(0);
                         }
-                        for side in &mut self.sides {
-                            side.last = None;
-                        }
-                        self.phase = Phase::AfterHeader(0);
-                    } else if !header {
-                        self.settle_layout();
                     }
                 }
                 Phase::Compare => {
@@ -695,90 +655,67 @@ impl Join {
                         self.phase = Phase::Tail(0);
                         continue;
                     };
-                    if self.compare(left.key(), right.key()).is_eq() {
-                        self.phase = Phase::Group {
-                            side: 0,
-                            groups: Vec::new(),
-                        };
+                    let order = self.compare(left.key(), right.key());
+                    if order.is_eq() {
+                        for (group, side) in self.groups.iter_mut().zip(&mut self.sides) {
+                            group.push(side.line.take().unwrap());
+                        }
+                        self.phase = Phase::Group(0);
                         continue;
                     }
                     // The next line is read, and its order checked, before
                     // this one counts as unpaired (GNU 9.7).
-                    let side = usize::from(self.compare(left.key(), right.key()).is_gt());
-                    if self.sides[side].shown {
-                        self.print_current(side, out);
-                    }
+                    let side = usize::from(order.is_gt());
+                    self.print_current(side, out);
                     self.phase = Phase::Unpaired(side);
                 }
                 Phase::Unpaired(side) => {
-                    if !advanced(self, side, phase) {
+                    if !self.advance(side) {
                         return;
                     }
                     self.lone_seen = true;
                     self.phase = Phase::Compare;
                 }
-                Phase::Group { side, mut groups } => {
-                    if groups.len() == side {
-                        match self.sides[side].line.take() {
-                            Some(head) => groups.push(vec![head]),
-                            None => {
-                                self.phase = Phase::Pairs {
-                                    groups: [groups.pop().unwrap_or_default(), Vec::new()],
-                                    i: 0,
-                                    j: 0,
-                                };
-                                continue;
-                            }
-                        }
-                    }
-                    match self.advance(side) {
-                        Advance::Wait => {
-                            self.phase = Phase::Group { side, groups };
-                            return;
-                        }
-                        Advance::Halt => return,
-                        Advance::Taken => {}
+                Phase::Group(side) => {
+                    if !self.advance(side) {
+                        return;
                     }
                     match self.sides[side].line.take() {
-                        Some(line) if self.compare(line.key(), groups[0][0].key()).is_eq() => {
-                            groups[side].push(line);
-                            self.phase = Phase::Group { side, groups };
+                        Some(line) if self.compare(line.key(), self.groups[0][0].key()).is_eq() => {
+                            if self.config.paired {
+                                self.groups[side].push(line);
+                            }
                         }
                         next => {
                             self.sides[side].line = next;
                             self.phase = if side == 0 {
-                                Phase::Group { side: 1, groups }
+                                Phase::Group(1)
                             } else {
-                                let second = groups.pop().unwrap_or_default();
-                                let first = groups.pop().unwrap_or_default();
-                                Phase::Pairs {
-                                    groups: [first, second],
-                                    i: 0,
-                                    j: 0,
-                                }
+                                Phase::Pairs(0, 0)
                             };
                         }
                     }
                 }
-                Phase::Pairs {
-                    groups,
-                    mut i,
-                    mut j,
-                } => {
+                Phase::Pairs(mut i, mut j) => {
                     // Two groups of n equal keys make n * n lines, so they
                     // are handed on as they fill.
-                    if self.config.paired && !groups[1].is_empty() {
-                        while i < groups[0].len() {
-                            if out.len() >= OUTPUT {
-                                self.phase = Phase::Pairs { groups, i, j };
-                                return;
-                            }
-                            self.print_pair(&groups[0][i], &groups[1][j], out);
-                            j += 1;
-                            if j == groups[1].len() {
-                                i += 1;
-                                j = 0;
-                            }
+                    let [left, right] = &self.groups;
+                    while self.config.paired && i < left.len() {
+                        if out.len() >= OUTPUT {
+                            self.phase = Phase::Pairs(i, j);
+                            return;
+                        }
+                        self.print([Some(&left[i]), Some(&right[j])], out);
+                        j += 1;
+                        if j == right.len() {
+                            i += 1;
+                            j = 0;
+                        }
+                    }
+                    for group in &mut self.groups {
+                        group.clear();
+                        if group.capacity() > KEPT / size_of::<Line>() {
+                            *group = Vec::new();
                         }
                     }
                     self.phase = Phase::Compare;
@@ -787,9 +724,7 @@ impl Join {
                     // Once the other file has ended no line counts as
                     // unpaired.
                     if self.sides[side].line.is_some() && self.still_reading(side) {
-                        if self.sides[side].shown {
-                            self.print_current(side, out);
-                        }
+                        self.print_current(side, out);
                         self.phase = Phase::TailRead(side);
                     } else if side == 0 {
                         self.phase = Phase::Tail(1);
@@ -799,11 +734,12 @@ impl Join {
                             self.stderr
                                 .extend_from_slice(b"join: input is not in sorted order\n");
                         }
+                        self.phase = Phase::Done;
                         return;
                     }
                 }
                 Phase::TailRead(side) => {
-                    if !advanced(self, side, phase) {
+                    if !self.advance(side) {
                         return;
                     }
                     self.phase = Phase::Tail(side);
@@ -832,7 +768,7 @@ impl Stream for Join {
             Phase::Open(side)
             | Phase::AfterHeader(side)
             | Phase::Unpaired(side)
-            | Phase::Group { side, .. }
+            | Phase::Group(side)
             | Phase::TailRead(side) => Some(side),
             _ => None,
         }
@@ -859,7 +795,7 @@ impl Stream for Join {
     }
 
     fn busy(&self) -> bool {
-        matches!(self.phase, Phase::Pairs { .. })
+        matches!(self.phase, Phase::Pairs(..))
     }
 
     fn drain(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {

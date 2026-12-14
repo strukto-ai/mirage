@@ -39,7 +39,10 @@ async def edit(
     # `--json` is for; printing the id under it would throw the response
     # away on the one flag that asks for it.
     edited = await replace_page_markdown(
-        notion_transport(accessor, ctx), page_id, markdown
+        notion_transport(accessor, ctx),
+        page_id,
+        markdown,
+        allow_deleting_content=fl.as_bool("allow_deleting_content"),
     )
     if fl.as_bool("json"):
         return pretty_json(edited), IOResult()

@@ -2,7 +2,16 @@ import type { NOOPAccessor } from '../../../../accessor/base.ts'
 import { PathSpec } from '../../../../types.ts'
 import { loadRefs, resolveSymbolic, validBranchName, validRefName } from './refs.ts'
 import { shortenRef } from './ref_fields.ts'
-import { abbrevWidth } from './format.ts'
+import {
+  abbrevWidth,
+  FULL_SHA,
+  needsDecorations,
+  presetBlock,
+  renderTemplate,
+  subject,
+} from './format.ts'
+import { CommitGraph } from './graph.ts'
+import { encodeText } from '../../../../shell/bytes.ts'
 import git from 'isomorphic-git'
 import { VERSION } from '../../../../version.ts'
 
@@ -26,13 +35,23 @@ import {
   UnrecognizedArgumentError,
   UsageError,
 } from './errors.ts'
-import { inPrintOrder, parseFlags, refCommits, walkEnds, walkOperands, walked } from './history.ts'
+import {
+  decorations,
+  type LogFlags,
+  inPrintOrder,
+  parseFlags,
+  refCommits,
+  walkEnds,
+  walkOperands,
+  walked,
+} from './history.ts'
 import { resolveRef, uniqueAbbreviations } from './ref_list.ts'
 import type { CommitFacts } from './format.ts'
 import { commitFacts, configBool, objectType, repoArgs, type Repo } from './repo.ts'
 import { opened } from './session.ts'
 import { configLines, type ConfigLine } from './fs.ts'
 import { exists, readFile, readOptional } from './io.ts'
+import { loadMailmap } from './mailmap.ts'
 import { absoluteOperand } from './pathspec.ts'
 import { fnmatch } from '../../../../utils/fnmatch.ts'
 import {
@@ -537,25 +556,101 @@ export async function revList(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags)
-  if (optionOperand(ctx, texts, loneHelp(ctx, texts)) !== null) {
+  if (
+    optionOperand(ctx, texts, loneHelp(ctx, texts)) !== null ||
+    fl.occurrences('c', 'cc', 'decorate', 'no_decorate', 'S', 'G').length
+  )
     throw new UsageError('', verbUsage(ctx))
-  }
   const repo = await opened(ctx, fl)
-  const parsed = parseFlags(fl, null, ctx.signal)
+  const parsed = parseFlags(fl, ctx.env, ctx.signal)
   const [revisions, pathspecs, dashed] = await walkOperands(ctx, fl, repo, texts)
   // A line naming only paths has no revision either (git 2.47.3).
   if (!revisions.length && !parsed.allRefs) throw new UsageError('', verbUsage(ctx))
-  const flags = { ...parsed, pathspecs }
+  return listed(repo, { ...parsed, pathspecs }, fl, revisions, dashed)
+}
+
+async function listed(
+  repo: Repo,
+  flags: LogFlags,
+  fl: FlagView,
+  revisions: readonly string[],
+  dashed: boolean,
+): Promise<CommandFnResult> {
   const [shown, hidden] = await walkEnds(repo, revisions, dashed)
   const starts = flags.allRefs ? [...(await refCommits(repo)), ...shown] : shown
   const walk = await walked(repo, starts, flags, hidden)
   const commits = inPrintOrder(walk, flags)
-  // A `--boundary` commit's line starts with `-` (git 2.47.3).
-  const boundary = new Set(walk.boundary.map((commit) => commit.oid))
-  const out = fl.asBool('count')
-    ? `${String(commits.length)}\n`
-    : commits.map((c) => `${boundary.has(c.oid) ? '-' : ''}${c.oid}\n`).join('')
-  return [ENC.encode(out), new IOResult()]
+  const count = fl.asBool('count')
+  if (fl.asBool('quiet')) return [ENC.encode(count ? '0\n' : ''), new IOResult()]
+  if (count && !flags.graph) return [ENC.encode(`${String(commits.length)}\n`), new IOResult()]
+  const boundary = new Set<string>()
+  for (const commit of walk.boundary) boundary.add(commit.oid)
+  const graph = flags.graph
+    ? new CommitGraph(
+        walk.interesting.has.bind(walk.interesting),
+        flags.firstParent,
+        commits,
+        boundary,
+        walk.parents.size ? walk.parents : null,
+      )
+    : null
+  const pretty = fl.occurrences('oneline', 'pretty', 'format').length ? flags.pretty : null
+  const decor = pretty && needsDecorations(pretty) ? await decorations(repo) : null
+  const mailmap = /%[ac][NE]/.test(pretty?.template ?? '')
+    ? await loadMailmap(repo.vfs, repo.location)
+    : []
+  let width = repo.abbrev
+  let short = false
+  for (const [key, value] of fl.occurrences(
+    'abbrev',
+    'no_abbrev',
+    'abbrev_commit',
+    'no_abbrev_commit',
+    'oneline',
+  )) {
+    if (key === 'abbrev' || key === 'no_abbrev')
+      width = key === 'no_abbrev' ? FULL_SHA : abbrevWidth(value, repo.abbrev)
+    else short = key !== 'no_abbrev_commit'
+  }
+  const parents = fl.asBool('parents')
+  const header = !fl.asBool('no_commit_header')
+  let out = ''
+  for (const commit of commits) {
+    if (graph) {
+      graph.walk(commit)
+      out += graph.leadIn()
+    }
+    if (count) continue
+    let oid = short ? commit.oid.slice(0, width) : commit.oid
+    if (!graph && boundary.has(commit.oid)) oid = '-' + oid
+    const kept = walk.parents.get(commit.oid) ?? null
+    let suffix = ''
+    if (parents) for (const p of kept ?? commit.parents) suffix += ' ' + p
+    let text: string
+    if (!pretty) text = oid + suffix + '\n'
+    else if (pretty.kind === 'oneline') text = `${oid}${suffix} ${subject(commit)}\n`
+    else if (pretty.template !== null) {
+      const body = renderTemplate(
+        pretty.template,
+        commit,
+        width,
+        decor,
+        flags.date,
+        mailmap,
+        kept,
+        '%N',
+      )
+      text = header ? `commit ${oid}${suffix}\n` : suffix
+      if (body) text += body + '\n'
+    } else {
+      const block = presetBlock(commit, pretty.kind, width, flags.date, [], kept)
+      block[0] = `commit ${oid}${suffix}`
+      text = block.join('\n') + '\n\n'
+    }
+    out += graph ? graph.around(text) : text
+  }
+  if (count) out += `${String(commits.length)}\n`
+  return [encodeText(out), new IOResult()]
 }
 
 export function version(

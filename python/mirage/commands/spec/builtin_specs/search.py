@@ -145,6 +145,7 @@ SPECS: dict[str, CommandSpec] = {
             Argument("--field-match-separator"),
             Argument("--field-context-separator"),
             Argument("-g", "--glob", action="append"),
+            Argument("-G", "--glob-not", action="append"),
             Argument("--iglob", action="append"),
             Argument("--glob-case-insensitive", action="store_true"),
             Argument("--no-glob-case-insensitive", action="store_true"),

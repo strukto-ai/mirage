@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 
 use serde::Deserialize;
 
+use crate::commands::builtin::utils::integer::decimal_bytes;
 use crate::commands::builtin::utils::records::{Records, Take};
 use crate::{Stream, StreamError, constants::WORK, parse_config};
 use options::Keys;
@@ -68,7 +69,7 @@ struct Uniq {
     phase: Phase,
     current_key: (usize, usize),
     first_key: (usize, usize),
-    output: VecDeque<Output>,
+    output: VecDeque<(Source, usize)>,
     busy: bool,
 }
 
@@ -93,11 +94,8 @@ enum Phase {
 enum Source {
     First,
     Current,
-}
-
-enum Output {
-    Bytes(Vec<u8>, usize),
-    Record(Source, usize),
+    Count(u64),
+    Terminator,
 }
 
 fn equal_key(left: &[u8], right: &[u8], ignore_case: bool) -> bool {
@@ -111,16 +109,14 @@ fn equal_key(left: &[u8], right: &[u8], ignore_case: bool) -> bool {
 impl Uniq {
     fn record(&mut self, source: Source, count: u64) {
         if self.config.count {
-            self.output
-                .push_back(Output::Bytes(format!("{count:>7} ").into_bytes(), 0));
+            self.output.push_back((Source::Count(count), 0));
         }
-        self.output.push_back(Output::Record(source, 0));
+        self.output.push_back((source, 0));
         self.blank();
     }
 
     fn blank(&mut self) {
-        self.output
-            .push_back(Output::Bytes(vec![self.terminator], 0));
+        self.output.push_back((Source::Terminator, 0));
     }
 
     fn close_group(&mut self) {
@@ -167,24 +163,28 @@ impl Uniq {
     }
 
     fn emit(&mut self, out: &mut Vec<u8>, available: usize) {
-        let item = self.output.pop_front().unwrap();
-        let (data, at) = match &item {
-            Output::Bytes(data, at) => (data.as_slice(), *at),
-            Output::Record(Source::First, at) => (self.first.as_deref().unwrap(), *at),
-            Output::Record(Source::Current, at) => {
+        let (source, at) = self.output.front_mut().unwrap();
+        let mut prefix = [b' '; 22];
+        let data = match source {
+            Source::Terminator => std::slice::from_ref(&self.terminator),
+            Source::Count(count) => {
+                let digits = decimal_bytes(*count, false, prefix.first_chunk_mut().unwrap());
+                let width = digits.len().max(7);
+                &prefix[21 - width..]
+            }
+            Source::First => self.first.as_deref().unwrap(),
+            Source::Current => {
                 let Take::Record((data, _)) = self.records.peek_span(self.terminator) else {
                     unreachable!()
                 };
-                (data, *at)
+                data
             }
         };
         let end = data.len().min(at.saturating_add(available));
-        out.extend_from_slice(&data[at..end]);
-        if end < data.len() {
-            self.output.push_front(match item {
-                Output::Bytes(data, _) => Output::Bytes(data, end),
-                Output::Record(source, _) => Output::Record(source, end),
-            });
+        out.extend_from_slice(&data[*at..end]);
+        *at = end;
+        if end == data.len() {
+            self.output.pop_front();
         }
     }
 

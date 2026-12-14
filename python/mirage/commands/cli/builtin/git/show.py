@@ -30,20 +30,18 @@ from mirage.commands.cli.builtin.git.dates import (
     parse_date_mode,
     show_date,
 )
+from mirage.commands.cli.builtin.git.diff import compared
 from mirage.commands.cli.builtin.git.diff_output import (
     DiffFlags,
     changed_entries,
     commit_deltas,
     commit_entry,
-    commit_output,
+    commit_result,
     commit_shown,
     commit_sides,
-    compare,
     entries,
-    filtered,
     parse_diff_flags,
     renames_enabled,
-    render_changes,
     shows,
 )
 from mirage.commands.cli.builtin.git.errors import (
@@ -95,7 +93,6 @@ from mirage.commands.cli.builtin.git.util import (
     lone_help,
     option_operand,
     require_vfs,
-    revision_arg,
     split_marked,
     start_point,
     verb_usage,
@@ -324,7 +321,12 @@ def _render(
                 and flags.pretty.kind != "oneline",
             )
             parts.append(
-                (b"\n" if shown_one and not terminated else b"") + entry
+                (
+                    flags.diff.terminator.encode()
+                    if shown_one and not terminated
+                    else b""
+                )
+                + entry
             )
             shown_one = True
     return b"".join(parts)
@@ -396,36 +398,6 @@ async def show(
     return None, IOResult(rows=Rows(rows, render))
 
 
-def _diff_tree(
-    repo: BaseRepo,
-    commit: Commit,
-    flags: DiffFlags,
-    no_commit_id: bool,
-    sides: list[Side],
-) -> tuple[bytes, bool]:
-    """A resolved commit's diff against its parents, synchronously.
-
-    Every block opens with the commit id unless ``--no-commit-id``, and a
-    parent the commit does not differ from prints nothing, id included.
-
-    Args:
-        repo (BaseRepo): repository to read.
-        commit (Commit): the commit to compare.
-        flags (DiffFlags): the parsed diff flags.
-        no_commit_id (bool): whether to leave the commit id out.
-        sides (list[Side]): its comparisons, as the session sees them.
-    """
-    bodies = [
-        body
-        for body in commit_output(repo, commit, flags, sides)
-        if body is not None
-    ]
-    text = b"".join(
-        (b"" if no_commit_id else commit.id + b"\n") + body for body in bodies
-    )
-    return text, bool(bodies)
-
-
 async def _second_tree(
     ctx: Context, fl: FlagView, repo: BaseRepo, words: tuple[str, ...]
 ) -> tuple[str | None, tuple[str, ...]]:
@@ -459,25 +431,16 @@ def _two_trees(
     repo: BaseRepo,
     first: str,
     second: str,
-    parsed: DiffFlags,
     recursive: bool,
-) -> list[Side]:
+    patterns: tuple[str, ...],
+) -> Side:
     left, right = tree_id(repo, first), tree_id(repo, second)
     if recursive:
-        return [changed_entries(repo, left, right, parsed.pathspecs)]
-    return [
-        (
-            entries(repo, left, recursive, parsed.pathspecs),
-            entries(repo, right, recursive, parsed.pathspecs),
-        )
-    ]
-
-
-def _trees_output(
-    repo: BaseRepo, side: Side, parsed: DiffFlags
-) -> tuple[bytes, bool]:
-    rows = compare(repo, side[0], side[1], parsed.renames)
-    return render_changes(repo, rows, parsed), bool(filtered(rows, parsed))
+        return changed_entries(repo, left, right, patterns)
+    return (
+        entries(repo, left, recursive, patterns),
+        entries(repo, right, recursive, patterns),
+    )
 
 
 async def diff_tree(
@@ -496,7 +459,11 @@ async def diff_tree(
     """
     fl = FlagView(ctx.flags)
     vfs = require_vfs(ctx)
-    if option_operand(ctx, texts, lone_help(ctx, texts)) is not None:
+    revisions, pathspecs = split_marked(tuple(texts), ctx.argv)
+    if (
+        option_operand(ctx, texts, lone_help(ctx, texts)) is not None
+        or not revisions
+    ):
         raise UsageError("", verb_usage(ctx))
     repo, location = await opened(ctx, fl)
     fully = await config_bool(vfs, location, b"core", b"quotepath", True)
@@ -507,35 +474,17 @@ async def diff_tree(
         default_renames=False,
         quote_path_fully=fully,
     )
-    quiet = fl.as_bool("quiet")
-    report = quiet or fl.as_bool("exit_code")
-    if quiet:
-        parsed = replace(parsed, no_patch=True)
-    revisions, pathspecs = split_marked(tuple(texts), ctx.argv)
-    first = revision_arg(revisions)
+    first = revisions[0]
     second, spare = await _second_tree(ctx, fl, repo, revisions[1:])
-    parsed = replace(
-        parsed,
-        pathspecs=pathspec_patterns(
-            location, start_point(fl).virtual, (*spare, *pathspecs)
-        ),
+    patterns = pathspec_patterns(
+        location, start_point(fl).virtual, (*spare, *pathspecs)
     )
     recursive = fl.as_bool("r") or parsed.patch
     if second is not None:
         pair = await asyncio.to_thread(
-            _two_trees, repo, first, second, parsed, recursive
+            _two_trees, repo, first, second, recursive, patterns
         )
-
-        async def render_trees(shown: list[Delta]) -> ByteSource | None:
-            body, differs = await asyncio.to_thread(
-                _trees_output, repo, shown_sides(shown, 1)[0], parsed
-            )
-            if report and differs:
-                trees_io.exit_code = 1
-            return None if quiet else body or None
-
-        trees_io = IOResult(rows=Rows(deltas(location, pair), render_trees))
-        return None, trees_io
+        return compared(repo, location, parsed, pair, fl)
     found = await asyncio.to_thread(resolve_object, repo, first)
     if isinstance(found, Tree):
         return None, IOResult(
@@ -544,23 +493,28 @@ async def diff_tree(
             ).encode()
         )
     commit = await asyncio.to_thread(resolve_commit, repo, first)
+    parsed = replace(parsed, pathspecs=patterns)
     sides = await asyncio.to_thread(
         commit_sides, repo, commit, parsed, recursive, fl.as_bool("root")
     )
     rows = deltas(location, sides)
+    quiet = fl.as_bool("quiet")
+    report = quiet or fl.as_bool("exit_code")
+    header = b"" if fl.as_bool("no_commit_id") else commit.id + b"\n"
 
     async def render(shown: list[Delta]) -> ByteSource | None:
-        body, differs = await asyncio.to_thread(
-            _diff_tree,
+        bodies, changed = await asyncio.to_thread(
+            commit_result,
             repo,
             commit,
             parsed,
-            fl.as_bool("no_commit_id"),
             shown_sides(shown, len(sides)),
+            report,
+            quiet,
         )
-        if report and differs:
+        if changed:
             io.exit_code = 1
-        return body or None
+        return b"".join(header + b for b in bodies if b is not None) or None
 
     io = IOResult(rows=Rows(rows, render))
     return None, io

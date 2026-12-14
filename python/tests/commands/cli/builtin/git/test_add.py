@@ -459,6 +459,12 @@ async def test_an_embedded_repository_stages_as_a_gitlink(
     code, out, _err = await run(git_rw, "status")
     assert b"\tnew file:   sub\n" in out
     assert b"\tmodified:   sub (modified content)\n" in out
+    args = ["diff", "--numstat", "--stat", "-p", "--", "sub"]
+    expected = subprocess.check_output(["git", "-C", str(repo_path), *args])
+    assert await run(git_rw, " ".join(args)) == (0, expected, b"")
+    assert await run(
+        git_rw, "diff -w --exit-code --numstat --stat -p -- sub"
+    ) == (1, expected, b"")
 
 
 @pytest.mark.asyncio

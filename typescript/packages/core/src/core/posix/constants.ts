@@ -31,7 +31,11 @@ export const WC = 'env LC_ALL=C wc -l'
 // (--dereference-recursive, GNU's spelling of -R: BSD grep's -R follows no
 // link, and refuses this one); --devices=skip, so a FIFO the walk would
 // never read cannot block it; --null, so a name ends where a NUL does.
-export const GREP = 'env LC_ALL=C grep --dereference-recursive --devices=skip -lF --null'
+// Include both UTF-16 byte order marks in the same scan so rg can decode
+// those candidates before deciding whether the requested text matches.
+export const GREP =
+  'env LC_ALL=C grep --dereference-recursive --devices=skip -lF --null' +
+  ' -e "$(printf \'\\377\\376\\n\\376\\377\')"'
 
 export const CP = 'env LC_ALL=C cp -RL --'
 export const COPIED = 'copied\n'

@@ -104,22 +104,19 @@ impl Options {
             if !(self.mode == Mode::Bytes && !self.no_partial || bytes.is_ascii()) {
                 return false;
             }
-            let mut start = None;
-            for position in 0..=bytes.len() {
-                let selected = position < bytes.len()
-                    && selection.contains(position as u64 + 1, ranges, self.complement);
-                if selected && start.is_none() {
-                    start = Some(position);
-                }
-                if !selected {
-                    if let Some(from) = start.take() {
-                        if emitted {
-                            out.extend_from_slice(&self.output_delimiter);
-                        }
-                        out.extend_from_slice(&bytes[from..position]);
-                        emitted = true;
+            let mut start = 0;
+            while start < bytes.len() {
+                let position = start as u64 + 1;
+                let selected = selection.contains(position, ranges, self.complement);
+                let end = selection.run_end(position, ranges).min(bytes.len() as u64) as usize;
+                if selected {
+                    if emitted {
+                        out.extend_from_slice(&self.output_delimiter);
                     }
+                    out.extend_from_slice(&bytes[start..end]);
+                    emitted = true;
                 }
+                start = end;
             }
         }
         out.push(self.separator);
