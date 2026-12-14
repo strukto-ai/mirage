@@ -16,13 +16,14 @@ import json
 
 import pytest
 
+from mirage.machine.sync.constants import SYNC_FRAME_LIMIT
+from mirage.machine.sync.errors import GuestProtocolError
 from mirage.machine.sync.frame import (
-    SYNC_FRAME_LIMIT,
     SyncFrameFilter,
     parse_sync_frame,
     run_sync_mark,
 )
-from mirage.machine.sync.guest_helper import GuestProtocolError, GuestTransfer
+from mirage.machine.sync.types import GuestTransfer
 
 NONCE = "n1"
 ARCHIVE = {"id": "x1", "parts": 1, "size": 3, "sha256": "a" * 64}

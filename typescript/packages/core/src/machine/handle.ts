@@ -77,8 +77,9 @@ import { ConnectionLostError, MachineUnreachableError } from './errors.ts'
 import { MachineIdle } from './idle.ts'
 import { isPipeTransport } from './mixin.ts'
 import { MachineMounts } from './mounts.ts'
-import { parseSyncFrame, runSyncMark, SyncFrameFilter, type SyncFrame } from './sync/frame.ts'
-import { supervisorArgv, type SyncedRun, type SyncLaunch } from './sync/supervisor.ts'
+import { parseSyncFrame, runSyncMark, SyncFrameFilter } from './sync/frame.ts'
+import { supervisorArgv } from './sync/supervisor.ts'
+import type { SyncedRun, SyncFrame, SyncLaunch } from './sync/types.ts'
 import { getLogger } from '../utils/log.ts'
 
 const logger = getLogger('mirage.machine.handle')

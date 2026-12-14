@@ -13,53 +13,22 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
-from collections.abc import Mapping
-from dataclasses import dataclass
-from typing import Any
 
-from mirage.machine.sync.guest_helper import (
+from mirage.machine.sync.constants import (
     CONTROL_VERSION,
-    GuestFailure,
-    GuestProtocolError,
-    SealedCapture,
+    FRAME_DIGITS,
+    RUN_SYNC_MARK,
+    SYNC_FRAME_LIMIT,
+)
+from mirage.machine.sync.errors import GuestProtocolError
+from mirage.machine.sync.guest_helper import (
     failure_of,
+    nullable_count_of,
     object_of,
     sealed_of,
 )
+from mirage.machine.sync.types import SyncFrame
 from mirage.runtime.types import OutputFn
-
-# The mark ahead of a supervised run's sync frame on stderr, a record
-# separator first so no program's output starts with it.
-RUN_SYNC_MARK = b"\x1emirage-sync "
-# The most digits a frame's length has.
-_FRAME_DIGITS = 9
-# The most bytes a frame may carry: the guest fits its header line and the
-# archive and carry-back it inlines within 1 MiB.
-SYNC_FRAME_LIMIT = 1024 * 1024
-
-
-@dataclass(frozen=True, slots=True)
-class SyncFrame:
-    """What one supervised run's sync frame reports.
-
-    ``started`` says whether ``pre`` armed the run and its program
-    started; ``exit`` is the program's status once it ran; ``sealed`` the
-    run's sealed capture; ``failed`` why its capture failed after its
-    program ran; ``error`` why ``pre`` refused the run, or why ``post``
-    itself failed; ``claim`` what the guest already knew of a run it had
-    claimed before; ``archive`` and ``carry`` the bytes the frame carried
-    inline.
-    """
-
-    run: str
-    started: bool
-    exit: int | None
-    sealed: SealedCapture | None
-    failed: GuestFailure | None
-    error: GuestFailure | None
-    claim: Mapping[str, Any] | None
-    archive: bytes | None
-    carry: bytes | None
 
 
 def run_sync_mark(nonce: str) -> bytes:
@@ -72,8 +41,21 @@ def run_sync_mark(nonce: str) -> bytes:
     return RUN_SYNC_MARK + f"{nonce} ".encode()
 
 
-def _is_digit(byte: int) -> bool:
-    return 0x30 <= byte <= 0x39
+def _may_be_frame_length(digits: bytes) -> bool:
+    """Whether ``digits``, the rest of a mark's line so far, may still be
+    a frame's length."""
+    return len(digits) <= FRAME_DIGITS and all(
+        0x30 <= byte <= 0x39 for byte in digits
+    )
+
+
+def _frame_length(digits: bytes) -> int | None:
+    """The payload length a mark's whole line names; None when it names
+    none this run's supervisor writes."""
+    if not digits or not _may_be_frame_length(digits):
+        return None
+    length = int(digits)
+    return length if length <= SYNC_FRAME_LIMIT else None
 
 
 class SyncFrameFilter:
@@ -125,30 +107,29 @@ class SyncFrameFilter:
         """What ``data`` passes on while no frame has started."""
         at = data.find(self._mark)
         if at < 0:
-            keep = min(len(data), len(self._mark) - 1)
-            while keep > 0 and not self._mark.startswith(
-                data[len(data) - keep :]
-            ):
-                keep -= 1
-            self._held = data[len(data) - keep :]
-            return data[: len(data) - keep]
+            return self._hold_mark_start(data)
         tail = data[at + len(self._mark) :]
         end = tail.find(b"\n")
-        digits = tail if end < 0 else tail[:end]
-        counted = len(digits) <= _FRAME_DIGITS and all(
-            _is_digit(byte) for byte in digits
-        )
-        if end < 0 and counted:
+        if end < 0 and _may_be_frame_length(tail):
             self._held = data[at:]
             return data[:at]
-        length = int(digits) if counted and digits else -1
-        if length < 0 or length > SYNC_FRAME_LIMIT:
+        length = _frame_length(tail if end < 0 else tail[:end])
+        if length is None:
             # Not a frame this run's supervisor wrote: let it all through.
             self._passing = True
             return data
         self._body = []
         self._need = length
         return data[:at] + self._read(tail[end + 1 :])
+
+    def _hold_mark_start(self, data: bytes) -> bytes:
+        """Hold the end of ``data`` that may still become the mark, and
+        pass on the rest."""
+        keep = min(len(data), len(self._mark) - 1)
+        while keep > 0 and not self._mark.startswith(data[len(data) - keep :]):
+            keep -= 1
+        self._held = data[len(data) - keep :]
+        return data[: len(data) - keep]
 
     def _read(self, data: bytes) -> bytes:
         """What ``data`` passes on while the frame's payload is still
@@ -194,13 +175,9 @@ def parse_sync_frame(payload: bytes) -> SyncFrame:
 
     def taken(key: str) -> bytes | None:
         nonlocal at
-        count = inline.get(key)
+        count = nullable_count_of(inline, key)
         if count is None:
             return None
-        if isinstance(count, bool) or not isinstance(count, int) or count < 0:
-            raise GuestProtocolError(
-                f"sync frame's inline {key} is not a count"
-            )
         data = payload[at : at + count]
         if len(data) != count:
             raise GuestProtocolError("sync frame is cut short")
@@ -211,23 +188,16 @@ def parse_sync_frame(payload: bytes) -> SyncFrame:
     carry = taken("carry")
     if at != len(payload):
         raise GuestProtocolError("sync frame has bytes left over")
-    exit_code = line.get("exit")
-    if exit_code is not None and (
-        isinstance(exit_code, bool) or not isinstance(exit_code, int)
-    ):
-        raise GuestProtocolError("sync frame's exit is not a status")
     return SyncFrame(
         run=run,
         started=started,
-        exit=exit_code,
-        sealed=None if "sealed" not in line else sealed_of(line.get("sealed")),
-        failed=None
-        if "failed" not in line
-        else failure_of(line.get("failed")),
-        error=None if "error" not in line else failure_of(line.get("error")),
+        exit=nullable_count_of(line, "exit"),
+        sealed=None if "sealed" not in line else sealed_of(line["sealed"]),
+        failed=None if "failed" not in line else failure_of(line["failed"]),
+        error=None if "error" not in line else failure_of(line["error"]),
         claim=None
         if "claim" not in line
-        else object_of(line.get("claim"), "sync frame's claim"),
+        else object_of(line["claim"], "sync frame's claim"),
         archive=archive,
         carry=carry,
     )

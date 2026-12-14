@@ -91,18 +91,18 @@ from mirage.machine.idle import MachineIdle
 from mirage.machine.mixin import PipeTransportMixin
 from mirage.machine.mounts import MachineMounts
 from mirage.machine.resources import parse_machine_resources
+from mirage.machine.sync.errors import GuestProtocolError
 from mirage.machine.sync.frame import (
-    SyncFrame,
     SyncFrameFilter,
     parse_sync_frame,
     run_sync_mark,
 )
-from mirage.machine.sync.guest_helper import GuestProtocolError
-from mirage.machine.sync.supervisor import (
+from mirage.machine.sync.supervisor import supervisor_argv
+from mirage.machine.sync.types import (
     SupervisedRun,
     SyncedRun,
+    SyncFrame,
     SyncLaunch,
-    supervisor_argv,
 )
 from mirage.machine.types import MachineMemory, RunStatus, ScanFacts
 from mirage.runtime.binding import WorkspaceBinding, answer_of

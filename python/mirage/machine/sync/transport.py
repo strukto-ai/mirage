@@ -12,50 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from typing import Protocol
-
-from mirage.io.types import ByteSource
-from mirage.machine.sync.guest_helper import GuestChannelLost
-from mirage.machine.sync.supervisor import GuestInstall, guest_args
-from mirage.runtime.types import RunAnswer
+from mirage.machine.sync.constants import GUEST_FIND, GUEST_INSTALL
+from mirage.machine.sync.errors import GuestChannelLost
+from mirage.machine.sync.supervisor import guest_args
+from mirage.machine.sync.types import GuestInstall, RawExec
 from mirage.utils.quote import single_quote
-
-# The archive format revision the host's codec speaks.
-GUEST_MSYNC = 1
-
-# Prints the path of the machine's ``mirage-fuse`` that speaks this host's
-# sync archives, Mirage's folder in its home first and then its PATH, and
-# the guest's home on the next line; prints nothing, and fails, without one.
-GUEST_FIND = (
-    'f=; for c in "${HOME:-/root}/.mirage/bin/mirage-fuse" '
-    '"$(command -v mirage-fuse 2>/dev/null)"; do '
-    'case "$("$c" sync --version 2>/dev/null)" in '
-    f'(*" msync {GUEST_MSYNC}") f=$c; break;; esac; done; '
-    '[ -n "$f" ] && printf "%s\\n%s\\n" "$f" "${HOME:-/root}/.mirage/sync"'
-)
-
-# Writes its input as Mirage's ``mirage-fuse`` in the machine's home, whole
-# or not at all.
-_GUEST_INSTALL = (
-    'd="${HOME:-/root}/.mirage/bin"; mkdir -p "$d" && '
-    'cat >"$d/.mirage-fuse.$$" && chmod 755 "$d/.mirage-fuse.$$" && '
-    'mv -f "$d/.mirage-fuse.$$" "$d/mirage-fuse"'
-)
-
-
-class RawExec(Protocol):
-    """The calls a guest makes on its machine: Mirage's own lines,
-    outside any run queue."""
-
-    async def exec_line(
-        self,
-        line: str,
-        stdin: ByteSource | None,
-        env: dict[str, str],
-        cwd: str,
-        *,
-        bounded: bool = False,
-    ) -> RunAnswer: ...
 
 
 async def locate_guest(machine: RawExec) -> GuestInstall | None:
@@ -81,7 +42,7 @@ async def install_guest(machine: RawExec, binary: bytes) -> None:
         machine (RawExec): the machine's raw exec path.
         binary (bytes): the build for the machine's system.
     """
-    answer = await machine.exec_line(_GUEST_INSTALL, binary, {}, "/")
+    answer = await machine.exec_line(GUEST_INSTALL, binary, {}, "/")
     if answer.exit_code != 0:
         raise RuntimeError(
             f"mirage-fuse install failed: {answer.stderr.decode()}"

@@ -15,164 +15,52 @@
 import hashlib
 import json
 import logging
-import re
 import uuid
 from collections.abc import AsyncIterator, Mapping
-from dataclasses import dataclass
-from typing import Any, Literal, Protocol, TypeAlias, cast
+from typing import Any, Literal, cast
 
 from mirage.io.stream import rechunk
 from mirage.io.types import ByteSource
-from mirage.machine.sync.types import ScratchPolicy
+from mirage.machine.sync.constants import (
+    CONTROL_ATTEMPTS,
+    CONTROL_LINE_BYTES,
+    CONTROL_VERSION,
+    SYNC_PART_BYTES,
+    TRANSFER_DIGEST,
+    TRANSFER_ID,
+)
+from mirage.machine.sync.errors import (
+    GuestChannelLost,
+    GuestHelperError,
+    GuestProtocolError,
+)
+from mirage.machine.sync.types import (
+    GUEST_CLAIMS,
+    GuestClaim,
+    GuestFailure,
+    GuestProbe,
+    GuestRoot,
+    GuestState,
+    GuestSyncTransport,
+    GuestTransfer,
+    ScratchPolicy,
+    SealedCapture,
+)
+from mirage.types import JsonObject, JsonValue
 
 logger = logging.getLogger(__name__)
 
-# The guest's control protocol version, on every request and reply.
-CONTROL_VERSION = 1
-# The size of every transfer part but a transfer's last.
-SYNC_PART_BYTES = 4 * 1024 * 1024
-# The most one control request or reply line may be, newline included.
-CONTROL_LINE_BYTES = 65_536
-# How many times a control request is sent when its channel drops: every
-# guest operation answers a repeat the way it answered the first.
-_CONTROL_ATTEMPTS = 3
-_IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,64}")
-_DIGEST = re.compile(r"[0-9a-f]{64}")
 
-# A typed refusal from the guest: a code, a message and its details.
-GuestFailure: TypeAlias = Mapping[str, Any]
-
-
-@dataclass(frozen=True, slots=True)
-class GuestTransfer:
-    """Bulk bytes moved as numbered parts under the guest's
-    ``transfers/<id>/``."""
-
-    id: str
-    parts: int
-    size: int
-    sha256: str
-
-    def wire(self) -> dict[str, Any]:
-        """The reference as the guest reads it."""
-        return {
-            "id": self.id,
-            "parts": self.parts,
-            "size": self.size,
-            "sha256": self.sha256,
-        }
-
-
-@dataclass(frozen=True, slots=True)
-class SealedCapture:
-    """A run's sealed capture, as the guest reports it."""
-
-    archive: GuestTransfer
-    entries: int
-    noop: bool
-    image: bool
-    exit: int | None
-    proof: Literal["empty", "frozen"]
-    blockers: tuple[Any, ...]
-    carry: GuestTransfer | None
-    scratch: tuple[str, ...]
-    excluded: tuple[str, ...]
-
-
-@dataclass(frozen=True, slots=True)
-class GuestRoot:
-    """One replica the guest keeps. ``exec_active`` says whether the
-    armed run's supervisor still runs; only ``state`` reports it."""
-
-    root: str
-    path: str
-    incarnation: str
-    cursor: int | None
-    pending: int | None
-    sealed: tuple[str, str] | None
-    armed: str | None
-    exec_active: bool
-
-
-GuestClaim: TypeAlias = Literal["armed", "sealed", "finished"]
-"""What a replica's root knows of a run it may have claimed."""
-
-_CLAIMS = ("armed", "sealed", "finished")
-
-
-@dataclass(frozen=True, slots=True)
-class GuestState:
-    """What ``state`` reports: admission, the run groups and the
-    replicas."""
-
-    admission: Mapping[str, Any]
-    group: Mapping[str, Any]
-    roots: tuple[GuestRoot, ...]
-
-
-@dataclass(frozen=True, slots=True)
-class GuestProbe:
-    """What ``probe`` reports of the guest build."""
-
-    version: int
-    msync: int
-    package_version: str
-    roots: tuple[GuestRoot, ...]
-
-
-class GuestChannelLost(Exception):
-    """The control channel dropped before a reply came; a repeat may
-    succeed. ``status`` is the guest's exit status when it ran but
-    answered no reply line, as a binary without ``sync`` does; None when
-    the control line failed.
-
-    Args:
-        message (str): what was lost.
-        status (int | None): the guest's exit status, when it ran.
-    """
-
-    def __init__(self, message: str, status: int | None = None) -> None:
-        super().__init__(message)
-        self.status = status
-
-
-class GuestProtocolError(Exception):
-    """The guest answered with something that is not its protocol."""
-
-
-class GuestHelperError(Exception):
-    """The guest refused an operation; ``detail`` is its typed refusal."""
-
-    def __init__(self, detail: GuestFailure) -> None:
-        super().__init__(f"{detail['code']}: {detail['message']}")
-        self.detail = detail
-
-    @property
-    def code(self) -> str:
-        return str(self.detail["code"])
-
-
-class GuestSyncTransport(Protocol):
-    """How the host reaches one machine's guest: a control exchange, one
-    request line for one reply line, and transfer parts each way."""
-
-    async def exchange(self, line: str) -> str: ...
-
-    async def upload(self, id: str, part: int, data: bytes) -> None: ...
-
-    async def download(self, id: str, part: int) -> bytes: ...
-
-
-def object_of(value: object, what: str) -> Mapping[str, Any]:
+def object_of(value: JsonValue, what: str) -> JsonObject:
     """``value`` as a JSON object, or a protocol error naming ``what``.
 
     Args:
-        value (object): a decoded JSON value.
+        value (JsonValue): a decoded JSON value.
         what (str): what it should be, for the error.
     """
     if not isinstance(value, dict):
         raise GuestProtocolError(f"{what} is not an object")
-    return cast(Mapping[str, Any], value)
+    return value
 
 
 def _text_of(obj: Mapping[str, Any], key: str) -> str:
@@ -182,7 +70,13 @@ def _text_of(obj: Mapping[str, Any], key: str) -> str:
     return value
 
 
-def _count_of(obj: Mapping[str, Any], key: str) -> int:
+def count_of(obj: Mapping[str, Any], key: str) -> int:
+    """``obj[key]`` as a count, or a protocol error naming ``key``.
+
+    Args:
+        obj (Mapping[str, Any]): a decoded JSON object.
+        key (str): the field.
+    """
     value = obj.get(key)
     if (
         isinstance(value, bool)
@@ -194,8 +88,14 @@ def _count_of(obj: Mapping[str, Any], key: str) -> int:
     return value
 
 
-def _nullable_count_of(obj: Mapping[str, Any], key: str) -> int | None:
-    return None if obj.get(key) is None else _count_of(obj, key)
+def nullable_count_of(obj: Mapping[str, Any], key: str) -> int | None:
+    """``obj[key]`` as a count, None when it is null or missing.
+
+    Args:
+        obj (Mapping[str, Any]): a decoded JSON object.
+        key (str): the field.
+    """
+    return None if obj.get(key) is None else count_of(obj, key)
 
 
 def _flag_of(obj: Mapping[str, Any], key: str) -> bool:
@@ -205,31 +105,36 @@ def _flag_of(obj: Mapping[str, Any], key: str) -> bool:
     return value
 
 
-def _texts_of(obj: Mapping[str, Any], key: str) -> tuple[str, ...]:
+def _list_of(obj: Mapping[str, Any], key: str) -> list[Any]:
     value = obj.get(key)
-    if not isinstance(value, list) or not all(
-        isinstance(item, str) for item in value
-    ):
+    if not isinstance(value, list):
+        raise GuestProtocolError(f"{key} is not a list")
+    return value
+
+
+def _texts_of(obj: Mapping[str, Any], key: str) -> tuple[str, ...]:
+    value = _list_of(obj, key)
+    if not all(isinstance(item, str) for item in value):
         raise GuestProtocolError(f"{key} is not a list of text")
     return tuple(value)
 
 
-def transfer_of(value: object) -> GuestTransfer:
+def transfer_of(value: JsonValue) -> GuestTransfer:
     """A transfer reference, checked as the guest checks one.
 
     Args:
-        value (object): the decoded reference.
+        value (JsonValue): the decoded reference.
     """
     obj = object_of(value, "transfer")
     transfer = GuestTransfer(
         id=_text_of(obj, "id"),
-        parts=_count_of(obj, "parts"),
-        size=_count_of(obj, "size"),
+        parts=count_of(obj, "parts"),
+        size=count_of(obj, "size"),
         sha256=_text_of(obj, "sha256"),
     )
     if (
-        not _IDENTIFIER.fullmatch(transfer.id)
-        or not _DIGEST.fullmatch(transfer.sha256)
+        not TRANSFER_ID.fullmatch(transfer.id)
+        or not TRANSFER_DIGEST.fullmatch(transfer.sha256)
         or transfer.size == 0
         or transfer.parts != -(-transfer.size // SYNC_PART_BYTES)
     ):
@@ -237,12 +142,12 @@ def transfer_of(value: object) -> GuestTransfer:
     return transfer
 
 
-def failure_of(value: object) -> GuestFailure:
+def failure_of(value: JsonValue) -> GuestFailure:
     """A typed refusal: a code and a message, with whatever details it
     adds.
 
     Args:
-        value (object): the decoded refusal.
+        value (JsonValue): the decoded refusal.
     """
     obj = object_of(value, "refusal")
     _text_of(obj, "code")
@@ -250,27 +155,24 @@ def failure_of(value: object) -> GuestFailure:
     return obj
 
 
-def sealed_of(value: object) -> SealedCapture:
+def sealed_of(value: JsonValue) -> SealedCapture:
     """A sealed capture's reply.
 
     Args:
-        value (object): the decoded reply.
+        value (JsonValue): the decoded reply.
     """
     obj = object_of(value, "sealed capture")
     proof = _text_of(obj, "proof")
     if proof not in ("empty", "frozen"):
         raise GuestProtocolError("unknown proof")
-    blockers = obj.get("blockers")
-    if not isinstance(blockers, list):
-        raise GuestProtocolError("blockers is not a list")
     return SealedCapture(
         archive=transfer_of(obj.get("archive")),
-        entries=_count_of(obj, "entries"),
+        entries=count_of(obj, "entries"),
         noop=_flag_of(obj, "noop"),
         image=_flag_of(obj, "image"),
-        exit=_nullable_count_of(obj, "exit"),
+        exit=nullable_count_of(obj, "exit"),
         proof=cast(Literal["empty", "frozen"], proof),
-        blockers=tuple(blockers),
+        blockers=tuple(_list_of(obj, "blockers")),
         carry=None
         if obj.get("carry") is None
         else transfer_of(obj.get("carry")),
@@ -279,11 +181,11 @@ def sealed_of(value: object) -> SealedCapture:
     )
 
 
-def root_of(value: object) -> GuestRoot:
+def root_of(value: JsonValue) -> GuestRoot:
     """One replica's record.
 
     Args:
-        value (object): the decoded record.
+        value (JsonValue): the decoded record.
     """
     obj = object_of(value, "replica")
     sealed = (
@@ -295,8 +197,8 @@ def root_of(value: object) -> GuestRoot:
         root=_text_of(obj, "root"),
         path=_text_of(obj, "path"),
         incarnation=_text_of(obj, "incarnation"),
-        cursor=_nullable_count_of(obj, "cursor"),
-        pending=_nullable_count_of(obj, "pending"),
+        cursor=nullable_count_of(obj, "cursor"),
+        pending=nullable_count_of(obj, "pending"),
         sealed=None
         if sealed is None
         else (_text_of(sealed, "attempt"), _text_of(sealed, "sha256")),
@@ -306,10 +208,7 @@ def root_of(value: object) -> GuestRoot:
 
 
 def _roots_of(reply: Mapping[str, Any]) -> tuple[GuestRoot, ...]:
-    roots = reply.get("roots")
-    if not isinstance(roots, list):
-        raise GuestProtocolError("roots is not a list")
-    return tuple(root_of(root) for root in roots)
+    return tuple(root_of(root) for root in _list_of(reply, "roots"))
 
 
 class GuestHelper:
@@ -324,7 +223,7 @@ class GuestHelper:
         op: str,
         fields: Mapping[str, Any] | None = None,
         id: str | None = None,
-    ) -> Mapping[str, Any]:
+    ) -> JsonObject:
         """Send ``op`` and return its reply's fields, or raise the
         guest's refusal."""
         request_id = id or str(uuid.uuid4())
@@ -343,11 +242,11 @@ class GuestHelper:
             raise GuestProtocolError(
                 f"{op} request is longer than one control line"
             )
-        for attempt in range(1, _CONTROL_ATTEMPTS + 1):
+        for attempt in range(1, CONTROL_ATTEMPTS + 1):
             try:
                 raw = await self._transport.exchange(line)
             except GuestChannelLost as exc:
-                if attempt == _CONTROL_ATTEMPTS:
+                if attempt == CONTROL_ATTEMPTS:
                     raise
                 logger.debug(
                     "guest %s: channel lost, sending it again: %s", op, exc
@@ -374,8 +273,8 @@ class GuestHelper:
         """The guest build and its replicas."""
         reply = await self._request("probe")
         return GuestProbe(
-            version=_count_of(reply, "version"),
-            msync=_count_of(reply, "msync"),
+            version=count_of(reply, "version"),
+            msync=count_of(reply, "msync"),
             package_version=_text_of(reply, "package_version"),
             roots=_roots_of(reply),
         )
@@ -391,15 +290,13 @@ class GuestHelper:
             run (str): the run to ask about.
         """
         reply = await self._request("state", {"root": root, "run": run})
-        roots = reply.get("roots")
-        if not isinstance(roots, list):
-            raise GuestProtocolError("roots is not a list")
+        roots = _list_of(reply, "roots")
         if not roots:
             return None
         claim = object_of(roots[0], "replica").get("claim")
         if claim is None:
             return None
-        if claim not in _CLAIMS:
+        if claim not in GUEST_CLAIMS:
             raise GuestProtocolError("claim is not a known claim")
         return cast(GuestClaim, claim)
 

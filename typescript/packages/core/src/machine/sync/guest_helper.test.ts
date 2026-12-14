@@ -34,9 +34,8 @@ import type { RunResult } from '../../runtime/types.ts'
 import { PathSpec } from '../../types.ts'
 import { concat } from '../../utils/bytes.ts'
 import { GuestHelper } from './guest_helper.ts'
-import type { SyncFrame } from './frame.ts'
-import type { GuestInstall, SyncExecRequest } from './supervisor.ts'
 import { installGuest, locateGuest, MachineGuestTransport } from './transport.ts'
+import type { GuestInstall, SyncExecRequest, SyncFrame } from './types.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()

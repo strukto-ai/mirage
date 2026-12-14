@@ -12,102 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import asyncio
 import json
-from dataclasses import dataclass
 from typing import Any
 
 from mirage.machine.constants import PROCESS
-from mirage.machine.sync.frame import SyncFrame
-from mirage.machine.sync.guest_helper import CONTROL_VERSION, GuestTransfer
-from mirage.machine.sync.types import ScratchPolicy
-from mirage.runtime.types import RunResult
-
-
-@dataclass(frozen=True, slots=True)
-class GuestInstall:
-    """Where one machine's guest is: a ``mirage-fuse`` that speaks sync,
-    and its home. ``cgroup_home`` and ``cgroup_root`` name the run
-    cgroups' home and the cgroup filesystem's root where they are not the
-    machine's defaults."""
-
-    fuse: str
-    home: str
-    cgroup_home: str | None = None
-    cgroup_root: str | None = None
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class SyncExecRequest:
-    """The host's half of one supervised run's request: its lease and
-    boundary. ``ack`` acknowledges the last seal as published as
-    ``(attempt, sha256, revision)``; ``discard`` drops the last seal,
-    which was not published, as ``(attempt, sha256)``; ``patch`` is the
-    host's changes since a base, uploaded, to apply before the program
-    runs."""
-
-    root: str
-    incarnation: str
-    run: str
-    generation: int
-    epoch: int
-    head: int
-    scratch: ScratchPolicy
-    ack: tuple[str, str, int] | None = None
-    discard: tuple[str, str] | None = None
-    patch: tuple[int, GuestTransfer] | None = None
-    freeze_ms: int | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class SyncLaunch:
-    """One supervised run: where the guest is, and the host's request.
-    ``grace_seconds`` is how long the supervisor's exec is kept after the
-    caller lets go, by cancelling (``abandoned`` is set) or a closed pipe,
-    so it can still report the run's frame."""
-
-    install: GuestInstall
-    request: SyncExecRequest
-    grace_seconds: float
-    abandoned: asyncio.Event
-
-
-@dataclass(frozen=True, slots=True)
-class SyncedRun:
-    """A supervised run's result, and the sync frame it wrote; None when
-    none came whole."""
-
-    result: RunResult
-    frame: SyncFrame | None
-    # Whether the program cannot have started: nothing reached the machine,
-    # or the exec ended before the pid mark the guest writes ahead of the
-    # program. A lost connection leaves it False.
-    never_started: bool
-    # Why the caller let go before the run ended, its cancel or the closed
-    # pipe; None when it waited. The run's frame still settles the boundary.
-    cut: BaseException | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class SupervisedRun:
-    """The run's own facts, which the handle settles as it starts the
-    run: its own word, where the program starts, its tag (set in the
-    program's environment alone), the cgroup the program joins (empty
-    where runs join none), and the session's umask (None for the
-    machine's own). ``joined`` joins the program's stderr to its stdout,
-    for a caller that reads both as one stream (``2>&1``); the
-    supervisor's own stderr keeps the frame."""
-
-    nonce: str
-    cwd: str
-    tag: str
-    group: str
-    umask: int | None
-    joined: bool = False
-
-
-# Runs the program after it with its stderr joined to its stdout.
-_JOINED_CHILD = ("/bin/sh", "-c", 'exec 2>&1; exec "$@"', "sh")
+from mirage.machine.sync.constants import CONTROL_VERSION, JOINED_CHILD
+from mirage.machine.sync.types import GuestInstall, SupervisedRun, SyncLaunch
 
 
 def guest_args(install: GuestInstall) -> list[str]:
@@ -184,6 +94,6 @@ def supervisor_argv(
         "--request",
         json.dumps(body),
         "--",
-        *(_JOINED_CHILD if run.joined else ()),
+        *(JOINED_CHILD if run.joined else ()),
         *argv,
     )

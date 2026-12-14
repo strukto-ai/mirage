@@ -34,19 +34,19 @@ from mirage.core.sql.sync import (
     SyncReceipt,
 )
 from mirage.core.sql.write import write
-from mirage.machine.sync.frame import SyncFrame
 from mirage.machine.sync.guest_helper import GuestHelper
-from mirage.machine.sync.supervisor import (
-    GuestInstall,
-    SyncExecRequest,
-    SyncLaunch,
-)
 from mirage.machine.sync.transport import (
     MachineGuestTransport,
     install_guest,
     locate_guest,
 )
-from mirage.machine.sync.types import ScratchPolicy
+from mirage.machine.sync.types import (
+    GuestInstall,
+    ScratchPolicy,
+    SyncExecRequest,
+    SyncFrame,
+    SyncLaunch,
+)
 from mirage.runtime.types import RunResult
 from mirage.types import PathSpec
 from mirage.vfs.sql.driver import SqliteDriver

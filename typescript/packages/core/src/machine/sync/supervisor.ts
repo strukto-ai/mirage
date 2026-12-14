@@ -12,89 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { RunResult } from '../../runtime/types.ts'
 import { PROCESS } from '../constants.ts'
-import type { SyncFrame } from './frame.ts'
-import { CONTROL_VERSION, type GuestTransfer } from './guest_helper.ts'
-import type { ScratchPolicy } from './types.ts'
-
-/** Where one machine's guest is: a `mirage-fuse` that speaks sync, and its home. */
-export interface GuestInstall {
-  readonly fuse: string
-  readonly home: string
-  /** The run cgroups' home, where it is not the machine's default. */
-  readonly cgroupHome?: string
-  /** The cgroup filesystem's root, where it is not the machine's default. */
-  readonly cgroupRoot?: string
-}
-
-/** The host's half of one supervised run's request: its lease and boundary. */
-export interface SyncExecRequest {
-  readonly root: string
-  readonly incarnation: string
-  readonly run: string
-  readonly generation: number
-  readonly epoch: number
-  readonly head: number
-  readonly scratch: ScratchPolicy
-  /** Acknowledges the last seal as published. */
-  readonly ack?: { readonly attempt: string; readonly sha256: string; readonly revision: number }
-  /** Drops the last seal, which was not published. */
-  readonly discard?: { readonly attempt: string; readonly sha256: string }
-  /** The host's changes since `base`, uploaded, to apply before the program runs. */
-  readonly patch?: { readonly base: number; readonly archive: GuestTransfer }
-  readonly freezeMs?: number
-}
-
-/** One supervised run: what the guest needs to start it, and the host's request. */
-export interface SyncLaunch {
-  readonly install: GuestInstall
-  readonly request: SyncExecRequest
-  /**
-   * How long the supervisor's exec is kept after the caller lets go, by
-   * abort or a closed pipe, so it can still report the run's frame.
-   */
-  readonly graceSeconds: number
-}
-
-/** A supervised run's result, and the sync frame it wrote; null when none came whole. */
-export interface SyncedRun {
-  readonly result: RunResult
-  readonly frame: SyncFrame | null
-  /**
-   * Whether the program cannot have started: nothing reached the machine,
-   * or the exec ended before the pid mark the guest writes ahead of the
-   * program. A lost connection leaves it false.
-   */
-  readonly neverStarted: boolean
-  /**
-   * Why the caller let go before the run ended, its abort or the closed
-   * pipe; null when it waited. The run's frame still settles the boundary.
-   */
-  readonly cut: Error | null
-}
-
-/** The run's own facts, which the handle settles as it starts the run. */
-export interface SupervisedRun {
-  /** The run's own word, which its marks and frame carry. */
-  readonly nonce: string
-  /** Where the program starts. */
-  readonly cwd: string
-  /** The run's tag, set in the program's environment alone. */
-  readonly tag: string
-  /** The cgroup the program joins; empty where runs join none. */
-  readonly group: string
-  /** The session's umask for the program; null for the machine's own. */
-  readonly umask: number | null
-  /**
-   * Whether the program's stderr joins its stdout, for a caller that reads
-   * both as one stream (`2>&1`). The supervisor's own stderr keeps the frame.
-   */
-  readonly joined?: boolean
-}
-
-/** Runs the program after it with its stderr joined to its stdout. */
-const JOINED_CHILD = ['/bin/sh', '-c', 'exec 2>&1; exec "$@"', 'sh']
+import { CONTROL_VERSION, JOINED_CHILD } from './constants.ts'
+import type { GuestInstall, SupervisedRun, SyncLaunch } from './types.ts'
 
 /**
  * The `mirage-fuse sync` options that say where the guest keeps its state

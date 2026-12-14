@@ -14,8 +14,9 @@
 
 import { describe, expect, it } from 'vitest'
 import { concat } from '../../utils/bytes.ts'
-import { parseSyncFrame, runSyncMark, SYNC_FRAME_LIMIT, SyncFrameFilter } from './frame.ts'
-import { GuestProtocolError } from './guest_helper.ts'
+import { SYNC_FRAME_LIMIT } from './constants.ts'
+import { GuestProtocolError } from './errors.ts'
+import { parseSyncFrame, runSyncMark, SyncFrameFilter } from './frame.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()

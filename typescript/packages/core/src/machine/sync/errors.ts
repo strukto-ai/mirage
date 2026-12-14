@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MountSyncMode } from './types.ts'
+import type { GuestFailure, MountSyncMode } from './types.ts'
 
 export class SyncModeNotImplementedError extends Error {
   readonly code = 'sync_mode_not_implemented'
@@ -43,5 +43,38 @@ export class DirtyOnMachineError extends Error {
     super(`${path}: changed on machine '${machine}', which keeps it (sync: never)`)
     this.name = 'DirtyOnMachineError'
     this.virtualPath = path
+  }
+}
+
+/** The control channel dropped before a reply came; a repeat may succeed. */
+export class GuestChannelLost extends Error {
+  override readonly name = 'GuestChannelLost'
+  /**
+   * The guest's exit status when it ran but answered no reply line, as a
+   * binary without `sync` does; undefined when the control line failed.
+   */
+  readonly status: number | undefined
+
+  constructor(message: string, options?: ErrorOptions & { status?: number }) {
+    super(message, options)
+    this.status = options?.status
+  }
+}
+
+/** The guest answered with something that is not its protocol. */
+export class GuestProtocolError extends Error {
+  override readonly name = 'GuestProtocolError'
+}
+
+/** The guest refused an operation; `detail` is its typed refusal. */
+export class GuestHelperError extends Error {
+  override readonly name = 'GuestHelperError'
+
+  constructor(readonly detail: GuestFailure) {
+    super(`${detail.code}: ${detail.message}`)
+  }
+
+  get code(): string {
+    return this.detail.code
   }
 }

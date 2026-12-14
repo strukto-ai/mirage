@@ -14,38 +14,10 @@
 
 import type { RunAnswer } from '../../runtime/types.ts'
 import { singleQuote } from '../../utils/quote.ts'
-import { GuestChannelLost, type GuestSyncTransport } from './guest_helper.ts'
-import { guestArgs, type GuestInstall } from './supervisor.ts'
-
-// The archive format revision the host's codec speaks.
-export const GUEST_MSYNC = 1
-
-// Prints the path of the machine's `mirage-fuse` that speaks this host's
-// sync archives, Mirage's folder in its home first and then its PATH, and
-// the guest's home on the next line; prints nothing, and fails, without one.
-export const GUEST_FIND =
-  'f=; for c in "${HOME:-/root}/.mirage/bin/mirage-fuse" ' +
-  '"$(command -v mirage-fuse 2>/dev/null)"; do ' +
-  'case "$("$c" sync --version 2>/dev/null)" in ' +
-  `(*" msync ${String(GUEST_MSYNC)}") f=$c; break;; esac; done; ` +
-  '[ -n "$f" ] && printf "%s\\n%s\\n" "$f" "${HOME:-/root}/.mirage/sync"'
-
-// Writes its input as Mirage's `mirage-fuse` in the machine's home, whole
-// or not at all.
-const GUEST_INSTALL =
-  'd="${HOME:-/root}/.mirage/bin"; mkdir -p "$d" && cat >"$d/.mirage-fuse.$$" && ' +
-  'chmod 755 "$d/.mirage-fuse.$$" && mv -f "$d/.mirage-fuse.$$" "$d/mirage-fuse"'
-
-/** The calls a guest makes on its machine: Mirage's own lines, outside any run queue. */
-export interface RawExec {
-  execLine(
-    line: string,
-    stdin: Uint8Array | null,
-    env: Record<string, string>,
-    cwd: string,
-    signal?: AbortSignal,
-  ): Promise<RunAnswer>
-}
+import { GUEST_FIND, GUEST_INSTALL } from './constants.ts'
+import { GuestChannelLost } from './errors.ts'
+import { guestArgs } from './supervisor.ts'
+import type { GuestInstall, GuestSyncTransport, RawExec } from './types.ts'
 
 /**
  * Where the machine's guest is, asked once a machine is reached; null when

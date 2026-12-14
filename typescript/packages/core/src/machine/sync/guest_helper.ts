@@ -16,126 +16,29 @@ import { rechunk } from '../../io/stream.ts'
 import type { ByteSource } from '../../io/types.ts'
 import { Digest } from '../../utils/hash.ts'
 import { getLogger } from '../../utils/log.ts'
-import type { ScratchPolicy } from './types.ts'
-
-// The guest's control protocol version, on every request and reply.
-export const CONTROL_VERSION = 1
-// The size of every transfer part but a transfer's last.
-export const SYNC_PART_BYTES = 4 * 1024 * 1024
-// The most one control request or reply line may be, newline included.
-export const CONTROL_LINE_BYTES = 65_536
-// How many times a control request is sent when its channel drops: every
-// guest operation answers a repeat the way it answered the first.
-const CONTROL_ATTEMPTS = 3
-const IDENTIFIER = /^[A-Za-z0-9_-]{1,64}$/u
-const DIGEST = /^[0-9a-f]{64}$/u
+import {
+  CONTROL_ATTEMPTS,
+  CONTROL_LINE_BYTES,
+  CONTROL_VERSION,
+  SYNC_PART_BYTES,
+  TRANSFER_DIGEST,
+  TRANSFER_ID,
+} from './constants.ts'
+import { GuestChannelLost, GuestHelperError, GuestProtocolError } from './errors.ts'
+import {
+  GUEST_CLAIMS,
+  type GuestClaim,
+  type GuestFailure,
+  type GuestProbe,
+  type GuestRoot,
+  type GuestState,
+  type GuestSyncTransport,
+  type GuestTransfer,
+  type ScratchPolicy,
+  type SealedCapture,
+} from './types.ts'
 
 const logger = getLogger('mirage.machine.sync.guest_helper')
-
-/** Bulk bytes moved as numbered parts under the guest's `transfers/<id>/`. */
-export interface GuestTransfer {
-  readonly id: string
-  readonly parts: number
-  readonly size: number
-  readonly sha256: string
-}
-
-/** A typed refusal from the guest: a code, a message and its details. */
-export interface GuestFailure {
-  readonly code: string
-  readonly message: string
-  readonly [detail: string]: unknown
-}
-
-/** A run's sealed capture, as the guest reports it. */
-export interface SealedCapture {
-  readonly archive: GuestTransfer
-  readonly entries: number
-  readonly noop: boolean
-  readonly image: boolean
-  readonly exit: number | null
-  readonly proof: 'empty' | 'frozen'
-  readonly blockers: readonly unknown[]
-  readonly carry: GuestTransfer | null
-  readonly scratch: readonly string[]
-  readonly excluded: readonly string[]
-}
-
-/** One replica the guest keeps. */
-export interface GuestRoot {
-  readonly root: string
-  readonly path: string
-  readonly incarnation: string
-  readonly cursor: number | null
-  readonly pending: number | null
-  readonly sealed: { readonly attempt: string; readonly sha256: string } | null
-  readonly armed: string | null
-  /** Whether the armed run's supervisor still runs; only `state` reports it. */
-  readonly execActive: boolean
-}
-
-/** What a replica's root knows of a run it may have claimed. */
-export type GuestClaim = 'armed' | 'sealed' | 'finished'
-
-const CLAIMS: readonly GuestClaim[] = ['armed', 'sealed', 'finished']
-
-/** What `state` reports: admission, the run groups and the replicas. */
-export interface GuestState {
-  readonly admission: Readonly<Record<string, unknown>>
-  readonly group: Readonly<Record<string, unknown>>
-  readonly roots: readonly GuestRoot[]
-}
-
-/** What `probe` reports of the guest build. */
-export interface GuestProbe {
-  readonly version: number
-  readonly msync: number
-  readonly packageVersion: string
-  readonly roots: readonly GuestRoot[]
-}
-
-/** The control channel dropped before a reply came; a repeat may succeed. */
-export class GuestChannelLost extends Error {
-  override readonly name = 'GuestChannelLost'
-  /**
-   * The guest's exit status when it ran but answered no reply line, as a
-   * binary without `sync` does; undefined when the control line failed.
-   */
-  readonly status: number | undefined
-
-  constructor(message: string, options?: ErrorOptions & { status?: number }) {
-    super(message, options)
-    this.status = options?.status
-  }
-}
-
-/** The guest answered with something that is not its protocol. */
-export class GuestProtocolError extends Error {
-  override readonly name = 'GuestProtocolError'
-}
-
-/** The guest refused an operation; `detail` is its typed refusal. */
-export class GuestHelperError extends Error {
-  override readonly name = 'GuestHelperError'
-
-  constructor(readonly detail: GuestFailure) {
-    super(`${detail.code}: ${detail.message}`)
-  }
-
-  get code(): string {
-    return this.detail.code
-  }
-}
-
-/**
- * How the host reaches one machine's guest: a control exchange, one
- * request line for one reply line, and transfer parts each way.
- */
-export interface GuestSyncTransport {
-  exchange(line: string, signal?: AbortSignal): Promise<string>
-  upload(id: string, part: number, bytes: Uint8Array, signal?: AbortSignal): Promise<void>
-  download(id: string, part: number, signal?: AbortSignal): Promise<Uint8Array>
-}
 
 /** `value` as a JSON object, or a protocol error naming `what`. */
 export function objectOf(value: unknown, what: string): Readonly<Record<string, unknown>> {
@@ -151,7 +54,8 @@ function textOf(object: Readonly<Record<string, unknown>>, key: string): string 
   return value
 }
 
-function countOf(object: Readonly<Record<string, unknown>>, key: string): number {
+/** `object[key]` as a count, or a protocol error naming `key`. */
+export function countOf(object: Readonly<Record<string, unknown>>, key: string): number {
   const value = object[key]
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
     throw new GuestProtocolError(`${key} is not a count`)
@@ -159,7 +63,11 @@ function countOf(object: Readonly<Record<string, unknown>>, key: string): number
   return value
 }
 
-function nullableCountOf(object: Readonly<Record<string, unknown>>, key: string): number | null {
+/** `object[key]` as a count, null when it is null or missing. */
+export function nullableCountOf(
+  object: Readonly<Record<string, unknown>>,
+  key: string,
+): number | null {
   return object[key] === null || object[key] === undefined ? null : countOf(object, key)
 }
 
@@ -169,9 +77,15 @@ function flagOf(object: Readonly<Record<string, unknown>>, key: string): boolean
   return value
 }
 
-function textsOf(object: Readonly<Record<string, unknown>>, key: string): string[] {
+function listOf(object: Readonly<Record<string, unknown>>, key: string): unknown[] {
   const value = object[key]
-  if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) {
+  if (!Array.isArray(value)) throw new GuestProtocolError(`${key} is not a list`)
+  return value
+}
+
+function textsOf(object: Readonly<Record<string, unknown>>, key: string): string[] {
+  const value = listOf(object, key)
+  if (!value.every((item) => typeof item === 'string')) {
     throw new GuestProtocolError(`${key} is not a list of text`)
   }
   return value
@@ -187,8 +101,8 @@ export function transferOf(value: unknown): GuestTransfer {
     sha256: textOf(object, 'sha256'),
   }
   if (
-    !IDENTIFIER.test(transfer.id) ||
-    !DIGEST.test(transfer.sha256) ||
+    !TRANSFER_ID.test(transfer.id) ||
+    !TRANSFER_DIGEST.test(transfer.sha256) ||
     transfer.size === 0 ||
     transfer.parts !== Math.ceil(transfer.size / SYNC_PART_BYTES)
   ) {
@@ -210,7 +124,6 @@ export function sealedOf(value: unknown): SealedCapture {
   const object = objectOf(value, 'sealed capture')
   const proof = textOf(object, 'proof')
   if (proof !== 'empty' && proof !== 'frozen') throw new GuestProtocolError('unknown proof')
-  if (!Array.isArray(object.blockers)) throw new GuestProtocolError('blockers is not a list')
   return {
     archive: transferOf(object.archive),
     entries: countOf(object, 'entries'),
@@ -218,7 +131,7 @@ export function sealedOf(value: unknown): SealedCapture {
     image: flagOf(object, 'image'),
     exit: nullableCountOf(object, 'exit'),
     proof,
-    blockers: object.blockers as unknown[],
+    blockers: listOf(object, 'blockers'),
     carry: object.carry === null ? null : transferOf(object.carry),
     scratch: textsOf(object, 'scratch'),
     excluded: textsOf(object, 'excluded'),
@@ -245,8 +158,7 @@ export function rootOf(value: unknown): GuestRoot {
 }
 
 function rootsOf(reply: Readonly<Record<string, unknown>>): GuestRoot[] {
-  if (!Array.isArray(reply.roots)) throw new GuestProtocolError('roots is not a list')
-  return reply.roots.map(rootOf)
+  return listOf(reply, 'roots').map(rootOf)
 }
 
 /**
@@ -310,12 +222,11 @@ export class GuestHelper {
    */
   async claimOf(root: string, run: string, signal?: AbortSignal): Promise<GuestClaim | null> {
     const reply = await this.request('state', { root, run }, signal)
-    if (!Array.isArray(reply.roots)) throw new GuestProtocolError('roots is not a list')
-    const record: unknown = reply.roots[0]
+    const record = listOf(reply, 'roots')[0]
     if (record === undefined) return null
     const claim = objectOf(record, 'replica').claim
     if (claim === null) return null
-    const known = CLAIMS.find((name) => name === claim)
+    const known = GUEST_CLAIMS.find((name) => name === claim)
     if (known === undefined) throw new GuestProtocolError('claim is not a known claim')
     return known
   }
