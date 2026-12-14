@@ -286,8 +286,11 @@ def check_wheel(tmp: pathlib.Path) -> list[pathlib.Path]:
         for name, value in os.environ.items()
         if name not in ("SIMWORLD_HOME", "SIMWORLD_NODE", "VIRTUAL_ENV")
     }
-    said = "import simworld.process as p; print(p.SERVER.parent, p.node())"
-    server, node = run([str(python), "-c", said], app, env).split()
+    said = (
+        "import simworld.process as p; "
+        "print(p.SERVER.parent, p.node(), sep='\\n')"
+    )
+    server, node = run([str(python), "-c", said], app, env).splitlines()
     check_files(pathlib.Path(server))
     cli = str(pathlib.Path(server) / "cli.mjs")
     services = run([node, cli, "list"], app).split()
