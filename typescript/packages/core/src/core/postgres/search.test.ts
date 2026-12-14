@@ -138,7 +138,7 @@ describe('linesContaining', () => {
   it('uses ILIKE under ignore case', async () => {
     const { accessor, calls } = makeAccessor(USERS, [])
     await lines(accessor, 'ALI', true)
-    expect(calls[3]?.[0]).toContain('"name"::text ILIKE $1')
+    expect(calls[3]?.[0]).toContain('"name"::text COLLATE "C" ILIKE $1')
   })
 
   it.each<[Row[], string, string]>([

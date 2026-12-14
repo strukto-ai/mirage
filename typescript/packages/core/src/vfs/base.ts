@@ -748,14 +748,17 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * @param path a directory walked: one of grep's directory operands under -r
    *   or -R, or of rg's operands or the cwd; asked once per directory.
    * @param text plain text every match holds, never a pattern: the pattern
-   *   or each -e of grep and rg, or for a regex a fixed piece of at least
-   *   three characters every match contains. Asked once per text; a file any
-   *   answer holds is read.
+   *   or each -e of grep and rg, or for a regex a fixed piece every match
+   *   contains: at least three characters, or two where rg cuts a caseless
+   *   text at a letter whose case fold leaves ASCII. Asked once per text; a
+   *   file any answer holds is read. Resolve null for a text too short to
+   *   answer completely.
    * @param opts `wholeWord` is true under -w or -x with a plain-text
    *   pattern, where `text` is a whole word of every match, and false
    *   otherwise, where it may sit inside a word. `ignoreCase` is true under
-   *   -i, and under rg -S with a lowercase pattern; folding case when false
-   *   is fine.
+   *   -i, and under rg -S with a lowercase pattern, where ASCII letters
+   *   compare without case whatever the store's locale; folding case when
+   *   false is fine.
    */
   @vfsCall({ effect: Effect.READ, target: Target.DIR, subtree: true })
   filesContaining(
