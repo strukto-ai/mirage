@@ -1,133 +1,212 @@
 ---
-title: VFS Integration
+title: Command support by service
 sidebarTitle: Overview
-description: Answer shell commands from a service's own search, queries and metadata.
+description: Commands not listed here use regular file reads and directory listings.
+mode: wide
 icon: plug
 ---
 
-Start with `readdir`, `stat` and `read` on a
-[custom VFS](/home/setup/vfs/new). Mirage can then run built-in commands
-across mounts, including directories that contain another mount. Override
-only the methods that your service can answer more efficiently.
+import { VfsSupport } from "/snippets/vfs-support.jsx"
+
+<VfsSupport
+  services={[
+    { name: "Google Drive", slug: "gdrive", logo: "/images/gdrive-logo.svg", rows: [
+      ["grep -rw, rg -w", "Whole-word search can miss recent edits, Office files, PDFs, archives, the end of large files and fields in Google documents."],
+      ["find, du, ls -R, tree, zip -r, tar -c", "Groups requests by folder depth."],
+      ["md5sum, sha1sum, sha256sum", "Uses stored hashes. Native Docs, Sheets and Slides require a read."],
+    ] },
+    { name: "Amazon S3", slug: "s3", logo: "/images/s3-logo.svg", rows: [
+      ["find, du, ls -R, tree, zip -r, tar -c", "Uses a recursive listing."],
+      ["md5sum", "Reuses the ETag only for single-part uploads with no encryption or SSE-S3."],
+    ] },
+    { name: "PostgreSQL", slug: "postgres", logo: "/images/postgres-logo.svg", rows: [
+      ["grep, rg", "Queries matching rows in rows.jsonl with LIKE or ILIKE."],
+      ["head, tail, wc -l", "Fetches the first or last rows, or counts them in SQL."],
+      ["tail -f", "Polls for new rows. Requires a primary key."],
+    ] },
+    { name: "Slack", slug: "slack", logo: "/images/slack-logo.svg", rows: [
+      ["grep -rw, rg -w", "A user token enables whole-word search in channels and DMs. Recent messages, bot names and link previews can be missing."],
+      ["tail -f", "Streams new messages as they arrive."],
+    ] },
+    { name: "GitHub", slug: "github", logo: "/images/github-logo.svg", rows: [
+      ["grep -rw, rg -w", "Requires a credential, the default branch, a complete listing of over 100 files and at most 100 hits. Recent pushes can be missing."],
+      ["find, du, ls -R, tree, zip -r, tar -c", "Fetches the Git tree recursively."],
+    ] },
+    { name: "Airtable", slug: "airtable", logo: "/images/airtable-logo.svg", rows: [
+      ["grep, rg", "Filters records.jsonl and views with filterByFormula. Computed fields can require a full read."],
+      ["head -n", "Fetches just the first records."],
+    ] },
+    { name: "Alibaba OSS", slug: "aliyun", logo: "/images/aliyun-logo.svg", rows: [
+      ["find, du, ls -R, tree, zip -r, tar -c", "Uses a recursive listing."],
+    ] },
+    { name: "Backblaze B2", slug: "backblaze", logo: "/images/backblaze-logo.svg", rows: [
+      ["find, du, ls -R, tree, zip -r, tar -c", "Uses a recursive listing."],
+    ] },
+    { name: "Box", slug: "box", logo: "/images/box-logo.svg", rows: [
+      ["grep -rw, rg -w", "Searches folders for whole words. Search can miss recent edits, Office files, PDFs, archives and the end of large files."],
+      ["sha1sum", "Uses the stored SHA-1."],
+    ] },
+    { name: "Ceph", slug: "ceph", logo: "/images/ceph-logo.svg", rows: [
+      ["find, du, ls -R, tree, zip -r, tar -c", "Uses a recursive listing."],
+      ["md5sum", "Reuses the ETag only for single-part uploads with no encryption or SSE-S3."],
+    ] },
+    { name: "Chroma", slug: "chroma", logo: "/images/chroma-logo.svg", rows: [
+      ["grep -r, rg", "Checks page text for a substring. Case-insensitive searches (-i) read every page."],
+    ] },
+    { name: "Cloudflare R2", slug: "r2", logo: "/images/cloudflare-logo.svg", rows: [
+      ["find, du, ls -R, tree, zip -r, tar -c", "Uses a recursive listing."],
+      ["md5sum", "Reuses the ETag only for single-part uploads with no encryption or SSE-S3."],
+    ] },
+    { name: "DigitalOcean Spaces", slug: "digitalocean", logo: "/images/digitalocean-logo.svg", rows: [
+      ["find, du, ls -R, tree, zip -r, tar -c", "Uses a recursive listing."],
+      ["md5sum", "Reuses the ETag only for single-part uploads with no encryption or SSE-S3."],
+    ] },
+    { name: "Discord", slug: "discord", logo: "/images/discord-logo.svg", rows: [
+      ["tail -f", "Streams new messages as they arrive."],
+    ] },
+    { name: "Dropbox", slug: "dropbox", logo: "/images/dropbox-logo.svg", rows: [
+      ["grep -rw, rg -w", "Full-text search requires Professional, Essentials or Business. Other plans match names only. Search can miss recent edits, Office files, PDFs, archives and the end of large files."],
+      ["find, du, ls -R, tree, zip -r, tar -c", "Uses a recursive listing."],
+    ] },
+    { name: "Email (IMAP)", slug: "email", rows: [
+      ["grep -r, rg", "IMAP searches ASCII letters and spaces. Word-only indexes can miss substrings. Attachments are always read."],
+    ] },
+    { name: "Gmail", slug: "gmail", logo: "/images/gmail-logo.svg", rows: [
+      ["grep -r, rg", "Filters ASCII text from the message listing. Possible label matches and attachments require a read."],
+    ] },
+    { name: "Google Calendar", slug: "gcal", logo: "/images/gcal-logo.svg", rows: [
+      ["grep -rw, rg -w", "Combines event search with the calendar listing. Mirage reads calendar.json separately."],
+    ] },
+    { name: "Google Cloud Storage (GCS)", slug: "gcs", logo: "/images/gcs-logo.svg", rows: [
+      ["find, du, ls -R, tree, zip -r, tar -c", "Uses a recursive listing."],
+      ["md5sum", "Reuses the ETag only for single-part uploads with no encryption or SSE-S3."],
+    ] },
+    { name: "Google Docs", slug: "gdocs", logo: "/images/gdocs-logo.svg", rows: [
+      ["grep -rw, rg -w", "Whole-word search can miss recent edits, links, font names, tab titles, IDs and words split by styling."],
+    ] },
+    { name: "Google Sheets", slug: "gsheets", logo: "/images/gsheets-logo.svg", rows: [
+      ["grep -rw, rg -w", "Whole-word search can miss recent edits, formulas, sheet titles, links and time zones."],
+    ] },
+    { name: "Google Slides", slug: "gslides", logo: "/images/gslides-logo.svg", rows: [
+      ["grep -rw, rg -w", "Whole-word search can miss recent edits, links, font names, IDs and words split by styling."],
+    ] },
+    { name: "GridFS", slug: "gridfs", logo: "/images/mongodb-logo.svg", rows: [
+      ["find, du, ls -R, tree, zip -r, tar -c", "Queries fs.files once for the subtree."],
+    ] },
+    { name: "Hugging Face Buckets", slug: "hf_buckets", logo: "/images/huggingface-logo.svg", rows: [
+      ["find, du, ls -R, tree, zip -r, tar -c", "Uses a recursive listing."],
+    ] },
+    { name: "Hugging Face Datasets", slug: "hf_datasets", logo: "/images/huggingface-logo.svg", rows: [
+      ["sha256sum", "Reuses SHA-256 for Git LFS files only."],
+    ] },
+    { name: "Hugging Face Models", slug: "hf_models", logo: "/images/huggingface-logo.svg", rows: [
+      ["sha256sum", "Reuses SHA-256 for Git LFS files only."],
+    ] },
+    { name: "Hugging Face Spaces", slug: "hf_spaces", logo: "/images/huggingface-logo.svg", rows: [
+      ["sha256sum", "Reuses SHA-256 for Git LFS files only."],
+    ] },
+    { name: "LanceDB", slug: "lancedb", logo: "/images/lancedb-logo.svg", rows: [
+      ["grep -r, rg", "Checks string columns with LIKE. Column names and complex field types can require reading every card."],
+    ] },
+    { name: "Linear", slug: "linear", logo: "/images/linear-logo.svg", rows: [
+      ["grep -rw, rg -w", "Searches issues. Recent edits can be missing. Comments are always read."],
+      ["grep -r, rg", "Filters ASCII text in members, projects, cycles and documents up to 8 KiB."],
+    ] },
+    { name: "Machine Files", slug: "machine", rows: [
+      ["grep -r, rg", "Runs grep on the machine to select files."],
+      ["head, tail, wc -l", "Runs the command on the machine."],
+      ["md5sum, sha*sum", "Uses the matching hash tool on the machine."],
+      ["find, du, ls -R, tree, zip -r, tar -c", "Runs find on the machine."],
+    ] },
+    { name: "MinIO", slug: "minio", logo: "/images/minio-logo.svg", rows: [
+      ["find, du, ls -R, tree, zip -r, tar -c", "Uses a recursive listing."],
+      ["md5sum", "Reuses the ETag only for single-part uploads with no encryption or SSE-S3."],
+    ] },
+    { name: "MongoDB", slug: "mongodb", logo: "/images/mongodb-logo.svg", rows: [
+      ["grep, rg", "Filters documents.jsonl on the server."],
+      ["tail -n, wc -l", "Returns the last documents by _id or counts the collection."],
+      ["tail -f", "Follows inserts with a change stream."],
+    ] },
+    { name: "Nextcloud", slug: "nextcloud", logo: "/images/nextcloud-logo.svg", rows: [
+      ["find, du, ls -R, tree, zip -r, tar -c", "Uses a recursive listing."],
+      ["md5sum, sha1sum, sha256sum", "Uses a stored digest when the uploading client supplied it."],
+    ] },
+    { name: "Notion", slug: "notion", logo: "/images/notion-logo.svg", rows: [
+      ["head -n", "Renders just the first rows."],
+    ] },
+    { name: "OCI Object Storage", slug: "oci", logo: "/images/oracle-logo.svg", rows: [
+      ["find, du, ls -R, tree, zip -r, tar -c", "Uses a recursive listing."],
+    ] },
+    { name: "OneDrive", slug: "onedrive", rows: [
+      ["grep -rw, rg -w", "Uses Microsoft Graph for whole words. Search can miss recent edits, Office files, PDFs, archives and the end of large files."],
+      ["find, du, ls -R, tree, zip -r, tar -c", "Uses a recursive listing."],
+    ] },
+    { name: "Outlook", slug: "outlook", logo: "/images/outlook-logo.svg", rows: [
+      ["grep -r, rg", "Filters ASCII text from the message listing. Attachments are always read."],
+    ] },
+    { name: "Qdrant", slug: "qdrant", logo: "/images/qdrant-logo.svg", rows: [
+      ["grep -r, rg", "Filters ASCII text in JSON and text files up to 8 KiB. Blobs and larger files require a read."],
+    ] },
+    { name: "QingStor", slug: "qingstor", rows: [
+      ["find, du, ls -R, tree, zip -r, tar -c", "Uses a recursive listing."],
+    ] },
+    { name: "RAM", slug: "ram", rows: [
+      ["find, du, ls -R, tree, zip -r, tar -c", "Scans the keys under the requested path."],
+    ] },
+    { name: "Redis", slug: "redis", logo: "/images/redis-logo.svg", rows: [
+      ["find, du, ls -R, tree, zip -r, tar -c", "Scans the keys under the requested path."],
+    ] },
+    { name: "Scaleway", slug: "scaleway", logo: "/images/scaleway-logo.svg", rows: [
+      ["find, du, ls -R, tree, zip -r, tar -c", "Uses a recursive listing."],
+    ] },
+    { name: "SeaweedFS", slug: "seaweedfs", logo: "/images/seaweedfs-logo.svg", rows: [
+      ["find, du, ls -R, tree, zip -r, tar -c", "Uses a recursive listing."],
+    ] },
+    { name: "SharePoint", slug: "sharepoint", rows: [
+      ["grep -rw, rg -w", "Searches one document library at a time. Search can miss recent edits, Office files, PDFs, archives and the end of large files."],
+      ["find, du, ls -R, tree, zip -r, tar -c", "Uses a recursive listing."],
+    ] },
+    { name: "SQL (including SQLite)", slug: "sql", logo: "/images/sqlite-logo.svg", rows: [
+      ["find, du, ls -R, tree, zip -r, tar -c", "Lists the subtree in one query."],
+      ["grep -r, rg", "SQLite can filter printable ASCII text. More than 512 candidates trigger ordinary reads."],
+    ] },
+    { name: "SSH", slug: "ssh", logo: "/images/ssh-logo.svg", rows: [
+      ["grep -r, rg", "Runs grep remotely. SFTP-only accounts and unsupported options require ordinary reads."],
+      ["wc -l, tail -f", "Counts lines or follows updates on the server."],
+      ["md5sum, sha*sum", "Runs the matching hash tool remotely."],
+      ["find, du, ls -R, tree, zip -r, tar -c", "Runs find on the server."],
+    ] },
+    { name: "Supabase Storage", slug: "supabase", logo: "/images/supabase-logo.svg", rows: [
+      ["find, du, ls -R, tree, zip -r, tar -c", "Uses a recursive listing."],
+    ] },
+    { name: "Tencent COS", slug: "tencent", logo: "/images/tencent-logo.svg", rows: [
+      ["find, du, ls -R, tree, zip -r, tar -c", "Uses a recursive listing."],
+    ] },
+    { name: "Trello", slug: "trello", logo: "/images/trello-logo.svg", rows: [
+      ["grep -rw, rg -w", "Searches cards. Recent edits can be missing. Mirage always reads comments and board files."],
+    ] },
+    { name: "Wasabi", slug: "wasabi", logo: "/images/wasabi-logo.svg", rows: [
+      ["find, du, ls -R, tree, zip -r, tar -c", "Uses a recursive listing."],
+      ["md5sum", "Reuses the ETag only for single-part uploads with no encryption or SSE-S3."],
+    ] },
+  ]}
+/>
+
+For `zip -r` and `tar -c`, the service supplies the listing. Mirage
+[reads the selected files](/home/integration/walks#which-commands-use-the-tree) to build the archive.
+
+Some indexes lag behind writes. To bypass those indexes,
+set [`walk_limit`](/home/integration/search#walk_limit) to `-1` for `"@all"`.
+This also removes the limit on directory walks.
 
 ## Choose a VFS method
 
-| What your service can return in one request | Python / TypeScript | Commands that use it |
-| --- | --- | --- |
-| [All descendant names and metadata](/home/integration/walks#read_tree) | `read_tree` / `readTree` | `find -type f -name '*.md'`, `du`, `ls -R`, `tree`, `zip -r`, `tar -c` |
-| [Candidates for several literal terms](/home/integration/search#search_files), optionally with metadata and contents | `search_files` / `searchFiles` | `grep -riE 'invoice\|receipt'`, `rg -i 'invoice\|receipt'` |
-| [Bytes for paths already named](/home/integration/reads), optionally just the first or last lines | `read_many` / `readMany` | `cat a b`, `head -n 3 a b`, `tail -n 5 a b`, `wc a b` |
-| [Files or lines for one literal](/home/integration/search#files_containing) | `files_containing` / `filesContaining`, `lines_containing` / `linesContaining` | `grep`, `rg` |
-| [One file's lines, line count or updates](/home/integration/lines) | `first_lines` / `firstLines`, `last_lines` / `lastLines`, `line_count` / `lineCount`, `follow` | `head`, `tail`, `wc -l`, `tail -f` |
-| [A checksum](/home/integration/checksums) | `checksum` | `md5sum`, `sha256sum` |
+Building a [custom VFS](/home/setup/vfs/new)? Start with `readdir`, `stat`
+and `read`. Add one of these methods when it saves a request.
 
-These methods work together. For `rg -i invoice /notes`, Mirage can ask
-`search_files` for candidates and use `read_tree` to apply traversal rules.
-A complete, eligible index with `search_covers_tree` can replace the listing.
-For `find /notes -name '*.md'`, Mirage needs metadata and applies the name
-filter itself. For `head -n 3 a b`, the paths are already known.
+- [Search an index](/home/integration/search#search_files) with `search_files` for `grep` and `rg`.
+- [Fetch several files](/home/integration/lines#read_many) with `read_many` for `cat`, `head`, `tail` and `wc`.
+- [List a whole tree](/home/integration/walks#read_tree) with `read_tree` for `find`, `du` and archives.
 
-Return `None` (`null`) to decline an optional request. Mirage tries a more
-specific hook when available or uses ordinary filesystem operations. An empty
-tree or candidate stream means the service answered and found nothing.
-Omitting a path from `read_many` sends just that path through the normal read
-and error handling.
-
-## Built-in VFSs
-
-These tables list which built-in VFSs answer each command from their service.
-A command or VFS not listed reads the files as usual.
-
-### Search
-
-A recursive `grep` or `rg` asks the service which files contain the text, and
-reads only those files.
-
-| VFS | Searches it speeds up | Files the search can miss |
-| --- | --- | --- |
-| <img noZoom src="/images/gdrive-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Google Drive](/python/vfs/gdrive#integration) | Whole-word searches (`grep -rw`, `rg -w`) | Docs, Sheets and Slides files, Office files, PDFs, archives, the end of large files, recent edits |
-| <img noZoom src="/images/gdocs-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Google Docs](/python/vfs/gdocs#integration), <img noZoom src="/images/gsheets-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Sheets](/python/vfs/gsheets#integration), <img noZoom src="/images/gslides-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Slides](/python/vfs/gslides#integration) | Whole-word searches | Words only in fonts, links, formulas or titles; recent edits |
-| <img noZoom src="/images/gcal-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Google Calendar](/python/vfs/gcal#integration) | Whole-word searches | None |
-| <img noZoom src="/images/dropbox-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Dropbox](/python/vfs/dropbox#integration) | Whole-word searches | Office files, PDFs, archives, the end of large files, recent edits; every file's contents below the Professional plan |
-| <img noZoom src="/images/box-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Box](/python/vfs/box#integration) | Whole-word searches | Office files, PDFs, archives, the end of large files, recent edits |
-| <Icon icon="microsoft" size={14} /> [OneDrive](/python/vfs/onedrive#integration), <Icon icon="microsoft" size={14} /> [SharePoint](/python/vfs/sharepoint#integration) | Whole-word searches | Office files, PDFs, archives, the end of large files, recent edits |
-| <img noZoom src="/images/slack-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Slack](/python/vfs/slack#integration) | Whole-word searches, with a user token | Recent messages; bot names and link previews |
-| <img noZoom src="/images/trello-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Trello](/python/vfs/trello#integration) | Whole-word searches | Recent edits |
-| <img noZoom src="/images/linear-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Linear](/python/vfs/linear#integration) | Whole-word searches on issues; every search on other files | Recent issue edits |
-| <img noZoom src="/images/gmail-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Gmail](/python/vfs/gmail#integration) | Every search for ASCII text in messages. Attachments are always read and searched. | None |
-| <Icon icon="envelope" size={14} /> [Email (IMAP)](/python/vfs/email#integration) | Every search for ASCII text in messages. Attachments are always read and searched. | Parts of words, on a server that indexes whole words |
-| <img noZoom src="/images/outlook-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Outlook](/python/vfs/outlook#integration) | Every search for ASCII text in messages. Attachments are always read and searched. | None |
-| <Icon icon="github" size={14} /> [GitHub](/python/vfs/github#integration) | Whole-word searches on the default branch, with a credential | Recent pushes |
-| <img noZoom src="/images/chroma-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Chroma](/python/vfs/chroma#integration) | Every search, except with `-i` | None |
-| <img noZoom src="/images/qdrant-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Qdrant](/python/vfs/qdrant#integration) | Every search for ASCII text | None |
-| <img noZoom src="/images/lancedb-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[LanceDB](/python/vfs/lancedb#integration) | Every search | None |
-| <img noZoom src="/images/ssh-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[SSH](/python/vfs/ssh#integration) | Every search, on a server that runs commands | None |
-| <Icon icon="server" size={14} /> [Machine Files](/python/vfs/machine#integration) | Every search | None |
-| <img noZoom src="/images/sqlite-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[SQL with SQLite](/python/vfs/sql) | Every search for ASCII text | None |
-
-- A search a VFS does not speed up reads the files itself, up to the mount's
-  [`walk_limit`](/home/integration/search#walk_limit), and says so on stderr
-  when it stops there. It never leaves a file out silently. Some patterns and
-  flags always read every file; see
-  [Search](/home/integration/search#files_containing).
-- A file the service's search leaves out is not read, so `grep` does not
-  print a match in it. To read every file instead, set the mount's
-  [`walk_limit`](/home/integration/search#walk_limit) to `-1` on `"@all"`.
-
-### One-file search
-
-`grep` and `rg` on one table file fetch only the rows that may match, not the
-whole table. The output is the same as reading the file.
-
-| VFS | File | How |
-| --- | --- | --- |
-| <img noZoom src="/images/postgres-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[PostgreSQL](/python/vfs/postgres#integration) | `rows.jsonl` | A `LIKE` query |
-| <img noZoom src="/images/mongodb-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[MongoDB](/python/vfs/mongodb#integration) | `documents.jsonl` | A filter on the server |
-| <img noZoom src="/images/airtable-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Airtable](/python/vfs/airtable#integration) | `records.jsonl` | A `filterByFormula` query |
-
-### Lines
-
-`head`, `tail`, `wc -l` and `tail -f` ask the service for the lines or the
-count, without reading the whole file.
-
-| VFS | Commands | How |
-| --- | --- | --- |
-| <img noZoom src="/images/postgres-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[PostgreSQL](/python/vfs/postgres#integration) | `head -n`, `tail -n`, `wc -l`, `tail -f` | SQL queries (`LIMIT`, `COUNT(*)`); `tail -f` polls for new rows |
-| <img noZoom src="/images/mongodb-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[MongoDB](/python/vfs/mongodb#integration) | `tail -n`, `wc -l`, `tail -f` | Queries on the server; `tail -f` follows a change stream |
-| <img noZoom src="/images/airtable-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Airtable](/python/vfs/airtable#integration) | `head -n` | Fetches only the first records |
-| <img noZoom src="/images/notion-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Notion](/python/vfs/notion#integration) | `head -n` | Renders only the first rows |
-| <img noZoom src="/images/slack-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Slack](/python/vfs/slack#integration), <img noZoom src="/images/discord-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Discord](/python/vfs/discord#integration) | `tail -f` | Each new message as it is posted |
-| <img noZoom src="/images/ssh-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[SSH](/python/vfs/ssh#integration) | `wc -l`, `tail -f` | The same command on the server |
-| <Icon icon="server" size={14} /> [Machine Files](/python/vfs/machine#integration) | `head -n`, `tail -n`, `wc -l` | The same command on the machine |
-
-### Checksums
-
-Hash commands print the hash the service stores, without reading the file.
-Other files are hashed by reading them.
-
-| VFS | Commands | Where the hash comes from |
-| --- | --- | --- |
-| <img noZoom src="/images/s3-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[S3](/python/vfs/s3#integration), [Cloudflare R2](/python/vfs/r2#integration), [GCS](/python/vfs/gcs#integration), [MinIO](/python/vfs/minio#integration), [Ceph](/python/vfs/ceph#integration), [DigitalOcean Spaces](/python/vfs/digitalocean#integration), [Wasabi](/python/vfs/wasabi#integration) | `md5sum` | The object's ETag, for a single-part upload |
-| <img noZoom src="/images/gdrive-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Google Drive](/python/vfs/gdrive#integration) | `md5sum`, `sha1sum`, `sha256sum` | Drive's stored hash; not for Docs, Sheets or Slides |
-| <img noZoom src="/images/box-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Box](/python/vfs/box#integration) | `sha1sum` | Box's stored hash |
-| <img noZoom src="/images/huggingface-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[HF Models](/python/vfs/hf_models#integration), <img noZoom src="/images/huggingface-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Datasets](/python/vfs/hf_datasets#integration), <img noZoom src="/images/huggingface-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Spaces](/python/vfs/hf_spaces#integration) | `sha256sum` | The LFS hash, for files in LFS |
-| <img noZoom src="/images/nextcloud-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Nextcloud](/python/vfs/nextcloud#integration) | `md5sum`, `sha1sum`, `sha256sum` | The hash the uploading client stored |
-| <img noZoom src="/images/ssh-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[SSH](/python/vfs/ssh#integration) | `md5sum` and the `sha*sum` commands | The same command on the server |
-| <Icon icon="server" size={14} /> [Machine Files](/python/vfs/machine#integration) | `md5sum` and the `sha*sum` commands | The same command on the machine |
-
-### Walks
-
-`find`, `du`, `ls -R`, `tree`, `grep -r` and `rg` get the whole folder tree in
-one call, not one listing per folder.
-
-| VFS | How |
-| --- | --- |
-| <img noZoom src="/images/s3-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[S3](/python/vfs/s3#integration) and every S3-compatible store ([Cloudflare R2](/python/vfs/r2#integration), [GCS](/python/vfs/gcs#integration), [MinIO](/python/vfs/minio#integration), [Ceph](/python/vfs/ceph#integration), [DigitalOcean Spaces](/python/vfs/digitalocean#integration), [Wasabi](/python/vfs/wasabi#integration), [Alibaba OSS](/python/vfs/aliyun#integration), [Backblaze B2](/python/vfs/backblaze#integration), [OCI Object Storage](/python/vfs/oci#integration), [QingStor](/python/vfs/qingstor#integration), [Scaleway](/python/vfs/scaleway#integration), [SeaweedFS](/python/vfs/seaweedfs#integration), [Supabase Storage](/python/vfs/supabase#integration), [Tencent COS](/python/vfs/tencent#integration)) | One recursive listing |
-| <img noZoom src="/images/gdrive-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Google Drive](/python/vfs/gdrive#integration) | One query per folder level |
-| <img noZoom src="/images/dropbox-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Dropbox](/python/vfs/dropbox#integration), <Icon icon="microsoft" size={14} /> [OneDrive](/python/vfs/onedrive#integration), <Icon icon="microsoft" size={14} /> [SharePoint](/python/vfs/sharepoint#integration), <img noZoom src="/images/nextcloud-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Nextcloud](/python/vfs/nextcloud#integration), <img noZoom src="/images/huggingface-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[HF Buckets](/python/vfs/hf_buckets#integration) | One recursive listing |
-| <Icon icon="github" size={14} /> [GitHub](/python/vfs/github#integration) | One recursive tree listing |
-| <Icon icon="memory" size={14} /> [RAM](/python/vfs/ram#integration), <img noZoom src="/images/redis-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Redis](/python/vfs/redis#integration) | One scan of the store's keys |
-| <img noZoom src="/images/mongodb-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[GridFS](/python/vfs/gridfs#integration) | One `fs.files` query |
-| <img noZoom src="/images/sqlite-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[SQL](/python/vfs/sql) | One query |
-| <img noZoom src="/images/ssh-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[SSH](/python/vfs/ssh#integration) | One `find` on the server |
-| <Icon icon="server" size={14} /> [Machine Files](/python/vfs/machine#integration) | One `find` on the machine |
+For one file, you can also return [lines or a count](/home/integration/lines#one-file)
+or a [stored checksum](/home/integration/checksums).

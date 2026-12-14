@@ -1,106 +1,82 @@
 ---
-title: "Serve find, du, ls -R and tree from One Listing"
-sidebarTitle: "Walks"
-description: "Let a VFS walk a whole folder tree in one call, so find, du, ls -R, tree and grep -r skip one listing per folder."
+title: List a directory tree
+sidebarTitle: Directory walks
+description: Use a recursive listing to avoid a separate request for every folder.
 icon: folder-tree
 ---
 
-Walks lets a VFS hand over a whole folder tree in one call, instead of one
-listing per folder. [Built-in VFSs](/home/integration/overview#walks) lists
-which VFSs support it.
+## `read_tree`
 
-## VFS and Walks Integration
+```bash
+find /notes -name '*.md'
+```
 
-A VFS overrides `read_tree` when its service can list a whole tree in one
-call. It returns `None` (TypeScript: `null`) when it cannot, and Mirage lists
-each folder with `readdir` instead. TypeScript names methods in camelCase
-(`readTree`). The example extends `NotesVFS` from
-[Adding a New VFS](/home/setup/vfs/new#write-one), mounted at `/notes`.
+Return every file and folder below `/notes`. Mirage applies the name
+filter. If the only file is `guides/start.md`, include its parent too.
 
-### `read_tree`
-
-Every file and folder below one folder.
-
-**Commands:** `find`, `du`, `ls -R`, `tree`, `grep -r` and `rg` on a folder,
-`zip -r` and `tar -c` on directory operands, and `cp -r` inside the mount when the
-VFS overrides `copy`. Mirage applies filters such as `find -name` and `zip -x`.
-Archive creation still checks the walk limit and reads the selected files.
-It stops at nested mount boundaries. `find -maxdepth N`,
-`tree -L N`, `rg --max-depth N` and `cp -r` to another mount list each folder
-without asking, and `ls` without `-R` lists one folder. Every walk stops at
-its command's [`walk_limit`](/home/integration/search#walk_limit).
-
-<ParamField body="path" type="PathSpec" required>
-The folder, on this mount. For a path that is not a folder, raise what `readdir` raises.
-</ParamField>
-
-<ParamField body="limit" type="int | None" default="None">
-The most entries worth returning, one more than the walk can still use, or `None` when nothing caps the walk. TypeScript passes it as `handed.limit`. `readdir` takes the same argument.
-</ParamField>
-
-**Examples:**
-
-| Command | `path` | `limit` |
+| Key | `FileStat.name` | Type |
 | --- | --- | --- |
-| `find /notes`, with a `walk_limit` of 1000 | `/notes` | `1001` |
-| `find /notes`, with a `walk_limit` of `-1` | `/notes` | `None` |
+| `guides` | `guides` | Directory |
+| `guides/start.md` | `start.md` | File |
 
-<ResponseField name="returns" type="dict[str, FileStat] | None">
+<Accordion title="Python and TypeScript example">
+  Add `read_tree` (`readTree`) to your `BaseVFS` subclass. This store returns
+  all descendants with their relative paths and metadata.
 
-| Return | What happens |
-| --- | --- |
-| Every file and folder below `path`, keyed by its path below it (`guides`, `guides/start.md`), each with the `FileStat` that `stat` gives | The command walks it without listing any folder. A tree past `limit` entries is cut to fit. |
-| `None` | Mirage lists each folder with `readdir`, and stops once `limit` is spent. Return `None` past `limit` entries, or for a folder too large to send in one call. |
-
-</ResponseField>
-
-<Tabs>
-  <Tab title="Python" icon="/images/python-logo.svg">
-    ```python
-    from mirage import FileStat, PathSpec
-
-    from notes import NotesVFS
-
-
-    class TreeNotesVFS(NotesVFS):
-        async def read_tree(self, path: PathSpec) -> dict[str, FileStat] | None:
-            return {entry.name: entry for entry in await self.readdir(path)}
-    ```
-  </Tab>
-  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
-    ```typescript
-    import type { FileStat, PathSpec } from '@struktoai/mirage-node'
-    import { NotesVFS } from './notes.ts'
-
-    export class TreeNotesVFS extends NotesVFS {
-      override async readTree(path: PathSpec): Promise<Map<string, FileStat> | null> {
-        return new Map((await this.readdir(path)).map((entry) => [entry.name, entry]))
+  <Tabs>
+    <Tab title="Python" icon="/images/python-logo.svg">
+      ```python
+      async def read_tree(self, path):
+          rows = await self.store.list_tree(
+              path.vfs_path
+          )
+          return {
+              row.relative_path: row.stat
+              for row in rows
+          }
+      ```
+    </Tab>
+    <Tab title="TypeScript" icon="/images/typescript-logo.svg">
+      ```typescript
+      override async readTree(path: PathSpec) {
+        const rows = await this.store.listTree(
+          path.vfsPath
+        )
+        return new Map<string, FileStat>(
+          rows.map(row => [
+            row.relativePath, row.stat
+          ])
+        )
       }
-    }
-    ```
-  </Tab>
-</Tabs>
+      ```
+    </Tab>
+  </Tabs>
+</Accordion>
 
-This example's pages sit in one folder, so one `readdir` is the whole tree. A
-service with nested folders would return them all from one recursive call.
-With this example, `find /notes`, `du -a /notes`, `ls -R /notes` and
-`tree /notes` call `read_tree` once, and `find /notes -maxdepth 1` lists the
-folder instead.
+Use paths relative to the requested folder as keys and the `FileStat`
+from `stat` as each value. Omit the requested folder itself.
 
-Past `limit` entries, `readdir` returns what it holds as a `DirListing` with
-`partial=True`, and Mirage does not keep it as the whole folder:
+Return an empty mapping for an empty folder. Return `None` (`null` in
+TypeScript) to let Mirage call `readdir` for each folder. If the directory
+cannot be listed, raise the same error as `readdir`.
 
-<Tabs>
-  <Tab title="Python" icon="/images/python-logo.svg">
-    ```python
-    async def read_tree(self, path: PathSpec, limit: int | None = None) -> dict[str, FileStat] | None: ...
-    async def readdir(self, path: PathSpec, limit: int | None = None) -> list[FileStat] | DirListing: ...
-    ```
-  </Tab>
-  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
-    ```typescript
-    readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null>
-    readdir(path: PathSpec, handed?: Handed): Promise<readonly FileStat[] | DirListing>
-    ```
-  </Tab>
-</Tabs>
+## Which commands use the tree?
+
+- `du`, `ls -R`, `tree` and recursive searches can reuse the same listing.
+- `find -type`, `-name` and `-size` use the metadata. A depth limit such as
+  `find -maxdepth 1`, `tree -L 1` or `rg --max-depth 1` uses `readdir`.
+- `zip -r` and `tar -c` use the tree to select entries. Mirage applies
+  exclusions such as `zip -x`, stops at nested mounts and reads the selected
+  files to build the archive. Plain `zip` and `tar --no-recursion` skip the tree.
+- `cp -r` within a mount can use the tree when the VFS implements `copy`.
+  A copy across mounts lists each folder.
+
+<Accordion title="What if the directory is too large?">
+  An override can accept `limit` in Python or `handed.limit` in TypeScript.
+  This is one more than the remaining [walk limit](/home/integration/search#walk_limit),
+  so Mirage can detect overflow. An uncapped walk has no limit.
+
+  If the tree is larger, decline the request. If `readdir` returns only
+  part of a folder, mark its `DirListing` as `partial` so Mirage won't
+  cache it as a complete listing.
+</Accordion>

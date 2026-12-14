@@ -1,91 +1,51 @@
 ---
-title: "Serve md5sum and sha256sum from Stored Hashes"
-sidebarTitle: "Checksums"
-description: "Let a VFS answer md5sum, sha256sum, b2sum and cksum -a from a hash the service already stores, without reading the file."
+title: Reuse a stored checksum
+sidebarTitle: Checksums
+description: Read a digest from metadata without downloading the file.
 icon: fingerprint
 ---
 
-Checksums lets a VFS answer hash commands from a hash its service already
-stores, without reading the file.
-[Built-in VFSs](/home/integration/overview#checksums) lists which VFSs support
-it.
+## `checksum`
 
-## VFS and Checksums Integration
+For `sha256sum /notes/report.pdf`, Mirage calls `checksum(path, "sha256")`.
+Return the lowercase hex digest of the exact bytes `read(path)` would return.
 
-A VFS overrides `checksum` when its service stores hashes. It returns `None`
-(TypeScript: `null`) when it has no stored hash, and Mirage reads and hashes
-the file instead. The example extends `NotesVFS` from
-[Adding a New VFS](/home/setup/vfs/new#write-one), mounted at `/notes`.
-
-### `checksum`
-
-The stored hash of one file.
-
-**Commands:** `md5sum`, `md5`, `sha1sum`, `sha224sum`, `sha256sum`,
-`sha384sum`, `sha512sum`, `b2sum`, and `cksum -a` naming one of those
-hashes in hex. With `-c`, which checks the hashes listed in a file, they
-read the files without asking.
-
-<ParamField body="path" type="PathSpec" required>
-The file, on this mount.
-</ParamField>
-
-<ParamField body="algorithm" type="str" required>
-The hash to return: `md5`, `sha1`, `sha224`, `sha256`, `sha384`, `sha512`, `blake2b`, or `blake2b-N` for BLAKE2b at N bits.
-</ParamField>
-
-**Examples:**
-
-| Command | `path` | `algorithm` |
-| --- | --- | --- |
-| `md5sum /notes/hello.txt` | `/notes/hello.txt` | `md5` |
-| `sha256sum /notes/hello.txt` | `/notes/hello.txt` | `sha256` |
-| `b2sum /notes/hello.txt` | `/notes/hello.txt` | `blake2b` |
-| `b2sum -l 256 /notes/hello.txt` | `/notes/hello.txt` | `blake2b-256` |
-| `cksum -a sha1 /notes/hello.txt` | `/notes/hello.txt` | `sha1` |
-
-<ResponseField name="returns" type="str | None">
-
-| Return | What happens |
-| --- | --- |
-| The lowercase hex hash of exactly the bytes a read returns | The command prints it, and the file is not read. |
-| `None` | The file is read and hashed. |
-
-</ResponseField>
+If your store only provides SHA-256, leave other algorithms to Mirage.
 
 <Tabs>
   <Tab title="Python" icon="/images/python-logo.svg">
     ```python
-    import hashlib
-
-    from mirage import PathSpec
-
-    from notes import NotesVFS
-
-
-    class HashedNotesVFS(NotesVFS):
-        async def checksum(self, path: PathSpec, algorithm: str) -> str | None:
-            if algorithm != "md5":
-                return None
-            return hashlib.md5(self.page(path).encode()).hexdigest()
+    async def checksum(self, path, algorithm):
+        if algorithm != "sha256":
+            return None
+        return await self.store.sha256(path.vfs_path)
     ```
   </Tab>
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
     ```typescript
-    import { createHash } from 'node:crypto'
-    import type { PathSpec } from '@struktoai/mirage-node'
-    import { NotesVFS } from './notes.ts'
-
-    export class HashedNotesVFS extends NotesVFS {
-      override async checksum(path: PathSpec, algorithm: string): Promise<string | null> {
-        if (algorithm !== 'md5') return null
-        return createHash('md5').update(this.page(path)).digest('hex')
-      }
+    override async checksum(
+      path: PathSpec, algorithm: string,
+    ) {
+      if (algorithm !== 'sha256') return null
+      return this.store.sha256(path.vfsPath)
     }
     ```
   </Tab>
 </Tabs>
 
-A real service returns the hash it stores. This example computes MD5 and
-leaves the others to Mirage, so `md5sum /notes/hello.txt` reads nothing, and
-`sha256sum /notes/hello.txt` still reads the page.
+Return `None` (`null` in TypeScript) if the digest is missing or the file
+is rendered differently from the stored object. For example, a multipart
+S3 ETag isn't the file's MD5. Mirage reads and hashes the file in these
+cases and when verifying checksums with `-c`.
+
+## Algorithm names
+
+| Command | `algorithm` |
+| --- | --- |
+| `md5sum`, `md5` | `md5` |
+| `sha1sum`, `cksum -a sha1` | `sha1` |
+| `sha224sum` through `sha512sum` | `sha224`, `sha256`, `sha384`, `sha512` |
+| `b2sum`, `b2sum -l 256` | `blake2b`, `blake2b-256` |
+
+`cksum -a` can request any of these digests in hex. For BLAKE2b with
+`-l N`, the suffix is the length in bits.

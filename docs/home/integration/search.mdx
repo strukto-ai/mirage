@@ -1,559 +1,184 @@
 ---
-title: "Serve grep and rg from a Service's Own Search"
-sidebarTitle: "Search"
-description: "Let grep -r and rg read only the files a service's own search returns, and cap how many files one search may walk."
+title: Search with grep and rg
+sidebarTitle: Search
+description: Use your index to narrow the files Mirage reads.
 icon: magnifying-glass
 ---
 
-Search lets a VFS answer `grep` and `rg` from its service's search instead of
-reading every file. Mirage still checks every line itself, so the output is
-the same as reading every file.
-[Built-in VFSs](/home/integration/overview#search) lists which VFSs support it.
+## `search_files`
 
-## VFS and Search Integration
+```bash
+rg -i 'invoice|receipt' /notes
+```
 
-A VFS overrides the methods its service can answer. A method that returns
-`None` (TypeScript: `null`) cannot answer, and Mirage reads the files instead.
-TypeScript names methods and arguments in camelCase (`files_containing` is
-`filesContaining`). The examples extend `NotesVFS` from
-[Adding a New VFS](/home/setup/vfs/new#write-one), mounted at `/notes`.
+Query your index once for **either** word under `/notes`. Return every
+possible match, in any order. Mirage checks each file against the original
+pattern and prints results in traversal order.
 
-### `search_files`
+If the index is stale or only returns the top results, return `None`
+(`null` in TypeScript) before streaming. An empty stream means no matches.
 
-Use this hook when a database can look up several terms together. For example,
-`rg -i 'transcript|reconciliation' /notes` sends both complete literals in
-one call for `/notes`. A backend can combine them with `OR`. Mirage checks
-the original pattern and prints results in traversal order, even if the
-index returns them in relevance order.
+<Accordion title="Python and TypeScript example">
+  This index searches UTF-8 notes by substring, supports Unicode case
+  folding and returns mount-relative keys. Add `search_files` (`searchFiles`)
+  to your `BaseVFS` subclass.
 
-Keep the built-in commands when mounting this VFS beside or inside another
-mount. Mirage handles flags, operand order and nested mounts. Each backend
-only answers for its own paths.
+  <Tabs>
+    <Tab title="Python" icon="/images/python-logo.svg">
+      ```python
+      from mirage import FileEntry
+      from mirage.utils.key_prefix import (
+          mounted_path,
+      )
 
-<Tabs>
-  <Tab title="Python" icon="/images/python-logo.svg">
-    ```python
-    from collections.abc import AsyncIterator
-    from mirage import FileEntry, PathSpec
-
-    def search_files(
-        self,
+      async def search_files(
+          self, scope, *, texts,
+          whole_word, ignore_case, inline_bytes
+      ):
+          keys = self.index.contains_any(
+              scope.vfs_path,
+              texts, ignore_case,
+          )
+          async for key in keys:
+              path = mounted_path(
+                  scope, "/" + key
+              )
+              yield FileEntry(path)
+      ```
+    </Tab>
+    <Tab title="TypeScript" icon="/images/typescript-logo.svg">
+      ```typescript
+      override async *searchFiles(
         scope: PathSpec,
-        *,
-        texts: tuple[str, ...],
-        whole_word: bool,
-        ignore_case: bool,
-        inline_bytes: int,
-    ) -> AsyncIterator[FileEntry] | None:
-        if not self.index.supports(texts, ignore_case=ignore_case):
-            return None
-        return self.index.candidates(scope, texts, ignore_case, inline_bytes)
-    ```
-  </Tab>
-  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
-    ```typescript
-    import type { BaseVFS, FileEntry, PathSpec } from '@struktoai/mirage-node'
+        opts: {
+          texts: readonly string[]
+          wholeWord: boolean
+          ignoreCase: boolean
+          inlineBytes: number
+        },
+      ): AsyncIterable<FileEntry> {
+        const keys = this.index.containsAny(
+          scope.vfsPath,
+          opts.texts, opts.ignoreCase,
+        )
+        for await (const key of keys) {
+          const path = mountedPath(
+            scope, '/' + key
+          )
+          yield { path }
+        }
+      }
+      ```
+      Import `mountedPath` from `@struktoai/mirage-core/utils/key_prefix`.
+    </Tab>
+  </Tabs>
 
-    override searchFiles(
-      scope: PathSpec,
-      { texts, ignoreCase, inlineBytes }: Parameters<BaseVFS['searchFiles']>[1],
-    ): AsyncIterable<FileEntry> | null {
-      if (!this.index.supports(texts, ignoreCase)) return null
-      return this.index.candidates(scope, texts, ignoreCase, inlineBytes)
-    }
-    ```
-  </Tab>
-</Tabs>
+  To decline some requests, use a method that returns an async iterator
+  or `None` (`null`). A generator that yields nothing reports zero matches.
 
-Here `index` is your service client. Its cursor yields `FileEntry` rows.
-A backend that can always answer may implement the hook as an async
-generator. A backend that needs to check its index first can return the
-iterator or decline, either directly or asynchronously.
-The [Python SQLite adapter](https://github.com/strukto-ai/mirage/blob/main/python/tests/commands/builtin/generic_bind/test_search_files.py)
-and [TypeScript SQLite adapter](https://github.com/strukto-ai/mirage/blob/main/typescript/packages/core/src/commands/builtin/generic_bind/search_files.test.ts)
-show the full query and cursor.
+  For a complete SQLite example, see the [Python](https://github.com/strukto-ai/mirage/blob/main/python/tests/commands/builtin/generic_bind/test_search_files.py)
+  and [TypeScript](https://github.com/strukto-ai/mirage/blob/main/typescript/packages/core/src/commands/builtin/generic_bind/search_files.test.ts)
+  integration tests.
+</Accordion>
 
-- Supply the mounted `path` for every possible match under `scope`.
-  Include optional `stat` and complete `content` bytes to avoid fetching
-  them again. You can also return parent directories with only their stat.
-- The sum of content lengths must fit `inline_bytes`. After that, continue
-  returning paths and metadata. A ranked top-K result can hide matches.
-- A substring search can answer `whole_word` queries because Mirage checks
-  word boundaries. For `ignore_case`, include Unicode simple case variants
-  such as `ſ` for `s` and `K` for `k`. Include files that may match after
-  decoding, such as UTF-16 text with a byte-order mark.
-- Decline before streaming if the index cannot give a complete answer.
-  Mirage can then try `files_containing` or walk the tree. An empty
-  stream means zero candidates. Raise on a failed cursor.
+Yield a `FileEntry` with the mounted `path`. Include `stat` or complete
+`content` bytes to save another request. Keep total content within
+`inline_bytes` (`inlineBytes`) and continue sending paths after that.
+If the query fails midstream, raise the error.
 
-Set `search_covers_tree = True` (`searchCoversTree = true`) only when
-the index covers every regular file and skipping other paths preserves
-ordering, access errors and ignore rules. This lets Mirage skip the
-listing for a single explicit directory when safe. Filters, policies,
-nested mounts or a query that needs nonmatching files can still require a
-walk. Without this guarantee, Mirage can reuse returned bytes and metadata
-while checking other paths normally.
+<Accordion title="Can my index answer this query?">
+  - `texts` contains literal alternatives. Extra files cost a check.
+    A missing file can hide a match.
+  - With `whole_word` (`wholeWord`, `-w`), a word index or a substring index works.
+    Without it, `invoice` must also find `invoices`.
+  - With `ignore_case` (`ignoreCase`, `-i`), include all Unicode case variants, including
+    `ſ` for `s` and `K` for `k`. Include files that `rg` can decode, such
+    as UTF-16 text with a byte-order mark, or decline.
+  - For queries that need every file, such as `grep -rv` or `rg --stats`,
+    Mirage skips the index. It also scans when it can't extract a safe literal.
+</Accordion>
+
+<Accordion title="Can I skip the directory listing too?">
+  By default Mirage still walks the tree to apply traversal rules. Set
+  `search_covers_tree = True` (`searchCoversTree = true`) only if the
+  index covers every regular file and skipping other paths preserves
+  ordering, ignore rules and access errors.
+
+  Mirage can then skip the listing for a single explicit directory.
+  You can include parent directories with `stat` and no `content`.
+  Filters, policies or nested mounts may still require a walk.
+</Accordion>
+
+## Other ways to search
 
 ### `files_containing`
 
-Return every file under the folder that could match. Extra candidates cost a
-read. Missing candidates can hide results. If the index covers only part of
-the mount, set `searchable` to the mount-relative globs it covers. If the
-index cannot answer a query completely, return `None` (`null` in TypeScript).
-For example, `rg` can decode UTF-16 files with a byte-order mark. An index
-that only searches UTF-8 bytes must include those files as candidates or
-decline the query.
+Use `files_containing` (`filesContaining`) when your index accepts one
+literal at a time. Return a list of mounted paths for `grep -r`, `rg` or
+`git grep`. Mirage can ask once per term, with the same word and case flags.
+Use `searchable` to restrict
+the index to the mount-relative globs it covers.
 
-**Commands:** `grep -r` and `rg` on a folder, and `git grep` on the working tree.
-Git reads files with custom renderers even if the index omits them. It skips
-the index on mounts with pinned revisions because the index sees current bytes.
-
-`grep -v`, `grep -f FILE`, and `rg` with `--passthru`, `--files-without-match`,
-`--json`, `--stats`, `-z`, `-L`, `--pre` or `-E` read every file without
-asking.
-
-<ParamField body="path" type="PathSpec" required>
-The folder the command searches, on this mount. Return only files inside it.
-</ParamField>
-
-<ParamField body="text" type="str" required>
-The literal text to look for. Mirage can ask about several terms concurrently.
-Repeated directory operands share the same lookup for each term. Mirage still
-prints results for each operand. When no safe search term can be extracted,
-Mirage scans the files.
-</ParamField>
-
-<ParamField body="whole_word" type="bool" required>
-Whether `text` must match as a whole word.
-
-| Value | Commands | Return |
-| --- | --- | --- |
-| `True` | `grep -rw`, `grep -rx`, `rg -w`, `rg -x` with a plain word | The files that contain `text` as a word. A service that only searches whole words, such as Google Drive, answers only here. |
-| `False` | Every other search | The files that contain `text` anywhere, also inside a longer word, or `None` if the service cannot. |
-</ParamField>
-
-<ParamField body="ignore_case" type="bool" required>
-Whether case is ignored.
-
-| Value | Commands | Return |
-| --- | --- | --- |
-| `True` | `grep -ri`, `rg -i`, `rg -S` with a lowercase pattern | The files that contain `text` in any case, or `None` if the service matches case exactly. |
-| `False` | A search without `-i` | The files that contain `text` as written. A service that ignores case anyway can return its results, since extra files are fine. |
-
-`rg -i` on a text with a `k`, an `s` or an accented letter calls once per spelling instead, each with `False`.
-</ParamField>
-
-**Examples:**
-
-| Command | `path` | `text` | `whole_word` | `ignore_case` |
-| --- | --- | --- | --- | --- |
-| `grep -r invoice /notes` | `/notes` | `invoice` | `False` | `False` |
-| `grep -rw invoice /notes` | `/notes` | `invoice` | `True` | `False` |
-| `grep -ri invoice /notes` | `/notes` | `invoice` | `False` | `True` |
-| `grep -r 'invoice.*2026' /notes` | `/notes` | `invoice` | `False` | `False` |
-| `grep -r -e invoice -e receipt /notes` | `/notes` | `invoice`, then `receipt` in a second call | `False` | `False` |
-
-<ResponseField name="returns" type="list[PathSpec] | None">
-
-| Return | What happens |
-| --- | --- |
-| A list of files | Only these files are read. Extra files are fine, since Mirage checks every line. A file left out is a missed match. |
-| `[]` | No file under `path` holds the text. Nothing is read, and `grep` prints nothing. |
-| `None` | The service cannot answer. Every file under `path` is read. |
-
-</ResponseField>
-
-<Tabs>
-  <Tab title="Python" icon="/images/python-logo.svg">
-    ```python
-    from mirage import PathSpec
-    from mirage.utils.key_prefix import mounted_path
-
-    from notes import NotesVFS
-
-
-    class SearchableNotesVFS(NotesVFS):
-        async def files_containing(
-            self, path: PathSpec, text: str, *, whole_word: bool, ignore_case: bool
-        ) -> list[PathSpec] | None:
-            if ignore_case:
-                return None
-            return [
-                mounted_path(path, "/" + name)
-                for name, page in self.pages.items()
-                if text in page
-            ]
-    ```
-  </Tab>
-  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
-    ```typescript
-    import type { PathSpec } from '@struktoai/mirage-node'
-    import { mountedPath } from '@struktoai/mirage-core/utils/key_prefix'
-    import { NotesVFS } from './notes.ts'
-
-    export class SearchableNotesVFS extends NotesVFS {
-      override async filesContaining(
-        path: PathSpec,
-        text: string,
-        opts: { wholeWord: boolean; ignoreCase: boolean },
-      ): Promise<PathSpec[] | null> {
-        if (opts.ignoreCase) return null
-        return Object.entries(this.pages)
-          .filter(([, page]) => page.includes(text))
-          .map(([name]) => mountedPath(path, `/${name}`))
-      }
-    }
-    ```
-  </Tab>
-</Tabs>
-
-With this example, `grep -rn mirage /notes` reads only the pages that contain
-`mirage`. `mounted_path` turns a name below the mount into a path.
+See the [Python](/python/vfs/new#search-s3-with-elasticsearch) and
+[TypeScript](/typescript/vfs/new#search-s3-with-elasticsearch) examples for
+an S3 bucket indexed by Elasticsearch.
 
 ### `lines_containing`
 
-Return candidate lines in file order, including their original line endings.
-You can stream the answer. Stop fetching when the consumer closes the stream.
-For a file pinned to a revision, Mirage reads that revision directly because
-the service's line search may only cover current content.
-
-**Commands:** `grep` and `rg` on one file. `-v` and `-f FILE` read the file
-without asking.
-
-<ParamField body="path" type="PathSpec" required>
-The file the command searches, on this mount.
-</ParamField>
-
-<ParamField body="text" type="str" required>
-The text to look for, always plain text, as in [`files_containing`](#files_containing).
-</ParamField>
-
-<ParamField body="ignore_case" type="bool" required>
-Whether case is ignored.
-
-| Value | Commands | Return |
-| --- | --- | --- |
-| `True` | `grep -i`, `rg -i`, `rg -S` with a lowercase pattern | The lines that contain `text` in any case, or `None` if the service matches case exactly. |
-| `False` | A search without `-i` | The lines that contain `text` as written. |
-</ParamField>
-
-**Examples:**
-
-| Command | `path` | `text` | `ignore_case` |
-| --- | --- | --- | --- |
-| `grep invoice /notes/todo.txt` | `/notes/todo.txt` | `invoice` | `False` |
-| `grep -i invoice /notes/todo.txt` | `/notes/todo.txt` | `invoice` | `True` |
-
-<ResponseField name="returns" type="bytes | None">
-
-| Return | What happens |
-| --- | --- |
-| The lines, in file order, as bytes or a stream of byte chunks | Mirage matches only these lines. Plain `grep`, and `-c`, `-l`, `-q`, `-o`, `-m N`, `-w`, `-x`, `-F` or `grep -L`, never read the file. `-n`, `-b`, `-A`, `-B`, `-C`, several patterns, `grep -z`, `rg --column`, `rg --vimgrep` or `rg -U` read it only when these lines hold a match. |
-| `b""` | No line matches. Nothing is read. |
-| `None` | The file is read. Return `None` for a file that may hold a NUL byte. |
-
-</ResponseField>
-
-<Tabs>
-  <Tab title="Python" icon="/images/python-logo.svg">
-    ```python
-    import io
-
-    from mirage import PathSpec
-
-    from notes import NotesVFS
-
-
-    class LineSearchNotesVFS(NotesVFS):
-        async def lines_containing(
-            self, path: PathSpec, text: str, *, ignore_case: bool
-        ) -> bytes | None:
-            page = self.page(path)
-            if ignore_case or "\0" in page:
-                return None
-            lines = io.StringIO(page, newline="\n").readlines()
-            return "".join(line for line in lines if text in line).encode()
-    ```
-  </Tab>
-  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
-    ```typescript
-    import type { PathSpec } from '@struktoai/mirage-node'
-    import { NotesVFS } from './notes.ts'
-
-    export class LineSearchNotesVFS extends NotesVFS {
-      override async linesContaining(
-        path: PathSpec,
-        text: string,
-        opts: { ignoreCase: boolean },
-      ): Promise<Uint8Array | null> {
-        const page = this.page(path)
-        if (opts.ignoreCase || page.includes('\0')) return null
-        const lines = page.split(/(?<=\n)/).filter((line) => line.includes(text))
-        return new TextEncoder().encode(lines.join(''))
-      }
-    }
-    ```
-  </Tab>
-</Tabs>
-
-With this example, `grep mirage /notes/todo.txt` and
-`grep -c mirage /notes/todo.txt` read nothing. `grep -n mirage /notes/todo.txt`
-reads the page, since it holds a match.
-
-### `before_full_walk`
-
-Whether a command may copy, compare, change or remove every file under a
-folder.
-
-**Commands:** `tar -c`, `zip -r`, `cp -r`, `rm -r`, `chmod -R`, `chown -R`,
-`chgrp -R`, `gzip -r`, `diff -r` and `mv` to another mount, before they touch
-anything. Past the command's [`walk_limit`](#walk_limit), Mirage refuses
-without asking.
-
-<ParamField body="path" type="PathSpec" required>
-The folder the command will copy, change or remove in full, on this mount.
-</ParamField>
-
-<ParamField body="files" type="int | None" default="None">
-How many files are inside `path`, or `None` when Mirage could not count them. TypeScript passes it as the second argument.
-</ParamField>
-
-**Examples:**
-
-| Command | `path` | `files` |
-| --- | --- | --- |
-| `rm -r /notes/old`, with 2 files inside | `/notes/old` | `2` |
-
-<ResponseField name="returns" type="None">
-
-| Return | What happens |
-| --- | --- |
-| Nothing | The command runs. |
-| Raise `ValueError` (TypeScript: throw) | The command does not run. It prints `<command>: <message>` and exits 1. |
-
-</ResponseField>
-
-<Tabs>
-  <Tab title="Python" icon="/images/python-logo.svg">
-    ```python
-    from mirage import PathSpec
-
-    from notes import NotesVFS
-
-
-    class GuardedNotesVFS(NotesVFS):
-        async def before_full_walk(self, path: PathSpec, *, files: int | None = None) -> None:
-            if files is not None and files > 100:
-                raise ValueError("more than 100 pages; narrow the path")
-    ```
-  </Tab>
-  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
-    ```typescript
-    import type { PathSpec } from '@struktoai/mirage-node'
-    import { NotesVFS } from './notes.ts'
-
-    export class GuardedNotesVFS extends NotesVFS {
-      override async beforeFullWalk(_path: PathSpec, files: number | null): Promise<void> {
-        if (files !== null && files > 100) throw new Error('more than 100 pages; narrow the path')
-      }
-    }
-    ```
-  </Tab>
-</Tabs>
-
-With this example, `diff -r /notes /backup` on a folder of 150 pages prints
-`diff: more than 100 pages; narrow the path` and exits 2, diff's status for
-trouble, since 1 would say the trees differ.
-
-## `search_limit`
-
-A VFS can set `search_limit` (`searchLimit`) to cap candidates from
-`search_files` separately. For example, `walk_limit = 0` with
-`search_limit = 500` permits up to 500 indexed candidates and refuses
-an unsupported recursive search such as `grep -rv needle /notes` before
-listing that directory. An explicitly named file remains readable.
-On overflow, the command keeps earlier output, reports the limit and exits 2.
-
-By default indexed candidates share `walk_limit`. An explicit command,
-workspace, mount or session walk limit takes precedence over both backend
-defaults. A zero backend walk limit also affects other walks, including
-`find` and `ls -R`.
+For `grep invoice rows.jsonl`, query the rows of one file with
+`lines_containing` (`linesContaining`). Return candidate lines in file
+order as bytes or a stream, preserving line endings. Decline for files
+that may contain NUL bytes. Options such as `-n` or `-C` can require
+a full read to recover line numbers or context.
 
 ## `walk_limit`
 
-`walk_limit` caps how many files one `grep -r` or `rg` searches under a folder
-(TypeScript: `walkLimit`). A search counts each file it searches, whether it
-reads the file or [`lines_containing`](#lines_containing) answers it. A file
-[`files_containing`](#files_containing) rules out costs nothing. When
-`files_containing` returns `None`, the search goes through every file until
-it reaches the limit, then stops. A listing such as `find` also stops at the
-limit, and a copy such as `cp -r` of a folder over it is refused before it
-copies anything.
+A recursive search counts files it checks. A listing such as `find` also
+counts directories. The default is 1,000, or 5,000 on GitHub and 10,000
+on disk, RAM, OPFS and SQL. Set `0` to block walks or `-1` for no limit.
 
-### Set it
+For example, limit `grep` on `/data` to 100 files per directory operand.
 
-Set it per command in `command_limits`, on the workspace, a mount or a
-profile. Here `grep` on `/data` reads at most 100 files per folder, and every
-other command 2000:
-
-<Tabs>
-  <Tab title="Python" icon="/images/python-logo.svg">
-    ```python
-    from mirage import Limit, MountMode, Workspace
-    from mirage.vfs.ram import RAMVFS
-
-    ws = Workspace(
-        {"/data": (RAMVFS(), MountMode.WRITE, {"grep": Limit(walk_limit=100)})},
-        mode=MountMode.WRITE,
-        command_limits={"@all": Limit(walk_limit=2000)},
-    )
-    ```
-  </Tab>
-  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
-    ```typescript
-    import { Limit, MountMode, RAMVFS, Workspace } from '@struktoai/mirage-node'
-
-    const ws = new Workspace(
-      { '/data': [new RAMVFS(), MountMode.WRITE, { grep: new Limit({ walkLimit: 100 }) }] },
-      { mode: MountMode.WRITE, commandLimits: { '@all': new Limit({ walkLimit: 2000 }) } },
-    )
-    ```
-  </Tab>
-  <Tab title="YAML" icon="file-code">
-    ```yaml
+```yaml
+mounts:
+  /data:
+    vfs: ram
     command_limits:
-      "@all": {walk_limit: 2000}
-    mounts:
-      /data:
-        vfs: ram
-        mode: write
-        command_limits:
-          grep: {walk_limit: 100}
-    ```
-  </Tab>
-</Tabs>
-
-A VFS sets its own default with a `walk_limit` class attribute; see
-[Give a VFS its own default](#example-give-a-vfs-its-own-default).
-
-<ParamField body="key" type="str" required>
-Which commands the entry limits.
-
-| Key | Limits |
-| --- | --- |
-| `"@all"` | Every command |
-| A command name, such as `grep` or `find` | That command only, with any flags. `grep` also covers `git grep`. |
-| A name with flags, such as `"grep -r"` | Nothing, since a key has no flags |
-</ParamField>
-
-<ParamField body="walk_limit" type="int" default="1000">
-How many files a search may search, or entries a listing may list, under a folder. A search counts each file it reads or `lines_containing` answers, and a listing counts folders too. The default is 5000 on GitHub, and 10000 on disk, RAM, OPFS and SQL.
-
-| Value | What happens |
-| --- | --- |
-| `-1` | No limit. On `"@all"`, a service search that can miss a match is also turned off, so every file is read. |
-| `0` | Nothing under a folder is read or listed. |
-| A number, such as `100` | Searches stop after that many files, and listings after that many entries. Globs, copies and removals over that many files do not run. |
-</ParamField>
-
-### At the limit
-
-| Kind | Commands | At the limit |
-| --- | --- | --- |
-| Searches | `grep -r`, `rg`, `git grep` | Stop, keep what they printed, and exit 2 (`git grep`: 128). |
-| Listings | `find`, `ls -R`, `du`, `tree`, `getfattr -R` | Stop, keep what they printed, and exit 1 (`tree`: 2). |
-| Globs | Any glob, such as `cat *.log` | Do not run, and exit 126. |
-| Copies and removals | `tar -c`, `zip -r`, `cp -r`, `rm -r`, `chmod -R`, `chown -R`, `chgrp -R`, `diff -r`, `gzip -r`, `mv` to another mount | Do not run, and exit 1. |
-| Git work tree | `git status`, `git add`, `git commit -a`, `git diff`, `git checkout`, `git reset`, `git rm` | Do not run, and exit 128. |
-
-- A command that stops prints
-  `<command>: <folder>: stopped after <N> files (walk_limit); narrow the path`.
-  One that does not run prints `more than <N> files` and leaves that folder
-  untouched. `rm -r` takes its folders in order, so an earlier one may
-  already be removed.
-- Codex's `fs/walk` ([exec-server](/home/agents/codex#exec-server-forward))
-  stops the same way and returns `truncated: true`.
-
-### Example: Let a Slack mount read 5000 files
-
-<Tabs>
-  <Tab title="Python" icon="/images/python-logo.svg">
-    ```python
-    import os
-
-    from mirage import Limit, MountMode, Workspace
-    from mirage.vfs.slack import SlackConfig, SlackVFS
-
-    slack = SlackVFS(
-        config=SlackConfig(
-            token=os.environ["SLACK_BOT_TOKEN"],
-            search_token=os.environ["SLACK_USER_TOKEN"],
-        )
-    )
-    ws = Workspace(
-        {"/slack": (slack, MountMode.READ, {"@all": Limit(walk_limit=5000)})},
-        mode=MountMode.READ,
-    )
-    ```
-  </Tab>
-  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
-    ```typescript
-    import { Limit, MountMode, SlackVFS, Workspace } from '@struktoai/mirage-node'
-
-    const slack = new SlackVFS({
-      token: process.env.SLACK_BOT_TOKEN!,
-      searchToken: process.env.SLACK_USER_TOKEN,
-    })
-    const ws = new Workspace(
-      { '/slack': [slack, MountMode.READ, { '@all': new Limit({ walkLimit: 5000 }) }] },
-      { mode: MountMode.READ },
-    )
-    ```
-  </Tab>
-  <Tab title="YAML" icon="file-code">
-    ```yaml
-    mounts:
-      /slack:
-        vfs: slack
-        mode: read
-        config:
-          token: ${SLACK_BOT_TOKEN}
-          search_token: ${SLACK_USER_TOKEN}
-        command_limits:
-          "@all":
-            walk_limit: 5000
-    ```
-  </Tab>
-</Tabs>
-
-`grep -rw refund /slack/channels/` then asks Slack's search which days mention
-`refund` and reads only those. `grep -r refund /slack/channels/`, which Slack
-cannot narrow, reads the first 5000 days and stops there.
-
-### Example: Give a VFS its own default
-
-A VFS can set the limit its mounts use when no `command_limits` entry sets
-one. This VFS reads at most 500 files per folder:
-
-<Tabs>
-  <Tab title="Python" icon="/images/python-logo.svg">
-    ```python
-    class SearchableNotesVFS(NotesVFS):
-        walk_limit = 500
-    ```
-  </Tab>
-  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
-    ```typescript
-    export class SearchableNotesVFS extends NotesVFS {
-      override walkLimit = 500
-    }
-    ```
-  </Tab>
-</Tabs>
-
-`grep -r mirage /notes` on 600 pages that `files_containing` cannot narrow
-then prints the matches in the first 500 pages, and:
-
-```text
-grep: /notes: stopped after 500 files (walk_limit); narrow the path
+      grep: {walk_limit: 100}
 ```
+
+Use the command name without flags. `grep` also covers `git grep`.
+Use `"@all"` for all commands. A mount's `"@all"` limit of `-1` also
+disables service indexes that can miss results. See [command limits](/home/limits#command-output)
+for workspace, mount and profile settings.
+
+<Accordion title="What happens at the limit?">
+  | Command | Result |
+  | --- | --- |
+  | `grep -r`, `rg`, `git grep` | Keep earlier output and exit 2 (128 for Git). |
+  | `find`, `ls -R`, `du`, `tree`, `getfattr -R` | Keep earlier output and exit 1 (2 for `tree`). |
+  | Globs such as `cat *.log` | Stop before running the command and exit 126. |
+  | Recursive copies, archives, comparisons, changes or removals | Leave that folder untouched and exit 1. Earlier operands may have completed. |
+  | Git work tree operations | Stop and exit 128. |
+
+  Codex [`fs/walk`](/home/agents/codex#exec-server-forward) returns `truncated: true`.
+</Accordion>
+
+### `search_limit`
+
+A database can allow indexed searches while refusing full scans. Set
+`walk_limit = 0` and `search_limit = 500` on the VFS (`walkLimit` and
+`searchLimit` in TypeScript). This allows up to 500 `search_files`
+candidates. `grep -rv` and `find` can't walk the directory, but an
+explicitly named file stays readable.
+
+By default, indexed searches share `walk_limit`. Explicit command limits
+override both VFS defaults. On overflow, `grep` and `rg` report the limit,
+keep earlier output and exit 2.
+
+### `before_full_walk`
+
+To refuse a whole-folder operation such as `zip -r`, `cp -r` or `rm -r`,
+raise `ValueError` in `before_full_walk(path, *, files)` or throw in
+`beforeFullWalk(path, files)`. The count can be `None` or `null` if unknown.
+Mirage checks the walk limit first.

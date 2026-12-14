@@ -245,7 +245,6 @@
                 "pages": [
                   "home/integration/overview",
                   "home/integration/search",
-                  "home/integration/reads",
                   "home/integration/lines",
                   "home/integration/checksums",
                   "home/integration/walks"
