@@ -1945,9 +1945,8 @@ function standsAlone(testCase: Case): boolean {
  * others, the first to make the case's directory in the folder they share
  * does, and a helper asks only for a case that stands alone, which leaves
  * the rest to the driver it helps, one at a time as before. The directory
- * carries the case's place in its suite, since a suite may list one id
- * twice (policy/cached_reads does) and each still runs. Mirrors run.py
- * `_claim`.
+ * includes the case's position so distinct entries with the same id still
+ * run. Mirrors run.py `_claim`.
  */
 function claim(suite: string, place: number, testCase: Case): boolean {
   if (CLAIMS === '') return true
@@ -2080,9 +2079,9 @@ async function main(): Promise<number> {
     .map((f) => f.split(sep).join('/'))
     .sort()
   for (const file of files) {
-    const suite = JSON.parse(readFileSync(join(SUITE_DIR, file), 'utf8')) as Suite
     const name = file.slice(0, -'.json'.length)
     if (only.size > 0 && ![...only].some((o) => name === o || name.startsWith(`${o}/`))) continue
+    const suite = JSON.parse(readFileSync(join(SUITE_DIR, file), 'utf8')) as Suite
     const requires = suite.requires ?? {}
     const hostRequires = Array.isArray(requires) ? requires : (requires[HOST] ?? [])
     const unmet = hostRequires.filter((r) => !requirementMet(r))
