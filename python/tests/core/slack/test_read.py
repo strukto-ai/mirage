@@ -171,9 +171,18 @@ async def test_follow_prints_the_last_lines_then_asks_after_the_last_seen(
         [asked] = await slack_workspace.run.params("GET", HISTORY)
         # Another client posts on the day; executing it reloads the run,
         # so the recording restarts after.
-        await slack_workspace.run.execute(
-            "INSERT INTO Message (tenant, channelId, ts, userId, text, seq) "
-            "VALUES ('unit', 'C1', '1762135200.000001', 'U2', 'tea too', 99)"
+        await slack_workspace.run.add_rows(
+            {
+                "messages": [
+                    {
+                        "channelId": "C1",
+                        "ts": "1762135200.000001",
+                        "userId": "U2",
+                        "text": "tea too",
+                        "seq": 99,
+                    }
+                ]
+            }
         )
         await slack_workspace.record()
         added = await anext(stream)

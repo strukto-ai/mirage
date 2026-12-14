@@ -183,27 +183,23 @@ class DiscordGuild:
                 text.
         """
         user = json.dumps((await self.member(author))["user"])
-        rows = []
-        params: list[Any] = []
+        messages = []
         for seq, (at, content) in enumerate(posts, start=900):
-            snowflake = snowflake_at(at.timestamp())
-            rows.append("('default', ?, ?, ?, ?, ?, ?, ?, ?, '[]')")
-            params += [
-                str(snowflake),
-                seq,
-                snowflake,
-                channel,
-                GUILD,
-                content,
-                at.strftime("%Y-%m-%dT%H:%M:%S.000000+00:00"),
-                user,
-            ]
-        await self.run.execute(
-            "INSERT INTO DiscordMessage (tenant, id, seq, idNum, channelId, "
-            "guildId, content, timestamp, authorJson, attachmentsJson) "
-            f"VALUES {', '.join(rows)}",
-            *params,
-        )
+            snowflake = str(snowflake_at(at.timestamp()))
+            messages.append(
+                {
+                    "id": snowflake,
+                    "seq": seq,
+                    "idNum": snowflake,
+                    "channelId": channel,
+                    "guildId": GUILD,
+                    "content": content,
+                    "timestamp": at.strftime("%Y-%m-%dT%H:%M:%S.000000+00:00"),
+                    "authorJson": user,
+                    "attachmentsJson": "[]",
+                }
+            )
+        await self.run.add_rows({"discordMessages": messages})
         await self.run.record_requests()
 
     async def add_message(

@@ -100,17 +100,22 @@ async def test_a_section_past_one_answer_is_walked_by_skip(
 ):
     # 130 pages, each made before the last and edited after it, so the
     # oldest-first walk answers them in the reverse of Graph's default.
-    await notebooks.run.execute(
-        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n"
-        " WHERE i < 130) INSERT INTO OneNotePage (tenant, id, sectionId,"
-        " title, createdDateTime, lastModifiedDateTime, seq)"
-        " SELECT s.tenant, printf('0-bulk!1-%03d', i), s.id,"
-        " printf('Bulk %03d', i),"
-        " printf('2025-01-01T00:%02d:%02dZ', (200 - i) / 60, (200 - i) % 60),"
-        " printf('2026-01-01T00:%02d:%02dZ', i / 60, i % 60), 1000 + i"
-        " FROM n, OneNoteSection s WHERE s.id = ?",
-        SCRATCH,
-    )
+    pages = [
+        {
+            "id": f"0-bulk!1-{i:03d}",
+            "sectionId": SCRATCH,
+            "title": f"Bulk {i:03d}",
+            "createdDateTime": (
+                f"2025-01-01T00:{(200 - i) // 60:02d}:{(200 - i) % 60:02d}Z"
+            ),
+            "lastModifiedDateTime": (
+                f"2026-01-01T00:{i // 60:02d}:{i % 60:02d}Z"
+            ),
+            "seq": 1000 + i,
+        }
+        for i in range(1, 131)
+    ]
+    await notebooks.run.add_rows({"pages": pages})
     await notebooks.run.record_requests()
     pages = await list_pages(notebooks.accessor(), SCRATCH)
     assert [p["title"] for p in pages] == [

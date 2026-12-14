@@ -699,7 +699,7 @@ async function dropboxRewrite(
 ): Promise<void> {
   const stamp = (await dropbox.metadata(path)).server_modified
   await dropbox.put(path, data)
-  await dropbox.run.execute('UPDATE DropboxItem SET modified = ? WHERE path = ?', stamp, path)
+  await dropbox.run.changeRows('items', { path }, { modified: stamp })
   await dropbox.run.recordRequests()
 }
 
@@ -709,7 +709,7 @@ async function boxRewrite(box: BoxAccount, path: string, data: Uint8Array): Prom
   const id = await box.idOf(path)
   const stamp = (await box.fileInfo(id)).modified_at
   await box.write(path, data)
-  await box.run.execute('UPDATE BoxItem SET modified = ? WHERE id = ?', stamp, id)
+  await box.run.changeRows('items', { id }, { modified: stamp })
   await box.run.recordRequests()
 }
 
@@ -1878,7 +1878,7 @@ describe('the read-token contract', () => {
         const stamp = (await box.fileInfo(fid)).modified_at
         await box.write(DEEP, CHANGED)
         // The fake's clock moves on every write, so the stamp is set back.
-        await box.run.execute('UPDATE BoxItem SET modified = ? WHERE id = ?', stamp, fid)
+        await box.run.changeRows('items', { id: fid }, { modified: stamp })
         await box.run.recordRequests()
         const out = await line(ws, `cat /m/${DEEP}`)
         expect(SEED.byteLength).toBe(CHANGED.byteLength)

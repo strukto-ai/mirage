@@ -242,9 +242,10 @@ class GitHubRepo:
         only, as git cuts a tree past its entry cap.
 
         The run is reloaded, so the request list starts afresh."""
-        await self.run.execute(
-            "UPDATE GithubRepo SET truncated = 1 WHERE fullName = ?",
-            f"{self.owner}/{self.name}",
+        await self.run.change_rows(
+            "repos",
+            {"fullName": f"{self.owner}/{self.name}"},
+            {"truncated": True},
         )
         await self.run.record_requests()
 

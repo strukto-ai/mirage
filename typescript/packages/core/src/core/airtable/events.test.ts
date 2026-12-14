@@ -203,15 +203,10 @@ describe('AirtableDeltaHook', () => {
     const world = await worldOf()
     const hook = hookFor(world)
     const base = await hook.pull(root(), null)
-    await world.account.store(
-      "DELETE FROM AirtableBase WHERE tenant = 'default' AND id = ?",
-      ROADMAP,
-    )
-    await world.account.store(
-      'INSERT INTO AirtableBase (tenant, id, name, permissionLevel, seq) ' +
-        "VALUES ('default', ?, 'Ops', 'create', 2)",
-      OPS,
-    )
+    await world.account.run.removeRows('bases', { id: ROADMAP })
+    await world.account.run.addRows({
+      bases: [{ id: OPS, name: 'Ops', permissionLevel: 'create', seq: 2 }],
+    })
     expect(pairs(await hook.pull(root(), base.checkpoint))).toEqual([
       [X, `/at/bases/Ops__${OPS}`],
       [D, BASE],
@@ -225,17 +220,14 @@ describe('AirtableDeltaHook', () => {
     const start = await hook.pull(tableRoot, null)
     await world.account.push(world.hook, records())
     await world.account.push(world.hook, records(OTHER))
-    await world.account.store(
-      'INSERT INTO AirtableTable (tenant, id, baseId, name, primaryFieldId, seq) ' +
-        "VALUES ('default', ?, ?, 'Other', 'fldOther000000001', 2)",
-      OTHER,
-      ROADMAP,
-    )
-    await world.account.store(
-      'INSERT INTO AirtableField (tenant, id, tableId, name, type, seq) ' +
-        "VALUES ('default', 'fldOther000000001', ?, 'Name', 'singleLineText', 2)",
-      OTHER,
-    )
+    await world.account.run.addRows({
+      tables: [
+        { id: OTHER, baseId: ROADMAP, name: 'Other', primaryFieldId: 'fldOther000000001', seq: 2 },
+      ],
+      fields: [
+        { id: 'fldOther000000001', tableId: OTHER, name: 'Name', type: 'singleLineText', seq: 2 },
+      ],
+    })
     expect(pairs(await hook.pull(tableRoot, start.checkpoint))).toEqual([
       [U, `${FEATURES}/records.jsonl`],
       [X, `${FEATURES}/views`],
@@ -261,10 +253,7 @@ describe('AirtableDeltaHook', () => {
       changedTablesById: { [FEATURES_ID]: { changedMetadata: { current: { name: 'Ideas' } } } },
     })
     await world.account.expire(world.hook, 2)
-    await world.account.store(
-      "UPDATE AirtableTable SET name = 'Ideas' WHERE tenant = 'default' AND id = ?",
-      FEATURES_ID,
-    )
+    await world.account.run.changeRows('tables', { id: FEATURES_ID }, { name: 'Ideas' })
     const delta = await hook.pull(root(), base.checkpoint)
     expect(pairs(delta)).toEqual([[X, '/at']])
     await world.account.push(world.hook, records())

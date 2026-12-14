@@ -343,7 +343,17 @@ it names, spelled as a fixture spells them, and leaves the others, so callers
 that each hold a part of one world load it in any order. Children nested in a
 row replace their own table's rows as well. The body is checked whole before
 anything changes, a row naming another tenant is refused, and the tenant is
-served as seeded afterwards.
+served as seeded afterwards. `POST` with the same body adds the rows to what
+those tables hold: a row that states no `seq` goes after its table's last, and
+a row whose key is taken is refused with none added.
+
+`/_world/rows/<table>` reaches one table's rows in place, for a stored state no
+vendor request makes. `GET` answers `{"rows": [...]}` in the table's order,
+each row as a fixture states it; `PATCH {"<column>": <value>}` sets those
+columns and answers `{"changed": n}`; `DELETE` answers `{"removed": n}`. A
+query of `<column>=<value>` keeps each to the rows that match, a column asked
+for twice matching either value. The tenant is the request's: `tenant` is
+never a column a call names.
 
 `/_world/requests` lists the requests a tenant made, under the same run prefix
 and tenant selectors. `POST` starts the list, emptying what an earlier start

@@ -116,12 +116,8 @@ class DatabricksVolume:
             path (str): its volume path.
             ms (int): when it was last written.
         """
-        await self.run.execute(
-            "UPDATE DatabricksNode SET lastModified = ? "
-            "WHERE tenant = ? AND path = ?",
-            ms,
-            TENANT,
-            path,
+        await self.run.change_rows(
+            "nodes", {"path": path}, {"lastModified": ms}
         )
 
     async def content(self, path: str) -> bytes:

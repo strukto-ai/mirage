@@ -166,7 +166,7 @@ export class BoxAccount {
    * stops.
    */
   async unhash(id: string): Promise<void> {
-    await this.run.execute('UPDATE BoxItem SET sha1 = NULL WHERE id = ?', id)
+    await this.run.changeRows('items', { id }, { sha1: null })
   }
 
   /** What Box answers for the file `id`. */

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { ResetBodyError, SeedError, all, insert, one, update } from '../../engine/index.ts'
-import type { JsonValue } from '../../engine/index.ts'
+import type { JsonValue, RowsWritten } from '../../engine/index.ts'
 import { COMPUTED, DERIVED, coerce, compileIn } from './cells.ts'
 import type { WriteCtx } from './cells.ts'
 import { DEFAULT_PAGE_CAP } from './config.ts'
@@ -215,13 +215,11 @@ function checkComments(sql: Db, tenant: string, userIds: Set<string>): void {
   }
 }
 
-export async function afterSeed(
-  sql: Db,
-  tenant: string,
-  counts: Record<string, number>,
-  extras: Record<string, JsonValue>,
-): Promise<void> {
-  applyMeta(sql, tenant, counts, extras)
+// What a seeded world implies, for a reset alone: a rows call writes rows
+// as they are stored and none of this is run on them.
+export async function afterRows(sql: Db, tenant: string, written: RowsWritten): Promise<void> {
+  if (!written.reset) return
+  applyMeta(sql, tenant, written.counts, written.extras)
   const bases = all<{ id: string }>(
     sql,
     'SELECT id FROM AirtableBase WHERE tenant = ? ORDER BY seq',

@@ -13,10 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import type { JsonValue } from '../engine/types.ts'
 
 const SETUP_HEADER = 'X-Simworld-Setup'
@@ -31,6 +27,25 @@ const FETCH = globalThis.fetch
  */
 export function runToken(run: string, tenant: string): string {
   return `run:${run}:${tenant}`
+}
+
+/**
+ * The rows a call is kept to: each column equal to its value, or to any one
+ * of a list of them.
+ */
+export type Where = Record<string, string | number | boolean | (string | number)[]>
+
+// The query that keeps a rows call to the rows `where` matches, or null when
+// a column may equal none of an empty list, which no row does.
+function queryOf(where: Where): string | null {
+  const query = new URLSearchParams()
+  for (const [column, value] of Object.entries(where)) {
+    const any = Array.isArray(value) ? value : [value]
+    if (any.length === 0) return null
+    for (const one of any) query.append(column, String(one))
+  }
+  const text = query.toString()
+  return text === '' ? '' : `?${text}`
 }
 
 /** What one request to the sim sends beyond its method and path. */
@@ -277,43 +292,69 @@ export class Run {
   }
 
   /**
+   * Add `rows` to the tenant's tables, which keep the rows they hold. A row
+   * that states no `seq` goes after its table's last.
+   *
+   * @param rows each table's rows, spelled as a world file spells them.
+   */
+  async addRows(rows: Record<string, JsonValue>): Promise<void> {
+    await this.call('POST', '/_world/rows', { json: rows })
+  }
+
+  /**
+   * The tenant's rows of `table`, in the table's order, each as a world file
+   * states it.
+   *
+   * @param table the table, as the service's README names its file.
+   * @param where the rows to answer; every row when left out.
+   */
+  async rows<T = Record<string, JsonValue>>(table: string, where: Where = {}): Promise<T[]> {
+    const query = queryOf(where)
+    if (query === null) return []
+    return (await this.call<{ rows: T[] }>('GET', `/_world/rows/${table}${query}`)).rows
+  }
+
+  /**
+   * Set columns on the tenant's rows of `table` that `where` matches, for a
+   * stored state no vendor request makes. Answers how many rows changed.
+   *
+   * @param table the table, as the service's README names its file.
+   * @param where the rows to change.
+   * @param values the columns to set and what each takes.
+   */
+  async changeRows(
+    table: string,
+    where: Where,
+    values: Record<string, JsonValue>,
+  ): Promise<number> {
+    const query = queryOf(where)
+    if (query === null) return 0
+    const done = await this.call<{ changed: number }>('PATCH', `/_world/rows/${table}${query}`, {
+      json: values,
+    })
+    return done.changed
+  }
+
+  /**
+   * Delete the tenant's rows of `table` that `where` matches, answering how
+   * many went.
+   *
+   * @param table the table, as the service's README names its file.
+   * @param where the rows to delete; every row when left out.
+   */
+  async removeRows(table: string, where: Where = {}): Promise<number> {
+    const query = queryOf(where)
+    if (query === null) return 0
+    return (await this.call<{ removed: number }>('DELETE', `/_world/rows/${table}${query}`)).removed
+  }
+
+  /**
    * Set the tenant's clock running from `now` at real speed.
    *
    * @param now the ISO time.
    */
   async runClock(now: string): Promise<void> {
     await this.call('POST', '/_world/clock', { json: { now } })
-  }
-
-  /**
-   * Run one SQL statement on the run's database, for a stored state no
-   * vendor request makes. The schema's foreign keys are not enforced, as in
-   * the server.
-   *
-   * The run is loaded back from the result, which starts its engine state
-   * afresh: a recording of its requests stops.
-   */
-  async execute(sql: string, ...params: SQLInputValue[]): Promise<void> {
-    const ops = `/_world/runs/${this.name}`
-    const snapshot = await this.call<{ [key: string]: JsonValue; db: string }>(
-      'GET',
-      `${ops}/snapshot`,
-    )
-    const dir = mkdtempSync(join(tmpdir(), 'simworld-run-'))
-    try {
-      const file = join(dir, 'run.db')
-      writeFileSync(file, Buffer.from(snapshot.db, 'base64'))
-      const db = new DatabaseSync(file, { enableForeignKeyConstraints: false })
-      try {
-        db.prepare(sql).run(...params)
-      } finally {
-        db.close()
-      }
-      snapshot.db = readFileSync(file).toString('base64')
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-    await this.call('POST', `${ops}/load`, { json: snapshot })
   }
 
   /**

@@ -106,12 +106,7 @@ export class DatabricksVolume {
    * back afterwards, so a recording of its requests starts after this.
    */
   async setModified(path: string, ms: number): Promise<void> {
-    await this.run.execute(
-      'UPDATE DatabricksNode SET lastModified = ? WHERE tenant = ? AND path = ?',
-      ms,
-      TENANT,
-      path,
-    )
+    await this.run.changeRows('nodes', { path }, { lastModified: ms })
   }
 
   /** What a file holds now, as text. */

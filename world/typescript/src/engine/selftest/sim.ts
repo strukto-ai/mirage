@@ -188,8 +188,19 @@ export const selftestSim: Sim = {
   // left marked seeded, and a throwaway build database left open and holding
   // SQLite files. A reserved tenant name is the only way to reach them from
   // the outside, so the selftest sim grows one.
-  afterSeed: async (sql, tenant, _counts, _extras, _fixtureRoot, epoch): Promise<void> => {
-    if (tenant === 'boom') throw new Error('selftest sim: afterSeed refused tenant boom')
+  afterRows: async (sql, tenant, { reset, epoch, counts }): Promise<void> => {
+    // A rows call is derived from too: a card that asks for it is stamped, and
+    // the count added here stays out of the call's own answer.
+    if (!reset) {
+      counts.Stamped = update(sql, 'Card', { createdAt: 'derived' }, { tenant, title: 'derive me' })
+      // And refused, on demand and after the write above, which is what a
+      // rows call has to take back with its own.
+      if (count(sql, 'Card', 'tenant = ? AND title = ?', tenant, 'refuse me') > 0) {
+        throw new Error('selftest sim: afterRows refused a card')
+      }
+      return
+    }
+    if (tenant === 'boom') throw new Error('selftest sim: afterRows refused tenant boom')
     // A seed slow enough to be raced on purpose. The window a request has to
     // slip into is a few milliseconds otherwise, so a test for it would pass
     // by luck rather than by holding the invariant.

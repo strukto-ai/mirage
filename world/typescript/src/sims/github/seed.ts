@@ -16,7 +16,6 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 
 import { SeedError } from '../../engine/index.ts'
-import type { JsonValue } from '../../engine/index.ts'
 import type { DatabaseSync } from 'node:sqlite'
 import { count, first, insert, select } from '../../engine/index.ts'
 import { workflowsOf } from './actions.ts'
@@ -109,7 +108,6 @@ export async function seedRepos(
   db: DatabaseSync,
   tenant: string,
   counts: Record<string, number>,
-  _extras: Record<string, JsonValue>,
   fixtureRoot: string,
 ): Promise<void> {
   let files = 0

@@ -125,6 +125,8 @@ account field) picks the tenant inside it.
 | `POST /reset`                     | Seed a run's tenants from a named fixture            |
 | `GET /_world/health`              | Liveness and the count of runs                       |
 | `PUT /_world/rows`                | Replace a tenant's rows of the named tables          |
+| `POST /_world/rows`               | Add rows to the named tables                         |
+| `GET /_world/rows/<table>`        | A table's rows; `PATCH` changes them, `DELETE` too   |
 | `POST /_world/faults`             | Answer the next requests to a route with a status    |
 | `POST /_world/holds`              | Hold a request so another write lands before it      |
 | `POST /_world/requests`           | Record the requests a tenant makes                   |
@@ -151,8 +153,9 @@ async def main(world: dict) -> None:
 `serve` runs the sim while the context lasts; `start` and `stop` are its
 async pair, and a fixture root as the second argument starts it on a world
 from disk. `Run` is one run of it, a world of its own: `replace_rows`,
-`reset` and `run_clock` seed it, `call` reaches the vendor's routes, and
-`record_requests`, `answer_next`, `before_next` and `execute` are for tests.
+`reset` and `run_clock` seed it, `rows`, `add_rows`, `change_rows` and
+`remove_rows` read and edit its rows in place, `call` reaches the vendor's
+routes, and `record_requests`, `answer_next` and `before_next` are for tests.
 `SIMWORLD_HOME` names the `typescript/` folder for a caller outside a
 Mirage checkout.
 
@@ -169,7 +172,8 @@ await sim.close()
 
 `start` takes no fixture root for an empty world.
 `@struktoai/simworld/client` exports the same `Run` (`replaceRows`,
-`reset`, `runClock`) and the `command` that serves a sim as a process.
+`addRows`, `rows`, `changeRows`, `removeRows`, `reset`, `runClock`) and the
+`command` that serves a sim as a process.
 
 ## Add a service
 

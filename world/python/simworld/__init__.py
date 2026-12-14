@@ -12,20 +12,9 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import importlib
-import sys
-from typing import TYPE_CHECKING, Any
-
-if TYPE_CHECKING:
-    from simworld.constants import RUN_TOKEN_ENV, RUN_TOKENS
-    from simworld.process import command, home, serve, start, stop
-    from simworld.run import Run, run_token
-
-_EXPORTS: dict[str, tuple[str, ...]] = {
-    "simworld.constants": ("RUN_TOKENS", "RUN_TOKEN_ENV"),
-    "simworld.process": ("command", "home", "serve", "start", "stop"),
-    "simworld.run": ("Run", "run_token"),
-}
+from simworld.constants import RUN_TOKEN_ENV, RUN_TOKENS
+from simworld.process import command, home, serve, start, stop
+from simworld.run import Run, run_token
 
 __all__ = [
     "RUN_TOKENS",
@@ -38,18 +27,3 @@ __all__ = [
     "start",
     "stop",
 ]
-
-
-def __getattr__(name: str) -> Any:
-    """Import an exported name from its module on first use and keep it
-    on the package, so importing one module never loads the others.
-
-    Args:
-        name (str): the attribute asked of the package.
-    """
-    for module, names in _EXPORTS.items():
-        if name in names:
-            value = getattr(importlib.import_module(module), name)
-            setattr(sys.modules[__name__], name, value)
-            return value
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

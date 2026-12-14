@@ -53,12 +53,12 @@ export async function testMcpRuns(): Promise<void> {
               }
             : spec,
         ),
-      afterSeed: async (...args) => {
-        if (args[5] === epoch) {
+      afterRows: async (sql, tenant, written) => {
+        if (written.epoch === epoch) {
           seedEntered.resolve()
           await seedRelease.promise
         }
-        await hfHubSim.afterSeed?.(...args)
+        await hfHubSim.afterRows?.(sql, tenant, written)
       },
     },
     { fixtureRoot: fixtures() },

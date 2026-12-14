@@ -97,15 +97,18 @@ async def test_a_text_with_a_space_is_asked_of_a_table_with_links(
         ],
         start=10,
     ):
-        await airtable_account.run.execute(
-            "INSERT INTO AirtableField"
-            " (tenant, id, tableId, name, type, seq)"
-            " VALUES ('default', ?, ?, ?, ?, ?)",
-            field,
-            FEATURES,
-            name,
-            kind,
-            seq,
+        await airtable_account.run.add_rows(
+            {
+                "fields": [
+                    {
+                        "id": field,
+                        "tableId": FEATURES,
+                        "name": name,
+                        "type": kind,
+                        "seq": seq,
+                    }
+                ]
+            }
         )
     await airtable_account.run.record_requests()
     accessor = airtable_account.accessor()

@@ -14,7 +14,7 @@
 
 export { ANNOUNCE_RE, ANNOUNCE_SUFFIX, announceFor, emit } from './announce.ts'
 export { RunState, makePool, makeState } from './base.ts'
-export type { Arm, Sim, Runtime, TenantState } from './base.ts'
+export type { Arm, RowsWritten, Sim, Runtime, TenantState } from './base.ts'
 export {
   DEFAULT_ADVERTISE_HOST,
   DEFAULT_BIND_HOST,

@@ -30,6 +30,11 @@ export interface SeedOptions {
   // Refuse a row, nested ones too, that names a tenant other than `tenant`:
   // a load into one tenant writes that tenant's rows alone.
   sameTenant?: boolean
+  // Given for a load beside the rows the tables hold: the `seq` a table's
+  // next row takes when it states none, counted on from there over every row
+  // of that table the load states, nested ones too. A table loaded whole
+  // counts each list from 0.
+  first?: (table: Table) => number
 }
 
 type Row = Record<string, JsonValue>
@@ -62,12 +67,29 @@ export function rootTable(
 
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
 
+const INT64_MIN = -(2n ** 63n)
+const INT64_MAX = 2n ** 63n - 1n
+// The least of them as a number, which carries it exactly; the greatest it
+// cannot, so a number is within 64 bits when it is below this one negated.
+const INT64_FLOOR = -(2 ** 63)
+
+/**
+ * The whole number `text` states as its digits, or null when it states none
+ * or one past the 64 bits SQLite holds, which a statement refuses to bind.
+ */
+export function int64(text: string): bigint | null {
+  if (!/^-?\d+$/.test(text)) return null
+  const value = BigInt(text)
+  return value >= INT64_MIN && value <= INT64_MAX ? value : null
+}
+
 // A row's value as its column stores it. A JSONL row has no bytes and no
 // structure a column could hold, so a BLOB is stated as base64 text and a TEXT
-// column given an object or a list keeps it as JSON text. Anything else that is
-// not the column's type is refused: SQLite would store the number 5 in a TEXT
-// column as '5.0'.
-function cell(table: Table, column: Column, value: JsonValue): Cell {
+// column given an object or a list keeps it as JSON text. A BIGINT past what
+// JSON carries exactly is stated as its digits. Anything else that is not the
+// column's type is refused: SQLite would store the number 5 in a TEXT column
+// as '5.0'.
+export function cell(table: Table, column: Column, value: JsonValue): Cell {
   const refuse = (wants: string): SeedError =>
     new SeedError(`${table.name}.${column.name} wants ${wants}, got ${JSON.stringify(value)}`)
   if (value === null) {
@@ -87,10 +109,19 @@ function cell(table: Table, column: Column, value: JsonValue): Cell {
     if (typeof value === 'string' && BASE64.test(value)) return Buffer.from(value, 'base64')
     throw refuse('base64 text')
   }
+  if (column.type === 'BIGINT' && typeof value === 'string') {
+    const whole = int64(value)
+    if (whole === null) throw refuse('a whole number of 64 bits')
+    return whole
+  }
   if (typeof value !== 'number') throw refuse('a number')
   if (column.type === 'REAL') return value
   if (!Number.isInteger(value)) throw refuse('a whole number')
-  return value
+  if (column.type !== 'BIGINT') return value
+  // Bound as a whole number of its own: SQLite keeps a number past 64 bits,
+  // and the least of them, as a REAL, which no BIGINT reads back.
+  if (value < INT64_FLOOR || value >= -INT64_FLOOR) throw refuse('a whole number of 64 bits')
+  return BigInt(value)
 }
 
 /**
@@ -115,6 +146,8 @@ interface Building {
   inserts: [string, Record<string, Cell>][]
   counts: Record<string, number>
   named: Set<string>
+  // The `seq` each table's next row takes in a load beside the rows it holds.
+  next: Map<string, number>
   opts: SeedOptions
 }
 
@@ -131,13 +164,25 @@ function nestsOf(tables: readonly Table[]): Map<string, Map<string, Nest>> {
   return out
 }
 
-// One row and the rows nested under it, the row first. `given` holds what the
-// row it sits under states for it; a top-level row is given nothing.
+// The `seq` a row takes when it states none: its place in the list that states
+// it, or the table's next in a load beside the rows the table holds. A row
+// that states its own still takes its turn, so the next row's is not the same.
+function seqOf(plan: Building, table: Table, at: number): number {
+  const { first } = plan.opts
+  if (first === undefined) return at
+  const next = plan.next.get(table.name) ?? first(table)
+  plan.next.set(table.name, next + 1)
+  return next
+}
+
+// One row and the rows nested under it, the row first. `at` is its place in
+// the list that states it, and `given` holds what the row it sits under states
+// for it; a top-level row is given nothing.
 function add(
   plan: Building,
   table: Table,
   row: Row,
-  seq: number,
+  at: number,
   given: Record<string, Cell>,
 ): void {
   const { opts } = plan
@@ -153,7 +198,10 @@ function add(
   // A table is read back in the order its fixture states, so every listable
   // one carries seq and the seeder stamps it in that order. A row that states
   // its own seq keeps it.
-  if (columns.has(SEQ_FIELD) && !(SEQ_FIELD in row)) out[SEQ_FIELD] = seq
+  if (columns.has(SEQ_FIELD)) {
+    const seq = seqOf(plan, table, at)
+    if (!(SEQ_FIELD in row)) out[SEQ_FIELD] = seq
+  }
   const nested: [Nest, string, JsonValue][] = []
   for (const [key, value] of Object.entries(row)) {
     const column = columns.get(key)
@@ -201,14 +249,21 @@ export function planFixture(
 ): SeedPlan {
   if (!isRow(fixture)) throw new SeedError('fixture root must be an object')
   const roots = opts.roots ?? {}
-  const plan: Building = { nests: nestsOf(tables), inserts: [], counts: {}, named: new Set(), opts }
+  const plan: Building = {
+    nests: nestsOf(tables),
+    inserts: [],
+    counts: {},
+    named: new Set(),
+    next: new Map(),
+    opts,
+  }
   for (const [key, value] of Object.entries(fixture)) {
     const table = rootTable(tables, key, roots)
     plan.named.add(table.name)
     const rows = Array.isArray(value) ? value : [value]
-    rows.forEach((row, seq) => {
-      if (!isRow(row)) throw new SeedError(`fixture ${key}[${String(seq)}] is not an object`)
-      add(plan, table, row, seq, {})
+    rows.forEach((row, at) => {
+      if (!isRow(row)) throw new SeedError(`fixture ${key}[${String(at)}] is not an object`)
+      add(plan, table, row, at, {})
     })
   }
   return { inserts: plan.inserts, counts: plan.counts, named: [...plan.named] }

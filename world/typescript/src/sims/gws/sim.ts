@@ -235,15 +235,20 @@ export const gwsSim: Sim = {
   config: gwsConfig,
   routes: gwsRoutes,
   requestToken: refreshToken,
-  afterSeed: async (sql, tenant, _counts, extras, _fixtureRoot, epoch) => {
+  afterRows: async (sql, tenant, written) => {
+    // Rows a rows call wrote leave the cached world stale, as a reset does.
+    if (!written.reset) {
+      dropTenants(sql, [tenant])
+      return
+    }
+    const { extras, epoch } = written
     const st = await loadState(sql, tenant, epoch === undefined ? undefined : Date.parse(epoch))
     applyExtras(st, extras)
     await saveState(sql, tenant, st)
   },
   // The one thing that changes a tenant's rows with no route involved. It
-  // runs BESIDE `afterSeed`, which reaches the rows directly and so keeps the
-  // seed reading the file it just wrote rather than the world this drops.
+  // runs BESIDE a reset's `afterRows`, which reaches the rows directly and so
+  // keeps the seed reading the file it just wrote rather than the world this
+  // drops.
   afterReset: dropTenants,
-  // Replaced rows leave the cached world stale, as a reset does.
-  afterRows: dropTenants,
 }

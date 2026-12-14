@@ -113,9 +113,7 @@ class NotionWorkspace:
         Args:
             page_id (str): the page's id.
         """
-        await self.run.execute(
-            "UPDATE NotionPage SET inTrash = 1 WHERE id = ?", page_id
-        )
+        await self.run.change_rows("pages", {"id": page_id}, {"inTrash": True})
         await self.run.record_requests()
 
     async def paths(self, route: str, method: str = "GET") -> list[str]:

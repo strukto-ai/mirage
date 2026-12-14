@@ -19,7 +19,7 @@ import type { Reply } from '../../engine/types.ts'
 import { config } from './config.ts'
 import { OPS, errorsReply } from './ops.ts'
 import { PyError, pyDict, pyStrOr } from './pyval.ts'
-import { afterSeed } from './seed.ts'
+import { afterRows } from './seed.ts'
 
 // The whole surface is one POST. Which operation runs is read off the first
 // `query <Name>` or `mutation <Name>` in the document, not off the path and
@@ -59,6 +59,6 @@ export const linearSim: Sim = {
   config,
   defaultTenants: ['default'],
   seedRoots: { states: 'WorkflowState', members: 'User' },
-  afterSeed,
+  afterRows,
   routes: (): Route[] => [route('POST', '/graphql', graphql, { write: true })],
 }

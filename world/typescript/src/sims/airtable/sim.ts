@@ -15,7 +15,7 @@
 import type { Sim } from '../../engine/index.ts'
 import { config } from './config.ts'
 import { airtableRoutes } from './routes.ts'
-import { afterSeed } from './seed.ts'
+import { afterRows } from './seed.ts'
 import { authRequired } from './wire.ts'
 
 // How a caller isolates itself: its own RUN, as a leading path segment.
@@ -41,7 +41,7 @@ export const airtableSim: Sim = {
     records: 'AirtableRecord',
     comments: 'AirtableComment',
   },
-  afterSeed,
+  afterRows,
   unknownTenant: (tenant: string) => {
     process.stderr.write(
       `airtable sim: tenant ${tenant} was never seeded in this run; POST <run base>/reset first\n`,

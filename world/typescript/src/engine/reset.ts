@@ -13,18 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync } from 'node:sqlite'
-import { clearTables, clearTenants } from './clear.ts'
+import { clearTenants } from './clear.ts'
 import { ResetBodyError } from './errors.ts'
 import { DEFAULT_FIXTURE, loadFixture } from './fixture.ts'
-import { tablesOf } from './schema.ts'
-import { planFixture, seedFixture, writePlan } from './seed.ts'
-import { transaction } from './sql.ts'
+import { seedFixture } from './seed.ts'
 import { checkName, DEFAULT_RUN, DEFAULT_TENANT } from './tenant.ts'
 import type { Sim, RunState } from './base.ts'
 import type { RunPool } from './db.ts'
 import type { JsonValue, ResetRequest, ResetResponse, SeedReport } from './types.ts'
-
-export const ROWS_PATH = '/_world/rows'
 
 const KNOWN = new Set(['run', 'epoch', 'tenants', 'fixture', 'extras'])
 
@@ -126,7 +122,13 @@ export async function applyReset(
         tenantKind: sim.config.tenantKind,
         ...(sim.seedRoots === undefined ? {} : { roots: sim.seedRoots }),
       })
-      await sim.afterSeed?.(sql, tenant, rows, req.extras, fixtureRoot, req.epoch)
+      await sim.afterRows?.(sql, tenant, {
+        reset: true,
+        counts: rows,
+        extras: req.extras,
+        epoch: req.epoch,
+        fixtureRoot,
+      })
       out.push({ tenant, rows })
       onSeeded?.(tenant)
     }
@@ -188,43 +190,10 @@ export async function applyReset(
   }
 }
 
-// A tenant's rows of the tables `rows` names, spelled as a fixture spells them,
-// in place of what those tables held. Every other table keeps its own, so
-// callers that each hold a part of one world load it in any order. A row
-// naming another tenant is refused; a sim with no tenant column has its
-// tables replaced whole.
-export function replaceRows(
-  sim: Sim,
-  pool: RunPool,
-  run: string,
-  tenant: string,
-  rows: Record<string, JsonValue>,
-): Record<string, number> {
-  const { tenantKind } = sim.config
-  const sql = pool.sql(run)
-  // Checked whole before anything goes, then cleared and written as one
-  // transaction: a bad row leaves the tables as they were.
-  const plan = planFixture(tablesOf(sql), rows, {
-    tenant,
-    tenantKind,
-    roots: sim.seedRoots ?? {},
-    sameTenant: true,
-  })
-  try {
-    return transaction(sql, () => {
-      if (tenantKind === 'none') clearTables(sql, plan.named)
-      else clearTenants(sql, [tenant], plan.named)
-      return writePlan(sql, plan)
-    })
-  } finally {
-    sim.afterRows?.(sql, [tenant])
-  }
-}
-
 // Everything a seed can depend on, and nothing else. The fixture NAME rather
 // than its content because a fixture file is fixed on disk; the tenants
-// because every seeded row carries the tenant column and afterSeed is handed
-// the name; extras because afterSeed reads them; the epoch because afterSeed
+// because every seeded row carries the tenant column and afterRows is handed
+// the name; extras because afterRows reads them; the epoch because afterRows
 // is handed that too and a seed that stamps it into a row would otherwise
 // serve the FIRST caller's clock to every later run that shared the template.
 //

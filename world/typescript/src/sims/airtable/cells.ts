@@ -255,7 +255,7 @@ export function renderRecord(
 }
 
 // The write side. `mint` hands out ids for what a write creates (a typecast
-// select option, an attachment added by URL); `seeding` is afterSeed reusing
+// select option, an attachment added by URL); `seeding` is afterRows reusing
 // this validation on fixture cells, where attachments arrive already whole.
 export interface WriteCtx {
   world: World

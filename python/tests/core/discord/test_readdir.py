@@ -55,8 +55,8 @@ def spec(virtual: str) -> PathSpec:
 async def _named(discord_guild, name: str) -> None:
     # A guild's name is the server owner's to set; the run is reloaded
     # with it, which no request the bot makes can do.
-    await discord_guild.run.execute(
-        "UPDATE DiscordGuild SET name = ? WHERE id = ?", name, GUILD
+    await discord_guild.run.change_rows(
+        "guilds", {"id": GUILD}, {"name": name}
     )
 
 

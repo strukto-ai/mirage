@@ -909,7 +909,7 @@ async function main(): Promise<void> {
       runInPath: 'v1',
       body: { tenants: ['boom'] },
     })
-    check('a reset whose afterSeed throws is 500', boom.status === 500, JSON.stringify(boom.json))
+    check('a reset whose afterRows throws is 500', boom.status === 500, JSON.stringify(boom.json))
     // The tenant must NOT count as seeded: it was marked at the START of the
     // reset once, which served a half-built world as a valid one.
     const afterBoom = await call(sim, '/boards', { runInPath: 'v1', tenant: 'boom' })

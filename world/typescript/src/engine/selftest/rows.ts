@@ -17,7 +17,7 @@ import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { command } from '../../client/process.ts'
 import { Run } from '../../client/run.ts'
-import { ROWS_PATH } from '../reset.ts'
+import { ROWS_PATH } from '../rows.ts'
 import { start } from '../serve.ts'
 import { DEFAULT_TENANT } from '../tenant.ts'
 import type { JsonValue } from '../types.ts'
@@ -82,7 +82,217 @@ export async function runRowsTests(): Promise<void> {
     assert.deepEqual(await titles(), [])
     assert.equal((await put({ planets: [] })).status, 400)
     assert.equal((await put([])).status, 400)
-    assert.equal((await put({}, 'POST')).status, 405)
+    assert.equal((await put({}, 'PATCH')).status, 405)
+    assert.equal((await fetch(`${at}${ROWS_PATH}`)).status, 405, 'a read names its table')
+
+    // Rows read, added, changed and removed in place, through the run's own
+    // calls: the tenant is the request's and every other row stays.
+    const mine = new Run(started.endpoint, {}, 'a')
+    try {
+      await mine.reset()
+      assert.deepEqual(await mine.rows('cards'), [
+        { id: 'crd_z', boardId: 'brd_1', title: 'zebra', seq: 0, createdAt: null },
+        { id: 'crd_a', boardId: 'brd_1', title: 'apple', seq: 1, createdAt: null },
+        { id: 'crd_m', boardId: 'brd_1', title: 'mango', seq: 2, createdAt: null },
+      ])
+      assert.deepEqual(
+        (await mine.rows('Card', { id: ['crd_a', 'crd_m'] })).map((row) => row.title),
+        ['apple', 'mango'],
+        'a table answers to its own name too, and a list matches any of its values',
+      )
+      assert.deepEqual(await mine.rows('cards', { seq: 1, boardId: 'brd_1' }), [
+        { id: 'crd_a', boardId: 'brd_1', title: 'apple', seq: 1, createdAt: null },
+      ])
+
+      await mine.addRows({ cards: [{ id: 'crd_k', boardId: 'brd_1', title: 'kiwi' }] })
+      assert.deepEqual(await titles(), ['zebra', 'apple', 'mango', 'kiwi'])
+      assert.deepEqual(
+        (await mine.rows('cards', { id: 'crd_k' })).map((row) => row.seq),
+        [3],
+        'an added row that states no seq goes after the last',
+      )
+      const again = await mine.request('POST', ROWS_PATH, {
+        json: {
+          cards: [
+            { id: 'crd_p', boardId: 'brd_1', title: 'pear' },
+            { id: 'crd_k', boardId: 'brd_1', title: 'twin' },
+          ],
+        },
+      })
+      assert.equal(again.status, 400, 'a row whose key is taken is refused')
+      assert.deepEqual(await titles(), ['zebra', 'apple', 'mango', 'kiwi'], 'and none is added')
+
+      // Rows nested under an added row go after their own table's last too,
+      // on one count over every row of that table the call states. A row that
+      // states its own seq takes its turn in the count all the same.
+      const later = {
+        id: 'brd_9',
+        name: 'Later',
+        cards: [
+          { id: 'crd_x', title: 'x' },
+          { id: 'crd_y', title: 'y' },
+        ],
+      }
+      await mine.addRows({
+        boards: [later],
+        cards: [
+          { id: 'crd_w', boardId: 'brd_9', title: 'w', seq: 6 },
+          { id: 'crd_v', boardId: 'brd_9', title: 'v' },
+        ],
+      })
+      assert.deepEqual(
+        (await mine.rows('cards', { boardId: 'brd_9' })).map((row) => [row.id, row.seq]),
+        [
+          ['crd_x', 4],
+          ['crd_y', 5],
+          ['crd_w', 6],
+          ['crd_v', 7],
+        ],
+      )
+      assert.equal(await mine.removeRows('cards', { boardId: 'brd_9' }), 4)
+      assert.equal(await mine.removeRows('boards', { id: 'brd_9' }), 1)
+
+      assert.equal(
+        await mine.changeRows('cards', { id: 'crd_k' }, { title: 'kumquat', seq: -1 }),
+        1,
+      )
+      assert.deepEqual(await titles(), ['kumquat', 'zebra', 'apple', 'mango'])
+      assert.equal(await mine.changeRows('cards', { id: 'crd_none' }, { title: 'nobody' }), 0)
+      assert.equal(await mine.changeRows('cards', { id: 'crd_k' }, { createdAt: '2030-01-01' }), 1)
+      assert.equal(await mine.changeRows('cards', { id: 'crd_k' }, { createdAt: null }), 1)
+      for (const [where, values, why] of [
+        [{ id: 'crd_k' }, { titel: 'typo' }, 'a column the table has not'],
+        [{ id: 'crd_k' }, { title: 7 }, 'a value of another type'],
+        [{ id: 'crd_k' }, { title: null }, 'no value for a required column'],
+        [{ id: 'crd_k' }, { tenant: 'other' }, "another tenant's name"],
+        [{ ident: 'crd_k' }, { title: 'x' }, 'a match on a column the table has not'],
+        [{ seq: 'first' }, { title: 'x' }, 'a match of another type'],
+        [{ tenant: 'default' }, { title: 'x' }, 'a match on the tenant'],
+      ] as const) {
+        const refused = await mine.request(
+          'PATCH',
+          `${ROWS_PATH}/cards?${String(new URLSearchParams(where as Record<string, string>))}`,
+          { json: values },
+        )
+        assert.equal(refused.status, 400, `${why} is refused`)
+      }
+      assert.deepEqual(await titles(), ['kumquat', 'zebra', 'apple', 'mango'])
+      assert.equal((await mine.request('GET', `${ROWS_PATH}/planets`)).status, 400)
+      assert.equal((await mine.request('POST', `${ROWS_PATH}/cards`, { json: {} })).status, 405)
+
+      assert.equal(await mine.removeRows('cards', { id: ['crd_k', 'crd_z'] }), 2)
+      assert.deepEqual(await titles(), ['apple', 'mango'])
+      const other = new Run(started.endpoint, { 'x-simworld-tenant': 'other' }, 'a')
+      try {
+        await other.addRows({ boards: [{ id: 'brd_1', name: 'Theirs' }] })
+        await other.addRows({ cards: [{ id: 'crd_a', boardId: 'brd_1', title: 'theirs' }] })
+        assert.equal(await other.changeRows('cards', {}, { title: 'still theirs' }), 1)
+        assert.equal(await mine.removeRows('cards'), 2, 'every row of the tenant, and no other')
+        assert.deepEqual(
+          (await other.rows('cards')).map((row) => row.title),
+          ['still theirs'],
+        )
+      } finally {
+        await other.close(false)
+      }
+
+      const asking = [{ id: 'crd_d', boardId: 'brd_1', title: 'derive me' }]
+      const added = await mine.request('POST', ROWS_PATH, { json: { cards: asking } })
+      assert.deepEqual(await added.json(), { Card: 1 }, 'what the sim derives is not in the answer')
+      assert.deepEqual(
+        (await mine.rows('cards')).map((row) => row.createdAt),
+        ['derived'],
+        "a rows call runs the sim's own step on what it wrote",
+      )
+
+      // Rows the sim refuses take the whole call back, with what the sim had
+      // derived from them by then.
+      const refused = [
+        { id: 'crd_e', boardId: 'brd_1', title: 'derive me' },
+        { id: 'crd_r', boardId: 'brd_1', title: 'refuse me' },
+      ]
+      const held = await mine.rows('cards')
+      for (const method of ['POST', 'PUT']) {
+        const answer = await mine.request(method, ROWS_PATH, { json: { cards: refused } })
+        assert.equal(answer.status, 500)
+        assert.deepEqual(await mine.rows('cards'), held, `${method} of refused rows writes none`)
+      }
+      const retitled = await mine.request('PATCH', `${ROWS_PATH}/cards?id=crd_d`, {
+        json: { title: 'refuse me' },
+      })
+      assert.equal(retitled.status, 500)
+      assert.deepEqual(await mine.rows('cards'), held, 'a refused change is not made')
+      const stuck = await mine.call<{ id: string }>('POST', '/boards/brd_1/cards', {
+        json: { title: 'refuse me' },
+      })
+      const both = await mine.rows('cards')
+      assert.equal((await mine.request('DELETE', `${ROWS_PATH}/cards?id=crd_d`)).status, 500)
+      assert.deepEqual(await mine.rows('cards'), both, 'a refused removal removes none')
+      assert.equal(await mine.removeRows('cards', { id: stuck.id }), 1)
+
+      // A table keyed by a number of its own is changed like any other, and a
+      // whole number past the 64 bits SQLite holds is the caller's mistake.
+      await mine.addRows({
+        tallies: [
+          { cardId: 'crd_d', votes: '9007199254740993' },
+          { cardId: 'crd_z', votes: 2 },
+        ],
+      })
+      const most = '9223372036854775807'
+      assert.equal(await mine.changeRows('tallies', { cardId: 'crd_d' }, { votes: most }), 1)
+      assert.deepEqual(await mine.rows('tallies', { votes: most }), [
+        { pk: 1, cardId: 'crd_d', votes: most },
+      ])
+      for (const past of ['9223372036854775808', '-9223372036854775809']) {
+        const asked = await mine.request('GET', `${ROWS_PATH}/tallies?votes=${past}`)
+        assert.equal(asked.status, 400, `no row is asked for by ${past}`)
+        const stating = await mine.request('POST', ROWS_PATH, {
+          json: { tallies: [{ cardId: 'crd_p', votes: past }] },
+        })
+        assert.equal(stating.status, 400, `no row states ${past}`)
+      }
+      const wide = await mine.request('POST', ROWS_PATH, {
+        json: { tallies: [{ cardId: 'crd_p', votes: 2 ** 63 }] },
+      })
+      assert.equal(wide.status, 400, 'nor as a number, which SQLite would keep as a REAL')
+      await mine.addRows({ tallies: [{ cardId: 'crd_m', votes: -(2 ** 63) }] })
+      assert.deepEqual(
+        (await mine.rows('tallies', { cardId: 'crd_m' })).map((row) => row.votes),
+        ['-9223372036854775808'],
+        'the least whole number of 64 bits, stated as a number, reads back whole',
+      )
+      assert.equal(await mine.removeRows('tallies', { cardId: 'crd_m' }), 1)
+      await mine.addRows({ tallies: [{ pk: 2 ** 53, cardId: 'crd_w', votes: 2 ** 62 }] })
+      assert.equal(
+        await mine.changeRows('tallies', { cardId: 'crd_w' }, { votes: 3 }),
+        1,
+        'a row whose own number passes what a JavaScript number carries is changed too',
+      )
+      assert.equal(
+        await mine.changeRows('tallies', { pk: '9007199254740993' }, { votes: 4 }),
+        0,
+        'and is not matched by the number one past its own',
+      )
+      assert.equal(await mine.removeRows('tallies', { pk: '9007199254740992' }), 1)
+      assert.equal(await mine.removeRows('tallies'), 2)
+
+      // Tables put in place whole number each list from 0, as a reset does.
+      await mine.replaceRows({
+        boards: [
+          { id: 'brd_1', name: 'One', cards: [{ id: 'crd_1', title: 'one' }] },
+          { id: 'brd_2', name: 'Two', cards: [{ id: 'crd_2', title: 'two' }] },
+        ],
+      })
+      assert.deepEqual(
+        (await mine.rows('cards')).map((row) => [row.id, row.seq]),
+        [
+          ['crd_1', 0],
+          ['crd_2', 0],
+        ],
+      )
+    } finally {
+      await mine.close(false)
+    }
 
     // Rows into a run nothing has touched yet: the tenant is seeded and has
     // its state, so a snapshot taken now keeps it.

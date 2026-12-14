@@ -31,6 +31,28 @@ export interface Arm {
   close: () => Promise<void>
 }
 
+// What a sim is told of the rows the engine wrote for one tenant.
+export interface RowsWritten {
+  // A reset seeded the tenant whole; false for a rows call, which writes
+  // beside the rows the tenant holds.
+  reset: boolean
+  // How many rows of each table were written. A sim adds the rows it derives,
+  // and a reset reports the lot.
+  counts: Record<string, number>
+  // The reset's own settings, and the ISO time its clock starts from; a rows
+  // call has neither. A seed that WRITES a timestamp (gws stamps a createdTime
+  // on every row it seeds through the Drive table) stamps this one, which is
+  // why it is part of the seeded template's key: two epochs are two templates
+  // rather than one carrying the first caller's clock.
+  extras: Record<string, JsonValue>
+  epoch: string | undefined
+  // The folder this server reads its fixtures from. Passed rather than
+  // imported, because `--fixture-root` moves it: a sim that expands a
+  // `sourceDir` into file rows (github, hf_hub) has to read the tree under
+  // the root this SERVER was launched with.
+  fixtureRoot: string
+}
+
 // What a service implements. Everything else in the engine is machinery around
 // these members: there is no base class to extend and no lifecycle to
 // override, because a sim that can only declare things cannot drift from the
@@ -38,31 +60,18 @@ export interface Arm {
 export interface Sim {
   config: SimConfig
   routes: () => Route[]
-  // Fixture-shape hooks, both optional. `seedRoots` names the tables: a
-  // world's `<name>.jsonl`, and the key `PUT /_world/rows` takes, to the table
-  // its rows are, for the cases the plural derivation cannot reach. They are
-  // the names the service's README.md lists. `afterSeed` runs once per seeded
-  // tenant, for state a fixture cannot state (a mint counter primed past the
-  // fixture's own ids, say), on the database the rows were just seeded into.
+  // `seedRoots` names the tables: a world's `<name>.jsonl`, and the key
+  // `/_world/rows` takes, to the table its rows are, for the cases the plural
+  // derivation cannot reach. They are the names the service's README.md lists.
   seedRoots?: Record<string, string>
-  // `fixtureRoot` is passed rather than imported, because `--fixture-root`
-  // moves it: a sim that expands a `sourceDir` into file rows (github, hf_hub)
-  // has to read the tree under the root this SERVER was launched with, and a
-  // module constant would keep reading the checkout's own.
-  // `epoch` is the reset's own, and it is passed for the same reason
-  // `fixtureRoot` is: a sim whose seed WRITES a timestamp (gws stamps a
-  // createdTime on every row it seeds through the Drive table) has to stamp
-  // the one this reset asked for. It participates in the template key, so two
-  // epochs are two templates rather than one carrying the first caller's
-  // clock.
-  afterSeed?: (
-    sql: DatabaseSync,
-    tenant: string,
-    counts: Record<string, number>,
-    extras: Record<string, JsonValue>,
-    fixtureRoot: string,
-    epoch: string | undefined,
-  ) => Promise<void> | void
+  // Runs once per tenant after the engine wrote its rows outside the vendor's
+  // API: a reset's seed, or a call on `/_world/rows`. It is where a sim writes
+  // what those rows imply and a world file cannot state (a mint counter primed
+  // past the rows' own ids, a size counted from content, the rows a list on
+  // another row stands for), on the database the rows were written into.
+  // `written.reset` tells the two apart, and what a sim does only for a world
+  // seeded whole (reading a folder the rows name, say) it does under it.
+  afterRows?: (sql: DatabaseSync, tenant: string, written: RowsWritten) => Promise<void> | void
   // What a sim has to FORGET when a /reset has replaced a tenant's rows
   // underneath it -- today gws and its cached tenant world. An engine hook because
   // there is no other way in: /reset is answered in `answer()` before the router
@@ -71,12 +80,6 @@ export interface Sim {
   // reached one, successful or not: a reset that threw has already cleared
   // rows, so a view built before it is stale either way.
   afterReset?: (sql: DatabaseSync, tenants: readonly string[]) => void
-  // What a sim has to forget when PUT /_world/rows has replaced some of a
-  // tenant's tables underneath it: what it caches of those rows, and nothing
-  // a reset would also clear, since every other table keeps its rows. It is
-  // also where a sim derives again the rows `afterSeed` derives from those
-  // tables (trello's people), because a replacement never runs `afterSeed`.
-  afterRows?: (sql: DatabaseSync, tenants: readonly string[]) => void
   defaultTenants?: string[]
   requestToken?: (
     headers: Record<string, string | string[] | undefined>,

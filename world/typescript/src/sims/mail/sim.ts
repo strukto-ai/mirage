@@ -45,7 +45,8 @@ export const mailSim: Sim = {
   // which usernames exist. The manifest names an account per message, but an
   // account with no mail still has to be loginable -- the CLI installs each
   // take one, and two of the three start empty.
-  afterSeed: async (db, tenant, _counts, extras, fixtureRoot) => {
+  afterRows: async (db, tenant, { reset, extras, fixtureRoot }) => {
+    if (!reset) return
     for (const name of DEFAULT_MAILBOXES) {
       if ((await mailboxOf(db, tenant, name)) === null) await createMailbox(db, tenant, name)
     }
