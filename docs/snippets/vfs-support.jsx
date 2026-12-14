@@ -23,15 +23,16 @@ export const VfsSupport = ({ services }) => {
   }).filter(service => service.rows.length)
   const service = ({ slug, name, logo, rows }) => (
     <section key={slug} className="border-b border-zinc-200 py-5 dark:border-zinc-800">
-      <div className="mb-3 flex flex-wrap items-center gap-2">
+      <div className="mb-2 flex items-center gap-2">
         {logo && <img src={logo} alt="" width="20" height="20" className="h-5 w-5 object-contain" />}
-        <strong className="mr-auto text-base font-semibold">{name}</strong>
+        <strong className="flex-1 text-base font-semibold">{name}</strong>
         {["Python", "TypeScript"].map(lang => (
           <a key={lang}
             href={`/${lang.toLowerCase()}/vfs/${slug}${slug === "sql" ? "" : "#integration"}`}
             aria-label={`${name} in ${lang}`}
-            className="text-xs text-zinc-600 underline underline-offset-4 dark:text-zinc-400">
-            {lang}
+            title={`${name} in ${lang}`}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md hover:bg-zinc-100 focus-visible:ring-2 dark:hover:bg-zinc-800">
+            <img noZoom src={`/images/${lang.toLowerCase()}-logo.svg`} alt="" width="20" height="20" className="h-5 w-5 object-contain" />
           </a>
         ))}
       </div>
@@ -39,7 +40,7 @@ export const VfsSupport = ({ services }) => {
         {rows.map(({ labels, detail }) => (
           <div key={labels[0]} className="vfs-command" style={{ "--rows": labels.length + 1 }}>
             {labels.map(label => (
-              <dt key={label} className="font-mono text-xs leading-5 whitespace-nowrap">{label}</dt>
+              <dt key={label} className="pl-3 sm:pl-7 font-mono text-xs leading-5 whitespace-nowrap">{label}</dt>
             ))}
             <dd className="border-l border-zinc-200 pl-4 text-sm leading-5 text-zinc-600 dark:border-zinc-700 dark:text-zinc-300">{detail}</dd>
           </div>
