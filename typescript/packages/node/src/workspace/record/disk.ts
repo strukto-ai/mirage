@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { randomUUID } from 'node:crypto'
 import { mkdir, open, readFile, readdir, rename, stat, unlink } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
 import path from 'node:path'
@@ -31,8 +32,7 @@ const LOCK_STALE_SECONDS = 10
 const LOCK_RETRY_SLEEP_SECONDS = 0.005
 const LOCK_RETRY_LIMIT = 2000
 const RECORD_IO_WORKERS = 16
-
-let tmpCounter = 0
+const TEMP_RETRIES = 8
 
 // Match Python's urllib quote(safe=""): percent-encode everything
 // outside the unreserved set, so both runtimes produce byte-identical
@@ -298,8 +298,17 @@ export class DiskRecordClient {
     fields: Record<string, unknown>,
     lock?: FileHandle,
   ): Promise<boolean> {
-    const tmp = `${target}.${String(process.pid)}.${String(tmpCounter++)}.tmp`
-    const fh = await open(tmp, 'wx')
+    let tmp: string
+    let fh: FileHandle
+    for (let attempt = 0; ; attempt++) {
+      tmp = path.join(this.dir, `.${randomUUID()}.tmp`)
+      try {
+        fh = await open(tmp, 'wx')
+        break
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'EEXIST' || attempt >= TEMP_RETRIES) throw err
+      }
+    }
     let staged = true
     try {
       try {

@@ -23,6 +23,23 @@ function mkEntry(id: string, name: string): FileStat {
 }
 
 describe('RAMIndexCacheStore', () => {
+  it('preserves siblings and exclusions when many folders disappear', async () => {
+    const store = new RAMIndexCacheStore()
+    const names = Array.from({ length: 10 }, (_, i) => `d${String(i)}`)
+    await store.setDir(
+      '/dir',
+      names.map((name) => [name, new FileStat({ name, type: FileType.DIRECTORY })]),
+    )
+    await store.put('/dir/d1/deep/drop', mkEntry('1', 'drop'))
+    await store.put('/dir/d10/keep', mkEntry('2', 'keep'))
+    await store.put('/dir/d2/pin/keep', mkEntry('3', 'keep'))
+    await store.setDir('/dir', [], undefined, { excluded: ['/dir/d2/pin'] })
+    expect([...(await store.entries()).keys()].sort()).toEqual([
+      '/dir/d10/keep',
+      '/dir/d2/pin/keep',
+    ])
+  })
+
   it('narrow invalidation preserves the exact deadline', async () => {
     const clock = new ManualClock(1000)
     const store = new RAMIndexCacheStore({ clock })

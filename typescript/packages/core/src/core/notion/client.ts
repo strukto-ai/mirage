@@ -12,12 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type {
+import {
   Client,
-  OAuthClientInformationMixed,
-  OAuthClientMetadata,
-  OAuthClientProvider,
-  OAuthTokens,
+  type OAuthClientProvider,
+  StreamableHTTPClientTransport,
 } from '@modelcontextprotocol/client'
 import type { JsonObject } from '../../types.ts'
 import { asObject, isRecord } from '../../utils/records.ts'
@@ -25,6 +23,8 @@ import { apiRequest, type RetryPolicy } from '../api/client.ts'
 import { ApiError } from '../api/errors.ts'
 import type { NotionConfig } from './config.ts'
 import { API_VERSION, DEFAULT_API_BASE_URL } from './constants.ts'
+
+export { MemoryOAuthClientProvider } from '../api/oauth.ts'
 
 const RATE_LIMIT_RETRY: RetryPolicy = {
   statuses: new Set([429, 529]),
@@ -74,7 +74,6 @@ export class MCPNotionTransport implements NotionTransport {
   }
 
   private async connect(): Promise<void> {
-    const { Client, StreamableHTTPClientTransport } = await import('@modelcontextprotocol/client')
     this.client ??= new Client({ name: 'mirage-notion', version: '0.0.0' })
     const transport = new StreamableHTTPClientTransport(new URL(this.serverUrl), {
       authProvider: this.authProvider,
@@ -116,68 +115,6 @@ export class MCPNotionTransport implements NotionTransport {
       throw new NotionMCPError('failed to parse tool result', { raw: text })
     }
     return parsed
-  }
-}
-
-/**
- * An `OAuthClientProvider` that holds the client registration, tokens and
- * PKCE verifier in memory, for an `MCPNotionTransport` whose session ends
- * with the page.
- */
-export class MemoryOAuthClientProvider implements OAuthClientProvider {
-  private _clientInformation: OAuthClientInformationMixed | undefined
-  private _tokens: OAuthTokens | undefined
-  private _codeVerifier: string | undefined
-
-  constructor(
-    private readonly opts: {
-      clientMetadata: OAuthClientMetadata
-      redirect: (url: URL) => void | Promise<void>
-      redirectUrl?: string | URL
-    },
-  ) {}
-
-  get redirectUrl(): string | URL | undefined {
-    return this.opts.redirectUrl
-  }
-
-  get clientMetadata(): OAuthClientMetadata {
-    return this.opts.clientMetadata
-  }
-
-  clientInformation(): OAuthClientInformationMixed | undefined {
-    return this._clientInformation
-  }
-
-  saveClientInformation(info: OAuthClientInformationMixed): void {
-    this._clientInformation = info
-  }
-
-  tokens(): OAuthTokens | undefined {
-    return this._tokens
-  }
-
-  saveTokens(tokens: OAuthTokens): void {
-    this._tokens = tokens
-  }
-
-  redirectToAuthorization(authorizationUrl: URL): void | Promise<void> {
-    return this.opts.redirect(authorizationUrl)
-  }
-
-  saveCodeVerifier(codeVerifier: string): void {
-    this._codeVerifier = codeVerifier
-  }
-
-  codeVerifier(): string {
-    if (this._codeVerifier === undefined) {
-      throw new Error('no code verifier saved')
-    }
-    return this._codeVerifier
-  }
-
-  clearTokens(): void {
-    this._tokens = undefined
   }
 }
 

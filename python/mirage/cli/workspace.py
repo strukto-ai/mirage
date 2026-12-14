@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import codecs
+import errno
 import json
 import logging
 import os
@@ -634,7 +635,16 @@ def _write_snapshot(response: httpx.Response, target: Path) -> int:
         response (httpx.Response): the streamed tar.
         target (Path): the local output path.
     """
-    with TemporaryDirectory(prefix="mirage-snapshot-") as folder:
+    prefix = ".mirage-snapshot-"
+    try:
+        staging = TemporaryDirectory(dir=target.parent, prefix=prefix)
+    except OSError as exc:
+        # An existing output can be writable even if its directory isn't.
+        if exc.errno not in (errno.EACCES, errno.EPERM, errno.EROFS):
+            raise
+        logger.debug("staging snapshot in system temp: %s", exc)
+        staging = TemporaryDirectory(prefix=prefix)
+    with staging as folder:
         staged = Path(folder) / "snapshot"
         with staged.open("wb") as file:
             for chunk in response.iter_bytes():

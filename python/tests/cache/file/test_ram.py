@@ -18,6 +18,7 @@ import json
 
 import pytest
 
+from mirage.cache.file.entry import CacheEntry
 from mirage.cache.file.ram import RAMFileCacheStore
 from mirage.concurrency.limiter import owned_task
 from mirage.io.yield_budget import YieldBudget
@@ -72,6 +73,38 @@ async def test_eviction_rechecks_the_oldest_key_after_a_queued_read():
     assert await cache.sizes(["/a", "/b", "/c", "/d"]) == [1, None, None, 2]
     assert cache.cache_size == 3
     assert not cache._key_locks
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["read", "old", "new"])
+async def test_unchanged_entries_do_not_join_a_pending_eviction(operation):
+    cache = RAMFileCacheStore(cache_limit=5)
+    await cache.set("/a", b"a")
+    await cache.keep_fingerprints({"/v": "v"})
+    await cache.set("/x", b"x", fingerprint="new")
+    async with cache._key_lock.with_lock("/a"):
+        write = owned_task(cache.set("/b", b"b"))
+        assert not write.done()
+        pending = (
+            owned_task(cache.get("/v"))
+            if operation == "read"
+            else owned_task(cache.keep_fingerprints({"/x": operation}))
+        )
+        pending.cancel()
+    await write
+    assert await cache.fingerprints(["/v", "/x"]) == ["v", "new"]
+    assert await cache.get("/x") == b"x"
+    assert await pending is None
+
+
+@pytest.mark.asyncio
+async def test_a_restore_ignores_invalid_sizes_before_replacing_bytes():
+    cache = RAMFileCacheStore(cache_limit=2)
+    await cache.set("/a", b"a")
+    for size in (-1, 0, 2):
+        cache.load_entry("/a", b"x", CacheEntry(size=size, cached_at=0))
+    assert await cache.get("/a") == b"a"
+    assert cache.cache_size == 1
 
 
 @pytest.mark.asyncio

@@ -435,14 +435,20 @@ export class RAMIndexCacheStore extends IndexCacheStore {
     excluded: readonly string[],
     keepTombstones = false,
   ): void {
-    const root = roots.size === 1 ? roots.values().next().value : undefined
+    // A few boundary-aware prefix tests avoid walking unrelated deep paths.
+    const prefixes = roots.size <= 8 ? Array.from(roots, (root) => (root ? root + '/' : '')) : null
+    // Keep one extra character so /d10 cannot be truncated to /d1.
+    let limit = 0
+    if (prefixes === null) {
+      for (const root of roots) limit = Math.max(limit, root.length + 1)
+    }
     const matches = (key: string): boolean => {
-      if (root !== undefined) {
-        if (!underPath(key, root)) return false
+      if (prefixes !== null) {
+        if (!roots.has(key) && !prefixes.some((prefix) => key.startsWith(prefix))) return false
       } else {
         // Check ancestors by path component, independent of the number
         // of siblings that disappeared in this listing.
-        let path = rstripSlash(key)
+        let path = key.slice(0, limit)
         while (!roots.has(path)) {
           if (path === '') return false
           path = path.slice(0, Math.max(0, path.lastIndexOf('/')))

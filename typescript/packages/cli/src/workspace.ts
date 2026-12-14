@@ -853,9 +853,19 @@ async function denyCmd(id: string, askId: string, opts: { note: string }): Promi
 
 /** Finish the download before touching the output, even on disconnect. */
 async function writeSnapshot(response: Response, target: string): Promise<number> {
-  const folder = await mkdtemp(join(tmpdir(), 'mirage-snapshot-'))
-  const staged = join(folder, 'snapshot')
+  const prefix = '.mirage-snapshot-'
+  let folder: string | undefined
   try {
+    try {
+      folder = await mkdtemp(join(dirname(target), prefix))
+    } catch (err) {
+      // An existing output can be writable even if its directory isn't.
+      const code = (err as NodeJS.ErrnoException).code
+      if (code !== 'EACCES' && code !== 'EPERM' && code !== 'EROFS') throw err
+      logger.debug?.('staging snapshot in system temp', err)
+      folder = await mkdtemp(join(tmpdir(), prefix))
+    }
+    const staged = join(folder, 'snapshot')
     const file = createWriteStream(staged)
     await pipeline(response.body === null ? [] : Readable.fromWeb(response.body), file)
     try {
@@ -867,7 +877,8 @@ async function writeSnapshot(response: Response, target: string): Promise<number
     }
     return file.bytesWritten
   } finally {
-    await rm(folder, { recursive: true, force: true })
+    if (folder === undefined) await response.body?.cancel()
+    else await rm(folder, { recursive: true, force: true })
   }
 }
 

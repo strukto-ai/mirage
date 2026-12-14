@@ -56,30 +56,42 @@ class LineTable:
         Args:
             line (LineHandle): the line.
         """
-        key = line.id
-        with self._lock:
-            self._prune()
-            previous = self._records.get(key)
-            if previous is not None and previous.ended_at is not None:
-                self._ended.remove(previous)
+        # Take the handle lock first, as a notification does. Never call
+        # the execution store under the table lock.
+        with line.lock:
             current = line.record
-            self._records[key] = current
-
-        def noted(record: Line) -> None:
-            nonlocal current
+            key = current.id
             with self._lock:
-                if self._records.get(key) is current:
+                self._prune()
+                previous = self._records.get(key)
+                if previous is current:
+                    return
+                if previous is not None and previous.ended_at is not None:
+                    self._ended.remove(previous)
+                self._keep(current)
+
+            def noted(record: Line) -> None:
+                nonlocal current
+                with self._lock:
+                    if (
+                        self._records.get(key) is not current
+                        or current.ended_at is not None
+                    ):
+                        return
                     current = record
-                    self._records[key] = record
-                    if record.ended_at is not None:
-                        self._finished(record, record.ended_at)
+                    self._keep(record)
+                if self._note is not None:
+                    self._note(record)
+
+            line.noted = noted
             if self._note is not None:
-                self._note(record)
+                self._note(current)
 
-        line.noted = noted
-        noted(current)
-
-    def _finished(self, record: Line, at: float) -> None:
+    def _keep(self, record: Line) -> None:
+        self._records[record.id] = record
+        at = record.ended_at
+        if at is None:
+            return
         last = self._ended[-1].ended_at if self._ended else None
         # Keep read order on ties and restore time order after a clock change.
         if last is not None and (

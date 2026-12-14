@@ -98,6 +98,23 @@ def _row(name: str = "c.txt") -> FileStat:
 
 
 @pytest.mark.asyncio
+async def test_many_removed_folders_preserve_siblings_and_exclusions(store):
+    names = [f"d{i}" for i in range(10)]
+    await store.set_dir(
+        "/dir",
+        [
+            (name, FileStat(name=name, type=FileType.DIRECTORY))
+            for name in names
+        ],
+    )
+    await store.put("/dir/d1/deep/drop", _row("drop"))
+    await store.put("/dir/d10/keep", _row("keep"))
+    await store.put("/dir/d2/pin/keep", _row("keep"))
+    await store.set_dir("/dir", [], excluded=("/dir/d2/pin",))
+    assert set(await store.entries()) == {"/dir/d10/keep", "/dir/d2/pin/keep"}
+
+
+@pytest.mark.asyncio
 async def test_a_scratch_store_hints_the_row_its_source_holds():
     src = RAMIndexCacheStore()
     await src.set_dir("/m/a", [("c.txt", _row())])

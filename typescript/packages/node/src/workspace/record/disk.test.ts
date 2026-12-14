@@ -99,6 +99,23 @@ describe('DiskRecordClient lock reclaim and release', () => {
     rmSync(root, { recursive: true, force: true })
   })
 
+  it('retries a temporary name collision and keeps the existing file intact', async () => {
+    const client = new DiskRecordClient(root, '')
+    let other = ''
+    vi.mocked(fs.open).mockImplementation(async (...args) => {
+      const name = String(args[0])
+      if (!other && name.endsWith('.tmp')) {
+        other = name
+        writeFileSync(other, 'other')
+      }
+      return real.open(...args)
+    })
+    expect(await client.casPut('k', { generation: 1 }, 0)).toBe(true)
+    expect(await client.get('k')).toEqual([{ generation: 1 }, ''])
+    expect(readFileSync(other, 'utf8')).toBe('other')
+    expect(readdirSync(root)).toHaveLength(2)
+  })
+
   it('keeps the record and removes the temp file when rename fails', async () => {
     const client = new DiskRecordClient(root, '')
     await client.put('k', { generation: 1 })

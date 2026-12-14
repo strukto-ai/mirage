@@ -17,6 +17,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { YieldBudget } from '../../io/yield_budget.ts'
 import { ManualClock } from '../../utils/clock.ts'
 import { md5Hex } from '../../utils/hash.ts'
+import type { KeyLock } from '../lock.ts'
+import { CacheEntry } from './entry.ts'
 import { RAMFileCacheStore } from './ram.ts'
 
 function encode(s: string): Uint8Array {
@@ -25,6 +27,10 @@ function encode(s: string): Uint8Array {
 
 function decode(b: Uint8Array | null): string {
   return b === null ? '' : new TextDecoder().decode(b)
+}
+
+function keyLock(cache: RAMFileCacheStore): KeyLock {
+  return (cache as unknown as { lock: KeyLock }).lock
 }
 
 describe('RAMFileCacheStore', () => {
@@ -85,6 +91,47 @@ describe('RAMFileCacheStore', () => {
     await c.set('/d', encode('yy'))
     expect(await c.sizes(['/a', '/b', '/c', '/d'])).toEqual([1, null, null, 2])
     expect(c.cacheSize).toBe(3)
+  })
+
+  it('rechecks the oldest entry if capacity falls and rises during a lock wait', async () => {
+    const c = new RAMFileCacheStore({ limit: 3 })
+    for (const key of ['/a', '/b', '/c']) await c.set(key, encode('x'))
+    const [pending] = await keyLock(c).withLock('/a', async () => {
+      const write = c.set('/d', encode('d'))
+      await c.get('/c')
+      await c.remove('/c')
+      return [write]
+    })
+    await Promise.all([pending, c.set('/x', encode('x'))])
+    expect(c.snapshotEntries().map(({ key }) => key)).toEqual(['/b', '/d', '/x'])
+  })
+
+  it.each(['old', 'new'])('unchanged entries do not join another eviction (%s)', async (token) => {
+    const c = new RAMFileCacheStore({ limit: 5 })
+    await c.set('/a', encode('a'))
+    await c.keepFingerprints({ '/v': 'v' })
+    await c.set('/x', encode('x'), { fingerprint: 'new' })
+    const lock = keyLock(c)
+    const locks = vi.spyOn(lock, 'withLock')
+    const pending = await lock.withLock('/a', async () => {
+      const write = c.set('/b', encode('b'))
+      const read = c.get('/v')
+      const keep = c.keepFingerprints({ '/x': token })
+      expect(await c.get('/b')).toEqual(encode('b'))
+      return [write, read, keep]
+    })
+    await Promise.all(pending)
+    expect(locks.mock.calls.filter(([key]) => key === '/a')).toHaveLength(2)
+    expect(await c.fingerprints(['/v', '/x'])).toEqual(['v', 'new'])
+  })
+
+  it('ignores invalid snapshot sizes before replacing bytes', async () => {
+    const c = new RAMFileCacheStore({ limit: 2 })
+    await c.set('/a', encode('a'))
+    for (const size of [NaN, Infinity, -1, 0, 0.5, 2])
+      c.loadEntry('/a', encode('x'), new CacheEntry({ size, cachedAt: 0 }))
+    expect(await c.get('/a')).toEqual(encode('a'))
+    expect(c.cacheSize).toBe(1)
   })
 
   it('rechecks capacity after yielding during bulk eviction', async () => {

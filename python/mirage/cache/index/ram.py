@@ -500,16 +500,23 @@ class RAMIndexCacheStore(IndexCacheStore):
         *,
         keep_tombstones: bool = False,
     ) -> None:
-        root = next(iter(roots)) if len(roots) == 1 else None
+        # A few boundary-aware prefix tests avoid walking unrelated deep paths.
+        prefixes = (
+            tuple(root + "/" if root else "" for root in roots)
+            if len(roots) <= 8
+            else None
+        )
+        # Keep one extra character so /d10 cannot be truncated to /d1.
+        limit = max(map(len, roots)) + 1 if prefixes is None else 0
 
         def matches(key: str) -> bool:
-            if root is not None:
-                if not under_path(key, root):
+            if prefixes is not None:
+                if not key.startswith(prefixes) and key not in roots:
                     return False
             else:
                 # Check ancestors by path component, independent of the
                 # number of siblings that disappeared in this listing.
-                path = key.rstrip("/")
+                path = key[:limit]
                 while path not in roots:
                     if not path:
                         return False

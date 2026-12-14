@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+import tempfile
 import threading
 import uuid
 from collections.abc import Callable
@@ -175,16 +176,40 @@ def _invoke(*args: str):
 
 
 @pytest.mark.parametrize("existing", [False, True])
-def test_snapshot_writes_the_answered_tar_here(fake, tmp_path, existing):
+def test_snapshot_writes_the_answered_tar_here(
+    fake, tmp_path, existing, monkeypatch
+):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "missing"))
     fake.answer = httpx.Response(200, content=iter([b"T", b"A\x00R"]))
     out = tmp_path / "w.tar"
     if existing:
         out.write_bytes(b"old snapshot")
+        out.chmod(0o600)
+        (tmp_path / "alias").hardlink_to(out)
     result = _invoke("snapshot", "w", str(out))
     assert result.exit_code == 0, result.exception
     assert out.read_bytes() == b"TA\x00R"
+    if existing:
+        assert out.samefile(tmp_path / "alias")
+        assert out.stat().st_mode & 0o777 == 0o600
     assert json.loads(result.output)["size"] == 4
     assert fake.calls[0][:2] == ("GET", "/v1/workspaces/w/snapshot")
+
+
+def test_snapshot_follows_a_link_in_a_read_only_directory(fake, tmp_path):
+    fake.answer = httpx.Response(200, content=b"TAR")
+    out = tmp_path / "w.tar"
+    alias = tmp_path / "alias"
+    out.write_bytes(b"old")
+    alias.symlink_to(out)
+    tmp_path.chmod(0o500)
+    try:
+        result = _invoke("snapshot", "w", str(alias))
+        assert result.exit_code == 0, result.exception
+        assert alias.is_symlink()
+        assert out.read_bytes() == b"TAR"
+    finally:
+        tmp_path.chmod(0o700)
 
 
 def test_snapshot_keeps_previous_output_on_disconnect(fake, tmp_path):
@@ -200,6 +225,7 @@ def test_snapshot_keeps_previous_output_on_disconnect(fake, tmp_path):
     result = _invoke("snapshot", "w", str(out))
     assert isinstance(result.exception, httpx.ReadError)
     assert out.read_bytes() == b"original"
+    assert list(tmp_path.iterdir()) == [out]
     assert fake.answer.is_closed
 
 

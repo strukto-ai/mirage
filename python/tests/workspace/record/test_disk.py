@@ -67,6 +67,26 @@ async def test_cas_put_refuses_a_stale_generation(tmp_path: Path):
 
 
 @pytest.mark.asyncio
+async def test_temp_collision_keeps_the_existing_file(tmp_path, monkeypatch):
+    client = DiskRecordClient(str(tmp_path), "")
+    original = Path.open
+    collisions: list[Path] = []
+
+    def collide(path, mode="r", *args, **kwargs):
+        if mode == "xb" and not collisions:
+            collisions.append(path)
+            path.write_bytes(b"other")
+        return original(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", collide)
+    assert await client.cas_put("k", {"generation": 1}, 0)
+    assert await client.get("k") == ({"generation": 1}, "")
+    [other] = collisions
+    assert other.read_bytes() == b"other"
+    assert set(tmp_path.iterdir()) == {other, Path(client.path("k"))}
+
+
+@pytest.mark.asyncio
 async def test_failed_rename_keeps_the_record_and_removes_the_temp_file(
     tmp_path, monkeypatch
 ):

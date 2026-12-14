@@ -78,15 +78,15 @@ class RAMFileCacheStore(RAMVFS, FileCacheMixin, KeyLockMixin):
                 result = self._read_entry(key)
         else:
             result = self._read_entry(key)
-        if (
-            result is None
-            and self._cache_size > self._cache_limit
-            and key in self._entries
-        ):
-            await self._evict(key)
-        return result
+        if result is None or isinstance(result, tuple):
+            return result
+        if self._cache_size > self._cache_limit:
+            await self._evict(key, result)
+        return None
 
-    def _read_entry(self, key: str) -> tuple[bytes, str | None] | None:
+    def _read_entry(
+        self, key: str
+    ) -> tuple[bytes, str | None] | CacheEntry | None:
         entry = self._entries.get(key)
         if entry is None or not entry.has_bytes:
             return None
@@ -95,9 +95,9 @@ class RAMFileCacheStore(RAMVFS, FileCacheMixin, KeyLockMixin):
             data = self._store.files.get(key)
             return (data, entry.fingerprint) if data is not None else None
         self._drop_entry(key)
-        # A kept version outlives its bytes, as redis's meta key does.
+        # Only a version installed by this read can need eviction.
         if entry.holds is Holds.BYTES_AND_VERSION and entry.fingerprint:
-            self._put_version(key, entry.fingerprint)
+            return self._put_version(key, entry.fingerprint)
         return None
 
     async def set(
@@ -107,7 +107,7 @@ class RAMFileCacheStore(RAMVFS, FileCacheMixin, KeyLockMixin):
         fingerprint: str | None = None,
         ttl: int | None = None,
     ) -> None:
-        def install() -> None:
+        def install() -> CacheEntry:
             self._drop_entry(key)
             entry = CacheEntry(
                 size=len(data),
@@ -118,10 +118,13 @@ class RAMFileCacheStore(RAMVFS, FileCacheMixin, KeyLockMixin):
             self._entries[key] = entry
             self._store.files[key] = data
             self._cache_size += entry.size
+            return entry
 
         await self._fill(key, install)
 
-    async def _fill(self, key: str, install: Callable[[], None]) -> None:
+    async def _fill(
+        self, key: str, install: Callable[[], CacheEntry | None]
+    ) -> None:
         # Only a queued install can suspend. Stamp before waiting so an
         # intervening invalidation discards the bytes it read earlier.
         if key in self._key_locks:
@@ -129,11 +132,11 @@ class RAMFileCacheStore(RAMVFS, FileCacheMixin, KeyLockMixin):
                 async with self._key_lock.with_lock(key):
                     if not is_live(key):
                         return
-                    install()
+                    added = install()
         else:
-            install()
-        if self._cache_size > self._cache_limit:
-            await self._evict(key)
+            added = install()
+        if added is not None and self._cache_size > self._cache_limit:
+            await self._evict(key, added)
 
     async def remove(
         self,
@@ -201,7 +204,7 @@ class RAMFileCacheStore(RAMVFS, FileCacheMixin, KeyLockMixin):
             await self._set_version(key, fingerprint)
 
     async def _set_version(self, key: str, fingerprint: str) -> None:
-        def install() -> None:
+        def install() -> CacheEntry | None:
             entry = self._entries.get(key)
             if (
                 entry is not None
@@ -210,13 +213,13 @@ class RAMFileCacheStore(RAMVFS, FileCacheMixin, KeyLockMixin):
             ):
                 if entry.fingerprint == fingerprint:
                     entry.holds = Holds.BYTES_AND_VERSION
-                return
+                return None
             self._drop_entry(key)
-            self._put_version(key, fingerprint)
+            return self._put_version(key, fingerprint)
 
         await self._fill(key, install)
 
-    def _put_version(self, key: str, fingerprint: str) -> None:
+    def _put_version(self, key: str, fingerprint: str) -> CacheEntry:
         version = CacheEntry(
             size=len(key) + len(fingerprint),
             cached_at=self._seconds(),
@@ -225,6 +228,7 @@ class RAMFileCacheStore(RAMVFS, FileCacheMixin, KeyLockMixin):
         )
         self._entries[key] = version
         self._cache_size += version.size
+        return version
 
     async def is_fresh(self, key: str, remote_fingerprint: str) -> bool:
         entry = self._entries.get(key)
@@ -261,6 +265,8 @@ class RAMFileCacheStore(RAMVFS, FileCacheMixin, KeyLockMixin):
             data (bytes): the saved bytes.
             entry (CacheEntry): the saved entry.
         """
+        if entry.size != len(data):
+            return
         self._drop_entry(key)
         if self._cache_limit == 0 or entry.size > self._cache_limit:
             return
@@ -276,8 +282,7 @@ class RAMFileCacheStore(RAMVFS, FileCacheMixin, KeyLockMixin):
             self._cache_size -= entry.size
         self._store.files.pop(key, None)
 
-    async def _evict(self, installed: str) -> None:
-        added = self._entries.get(installed)
+    async def _evict(self, installed: str, added: CacheEntry) -> None:
         budget = None
         batch = 0
         try:

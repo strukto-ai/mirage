@@ -23,6 +23,7 @@ from itertools import count
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote
+from uuid import uuid4
 
 import aiofiles.os
 
@@ -44,8 +45,7 @@ LOCK_STALE_SECONDS = 10.0
 LOCK_RETRY_SLEEP_SECONDS = 0.005
 LOCK_RETRY_LIMIT = 2000
 RECORD_IO_WORKERS = 16
-
-_tmp_counter = count()
+TEMP_RETRIES = 8
 
 
 def _acquire_lock(lock_path: str) -> int | None:
@@ -268,12 +268,20 @@ class DiskRecordClient:
         Returns:
             bool: False when ``lock`` was lost and nothing was written.
         """
-        tmp = Path(f"{path}.{os.getpid()}.{next(_tmp_counter)}.tmp")
+        tmp: Path
         staged = False
 
         def stage() -> None:
-            nonlocal staged
-            with tmp.open("xb") as f:
+            nonlocal staged, tmp
+            for attempt in count():
+                tmp = Path(path).with_name(f".{uuid4()}.tmp")
+                try:
+                    file = tmp.open("xb")
+                    break
+                except FileExistsError:
+                    if attempt >= TEMP_RETRIES:
+                        raise
+            with file as f:
                 staged = True
                 f.write(json.dumps(fields).encode())
                 f.flush()

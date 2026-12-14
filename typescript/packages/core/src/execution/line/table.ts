@@ -47,23 +47,25 @@ export class LineTable {
     this.prune()
     const key = line.id.value
     const previous = this.records.get(key)
+    if (previous === line.record) return
     if (previous === undefined) this.newest = key
     else if (previous.endedAt !== null) this.ended = this.ended.filter((item) => item !== previous)
     // A handle's callbacks can keep the whole shell invocation alive.
     let current = line.record
-    this.records.set(key, current)
+    this.keep(current)
     line.noted = (record) => {
-      if (this.records.get(key) === current) {
-        current = record
-        this.records.set(key, record)
-        if (record.endedAt !== null) this.finished(record, record.endedAt)
-      }
+      if (this.records.get(key) !== current || current.endedAt !== null) return
+      current = record
+      this.keep(record)
       this.note?.(record)
     }
-    line.noted(current)
+    this.note?.(current)
   }
 
-  private finished(record: Line, at: number): void {
+  private keep(record: Line): void {
+    this.records.set(record.id.value, record)
+    const at = record.endedAt
+    if (at === null) return
     const last = this.ended.at(-1)?.endedAt
     // Restore read order on ties when overlapping lines finish out of order,
     // and timestamp order when the wall clock moves back.

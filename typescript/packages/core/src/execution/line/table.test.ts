@@ -18,6 +18,7 @@ import { LineId } from '../types.ts'
 import { ManualClock } from '../../utils/clock.ts'
 import { LineHandle } from './handle.ts'
 import { LineTable } from './table.ts'
+import type { Line } from './types.ts'
 
 function line(table: LineTable, name: string, sessionId = 's'): LineHandle {
   const handle = new LineHandle(new LineId(name), sessionId, name, undefined, () =>
@@ -36,6 +37,33 @@ describe('LineTable', () => {
     expect(table.lines('s1').map((l) => l.id.value)).toEqual(['a'])
     expect(table.get(new LineId('a'))).toBe(first.record)
     expect(table.get(new LineId('missing'))).toBeNull()
+  })
+
+  it('keeps the original observer when admitting a waiting line', () => {
+    const notes: Line[] = []
+    const table = new LineTable(new ManualClock(), (record) => notes.push(record))
+    const handle = line(table, 'a')
+    const observer = handle.noted
+    table.start(handle)
+    expect(handle.noted).toBe(observer)
+    expect(notes).toEqual([handle.record])
+  })
+
+  it('ignores a late stop and duplicate exit after completion', () => {
+    const clock = new ManualClock()
+    const notes: Line[] = []
+    const table = new LineTable(clock, (record) => notes.push(record))
+    const handle = line(table, 'a')
+    handle.stop(15)
+    const stopping = handle.record
+    const notify = handle.noted
+    handle.end(143)
+    notify?.(stopping)
+    expect(table.get(handle.id)).toBe(handle.record)
+    notify?.(handle.record)
+    expect(notes.slice(1)).toEqual([stopping, handle.record])
+    clock.advance(3601)
+    expect(table.lines()).toEqual([])
   })
 
   it('keeps the newest ended lines, breaking tied end times by read order', () => {

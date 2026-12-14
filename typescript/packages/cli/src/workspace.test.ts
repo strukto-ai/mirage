@@ -12,7 +12,17 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  linkSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -312,9 +322,13 @@ describe('mirage workspace snapshot and load', () => {
     const { url, seen, server } = await fakeServer()
     try {
       const out = join(dir, 'w.tar')
+      const missing = join(dir, 'missing')
       const result = await runCli(['workspace', 'snapshot', 'w', out], {
         MIRAGE_HOME: dir,
         MIRAGE_DAEMON_URL: url,
+        TMPDIR: missing,
+        TEMP: missing,
+        TMP: missing,
       })
       expect(result.code).toBe(0)
       expect(JSON.parse(result.stdout)).toEqual({ id: 'w', path: out, size: 4 })
@@ -348,12 +362,34 @@ describe('mirage workspace snapshot and load', () => {
     const { url, server } = await fakeServer()
     try {
       const out = join(dir, 'w.tar')
-      writeFileSync(out, 'original')
+      const alias = join(dir, 'alias')
+      writeFileSync(out, 'original', { mode: 0o600 })
+      linkSync(out, alias)
       expect(await mirage(url, dir, 'snapshot', 'dropped', out)).toBe(1)
       expect(readFileSync(out, 'utf8')).toBe('original')
       expect(await mirage(url, dir, 'snapshot', 'w', out)).toBe(0)
+      expect(readFileSync(alias, 'utf8')).toBe('TA\0R')
+      expect(statSync(out).mode & 0o777).toBe(0o600)
+    } finally {
+      server.close()
+    }
+  })
+
+  it('follows an output link in a read-only directory', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-snapshot-'))
+    tempDirs.push(dir)
+    const { url, server } = await fakeServer()
+    try {
+      const out = join(dir, 'w.tar')
+      const alias = join(dir, 'alias')
+      writeFileSync(out, 'old')
+      symlinkSync(out, alias)
+      chmodSync(dir, 0o500)
+      expect(await mirage(url, dir, 'snapshot', 'w', alias)).toBe(0)
+      expect(lstatSync(alias).isSymbolicLink()).toBe(true)
       expect(readFileSync(out, 'utf8')).toBe('TA\0R')
     } finally {
+      chmodSync(dir, 0o700)
       server.close()
     }
   })

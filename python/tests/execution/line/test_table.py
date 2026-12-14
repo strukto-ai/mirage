@@ -34,6 +34,34 @@ def test_the_table_lists_lines_by_session():
     assert table.get(LineId("missing")) is None
 
 
+def test_admitting_a_waiting_line_keeps_its_original_observer():
+    notes = []
+    table = LineTable(ManualClock(), notes.append)
+    line = _line(table, "a")
+    observer = line.noted
+    table.start(line)
+    assert line.noted is observer
+    assert notes == [line.record]
+
+
+def test_late_stop_and_duplicate_exit_cannot_change_a_completed_line():
+    clock = ManualClock()
+    notes = []
+    table = LineTable(clock, notes.append)
+    line = _line(table, "a")
+    line.stop(15)
+    stopping = line.record
+    notify = line.noted
+    assert notify is not None
+    line.end(143)
+    notify(stopping)
+    assert table.get(line.id) is line.record
+    notify(line.record)
+    assert notes[1:] == [stopping, line.record]
+    clock.advance(3601)
+    assert table.lines() == []
+
+
 def test_tied_end_times_keep_the_newest_line_by_read_order(monkeypatch):
     monkeypatch.setattr("mirage.execution.line.table.HISTORY_MAX_RECORDS", 1)
     clock = ManualClock()

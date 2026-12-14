@@ -12,6 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type {
+  OAuthClientInformationMixed,
+  OAuthClientMetadata,
+  OAuthClientProvider,
+  OAuthTokens,
+} from '@modelcontextprotocol/client'
 import { abortable } from '../../utils/abort.ts'
 import { isSystemClock, SystemClock, type Clock } from '../../utils/clock.ts'
 
@@ -126,5 +132,66 @@ export abstract class TokenManager {
     this.accessToken = token
     this.expiresAt = this.clock.now() + expiresIn - this.bufferSeconds
     return token
+  }
+}
+
+/**
+ * An `OAuthClientProvider` that holds the client registration, tokens and
+ * PKCE verifier in memory for the lifetime of a browser session.
+ */
+export class MemoryOAuthClientProvider implements OAuthClientProvider {
+  private _clientInformation: OAuthClientInformationMixed | undefined
+  private _tokens: OAuthTokens | undefined
+  private _codeVerifier: string | undefined
+
+  constructor(
+    private readonly opts: {
+      clientMetadata: OAuthClientMetadata
+      redirect: (url: URL) => void | Promise<void>
+      redirectUrl?: string | URL
+    },
+  ) {}
+
+  get redirectUrl(): string | URL | undefined {
+    return this.opts.redirectUrl
+  }
+
+  get clientMetadata(): OAuthClientMetadata {
+    return this.opts.clientMetadata
+  }
+
+  clientInformation(): OAuthClientInformationMixed | undefined {
+    return this._clientInformation
+  }
+
+  saveClientInformation(info: OAuthClientInformationMixed): void {
+    this._clientInformation = info
+  }
+
+  tokens(): OAuthTokens | undefined {
+    return this._tokens
+  }
+
+  saveTokens(tokens: OAuthTokens): void {
+    this._tokens = tokens
+  }
+
+  redirectToAuthorization(authorizationUrl: URL): void | Promise<void> {
+    return this.opts.redirect(authorizationUrl)
+  }
+
+  saveCodeVerifier(codeVerifier: string): void {
+    this._codeVerifier = codeVerifier
+  }
+
+  codeVerifier(): string {
+    if (this._codeVerifier === undefined) {
+      throw new Error('no code verifier saved')
+    }
+    return this._codeVerifier
+  }
+
+  clearTokens(): void {
+    this._tokens = undefined
   }
 }
