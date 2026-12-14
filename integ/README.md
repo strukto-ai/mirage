@@ -489,18 +489,16 @@ does a run started by hand.
 
 A pull request runs only the jobs whose path filter matches a changed file;
 the filters live in that workflow's `changes` job, and `typescript-build`
-runs whenever a job that downloads the built packages does. `integ-ts` and
-`integ-shared-ts`, which finish last, build the packages in the job instead
-of waiting for it.
+runs whenever a job that downloads the built packages does. The shared
+TypeScript shards use that build. `integ-ts` builds its own packages so it
+can start its long Nextcloud run early.
 
 The bootstrap artifact carries both `dist` and `core/src/generated`, so
-consumers install dependencies without rerunning core's Rust/WASM prepare
-hook, then run the allowed native dependency's `buildgyp` script directly.
-`pnpm rebuild` skips `@zkochan/fuse-native` because its build is implicit in
-`binding.gyp` rather than an install script; `buildgyp` loads an existing
-native build or compiles it when missing.
-Python-only battery jobs use the same install path because their fake servers
-do not import mirage packages. Jobs that build TypeScript still run prepare.
+consumers install dependencies without restoring the WebAssembly caches or
+rerunning core's prepare hook. Node consumers run `buildgyp` directly because
+`pnpm rebuild` misses the implicit `binding.gyp` build of `@zkochan/fuse-native`.
+Python-only shards need just the fake servers and skip that native build.
+Jobs that build TypeScript still run prepare.
 After a change under `rust/` the bootstrap also builds `mirage._rs` once,
 behind the wasm modules it compiles on the same change, so the jobs that wait
 on it restore that build instead of compiling it in each.
@@ -517,9 +515,10 @@ predicted finish time. Targets keep their complete ordered case sequence;
 only their shard placement and launch order change. Timing replay is a
 scheduling estimate, not a measured end-to-end improvement.
 
-The Cloudflare corpus runs in four isolated jobs: RAM, Google Drive, Google
-Drive folder, and every other supported target. Each job owns its worker and
-fake services, so targets keep their serial fixture lifecycle. The partition
+Two Cloudflare jobs each run two isolated workers. Google Drive runs alongside
+RAM and Google Drive folder alongside the remaining targets. Both jobs reuse
+the optimized Monty bundle from the bootstrap artifact. The workers in each
+job share its fake services. Each target runs its cases in order. The partition
 gate checks that the groups are disjoint and cover the original target/case
 inventory. These jobs keep the full Cloudflare corpus; the local default
 still runs every supported target.

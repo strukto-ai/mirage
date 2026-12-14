@@ -148,9 +148,15 @@ jobs:
         working-directory: typescript
         run: pnpm install --frozen-lockfile
 
-      - name: Build TypeScript packages
+      # The CLI pulls in core, node and server. The fixtures also use the
+      # browser package and snapshot_smoke.ts imports the OpenAI adapter.
+      - name: Build the CLI and its test dependencies
         working-directory: typescript
-        run: pnpm -r build
+        run: >-
+          pnpm -r --fail-if-no-match
+          --filter @struktoai/mirage-cli...
+          --filter @struktoai/mirage-browser...
+          --filter @struktoai/mirage-openai-agents... build
 
       - name: Upload TypeScript build outputs
         uses: actions/upload-artifact@v7
