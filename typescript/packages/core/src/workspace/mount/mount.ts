@@ -1539,6 +1539,11 @@ export class MountEntry {
     return (this.asksByPath || this.vfs.supports('write')) && unprovenMiss(index, key)
   }
 
+  /** Expire listings contradicted by an admitted search answer. */
+  async observeSearchHit(path: PathSpec): Promise<void> {
+    await this.observe(this.index, [this.scope(path.virtual)])
+  }
+
   /** Invalidate cached absences disproved by current backend answers. Mirrors Python's _observe. */
   private async observe(index: IndexCacheStore, scopes: readonly PathSpec[]): Promise<void> {
     if (!this.lists || index instanceof ListingCheckStore) return

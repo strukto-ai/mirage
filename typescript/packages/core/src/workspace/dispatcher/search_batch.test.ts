@@ -19,7 +19,15 @@ import { genericReading } from '../../commands/builtin/generic_bind/factory.ts'
 import { SessionProfile } from '../../policy/profile.ts'
 import { setCurrentSession } from '../../context/session_context.ts'
 import { recordingScope } from '../../observe/context.ts'
-import { type FileEntry, FileStat, FileType, MountMode, PathSpec } from '../../types.ts'
+import {
+  FileChangeKind,
+  type FileEntry,
+  FileEvent,
+  FileStat,
+  FileType,
+  MountMode,
+  PathSpec,
+} from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { SessionState } from '../session/session.ts'
 import { Workspace } from '../workspace/workspace.ts'
@@ -154,6 +162,63 @@ it('stops pruning when visibility changes after candidate collection', async () 
       session.visibility = { ...session.visibility, paths: { paths: ['/db/a'] } }
       expect(batch.coversTree).toBe(false)
       await expect(batch.read(PathSpec.fromStrPath('/db/a'))).resolves.toBeNull()
+      const hidden = await search(ws, '/db')
+      expect(hidden.paths.size).toBe(0)
+      session.visibility = { ...session.visibility, paths: null }
+      expect(hidden.coversTree).toBe(false)
+      expect(hidden.candidatesCurrent(PathSpec.fromStrPath('/db/a'))).toBe(false)
+    })
+  } finally {
+    await ws.close()
+  }
+})
+
+class CachedSearch extends IndexedRAM {
+  override readonly indexTtl = 60
+  override readonly soleWriter = false
+}
+
+it('expires a contradictory listing after serving a search hit', async () => {
+  const mount = new CachedSearch([hit('/db/a', 'a')])
+  const ws = new Workspace({ '/db': mount })
+  try {
+    await setCurrentSession(new SessionState({ sessionId: 'search' }), async () => {
+      expect(await ws.vfs.readdir('/db')).toEqual([])
+      mount.store.files.set('/a', encode('apple'))
+      expect(await ws.vfs.readdir('/db')).toEqual([])
+      const batch = await search(ws, '/db')
+      const path = PathSpec.fromStrPath('/db/a')
+      const first = await batch.read(path)
+      expect(first).toEqual(encode('apple'))
+      first?.fill(0)
+      expect(await batch.read(path)).toEqual(encode('apple'))
+      expect(await ws.vfs.readdir('/db')).toEqual(['/db/a'])
+    })
+  } finally {
+    await ws.close()
+  }
+})
+
+it('discards a hit changed during postVfs', async () => {
+  const mount = new IndexedRAM([hit('/db/a', 'a')])
+  mount.store.files.set('/a', encode('apple'))
+  const ws = new Workspace({ '/db': [mount, MountMode.WRITE] })
+  try {
+    await setCurrentSession(new SessionState({ sessionId: 'search' }), async () => {
+      const batch = await search(ws, '/db')
+      ws.policies.add({
+        async postVfs(ctx) {
+          if (ctx.call.name === 'read') {
+            mount.store.files.set('/a', encode('changed'))
+            await ws.notify(
+              new FileEvent({ kind: FileChangeKind.UPDATE, path: ctx.path, timestamp: new Date() }),
+            )
+          }
+          return null
+        },
+      })
+      await expect(batch.read(PathSpec.fromStrPath('/db/a'))).resolves.toBeNull()
+      expect(mount.store.files.get('/a')).toEqual(encode('changed'))
     })
   } finally {
     await ws.close()

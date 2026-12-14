@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from collections.abc import AsyncIterator, Awaitable, Callable
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -20,8 +21,11 @@ import pytest
 from mirage.commands.builtin.generic_bind.factory import generic_reading
 from mirage.context import reset_caller, set_current_session
 from mirage.observe.context import RecordingScope
+from mirage.policy import Policy, VfsResultContext
 from mirage.types import (
+    FileChangeKind,
     FileEntry,
+    FileEvent,
     FileStat,
     FileType,
     HiddenPaths,
@@ -171,6 +175,64 @@ async def test_search_stops_pruning_when_visibility_changes() -> None:
         session.visibility = Visibility(paths=HiddenPaths(paths=("/db/a",)))
         assert not batch.covers_tree
         assert await batch.read(PathSpec.from_str_path("/db/a")) is None
+        hidden = await search(ws, "/db")
+        assert not hidden.paths
+        session.visibility = Visibility()
+        assert not hidden.covers_tree
+        assert not hidden.candidates_current(PathSpec.from_str_path("/db/a"))
+    finally:
+        reset_caller(token)
+        await ws.close()
+
+
+class CachedSearch(IndexedRAM):
+    index_ttl = 60
+    sole_writer = False
+
+
+@pytest.mark.asyncio
+async def test_search_hit_expires_a_contradictory_listing() -> None:
+    mount = CachedSearch([hit("/db/a", "a")])
+    ws = Workspace({"/db": mount})
+    root = PathSpec.from_str_path("/db")
+    token = set_current_session(SessionState(session_id="search"))
+    try:
+        assert await ws.vfs.readdir(root) == []
+        mount._store.files["/a"] = b"apple"
+        assert await ws.vfs.readdir(root) == []
+        batch = await search(ws, "/db")
+        assert await batch.read(PathSpec.from_str_path("/db/a")) == b"apple"
+        assert await ws.vfs.readdir(root) == ["/db/a"]
+    finally:
+        reset_caller(token)
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_search_discards_a_hit_changed_during_post_vfs() -> None:
+    mount = IndexedRAM([hit("/db/a", "a")])
+    mount._store.files["/a"] = b"apple"
+    ws = Workspace({"/db": (mount, MountMode.WRITE)})
+    path = PathSpec.from_str_path("/db/a")
+
+    class ChangeOnRead(Policy):
+        async def post_vfs(self, ctx: VfsResultContext) -> None:
+            if ctx.call.name == "read":
+                mount._store.files["/a"] = b"changed"
+                await ws.notify(
+                    FileEvent(
+                        kind=FileChangeKind.UPDATE,
+                        path=path,
+                        timestamp=datetime.now(UTC),
+                    )
+                )
+
+    token = set_current_session(SessionState(session_id="search"))
+    try:
+        batch = await search(ws, "/db")
+        ws.policies.add(ChangeOnRead())
+        assert await batch.read(path) is None
+        assert mount._store.files["/a"] == b"changed"
     finally:
         reset_caller(token)
         await ws.close()

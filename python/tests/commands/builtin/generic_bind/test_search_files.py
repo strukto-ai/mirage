@@ -75,6 +75,7 @@ class SQLiteVFS(BaseVFS):
         self.stats: list[str] = []
         self.listings: list[str] = []
         self.reads: list[str] = []
+        self.unreadable: str | None = None
 
     def select(self, sql: str, *args: str | int) -> sqlite3.Cursor:
         self.selects.append(sql)
@@ -118,6 +119,8 @@ class SQLiteVFS(BaseVFS):
     ) -> bytes:
         key = path.vfs_path
         self.reads.append(key)
+        if key == self.unreadable:
+            raise enoent(path)
         with closing(
             self.select(
                 "SELECT CAST(body AS BLOB) FROM documents WHERE path = ?", key
@@ -325,6 +328,19 @@ async def test_rg_respects_ignore_files_when_the_index_has_no_tree_coverage() ->
     assert result == await _shell(SQLiteVFS(ignore=True), CASES["rg"])
     assert result[0].startswith("/db/a:") and "/db/child/b:" not in result[0]
     assert db.listings
+
+
+@pytest.mark.parametrize("name", ["grep", "rg"])
+async def test_search_preserves_read_errors_without_tree_coverage(
+    name: str,
+) -> None:
+    db = IndexedSQLiteVFS(ignore=True)
+    ordinary = SQLiteVFS(ignore=True)
+    db.unreadable = ordinary.unreadable = "other"
+    result = await _shell(db, CASES[name])
+    assert result == await _shell(ordinary, CASES[name])
+    assert "/db/other" in result[1] and result[2] == 2
+    assert db.searches and "a" not in db.reads
 
 
 @pytest.mark.parametrize("metadata", ["unknown", "omitted", "partial"])

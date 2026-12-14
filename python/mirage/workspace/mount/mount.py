@@ -2464,6 +2464,14 @@ class MountEntry:
         await index.invalidate_dir(folder_of(key))
         return await entry_at(index, key, warm) or fetched.get(key)
 
+    async def observe_search_hit(self, path: PathSpec) -> None:
+        """Expire listings contradicted by an admitted search answer.
+
+        Args:
+            path (PathSpec): file whose metadata or content was accepted.
+        """
+        await self._observe(self.index, [self._scope(path)])
+
     async def _observe(
         self, index: IndexCacheStore, scopes: Sequence[PathSpec]
     ) -> None:

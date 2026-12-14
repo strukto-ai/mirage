@@ -2179,12 +2179,17 @@ class Dispatcher:
 
         def candidates_current(path: PathSpec | None = None) -> bool:
             virtual = scope if path is None else path.virtual
+            # Only complete tree coverage promises that an omitted file
+            # cannot produce a read error.
+            if virtual not in held and not mount.vfs.search_covers_tree:
+                return False
             caller = current_caller()
             stage = caller.stage
             store_key = f"{id(mount.vfs)}:{mount_key(virtual, prefix)}"
             return (
                 complete
                 and caller.session is call.caller.session
+                and caller.visibility is call.vis
                 and under_path(virtual, scope)
                 and self._namespace.try_mount_for(virtual) is mount
                 and not mount.retiring
@@ -2219,7 +2224,7 @@ class Dispatcher:
                 and call.typed.virtual == scope
                 and not self._namespace.registry.descendant_mounts(scope)
                 and not self._namespace.link_stats_below(scope)
-                and not hidden_under(current_caller().visibility, scope)
+                and not hidden_under(call.vis, scope)
                 and not self._search_redirected(scope, current_caller())
                 and candidates_current()
             )
@@ -2318,7 +2323,12 @@ class Dispatcher:
             result = await self._judge_held(
                 call, answer, current=still_current, prepare=as_served
             )
-            if result is not None and isinstance(answer, bytes):
+            if result is None or not current(path):
+                return None
+            await mount.observe_search_hit(path)
+            if not current(path):
+                return None
+            if isinstance(answer, bytes):
                 recording = set_mount_context(mount.mount_id)
                 try:
                     record(

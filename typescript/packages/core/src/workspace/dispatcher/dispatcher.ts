@@ -1714,12 +1714,15 @@ export class Dispatcher {
 
     const candidatesCurrent = (path?: PathSpec): boolean => {
       const virtual = path?.virtual ?? scope
+      // Only complete tree coverage rules out read errors on omitted files.
+      if (!held.has(virtual) && !mount.vfs.searchCoversTree) return false
       const caller = currentCaller()
       const stage = caller.stage
       const storeKey = `${String(this.storeId(mount.vfs))}:${mountKey(virtual, prefix)}`
       return (
         complete &&
         caller.session === searcher &&
+        sessionVisibility(this.access) === call.vis &&
         underPath(virtual, scope) &&
         this.namespace.tryMountFor(virtual) === mount &&
         !mount.retiring &&
@@ -1748,7 +1751,7 @@ export class Dispatcher {
       call.typed.virtual === scope &&
       this.namespace.registry.descendantMounts(scope).length === 0 &&
       this.namespace.linkStatsBelow(scope).length === 0 &&
-      !hiddenUnder(sessionVisibility(this.access), scope) &&
+      !hiddenUnder(call.vis, scope) &&
       !this.searchRedirected(scope, currentCaller()) &&
       candidatesCurrent()
 
@@ -1826,12 +1829,15 @@ export class Dispatcher {
       answer,
       (followed) => followed.virtual === path.virtual && current(path),
       async (held) => {
-        if (held instanceof Uint8Array) return (await this.held(call, mount)) ? null : held
+        if (held instanceof Uint8Array) return (await this.held(call, mount)) ? null : held.slice()
         const row = await this.statRow(call, mount, await sized(mount, call.path, held))
         return row instanceof FileStat ? row : null
       },
     )
-    if (result !== null && answer instanceof Uint8Array) {
+    if (result === null || !current(path)) return null
+    await mount.observeSearchHit(path)
+    if (!current(path)) return null
+    if (answer instanceof Uint8Array) {
       await setMountContext(() => {
         record(name, call.path.virtual, mount.vfs.name, answer.byteLength, startOp(), {
           fingerprint: entry.stat?.fingerprint ?? null,

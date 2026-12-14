@@ -67,6 +67,7 @@ class SQLiteVFS extends BaseVFS {
   readonly stats: string[] = []
   readonly listings: string[] = []
   readonly reads: string[] = []
+  unreadable?: string
 
   constructor({ wide, ignore }: Options = {}) {
     super({ name: 'documents' })
@@ -122,6 +123,7 @@ class SQLiteVFS extends BaseVFS {
   ): Promise<Uint8Array> {
     const key = path.vfsPath
     this.reads.push(key)
+    if (key === this.unreadable) return Promise.reject(enoent(path))
     const row = this.select('SELECT CAST(body AS BLOB) AS body FROM documents WHERE path = ?').get(
       key,
     ) as { body: Uint8Array } | undefined
@@ -308,6 +310,22 @@ describe('grouped search through Workspace.shell', () => {
     expect(result[0]).not.toContain('/db/child/b:')
     expect(db.listings.length).toBeGreaterThan(0)
   })
+
+  it.each(['grep', 'rg'] as const)(
+    'preserves %s read errors without tree coverage',
+    async (name) => {
+      const db = new IndexedSQLiteVFS({ ignore: true })
+      const ordinary = new SQLiteVFS({ ignore: true })
+      db.unreadable = 'other'
+      ordinary.unreadable = 'other'
+      const result = await shell(db, CASES[name])
+      expect(result).toEqual(await shell(ordinary, CASES[name]))
+      expect(result[1]).toContain('/db/other')
+      expect(result[2]).toBe(2)
+      expect(db.searches).toHaveLength(1)
+      expect(db.reads).not.toContain('a')
+    },
+  )
 
   it.each(['unknown', 'omitted', 'partial'] as const)(
     'preserves the result with %s candidate metadata or content',
