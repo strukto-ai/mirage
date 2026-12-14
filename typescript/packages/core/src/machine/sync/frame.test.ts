@@ -141,8 +141,17 @@ describe('parseSyncFrame', () => {
       payloadOf({ v: 1, started: true }),
       payloadOf({ v: 1, run: 'r1', started: true, inline: { archive: 4 } }, ENC.encode('abc')),
       payloadOf({ v: 1, run: 'r1', started: true }, ENC.encode('left over')),
+      payloadOf({ v: 1, run: 'r1', started: true, exit: -1 }),
+      payloadOf({ v: 1, run: 'r1', started: true, inline: { archive: '4' } }),
       payloadOf({ v: 1, run: 'r1', started: true, sealed: { ...SEALED, proof: 'maybe' } }),
     ]
     for (const bytes of cases) expect(() => parseSyncFrame(bytes)).toThrow(GuestProtocolError)
+  })
+
+  it('reads a null exit and a null inline count as absent', () => {
+    const frame = parseSyncFrame(
+      payloadOf({ v: 1, run: 'r1', started: false, exit: null, inline: { archive: null } }),
+    )
+    expect([frame.exit, frame.archive]).toEqual([null, null])
   })
 })

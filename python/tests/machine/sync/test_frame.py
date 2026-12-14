@@ -174,6 +174,10 @@ def test_reads_a_refusal_before_the_program_and_a_claim():
             b"abc",
         ),
         payload_of({"v": 1, "run": "r1", "started": True}, b"left over"),
+        payload_of({"v": 1, "run": "r1", "started": True, "exit": -1}),
+        payload_of(
+            {"v": 1, "run": "r1", "started": True, "inline": {"archive": "4"}}
+        ),
         payload_of(
             {
                 "v": 1,
@@ -187,3 +191,18 @@ def test_reads_a_refusal_before_the_program_and_a_claim():
 def test_refuses_a_payload_the_guest_could_not_have_written(data):
     with pytest.raises(GuestProtocolError):
         parse_sync_frame(data)
+
+
+def test_reads_a_null_exit_and_a_null_inline_count_as_absent():
+    frame = parse_sync_frame(
+        payload_of(
+            {
+                "v": 1,
+                "run": "r1",
+                "started": False,
+                "exit": None,
+                "inline": {"archive": None},
+            }
+        )
+    )
+    assert (frame.exit, frame.archive) == (None, None)
