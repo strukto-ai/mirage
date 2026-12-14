@@ -63,7 +63,13 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import ByteSource, IOResult
 from mirage.io.yield_budget import YieldBudget
 from mirage.rs.errors import RegexError
-from mirage.rs.regex import PosixRegex, Span, posix_escape, posix_regex
+from mirage.rs.regex import (
+    LineRegex,
+    PosixRegex,
+    Span,
+    posix_escape,
+    posix_regex,
+)
 from mirage.shell.bytes import (
     byte_view,
     encode_text,
@@ -83,6 +89,7 @@ class GrepFlags:
     Args:
         patterns (tuple[PosixRegex, ...]): alternative
             line matchers.
+        literals (LineRegex | None): a single search for literal alternatives.
         whole_word (bool): require a nonempty word match.
         only (bool): show each nonempty matching fragment.
         column (bool): include the byte column.
@@ -106,6 +113,7 @@ class GrepFlags:
     """
 
     patterns: tuple[PosixRegex, ...]
+    literals: LineRegex | None
     whole_word: bool
     only: bool
     column: bool
@@ -150,10 +158,30 @@ def parse_flags(
         fixed = name == "fixed_strings"
     ignore_case = fl.as_bool("ignore_case")
     whole_word = fl.as_bool("word_regexp")
+    only = fl.as_bool("only_matching") and not fl.as_bool("invert_match")
+    parts = [part for value in patterns for part in value.split("\n")]
     compiled = []
+    literals = None
     needles: tuple[bytes, ...] | None = ()
-    for value in patterns:
-        for part in value.split("\n"):
+    # A single native scan avoids resending the line for each fragment.
+    # Empty matches and word boundaries have Git-specific semantics.
+    if (
+        only
+        and not whole_word
+        and len(parts) > 1
+        and all(
+            part and (fixed or posix_escape(part) == part) for part in parts
+        )
+    ):
+        literals = LineRegex(
+            [byte_view(part, utf8) for part in parts],
+            "fixed",
+            ignore_case,
+            utf8,
+        )
+        needles = literals.needles
+    else:
+        for part in parts:
             view = byte_view(part, utf8)
             try:
                 pattern = posix_regex(
@@ -199,8 +227,9 @@ def parse_flags(
         numbers = name == "line_number"
     return GrepFlags(
         tuple(compiled),
+        literals,
         whole_word,
-        fl.as_bool("only_matching") and not fl.as_bool("invert_match"),
+        only,
         fl.as_bool("column"),
         fl.as_bool("invert_match"),
         numbers,
@@ -226,6 +255,10 @@ async def _matches(line: str, flags: GrepFlags) -> list[Span]:
     fragments = flags.only and not (
         flags.count or flags.listing or flags.quiet
     )
+    if flags.literals:
+        if fragments:
+            return await flags.literals.extents(line)
+        return [(0, 0)] if await flags.literals.matches(line) else []
     if (fragments or flags.whole_word) and len(flags.patterns) == 1:
         for groups in await flags.patterns[0].all(line):
             span = groups[0]

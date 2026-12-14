@@ -935,25 +935,6 @@ def _rows_of(
     )
 
 
-def _block(
-    repo: BaseRepo,
-    before: dict[bytes, tuple[int, bytes]],
-    after: dict[bytes, tuple[int, bytes]],
-    flags: DiffFlags,
-) -> bytes | None:
-    """One comparison's diff block, None when its sides do not differ or
-    the pickaxe keeps none of its pairs.
-
-    Args:
-        repo (BaseRepo): repository to read.
-        before (dict): the old side, path to (mode, id).
-        after (dict): the new side.
-        flags (DiffFlags): the diff flags.
-    """
-    rows = _rows_of(repo, before, after, flags)
-    return render_changes(repo, rows, flags) if filtered(rows, flags) else None
-
-
 def commit_sides(
     repo: BaseRepo,
     commit: Commit,
@@ -1077,19 +1058,46 @@ def commit_shown(
 def commit_output(
     repo: BaseRepo, commit: Commit, flags: DiffFlags, sides: list[Side]
 ) -> list[bytes | None]:
+    return commit_result(repo, commit, flags, sides)[0]
+
+
+def commit_result(
+    repo: BaseRepo,
+    commit: Commit,
+    flags: DiffFlags,
+    sides: list[Side],
+    report: bool = False,
+    quiet: bool = False,
+) -> tuple[list[bytes | None], bool]:
     """A commit's diff blocks, one per comparison ``commit_sides`` made.
 
-    A comparison that does not differ is None, so its header is not
-    printed either (pinned against git 2.54).
+    A skipped comparison has no header. An ignored whitespace change
+    still prints the commit id, even when the exit status is zero.
+    A combined merge diff leaves the status zero even with changes.
 
     Args:
         repo (BaseRepo): repository to read.
         commit (Commit): the commit to diff.
         flags (DiffFlags): the diff flags.
         sides (list[Side]): its comparisons, as the session sees them.
+        report (bool): compute the exit status for diff-tree.
+        quiet (bool): compare content without rendering a patch.
     """
     if not sides or not is_combined(commit, flags):
-        return [_block(repo, before, after, flags) for before, after in sides]
+        bodies: list[bytes | None] = []
+        changed = False
+        for before, after in sides:
+            rows = _rows_of(repo, before, after, flags)
+            kept = filtered(rows, flags)
+            if not kept:
+                bodies.append(None)
+                continue
+            bodies.append(b"" if quiet else render_changes(repo, rows, flags))
+            if report and not changed:
+                changed = differs(repo, kept, flags, quiet)
+        return bodies, changed
+    if quiet or flags.no_patch:
+        return ([b""] if report else []), False
     comparisons = [
         _rows_of(repo, before, after, flags) for before, after in sides
     ]
@@ -1098,8 +1106,6 @@ def commit_output(
     )
     maps = [{row.path: row for row in rows} for rows in comparisons]
     common = _combined_paths(maps, common, flags)
-    if flags.no_patch:
-        return []
     width = flags.raw_width or (abbrev_for(repo) if flags.abbrev else OID_HEX)
     names = flags.name_only or flags.name_status
     stat = (
@@ -1154,9 +1160,10 @@ def commit_output(
         if flags.patch and not names
         else b""
     )
-    return [
+    body = (
         head + (flags.terminator.encode() if head and patch else b"") + patch
-    ]
+    )
+    return [body], False
 
 
 def _combined_paths(

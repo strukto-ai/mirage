@@ -6,7 +6,13 @@ import { byteView, encodeText, fromByteView, utf8Locale } from '../../../../shel
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { RegexSyntax } from '../../../builtin/types.ts'
 import { RegexError } from '../../../../rs/errors.ts'
-import { posixEscape, posixRegex, type PosixRegex, type Span } from '../../../../rs/regex.ts'
+import {
+  LineRegex,
+  posixEscape,
+  posixRegex,
+  type PosixRegex,
+  type Span,
+} from '../../../../rs/regex.ts'
 import type { PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
@@ -52,6 +58,7 @@ const logger = getLogger('mirage.commands.cli.builtin.git.grep')
 /** A compiled search and presentation, independent of content source. */
 interface GrepFlags {
   readonly patterns: readonly PosixRegex[]
+  readonly literals: LineRegex | null
   /** Texts one of which every matching line holds, null when none are known. */
   readonly needles: readonly string[] | null
   readonly ignoreCase: boolean
@@ -89,10 +96,26 @@ function parseFlags(
   }
   const ignoreCase = fl.asBool('ignore_case')
   const wholeWord = fl.asBool('word_regexp')
+  const only = fl.asBool('only_matching') && !fl.asBool('invert_match')
+  const parts: string[] = []
+  for (const value of patterns) for (const part of value.split('\n')) parts.push(part)
   const compiled: PosixRegex[] = []
+  let literals: LineRegex | null = null
   let needles: string[] | null = []
-  for (const value of patterns) {
-    for (const part of value.split('\n')) {
+  // A single native scan avoids resending the line for each fragment.
+  // Empty matches and word boundaries have Git-specific semantics.
+  const plain: string[] = []
+  if (only && !wholeWord && parts.length > 1) {
+    for (const part of parts) {
+      if (!part || (!fixed && posixEscape(part) !== part)) break
+      plain.push(byteView(part, utf8))
+    }
+  }
+  if (plain.length && plain.length === parts.length) {
+    literals = new LineRegex(plain, 'fixed', ignoreCase, utf8)
+    needles = literals.needles
+  } else {
+    for (const part of parts) {
       const view = byteView(part, utf8)
       let pattern: PosixRegex
       try {
@@ -135,8 +158,9 @@ function parseFlags(
     numbers = name === 'line_number'
   return {
     patterns: compiled,
+    literals,
     wholeWord,
-    only: fl.asBool('only_matching') && !fl.asBool('invert_match'),
+    only,
     column: fl.asBool('column'),
     needles,
     ignoreCase,
@@ -160,6 +184,10 @@ function parseFlags(
 async function matches(line: string, flags: GrepFlags, signal?: AbortSignal): Promise<Span[]> {
   const found: Span[] = []
   const fragments = flags.only && !(flags.count || flags.listing || flags.quiet)
+  if (flags.literals) {
+    if (fragments) return flags.literals.extents(line, signal)
+    return (await flags.literals.matches(line, signal)) ? [[0, 0]] : []
+  }
   const single = flags.patterns.length === 1 ? flags.patterns[0] : undefined
   if ((fragments || flags.wholeWord) && single) {
     for (const groups of await single.all(line, signal)) {

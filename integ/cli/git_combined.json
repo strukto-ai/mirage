@@ -205,8 +205,18 @@
       }
     },
     {
-      "id": "git_combined_teardown",
+      "id": "git_combined_diff_tree_status",
       "seq": 17200020,
+      "command": "(cd /repo/merges && git diff-tree -r -c --quiet merge -- conflict.txt && git diff-tree -r -c --exit-code --name-only merge -- conflict.txt && git diff-tree -r --cc --quiet --no-commit-id merge)",
+      "expect": {
+        "exit": 0,
+        "stdout": "34e6438eba8106afa8a4e9cddc7c02306138ec80\n34e6438eba8106afa8a4e9cddc7c02306138ec80\nconflict.txt\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_combined_teardown",
+      "seq": 17200021,
       "command": "rm -rf /repo/merges",
       "expect": {
         "exit": 0,

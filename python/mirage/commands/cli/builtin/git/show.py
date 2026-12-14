@@ -36,7 +36,7 @@ from mirage.commands.cli.builtin.git.diff_output import (
     changed_entries,
     commit_deltas,
     commit_entry,
-    commit_output,
+    commit_result,
     commit_shown,
     commit_sides,
     entries,
@@ -398,36 +398,6 @@ async def show(
     return None, IOResult(rows=Rows(rows, render))
 
 
-def _diff_tree(
-    repo: BaseRepo,
-    commit: Commit,
-    flags: DiffFlags,
-    no_commit_id: bool,
-    sides: list[Side],
-) -> tuple[bytes, bool]:
-    """A resolved commit's diff against its parents, synchronously.
-
-    Every block opens with the commit id unless ``--no-commit-id``, and a
-    parent the commit does not differ from prints nothing, id included.
-
-    Args:
-        repo (BaseRepo): repository to read.
-        commit (Commit): the commit to compare.
-        flags (DiffFlags): the parsed diff flags.
-        no_commit_id (bool): whether to leave the commit id out.
-        sides (list[Side]): its comparisons, as the session sees them.
-    """
-    bodies = [
-        body
-        for body in commit_output(repo, commit, flags, sides)
-        if body is not None
-    ]
-    text = b"".join(
-        (b"" if no_commit_id else commit.id + b"\n") + body for body in bodies
-    )
-    return text, bool(bodies)
-
-
 async def _second_tree(
     ctx: Context, fl: FlagView, repo: BaseRepo, words: tuple[str, ...]
 ) -> tuple[str | None, tuple[str, ...]]:
@@ -458,12 +428,19 @@ async def _second_tree(
 
 
 def _two_trees(
-    repo: BaseRepo, first: str, second: str, recursive: bool
+    repo: BaseRepo,
+    first: str,
+    second: str,
+    recursive: bool,
+    patterns: tuple[str, ...],
 ) -> Side:
     left, right = tree_id(repo, first), tree_id(repo, second)
     if recursive:
-        return changed_entries(repo, left, right)
-    return entries(repo, left, recursive), entries(repo, right, recursive)
+        return changed_entries(repo, left, right, patterns)
+    return (
+        entries(repo, left, recursive, patterns),
+        entries(repo, right, recursive, patterns),
+    )
 
 
 async def diff_tree(
@@ -497,22 +474,15 @@ async def diff_tree(
         default_renames=False,
         quote_path_fully=fully,
     )
-    quiet = fl.as_bool("quiet")
-    report = quiet or fl.as_bool("exit_code")
-    if quiet:
-        parsed = replace(parsed, no_patch=True)
     first = revisions[0]
     second, spare = await _second_tree(ctx, fl, repo, revisions[1:])
-    parsed = replace(
-        parsed,
-        pathspecs=pathspec_patterns(
-            location, start_point(fl).virtual, (*spare, *pathspecs)
-        ),
+    patterns = pathspec_patterns(
+        location, start_point(fl).virtual, (*spare, *pathspecs)
     )
     recursive = fl.as_bool("r") or parsed.patch
     if second is not None:
         pair = await asyncio.to_thread(
-            _two_trees, repo, first, second, recursive
+            _two_trees, repo, first, second, recursive, patterns
         )
         return compared(repo, location, parsed, pair, fl)
     found = await asyncio.to_thread(resolve_object, repo, first)
@@ -523,23 +493,28 @@ async def diff_tree(
             ).encode()
         )
     commit = await asyncio.to_thread(resolve_commit, repo, first)
+    parsed = replace(parsed, pathspecs=patterns)
     sides = await asyncio.to_thread(
         commit_sides, repo, commit, parsed, recursive, fl.as_bool("root")
     )
     rows = deltas(location, sides)
+    quiet = fl.as_bool("quiet")
+    report = quiet or fl.as_bool("exit_code")
+    header = b"" if fl.as_bool("no_commit_id") else commit.id + b"\n"
 
     async def render(shown: list[Delta]) -> ByteSource | None:
-        body, differs = await asyncio.to_thread(
-            _diff_tree,
+        bodies, changed = await asyncio.to_thread(
+            commit_result,
             repo,
             commit,
             parsed,
-            fl.as_bool("no_commit_id"),
             shown_sides(shown, len(sides)),
+            report,
+            quiet,
         )
-        if report and differs:
+        if changed:
             io.exit_code = 1
-        return body or None
+        return b"".join(header + b for b in bodies if b is not None) or None
 
     io = IOResult(rows=Rows(rows, render))
     return None, io

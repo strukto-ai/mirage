@@ -715,20 +715,6 @@ async function rowsOf(
 }
 
 /**
- * One comparison's diff block, null when its sides do not differ or the pickaxe
- * keeps none of its pairs.
- */
-async function block(
-  repo: Repo,
-  before: ReadonlyMap<string, TreeEntry>,
-  after: ReadonlyMap<string, TreeEntry>,
-  flags: DiffFlags,
-): Promise<string | null> {
-  const rows = await rowsOf(repo, before, after, flags)
-  return filtered(rows, flags).length ? renderChanges(repo, rows, flags) : null
-}
-
-/**
  * The comparisons a commit's diff makes, one per parent the merge mode
  * compares, each limited to the pathspec.
  *
@@ -854,11 +840,37 @@ export async function commitOutput(
   flags: DiffFlags,
   sides: readonly Side[],
 ): Promise<(string | null)[]> {
+  return (await commitResult(repo, commit, flags, sides))[0]
+}
+
+/**
+ * Ignored whitespace changes still print the commit id even when the exit status is zero.
+ * A combined merge diff leaves the status zero even with changes.
+ */
+export async function commitResult(
+  repo: Repo,
+  commit: CommitFacts,
+  flags: DiffFlags,
+  sides: readonly Side[],
+  report = false,
+  quiet = false,
+): Promise<[(string | null)[], boolean]> {
   if (!sides.length || !isCombined(commit, flags)) {
     const out: (string | null)[] = []
-    for (const [before, after] of sides) out.push(await block(repo, before, after, flags))
-    return out
+    let changed = false
+    for (const [before, after] of sides) {
+      const rows = await rowsOf(repo, before, after, flags)
+      const kept = filtered(rows, flags)
+      if (!kept.length) {
+        out.push(null)
+        continue
+      }
+      out.push(quiet ? '' : await renderChanges(repo, rows, flags))
+      if (report && !changed) changed = await differs(repo, kept, flags, quiet)
+    }
+    return [out, changed]
   }
+  if (quiet || flags.noPatch) return [report ? [''] : [], false]
   const comparisons: Change[][] = []
   for (const [before, after] of sides) comparisons.push(await rowsOf(repo, before, after, flags))
   const maps = comparisons.map((rows) => new Map(rows.map((row) => [row.path, row])))
@@ -869,7 +881,6 @@ export async function commitOutput(
       .sort(compareCodePoints),
     flags,
   )
-  if (flags.noPatch) return []
   const width = flags.rawWidth ?? (flags.abbrev ? repo.abbrev : OID_HEX)
   const names = flags.nameOnly || flags.nameStatus
   const stat =
@@ -908,7 +919,7 @@ export async function commitOutput(
           flags.indexWidth,
         )
       : ''
-  return [head + (head && body ? flags.terminator : '') + body]
+  return [[head + (head && body ? flags.terminator : '') + body], false]
 }
 
 /**
