@@ -36,21 +36,43 @@ pub(crate) fn lookup_prefixes(hir: &Hir, word: bool) -> Option<(Vec<String>, boo
         }
         let mut ignore_case = fold;
         if fold {
-            let mut pieces = Vec::new();
-            for text in &texts {
-                let text = text.to_ascii_lowercase();
-                let piece = caseless_lookup_piece(&text);
-                if piece.len() < text.len() {
-                    if piece.len() < 2 {
-                        return None;
-                    }
-                    whole_word = false;
+            let lowered: Vec<String> = texts.iter().map(|text| text.to_ascii_lowercase()).collect();
+            let pieces: Vec<&str> = lowered
+                .iter()
+                .map(|text| caseless_lookup_piece(text))
+                .collect();
+            // A piece of a text is not a whole word, so every text is then
+            // searched as a substring.
+            let cut = |piece: &str, text: &String| piece.len() < text.len();
+            if pieces
+                .iter()
+                .zip(&lowered)
+                .any(|(piece, text)| cut(piece, text))
+            {
+                whole_word = false;
+            }
+            texts = Vec::new();
+            for (piece, text) in pieces.into_iter().zip(&lowered) {
+                let min_len = if cut(piece, text) {
+                    2
+                } else if whole_word {
+                    1
+                } else {
+                    3
+                };
+                if piece.len() < min_len {
+                    return None;
                 }
-                if !pieces.iter().any(|kept| kept == piece) {
-                    pieces.push(piece.to_owned());
+                if !texts.iter().any(|kept| kept == piece) {
+                    texts.push(piece.to_owned());
                 }
             }
-            texts = pieces;
+            if let Some(prefix) = shared_lookup_prefix(&texts) {
+                // Classes that the case fold freed from the budget spell out
+                // one term per member; their shared prefix asks once.
+                texts = vec![prefix];
+                whole_word = false;
+            }
         } else if ascii {
             let mut folded = Vec::new();
             for text in &texts {
@@ -131,25 +153,44 @@ fn fold_lookup_classes(hir: &Hir) -> Option<Hir> {
     })
 }
 
-/// The longest run of a lowercased caseless lookup text without `s` or
-/// `k`. Under Unicode case folding those two also match the long s (U+017F)
-/// and the Kelvin sign (U+212A), which a backend's ASCII case rules do not,
-/// so every spelling of a match holds this run.
+/// The prefix every text shares, when there are several and it is long
+/// enough to search as a substring.
+fn shared_lookup_prefix(texts: &[String]) -> Option<String> {
+    let (first, rest) = texts.split_first()?;
+    let len = rest.iter().fold(first.len(), |len, text| {
+        first
+            .bytes()
+            .zip(text.bytes())
+            .take(len)
+            .take_while(|(a, b)| a == b)
+            .count()
+    });
+    (!rest.is_empty() && len >= 3).then(|| first[..len].to_owned())
+}
+
+/// The longest run of a caseless lookup text between the letters that
+/// `fold_lookup_class` marks.
 fn caseless_lookup_piece(text: &str) -> &str {
-    text.split(['s', 'k'])
+    text.split(FOLDS_OUTSIDE_ASCII)
         .max_by_key(|piece| piece.len())
         .unwrap_or_default()
 }
 
-// The long s and the Kelvin sign join the `s` and `k` they fold with;
-// `caseless_lookup_piece` then cuts the text at those letters.
+/// Stands for a class holding `s` or `k` with the long s (U+017F) or the
+/// Kelvin sign (U+212A): their Unicode case fold, which a backend's ASCII
+/// case rules miss, so a lookup text is cut there.
+const FOLDS_OUTSIDE_ASCII: char = '\0';
+
 fn fold_lookup_class(chars: impl Iterator<Item = char>) -> Option<Vec<char>> {
+    let chars: Vec<char> = chars.take(LOOKUP_CLASS_LIMIT + 1).collect();
+    let long_s = chars.contains(&'\u{17F}');
+    let kelvin = chars.contains(&'\u{212A}');
     let mut folded: Vec<char> = chars
-        .take(LOOKUP_CLASS_LIMIT + 1)
-        .map(|c| match c {
-            '\u{17F}' => 's',
-            '\u{212A}' => 'k',
-            c => c.to_ascii_lowercase(),
+        .into_iter()
+        .map(|c| match c.to_ascii_lowercase() {
+            's' | '\u{17F}' if long_s => FOLDS_OUTSIDE_ASCII,
+            'k' | '\u{212A}' if kelvin => FOLDS_OUTSIDE_ASCII,
+            c => c,
         })
         .collect();
     let count = folded.len();

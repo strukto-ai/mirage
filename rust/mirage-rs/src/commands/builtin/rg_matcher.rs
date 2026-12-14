@@ -2761,6 +2761,22 @@ mod tests {
     }
 
     #[test]
+    fn a_cut_caseless_hint_keeps_its_alternatives_whole_words() {
+        let program = rg_matcher::Program::with_options(
+            &["key|x".to_owned()],
+            rg_matcher::Options {
+                ignore_case: true,
+                whole_word: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let hints = program.required_terms.unwrap();
+        assert!(hints.whole_word, "{:?}", hints.texts);
+        assert!(!hints.texts.contains(&"ey".to_owned()), "{:?}", hints.texts);
+    }
+
+    #[test]
     fn caseless_backend_hints_collapse_before_the_query_limit() {
         for (pattern, options, expected) in [
             (
@@ -2838,12 +2854,28 @@ mod tests {
                     ignore_case: true,
                     ..Default::default()
                 },
-                Some((vec!["needle"], false)),
+                Some((vec!["needles"], false)),
+            ),
+            (
+                "[Tt]est",
+                rg_matcher::Options {
+                    whole_word: true,
+                    ..Default::default()
+                },
+                Some((vec!["test"], true)),
             ),
             (
                 "(?i:^alpha[bc].*$)",
                 rg_matcher::Options::default(),
-                Some((vec!["alphab", "alphac"], false)),
+                Some((vec!["alpha"], false)),
+            ),
+            (
+                "needled[0-9]",
+                rg_matcher::Options {
+                    ignore_case: true,
+                    ..Default::default()
+                },
+                Some((vec!["needled"], false)),
             ),
             ("(?i:alpha|.*)", rg_matcher::Options::default(), None),
             ("(?i:alphaΣ)", rg_matcher::Options::default(), None),
