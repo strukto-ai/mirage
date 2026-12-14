@@ -162,18 +162,6 @@ jobs:
           --health-start-interval 1s
           --health-timeout 5s
           --health-retries 10
-      mongodb:
-        # MongoDB 8 refuses to start on the runners' kernel 6.19+ (SERVER-121912).
-        image: mongo:7.0
-        ports:
-          - 27017:27017
-        options: >-
-          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping:1}).ok'"
-          --health-interval 10s
-          --health-start-period 60s
-          --health-start-interval 1s
-          --health-timeout 5s
-          --health-retries 10
 
     steps:
       - uses: actions/checkout@v7
@@ -241,6 +229,7 @@ jobs:
         uses: ./.github/actions/setup-node-pnpm
         with:
           node-version: "24"
+          build-wasm: "false"
 
       - name: Install the fakes' dependencies
         working-directory: typescript
@@ -250,7 +239,6 @@ jobs:
         working-directory: python
         env:
           REDIS_URL: redis://localhost:6379/0
-          MONGODB_URI: mongodb://localhost:27017
           # The SQL stores' and the sql mount's Postgres legs; each test makes
           # a database of its own (tests/fixtures/postgres.py).
           POSTGRES_DSN: postgres://mirage:mirage@localhost:5432/mirage_test
@@ -456,11 +444,21 @@ jobs:
             tests/runtime/test_conformance.py tests/runtime/test_binding.py \
             -m runtime_assets -v --no-cov
 
+      # Each venv gets an independent resolution and install. Build the
+      # abi3 wheel once, as in Test (Install), across all six installs.
+      - name: Build the wheel for isolated installs
+        working-directory: python
+        run: |
+          uv build --wheel --out-dir "$RUNNER_TEMP/wheel"
+          wheels=("$RUNNER_TEMP"/wheel/mirage_ai-*.whl)
+          test -f "${wheels[0]}"
+          echo "MIRAGE_WHEEL=${wheels[0]}" >> "$GITHUB_ENV"
+
       - name: Install base package without the monty extra
         working-directory: python
         run: |
           uv venv .venv-nomonty
-          uv pip install --python .venv-nomonty/bin/python .
+          uv pip install --python .venv-nomonty/bin/python "$MIRAGE_WHEEL"
 
       - name: Verify pydantic-monty is absent
         working-directory: python
@@ -524,7 +522,7 @@ jobs:
           for pair in pydantic-ai:mirage.agents.pydantic_ai openai:mirage.agents.openai_agents; do
             extra=${pair%%:*} module=${pair#*:}
             uv venv ".venv-iso-$extra"
-            uv pip install --python ".venv-iso-$extra/bin/python" ".[$extra]"
+            uv pip install --python ".venv-iso-$extra/bin/python" "mirage-ai[$extra] @ file://${MIRAGE_WHEEL}"
             if ".venv-iso-$extra/bin/python" -c "import deepagents" 2>/dev/null; then
               echo "FAIL: deepagents should not be installed for extra=$extra"
               exit 1
@@ -557,8 +555,8 @@ jobs:
           HERMES_PYTHON="$RUNNER_TEMP/hermes/.venv/bin/python"
           # hermes resolves a plugin inside its own locked versions, so a pin mirage-ai cannot meet fails here.
           uv export --frozen --project "$RUNNER_TEMP/hermes" --all-extras --no-hashes --no-emit-project -o "$RUNNER_TEMP/hermes-pins.txt"
-          # tests/conftest.py imports simworld, a dev dependency of python/ that an install of `.` leaves out.
-          uv pip install --python "$HERMES_PYTHON" -c "$RUNNER_TEMP/hermes-pins.txt" . ../world/python pytest
+          # tests/conftest.py imports simworld, a dev dependency the wheel leaves out.
+          uv pip install --python "$HERMES_PYTHON" -c "$RUNNER_TEMP/hermes-pins.txt" "$MIRAGE_WHEEL" ../world/python pytest
           "$HERMES_PYTHON" -c "import agent.terminal_env_provider, tools.environments.base, mirage.agents.hermes"
           "$HERMES_PYTHON" - <<'PY'
           import importlib.util
@@ -595,12 +593,12 @@ jobs:
           PYTHONSAFEPATH: "1"
         run: |
           uv venv .venv-openenv
-          uv pip install --python .venv-openenv/bin/python . ../world/python "openenv==$OPENENV_VERSION" pytest pytest-asyncio
+          uv pip install --python .venv-openenv/bin/python "$MIRAGE_WHEEL" ../world/python "openenv==$OPENENV_VERSION" pytest pytest-asyncio
           # The tests skip on a failed import, so a broken install fails here instead.
           .venv-openenv/bin/python -c "import openenv.core.env_server.mcp_types, openenv.core.rubrics, fastmcp"
           .venv-openenv/bin/python -m pytest tests/environments/openenv -p no:cacheprovider -rs
           uv venv .venv-antigravity
-          uv pip install --python .venv-antigravity/bin/python . ../world/python "google-antigravity==$ANTIGRAVITY_VERSION" pytest pytest-asyncio
+          uv pip install --python .venv-antigravity/bin/python "$MIRAGE_WHEEL" ../world/python "google-antigravity==$ANTIGRAVITY_VERSION" pytest pytest-asyncio
           .venv-antigravity/bin/python -c "import google.antigravity.tools.tool_runner"
           .venv-antigravity/bin/python -m pytest tests/agents/antigravity -p no:cacheprovider -rs
 

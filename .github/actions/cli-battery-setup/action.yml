@@ -44,6 +44,7 @@ runs:
       uses: ./.github/actions/setup-node-pnpm
       with:
         node-version: "24"
+        build-wasm: "false"
 
     # `integ` is a pnpm workspace member, so this install is what creates
     # integ/node_modules: state_store.sh and index_store.sh need `pnpm exec tsx`

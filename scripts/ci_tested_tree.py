@@ -289,10 +289,16 @@ def look() -> list[str]:
         "origin",
         before,
     )
-    moved = (
-        output_of(
-            "git", "diff", "--name-only", before, "HEAD", "--", *NO_SKIP_PATHS
+    paths: tuple[str, ...] = NO_SKIP_PATHS
+    if workflow == ".github/workflows/test_rust.yml":
+        # Only main saves the Rust test job's dependency cache.
+        paths += (
+            "rust/Cargo.lock",
+            "rust/ast-grep/Cargo.lock",
+            "rust/rust-toolchain.toml",
         )
+    moved = (
+        output_of("git", "diff", "--name-only", before, "HEAD", "--", *paths)
         .decode()
         .split()
     )

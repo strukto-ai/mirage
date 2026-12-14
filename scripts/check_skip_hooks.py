@@ -22,6 +22,10 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / ".pre-commit-config.yaml"
 SETTER = ".github/workflows/pre-commit.yml"
+PYTHON_TABLES = "./python/.venv/bin/python scripts/gen_doc_tables.py"
+TYPESCRIPT_TABLES = (
+    "node --experimental-strip-types typescript/scripts/gen-doc-tables.ts"
+)
 
 # A hook skipped as a duplicate, and the command that has to still be
 # there for that to stay true: deleting the knip step would otherwise
@@ -39,6 +43,20 @@ REPLACEMENTS = {
         "pnpm -r --no-bail typecheck",
     ),
     "ts-knip": (".github/workflows/test_typescript.yml", "pnpm exec knip"),
+    "vfs-md-parity": (
+        SETTER,
+        "./python/.venv/bin/python scripts/check_vfs_md_parity.py --selftest",
+    ),
+    "doc-tables-python": (
+        SETTER,
+        f"{PYTHON_TABLES} --selftest",
+        f"{PYTHON_TABLES} --check",
+    ),
+    "doc-tables-typescript": (
+        SETTER,
+        f"{TYPESCRIPT_TABLES} --selftest",
+        f"{TYPESCRIPT_TABLES} --check",
+    ),
 }
 
 # Skipped for a reason other than duplication, so no replacement is owed:
@@ -112,7 +130,11 @@ def covering_job(path: Path, command: str) -> str | None:
     """
     workflow: dict[str, Any] = yaml.safe_load(path.read_text())
     for name, job in workflow.get("jobs", {}).items():
-        if any(runs_command(step, command) for step in job.get("steps", [])):
+        if any(
+            runs_command(step, command)
+            and (path != ROOT / SETTER or "if" not in step)
+            for step in job.get("steps", [])
+        ):
             return str(name)
     return None
 
@@ -149,28 +171,25 @@ def missing_replacement(hook_id: str) -> str | None:
             f"NO_REPLACEMENT in {Path(__file__).name}. Say which "
             f"workflow runs it instead, or why nothing needs to."
         )
-    workflow, command = REPLACEMENTS[hook_id]
+    workflow, *commands = REPLACEMENTS[hook_id]
     path = ROOT / workflow
     if not path.exists():
         return f"is skipped for {workflow}, which no longer exists"
-    job = covering_job(path, command)
-    if job is None:
-        return (
-            f"is skipped because {workflow} runs {command!r}, and no "
-            f"step there runs it any more"
-        )
-    gated = gated_jobs(path)
+    gated = {"pre-commit"} if workflow == SETTER else gated_jobs(path)
     if not gated:
         return (
             f"is skipped for {workflow}, which no longer has a gate job "
             f"naming what it requires, so nothing there blocks a merge"
         )
-    if job not in gated:
-        return (
-            f"is skipped because {workflow} runs {command!r}, which now "
-            f"sits in job {job!r} -- a job that workflow's gate does not "
-            f"require, so a failure there no longer blocks a merge"
-        )
+    for command in commands:
+        job = covering_job(path, command)
+        if job is None:
+            return f"needs a step in {workflow} that runs {command!r}"
+        if job not in gated:
+            return (
+                f"is skipped because {workflow} runs {command!r}, which now "
+                f"sits in job {job!r} outside the required jobs"
+            )
     return None
 
 
