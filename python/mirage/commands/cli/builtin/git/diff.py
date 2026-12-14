@@ -245,7 +245,7 @@ async def diff(
             parsed = replace(parsed, work_tree=True)
         else:
             before, after = old or {}, new
-    return _compared(
+    return compared(
         repo,
         location,
         replace(
@@ -268,7 +268,7 @@ def _same_as_index(index: Tree, work: Tree) -> frozenset[bytes]:
     )
 
 
-def _compared(
+def compared(
     repo: BaseRepo,
     location: RepoLocation,
     parsed: DiffFlags,
@@ -474,7 +474,7 @@ async def diff_files(
     )
     before = shown_entries(repo, staged_entries(state))
     unmerged = _unmerged_sides(repo, location, state, patterns, before, after)
-    return _compared(
+    return compared(
         repo,
         location,
         replace(parsed, pathspecs=patterns, work_tree=True, unmerged=unmerged),
@@ -518,7 +518,7 @@ async def diff_index(
     state = await read_index(vfs, location.gitdir)
     staged = shown_entries(repo, staged_entries(state))
     if cached:
-        return _compared(
+        return compared(
             repo,
             location,
             replace(parsed, pathspecs=patterns),
@@ -530,7 +530,7 @@ async def diff_index(
     )
     if fl.as_bool("m"):
         after = {**staged, **after}
-    return _compared(
+    return compared(
         repo,
         location,
         replace(

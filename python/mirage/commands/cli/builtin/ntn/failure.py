@@ -141,12 +141,16 @@ async def guarded(
         tuple[ByteSource | None, IOResult]: the verb's own output, or the
             rendered failure.
     """
-    if ctx.spec and "--json" in ctx.argv and "--plain" in ctx.argv:
+    if ctx.spec:
         fl = FlagView(ctx.flags, ctx.spec)
         names = fl.typed_order(*spec_flag_names(ctx.spec))
-        used = ["--" + name.replace("_", "-") for name in names]
-        modes = [flag for flag in used if flag in ("--json", "--plain")]
+        modes = [
+            "--" + name
+            for name in names
+            if name in ("json", "plain") and fl.as_bool(name)
+        ]
         if len(modes) == 2:
+            used = ["--" + name.replace("_", "-") for name in names]
             verbs = ctx.argv[:1] if ctx.spec.name == "whoami" else ctx.argv[:2]
             prog = " ".join((ctx.cli_name or "ntn", *verbs))
             error = clap_conflict(

@@ -5875,6 +5875,20 @@
         "stdout": "1\t1\tf\n2\t2\tf\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "git_grep_only_matching_overlaps",
+      "seq": 567681,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "(git init -q -b main /repo/overlap && cd /repo/overlap && printf 'abababa\\n' > f && git add f && git grep -on --column -e '^ab' -e baba && git grep -on --column -e baba -e '^a' -e '^ab' && git grep -o -e '^' -e b -- f; echo $?); rm -rf /repo/overlap",
+      "expect": {
+        "exit": 0,
+        "stdout": "f:1:1:ab\nf:1:3:baba\nf:1:1:ab\nf:1:3:baba\n0\n",
+        "stderr": ""
+      }
     }
   ]
 }

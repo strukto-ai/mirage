@@ -79,9 +79,26 @@
       "targets": [
         "ram",
         "disk",
-        "opfs"
+        "redis",
+        "opfs",
+        "s3",
+        "gridfs",
+        "s3-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
       ],
-      "command": "mkdir -p /data/quiet-csplit; cd /data/quiet-csplit; printf 'left\\nright\\n' > input; csplit -q input 2; cat xx00 xx01",
+      "command": "(mkdir -p /data/quiet-csplit && printf 'left\\nright\\n' > /data/quiet-csplit/input && cd /data/quiet-csplit && csplit -q input 2; cat xx00 xx01)",
       "expect": {
         "exit": 0,
         "stdout": "left\nright\n",

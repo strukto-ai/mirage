@@ -30,6 +30,7 @@ from mirage.commands.cli.builtin.git.dates import (
     parse_date_mode,
     show_date,
 )
+from mirage.commands.cli.builtin.git.diff import compared
 from mirage.commands.cli.builtin.git.diff_output import (
     DiffFlags,
     changed_entries,
@@ -38,12 +39,9 @@ from mirage.commands.cli.builtin.git.diff_output import (
     commit_output,
     commit_shown,
     commit_sides,
-    compare,
     entries,
-    filtered,
     parse_diff_flags,
     renames_enabled,
-    render_changes,
     shows,
 )
 from mirage.commands.cli.builtin.git.errors import (
@@ -460,28 +458,12 @@ async def _second_tree(
 
 
 def _two_trees(
-    repo: BaseRepo,
-    first: str,
-    second: str,
-    parsed: DiffFlags,
-    recursive: bool,
-) -> list[Side]:
+    repo: BaseRepo, first: str, second: str, recursive: bool
+) -> Side:
     left, right = tree_id(repo, first), tree_id(repo, second)
     if recursive:
-        return [changed_entries(repo, left, right, parsed.pathspecs)]
-    return [
-        (
-            entries(repo, left, recursive, parsed.pathspecs),
-            entries(repo, right, recursive, parsed.pathspecs),
-        )
-    ]
-
-
-def _trees_output(
-    repo: BaseRepo, side: Side, parsed: DiffFlags
-) -> tuple[bytes, bool]:
-    rows = compare(repo, side[0], side[1], parsed.renames)
-    return render_changes(repo, rows, parsed), bool(filtered(rows, parsed))
+        return changed_entries(repo, left, right)
+    return entries(repo, left, recursive), entries(repo, right, recursive)
 
 
 async def diff_tree(
@@ -530,19 +512,9 @@ async def diff_tree(
     recursive = fl.as_bool("r") or parsed.patch
     if second is not None:
         pair = await asyncio.to_thread(
-            _two_trees, repo, first, second, parsed, recursive
+            _two_trees, repo, first, second, recursive
         )
-
-        async def render_trees(shown: list[Delta]) -> ByteSource | None:
-            body, differs = await asyncio.to_thread(
-                _trees_output, repo, shown_sides(shown, 1)[0], parsed
-            )
-            if report and differs:
-                trees_io.exit_code = 1
-            return None if quiet else body or None
-
-        trees_io = IOResult(rows=Rows(deltas(location, pair), render_trees))
-        return None, trees_io
+        return compared(repo, location, parsed, pair, fl)
     found = await asyncio.to_thread(resolve_object, repo, first)
     if isinstance(found, Tree):
         return None, IOResult(

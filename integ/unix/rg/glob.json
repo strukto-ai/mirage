@@ -177,9 +177,25 @@
       "targets": [
         "ram",
         "disk",
-        "opfs"
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
       ],
-      "command": "mkdir -p /data/rg-not; cd /data/rg-not; echo hit > a.txt; echo hit > b.log; rg --files -G '*.log'; rg --files --glob-not='!*.log'; rg --files -g '*.txt' -G '*.txt'; echo rc=$?; rg --files -G '*.txt' -g '*.txt'",
+      "command": "(mkdir -p /data/rg-not && echo hit > /data/rg-not/a.txt && cd /data/rg-not && echo hit > b.log; rg --files -G '*.log'; rg --files --glob-not='!*.log'; rg --files -g '*.txt' -G '*.txt'; echo rc=$?; rg --files -G '*.txt' -g '*.txt')",
       "expect": {
         "exit": 0,
         "stdout": "a.txt\nb.log\nrc=1\na.txt\n",

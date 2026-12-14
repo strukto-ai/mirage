@@ -57,6 +57,7 @@ from mirage.errors import classify  # noqa: E402
 from mirage.execution.process.types import ProcessState  # noqa: E402
 from mirage.fuse.fs import MirageFS  # noqa: E402
 from mirage.mount.core import MountCore  # noqa: E402
+from mirage.observe.context import revision_for  # noqa: E402
 from mirage.observe.record import OpRecord  # noqa: E402
 from mirage.policy import Policy  # noqa: E402
 from mirage.policy.constants import METADATA_OPS  # noqa: E402
@@ -761,11 +762,21 @@ async def _ensure_mongo() -> None:
 class ShortcutRAMVFS(RAMVFS):
     """RAM content exposed through real optional VFS shortcut operations."""
 
-    caches_reads = True
-
-    def __init__(self) -> None:
+    def __init__(self, search_covers_tree: bool) -> None:
         super().__init__()
+        self.search_covers_tree = search_covers_tree
+        self.caches_reads = not search_covers_tree
         self.asked: list[str] = []
+
+    async def read(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> bytes:
+        # For this fixture the revision token is the saved file content.
+        # All shortcut operations see only the current version.
+        saved = revision_for(path.virtual)
+        if saved is None:
+            return await super().read(path, offset, size)
+        return saved.encode()[offset : None if size is None else offset + size]
 
     def _body(self, name: str, path: PathSpec) -> bytes:
         self.asked.append(name)
@@ -896,7 +907,7 @@ class FailingRAMVFS(RAMVFS):
 async def _build_vfs(spec: dict[str, Any], run_id: str) -> Any:
     kind = spec["vfs"]
     if kind == "shortcuts":
-        return ShortcutRAMVFS()
+        return ShortcutRAMVFS(spec.get("search_covers_tree", False))
     if kind == "sizeless":
         return SizelessRAMVFS()
     if kind == "ram":
@@ -1093,6 +1104,9 @@ async def _build_workspace(world: dict[str, Any], run_id: str) -> Workspace:
         )
     # A seed is a file the backend already holds, not one the case wrote.
     await ws.cache.clear()
+    for prefix, spec in mount_specs.items():
+        for name, content in spec.get("pinned_files", {}).items():
+            ws.mount(prefix).revisions[norm(f"{prefix}/{name}")] = content
     return ws
 
 

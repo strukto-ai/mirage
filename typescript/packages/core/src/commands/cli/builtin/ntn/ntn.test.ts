@@ -153,7 +153,7 @@ describe('ntn tree', () => {
   })
 })
 
-async function checkInvalidApiOptions(notion: NotionWorkspace): Promise<void> {
+async function checkInvalidOptions(notion: NotionWorkspace): Promise<void> {
   const ws = new Workspace({})
   try {
     ws.registerCli('ntn', NTN, { ...notion.config() })
@@ -170,6 +170,9 @@ async function checkInvalidApiOptions(notion: NotionWorkspace): Promise<void> {
       expect(result.exitCode).toBe(2)
     }
     expect((await ws.shell('ntn api help')).exitCode).toBe(0)
+    const edit = await ws.shell(`ntn pages edit --json --plai ${TOP} --content X`)
+    expect(edit.exitCode).toBe(2)
+    expect(edit.stderrText).toContain("'--json' cannot be used with '--plain'")
     expect(await notion.run.requests()).toEqual([])
   } finally {
     await ws.close()
@@ -458,7 +461,7 @@ describe('ntn verbs', () => {
   })
 
   it('api infers the method and strips the version prefix from the path', async () => {
-    await checkInvalidApiOptions(notion)
+    await checkInvalidOptions(notion)
     await api(notion.accessor(), [], ['v1/users/me'], context())
     await api(notion.accessor(), [], ['v1/search', 'query=Roadmap'], context())
     await api(notion.accessor(), [], [`v1/blocks/${TOP}/children`, 'page_size==1'], context())

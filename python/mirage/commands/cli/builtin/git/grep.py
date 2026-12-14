@@ -223,27 +223,51 @@ def parse_flags(
 
 async def _matches(line: str, flags: GrepFlags) -> list[Span]:
     found: list[Span] = []
-    for pattern in flags.patterns:
-        if flags.only or flags.whole_word:
-            for groups in await pattern.all(line):
-                span = groups[0]
-                if span and (not flags.whole_word or span[0] != span[1]):
-                    found.append(span)
-                    if not flags.only:
-                        break
-        else:
-            hit = await pattern.search(line)
-            if hit and hit[0] is not None:
-                found.append(hit[0])
-        if found and not (flags.only or flags.column):
-            break
-    if len(flags.patterns) > 1 and len(found) > 1:
-        found.sort(key=_span_order)
-    return found
-
-
-def _span_order(span: Span) -> tuple[int, int]:
-    return span[0], -span[1]
+    fragments = flags.only and not (
+        flags.count or flags.listing or flags.quiet
+    )
+    if (fragments or flags.whole_word) and len(flags.patterns) == 1:
+        for groups in await flags.patterns[0].all(line):
+            span = groups[0]
+            if span is None or (flags.whole_word and span[0] == span[1]):
+                continue
+            found.append(span)
+            if not fragments or span[0] == span[1]:
+                break
+        return found
+    at = 0
+    while True:
+        best: Span | None = None
+        for pattern in flags.patterns:
+            hit = await pattern.search(line, at)
+            span = hit[0] if hit else None
+            if span and flags.whole_word and span[0] == span[1]:
+                span = next(
+                    (
+                        match
+                        for groups in await pattern.all(line)
+                        if (match := groups[0])
+                        and match[0] >= at
+                        and match[0] < match[1]
+                    ),
+                    None,
+                )
+            if span is None:
+                continue
+            if not (fragments or flags.column):
+                return [span]
+            if (
+                best is None
+                or span[0] < best[0]
+                or (span[0] == best[0] and span[1] > best[1])
+            ):
+                best = span
+        if best is None:
+            return found
+        found.append(best)
+        if not fragments or best[0] == best[1] or best[1] == len(line):
+            return found
+        at = best[1]
 
 
 def _row(
@@ -359,7 +383,7 @@ async def searched(
         if flags.only:
             end = 0
             for start, stop in spans or ():
-                if start < end or start == stop:
+                if start == stop:
                     continue
                 fragment = from_byte_view(line[start:stop], flags.utf8)
                 rows.extend(_row(flags, name, mark, number, fragment, column))

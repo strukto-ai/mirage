@@ -163,7 +163,7 @@ async def test_context_closes_the_live_api_session(
 
 
 @pytest.mark.asyncio
-async def test_invalid_api_options_never_reach_notion(notion_workspace):
+async def test_invalid_options_never_reach_notion(notion_workspace):
     with Workspace({}) as ws:
         ws.register_cli("ntn", NTN, notion_workspace.config())
         for args in (
@@ -178,6 +178,12 @@ async def test_invalid_api_options_never_reach_notion(notion_workspace):
             result = await ws.shell(f"ntn api {args}")
             assert result.exit_code == 2
         assert (await ws.shell("ntn api help")).exit_code == 0
+        edit = await ws.shell(
+            f"ntn pages edit --json --plai {TOP} --content X"
+        )
+        assert edit.exit_code == 2
+        stderr = await materialize(edit.stderr)
+        assert b"'--json' cannot be used with '--plain'" in stderr
         assert await notion_workspace.run.requests() == []
 
 

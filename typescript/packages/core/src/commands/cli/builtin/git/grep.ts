@@ -159,27 +159,40 @@ function parseFlags(
 
 async function matches(line: string, flags: GrepFlags, signal?: AbortSignal): Promise<Span[]> {
   const found: Span[] = []
-  for (const pattern of flags.patterns) {
-    if (flags.only || flags.wholeWord) {
-      for (const groups of await pattern.all(line, signal)) {
-        const span = groups[0]
-        if (span && (!flags.wholeWord || span[0] !== span[1])) {
-          found.push(span)
-          if (!flags.only) break
+  const fragments = flags.only && !(flags.count || flags.listing || flags.quiet)
+  const single = flags.patterns.length === 1 ? flags.patterns[0] : undefined
+  if ((fragments || flags.wholeWord) && single) {
+    for (const groups of await single.all(line, signal)) {
+      const span = groups[0]
+      if (!span || (flags.wholeWord && span[0] === span[1])) continue
+      found.push(span)
+      if (!fragments || span[0] === span[1]) break
+    }
+    return found
+  }
+  let at = 0
+  for (;;) {
+    let best: Span | undefined
+    for (const pattern of flags.patterns) {
+      let span = (await pattern.search(line, at, signal))?.[0]
+      if (span && flags.wholeWord && span[0] === span[1]) {
+        span = null
+        for (const [match] of await pattern.all(line, signal)) {
+          if (match && match[0] >= at && match[0] < match[1]) {
+            span = match
+            break
+          }
         }
       }
-    } else {
-      const hit = await pattern.search(line, 0, signal)
-      if (hit?.[0]) found.push(hit[0])
+      if (!span) continue
+      if (!(fragments || flags.column)) return [span]
+      if (!best || span[0] < best[0] || (span[0] === best[0] && span[1] > best[1])) best = span
     }
-    if (found.length && !(flags.only || flags.column)) break
+    if (!best) return found
+    found.push(best)
+    if (!fragments || best[0] === best[1] || best[1] === line.length) return found
+    at = best[1]
   }
-  if (flags.patterns.length > 1 && found.length > 1) found.sort(spanOrder)
-  return found
-}
-
-function spanOrder(a: Span, b: Span): number {
-  return a[0] - b[0] || b[1] - a[1]
 }
 
 const NEWLINE = new Uint8Array([10])
@@ -278,7 +291,7 @@ async function searched(
     if (flags.only) {
       let end = 0
       for (const [start, stop] of spans ?? []) {
-        if (start < end || start === stop) continue
+        if (start === stop) continue
         const fragment = fromByteView(line.slice(start, stop), flags.utf8)
         rows.push(...row(flags, label, mark, number, fragment, column))
         if (column) column += fromByteView(line.slice(end, stop), flags.utf8).length

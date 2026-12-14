@@ -26,6 +26,7 @@ import { FlagView } from '../../../spec/flag_view.ts'
 import { AmbiguousArgumentError, GitError, UsageError } from './errors.ts'
 import type { CommitFacts, LogFormat } from './format.ts'
 import { decorations, displayed, prettyFormat } from './history.ts'
+import { compared } from './diff.ts'
 import {
   commitDeltas,
   commitEntry,
@@ -34,11 +35,8 @@ import {
   commitShown,
   changedEntries,
   commitSides,
-  compare,
   entries,
-  filtered,
   parseDiffFlags,
-  renderChanges,
   renamesEnabled,
   type DiffFlags,
 } from './diff_output.ts'
@@ -265,22 +263,11 @@ async function twoTrees(
   repo: Repo,
   first: string,
   second: string,
-  flags: DiffFlags,
   recursive: boolean,
-): Promise<Side[]> {
+): Promise<Side> {
   const [left, right] = [await treeId(repo, first), await treeId(repo, second)]
-  if (recursive) return [await changedEntries(repo, left, right, flags.pathspecs)]
-  return [
-    [
-      await entries(repo, left, recursive, flags.pathspecs),
-      await entries(repo, right, recursive, flags.pathspecs),
-    ],
-  ]
-}
-
-async function treesOutput(repo: Repo, side: Side, flags: DiffFlags): Promise<[string, boolean]> {
-  const rows = await compare(repo, side[0], side[1], flags.renames)
-  return [await renderChanges(repo, rows, flags), filtered(rows, flags).length > 0]
+  if (recursive) return changedEntries(repo, left, right)
+  return [await entries(repo, left, recursive), await entries(repo, right, recursive)]
 }
 
 /**
@@ -336,18 +323,8 @@ export async function diffTree(
   const flags = { ...parsed, pathspecs }
   const recursive = fl.asBool('r') || flags.patch
   if (second !== null) {
-    const pair = await twoTrees(repo, first, second, flags, recursive)
-    const renderTrees = async (shown: Delta[]): Promise<ByteSource | null> => {
-      const side = shownSides(shown, 1)[0] ?? [new Map(), new Map()]
-      const [body, differs] = await treesOutput(repo, side, flags)
-      if (report && differs) treesIo.exitCode = 1
-      if (quiet) return null
-      return body === '' ? null : encodeText(body)
-    }
-    const treesIo = new IOResult({
-      rows: { items: deltas(repo.location, pair), render: renderTrees },
-    })
-    return [null, treesIo]
+    const pair = await twoTrees(repo, first, second, recursive)
+    return compared(repo, flags, pair, fl)
   }
   const found = await resolveObject(repo, first)
   if (found.type === 'tree') {

@@ -39,8 +39,25 @@
       "seq": 19127321,
       "targets": [
         "ram",
+        "disk",
+        "redis",
         "opfs",
-        "disk"
+        "s3",
+        "gridfs",
+        "s3-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
       ],
       "command": "unzip -pd; echo rc=$?; unzip -p /data/absent.zip one.txt -d; echo rc=$?; unzip -p /data/absent.zip -x -d",
       "expect": {

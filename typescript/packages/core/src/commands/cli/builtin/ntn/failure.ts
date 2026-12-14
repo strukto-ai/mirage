@@ -111,17 +111,17 @@ export function guarded(fn: CLIVerbFn<NtnAccessor>): CLIVerbFn<NtnAccessor> {
     texts: string[],
     ctx: Context,
   ): Promise<CommandFnResult> => {
-    if (ctx.spec && ctx.argv?.includes('--json') && ctx.argv.includes('--plain')) {
+    if (ctx.spec) {
       const fl = new FlagView(ctx.flags, ctx.spec)
       const used: string[] = []
       const modes: string[] = []
       for (const name of fl.typedOrder(...specFlagNames(ctx.spec))) {
         const flag = '--' + name.replaceAll('_', '-')
         used.push(flag)
-        if (flag === '--json' || flag === '--plain') modes.push(flag)
+        if ((name === 'json' || name === 'plain') && fl.asBool(name)) modes.push(flag)
       }
       if (modes[0] && modes[1]) {
-        const verbs = ctx.argv.slice(0, ctx.spec.name === 'whoami' ? 1 : 2)
+        const verbs = ctx.argv?.slice(0, ctx.spec.name === 'whoami' ? 1 : 2) ?? []
         const prog = [ctx.cliName ?? 'ntn', ...verbs].join(' ')
         const error = clapConflict(prog, ctx.spec, modes[0], modes[1], used, texts.length)
         return [null, new IOResult({ stderr: ENC.encode(error), exitCode: CLAP_EXIT })]

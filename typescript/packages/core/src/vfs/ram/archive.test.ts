@@ -392,7 +392,7 @@ describe('zip / unzip', () => {
         PathSpec.fromStrPath('/a.txt'),
         PathSpec.fromStrPath('/sub/deep.txt'),
       ],
-      { j: true },
+      { junk_paths: true },
     )
     const { out } = await runCmd(RAM_UNZIP, vfs, [PathSpec.fromStrPath('/out.zip')], {
       args_l: true,
@@ -421,7 +421,7 @@ describe('zip / unzip', () => {
         dirSpec('/d/sub', 'sub/.'),
         dirSpec('/d/sub/b.txt', './sub/b.txt'),
       ],
-      { r: true, x: ['./sub/b.txt'] },
+      { recurse_paths: true, exclude: ['./sub/b.txt'] },
     )
     expect(DEC.decode(out)).toBe(
       '  adding: a.txt (stored 0%)\n  adding: sub/./ (stored 0%)\n  adding: sub/./b.txt (stored 0%)\n',
@@ -441,7 +441,7 @@ describe('zip / unzip', () => {
         dirSpec('/d/a.txt', 'a.txt'),
         dirSpec('/d/a.txt', 'a.txt'),
       ],
-      { r: true },
+      { recurse_paths: true },
     )
     expect(exitCode).toBe(0)
     expect(DEC.decode(out)).toBe('  adding: a.txt (stored 0%)\n')
@@ -458,13 +458,13 @@ describe('zip / unzip', () => {
       dirSpec('/d/sub/a.txt', 'sub/a.txt'),
       dirSpec('/d/a.txt', 'a.txt'),
     ]
-    const loud = await runCmd(RAM_ZIP, vfs, paths, { j: true })
+    const loud = await runCmd(RAM_ZIP, vfs, paths, { junk_paths: true })
     expect(loud.exitCode).toBe(16)
     expect(DEC.decode(loud.stderr)).toContain(
       '                     name in zip file repeated: a.txt\n' +
         '                     this may be a result of using -j\n',
     )
-    const quiet = await runCmd(RAM_ZIP, vfs, paths, { j: true, q: true })
+    const quiet = await runCmd(RAM_ZIP, vfs, paths, { junk_paths: true, quiet: true })
     expect(quiet.exitCode).toBe(16)
     expect(DEC.decode(quiet.stderr)).toBe(
       '\nzip error: Invalid command arguments (cannot repeat names in zip file)\n',
@@ -786,7 +786,7 @@ async function makeMulti(): Promise<RAMVFS> {
     RAM_ZIP,
     vfs,
     [PathSpec.fromStrPath('/m.zip'), dirSpec('/d', 'd'), PathSpec.fromStrPath('/b.txt')],
-    { r: true },
+    { recurse_paths: true },
   )
   return vfs
 }

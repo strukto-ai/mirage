@@ -200,7 +200,7 @@ function sameAsIndex(index: Tree, work: Tree): ReadonlySet<string> {
 }
 
 /** Answer one comparison: its rows, and exit 1 when asked whether anything differs. */
-function compared(
+export function compared(
   repo: Repo,
   flags: DiffFlags,
   sides: readonly [Tree, Tree],

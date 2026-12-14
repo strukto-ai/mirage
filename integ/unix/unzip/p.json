@@ -288,9 +288,26 @@
       "targets": [
         "ram",
         "disk",
-        "opfs"
+        "redis",
+        "opfs",
+        "s3",
+        "gridfs",
+        "s3-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
       ],
-      "command": "mkdir -p /data/unzip-c; cd /data/unzip-c; printf 'alpha\\r\\n' > a.txt; printf 'beta\\n' > b.txt; zip -q0 store.zip a.txt b.txt; rm a.txt b.txt; unzip -c store.zip a.txt; unzip -qc store.zip -x a.txt; unzip -qcaa store.zip a.txt; unzip -paa store.zip a.txt; unzip -qc store.zip missing; echo rc=$?; test ! -f a.txt && test ! -f b.txt",
+      "command": "(mkdir -p /data/unzip-c && printf 'alpha\\r\\n' > /data/unzip-c/a.txt && cd /data/unzip-c && printf 'beta\\n' > b.txt; zip -q0 store.zip a.txt b.txt; rm a.txt b.txt; unzip -c store.zip a.txt; unzip -qc store.zip -x a.txt; unzip -qcaa store.zip a.txt; unzip -paa store.zip a.txt; unzip -qc store.zip missing; echo rc=$?; test ! -f a.txt && test ! -f b.txt)",
       "expect": {
         "exit": 0,
         "stdout": "Archive:  store.zip\n extracting: a.txt                   \nalpha\r\n\nbeta\nalpha\nalpha\nrc=11\n",
