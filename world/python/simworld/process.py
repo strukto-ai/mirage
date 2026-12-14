@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import atexit
 import os
 import queue
 import subprocess
@@ -31,9 +32,11 @@ from simworld.constants import (
     STOP_SECONDS,
 )
 from simworld.run import Run
-from simworld.task import Task
 
 SERVER = Path(__file__).resolve().parent / "server" / "cli.mjs"
+RUNNING: dict[str, list["Sim"]] = {}
+RUNNING_LOCK = threading.Lock()
+STARTING: dict[str, threading.Lock] = {}
 
 
 def home() -> Path:
@@ -142,7 +145,8 @@ def end(
 
 
 class Sim:
-    """A sim this process started.
+    """A sim this process started. It is one server: it serves its
+    service's runs, and knows nothing of tasks.
 
     Args:
         service (str): the service it stands in for, as ``simworld list``
@@ -169,30 +173,66 @@ class Sim:
         """
         return Run(self.url, headers, name)
 
-    async def attach(
-        self, task: Task, headers: dict[str, str] | None = None
-    ) -> Run:
-        """Give ``task`` a run of this sim, named after the task, loaded
-        with the task's world for this sim's service; a service the task
-        names no world for gets one reset with none, an empty world.
-
-        Args:
-            task (Task): the task.
-            headers (dict[str, str] | None): what selects the tenant, as
-                the client under test sends it; none if None.
-        """
-        run = Run(self.url, headers or {}, task.name)
-        try:
-            await run.reset(**task.worlds.get(self.service, {}))
-        except BaseException:
-            await run.close(drop=False)
-            raise
-        return run
-
     async def stop(self) -> None:
         """End the sim; one still running ``STOP_SECONDS`` after it is
         asked is killed."""
+        forget(self)
         await asyncio.to_thread(end, self.process)
+
+
+def forget(sim: Sim) -> None:
+    """Take ``sim`` out of the sims this process runs.
+
+    Args:
+        sim (Sim): the sim, ending or ended.
+    """
+    with RUNNING_LOCK:
+        sims = RUNNING.get(sim.service, [])
+        if sim in sims:
+            sims.remove(sim)
+
+
+def running(service: str) -> Sim | None:
+    """The sim this process runs for ``service``: the first started of
+    those still running; None if there is none.
+
+    Args:
+        service (str): the service, as ``simworld list`` names it.
+    """
+    with RUNNING_LOCK:
+        for sim in RUNNING.get(service, []):
+            if sim.process.poll() is None:
+                return sim
+    return None
+
+
+def sim_for(service: str) -> Sim:
+    """The sim a task runs on for ``service``: the one this process runs
+    (:func:`running`), else one started now, which ends when this process
+    does. Blocks while it starts, so a task calls it on a thread; tasks
+    that need the same service at once start one sim.
+
+    Args:
+        service (str): the service, as ``simworld list`` names it.
+    """
+    with RUNNING_LOCK:
+        starting = STARTING.setdefault(service, threading.Lock())
+    with starting:
+        return running(service) or begin(service, 0, None, ())
+
+
+@atexit.register
+def end_all() -> None:
+    """End every sim this process still runs, when it exits: ask each,
+    then kill one still running ``STOP_SECONDS`` later."""
+    with RUNNING_LOCK:
+        sims = [sim for each in RUNNING.values() for sim in each]
+        RUNNING.clear()
+    for sim in sims:
+        if sim.process.poll() is None:
+            sim.process.terminate()
+    for sim in sims:
+        end(sim.process)
 
 
 def begin(
@@ -201,7 +241,9 @@ def begin(
     env: Mapping[str, str] | None,
     flags: Sequence[str],
 ) -> Sim:
-    """Start one sim and wait for the origin it announces.
+    """Start one sim and wait for the origin it announces. From then on
+    it is one of the sims this process runs (:func:`running`) until it
+    is stopped.
 
     A sim that exits before it announces fails at once, with its status;
     one still starting after ``START_SECONDS`` fails as slow, not as
@@ -253,7 +295,10 @@ def begin(
     except BaseException:
         end(process, reader)
         raise
-    return Sim(service, origin, process)
+    sim = Sim(service, origin, process)
+    with RUNNING_LOCK:
+        RUNNING.setdefault(service, []).append(sim)
+    return sim
 
 
 @contextmanager
@@ -278,6 +323,7 @@ def serve(
     try:
         yield sim
     finally:
+        forget(sim)
         end(sim.process)
 
 
@@ -295,6 +341,7 @@ def dropped(beginning: asyncio.Future[Sim]) -> None:
     """
     if not beginning.cancelled() and beginning.exception() is None:
         sim = beginning.result()
+        forget(sim)
         threading.Thread(target=end, args=(sim.process,)).start()
 
 
@@ -305,8 +352,10 @@ async def start(
     flags: Sequence[str] = (),
 ) -> Sim:
     """Start one sim, empty, and answer it once it has announced its
-    origin; its :meth:`Sim.stop` ends it. A world reaches it with a task
-    (:meth:`Sim.attach`) or a run's reset.
+    origin; its :meth:`Sim.stop` ends it. A world reaches it with a run's
+    reset, or a task's (:meth:`Task.start`), which runs on this sim while
+    it runs. A task starts the sims it needs on its own, so a caller
+    starts one here to choose its port or flags.
 
     A sim that exits before it announces fails at once, with its status;
     one still starting after ``START_SECONDS`` fails as slow, not as

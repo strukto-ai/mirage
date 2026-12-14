@@ -123,12 +123,12 @@ links to is read as if it sat there, so several worlds can share one tree.
 
 Four ways to give a sim a world:
 
-| Way              | How                                                                                                 |
-| ---------------- | --------------------------------------------------------------------------------------------------- |
-| A task           | `sim.attach(task)`: the caller reads the world, a folder or rows, and carries it in the run's reset |
-| Rows over HTTP   | `PUT /_world/rows` with `{"<table>": [rows]}`: no files, and other tables keep their rows           |
-| Its own disk     | `--fixture-root <root>` names `<root>/<service>/<name>/`, then `--fixture <name>` or `POST /reset`  |
-| The vendor's API | Start empty and create things as a client would, with the real SDK pointed at the sim               |
+| Way              | How                                                                                                |
+| ---------------- | -------------------------------------------------------------------------------------------------- |
+| A task           | `task.start()`: the caller reads each world, a folder or rows, and carries it in its run's reset   |
+| Rows over HTTP   | `PUT /_world/rows` with `{"<table>": [rows]}`: no files, and other tables keep their rows          |
+| Its own disk     | `--fixture-root <root>` names `<root>/<service>/<name>/`, then `--fixture <name>` or `POST /reset` |
+| The vendor's API | Start empty and create things as a client would, with the real SDK pointed at the sim              |
 
 ```bash
 pnpm run world serve mem0 --port 5102
@@ -174,35 +174,41 @@ import simworld
 
 
 async def main() -> None:
-    slack = await simworld.start("slack")
-    linear = await simworld.start("linear")
     task = simworld.Task(
         {
             "slack": "incident/slack",
-            "linear": {"world": {"issues": [{"id": "I1", "title": "Login fails"}]}},
+            "linear": {
+                "teams": [{"id": "T1", "key": "ENG"}],
+                "issues": [{"id": "I1", "teamId": "T1", "title": "Login fails"}],
+            },
         }
     )
-    runs = [await slack.attach(task), await linear.attach(task)]
-    await runs[0].answer_next("POST", "/api/chat.postMessage", 503)
-    for run in runs:
-        await run.close()
-    await slack.stop()
-    await linear.stop()
+    await task.start()
+    slack = task.run("slack")
+    print(slack.url)
+    await slack.answer_next("POST", "/api/chat.postMessage", 503)
+    await task.stop()
 ```
 
-`start` starts the sim's server, empty, and answers it once it listens:
-`url` is its origin, `service` its service, `run` makes a run of it and
-`stop` ends it. `serve` is the same sim as a `with` block, for a caller with
-no running loop, such as a pytest fixture.
+A `Task` is one unit of work: each service it uses, with the world it
+starts from, a folder or the rows themselves. Its `epoch`, `tenants` (by
+service) and `extras` (by service) go with each world, and `Task.read`
+reads one from a JSON file of the same keys, finding its folders from the
+file's own. `start` loads each world into a run of the task's own on that
+service's sim, named after the task: one request each,
+`POST /_run/<task>/reset` carrying the world, so a sim needs nothing on its
+own disk. A service this process runs no sim for gets one then, which later
+tasks share and which ends when the process exits. `run(service)` is the
+task's run on that sim, and its `url` is where the service's client points.
+`reset` puts every world back, and `stop` drops the task's runs and leaves
+the sims serving other tasks.
 
-A `Task` is one unit of work's worlds, by service. A string is a world's
-folder; an object is what a run's reset takes: `world` (a folder, or the
-rows themselves), `tenants`, `epoch` and `extras`. `Task.read` reads one
-from a JSON file, `{"name": ..., "worlds": {...}}`, finding its folders from
-the file's own. `attach` gives the task a run of the sim, named after the
-task on every sim, and loads it with the task's world for that service: one
-request, `POST /_run/<task>/reset` carrying the world, so the sim needs
-nothing on its own disk. A sim the task names no world for gets an empty one.
+A sim is one server, and knows nothing of tasks. `start` starts one, empty,
+and answers it once it listens: `url` is its origin, `service` its service,
+`run` makes a run of it and `stop` ends it. A task runs on a sim started
+this way, so start one to choose its port or flags. `serve` is the same sim
+as a `with` block, for a caller with no running loop, such as a pytest
+fixture.
 
 A `Run` is one run of a sim, a world of its own: `reset` (with `world=`, a
 folder or rows; with nothing, the run's world again), `replace_rows` and
@@ -215,19 +221,19 @@ Mirage checkout.
 ## From TypeScript
 
 ```ts
-import { Task, start } from '@struktoai/simworld/client'
+import { Task } from '@struktoai/simworld/client'
 
-const slack = await start('slack')
-const task = new Task({ slack: 'incident/slack' })
-const run = await slack.attach(task)
-await run.answerNext('POST', '/api/chat.postMessage', 503)
-await run.close()
-await slack.stop()
+const task = new Task({ slack: 'incident/slack' }, { name: 'incident' })
+await task.start()
+await task.run('slack').answerNext('POST', '/api/chat.postMessage', 503)
+await task.stop()
 ```
 
-The same calls and the same objects: `url`, `service`, `run`, `attach` and
-`stop`; a `Task` with `Task.read`; and a `Run` with `reset({ world })`,
-`replaceRows`, `addRows`, `rows`, `changeRows`, `removeRows` and `runClock`.
+The same calls and the same objects: a `Task` with `start`, `run`, `reset`,
+`stop` and `Task.read`, its name and settings in an options object; `start`
+and its sim with `url`, `service`, `run` and `stop`; and a `Run` with
+`reset({ world })`, `replaceRows`, `addRows`, `rows`, `changeRows`,
+`removeRows` and `runClock`.
 
 In both languages `command` answers the command line that serves a sim, for
 a caller that runs the process itself. A host inside this checkout can also

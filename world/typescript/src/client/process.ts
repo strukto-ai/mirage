@@ -17,9 +17,9 @@ import type { ChildProcess } from 'node:child_process'
 import { join, resolve } from 'node:path'
 import { ANNOUNCE_RE } from '../engine/announce.ts'
 import { rstripSlash } from '../engine/slash.ts'
+import type { Socket } from 'node:net'
 import { BUILT, CLI, PACKAGE, SRC, TSX } from '../paths.ts'
 import { Run } from './run.ts'
-import type { Task } from './task.ts'
 
 /** The environment variable a sim reads a bearer-token pattern from. */
 export const RUN_TOKEN_ENV = 'SIMWORLD_RUN_TOKEN_PATTERN'
@@ -28,6 +28,15 @@ export const RUN_TOKENS = '^run:(?<run>[^:]+):(?<tenant>[^:]+)$'
 // The seconds a sim has to announce its origin, and to end once it is asked.
 const START_SECONDS = 20
 const STOP_SECONDS = 5
+// The sims this process runs, by service, in the order they started: the
+// first of a service still running is the one a task runs on (`simFor`).
+const RUNNING = new Map<string, Sim[]>()
+// A start a task waits on, by service, so tasks that need a service at once
+// start one sim between them.
+const STARTING = new Map<string, Promise<Sim>>()
+// Every sim's process still running, each ended when this process exits.
+const CHILDREN = new Set<ChildProcess>()
+let endsWithProcess = false
 
 /** What `command` takes beyond the service and its fixture root. */
 export interface CommandOptions {
@@ -102,7 +111,10 @@ async function end(child: ChildProcess): Promise<void> {
   clearTimeout(limit)
 }
 
-/** A sim this process started. */
+/**
+ * A sim this process started. It is one server: it serves its service's runs,
+ * and knows nothing of tasks.
+ */
 export class Sim {
   /**
    * @param service the service it stands in for, as `simworld list` names it.
@@ -115,6 +127,11 @@ export class Sim {
     private readonly child: ChildProcess,
   ) {}
 
+  /** Whether the sim's process still runs. */
+  get running(): boolean {
+    return this.child.exitCode === null && this.child.signalCode === null
+  }
+
   /**
    * A run of this sim: a world of its own.
    *
@@ -126,39 +143,75 @@ export class Sim {
     return new Run(this.url, headers, name)
   }
 
-  /**
-   * Give `task` a run of this sim, named after the task, loaded with the
-   * task's world for this sim's service; a service the task names no world
-   * for gets one reset with none, an empty world.
-   *
-   * @param task the task.
-   * @param headers what selects the tenant, as the client under test sends it.
-   */
-  async attach(task: Task, headers: Record<string, string> = {}): Promise<Run> {
-    const run = new Run(this.url, headers, task.name)
-    await run.reset(task.worlds[this.service] ?? {})
-    return run
-  }
-
   /** End the sim; one still running 5 s after it is asked is killed. */
   stop(): Promise<void> {
+    forget(this)
     return end(this.child)
   }
 }
 
+// Take `sim` out of the sims this process runs.
+function forget(sim: Sim): void {
+  const sims = RUNNING.get(sim.service) ?? []
+  if (sims.includes(sim)) sims.splice(sims.indexOf(sim), 1)
+}
+
+// Make `sim` one this process runs, until it stops or exits, and end its
+// process when this one exits.
+function keep(sim: Sim, child: ChildProcess): void {
+  RUNNING.set(sim.service, [...(RUNNING.get(sim.service) ?? []), sim])
+  if (!endsWithProcess) process.once('exit', endAll)
+  endsWithProcess = true
+  CHILDREN.add(child)
+  child.once('exit', () => {
+    forget(sim)
+    CHILDREN.delete(child)
+  })
+}
+
+// Ask every sim still running to end, as this process exits. A listener on
+// `exit` runs no further turn of the loop, so it signals and goes.
+function endAll(): void {
+  for (const child of CHILDREN) child.kill()
+}
+
 /**
- * The sim a command line serves, once it has announced its origin.
+ * The sim a task runs on for `service`: the one this process runs, the first
+ * started of those still running, else one started now. One started here does
+ * not keep this process open, and ends when it exits. Tasks that need a
+ * service at once start one sim between them.
+ *
+ * @param service the service, as `simworld list` names it.
+ */
+export function simFor(service: string): Promise<Sim> {
+  const live = RUNNING.get(service)?.find((sim) => sim.running)
+  if (live !== undefined) return Promise.resolve(live)
+  const starting =
+    STARTING.get(service) ??
+    begin(service, command(service), {}, START_SECONDS, false).finally(() => {
+      STARTING.delete(service)
+    })
+  STARTING.set(service, starting)
+  return starting
+}
+
+/**
+ * The sim a command line serves, once it has announced its origin. From then
+ * on it is one of the sims this process runs (`simFor`) until it stops.
  *
  * @param service the service, for what a failure says.
  * @param line the program and its arguments, as `command` answers them.
  * @param env variables added to this process's own for the sim.
  * @param seconds how long it has to announce.
+ * @param holds whether the sim keeps this process open until it stops; one
+ *   that does not still ends when this process exits.
  */
 export async function begin(
   service: string,
   [program, args]: [string, string[]],
   env: Record<string, string> = {},
   seconds = START_SECONDS,
+  holds = true,
 ): Promise<Sim> {
   const child = spawn(program, args, {
     cwd: BUILT ? undefined : PACKAGE,
@@ -194,7 +247,13 @@ export async function begin(
     }
     child.stdout.removeAllListeners('data')
     child.stdout.resume()
-    return new Sim(service, origin, child)
+    if (!holds) {
+      child.unref()
+      ;(child.stdout as Socket).unref()
+    }
+    const sim = new Sim(service, origin, child)
+    keep(sim, child)
+    return sim
   } catch (err) {
     await end(child)
     throw err
@@ -205,8 +264,9 @@ export async function begin(
 
 /**
  * Start one sim, empty, and answer it once it has announced its origin; its
- * `stop` ends it. A world reaches it with a task (`Sim.attach`) or a run's
- * reset.
+ * `stop` ends it. A world reaches it with a run's reset, or a task's
+ * (`Task.start`), which runs on this sim while it runs. A task starts the sims
+ * it needs on its own, so a caller starts one here to choose its port or flags.
  *
  * A sim that exits before it announces fails at once, with its status; one
  * still starting after 20 s fails as slow, not as missing.

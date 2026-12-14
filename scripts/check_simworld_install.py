@@ -48,23 +48,29 @@ async function serving(service, check) {
 for (const service of process.argv.slice(2)) {
   await serving(service, (sim) => fetch(`${sim.url}/_world/health`))
 }
-await serving('trello', async (sim) => {
-  const world = join(mkdtempSync(join(tmpdir(), 'simworld-check-')), 'trello')
-  mkdirSync(world)
-  writeFileSync(join(world, 'workspaces.jsonl'), '{"id": "w1", "name": "team"}\\n')
-  const plan = '{"id": "b1", "workspaceId": "w1", "name": "Plan"}\\n'
-  writeFileSync(join(world, 'boards.jsonl'), plan)
-  const run = await sim.attach(new Task({ trello: world }))
-  await run.changeRows('boards', { id: 'b1' }, { name: 'Roadmap' })
-  const board = await run.call('GET', '/boards/b1')
-  await run.close()
-  if (board.name !== 'Roadmap') throw new Error(`the board is named ${board.name}`)
-})
+const world = join(mkdtempSync(join(tmpdir(), 'simworld-check-')), 'trello')
+mkdirSync(world)
+writeFileSync(join(world, 'workspaces.jsonl'), '{"id": "w1", "name": "team"}\\n')
+const plan = '{"id": "b1", "workspaceId": "w1", "name": "Plan"}\\n'
+writeFileSync(join(world, 'boards.jsonl'), plan)
+const task = new Task({ trello: world })
+await task.start()
+const run = task.run('trello')
+await run.changeRows('boards', { id: 'b1' }, { name: 'Roadmap' })
+const board = await run.call('GET', '/boards/b1')
+await task.stop()
+if (board.name !== 'Roadmap') throw new Error(`the board is named ${board.name}`)
 """
 
 TYPES_CHECK = """
 import { Run, Task, command, start } from '@struktoai/simworld/client'
-import type { ResetOptions, Sim, StartOptions, Where } from '@struktoai/simworld/client'
+import type {
+  ResetOptions,
+  Sim,
+  StartOptions,
+  TaskOptions,
+  Where,
+} from '@struktoai/simworld/client'
 
 const where: Where = { id: ['b1'], name: 'Plan' }
 const line: [string, string[]] = command('trello')
@@ -72,8 +78,11 @@ const options: StartOptions = { port: 0, env: { SIMWORLD_BIND_HOST: '127.0.0.1' 
 const starting: Promise<Sim> = start('trello', options)
 const made: Promise<Run> = starting.then((sim) => sim.run({}, 'named'))
 const reset: ResetOptions = { world: { boards: [] }, tenants: ['a'] }
-const task = new Task({ trello: 'worlds/trello', linear: reset }, 'named')
-const attached: Promise<Run> = starting.then((sim) => sim.attach(task))
+const reloaded = made.then((run) => run.reset(reset))
+const settings: TaskOptions = { name: 'named', tenants: { trello: ['a'] } }
+const task = new Task({ trello: 'worlds/trello', linear: { issues: [] } }, settings)
+const begun: Promise<void> = task.start()
+const own: Run = task.run('trello')
 const read: Promise<Task> = Task.read('task.json')
 const stopped: Promise<void> = starting.then((sim) => sim.stop())
 const url: Promise<string> = starting.then((sim) => sim.url)
@@ -82,7 +91,7 @@ const rows: Promise<Record<string, unknown>[]> = run.rows('boards', where)
 const changed: Promise<number> = run.changeRows('boards', where, { name: 'Roadmap' })
 // @ts-expect-error a table is named by text, which only the package's own types say
 void run.rows(7)
-void [line, made, stopped, url, rows, changed, attached, read]
+void [line, made, reloaded, stopped, url, rows, changed, begun, own, read]
 """
 
 PYTHON_CHECK = """
@@ -111,11 +120,12 @@ async def main() -> None:
     (world / "workspaces.jsonl").write_text('{"id": "w1", "name": "team"}\\n')
     plan = '{"id": "b1", "workspaceId": "w1", "name": "Plan"}\\n'
     (world / "boards.jsonl").write_text(plan)
-    with simworld.serve("trello") as sim:
-        run = await sim.attach(simworld.Task({"trello": world}))
-        await run.change_rows("boards", {"id": "b1"}, {"name": "Roadmap"})
-        board = await run.call("GET", "/boards/b1")
-        await run.close()
+    task = simworld.Task({"trello": world})
+    await task.start()
+    run = task.run("trello")
+    await run.change_rows("boards", {"id": "b1"}, {"name": "Roadmap"})
+    board = await run.call("GET", "/boards/b1")
+    await task.stop()
     assert board["name"] == "Roadmap", board
 
 

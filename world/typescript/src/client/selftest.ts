@@ -15,13 +15,14 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { begin, start } from './process.ts'
+import { begin, simFor, start } from './process.ts'
 import { Task } from './task.ts'
 import { documentOf } from './world.ts'
 
 // What a caller gets from `start`: a sim that answers until its `stop`, and a
-// failure that says why for one that never announced. And what a task gets
-// from `attach`: a run of its own on each sim, loaded with its world.
+// failure that says why for one that never announced. And what a task's
+// `start` does: a run of its own on each service's sim, loaded with its world,
+// on a sim this process runs or one it starts, which ends with this process.
 
 let checks = 0
 
@@ -151,27 +152,50 @@ async function worlds(root: string): Promise<string> {
     jsonl({ ...NOTE, contentPath: 'blobs/note.txt' }),
   )
   const task = join(root, 'task.json')
-  const named = { name: 'incident', worlds: { trello: 'trello', slack: { world: 'slack' } } }
+  const named = { name: 'incident', worlds: { trello: 'trello', slack: 'slack' } }
   await writeFile(task, JSON.stringify(named))
   return task
+}
+
+// How many runs the sim at `url` holds.
+async function runs(url: string): Promise<number> {
+  const res = await fetch(`${url}/_world/health`)
+  return ((await res.json()) as { runs: number }).runs
+}
+
+// What a task that must fail to start said, '' for one that started.
+async function startRefusal(task: Task): Promise<string> {
+  try {
+    await task.start()
+  } catch (err) {
+    return String(err)
+  }
+  await task.stop()
+  return ''
 }
 
 async function tasks(): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), 'simworld-task-'))
   const trello = await start('trello')
-  const slack = await start('slack')
   try {
+    const idle = await runs(trello.url)
     const task = await Task.read(await worlds(root))
-    const board = await trello.attach(task)
+    await task.start()
+    const board = task.run('trello')
     check(
-      'a task has a run on a sim, named after it',
+      'a task runs on the sim this process runs, named after the task',
       board.url === `${trello.url}/_run/incident`,
       board.url,
     )
     const rows = await board.rows('workspaces')
     check('its run holds the world of the folder', rows.length === 1, JSON.stringify(rows))
-    const chat = await slack.attach(task)
-    check('and on another sim, the same name', chat.url === `${slack.url}/_run/incident`, chat.url)
+    const chat = task.run('slack')
+    const slack = await simFor('slack')
+    check(
+      'and starts a sim for a service this process runs none for',
+      chat.url === `${slack.url}/_run/incident`,
+      chat.url,
+    )
     const [note] = await chat.rows<{ size: number; blob: string | null }>('files', { id: 'F1' })
     const bytes = Buffer.from(note?.blob ?? '', 'base64').toString('utf8')
     check(
@@ -180,39 +204,54 @@ async function tasks(): Promise<void> {
       JSON.stringify(note),
     )
     await board.replaceRows({ workspaces: [] })
-    await board.reset()
+    await task.reset()
+    check('a reset puts its world back', (await board.rows('workspaces')).length === 1)
+    await task.stop()
     check(
-      'a bare reset loads the run with its world again',
-      (await board.rows('workspaces')).length === 1,
+      'a stop drops its runs and leaves the sims serving',
+      (await runs(trello.url)) === idle && (await health(slack.url)) === 'slack',
     )
-    const inline = new Task({ trello: { world: { workspaces: [{ id: 'w2', name: 'ops' }] } } })
-    const listed = await (await trello.attach(inline)).rows<{ id: string }>('workspaces')
+    const quiet = await runs(slack.url)
+
+    const one = new Task({ mem0: { memories: [] } })
+    const two = new Task({ mem0: { memories: [] } })
+    await Promise.all([one.start(), two.start()])
+    check(
+      'tasks that start at once share one sim of a service',
+      one.run('mem0').origin === two.run('mem0').origin && one.name !== two.name,
+      `${one.run('mem0').origin} ${two.run('mem0').origin}`,
+    )
+    await one.stop()
+    await two.stop()
+
+    const inline = new Task({ trello: { workspaces: [{ id: 'w2', name: 'ops' }] } })
+    await inline.start()
+    const listed = await inline.run('trello').rows<{ id: string }>('workspaces')
     check(
       'rows written in a task load as its world',
       listed.map((row) => row.id).join() === 'w2',
       JSON.stringify(listed),
     )
-    const empty = await slack.attach(inline)
-    check(
-      'a service the task names no world for gets an empty one',
-      (await empty.rows('channels')).length === 0,
-    )
+    await inline.stop()
+
     await writeFile(
       join(root, 'slack', 'files.jsonl'),
       jsonl({ ...NOTE, contentPath: 'blobs/gone.txt' }),
     )
-    const missing = await slack
-      .attach(new Task({ slack: join(root, 'slack') }))
-      .then(() => '')
-      .catch((err: unknown) => String(err))
+    const missing = await startRefusal(
+      new Task({ trello: join(root, 'trello'), slack: join(root, 'slack') }),
+    )
     check(
-      "a row naming a file its world has not fails the attach as the caller's",
+      "a row naming a file its world has not fails the start as the caller's",
       missing.includes('-> 400') && missing.includes('blobs/gone.txt, a file its world has not'),
       missing,
     )
+    check(
+      'and leaves no run behind on any sim',
+      (await runs(trello.url)) === idle && (await runs(slack.url)) === quiet,
+    )
   } finally {
     await trello.stop()
-    await slack.stop()
     await rm(root, { recursive: true, force: true })
   }
 }

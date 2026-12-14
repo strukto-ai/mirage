@@ -13,7 +13,6 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-import base64
 import json
 import sys
 import threading
@@ -245,6 +244,24 @@ async def test_a_start_cancelled_midway_leaves_no_sim(
 
 
 @pytest.mark.asyncio
+async def test_a_started_sim_is_the_one_this_process_runs_until_it_stops() -> (
+    None
+):
+    first = await simworld.start("box")
+    second = await simworld.start("box")
+    try:
+        assert process.running("box") is first
+        await first.stop()
+        assert process.running("box") is second
+    finally:
+        await second.stop()
+    assert process.running("box") is None
+    with simworld.serve("box") as sim:
+        assert process.running("box") is sim
+    assert process.running("box") is None
+
+
+@pytest.mark.asyncio
 async def test_a_run_fills_an_empty_world_and_resets_it() -> None:
     memory = {
         "id": "mem-one",
@@ -321,66 +338,13 @@ async def test_a_run_reads_adds_changes_and_removes_rows() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_task_has_a_run_on_each_sim_loaded_with_its_world(
-    tmp_path: Path, chat: Path
-) -> None:
-    write_table(tmp_path / "board", "workspaces", {"id": "w1", "name": "team"})
-    worlds = {"trello": "board", "slack": {"world": "chat"}}
-    (tmp_path / "task.json").write_text(
-        json.dumps({"name": "incident", "worlds": worlds})
-    )
-    task = simworld.Task.read(tmp_path / "task.json")
-    with simworld.serve("trello") as board, simworld.serve("slack") as talk:
-        runs = [await board.attach(task), await talk.attach(task)]
-        try:
-            assert [run.url for run in runs] == [
-                f"{board.url}/_run/incident",
-                f"{talk.url}/_run/incident",
-            ]
-            [workspace] = await runs[0].rows("workspaces")
-            assert workspace["name"] == "team"
-            [note] = await runs[1].rows("files")
-            assert note["size"] == 19
-            assert base64.b64decode(note["blob"]) == b"hello from a world\n"
-        finally:
-            for run in runs:
-                await run.close()
-
-
-@pytest.mark.asyncio
-async def test_rows_in_a_task_load_as_its_world() -> None:
-    rows = {"workspaces": [{"id": "w2", "name": "ops"}]}
-    task = simworld.Task({"trello": {"world": rows}})
-    with simworld.serve("trello") as sim:
-        run = await sim.attach(task)
-        try:
-            listed = await run.rows("workspaces")
-            assert [row["id"] for row in listed] == ["w2"]
-        finally:
-            await run.close()
-
-
-@pytest.mark.asyncio
-async def test_a_service_the_task_names_no_world_for_gets_an_empty_one() -> (
-    None
-):
-    task = simworld.Task({"trello": {"world": {"workspaces": []}}})
-    with simworld.serve("slack") as sim:
-        run = await sim.attach(task)
-        try:
-            assert run.name == task.name
-            assert await run.rows("channels") == []
-        finally:
-            await run.close()
-
-
-@pytest.mark.asyncio
 async def test_a_bare_reset_loads_the_run_with_its_world_again(
     chat: Path,
 ) -> None:
     with simworld.serve("slack") as sim:
-        run = await sim.attach(simworld.Task({"slack": chat}))
+        run = sim.run({})
         try:
+            await run.reset(world=chat)
             await run.remove_rows("files")
             await run.reset()
             [note] = await run.rows("files")
@@ -394,9 +358,10 @@ async def test_a_snapshot_of_a_run_keeps_the_world_it_was_loaded_with(
     chat: Path,
 ) -> None:
     with simworld.serve("slack") as sim:
-        run = await sim.attach(simworld.Task({"slack": chat}, "first"))
+        run = sim.run({}, "first")
         other = sim.run({}, "second")
         try:
+            await run.reset(world=chat)
             taken = await run.call("GET", "/_world/runs/first/snapshot")
             assert "fixture" not in taken
             assert set(taken["world"]["files"]) == {"blobs/note.txt"}
@@ -416,8 +381,12 @@ async def test_a_world_naming_a_file_it_has_not_is_refused(
 ) -> None:
     write_table(chat, "files", {**NOTE, "contentPath": "blobs/gone.txt"})
     with simworld.serve("slack") as sim:
-        with pytest.raises(AssertionError, match="a file its world has not"):
-            await sim.attach(simworld.Task({"slack": chat}))
+        run = sim.run({})
+        try:
+            with pytest.raises(AssertionError, match="a file its world has"):
+                await run.reset(world=chat)
+        finally:
+            await run.close()
 
 
 @pytest.mark.asyncio
