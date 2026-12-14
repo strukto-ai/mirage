@@ -17,6 +17,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import type { RunSnapshot } from '../engine/types.ts'
 import { PACKAGE, SRC } from '../paths.ts'
 import { begin, simFor, start } from './process.ts'
 import { Task } from './task.ts'
@@ -25,7 +26,8 @@ import { documentOf } from './world.ts'
 // What a caller gets from `start`: a sim that answers until its `stop`, and a
 // failure that says why for one that never announced. And what a task's
 // `start` does: a run of its own on each service's sim, loaded with its world,
-// on a sim this process runs or one it starts, which ends with this process.
+// on a sim this process runs or one it starts, which ends with this process;
+// and what its snapshot holds, which a load puts back.
 
 let checks = 0
 
@@ -177,6 +179,17 @@ async function startRefusal(task: Task): Promise<string> {
   return ''
 }
 
+// What a task that must fail to load `snapshot` said, '' for one that loaded.
+async function loadRefusal(task: Task, snapshot: Record<string, RunSnapshot>): Promise<string> {
+  try {
+    await task.load(snapshot)
+  } catch (err) {
+    return String(err)
+  }
+  await task.stop()
+  return ''
+}
+
 async function tasks(): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), 'simworld-task-'))
   const trello = await start('trello')
@@ -209,12 +222,58 @@ async function tasks(): Promise<void> {
     await board.replaceRows({ workspaces: [] })
     await task.reset()
     check('a reset puts its world back', (await board.rows('workspaces')).length === 1)
+    const taken = await task.snapshot()
+    check(
+      "a task's snapshot holds each service's run",
+      Object.keys(taken).sort().join() === 'slack,trello' && taken.slack?.service === 'slack',
+      Object.keys(taken).join(),
+    )
+    await board.replaceRows({ workspaces: [] })
+    await task.load(taken)
+    check('a load puts the snapshot back', (await board.rows('workspaces')).length === 1)
     await task.stop()
     check(
       'a stop drops its runs and leaves the sims serving',
       (await runs(trello.url)) === idle && (await health(slack.url)) === 'slack',
     )
     const quiet = await runs(slack.url)
+
+    const fork = new Task({ trello: { workspaces: [] }, slack: { channels: [] } }, { name: 'fork' })
+    await fork.load(taken)
+    const forked = fork.run('trello')
+    check(
+      'a task not started starts from a snapshot',
+      (await forked.rows('workspaces')).length === 1 &&
+        fork.run('slack').url === `${slack.url}/_run/fork`,
+      forked.url,
+    )
+    await forked.replaceRows({ workspaces: [] })
+    await fork.reset()
+    check(
+      "and a reset puts back the snapshot's world, not its own",
+      (await forked.rows('workspaces')).length === 1,
+    )
+    await fork.stop()
+    const others = await loadRefusal(new Task({ trello: {} }), taken)
+    check(
+      'a snapshot of other services than the task has is refused',
+      others.includes('has worlds for trello; the snapshot is of slack, trello'),
+      others,
+    )
+    const broken = Object.fromEntries(
+      Object.entries(taken).map(([service, run]): [string, RunSnapshot] => [
+        service,
+        service === 'slack' ? { ...run, schema: '0'.repeat(64) } : run,
+      ]),
+    )
+    const unloaded = await loadRefusal(new Task({ trello: {}, slack: {} }), broken)
+    check(
+      'a task that fails to load leaves no run behind',
+      unloaded.includes('a snapshot of another slack schema') &&
+        (await runs(trello.url)) === idle &&
+        (await runs(slack.url)) === quiet,
+      unloaded,
+    )
 
     const one = new Task({ mem0: { memories: [] } })
     const two = new Task({ mem0: { memories: [] } })

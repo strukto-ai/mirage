@@ -121,11 +121,12 @@ Slack a file's bytes (`contentPath`) and mail its manifest
 it needs in its rows, so a run reads no file afterwards. A folder the world
 links to is read as if it sat there, so several worlds can share one tree.
 
-Four ways to give a sim a world:
+Five ways to give a sim a world:
 
 | Way              | How                                                                                                |
 | ---------------- | -------------------------------------------------------------------------------------------------- |
 | A task           | `task.start()`: the caller reads each world, a folder or rows, and carries it in its run's reset   |
+| A snapshot       | `task.load(taken)`: each run as `task.snapshot()` took it, its tenants' clocks and counters too    |
 | Rows over HTTP   | `PUT /_world/rows` with `{"<table>": [rows]}`: no files, and other tables keep their rows          |
 | Its own disk     | `--fixture-root <root>` names `<root>/<service>/<name>/`, then `--fixture <name>` or `POST /reset` |
 | The vendor's API | Start empty and create things as a client would, with the real SDK pointed at the sim              |
@@ -142,8 +143,8 @@ curl localhost:5102/v1/memories/m1
 The package ships no world: a sim starts empty, and a task brings one.
 Mirage's own worlds are in `integ/fixtures/`, one folder per service, and are
 the nearest examples of each shape. To keep a world built through the API,
-`GET /_world/runs/<run>/snapshot` returns it as one document that
-`POST /_world/runs/<run>/load` puts back.
+`run.snapshot()` (`GET /_world/runs/<run>/snapshot`) returns it as one
+document that `run.load()` (`POST /_world/runs/<run>/load`) puts back.
 
 ## Runs, tenants and control routes
 
@@ -201,7 +202,15 @@ own disk. A service this process runs no sim for gets one then, which later
 tasks share and which ends when the process exits. `run(service)` is the
 task's run on that sim, and its `url` is where the service's client points.
 `reset` puts every world back, and `stop` drops the task's runs and leaves
-the sims serving other tasks. A task's `start`, `reset` and `stop` take
+the sims serving other tasks.
+
+`snapshot` takes the task's runs as one document, each service's run under
+its name: its rows, each tenant's clock, id counters and armed answers, and
+the world it was loaded with. `load` puts one back, into this task or another
+with the same services, and a task not started yet starts from it, starting
+any sim it needs. A snapshot of other services is refused before anything
+changes. Since each run's snapshot carries its world, `reset` on a loaded
+task puts back the world the snapshot was taken from. A task's calls take
 turns, so one called while another runs waits for it.
 
 A sim is one server, and knows nothing of tasks. `start` starts one, empty,
@@ -216,8 +225,9 @@ however that process ends: the client holds the sim's standard input, and
 A `Run` is one run of a sim, a world of its own: `reset` (with `world=`, a
 folder or rows; with nothing, the run's world again), `replace_rows` and
 `run_clock` seed it, `rows`, `add_rows`, `change_rows` and `remove_rows` read
-and edit its rows in place, `call` reaches the vendor's routes, and
-`record_requests`, `answer_next` and `before_next` are for tests.
+and edit its rows in place, `snapshot` takes it as one document that `load`
+puts back, `call` reaches the vendor's routes, and `record_requests`,
+`answer_next` and `before_next` are for tests.
 `SIMWORLD_HOME` names the `typescript/` folder for a caller outside a
 Mirage checkout.
 
@@ -233,10 +243,11 @@ await task.stop()
 ```
 
 The same calls and the same objects: a `Task` with `start`, `run`, `reset`,
-`stop` and `Task.read`, its name and settings in an options object; `start`
-and its sim with `url`, `service`, `run` and `stop`; and a `Run` with
-`reset({ world })`, `replaceRows`, `addRows`, `rows`, `changeRows`,
-`removeRows` and `runClock`.
+`snapshot`, `load`, `stop` and `Task.read`, its name and settings in an
+options object; `start` and its sim with `url`, `service`, `run` and `stop`;
+and a `Run` with `reset({ world })`, `replaceRows`, `addRows`, `rows`,
+`changeRows`, `removeRows`, `runClock`, `snapshot` and `load`. A run's
+snapshot is a `RunSnapshot`, and a task's is one per service.
 
 In both languages `command` answers the command line that serves a sim, for
 a caller that runs the process itself. A host inside this checkout can also

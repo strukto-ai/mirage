@@ -21,8 +21,14 @@ import { Minter } from './mint.ts'
 import { RunPool } from './db.ts'
 import type { SimConfig } from './config.ts'
 import type { Route, Router } from './route.ts'
-import type { RunSnapshot } from './snapshot.ts'
-import type { Announce, JsonValue, MintSharing, Reply, ResetResponse } from './types.ts'
+import type {
+  Announce,
+  JsonValue,
+  MintSharing,
+  Reply,
+  ResetResponse,
+  RunSnapshot,
+} from './types.ts'
 
 // A listener a sim serves BESIDE its HTTP one: mail's IMAP and SMTP sockets,
 // hf_hub's MCP endpoint.

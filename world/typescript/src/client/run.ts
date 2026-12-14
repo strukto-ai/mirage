@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { randomUUID } from 'node:crypto'
-import type { JsonValue } from '../engine/types.ts'
+import type { JsonValue, RunSnapshot } from '../engine/types.ts'
 import { documentOf } from './world.ts'
 
 const SETUP_HEADER = 'X-Simworld-Setup'
@@ -365,6 +365,27 @@ export class Run {
    */
   async runClock(now: string): Promise<void> {
     await this.call('POST', '/_world/clock', { json: { now } })
+  }
+
+  /**
+   * The run as one document, which `load` takes back: its rows, each tenant's
+   * clock, id counters and armed answers, and the world a bare `reset` seeds
+   * it from again.
+   */
+  async snapshot(): Promise<RunSnapshot> {
+    return await this.call<RunSnapshot>('GET', `/_world/runs/${this.name}/snapshot`)
+  }
+
+  /**
+   * Make the run the one `snapshot` was taken of, in place of what it holds; a
+   * sim that has no such run makes it. A snapshot of another service, or of
+   * another schema, is refused, and the run keeps what it held.
+   *
+   * @param snapshot what `snapshot` answered, of this run or another of the
+   *   same service.
+   */
+  async load(snapshot: RunSnapshot): Promise<void> {
+    await this.call('POST', `/_world/runs/${this.name}/load`, { json: snapshot })
   }
 
   /**

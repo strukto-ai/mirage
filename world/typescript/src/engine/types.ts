@@ -61,6 +61,33 @@ export interface ResetResponse {
   seeded: SeedReport[]
 }
 
+// One tenant of a run's snapshot: whether a reset seeded it, its clock, its
+// id counters (by kind, '' for a global one) and its armed fault plans as
+// POST /_world/faults takes them, with how many requests each has served.
+export type TenantSnapshot = {
+  seeded: boolean
+  // `running` only for a clock that runs on at real speed.
+  clock: { base_ms: number; ticks: number; running?: true }
+  counters: Record<string, number>
+  faults: { plans: JsonValue[]; served: number[] }
+}
+
+// A run's world, as GET /_world/runs/<run>/snapshot answers it and POST
+// /_world/runs/<run>/load takes it back: the run's SQLite file whole (base64),
+// the state each tenant keeps beside it, and what a bare /reset of the run
+// would reseed from: a fixture's name, or the world a reset carried. `service`
+// and `schema` (the digest of the sim's schema.sql) name what can load it, so
+// a snapshot of another sim, or of this one before its schema changed, is
+// refused rather than served wrong.
+export type RunSnapshot = {
+  service: string
+  schema: string
+  fixture?: string
+  world?: JsonValue
+  tenants: Record<string, TenantSnapshot>
+  db: string
+}
+
 export interface Reply {
   status: number
   body?: JsonValue | Buffer

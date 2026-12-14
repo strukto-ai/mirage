@@ -16,8 +16,7 @@ import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import { FAULTS_PATH } from '../fault.ts'
 import { start } from '../serve.ts'
-import type { RunSnapshot } from '../snapshot.ts'
-import type { JsonValue } from '../types.ts'
+import type { JsonValue, RunSnapshot } from '../types.ts'
 import { FIXTURES, selftestSim } from './sim.ts'
 
 interface Card {

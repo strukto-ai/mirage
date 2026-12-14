@@ -21,7 +21,7 @@ import { parseFaultBody } from './fault.ts'
 import type { FaultPlan } from './fault.ts'
 import { documentOf, fixturePath, worldOf } from './fixture.ts'
 import { checkName } from './tenant.ts'
-import type { JsonValue, ResetRequest } from './types.ts'
+import type { JsonValue, ResetRequest, RunSnapshot, TenantSnapshot } from './types.ts'
 
 const SQLITE = Buffer.from('SQLite format 3\0', 'latin1')
 // A snapshot names the fixture a bare reset of the run reseeds from, or
@@ -29,33 +29,6 @@ const SQLITE = Buffer.from('SQLite format 3\0', 'latin1')
 const FIELDS = ['db', 'fixture', 'schema', 'service', 'tenants']
 const WORLD_FIELDS = ['db', 'schema', 'service', 'tenants', 'world']
 const TENANT_FIELDS = ['clock', 'counters', 'faults', 'seeded']
-
-// One tenant of a run's snapshot: whether a reset seeded it, its clock, its
-// id counters (by kind, '' for a global one) and its armed fault plans as
-// POST /_world/faults takes them, with how many requests each has served.
-export type TenantSnapshot = {
-  seeded: boolean
-  // `running` only for a clock that runs on at real speed.
-  clock: { base_ms: number; ticks: number; running?: true }
-  counters: Record<string, number>
-  faults: { plans: JsonValue[]; served: number[] }
-}
-
-// A run's world, as GET /_world/runs/<run>/snapshot answers it and POST
-// /_world/runs/<run>/load takes it back: the run's SQLite file whole (base64),
-// the state each tenant keeps beside it, and what a bare /reset of the run
-// would reseed from: a fixture's name, or the world a reset carried. `service`
-// and `schema` (the digest of the sim's schema.sql) name what can load it, so
-// a snapshot of another sim, or of this one before its schema changed, is
-// refused rather than served wrong.
-export type RunSnapshot = {
-  service: string
-  schema: string
-  fixture?: string
-  world?: JsonValue
-  tenants: Record<string, TenantSnapshot>
-  db: string
-}
 
 export interface LoadedTenant {
   seeded: boolean

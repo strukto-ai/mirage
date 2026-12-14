@@ -422,6 +422,29 @@ class Run:
         """
         await self.call("POST", "/_world/clock", json={"now": now})
 
+    async def snapshot(self) -> dict[str, Any]:
+        """The run as one document, which :meth:`load` takes back: its
+        rows, each tenant's clock, id counters and armed answers, and the
+        world a bare :meth:`reset` seeds it from again."""
+        taken: dict[str, Any] = await self.call(
+            "GET", f"/_world/runs/{self.name}/snapshot"
+        )
+        return taken
+
+    async def load(self, snapshot: dict[str, Any]) -> None:
+        """Make the run the one ``snapshot`` was taken of, in place of
+        what it holds; a sim that has no such run makes it. A snapshot of
+        another service, or of another schema, is refused, and the run
+        keeps what it held.
+
+        Args:
+            snapshot (dict[str, Any]): what :meth:`snapshot` answered, of
+                this run or another of the same service.
+        """
+        await self.call(
+            "POST", f"/_world/runs/{self.name}/load", json=snapshot
+        )
+
     async def close(self, drop: bool = True) -> None:
         """Drop the run and what it holds, and raise what a change raised.
 
