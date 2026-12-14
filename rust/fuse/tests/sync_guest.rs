@@ -273,7 +273,11 @@ impl Guest {
         ]
     }
 
-    fn control(&self, mut request: Value) -> Value {
+    fn control(&self, request: Value) -> Value {
+        serde_json::from_slice(&self.control_output(request).stdout).unwrap()
+    }
+
+    fn control_output(&self, mut request: Value) -> std::process::Output {
         request["v"] = json!(1);
         request["id"] = json!("r1");
         let mut child = Command::new(BIN)
@@ -288,8 +292,11 @@ impl Guest {
         let mut line = serde_json::to_vec(&request).unwrap();
         line.push(b'\n');
         child.stdin.take().unwrap().write_all(&line).unwrap();
-        let output = child.wait_with_output().unwrap();
-        serde_json::from_slice(&output.stdout).unwrap()
+        child.wait_with_output().unwrap()
+    }
+
+    fn drop_root(&self, incarnation: &str) -> Value {
+        self.control(json!({"op": "drop_root", "root": "work", "incarnation": incarnation}))
     }
 
     fn ok(&self, request: Value) -> Value {
@@ -722,6 +729,91 @@ fn never_starts_a_delayed_exec_after_its_generation_closed() {
 }
 
 #[test]
+fn drops_a_root_with_its_held_seal_so_it_hydrates_again() {
+    let mut guest = Guest::new("drop-root");
+    guest.hydrate(&[("old", Node::File(b"old".to_vec()))]);
+    let first = guest.exec(
+        "r1",
+        json!({}),
+        "echo one > one && mkdir -p locked/deep shut && touch locked/deep/f shut/f \
+         && ln -s / link && chmod 555 locked/deep locked",
+    );
+    // A folder its owner cannot read, made after the seal, as a later
+    // writer outside a command could.
+    fs::set_permissions(
+        guest.replica.join("shut"),
+        fs::Permissions::from_mode(0o000),
+    )
+    .unwrap();
+    let archive = first.frame["sealed"]["archive"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let transfer = guest.home.join("transfers").join(&archive);
+    assert!(transfer.exists());
+
+    let other = guest.drop_root("ffffffffffffffffffffffffffffffff");
+    assert_eq!(other["error"]["code"], "fence");
+    assert!(guest.replica.join("one").exists());
+    assert_eq!(guest.drop_root(INCARNATION)["ok"], true);
+    assert!(!guest.replica.exists());
+    assert!(!transfer.exists());
+    assert_eq!(
+        guest.ok(json!({"op": "state", "root": "work"}))["roots"],
+        json!([])
+    );
+    assert_eq!(guest.drop_root(INCARNATION)["ok"], true);
+
+    guest.hydrate(&[("new", Node::File(b"new".to_vec()))]);
+    assert_eq!(fs::read(guest.replica.join("new")).unwrap(), b"new");
+    assert!(!guest.replica.join("old").exists());
+}
+
+#[test]
+fn keeps_a_replaced_folder_when_it_drops_a_root() {
+    let mut guest = Guest::new("drop-replaced");
+    guest.hydrate(&[("old", Node::File(b"old".to_vec()))]);
+    let moved = guest.base.join("moved");
+    fs::rename(&guest.replica, &moved).unwrap();
+    fs::create_dir(&guest.replica).unwrap();
+    fs::write(guest.replica.join("mine"), "mine").unwrap();
+    assert_eq!(guest.drop_root(INCARNATION)["ok"], true);
+    assert_eq!(fs::read(guest.replica.join("mine")).unwrap(), b"mine");
+    assert_eq!(fs::read(moved.join("old")).unwrap(), b"old");
+
+    let control = guest.control_record(msync::Purpose::Hydrate, None, 1);
+    let xfer = guest.publish("hydrate2", &archive(&control, &[]));
+    let refused = guest.control(json!({
+        "op": "hydrate", "root": "work", "path": guest.replica.to_string_lossy(),
+        "incarnation": INCARNATION, "revision": 1, "archive": xfer,
+    }));
+    assert_eq!(refused["error"]["code"], "unexpected_tree");
+}
+
+#[test]
+fn finishes_a_root_drop_a_crash_interrupted() {
+    let mut guest = Guest::new("drop-crash");
+    guest.hydrate(&[("old", Node::File(b"old".to_vec()))]);
+    guest
+        .env
+        .push(("MIRAGE_SYNC_FAIL".into(), "root_folder_dropped".into()));
+    let crashed = guest
+        .control_output(json!({"op": "drop_root", "root": "work", "incarnation": INCARNATION}));
+    guest.env.clear();
+    assert!(!crashed.status.success());
+    assert!(!guest.replica.exists());
+    assert_eq!(guest.root_state()["incarnation"], INCARNATION);
+
+    assert_eq!(guest.drop_root(INCARNATION)["ok"], true);
+    assert_eq!(
+        guest.ok(json!({"op": "state", "root": "work"}))["roots"],
+        json!([])
+    );
+    guest.hydrate(&[("new", Node::File(b"new".to_vec()))]);
+    assert_eq!(fs::read(guest.replica.join("new")).unwrap(), b"new");
+}
+
+#[test]
 fn holds_new_runs_until_the_seal_is_acknowledged_or_discarded() {
     let mut guest = Guest::new("sealed");
     guest.hydrate(&[]);
@@ -799,6 +891,32 @@ fn refuses_a_run_armed_and_never_sealed_until_the_host_captures_it() {
     assert!(next.started(), "{}", next.frame);
     assert_eq!(guest.durable(), guest.model);
     assert!(guest.model.0.contains_key("lost"));
+}
+
+#[test]
+fn names_what_it_knows_of_a_run() {
+    let mut guest = Guest::new("run-claim");
+    guest.hydrate(&[]);
+    let claim = |guest: &Guest, run: &str| {
+        guest.ok(json!({"op": "state", "root": "work", "run": run}))["roots"][0]["claim"].clone()
+    };
+    assert_eq!(claim(&guest, "r1"), Value::Null);
+    let first = guest.exec("r1", json!({}), "true");
+    assert_eq!(claim(&guest, "r1"), "sealed");
+    guest.accept(&first.frame["sealed"], None, "r1");
+    let second = guest.exec("r2", json!({}), "true");
+    assert_eq!(claim(&guest, "r1"), "finished");
+    guest.accept(&second.frame["sealed"], None, "r2");
+    let request = guest.request("r3", json!({}));
+    let crashed = guest
+        .exec_command(&request, "true")
+        .env("MIRAGE_SYNC_FAIL", "armed")
+        .output()
+        .unwrap();
+    assert!(!crashed.status.success());
+    assert_eq!(claim(&guest, "r3"), "armed");
+    assert_eq!(claim(&guest, "r4"), Value::Null);
+    assert!(guest.root_state().get("claim").is_none());
 }
 
 #[test]
@@ -900,6 +1018,9 @@ fn reports_a_live_supervisor_and_refuses_a_second_one() {
     guest.ok(json!({"op": "close_admission", "generation": request["generation"]}));
     let early = guest.capture("r1", 1);
     assert_eq!(early["error"]["code"], "exec_active");
+    let dropped = guest.drop_root(INCARNATION);
+    assert_eq!(dropped["error"]["code"], "exec_active");
+    assert!(guest.replica.join("started").exists());
     fs::write(&release, "").unwrap();
     assert!(running.wait().unwrap().success());
     assert!(!guest.replica.join("twin").exists());
