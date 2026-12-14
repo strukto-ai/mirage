@@ -269,11 +269,17 @@ def dropped(beginning: asyncio.Future[Sim]) -> None:
     """End a sim nobody waits for: its start was cancelled while it was
     starting.
 
+    The ending waits on the process, so it runs on a thread of its own
+    and the loop this is called on goes on. The loop's executor cannot
+    take it: a loop that is closing, which is what cancels a start, has
+    shut it.
+
     Args:
         beginning (asyncio.Future[Sim]): the start, now over.
     """
     if not beginning.cancelled() and beginning.exception() is None:
-        end(beginning.result().process)
+        sim = beginning.result()
+        threading.Thread(target=end, args=(sim.process,)).start()
 
 
 async def start(

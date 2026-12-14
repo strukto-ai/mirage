@@ -15,6 +15,7 @@
 import asyncio
 import json
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -198,7 +199,15 @@ async def test_a_start_cancelled_midway_leaves_no_sim(
         begun.append(begin(*args))
         return begun[0]
 
+    ended: list[int] = []
+    end = process.end
+
+    def ending(*args: Any) -> None:
+        ended.append(threading.get_ident())
+        end(*args)
+
     monkeypatch.setattr(process, "begin", recording)
+    monkeypatch.setattr(process, "end", ending)
     starting = asyncio.create_task(simworld.start("trello"))
     await asyncio.sleep(0)
     starting.cancel()
@@ -207,6 +216,7 @@ async def test_a_start_cancelled_midway_leaves_no_sim(
     async with asyncio.timeout(process.START_SECONDS):
         while not begun or begun[0].process.poll() is None:
             await asyncio.sleep(0.01)
+    assert ended and threading.get_ident() not in ended
 
 
 @pytest.mark.asyncio
