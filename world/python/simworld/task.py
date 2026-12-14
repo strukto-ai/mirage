@@ -152,15 +152,16 @@ class Task:
         }
 
     async def open_run(
-        self, service: str, snapshot: dict[str, Any] | None
+        self, service: str, snapshot: Mapping[str, dict[str, Any]] | None
     ) -> Run:
         """The task's run on ``service``'s sim, loaded with its world, or
-        made the run ``snapshot`` was taken of; a run that fails to load
-        is dropped.
+        made the service's run in ``snapshot``; a run that fails to load
+        is dropped, a snapshot holding no run for the service included.
 
         Args:
             service (str): the service.
-            snapshot (dict[str, Any] | None): the run's snapshot; None
+            snapshot (Mapping[str, dict[str, Any]] | None): each
+                service's run, as :meth:`snapshot` answers them; None
                 loads the service's world.
         """
         sim = await asyncio.to_thread(sim_for, service)
@@ -171,7 +172,7 @@ class Task:
                     world=self.worlds[service], **self.settings(service)
                 )
             else:
-                await run.load(snapshot)
+                await run.load(snapshot[service])
         except BaseException:
             await asyncio.shield(run.close())
             raise
@@ -193,11 +194,7 @@ class Task:
                 loads the worlds.
         """
         loading = [
-            asyncio.ensure_future(
-                self.open_run(
-                    service, None if snapshot is None else snapshot[service]
-                )
-            )
+            asyncio.ensure_future(self.open_run(service, snapshot))
             for service in self.worlds
         ]
         try:
@@ -250,31 +247,33 @@ class Task:
         for. A started task's runs are each replaced, every service
         settling before a failure is raised; a run whose sim refuses its
         snapshot keeps what it held. A snapshot of other services than
-        the task's is refused before anything changes.
+        the task's is refused before anything changes. The services are
+        read when the call is made, so a change to ``snapshot`` while the
+        load waits its turn changes nothing.
 
         Args:
             snapshot (Mapping[str, dict[str, Any]]): what :meth:`snapshot`
                 answered, of this task or another with the same services.
         """
-        if set(snapshot) != set(self.worlds):
+        taken = dict(snapshot)
+        if set(taken) != set(self.worlds):
             raise ValueError(
                 f"task {self.name} has worlds for "
                 f"{', '.join(sorted(self.worlds))}; the snapshot is of "
-                f"{', '.join(sorted(snapshot)) or 'no service'}"
+                f"{', '.join(sorted(taken)) or 'no service'}"
             )
-        for service, taken in snapshot.items():
-            if not isinstance(taken, dict):
+        for service, one in taken.items():
+            if not isinstance(one, dict):
                 raise TypeError(
                     f"task snapshot {service} must be a dict, not "
-                    f"{type(taken).__name__}"
+                    f"{type(one).__name__}"
                 )
         async with self.lock:
             if not self.runs:
-                await self.open(snapshot)
+                await self.open(taken)
                 return
             await settle(
-                run.load(snapshot[service])
-                for service, run in self.runs.items()
+                run.load(taken[service]) for service, run in self.runs.items()
             )
 
     def run(self, service: str) -> Run:

@@ -143,18 +143,24 @@ export class Task {
     }
   }
 
-  // The task's run on `service`'s sim, loaded with `world`, or made the run
-  // `snapshot` was taken of; a run that fails to load is dropped.
+  // The task's run on `service`'s sim, loaded with `world`, or made the
+  // service's run in `snapshot`; a run that fails to load is dropped, a
+  // snapshot holding no run for the service included.
   private async openRun(
     service: string,
     world: World,
-    snapshot: RunSnapshot | undefined,
+    snapshot: Map<string, RunSnapshot> | undefined,
   ): Promise<[string, Run]> {
     const sim = await simFor(service)
     const run = new Run(sim.url, {}, this.name)
     try {
-      if (snapshot === undefined) await run.reset({ world, ...this.settings(service) })
-      else await run.load(snapshot)
+      if (snapshot === undefined) {
+        await run.reset({ world, ...this.settings(service) })
+      } else {
+        const taken = snapshot.get(service)
+        if (taken === undefined) throw new Error(`task snapshot holds no ${service} run`)
+        await run.load(taken)
+      }
     } catch (err) {
       await run.close()
       throw err
@@ -167,11 +173,9 @@ export class Task {
   // this process runs no sim for gets one, started now, which ends when this
   // process does. A task that fails to open leaves no run behind: every
   // service settles first, then each run that loaded is dropped.
-  private async open(snapshot?: Record<string, RunSnapshot>): Promise<void> {
+  private async open(snapshot?: Map<string, RunSnapshot>): Promise<void> {
     const done = await Promise.allSettled(
-      Object.entries(this.worlds).map(([service, world]) =>
-        this.openRun(service, world, snapshot?.[service]),
-      ),
+      Object.entries(this.worlds).map(([service, world]) => this.openRun(service, world, snapshot)),
     )
     const loaded = done.flatMap((each) => (each.status === 'fulfilled' ? [each.value] : []))
     const failed = done.find((each) => each.status === 'rejected')
@@ -238,32 +242,33 @@ export class Task {
    * starting any sim this process runs none for. A started task's runs are
    * each replaced, every service settling before a failure is thrown; a run
    * whose sim refuses its snapshot keeps what it held. A snapshot of other
-   * services than the task's is refused before anything changes.
+   * services than the task's is refused before anything changes. The services
+   * are read when the call is made, so a change to `snapshot` while the load
+   * waits its turn changes nothing.
    *
    * @param snapshot what `snapshot` answered, of this task or another with the
    *   same services.
    */
   async load(snapshot: Record<string, RunSnapshot>): Promise<void> {
+    const taken = new Map(Object.entries(snapshot))
     const own = Object.keys(this.worlds).sort()
-    const theirs = Object.keys(snapshot).sort()
+    const theirs = [...taken.keys()].sort()
     if (own.length !== theirs.length || own.some((service, i) => service !== theirs[i])) {
       throw new Error(
         `task ${this.name} has worlds for ${own.join(', ')}; the snapshot is of ${theirs.join(', ') || 'no service'}`,
       )
     }
-    for (const [service, taken] of Object.entries(snapshot)) {
-      if (typeof taken !== 'object' || taken === null || Array.isArray(taken)) {
+    for (const [service, one] of taken) {
+      if (typeof one !== 'object' || one === null || Array.isArray(one)) {
         throw new Error(`task snapshot ${service} must be an object`)
       }
     }
     await this.inTurn(async () => {
       if (this.runs.size === 0) {
-        await this.open(snapshot)
+        await this.open(taken)
         return
       }
-      await settle(
-        Object.entries(snapshot).map(([service, taken]) => this.run(service).load(taken)),
-      )
+      await settle([...taken].map(([service, one]) => this.run(service).load(one)))
     })
   }
 

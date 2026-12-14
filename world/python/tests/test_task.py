@@ -323,6 +323,32 @@ async def test_a_task_loads_its_own_snapshot_back(
 
 
 @pytest.mark.asyncio
+async def test_a_load_reads_its_snapshot_when_it_is_called(
+    board: Path, chat: Path
+) -> None:
+    task = Task({"trello": board, "slack": chat})
+    await task.start()
+    try:
+        taken = await task.snapshot()
+        await task.run("trello").remove_rows("workspaces")
+        await task.run("slack").remove_rows("files")
+        reading = asyncio.ensure_future(task.snapshot())
+        await asyncio.sleep(0)
+        given = dict(taken)
+        loading = asyncio.ensure_future(task.load(given))
+        await asyncio.sleep(0)
+        given.pop("trello")
+        await reading
+        await loading
+        [workspace] = await task.run("trello").rows("workspaces")
+        assert workspace["id"] == "w1"
+        [note] = await task.run("slack").rows("files")
+        assert note["size"] == 19
+    finally:
+        await task.stop()
+
+
+@pytest.mark.asyncio
 async def test_a_task_not_started_starts_from_a_snapshot_and_its_world(
     chat: Path,
 ) -> None:

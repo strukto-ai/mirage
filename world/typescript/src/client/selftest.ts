@@ -231,6 +231,17 @@ async function tasks(): Promise<void> {
     await board.replaceRows({ workspaces: [] })
     await task.load(taken)
     check('a load puts the snapshot back', (await board.rows('workspaces')).length === 1)
+    await board.replaceRows({ workspaces: [] })
+    const given = { ...taken }
+    const reading = task.snapshot()
+    const loading = task.load(given)
+    delete given.trello
+    await reading
+    await loading
+    check(
+      'a load reads its snapshot when it is called, not when its turn comes',
+      (await board.rows('workspaces')).length === 1,
+    )
     await task.stop()
     check(
       'a stop drops its runs and leaves the sims serving',
