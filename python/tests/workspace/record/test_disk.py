@@ -87,6 +87,51 @@ async def test_temp_collision_keeps_the_existing_file(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_exhausted_temp_retries_leave_the_record_intact(
+    tmp_path, monkeypatch
+):
+    client = DiskRecordClient(str(tmp_path), "")
+    await client.put("k", {"generation": 1})
+    name = disk.uuid4()
+    other = tmp_path / f".{name}.tmp"
+    other.write_bytes(b"other")
+    attempts = count()
+
+    def collide():
+        assert next(attempts) <= disk.TEMP_RETRIES
+        return name
+
+    monkeypatch.setattr(disk, "uuid4", collide)
+    with pytest.raises(FileExistsError):
+        await client.cas_put("k", {"generation": 2}, 1)
+    assert next(attempts) == disk.TEMP_RETRIES + 1
+    assert await client.get("k") == ({"generation": 1}, "")
+    assert other.read_bytes() == b"other"
+    assert set(tmp_path.iterdir()) == {other, Path(client.path("k"))}
+
+
+def test_failed_owner_write_releases_the_lock_and_descriptor(
+    tmp_path, monkeypatch
+):
+    lock = tmp_path / "k.json.lock"
+    opened = []
+
+    def fail_write(fd, data):
+        opened.append(fd)
+        raise OSError(errno.ENOSPC, "disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "write", fail_write)
+        with pytest.raises(OSError, match="disk full"):
+            disk._acquire_lock(str(lock))
+    assert not lock.exists()
+    [fd] = opened
+    with pytest.raises(OSError) as error:
+        os.fstat(fd)
+    assert error.value.errno == errno.EBADF
+
+
+@pytest.mark.asyncio
 async def test_failed_rename_keeps_the_record_and_removes_the_temp_file(
     tmp_path, monkeypatch
 ):

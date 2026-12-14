@@ -116,6 +116,23 @@ describe('DiskRecordClient lock reclaim and release', () => {
     expect(readdirSync(root)).toHaveLength(2)
   })
 
+  it('leaves the record intact and unlocks it after repeated temporary collisions', async () => {
+    const client = new DiskRecordClient(root, '')
+    await client.put('k', { generation: 1 })
+    let attempts = 0
+    vi.mocked(fs.open).mockImplementation(async (...args) => {
+      if (String(args[0]).endsWith('.tmp')) {
+        expect(++attempts).toBeLessThanOrEqual(9)
+        throw Object.assign(new Error('file exists'), { code: 'EEXIST' })
+      }
+      return real.open(...args)
+    })
+    await expect(client.casPut('k', { generation: 2 }, 1)).rejects.toMatchObject({ code: 'EEXIST' })
+    expect(attempts).toBe(9)
+    expect(await client.get('k')).toEqual([{ generation: 1 }, ''])
+    expect(readdirSync(root)).toEqual(['k.json'])
+  })
+
   it('keeps the record and removes the temp file when rename fails', async () => {
     const client = new DiskRecordClient(root, '')
     await client.put('k', { generation: 1 })
