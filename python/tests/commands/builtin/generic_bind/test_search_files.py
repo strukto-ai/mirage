@@ -35,7 +35,7 @@ FIXTURE = json.loads(
         / "integ/fixtures/search/sqlite-bm25.json"
     ).read_text()
 )
-CASES = FIXTURE["cases"]
+CASES = FIXTURE["commands"]
 DIRECTORIES = {
     "": FileStat(name="/", type=FileType.DIRECTORY),
     "child": FileStat(name="child", type=FileType.DIRECTORY),

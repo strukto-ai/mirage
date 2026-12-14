@@ -28,7 +28,7 @@ interface Fixture {
   setupSql: string[]
   indexSql: string
   rankSql: string
-  cases: Record<'rg' | 'grep' | 'grepAlternatives' | 'column' | 'word', string>
+  commands: Record<'rg' | 'grep' | 'grepAlternatives' | 'column' | 'word', string>
 }
 
 const FIXTURE = JSON.parse(
@@ -37,7 +37,7 @@ const FIXTURE = JSON.parse(
     'utf8',
   ),
 ) as Fixture
-const CASES = FIXTURE.cases
+const CASES = FIXTURE.commands
 const DIRECTORIES = new Map([
   ['', new FileStat({ name: '/', type: FileType.DIRECTORY })],
   ['child', new FileStat({ name: 'child', type: FileType.DIRECTORY })],
