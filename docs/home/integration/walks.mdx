@@ -96,8 +96,10 @@ per-folder listings. Report listing errors just as `readdir` does.
 
 ## Which commands use the tree?
 
-- `find`, `du`, `ls -R`, `tree` and recursive searches can share this listing.
-  Depth limits (`find -maxdepth`, `tree -L`, `rg --max-depth`) use `readdir`.
+- `find`, `du`, `ls -R`, `dir -R`, `vdir -R`, `tree` and `rg --files` can use the tree.
+  Recursive searches can use it even without a content index.
+- `find -maxdepth`, `tree -L`, `tree -l` and `rg --max-depth` use `readdir`.
+  `du --max-depth` still counts deeper files in each total.
 - `zip -r` and `tar -c` select entries from the tree, stop at nested mounts
   and read the selected files. Mirage handles `zip -x`. Plain `zip` and
   `tar --no-recursion` skip the tree.

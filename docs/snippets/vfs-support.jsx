@@ -1,31 +1,68 @@
 export const VfsSupport = ({ services }) => {
   const [query, setQuery] = useState("")
   const words = query.trim().toLowerCase().split(/\s+/)
+  const aliases = {
+    "grep -rw": ["grep -rx"],
+    "rg -w": ["rg -x"],
+    "ls -R": ["dir -R", "vdir -R"],
+    "md5sum": ["md5", "cksum -a md5"],
+  }
+  const variants = command => {
+    if (command === "sha*sum") {
+      return ["sha1", "sha224", "sha256", "sha384", "sha512"].flatMap(
+        algo => [algo + "sum", "cksum -a " + algo]
+      )
+    }
+    if (command.startsWith("sha")) return ["cksum -a " + command.slice(0, -3)]
+    return aliases[command] ?? []
+  }
   const matches = services.map(service => {
     const name = (service.name + " " + service.slug).toLowerCase()
     const groups = [...(service.rows ?? [])]
     if (service.walk) {
       groups.push(
-        [["find", "du", "ls -R", "tree"], service.walk],
-        [["zip -r", "tar -c"], "Selects files from the listing, then reads their contents."],
+        [["find", "du", "ls -R", "tree", "rg --files"], service.walk],
+        [["zip -r", "tar -c"], "Reads only the files selected for the archive."],
       )
+      if (service.slug !== "github" && service.slug !== "hf_buckets") {
+        groups.push([["cp -r"], "Can reuse the listing for copies within this mount."])
+      }
+    }
+    const matchesCommand = command => {
+      const text = command.toLowerCase().replace(/^grep -r([wx])$/, "grep -r$1 -$1")
+      return words.every(word => name.includes(word) || text.includes(word))
     }
     const rows = groups.flatMap(([commands, detail]) => {
-      const labels = commands.filter(command => {
-        const text = command === "sha*sum"
-          ? "sha*sum sha1sum sha224sum sha256sum sha384sum sha512sum"
-          : command.toLowerCase()
-        return words.every(word => name.includes(word) || text.includes(word))
-      })
+      const labels = commands.flatMap(command => matchesCommand(command)
+        ? [command]
+        : variants(command).filter(matchesCommand))
       return labels.length ? [{ labels, detail }] : []
     })
     return { ...service, rows }
   }).filter(service => service.rows.length)
   const service = ({ slug, name, logo, rows }) => (
-    <section key={slug} className="border-b border-zinc-200 py-5 dark:border-zinc-800">
-      <div className="mb-2 flex items-center gap-2">
-        {logo && <img src={logo} alt="" width="20" height="20" className="h-5 w-5 object-contain" />}
-        <strong className="flex-1 text-base font-semibold">{name}</strong>
+    <section key={slug} className="relative border-b border-zinc-200 dark:border-zinc-800">
+      <details key={query} open={Boolean(query.trim())} className="vfs-service">
+        <summary className="flex min-h-14 cursor-pointer items-center gap-2 py-3 pr-20">
+          {logo && <img src={logo} alt="" width="20" height="20" className="h-5 w-5 shrink-0 object-contain" />}
+          <strong className="text-base font-semibold">{name}</strong>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6"
+            className="shrink-0 text-zinc-500" aria-hidden="true">
+            <path d="m6 3 5 5-5 5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </summary>
+        <dl className="pb-3 divide-y divide-zinc-100 dark:divide-zinc-800">
+          {rows.map(({ labels, detail }) => (
+            <div key={labels[0]} className="vfs-command" style={{ "--rows": labels.length + 1 }}>
+              {labels.map(label => (
+                <dt key={label} className="pl-3 sm:pl-7 font-mono text-xs leading-5 whitespace-nowrap">{label}</dt>
+              ))}
+              <dd className="border-l border-zinc-200 pl-4 text-sm leading-5 text-zinc-600 dark:border-zinc-700 dark:text-zinc-300">{detail}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
+      <div className="absolute right-0 top-3 flex items-center gap-2">
         {["Python", "TypeScript"].map(lang => (
           <a key={lang}
             href={`/${lang.toLowerCase()}/vfs/${slug}${slug === "sql" ? "" : "#integration"}`}
@@ -36,25 +73,18 @@ export const VfsSupport = ({ services }) => {
           </a>
         ))}
       </div>
-      <dl className="divide-y divide-zinc-100 dark:divide-zinc-800">
-        {rows.map(({ labels, detail }) => (
-          <div key={labels[0]} className="vfs-command" style={{ "--rows": labels.length + 1 }}>
-            {labels.map(label => (
-              <dt key={label} className="pl-3 sm:pl-7 font-mono text-xs leading-5 whitespace-nowrap">{label}</dt>
-            ))}
-            <dd className="border-l border-zinc-200 pl-4 text-sm leading-5 text-zinc-600 dark:border-zinc-700 dark:text-zinc-300">{detail}</dd>
-          </div>
-        ))}
-      </dl>
     </section>
   )
 
   return (
     <div className="not-prose my-4">
       <style>{`
+        .vfs-service > summary { display: flex; list-style: none; }
+        .vfs-service > summary::-webkit-details-marker { display: none; }
+        .vfs-service[open] > summary svg { transform: rotate(90deg); }
         .vfs-command {
           display: grid;
-          grid-template-columns: 6.5rem 1fr;
+          grid-template-columns: minmax(7rem, max-content) minmax(0, 1fr);
           align-items: center;
           gap: .375rem 1rem;
           padding: .625rem 0;
@@ -70,7 +100,7 @@ export const VfsSupport = ({ services }) => {
         .vfs-more[open] summary span:first-child,
         .vfs-more:not([open]) summary span:last-child { display: none; }
         @media (max-width: 640px) {
-          .vfs-command { grid-template-columns: 5.5rem 1fr; gap: .25rem .75rem; }
+          .vfs-command { grid-template-columns: minmax(6rem, max-content) minmax(0, 1fr); gap: .25rem .75rem; }
         }
       `}</style>
       <div className="flex items-center gap-2 rounded-lg border border-zinc-300 px-3 dark:border-zinc-700 focus-within:ring-1">
@@ -85,6 +115,14 @@ export const VfsSupport = ({ services }) => {
           {matches.length} {matches.length === 1 ? "service" : "services"}
         </span>
       </div>
+      <details className="mt-3 text-sm leading-6">
+        <summary className="cursor-pointer text-zinc-600 dark:text-zinc-300">Flags and aliases</summary>
+        <ul className="mt-2 list-disc space-y-1 pl-5">
+          <li>For literal searches, <code>-x</code> can use the same word index as <code>-w</code>. Mirage checks the full line.</li>
+          <li><code>dir -R</code> and <code>vdir -R</code> work like <code>ls -R</code>. Depth limits on <code>find</code>, <code>rg</code> and <code>tree</code> use per-folder listings.</li>
+          <li><code>md5</code> also works for <code>md5sum</code>. Use <code>cksum -a</code> with a listed algorithm for hex output. Verification reads the file.</li>
+        </ul>
+      </details>
       {matches.length === 0 && (
         <p className="py-4 text-sm">No matches. Try Slack or grep.</p>
       )}

@@ -166,15 +166,9 @@ const ws = new Workspace({ '/github': github }, { mode: MountMode.READ })
 
 ## Integration
 
-GitHub answers these commands through its own API, so fewer files are read.
-See [Integration](/home/integration/overview).
-
-- `grep -rw` and `rg -w`: GitHub code search names the files to read when the
-  mount has a credential, the scope holds more than 100 files, the mounted
-  ref is the default branch (the only one code search indexes), the tree was
-  listed in full and the search returns every hit (100 at most). Otherwise
-  every file is read. Code search can miss recent pushes, and files it never
-  indexes are always read.
-- `find`: one recursive tree listing.
-- `du`: one recursive tree listing.
-- `ls -R` and `tree`: one recursive tree listing.
+- `grep -rw` and `rg -w` can use GitHub code search on the default branch.
+  This requires credentials, a complete tree and over 100 files in scope.
+  Mirage scans if the answer is empty, incomplete or exceeds 100 hits.
+  It also checks files outside the index. Recent pushes may lag.
+- [Directory walks](/home/integration/walks#which-commands-use-the-tree)
+  use the repository tree unless GitHub truncates it.

@@ -134,21 +134,22 @@ const ws = new Workspace({ '/gdrive': drive }, { mode: MountMode.READ })
 
 ## Integration
 
-Drive answers these commands through its own API, so fewer files are read.
-See [Integration](/home/integration/overview).
+[Directory walks](/home/integration/walks#which-commands-use-the-tree) batch Google Drive folder listings by depth.
 
-- `grep -r` and `rg` with `-w` or `-x`: Drive full-text search names the
-  files to read. Every file is read when the search fails or finds nothing.
-  Drive searches the text it extracted, not the bytes `grep` reads, and
-  indexes a write some time after it lands, so it can leave out a file that
-  holds the word: a Docs, Sheets or Slides file (its JSON keys and ids), an
-  office file, PDF or archive, the end of a large file, or a word Drive
-  splits differently (`foo.bar`). `walkLimit: -1` in the mount's `"@all"`
-  [command limit](/home/limits#command-output) turns the search off and reads
-  every file.
-- `md5sum`, `sha1sum` and `sha256sum`: the digest Drive keeps. A Docs, Sheets
-  or Slides file is read.
-- `find`, `du`, `ls -R` and `tree`: one recursive listing.
+For literal patterns with `-w` or `-x`, `grep -r` and `rg` can use Drive
+full-text search to select files. Mirage scans the files itself when the
+search fails, returns no results or the pattern contains a standalone number.
+
+Drive indexes extracted text. It can miss recent edits, JSON keys and IDs
+in Docs, Sheets and Slides, Office files, PDFs, archives, text near the end
+of large files and words it splits differently (`foo.bar`). To bypass the
+index, set [`walkLimit`](/home/integration/search#walk_limit) to `-1` on
+`"@all"`. This also removes the walk limit.
+
+`md5sum`, `sha1sum` and `sha256sum` can use Drive’s stored digests.
+For Docs, Sheets, Slides and pinned revisions, Mirage computes the
+checksum from the bytes you would read. A Google Form can appear in a listing
+yet fail a checksum command if Drive provides neither a digest nor downloadable bytes.
 
 ## VFS.md
 

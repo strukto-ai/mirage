@@ -143,11 +143,12 @@ Include `stat` or complete `content` bytes to save a request. After
 
 <Accordion title="Can my index answer this query?">
   - Match any literal in `texts`. Extra files are safe. Missing files hide matches.
-  - `whole_word` (`wholeWord`, `-w`) allows a word index. Otherwise `invoice`
+  - `whole_word` (`wholeWord`) allows a word index for literals with `-w` or `-x`. Otherwise `invoice`
     must also find `invoices`.
   - `ignore_case` (`ignoreCase`, `-i`) includes Unicode variants such as `ſ`
     and `K`. Include text `rg` can decode, such as UTF-16 with a byte-order
     mark, or decline.
+  - Mirage combines patterns from `-e` and `-f` before searching. An empty pattern file adds no patterns.
   - Mirage skips the index for `grep -rv`, `rg --stats` and patterns
     without a safe literal.
 </Accordion>

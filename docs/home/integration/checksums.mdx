@@ -92,7 +92,7 @@ Return the lowercase hex digest of the bytes `read(path)` provides.
 
 Return `None` (`null`) for missing or mismatched digests, such as a
 multipart S3 ETag. Mirage then hashes the file itself. Verification
-with `-c` always reads the file.
+with `-c` and `cksum --raw` or `--base64` require file reads.
 
 ## Algorithm names
 
