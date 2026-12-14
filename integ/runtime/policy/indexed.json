@@ -501,6 +501,7 @@
         {
           "command": "rg -ilx needle /db",
           "expect": {
+            "native_calls": ["stat /db", "search_files /db -iw needle"],
             "exit": 0,
             "stdout": "/db/a.txt\n",
             "stderr": "",

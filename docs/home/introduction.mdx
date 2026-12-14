@@ -104,8 +104,8 @@ and its computation on that machine. Mirage separates the terminal from both.
 - **Low cost.** An idle terminal is a record of about 10 KB in the server's
   memory, so one server holds thousands
   ([comparison](/home/examples/in-process-terminal#infrastructure-cost)).
-- **Deep integration.** `grep` or `rg` runs as each service's own search
-  instead of reading every file ([Search](/home/integration/search)).
+- **Deep integration.** `grep` and `rg` can use a [service’s search
+  API](/home/integration/overview) to read fewer files.
 - **Controllable.** Each agent gets only the files, commands, credentials and
   machines its [profile](/home/configuration/session) allows, and uses
   [credentials](/home/service-credentials) without seeing them.

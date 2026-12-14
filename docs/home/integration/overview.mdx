@@ -1,168 +1,711 @@
 ---
-title: Command support by service
+title: VFS command support by service
 sidebarTitle: Overview
-description: If a service can’t handle a command or flag, Mirage lists folders and reads files within your walk limit.
+description: Compare grep, rg and find across 60 services. If a service can’t handle a flag, Mirage lists folders and reads files within your [walk limit](/home/integration/search#walk_limit).
 mode: wide
 icon: plug
 ---
 
 import { VfsSupport } from "/snippets/vfs-support.jsx"
 
-<VfsSupport
-  services={[
-    { name: "Google Drive", slug: "gdrive", logo: "/images/gdrive-logo.svg", walk: "Batches up to 40 folders per query at each level.", rows: [
-      [["grep -rw", "rg -w"], "Can miss recent edits, Google document fields, Office files, PDFs, archives and long files. Numeric terms and empty results trigger a scan."],
-      [["md5sum", "sha1sum", "sha256sum"], "Uses stored hashes for uploads. Hashes Docs, Sheets and Slides as JSON. Forms may lack downloadable content."],
-    ] },
-    { name: "Amazon S3", slug: "s3", logo: "/images/s3-logo.svg", walk: "Lists object keys by prefix, one page at a time.", rows: [
-      [["md5sum"], "Single-part uploads only. Supports unencrypted objects and SSE-S3 on AWS."],
-    ] },
-    { name: "PostgreSQL", slug: "postgres", logo: "/images/postgres-logo.svg", rows: [
-      [["grep", "rg"], "Filters rows.jsonl with LIKE or ILIKE. Column names require a scan."],
-      [["head -n", "tail -n", "wc -l"], "Uses SQL to fetch or count rows."],
-      [["tail -f"], "Polls for rows after the last primary key."],
-    ] },
-    { name: "Slack", slug: "slack", logo: "/images/slack-logo.svg", rows: [
-      [["grep -rw", "rg -w"], "Requires a user token that covers the channels or DMs. Can miss recent messages, bot names and link previews."],
-      [["tail -f"], "Polls one day’s chat.jsonl for new messages."],
-    ] },
-    { name: "GitHub", slug: "github", logo: "/images/github-logo.svg", walk: "Uses the repository tree unless GitHub truncates it.", rows: [
-      [["grep -rw", "rg -w"], "Requires credentials, the default branch and a complete tree. Needs over 100 files in scope and 1–100 hits. Recent pushes may lag."],
-    ] },
-    { name: "Airtable", slug: "airtable", logo: "/images/airtable-logo.svg", rows: [
-      [["grep", "rg"], "Filters records.jsonl and views. Computed fields may need a full read."],
-      [["head -n"], "Fetches the first records in a table or view."],
-    ] },
-    { name: "Alibaba OSS", slug: "aliyun", logo: "/images/aliyun-logo.svg", walk: "Lists object keys by prefix, one page at a time." },
-    { name: "Backblaze B2", slug: "backblaze", logo: "/images/backblaze-logo.svg", walk: "Lists object keys by prefix, one page at a time." },
-    { name: "Box", slug: "box", logo: "/images/box-logo.svg", rows: [
-      [["grep -rw", "rg -w"], "Folder search can miss recent edits, Office files, PDFs, archives and text in large files."],
-      [["sha1sum"], "Stored SHA-1."],
-      [["cp -r"], "Box can copy a folder to a new path on the same mount."],
-    ] },
-    { name: "Ceph", slug: "ceph", logo: "/images/ceph-logo.svg", walk: "Lists object keys by prefix, one page at a time.", rows: [
-      [["md5sum"], "Uses MD5 ETags for unencrypted, single-part uploads."],
-    ] },
-    { name: "Chroma", slug: "chroma", logo: "/images/chroma-logo.svg", rows: [
-      [["grep -r", "rg"], "Substring search. With -i, reads every page."],
-    ] },
-    { name: "Cloudflare R2", slug: "r2", logo: "/images/cloudflare-logo.svg", walk: "Lists object keys by prefix, one page at a time.", rows: [
-      [["md5sum"], "Uses MD5 ETags for unencrypted, single-part uploads."],
-    ] },
-    { name: "DigitalOcean Spaces", slug: "digitalocean", logo: "/images/digitalocean-logo.svg", walk: "Lists object keys by prefix, one page at a time.", rows: [
-      [["md5sum"], "Uses MD5 ETags for unencrypted, single-part uploads."],
-    ] },
-    { name: "Discord", slug: "discord", logo: "/images/discord-logo.svg", rows: [
-      [["tail -f"], "Polls one day’s chat.jsonl for new messages."],
-    ] },
-    { name: "Dropbox", slug: "dropbox", logo: "/images/dropbox-logo.svg", walk: "Pages through a recursive folder listing.", rows: [
-      [["grep -rw", "rg -w"], "Content search requires Professional, Essentials or Business. Other plans search names only. Recent edits and extracted text may be missing."],
-    ] },
-    { name: "Email (IMAP)", slug: "email", rows: [
-      [["grep -r", "rg"], "ASCII letters and spaces. Word-only indexes miss substrings. Attachments are read separately."],
-    ] },
-    { name: "Gmail", slug: "gmail", logo: "/images/gmail-logo.svg", rows: [
-      [["grep -r", "rg"], "Filters ASCII message text. Labels and attachments require reads."],
-    ] },
-    { name: "Google Calendar", slug: "gcal", logo: "/images/gcal-logo.svg", rows: [
-      [["grep -rw", "rg -w"], "Searches events. Reads calendar.json separately."],
-    ] },
-    { name: "Google Cloud Storage (GCS)", slug: "gcs", logo: "/images/gcs-logo.svg", walk: "Lists object keys by prefix, one page at a time.", rows: [
-      [["md5sum"], "Uses MD5 ETags for unencrypted, single-part uploads."],
-    ] },
-    { name: "Google Docs", slug: "gdocs", logo: "/images/gdocs-logo.svg", rows: [
-      [["grep -rw", "rg -w"], "Can miss recent edits, links, fonts, tab titles, IDs and words split by styling."],
-    ] },
-    { name: "Google Sheets", slug: "gsheets", logo: "/images/gsheets-logo.svg", rows: [
-      [["grep -rw", "rg -w"], "Can miss recent edits, formulas, sheet titles, links and time zones."],
-    ] },
-    { name: "Google Slides", slug: "gslides", logo: "/images/gslides-logo.svg", rows: [
-      [["grep -rw", "rg -w"], "Can miss recent edits, links, fonts, IDs and words split by styling."],
-    ] },
-    { name: "GridFS", slug: "gridfs", logo: "/images/mongodb-logo.svg", walk: "Queries fs.files by path prefix." },
-    { name: "Hugging Face Buckets", slug: "hf_buckets", logo: "/images/huggingface-logo.svg", walk: "Lists object keys by prefix, one page at a time." },
-    { name: "Hugging Face Datasets", slug: "hf_datasets", logo: "/images/huggingface-logo.svg", rows: [
-      [["sha256sum"], "Git LFS files only."],
-    ] },
-    { name: "Hugging Face Models", slug: "hf_models", logo: "/images/huggingface-logo.svg", rows: [
-      [["sha256sum"], "Git LFS files only."],
-    ] },
-    { name: "Hugging Face Spaces", slug: "hf_spaces", logo: "/images/huggingface-logo.svg", rows: [
-      [["sha256sum"], "Git LFS files only."],
-    ] },
-    { name: "LanceDB", slug: "lancedb", logo: "/images/lancedb-logo.svg", rows: [
-      [["grep -r", "rg"], "Uses LIKE on strings. Column names and complex fields may need full reads."],
-    ] },
-    { name: "Linear", slug: "linear", logo: "/images/linear-logo.svg", rows: [
-      [["grep -rw", "rg -w"], "Searches issues. Recent edits may lag. Always reads comments."],
-      [["grep -r", "rg"], "ASCII in members, projects, cycles and documents up to 8 KiB."],
-    ] },
-    { name: "Machine Files", slug: "machine", walk: "Lists paths on the machine.", rows: [
-      [["grep -r", "rg"], "Selects files on the machine."],
-      [["head -n", "tail -n", "wc -l"], "Reads lines on the machine."],
-      [["md5sum", "sha*sum"], "Hashes on the machine."],
-    ] },
-    { name: "MinIO", slug: "minio", logo: "/images/minio-logo.svg", walk: "Lists object keys by prefix, one page at a time.", rows: [
-      [["md5sum"], "Uses MD5 ETags for unencrypted, single-part uploads."],
-    ] },
-    { name: "MongoDB", slug: "mongodb", logo: "/images/mongodb-logo.svg", rows: [
-      [["grep", "rg"], "Filters documents.jsonl for ASCII words. JSON keys and IDs can require a scan."],
-      [["tail -n", "wc -l"], "Fetches the last documents by _id or counts them."],
-      [["tail -f"], "Follows inserts on collections with change streams. Views are excluded."],
-    ] },
-    { name: "Nextcloud", slug: "nextcloud", logo: "/images/nextcloud-logo.svg", walk: "Uses paged file search when the server supports it.", rows: [
-      [["md5sum", "sha1sum", "sha256sum"], "Only when the uploader supplied the digest."],
-    ] },
-    { name: "Notion", slug: "notion", logo: "/images/notion-logo.svg", rows: [
-      [["head -n"], "Renders the first rows of rows.jsonl."],
-    ] },
-    { name: "OCI Object Storage", slug: "oci", logo: "/images/oracle-logo.svg", walk: "Lists object keys by prefix, one page at a time." },
-    { name: "OneDrive", slug: "onedrive", walk: "Batches folders. Unlimited walks on personal drives can use the delta feed.", rows: [
-      [["grep -rw", "rg -w"], "Graph search can miss recent edits, Office files, PDFs, archives and text in large files."],
-    ] },
-    { name: "Outlook", slug: "outlook", logo: "/images/outlook-logo.svg", rows: [
-      [["grep -r", "rg"], "Filters ASCII message text. Reads attachments separately."],
-    ] },
-    { name: "Qdrant", slug: "qdrant", logo: "/images/qdrant-logo.svg", rows: [
-      [["grep -r", "rg"], "ASCII in JSON and text files up to 8 KiB. Reads blobs and larger files."],
-    ] },
-    { name: "QingStor", slug: "qingstor", walk: "Lists object keys by prefix, one page at a time." },
-    { name: "RAM", slug: "ram", walk: "One key scan." },
-    { name: "Redis", slug: "redis", logo: "/images/redis-logo.svg", walk: "One key scan." },
-    { name: "Scaleway", slug: "scaleway", logo: "/images/scaleway-logo.svg", walk: "Lists object keys by prefix, one page at a time." },
-    { name: "SeaweedFS", slug: "seaweedfs", logo: "/images/seaweedfs-logo.svg", walk: "Lists object keys by prefix, one page at a time." },
-    { name: "SharePoint", slug: "sharepoint", walk: "Batches folders within one document library.", rows: [
-      [["grep -rw", "rg -w"], "One library per search. Can miss recent edits, Office files, PDFs, archives and text in large files."],
-    ] },
-    { name: "SQL (including SQLite)", slug: "sql", logo: "/images/sqlite-logo.svg", walk: "One query for an unlimited walk. Bounded walks batch folders.", rows: [
-      [["grep -r", "rg"], "SQLite only. Scans for nonprintable or non-ASCII terms, or over 512 candidates."],
-    ] },
-    { name: "SSH", slug: "ssh", logo: "/images/ssh-logo.svg", walk: "Requires find -printf on the server.", rows: [
-      [["grep -r", "rg"], "Remote grep. SFTP-only accounts and unsupported flags require reads."],
-      [["wc -l", "tail -f"], "Requires shell access and the matching server tool."],
-      [["md5sum", "sha*sum"], "Requires the matching hash tool on the server."],
-    ] },
-    { name: "Supabase Storage", slug: "supabase", logo: "/images/supabase-logo.svg", walk: "Lists object keys by prefix, one page at a time." },
-    { name: "Tencent COS", slug: "tencent", logo: "/images/tencent-logo.svg", walk: "Lists object keys by prefix, one page at a time." },
-    { name: "Trello", slug: "trello", logo: "/images/trello-logo.svg", rows: [
-      [["grep -rw", "rg -w"], "Searches cards. Recent edits may lag. Always reads comments and board files."],
-    ] },
-    { name: "Wasabi", slug: "wasabi", logo: "/images/wasabi-logo.svg", walk: "Lists object keys by prefix, one page at a time.", rows: [
-      [["md5sum"], "Uses MD5 ETags for unencrypted, single-part uploads."],
-    ] },
-  ]}
-/>
+<div className="vfs-index">
+<VfsSupport />
 
-To bypass a delayed index, set [`walk_limit`](/home/integration/search#walk_limit)
-to `-1` on `"@all"`. This also removes the walk limit.
+<section className="vfs-service">
+<Accordion title="Google Drive" id="gdrive" icon="/images/gdrive-logo.svg">
+
+- <span>`grep -rw` `rg -w`</span> Can miss recent edits, Google document fields, Office files, PDFs, archives and long files. Numeric terms and empty results trigger a scan.
+- <span>`md5sum` `sha1sum` `sha256sum`</span> Uses stored hashes for uploads. Hashes Docs, Sheets and Slides as JSON. Forms may lack downloadable content.
+- <span>`find` `du` `ls -R` `tree` `rg --files`</span> Batches up to 40 folders per query at each level.
+- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
+- <span>`cp -r`</span> Can reuse the listing for copies within this mount.
+
+</Accordion>
+<a href="/python/vfs/gdrive#integration" title="Google Drive in Python"><img noZoom src="/images/python-logo.svg" alt="Google Drive in Python" /></a>
+<a href="/typescript/vfs/gdrive#integration" title="Google Drive in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Google Drive in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Amazon S3" id="s3" icon="/images/s3-logo.svg">
+
+- <span>`md5sum`</span> Single-part uploads only. Supports unencrypted objects and SSE-S3 on AWS.
+- <span>`find` `du` `ls -R` `tree` `rg --files`</span> Lists object keys by prefix, one page at a time.
+- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
+- <span>`cp -r`</span> Can reuse the listing for copies within this mount.
+
+</Accordion>
+<a href="/python/vfs/s3#integration" title="Amazon S3 in Python"><img noZoom src="/images/python-logo.svg" alt="Amazon S3 in Python" /></a>
+<a href="/typescript/vfs/s3#integration" title="Amazon S3 in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Amazon S3 in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="PostgreSQL" id="postgres" icon="/images/postgres-logo.svg">
+
+- <span>`grep` `rg`</span> Filters rows.jsonl with LIKE or ILIKE. Column names require a scan.
+- <span>`head -n` `tail -n` `wc -l`</span> Uses SQL to fetch or count rows.
+- <span>`tail -f`</span> Polls for rows after the last primary key.
+
+</Accordion>
+<a href="/python/vfs/postgres#integration" title="PostgreSQL in Python"><img noZoom src="/images/python-logo.svg" alt="PostgreSQL in Python" /></a>
+<a href="/typescript/vfs/postgres#integration" title="PostgreSQL in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="PostgreSQL in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Slack" id="slack" icon="/images/slack-logo.svg">
+
+- <span>`grep -rw` `rg -w`</span> Requires a user token that covers the channels or DMs. Can miss recent messages, bot names and link previews.
+- <span>`tail -f`</span> Polls one day’s chat.jsonl for new messages.
+
+</Accordion>
+<a href="/python/vfs/slack#integration" title="Slack in Python"><img noZoom src="/images/python-logo.svg" alt="Slack in Python" /></a>
+<a href="/typescript/vfs/slack#integration" title="Slack in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Slack in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="GitHub" id="github" icon="/images/github-logo.svg">
+
+- <span>`grep -rw` `rg -w`</span> Requires credentials, the default branch and a complete tree. Needs over 100 files in scope and 1–100 hits. Recent pushes may lag.
+- <span>`find` `du` `ls -R` `tree` `rg --files`</span> Uses the repository tree unless GitHub truncates it.
+- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
+
+</Accordion>
+<a href="/python/vfs/github#integration" title="GitHub in Python"><img noZoom src="/images/python-logo.svg" alt="GitHub in Python" /></a>
+<a href="/typescript/vfs/github#integration" title="GitHub in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="GitHub in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Airtable" id="airtable" icon="/images/airtable-logo.svg">
+
+- <span>`grep` `rg`</span> Filters records.jsonl and views. Computed fields may need a full read.
+- <span>`head -n`</span> Fetches the first records in a table or view.
+
+</Accordion>
+<a href="/python/vfs/airtable#integration" title="Airtable in Python"><img noZoom src="/images/python-logo.svg" alt="Airtable in Python" /></a>
+<a href="/typescript/vfs/airtable#integration" title="Airtable in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Airtable in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Alibaba OSS" id="aliyun" icon="/images/aliyun-logo.svg">
+
+- <span>`find` `du` `ls -R` `tree` `rg --files`</span> Lists object keys by prefix, one page at a time.
+- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
+- <span>`cp -r`</span> Can reuse the listing for copies within this mount.
+
+</Accordion>
+<a href="/python/vfs/aliyun#integration" title="Alibaba OSS in Python"><img noZoom src="/images/python-logo.svg" alt="Alibaba OSS in Python" /></a>
+<a href="/typescript/vfs/aliyun#integration" title="Alibaba OSS in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Alibaba OSS in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Backblaze B2" id="backblaze" icon="/images/backblaze-logo.svg">
+
+- <span>`find` `du` `ls -R` `tree` `rg --files`</span> Lists object keys by prefix, one page at a time.
+- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
+- <span>`cp -r`</span> Can reuse the listing for copies within this mount.
+
+</Accordion>
+<a href="/python/vfs/backblaze#integration" title="Backblaze B2 in Python"><img noZoom src="/images/python-logo.svg" alt="Backblaze B2 in Python" /></a>
+<a href="/typescript/vfs/backblaze#integration" title="Backblaze B2 in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Backblaze B2 in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Box" id="box" icon="/images/box-logo.svg">
+
+- <span>`grep -rw` `rg -w`</span> Folder search can miss recent edits, Office files, PDFs, archives and text in large files.
+- <span>`sha1sum`</span> Stored SHA-1.
+- <span>`cp -r`</span> Box can copy a folder to a new path on the same mount.
+
+</Accordion>
+<a href="/python/vfs/box#integration" title="Box in Python"><img noZoom src="/images/python-logo.svg" alt="Box in Python" /></a>
+<a href="/typescript/vfs/box#integration" title="Box in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Box in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Browser OPFS" id="opfs">
+
+Reads files from the browser’s private filesystem. Only available in TypeScript.
+
+</Accordion>
+<a href="/typescript/vfs/opfs" title="Browser OPFS in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Browser OPFS in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Ceph" id="ceph" icon="/images/ceph-logo.svg">
+
+- <span>`md5sum`</span> Uses MD5 ETags for unencrypted, single-part uploads.
+- <span>`find` `du` `ls -R` `tree` `rg --files`</span> Lists object keys by prefix, one page at a time.
+- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
+- <span>`cp -r`</span> Can reuse the listing for copies within this mount.
+
+</Accordion>
+<a href="/python/vfs/ceph#integration" title="Ceph in Python"><img noZoom src="/images/python-logo.svg" alt="Ceph in Python" /></a>
+<a href="/typescript/vfs/ceph#integration" title="Ceph in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Ceph in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Chroma" id="chroma" icon="/images/chroma-logo.svg">
+
+- <span>`grep -r` `rg`</span> Substring search. With -i, reads every page.
+- <span>`search`</span> Register the search CLI to rank chunks by meaning.
+
+</Accordion>
+<a href="/python/vfs/chroma#integration" title="Chroma in Python"><img noZoom src="/images/python-logo.svg" alt="Chroma in Python" /></a>
+<a href="/typescript/vfs/chroma#integration" title="Chroma in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Chroma in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Cloudflare R2" id="r2" icon="/images/cloudflare-logo.svg">
+
+- <span>`md5sum`</span> Uses MD5 ETags for unencrypted, single-part uploads.
+- <span>`find` `du` `ls -R` `tree` `rg --files`</span> Lists object keys by prefix, one page at a time.
+- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
+- <span>`cp -r`</span> Can reuse the listing for copies within this mount.
+
+</Accordion>
+<a href="/python/vfs/r2#integration" title="Cloudflare R2 in Python"><img noZoom src="/images/python-logo.svg" alt="Cloudflare R2 in Python" /></a>
+<a href="/typescript/vfs/r2#integration" title="Cloudflare R2 in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Cloudflare R2 in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Databricks Volume" id="databricks_volume" icon="/images/databricks-logo.svg">
+
+Lists folders in the volume and reads file contents for text searches.
+
+</Accordion>
+<a href="/python/vfs/databricks_volume" title="Databricks Volume in Python"><img noZoom src="/images/python-logo.svg" alt="Databricks Volume in Python" /></a>
+<a href="/typescript/vfs/databricks_volume" title="Databricks Volume in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Databricks Volume in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Dify" id="dify" icon="/images/dify-logo.svg">
+
+- <span>`search`</span> Register the search CLI for semantic or hybrid matches. Text searches read documents.
+
+</Accordion>
+<a href="/python/vfs/dify#search" title="Dify in Python"><img noZoom src="/images/python-logo.svg" alt="Dify in Python" /></a>
+<a href="/typescript/vfs/dify#search" title="Dify in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Dify in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="DigitalOcean Spaces" id="digitalocean" icon="/images/digitalocean-logo.svg">
+
+- <span>`md5sum`</span> Uses MD5 ETags for unencrypted, single-part uploads.
+- <span>`find` `du` `ls -R` `tree` `rg --files`</span> Lists object keys by prefix, one page at a time.
+- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
+- <span>`cp -r`</span> Can reuse the listing for copies within this mount.
+
+</Accordion>
+<a href="/python/vfs/digitalocean#integration" title="DigitalOcean Spaces in Python"><img noZoom src="/images/python-logo.svg" alt="DigitalOcean Spaces in Python" /></a>
+<a href="/typescript/vfs/digitalocean#integration" title="DigitalOcean Spaces in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="DigitalOcean Spaces in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Discord" id="discord" icon="/images/discord-logo.svg">
+
+- <span>`tail -f`</span> Polls one day’s chat.jsonl for new messages.
+
+</Accordion>
+<a href="/python/vfs/discord#integration" title="Discord in Python"><img noZoom src="/images/python-logo.svg" alt="Discord in Python" /></a>
+<a href="/typescript/vfs/discord#integration" title="Discord in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Discord in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Dropbox" id="dropbox" icon="/images/dropbox-logo.svg">
+
+- <span>`grep -rw` `rg -w`</span> Content search requires Professional, Essentials or Business. Other plans search names only. Recent edits and extracted text may be missing.
+- <span>`find` `du` `ls -R` `tree` `rg --files`</span> Pages through a recursive folder listing.
+- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
+- <span>`cp -r`</span> Can reuse the listing for copies within this mount.
+
+</Accordion>
+<a href="/python/vfs/dropbox#integration" title="Dropbox in Python"><img noZoom src="/images/python-logo.svg" alt="Dropbox in Python" /></a>
+<a href="/typescript/vfs/dropbox#integration" title="Dropbox in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Dropbox in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Email (IMAP)" id="email">
+
+- <span>`grep -r` `rg`</span> ASCII letters and spaces. Word-only indexes miss substrings. Attachments are read separately.
+
+</Accordion>
+<a href="/python/vfs/email#integration" title="Email (IMAP) in Python"><img noZoom src="/images/python-logo.svg" alt="Email (IMAP) in Python" /></a>
+<a href="/typescript/vfs/email#integration" title="Email (IMAP) in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Email (IMAP) in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Gmail" id="gmail" icon="/images/gmail-logo.svg">
+
+- <span>`grep -r` `rg`</span> Filters ASCII message text. Labels and attachments require reads.
+
+</Accordion>
+<a href="/python/vfs/gmail#integration" title="Gmail in Python"><img noZoom src="/images/python-logo.svg" alt="Gmail in Python" /></a>
+<a href="/typescript/vfs/gmail#integration" title="Gmail in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Gmail in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Google Calendar" id="gcal" icon="/images/gcal-logo.svg">
+
+- <span>`grep -rw` `rg -w`</span> Searches events. Reads calendar.json separately.
+
+</Accordion>
+<a href="/python/vfs/gcal#integration" title="Google Calendar in Python"><img noZoom src="/images/python-logo.svg" alt="Google Calendar in Python" /></a>
+<a href="/typescript/vfs/gcal#integration" title="Google Calendar in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Google Calendar in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Google Cloud Storage (GCS)" id="gcs" icon="/images/gcs-logo.svg">
+
+- <span>`md5sum`</span> Uses MD5 ETags for unencrypted, single-part uploads.
+- <span>`find` `du` `ls -R` `tree` `rg --files`</span> Lists object keys by prefix, one page at a time.
+- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
+- <span>`cp -r`</span> Can reuse the listing for copies within this mount.
+
+</Accordion>
+<a href="/python/vfs/gcs#integration" title="Google Cloud Storage (GCS) in Python"><img noZoom src="/images/python-logo.svg" alt="Google Cloud Storage (GCS) in Python" /></a>
+<a href="/typescript/vfs/gcs#integration" title="Google Cloud Storage (GCS) in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Google Cloud Storage (GCS) in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Google Docs" id="gdocs" icon="/images/gdocs-logo.svg">
+
+- <span>`grep -rw` `rg -w`</span> Can miss recent edits, links, fonts, tab titles, IDs and words split by styling.
+
+</Accordion>
+<a href="/python/vfs/gdocs#integration" title="Google Docs in Python"><img noZoom src="/images/python-logo.svg" alt="Google Docs in Python" /></a>
+<a href="/typescript/vfs/gdocs#integration" title="Google Docs in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Google Docs in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Google Sheets" id="gsheets" icon="/images/gsheets-logo.svg">
+
+- <span>`grep -rw` `rg -w`</span> Can miss recent edits, formulas, sheet titles, links and time zones.
+
+</Accordion>
+<a href="/python/vfs/gsheets#integration" title="Google Sheets in Python"><img noZoom src="/images/python-logo.svg" alt="Google Sheets in Python" /></a>
+<a href="/typescript/vfs/gsheets#integration" title="Google Sheets in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Google Sheets in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Google Slides" id="gslides" icon="/images/gslides-logo.svg">
+
+- <span>`grep -rw` `rg -w`</span> Can miss recent edits, links, fonts, IDs and words split by styling.
+
+</Accordion>
+<a href="/python/vfs/gslides#integration" title="Google Slides in Python"><img noZoom src="/images/python-logo.svg" alt="Google Slides in Python" /></a>
+<a href="/typescript/vfs/gslides#integration" title="Google Slides in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Google Slides in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="GridFS" id="gridfs" icon="/images/mongodb-logo.svg">
+
+- <span>`find` `du` `ls -R` `tree` `rg --files`</span> Queries fs.files by path prefix.
+- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
+- <span>`cp -r`</span> Can reuse the listing for copies within this mount.
+
+</Accordion>
+<a href="/python/vfs/gridfs#integration" title="GridFS in Python"><img noZoom src="/images/python-logo.svg" alt="GridFS in Python" /></a>
+<a href="/typescript/vfs/gridfs#integration" title="GridFS in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="GridFS in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Hugging Face Buckets" id="hf_buckets" icon="/images/huggingface-logo.svg">
+
+- <span>`find` `du` `ls -R` `tree` `rg --files`</span> Lists names and sizes recursively.
+- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
+
+</Accordion>
+<a href="/python/vfs/hf_buckets#integration" title="Hugging Face Buckets in Python"><img noZoom src="/images/python-logo.svg" alt="Hugging Face Buckets in Python" /></a>
+<a href="/typescript/vfs/hf_buckets#integration" title="Hugging Face Buckets in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Hugging Face Buckets in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Hugging Face Datasets" id="hf_datasets" icon="/images/huggingface-logo.svg">
+
+- <span>`sha256sum`</span> Git LFS files only.
+
+</Accordion>
+<a href="/python/vfs/hf_datasets#integration" title="Hugging Face Datasets in Python"><img noZoom src="/images/python-logo.svg" alt="Hugging Face Datasets in Python" /></a>
+<a href="/typescript/vfs/hf_datasets#integration" title="Hugging Face Datasets in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Hugging Face Datasets in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Hugging Face Models" id="hf_models" icon="/images/huggingface-logo.svg">
+
+- <span>`sha256sum`</span> Git LFS files only.
+
+</Accordion>
+<a href="/python/vfs/hf_models#integration" title="Hugging Face Models in Python"><img noZoom src="/images/python-logo.svg" alt="Hugging Face Models in Python" /></a>
+<a href="/typescript/vfs/hf_models#integration" title="Hugging Face Models in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Hugging Face Models in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Hugging Face Spaces" id="hf_spaces" icon="/images/huggingface-logo.svg">
+
+- <span>`sha256sum`</span> Git LFS files only.
+
+</Accordion>
+<a href="/python/vfs/hf_spaces#integration" title="Hugging Face Spaces in Python"><img noZoom src="/images/python-logo.svg" alt="Hugging Face Spaces in Python" /></a>
+<a href="/typescript/vfs/hf_spaces#integration" title="Hugging Face Spaces in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Hugging Face Spaces in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Jaeger" id="jaeger" icon="/images/jaeger-logo.svg">
+
+Scans the traces in each service’s listing. Older traces may require a trace ID.
+
+</Accordion>
+<a href="/python/vfs/jaeger" title="Jaeger in Python"><img noZoom src="/images/python-logo.svg" alt="Jaeger in Python" /></a>
+<a href="/typescript/vfs/jaeger" title="Jaeger in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Jaeger in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="LanceDB" id="lancedb" icon="/images/lancedb-logo.svg">
+
+- <span>`grep -r` `rg`</span> Uses LIKE on strings. Column names and complex fields may need full reads.
+- <span>`search`</span> Register the search CLI to rank cards by vector distance.
+
+</Accordion>
+<a href="/python/vfs/lancedb#integration" title="LanceDB in Python"><img noZoom src="/images/python-logo.svg" alt="LanceDB in Python" /></a>
+<a href="/typescript/vfs/lancedb#integration" title="LanceDB in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="LanceDB in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Langfuse" id="langfuse" icon="/images/langfuse-logo.svg">
+
+Reads traces, prompts and dataset files to search their contents.
+
+</Accordion>
+<a href="/python/vfs/langfuse" title="Langfuse in Python"><img noZoom src="/images/python-logo.svg" alt="Langfuse in Python" /></a>
+<a href="/typescript/vfs/langfuse" title="Langfuse in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Langfuse in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Linear" id="linear" icon="/images/linear-logo.svg">
+
+- <span>`grep -rw` `rg -w`</span> Searches issues. Recent edits may lag. Always reads comments.
+- <span>`grep -r` `rg`</span> ASCII in members, projects, cycles and documents up to 8 KiB.
+
+</Accordion>
+<a href="/python/vfs/linear#integration" title="Linear in Python"><img noZoom src="/images/python-logo.svg" alt="Linear in Python" /></a>
+<a href="/typescript/vfs/linear#integration" title="Linear in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Linear in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Local disk" id="disk">
+
+Reads local files directly. Mirage can fetch several files at once.
+
+</Accordion>
+<a href="/python/vfs/disk" title="Local disk in Python"><img noZoom src="/images/python-logo.svg" alt="Local disk in Python" /></a>
+<a href="/typescript/vfs/disk" title="Local disk in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Local disk in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Machine Files" id="machine">
+
+- <span>`grep -r` `rg`</span> Selects files on the machine.
+- <span>`head -n` `tail -n` `wc -l`</span> Reads lines on the machine.
+- <span>`md5sum` `sha*sum`</span> Hashes on the machine.
+- <span>`find` `du` `ls -R` `tree` `rg --files`</span> Lists paths on the machine.
+- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
+- <span>`cp -r`</span> Can reuse the listing for copies within this mount.
+
+</Accordion>
+<a href="/python/vfs/machine#integration" title="Machine Files in Python"><img noZoom src="/images/python-logo.svg" alt="Machine Files in Python" /></a>
+<a href="/typescript/vfs/machine#integration" title="Machine Files in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Machine Files in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Mem0" id="mem0" icon="/images/mem0.svg">
+
+- <span>`search`</span> Register the search CLI for semantic matches. Text searches read memory JSON, including metadata.
+
+</Accordion>
+<a href="/python/vfs/mem0#search" title="Mem0 in Python"><img noZoom src="/images/python-logo.svg" alt="Mem0 in Python" /></a>
+<a href="/typescript/vfs/mem0#search" title="Mem0 in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Mem0 in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="MinIO" id="minio" icon="/images/minio-logo.svg">
+
+- <span>`md5sum`</span> Uses MD5 ETags for unencrypted, single-part uploads.
+- <span>`find` `du` `ls -R` `tree` `rg --files`</span> Lists object keys by prefix, one page at a time.
+- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
+- <span>`cp -r`</span> Can reuse the listing for copies within this mount.
+
+</Accordion>
+<a href="/python/vfs/minio#integration" title="MinIO in Python"><img noZoom src="/images/python-logo.svg" alt="MinIO in Python" /></a>
+<a href="/typescript/vfs/minio#integration" title="MinIO in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="MinIO in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="MongoDB" id="mongodb" icon="/images/mongodb-logo.svg">
+
+- <span>`grep` `rg`</span> Filters documents.jsonl for ASCII words. JSON keys and IDs can require a scan.
+- <span>`tail -n` `wc -l`</span> Fetches the last documents by _id or counts them.
+- <span>`tail -f`</span> Follows inserts on collections with change streams. Views are excluded.
+
+</Accordion>
+<a href="/python/vfs/mongodb#integration" title="MongoDB in Python"><img noZoom src="/images/python-logo.svg" alt="MongoDB in Python" /></a>
+<a href="/typescript/vfs/mongodb#integration" title="MongoDB in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="MongoDB in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Nextcloud" id="nextcloud" icon="/images/nextcloud-logo.svg">
+
+- <span>`md5sum` `sha1sum` `sha256sum`</span> Only when the uploader supplied the digest.
+- <span>`find` `du` `ls -R` `tree` `rg --files`</span> Uses paged file search when the server supports it.
+- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
+- <span>`cp -r`</span> Can reuse the listing for copies within this mount.
+
+</Accordion>
+<a href="/python/vfs/nextcloud#integration" title="Nextcloud in Python"><img noZoom src="/images/python-logo.svg" alt="Nextcloud in Python" /></a>
+<a href="/typescript/vfs/nextcloud#integration" title="Nextcloud in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Nextcloud in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Notion" id="notion" icon="/images/notion-logo.svg">
+
+- <span>`head -n`</span> Renders the first rows of rows.jsonl.
+
+</Accordion>
+<a href="/python/vfs/notion#integration" title="Notion in Python"><img noZoom src="/images/python-logo.svg" alt="Notion in Python" /></a>
+<a href="/typescript/vfs/notion#integration" title="Notion in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Notion in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="OCI Object Storage" id="oci" icon="/images/oracle-logo.svg">
+
+- <span>`find` `du` `ls -R` `tree` `rg --files`</span> Lists object keys by prefix, one page at a time.
+- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
+- <span>`cp -r`</span> Can reuse the listing for copies within this mount.
+
+</Accordion>
+<a href="/python/vfs/oci#integration" title="OCI Object Storage in Python"><img noZoom src="/images/python-logo.svg" alt="OCI Object Storage in Python" /></a>
+<a href="/typescript/vfs/oci#integration" title="OCI Object Storage in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="OCI Object Storage in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="OneDrive" id="onedrive">
+
+- <span>`grep -rw` `rg -w`</span> Graph search can miss recent edits, Office files, PDFs, archives and text in large files.
+- <span>`find` `du` `ls -R` `tree` `rg --files`</span> Batches folders. Unlimited walks on personal drives can use the delta feed.
+- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
+- <span>`cp -r`</span> Can reuse the listing for copies within this mount.
+
+</Accordion>
+<a href="/python/vfs/onedrive#integration" title="OneDrive in Python"><img noZoom src="/images/python-logo.svg" alt="OneDrive in Python" /></a>
+<a href="/typescript/vfs/onedrive#integration" title="OneDrive in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="OneDrive in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="OneNote" id="onenote" icon="/images/onenote-logo.svg">
+
+Reads pages as HTML, so a search can also match markup.
+
+</Accordion>
+<a href="/python/vfs/onenote" title="OneNote in Python"><img noZoom src="/images/python-logo.svg" alt="OneNote in Python" /></a>
+<a href="/typescript/vfs/onenote" title="OneNote in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="OneNote in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Outlook" id="outlook" icon="/images/outlook-logo.svg">
+
+- <span>`grep -r` `rg`</span> Filters ASCII message text. Reads attachments separately.
+
+</Accordion>
+<a href="/python/vfs/outlook#integration" title="Outlook in Python"><img noZoom src="/images/python-logo.svg" alt="Outlook in Python" /></a>
+<a href="/typescript/vfs/outlook#integration" title="Outlook in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Outlook in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Qdrant" id="qdrant" icon="/images/qdrant-logo.svg">
+
+- <span>`grep -r` `rg`</span> ASCII in JSON and text files up to 8 KiB. Reads blobs and larger files.
+- <span>`search`</span> Register the search CLI to query points by vector similarity.
+
+</Accordion>
+<a href="/python/vfs/qdrant#integration" title="Qdrant in Python"><img noZoom src="/images/python-logo.svg" alt="Qdrant in Python" /></a>
+<a href="/typescript/vfs/qdrant#integration" title="Qdrant in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Qdrant in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="QingStor" id="qingstor">
+
+- <span>`find` `du` `ls -R` `tree` `rg --files`</span> Lists object keys by prefix, one page at a time.
+- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
+- <span>`cp -r`</span> Can reuse the listing for copies within this mount.
+
+</Accordion>
+<a href="/python/vfs/qingstor#integration" title="QingStor in Python"><img noZoom src="/images/python-logo.svg" alt="QingStor in Python" /></a>
+<a href="/typescript/vfs/qingstor#integration" title="QingStor in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="QingStor in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="RAM" id="ram">
+
+- <span>`find` `du` `ls -R` `tree` `rg --files`</span> One key scan.
+- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
+- <span>`cp -r`</span> Can reuse the listing for copies within this mount.
+
+</Accordion>
+<a href="/python/vfs/ram#integration" title="RAM in Python"><img noZoom src="/images/python-logo.svg" alt="RAM in Python" /></a>
+<a href="/typescript/vfs/ram#integration" title="RAM in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="RAM in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Redis" id="redis" icon="/images/redis-logo.svg">
+
+- <span>`find` `du` `ls -R` `tree` `rg --files`</span> <span>Scans keys once, including on [Upstash Redis](/typescript/vfs/upstash).</span>
+- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
+- <span>`cp -r`</span> Can reuse the listing for copies within this mount.
+
+</Accordion>
+<a href="/python/vfs/redis#integration" title="Redis in Python"><img noZoom src="/images/python-logo.svg" alt="Redis in Python" /></a>
+<a href="/typescript/vfs/redis#integration" title="Redis in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Redis in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="SQL (including SQLite)" id="sql" icon="/images/sqlite-logo.svg">
+
+- <span>`grep -r` `rg`</span> SQLite only. Scans for nonprintable or non-ASCII terms, or over 512 candidates.
+- <span>`find` `du` `ls -R` `tree` `rg --files`</span> One query for an unlimited walk. Bounded walks batch folders.
+- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
+- <span>`cp -r`</span> Can reuse the listing for copies within this mount.
+
+</Accordion>
+<a href="/python/vfs/sql" title="SQL (including SQLite) in Python"><img noZoom src="/images/python-logo.svg" alt="SQL (including SQLite) in Python" /></a>
+<a href="/typescript/vfs/sql" title="SQL (including SQLite) in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="SQL (including SQLite) in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="SSH" id="ssh" icon="/images/ssh-logo.svg">
+
+- <span>`grep -r` `rg`</span> Remote grep. SFTP-only accounts and unsupported flags require reads.
+- <span>`wc -l` `tail -f`</span> Requires shell access and the matching server tool.
+- <span>`md5sum` `sha*sum`</span> Requires the matching hash tool on the server.
+- <span>`find` `du` `ls -R` `tree` `rg --files`</span> Requires find -printf on the server.
+- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
+- <span>`cp -r`</span> Can reuse the listing for copies within this mount.
+
+</Accordion>
+<a href="/python/vfs/ssh#integration" title="SSH in Python"><img noZoom src="/images/python-logo.svg" alt="SSH in Python" /></a>
+<a href="/typescript/vfs/ssh#integration" title="SSH in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="SSH in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Scaleway" id="scaleway" icon="/images/scaleway-logo.svg">
+
+- <span>`find` `du` `ls -R` `tree` `rg --files`</span> Lists object keys by prefix, one page at a time.
+- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
+- <span>`cp -r`</span> Can reuse the listing for copies within this mount.
+
+</Accordion>
+<a href="/python/vfs/scaleway#integration" title="Scaleway in Python"><img noZoom src="/images/python-logo.svg" alt="Scaleway in Python" /></a>
+<a href="/typescript/vfs/scaleway#integration" title="Scaleway in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Scaleway in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="SeaweedFS" id="seaweedfs" icon="/images/seaweedfs-logo.svg">
+
+- <span>`find` `du` `ls -R` `tree` `rg --files`</span> Lists object keys by prefix, one page at a time.
+- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
+- <span>`cp -r`</span> Can reuse the listing for copies within this mount.
+
+</Accordion>
+<a href="/python/vfs/seaweedfs#integration" title="SeaweedFS in Python"><img noZoom src="/images/python-logo.svg" alt="SeaweedFS in Python" /></a>
+<a href="/typescript/vfs/seaweedfs#integration" title="SeaweedFS in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="SeaweedFS in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="SharePoint" id="sharepoint">
+
+- <span>`grep -rw` `rg -w`</span> One library per search. Can miss recent edits, Office files, PDFs, archives and text in large files.
+- <span>`find` `du` `ls -R` `tree` `rg --files`</span> Batches folders within one document library.
+- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
+- <span>`cp -r`</span> Can reuse the listing for copies within this mount.
+
+</Accordion>
+<a href="/python/vfs/sharepoint#integration" title="SharePoint in Python"><img noZoom src="/images/python-logo.svg" alt="SharePoint in Python" /></a>
+<a href="/typescript/vfs/sharepoint#integration" title="SharePoint in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="SharePoint in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Supabase Storage" id="supabase" icon="/images/supabase-logo.svg">
+
+- <span>`find` `du` `ls -R` `tree` `rg --files`</span> Lists object keys by prefix, one page at a time.
+- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
+- <span>`cp -r`</span> Can reuse the listing for copies within this mount.
+
+</Accordion>
+<a href="/python/vfs/supabase#integration" title="Supabase Storage in Python"><img noZoom src="/images/python-logo.svg" alt="Supabase Storage in Python" /></a>
+<a href="/typescript/vfs/supabase#integration" title="Supabase Storage in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Supabase Storage in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Tencent COS" id="tencent" icon="/images/tencent-logo.svg">
+
+- <span>`find` `du` `ls -R` `tree` `rg --files`</span> Lists object keys by prefix, one page at a time.
+- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
+- <span>`cp -r`</span> Can reuse the listing for copies within this mount.
+
+</Accordion>
+<a href="/python/vfs/tencent#integration" title="Tencent COS in Python"><img noZoom src="/images/python-logo.svg" alt="Tencent COS in Python" /></a>
+<a href="/typescript/vfs/tencent#integration" title="Tencent COS in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Tencent COS in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="TiDB Cloud Filesystem" id="tidb_filesystem" icon="/images/tidb-logo.svg">
+
+Lists folders and reads file contents for text searches. Also works with drive9.
+
+</Accordion>
+<a href="/python/vfs/tidb_filesystem" title="TiDB Cloud Filesystem in Python"><img noZoom src="/images/python-logo.svg" alt="TiDB Cloud Filesystem in Python" /></a>
+<a href="/typescript/vfs/tidb_filesystem" title="TiDB Cloud Filesystem in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="TiDB Cloud Filesystem in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Trello" id="trello" icon="/images/trello-logo.svg">
+
+- <span>`grep -rw` `rg -w`</span> Searches cards. Recent edits may lag. Always reads comments and board files.
+
+</Accordion>
+<a href="/python/vfs/trello#integration" title="Trello in Python"><img noZoom src="/images/python-logo.svg" alt="Trello in Python" /></a>
+<a href="/typescript/vfs/trello#integration" title="Trello in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Trello in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Wasabi" id="wasabi" icon="/images/wasabi-logo.svg">
+
+- <span>`md5sum`</span> Uses MD5 ETags for unencrypted, single-part uploads.
+- <span>`find` `du` `ls -R` `tree` `rg --files`</span> Lists object keys by prefix, one page at a time.
+- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
+- <span>`cp -r`</span> Can reuse the listing for copies within this mount.
+
+</Accordion>
+<a href="/python/vfs/wasabi#integration" title="Wasabi in Python"><img noZoom src="/images/python-logo.svg" alt="Wasabi in Python" /></a>
+<a href="/typescript/vfs/wasabi#integration" title="Wasabi in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Wasabi in TypeScript" /></a>
+</section>
+
+<section className="vfs-service">
+<Accordion title="Weights & Biases" id="wandb" icon="/images/wandb-logo.svg">
+
+Scans run metadata, history and files under each project.
+
+</Accordion>
+<a href="/python/vfs/wandb" title="Weights & Biases in Python"><img noZoom src="/images/python-logo.svg" alt="Weights & Biases in Python" /></a>
+<a href="/typescript/vfs/wandb" title="Weights & Biases in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Weights & Biases in TypeScript" /></a>
+</section>
+
+</div>
 
 ## Choose a VFS method
 
-A [custom VFS](/home/setup/vfs/new) starts with `readdir`, `stat` and `read`.
-Add only what your service supports.
+A [custom VFS](/home/setup/vfs/new) needs only `readdir`, `stat` and `read` for read-only commands.
+These **optional methods** can reduce requests to your service.
 
-- [`search_files`](/home/integration/search#search_files) queries an index for `grep` and `rg`.
-- [`read_many`](/home/integration/lines#read_many) fetches named files or previews together.
-- [`read_tree`](/home/integration/walks#read_tree) lists a subtree for `find`, `du` and archives.
+- [`search_files`](/home/integration/search#search_files) uses an index so `grep` and `rg` can skip unrelated files.
+- [`read_many`](/home/integration/lines#read_many) batches files for `cat` or just the lines `head` and `tail` need.
+- [`read_tree`](/home/integration/walks#read_tree) lists a subtree so `find`, `du` and archive commands can skip per-folder requests.
 
 For individual files, see [lines](/home/integration/lines#one-file) and [checksums](/home/integration/checksums).

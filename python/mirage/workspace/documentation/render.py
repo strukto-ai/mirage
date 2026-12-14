@@ -14,7 +14,7 @@
 
 
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
 
 from mirage.commands.builtin.general import COMMANDS as GENERAL_COMMANDS
@@ -365,6 +365,25 @@ def description(mount: MountEntry, mode: MountMode) -> str:
     return f"{code(mount.vfs.name)}, {mode.value}"
 
 
+def search_forms(
+    runs: Callable[[Sequence[str]], bool], whole_word: bool
+) -> dict[str, list[str]]:
+    """Group search commands that the session can run with the same flags."""
+    forms: dict[str, list[str]] = {}
+    for name in SEARCHES:
+        words = name.split()
+        suffix = ""
+        if whole_word:
+            flags = [code(f) for f in ("-w", "-x") if runs([*words, f])]
+            if not flags:
+                continue
+            suffix = " with " + " or ".join(flags)
+        elif not runs(words):
+            continue
+        forms.setdefault(suffix, []).append(code(name))
+    return forms
+
+
 def supported(
     session: SessionState,
     registry: MountRegistry,
@@ -401,21 +420,18 @@ def supported(
             text += f", and {listing(working)}"
         parts = [text + "."]
     name = code(mount.vfs.name)
-    word = ("-w",) if mount.vfs.whole_word_search else ()
-    searches = [code(c) for c in SEARCHES if runs((*c.split(), *word))]
-    if searches and (
-        mount.answers("search_files") or mount.answers("files_containing")
-    ):
-        word_text = " with `-w`" if word else ""
-        query = (
-            "can ask SQLite"
-            if mount.vfs.name == "sql"
-            else f"{agree(searches, 'ask')} {name}"
-        )
-        parts.append(
-            f"{listing(searches)}{word_text} {query} which files may match."
-        )
-        if mount.vfs.name == "sql":
+    if mount.answers("search_files") or mount.answers("files_containing"):
+        forms = search_forms(runs, mount.vfs.whole_word_search)
+        for word_text, searches in forms.items():
+            query = (
+                "can ask SQLite"
+                if mount.vfs.name == "sql"
+                else f"{agree(searches, 'ask')} {name}"
+            )
+            parts.append(
+                f"{listing(searches)}{word_text} {query} which files may match."
+            )
+        if forms and mount.vfs.name == "sql":
             parts.append("Postgres searches walk the files.")
     finds = [code(c) for c in FINDS if runs((c,))]
     if finds and mount.answers("lines_containing"):
@@ -477,14 +493,14 @@ def limitations(
         elif missing:
             parts.append(f"Not supported: {', '.join(missing)}.")
     vfs = mount.vfs
-    word = ("-w",) if vfs.whole_word_search else ()
-    searches = [code(c) for c in SEARCHES if runs((*c.split(), *word))]
-    if searches and (
-        mount.answers("search_files") or mount.answers("files_containing")
-    ):
+    searches: list[str] = []
+    if mount.answers("search_files") or mount.answers("files_containing"):
+        forms = search_forms(runs, vfs.whole_word_search)
+        searches = [name for group in forms.values() for name in group]
+    if searches:
         reads = f"{listing(searches)} {agree(searches, 'read')}"
         if vfs.whole_word_search:
-            parts.append(f"Without `-w`, {reads} every file.")
+            parts.append(f"For substring searches, {reads} every file.")
         if vfs.searchable is not None:
             globs = listing([code(g) for g in vfs.searchable])
             parts.append(

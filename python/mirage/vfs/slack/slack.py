@@ -63,8 +63,8 @@ VFS_MD = """\
   threads whose parent it holds.
 - Without `start_time`/`end_time`, a channel lists the 90 days up to its
   newest message; a date glob finds earlier days.
-- Unless `walk_limit` is -1, `grep -rw` and `rg -w` read only the days
-  and threads Slack search names; `files/` is always read."""
+- Slack search can skip unrelated days and threads. Files under
+  `files/` are always read."""
 
 
 class SlackVFS(BaseVFS):

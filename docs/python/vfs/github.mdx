@@ -153,7 +153,7 @@ grep: /github/: stopped after 5000 files (walk_limit); narrow the path
 
 ## Integration
 
-- `grep -rw` and `rg -w` can use GitHub code search on the default branch.
+- `grep -r` and `rg` with `-w` or `-x` can use GitHub code search on the default branch.
   This requires credentials, a complete tree and over 100 files in scope.
   Mirage scans if the answer is empty, incomplete or exceeds 100 hits.
   It also checks files outside the index. Recent pushes may lag.
@@ -180,7 +180,7 @@ The [VFS.md](/home/setup/vfs-md) an agent reads with GitHub mounted at `/<path>`
 
     | Path | Supported |
     | --- | --- |
-    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest). `grep -r` and `rg` with `-w` ask `github` which files may match. |
+    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest). `grep -r` and `rg` with `-w` or `-x` ask `github` which files may match. |
 
     **Limitations of Unix Commands for VFS**
 
@@ -188,7 +188,7 @@ The [VFS.md](/home/setup/vfs-md) an agent reads with GitHub mounted at `/<path>`
 
     | Path | Limitations |
     | --- | --- |
-    | `/<path>` | Read only: no command changes files. Without `-w`, `grep -r` and `rg` read every file. `grep -r`, `find` and `du` stop after 5000 files; a glob matching more, `tar -c`, `cp -r` and `rm -r` are refused. |
+    | `/<path>` | Read only: no command changes files. For substring searches, `grep -r` and `rg` read every file. `grep -r`, `find` and `du` stop after 5000 files; a glob matching more, `tar -c`, `cp -r` and `rm -r` are refused. |
 
     Run `man <cmd>` or `<cmd> --help` for one command's usage.
   </Tab>
@@ -211,7 +211,7 @@ The [VFS.md](/home/setup/vfs-md) an agent reads with GitHub mounted at `/<path>`
 
     | Path | Supported |
     | --- | --- |
-    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest). `grep -r` and `rg` with `-w` ask `github` which files may match. |
+    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest). `grep -r` and `rg` with `-w` or `-x` ask `github` which files may match. |
 
     ## Limitations of Unix Commands for VFS
 
@@ -219,7 +219,7 @@ The [VFS.md](/home/setup/vfs-md) an agent reads with GitHub mounted at `/<path>`
 
     | Path | Limitations |
     | --- | --- |
-    | `/<path>` | Read only: no command changes files. Without `-w`, `grep -r` and `rg` read every file. `grep -r`, `find` and `du` stop after 5000 files; a glob matching more, `tar -c`, `cp -r` and `rm -r` are refused. |
+    | `/<path>` | Read only: no command changes files. For substring searches, `grep -r` and `rg` read every file. `grep -r`, `find` and `du` stop after 5000 files; a glob matching more, `tar -c`, `cp -r` and `rm -r` are refused. |
 
     Run `man <cmd>` or `<cmd> --help` for one command's usage.
     ```

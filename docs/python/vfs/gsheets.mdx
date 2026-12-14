@@ -101,7 +101,7 @@ Drive. A read-only mount can use the `readonly` variants of both scopes.
 Google Sheets answers these commands through its own API, so fewer files are
 read. See [Integration](/home/integration/overview).
 
-- `grep -r` and `rg` with `-w`: Drive full-text search names the
+- `grep -r` and `rg` with `-w` or `-x`: Drive full-text search names the
   spreadsheets to read. Every one is read when the search fails or finds
   nothing, and when the word may be in any spreadsheet's JSON whatever the
   text says: a word with a digit, a Sheets API name or value
@@ -158,7 +158,7 @@ commands shown are those of a `write` mount.
 
     | Path | Supported |
     | --- | --- |
-    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest), and `mv`, `rm` and `unlink`. `grep -r` and `rg` with `-w` ask `gsheets` which files may match. |
+    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest), and `mv`, `rm` and `unlink`. `grep -r` and `rg` with `-w` or `-x` ask `gsheets` which files may match. |
 
     **Limitations of Unix Commands for VFS**
 
@@ -166,7 +166,7 @@ commands shown are those of a `write` mount.
 
     | Path | Limitations |
     | --- | --- |
-    | `/<path>` | Not supported: `>`, `>>`, `tee`, `tee -a`, `touch` of a new file, `cp`, `cp -r`, `mkdir`, `rm -r`, `rmdir`, `truncate`, `sed -i`. Without `-w`, `grep -r` and `rg` read every file. `grep -r`, `find` and `du` stop after 1000 files; a glob matching more, `tar -c`, `cp -r` and `rm -r` are refused. |
+    | `/<path>` | Not supported: `>`, `>>`, `tee`, `tee -a`, `touch` of a new file, `cp`, `cp -r`, `mkdir`, `rm -r`, `rmdir`, `truncate`, `sed -i`. For substring searches, `grep -r` and `rg` read every file. `grep -r`, `find` and `du` stop after 1000 files; a glob matching more, `tar -c`, `cp -r` and `rm -r` are refused. |
 
     Run `man <cmd>` or `<cmd> --help` for one command's usage.
   </Tab>
@@ -212,7 +212,7 @@ commands shown are those of a `write` mount.
 
     | Path | Supported |
     | --- | --- |
-    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest), and `mv`, `rm` and `unlink`. `grep -r` and `rg` with `-w` ask `gsheets` which files may match. |
+    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest), and `mv`, `rm` and `unlink`. `grep -r` and `rg` with `-w` or `-x` ask `gsheets` which files may match. |
 
     ## Limitations of Unix Commands for VFS
 
@@ -220,7 +220,7 @@ commands shown are those of a `write` mount.
 
     | Path | Limitations |
     | --- | --- |
-    | `/<path>` | Not supported: `>`, `>>`, `tee`, `tee -a`, `touch` of a new file, `cp`, `cp -r`, `mkdir`, `rm -r`, `rmdir`, `truncate`, `sed -i`. Without `-w`, `grep -r` and `rg` read every file. `grep -r`, `find` and `du` stop after 1000 files; a glob matching more, `tar -c`, `cp -r` and `rm -r` are refused. |
+    | `/<path>` | Not supported: `>`, `>>`, `tee`, `tee -a`, `touch` of a new file, `cp`, `cp -r`, `mkdir`, `rm -r`, `rmdir`, `truncate`, `sed -i`. For substring searches, `grep -r` and `rg` read every file. `grep -r`, `find` and `du` stop after 1000 files; a glob matching more, `tar -c`, `cp -r` and `rm -r` are refused. |
 
     Run `man <cmd>` or `<cmd> --help` for one command's usage.
     ````

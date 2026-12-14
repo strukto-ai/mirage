@@ -208,8 +208,7 @@ class BaseVFS:
     # that could change which files rg searches.
     search_covers_tree: bool = False
 
-    # ``files_containing`` answers only a whole-word search (grep -w,
-    # rg -w); any other pattern reads every file.
+    # Word indexes can narrow literal grep and rg searches with -w or -x.
     whole_word_search: bool = False
 
     # ``files_containing`` asks the service only under a walk limit; with

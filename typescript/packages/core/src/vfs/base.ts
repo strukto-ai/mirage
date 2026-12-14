@@ -283,10 +283,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * which files rg searches.
    */
   readonly searchCoversTree: boolean = false
-  /**
-   * `filesContaining` answers only a whole-word search (grep -w, rg -w);
-   * any other pattern reads every file.
-   */
+  /** Word indexes can narrow literal grep and rg searches with -w or -x. */
   readonly wholeWordSearch: boolean = false
   /** `filesContaining` asks the service only under a walk limit; with none
    * (-1) a search reads every file. */

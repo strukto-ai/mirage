@@ -19,6 +19,8 @@ import textwrap
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from mirage.vfs.registry import REGISTRY
+
 ROOT = Path(__file__).resolve().parent.parent
 GUIDES = ROOT / "docs/home/integration"
 NODE = ROOT / "typescript/packages/node"
@@ -32,7 +34,29 @@ def fence(page: Path, label: str) -> str:
     return textwrap.dedent(blocks[0])
 
 
+def check_overview() -> None:
+    overview = (GUIDES / "overview.mdx").read_text()
+    services = set(REGISTRY) | {"opfs"}
+    ids = re.findall(r'<Accordion [^>]*id="([^"]+)"', overview)
+    if set(ids) != services or len(ids) != len(services):
+        raise ValueError(
+            f"VFS overview service mismatch: {sorted(services ^ set(ids))}"
+        )
+    if f"{len(services)} services" not in overview:
+        raise ValueError("Update the service count in the VFS overview")
+    for slug in services:
+        for sdk in ("python", "typescript"):
+            if slug == "opfs" and sdk == "python":
+                continue
+            path = f"/{sdk}/vfs/{slug}"
+            if not re.search(rf'href="{path}(?:#[^"]+)?"', overview):
+                raise ValueError(f"Missing VFS overview link to {path}")
+            if not (ROOT / f"docs{path}.mdx").is_file():
+                raise ValueError(f"Missing VFS guide at {path}")
+
+
 def main() -> None:
+    check_overview()
     with TemporaryDirectory(dir=NODE) as folder:
         for guide in ("search", "lines", "walks", "checksums"):
             page = GUIDES / f"{guide}.mdx"

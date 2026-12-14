@@ -284,6 +284,25 @@ function description(mount: MountEntry, mode: MountMode): string {
   return plain(mount) ? mode : `${code(mount.vfs.name)}, ${mode}`
 }
 
+/** Group search commands that the session can run with the same flags. */
+function searchForms(
+  runs: (words: readonly string[]) => boolean,
+  wholeWord: boolean,
+): Map<string, string[]> {
+  const forms = new Map<string, string[]>()
+  for (const name of SEARCHES) {
+    const words = name.split(' ')
+    let suffix = ''
+    if (wholeWord) {
+      const flags = ['-w', '-x'].filter((f) => runs([...words, f])).map(code)
+      if (!flags.length) continue
+      suffix = ' with ' + flags.join(' or ')
+    } else if (!runs(words)) continue
+    forms.set(suffix, [...(forms.get(suffix) ?? []), code(name)])
+  }
+  return forms
+}
+
 /** What one path supports, as VFS.md states it. */
 function supported(
   session: SessionState,
@@ -309,13 +328,14 @@ function supported(
     parts.push(text + '.')
   }
   const name = code(mount.vfs.name)
-  const word = mount.vfs.wholeWordSearch ? ['-w'] : []
-  const searches = SEARCHES.filter((c) => runs([...c.split(' '), ...word])).map(code)
-  if (searches.length > 0 && (mount.answers('search_files') || mount.answers('files_containing'))) {
-    const wordText = word.length > 0 ? ' with `-w`' : ''
-    const query = mount.vfs.name === 'sql' ? 'can ask SQLite' : `${agree(searches, 'ask')} ${name}`
-    parts.push(`${listing(searches)}${wordText} ${query} which files may match.`)
-    if (mount.vfs.name === 'sql') parts.push('Postgres searches walk the files.')
+  if (mount.answers('search_files') || mount.answers('files_containing')) {
+    const forms = searchForms(runs, mount.vfs.wholeWordSearch)
+    for (const [wordText, searches] of forms) {
+      const query =
+        mount.vfs.name === 'sql' ? 'can ask SQLite' : `${agree(searches, 'ask')} ${name}`
+      parts.push(`${listing(searches)}${wordText} ${query} which files may match.`)
+    }
+    if (forms.size && mount.vfs.name === 'sql') parts.push('Postgres searches walk the files.')
   }
   const finds = FINDS.filter((c) => runs([c])).map(code)
   if (finds.length > 0 && mount.answers('lines_containing'))
@@ -358,11 +378,13 @@ function limitations(
     else if (missing.length > 0) parts.push(`Not supported: ${missing.join(', ')}.`)
   }
   const vfs = mount.vfs
-  const word = vfs.wholeWordSearch ? ['-w'] : []
-  const searches = SEARCHES.filter((c) => runs([...c.split(' '), ...word])).map(code)
-  if (searches.length > 0 && (mount.answers('search_files') || mount.answers('files_containing'))) {
+  const searches =
+    mount.answers('search_files') || mount.answers('files_containing')
+      ? [...searchForms(runs, vfs.wholeWordSearch).values()].flat()
+      : []
+  if (searches.length > 0) {
     const reads = `${listing(searches)} ${agree(searches, 'read')}`
-    if (vfs.wholeWordSearch) parts.push(`Without \`-w\`, ${reads} every file.`)
+    if (vfs.wholeWordSearch) parts.push(`For substring searches, ${reads} every file.`)
     if (vfs.searchable !== null)
       parts.push(
         `${code(vfs.name)} answers only for ${listing(vfs.searchable.map(code))}; ` +

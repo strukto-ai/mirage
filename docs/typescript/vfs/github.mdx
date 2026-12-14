@@ -166,7 +166,7 @@ const ws = new Workspace({ '/github': github }, { mode: MountMode.READ })
 
 ## Integration
 
-- `grep -rw` and `rg -w` can use GitHub code search on the default branch.
+- `grep -r` and `rg` with `-w` or `-x` can use GitHub code search on the default branch.
   This requires credentials, a complete tree and over 100 files in scope.
   Mirage scans if the answer is empty, incomplete or exceeds 100 hits.
   It also checks files outside the index. Recent pushes may lag.
