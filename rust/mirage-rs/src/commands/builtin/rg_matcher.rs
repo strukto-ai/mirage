@@ -2886,6 +2886,15 @@ mod tests {
                 },
                 Some((vec!["alphafoo", "alphabar"], true)),
             ),
+            (
+                "f00[0-2][0-5]",
+                rg_matcher::Options {
+                    ignore_case: true,
+                    whole_word: true,
+                    ..Default::default()
+                },
+                Some((vec!["f00"], false)),
+            ),
             ("(?i:alpha|.*)", rg_matcher::Options::default(), None),
             ("(?i:alphaΣ)", rg_matcher::Options::default(), None),
             (r"(?i-u:alpha\xFF)", rg_matcher::Options::default(), None),
