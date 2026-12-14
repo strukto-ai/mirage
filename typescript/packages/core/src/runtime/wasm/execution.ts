@@ -44,6 +44,12 @@ export interface GuestRun {
   offset: number
   /** The run has a host descriptor (`HOST_FD`), whose lines the host answers. */
   asks: boolean
+  /**
+   * The bytes the guest's side keeps for that descriptor, a line not ended
+   * yet and answers not read yet together: the run's memory cap; null for
+   * none.
+   */
+  room: number | null
   /** The page URL the service worker bridges calls at, where no memory is shared. */
   bridge?: string
 }
@@ -528,6 +534,7 @@ export class WasmExecution {
         piped: stdin !== null,
         offset: boundSystemClock() === null ? 0 : systemNow() - Date.now() / 1000,
         asks: ask !== null,
+        room: maxMemory,
         ...(port.bridge !== undefined ? { bridge: port.bridge } : {}),
       } satisfies GuestRun)
       return await host.result(await result)

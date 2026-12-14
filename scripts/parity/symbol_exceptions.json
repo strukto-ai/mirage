@@ -2151,6 +2151,16 @@
    "python_only": {
     "_each_record": "Closes the records' source, an async iterator or a sync generator, however encoding ends; TypeScript's for-await closes either on its own."
    }
+  },
+  "runtime/python/monty/runtime": {
+   "typescript_only": {
+    "plain": "Monty's JavaScript binding hands a program's dict as a Map, its keywords as one plain object, and a set, bytes, a date or a function as a Set, a Uint8Array or a tagged object, so a call's and a store's values are read back into JSON values first and the rest refused. The Python binding hands Python values, which json.dumps reads or refuses itself."
+   }
+  },
+  "runtime/stored": {
+   "typescript_only": {
+    "sameJson": "JSON.stringify writes NaN, infinity and undefined as null instead of failing, so a value is checked before it is kept. Python's json.dumps(allow_nan=False) refuses such a value itself."
+   }
   }
  }
 }

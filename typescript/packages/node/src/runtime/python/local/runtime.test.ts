@@ -18,6 +18,7 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } fro
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import type { Context } from '@struktoai/mirage-core/commands/config'
+import { functionsCli } from '@struktoai/mirage-core/commands/cli/functions/build'
 import { buildRuntime } from '@struktoai/mirage-core/runtime/table'
 import { answerOf } from '@struktoai/mirage-core/runtime/binding'
 import type { OutputFn, Program, RunAnswer, RunResult } from '@struktoai/mirage-core/runtime/types'
@@ -611,6 +612,23 @@ describe('LocalRuntime', () => {
       vi.unstubAllEnvs()
       await rt.close()
       await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('runs an async function of a functions file to its end', async () => {
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new LocalRuntime()] },
+    )
+    ws.registerCli(
+      'pings',
+      functionsCli('async def ping(n: int) -> int:\n    """Ping."""\n    return n + 1\n'),
+    )
+    try {
+      const ran = await ws.shell('pings ping --n 1')
+      expect([ran.exitCode, DEC.decode(ran.stdout)], DEC.decode(ran.stderr)).toEqual([0, '2\n'])
+    } finally {
+      await ws.close()
     }
   })
 

@@ -14,11 +14,13 @@
 
 import { describe, expect, it } from 'vitest'
 import { MontyRuntime } from '../../../runtime/python/monty/index.ts'
-import { MountMode } from '../../../types.ts'
+import { NOOPAccessor } from '../../../accessor/base.ts'
+import type { IOResult } from '../../../io/types.ts'
+import { MountMode, PathSpec } from '../../../types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { functionsCli } from './build.ts'
-import { program } from './call.ts'
+import { callFunction, program } from './call.ts'
 import { FunctionsError } from './errors.ts'
 
 const SOURCE = `import json
@@ -38,7 +40,7 @@ def quote(weight: float, service: str = "standard") -> dict:
 
 async def cheapest(weights: list[float]) -> str:
     """Name the cheapest of several shipments, priced as standard."""
-    priced = [await orders__quote(weight=weight) for weight in weights]
+    priced = [await mcp__orders__quote(weight=weight) for weight in weights]
     prices = [json.loads(one["content"][0]["text"])["price"] for one in priced]
     return f"cheapest is {min(prices)}"
 
@@ -83,11 +85,13 @@ describe('functionsCli', () => {
     if (quote === undefined || cheapest === undefined) throw new Error('no functions')
     expect(program('X = 1\n', quote).startsWith('X = 1\n\n')).toBe(true)
     expect(program('', quote)).toContain('_said = quote(**_json.loads(_words[1]))')
-    expect(program('', cheapest)).toContain('_said = await cheapest(**')
+    expect(program('', cheapest)).toContain(
+      '_said = _asyncio.run(cheapest(**_json.loads(_words[1])))',
+    )
   })
 
   it('refuses an argument no option can carry', () => {
-    const build = (): unknown => functionsCli('def f(help: str):\n    pass\n')
+    const build = (): unknown => functionsCli('def f(help: str):\n    """F."""\n')
     expect(build).toThrow(FunctionsError)
     expect(build).toThrow("function 'f': property 'help' has no option name of its own")
   })
@@ -153,7 +157,7 @@ describe('functionsCli', () => {
   it('is called by a program and by another function', async () => {
     const [chained, called] = await ran([
       'orders cheapest --weights 3 --weights 1.5 --weights 2',
-      "python3 -c 'print(await orders__quote(weight=4))'",
+      "python3 -c 'print(await mcp__orders__quote(weight=4))'",
     ])
     expect(chained).toEqual([0, 'cheapest is 7.5\n', ''])
     expect(called).toEqual([
@@ -169,4 +173,46 @@ describe('functionsCli', () => {
     expect(failed?.[2].startsWith('Traceback (most recent call last):\n')).toBe(true)
     expect(failed?.[2].endsWith('KeyError: nope\n')).toBe(true)
   }, 30_000)
+
+  it('fails a line whose option its kind cannot read with status 2', async () => {
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+    )
+    ws.registerCli(
+      'notes',
+      functionsCli('def keep(meta: dict) -> dict:\n    """Keep."""\n    return meta\n'),
+    )
+    try {
+      const said = await ws.shell("notes keep --meta '{bad'")
+      expect([said.exitCode, DEC.decode(said.stdout)]).toEqual([2, ''])
+      expect(DEC.decode(said.stderr).startsWith('keep: --meta: ')).toBe(true)
+    } finally {
+      await ws.close()
+    }
+  }, 30_000)
+
+  it('says a function called outside a session needs one', async () => {
+    const built = functionsCli('def ping() -> str:\n    """Ping."""\n    return "x"\n')
+    const one = built.functions?.functions[0]
+    if (built.functions === null || one === undefined) throw new Error('no function')
+    const [out, io] = (await callFunction(
+      built.functions.source,
+      one,
+      [],
+      new NOOPAccessor(),
+      [],
+      [],
+      {
+        stdin: null,
+        flags: {},
+        cwd: PathSpec.fromStrPath('/'),
+      },
+    )) as [Uint8Array | null, IOResult]
+    expect(out).toBeNull()
+    expect([io.exitCode, DEC.decode(io.stderr as Uint8Array)]).toEqual([
+      1,
+      'ping: needs a session to run in\n',
+    ])
+  })
 })

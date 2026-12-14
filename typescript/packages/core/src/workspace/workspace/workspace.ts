@@ -120,9 +120,9 @@ import {
   wholeLineRuntime,
   type MachineSpec,
 } from '../../runtime/table.ts'
-import type { CodeMode, DispatchFn, Language } from '../../runtime/types.ts'
+import type { CodeMode, CodeRuntime, DispatchFn } from '../../runtime/types.ts'
 import { LanguageRuntime } from '../../runtime/language.ts'
-import { isCodeModeRuntime } from '../../runtime/mixin.ts'
+import { CODE_MODE_RUNTIME, isCodeModeRuntime } from '../../runtime/mixin.ts'
 import { SecretSource } from '../../secrets/config.ts'
 import { SecretsError } from '../../secrets/errors.ts'
 import { sourceFor } from '../../secrets/registry.ts'
@@ -1804,19 +1804,19 @@ export class Workspace {
   }
 
   /**
-   * The languages a program may be written in: each one whose command,
-   * `python3` or `node`, runs on a sandbox that hands a program the
-   * workspace's functions (`CodeModeMixin`: Monty, QuickJS). Pyodide and the
-   * host's own python3 do not count. Mirrors Python's `languages`.
+   * The sandboxes `code_execute` runs a program on: `monty` when `python3`
+   * runs on Monty, `quickjs` when `node` runs on QuickJS, each handing a
+   * program the workspace's functions (`CodeModeMixin`). Pyodide and the
+   * host's own python3 do not count. Mirrors Python's `code_runtimes`.
    */
-  languages(): readonly Language[] {
+  codeRuntimes(): readonly CodeRuntime[] {
     const bound = this.registry.runtimeBindings
-    return (Object.keys(INTERPRETERS) as Language[]).filter((language) => {
-      const runtime = bound[INTERPRETERS[language]]
+    return (Object.keys(INTERPRETERS) as CodeRuntime[]).filter((name) => {
+      const runtime = bound[INTERPRETERS[name]]
       return (
         runtime instanceof LanguageRuntime &&
         isCodeModeRuntime(runtime) &&
-        runtime.language === language
+        runtime[CODE_MODE_RUNTIME] === name
       )
     })
   }
@@ -2144,6 +2144,7 @@ export class Workspace {
     await this.jobTable.closeSession(sessionId)
     this.toolTables.delete(sessionId)
     this.reads.delete(sessionId)
+    this.registry.stored.delete(sessionId)
   }
 
   /**
@@ -3609,9 +3610,9 @@ export class Session {
     return this.ws.codeMode
   }
 
-  /** The languages a machine of the workspace interprets. */
-  languages(): readonly Language[] {
-    return this.ws.languages()
+  /** The sandboxes `code_execute` runs a program on. */
+  codeRuntimes(): readonly CodeRuntime[] {
+    return this.ws.codeRuntimes()
   }
 
   /** The file API run as this session. */

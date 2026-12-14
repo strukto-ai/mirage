@@ -110,10 +110,11 @@ class FlagInput:
         bare_when_one (bool): whether one occurrence of a repeating option
             sends its value alone rather than a list of one, for a schema
             that takes either.
-        negation (str | None): a boolean's ``--no-`` spelling, which sets
-            it false; None when it has none.
-        required (bool): whether a boolean must be given one way or the
-            other; the parser checks every other required option itself.
+        negation (str | None): the ``--no-`` spelling, which sets a
+            boolean false and a list empty; None when it has none.
+        required (bool): whether an option with a ``--no-`` spelling must
+            be given one way or the other; the parser checks every other
+            required option itself.
     """
 
     option: str

@@ -93,7 +93,7 @@ describe('createMirageMcpServer', () => {
     await workspace.close()
   })
 
-  it('offers code_execute once a machine runs a language', async () => {
+  it('offers code_execute once a sandbox runs programs', async () => {
     const plain = mkWs()
     const bare = createMirageMcpServer(plain)
     const first = new Client({ name: 'mirage-test', version: '1.0.0' })
@@ -115,13 +115,15 @@ describe('createMirageMcpServer', () => {
     const tools = (await client.listTools()).tools
     expect(tools.at(-1)?.name).toBe('code_execute')
     const said = (tools.at(-1)?.description ?? '').split('\n')
-    expect(said[1]).toBe('Languages: python.')
-    expect(said).toContain('- orders__quote({weight, service?}): Price a shipment.')
+    expect(said[1]).toBe('Runtimes: monty (Python, a subset of it).')
+    expect(said).toContain('- mcp__orders__quote({weight, service?}): Price a shipment.')
+    const runtime = tools.at(-1)?.inputSchema.properties?.runtime as { enum?: string[] }
+    expect(runtime.enum).toEqual(['monty', 'quickjs'])
     const result = await client.callTool({
       name: 'code_execute',
       arguments: {
-        language: 'python',
-        code: "said = await orders__quote(weight=2)\nprint(said['isError'], said['content'][0]['text'])",
+        runtime: 'monty',
+        code: "said = await mcp__orders__quote(weight=2)\nprint(said['isError'], said['content'][0]['text'])",
       },
     })
     expect(result.isError).not.toBe(true)

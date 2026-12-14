@@ -565,7 +565,8 @@ def _absolutize_scripts(raw: dict[str, Any], base: Path) -> None:
 
 
 def _absolutize_script_key(entry: dict[str, Any], base: Path) -> None:
-    """Rebase one mapping's relative ``script`` path onto ``base``.
+    """Rebase one mapping's relative ``script`` path, and a ``clis``
+    entry's ``functions`` file, onto ``base``.
 
     Args:
         entry (dict[str, Any]): a ``clis`` entry, a profile ``policy``
@@ -579,6 +580,13 @@ def _absolutize_script_key(entry: dict[str, Any], base: Path) -> None:
         and not Path(script.strip()).is_absolute()
     ):
         entry["script"] = str(base / script.strip())
+    functions = entry.get("functions")
+    if (
+        isinstance(functions, str)
+        and "\n" not in functions
+        and not Path(functions.strip()).is_absolute()
+    ):
+        entry["functions"] = str(base / functions.strip())
 
 
 def _absolutize_spec(entry: dict[str, Any], base: Path) -> None:

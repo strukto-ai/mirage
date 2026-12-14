@@ -31,25 +31,19 @@ const LISTS = ['list', 'List']
 const OBJECTS = ['dict', 'Dict']
 
 /**
- * Where the bracket open at `start` closes, quoted text skipped; -1 when it
- * never does. Mirrors Python's `closing`.
+ * Where the bracket open at `start` closes, in source whose string literals
+ * and comments are blanked (`masked`); -1 when it never does. Mirrors
+ * Python's `closing`.
  */
 export function closing(text: string, start: number): number {
   let depth = 0
-  let at = start
-  while (at < text.length) {
+  for (let at = start; at < text.length; at += 1) {
     const char = text.charAt(at)
-    if (char === '"' || char === "'") {
-      at = quoted(text, at)
-      if (at < 0) return -1
-      continue
-    }
     if (OPEN.includes(char)) depth += 1
     else if (CLOSE.includes(char)) {
       depth -= 1
       if (depth === 0) return at
     }
-    at += 1
   }
   return -1
 }
@@ -71,6 +65,40 @@ export function quoted(text: string, start: number): number {
     at += 1
   }
   return -1
+}
+
+/**
+ * The source with each comment blanked to spaces, and with `strings` each
+ * string literal too, its newlines kept: what is left reads as code alone,
+ * at the same offsets. Mirrors Python's `masked`.
+ */
+export function masked(source: string, strings: boolean): string {
+  // By UTF-16 unit, as `charAt` and `indexOf` count.
+  const out = Array.from({ length: source.length }, (_, index) => source.charAt(index))
+  let at = 0
+  while (at < source.length) {
+    const char = source.charAt(at)
+    if (char === '#') {
+      const found = source.indexOf('\n', at)
+      const stop = found < 0 ? source.length : found
+      for (let index = at; index < stop; index += 1) out[index] = ' '
+      at = stop
+      continue
+    }
+    if (char === '"' || char === "'") {
+      const end = quoted(source, at)
+      const stop = end < 0 ? source.length : end
+      if (strings) {
+        for (let index = at; index < stop; index += 1) {
+          if (out[index] !== '\n') out[index] = ' '
+        }
+      }
+      at = stop
+      continue
+    }
+    at += 1
+  }
+  return out.join('')
 }
 
 /**
@@ -195,31 +223,47 @@ function halves(text: string, mark: string): [string, string] {
 
 /**
  * Every public function a Python file defines at its top level, as the
- * command it becomes.
+ * command it becomes, held to what an MCP server asks of a tool.
  *
- * A function is a `def` or `async def` that opens a line; one whose name
- * opens with `_` is the file's own. Each parameter is a keyword argument:
- * its annotation gives the type, a default makes it optional, and the
- * docstring's `Args:` section describes it. Throws FunctionsError for no
- * function, one defined twice, a header that never closes, or a `*args` or
- * `**kwargs` parameter. Mirrors Python's `scan`.
+ * A function is a `def` or `async def` that opens a line outside a string;
+ * one whose name opens with `_` is the file's own. Its docstring is the
+ * tool's description, and it must have one. Each parameter is a keyword
+ * argument: its annotation gives the type, a default makes it optional, and
+ * the docstring's `Args:` section describes it. A parameter named with a
+ * leading `_`, as the MCP SDK refuses one, and a positional-only one, which a
+ * call by keyword cannot reach, are refused. Throws FunctionsError for no
+ * function, one defined twice, one with no docstring, a header that never
+ * closes, a `*args`, `**kwargs`, positional-only or `_` parameter, or an
+ * `Args:` entry for no parameter. Mirrors Python's `scan`.
  */
 export function scan(source: string): ScriptFunction[] {
+  const code = masked(source, true)
+  const bare = masked(source, false)
   const found = new Map<string, ScriptFunction>()
-  for (const header of source.matchAll(HEADER)) {
+  for (const header of code.matchAll(HEADER)) {
     const name = header[2] ?? ''
     if (name.startsWith('_')) continue
     if (found.has(name)) throw new FunctionsError(`function '${name}' is defined twice`)
     const open = header.index + header[0].length
-    const end = closing(source, open - 1)
-    const colon = end < 0 ? -1 : source.indexOf(':', end)
+    const end = closing(code, open - 1)
+    const colon = end < 0 ? -1 : code.indexOf(':', end)
     if (colon < 0) throw new FunctionsError(`function '${name}': its header never closes`)
-    const [doc, notes] = described(docstring(source.slice(colon + 1)))
+    const [doc, notes] = described(docstring(bare.slice(colon + 1)))
+    if (doc === '') {
+      throw new FunctionsError(
+        `function '${name}' has no docstring: its first line is the description an agent reads`,
+      )
+    }
     const properties: Record<string, JsonValue> = {}
     const required: string[] = []
-    for (const parameter of split(source.slice(open, end), ',')) {
+    for (const parameter of split(bare.slice(open, end), ',')) {
       const text = parameter.trim()
-      if (text === '' || text === '*' || text === '/') continue
+      if (text === '' || text === '*') continue
+      if (text === '/') {
+        throw new FunctionsError(
+          `function '${name}': takes named arguments only, not positional-only ones`,
+        )
+      }
       if (text.startsWith('*'))
         throw new FunctionsError(`function '${name}': takes named arguments only, not ${text}`)
       const [named, fallback] = halves(text, '=')
@@ -227,11 +271,19 @@ export function scan(source: string): ScriptFunction[] {
         string,
         string,
       ]
+      if (key.startsWith('_'))
+        throw new FunctionsError(`function '${name}': parameter '${key}' starts with '_'`)
       const schema = schemaOf(annotation)
       const note = Object.hasOwn(notes, key) ? notes[key] : undefined
       if (note !== undefined) schema.description = note
       properties[key] = schema
       if (fallback.trim() === '') required.push(key)
+    }
+    const stray = Object.keys(notes).find((key) => !Object.hasOwn(properties, key))
+    if (stray !== undefined) {
+      throw new FunctionsError(
+        `function '${name}': its docstring describes '${stray}', which it does not take`,
+      )
     }
     found.set(name, {
       name,

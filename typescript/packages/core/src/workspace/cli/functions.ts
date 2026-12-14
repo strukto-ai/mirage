@@ -32,6 +32,12 @@ const DEC = new TextDecoder()
 /** The one property of a subcommand whose arguments no schema states: its words as typed. */
 export const WORDS_KEY = 'args'
 
+/**
+ * What every function's name opens with, as a coding harness opens an MCP
+ * server's tools: `mcp__<install>__<tool>`.
+ */
+export const PREFIX = 'mcp'
+
 const WORDS_SCHEMA: Readonly<Record<string, JsonValue>> = {
   type: 'object',
   properties: {
@@ -59,7 +65,7 @@ const SCALARS: Readonly<Record<Exclude<FlagKind, 'json'>, string>> = {
  */
 export class CLIFunction {
   /**
-   * @param name what a program calls it by, `gh__pr_list`.
+   * @param name what a program calls it by, `mcp__gh__pr_list`.
    * @param words the words its line opens with: the installed name, then
    *   its verbs.
    * @param description what the subcommand does.
@@ -109,9 +115,11 @@ function valued(option: string, text: string): string[] {
 
 /**
  * The words an object becomes on a subcommand that takes one option or
- * operand per property: the inverse of `flagObject`. Throws for a property
- * the subcommand does not have, or a value its option cannot carry.
- * Mirrors Python's `flag_words`.
+ * operand per property: the inverse of `flagObject`. A null property is
+ * left out, but sent as `null` to an option that takes JSON; an empty list
+ * is sent by the option's `--no-` spelling, and left out by an option that
+ * has none. Throws for a property the subcommand does not have, or a value
+ * its option cannot carry. Mirrors Python's `flag_words`.
  *
  * @param inputs the subcommand's options that take a value, or are true
  *   and false by two spellings.
@@ -139,10 +147,19 @@ export function flagWords(
   }
   for (const flag of inputs) {
     const value = given[flag.key]
-    if (value === undefined || value === null) continue
-    if (flag.negation !== null) {
+    if (value === undefined) continue
+    if (value === null) {
+      if (Object.hasOwn(given, flag.key) && flag.kind === 'json')
+        words.push(...valued(flag.option, 'null'))
+      continue
+    }
+    if (flag.negation !== null && !flag.many) {
       if (typeof value !== 'boolean') throw new Error(`${flag.option}: expected true or false`)
       words.push(value ? flag.option : flag.negation)
+      continue
+    }
+    if (flag.many && Array.isArray(value) && value.length === 0) {
+      if (flag.negation !== null) words.push(flag.negation)
       continue
     }
     const values = flag.many && Array.isArray(value) ? value : [value]
@@ -342,14 +359,14 @@ function sourced(
 /**
  * Every subcommand of an installed CLI as a function.
  *
- * A tool of an MCP server is `mcp__<install>__<tool>`, the name a coding
- * harness gives it, and takes the tool's own arguments object, as an OpenAPI
- * operation and a script's function take theirs. A subcommand
- * of any other CLI is `<install>__<verbs>`, its verbs joined by `_`
- * (`gh__pr_list`), and a CLI with no subcommands
- * is its install's name. A subcommand whose arguments properties cannot
- * state (`takesProperties`) takes its words as typed, under `args`. Mirrors
- * Python's `functions_of`.
+ * Each is `mcp__<install>__<tool>`, the name a coding harness gives an MCP
+ * server's tool: an MCP server's tool, an OpenAPI operation and a script's
+ * function keep their own name and take their own arguments object; a
+ * subcommand of any other CLI is its verbs joined by `_`
+ * (`mcp__gh__pr_list`), and a CLI with no subcommands repeats its install's
+ * name (`mcp__pdftotext__pdftotext`). A subcommand whose arguments
+ * properties cannot state (`takesProperties`) takes its words as typed,
+ * under `args`. Mirrors Python's `functions_of`.
  */
 export function functionsOf(install: CLIInstall): CLIFunction[] {
   const cli = install.cli
@@ -358,7 +375,7 @@ export function functionsOf(install: CLIInstall): CLIFunction[] {
   if (mcp !== null)
     return mcp.tools.map((tool) =>
       sourced(
-        identifier('mcp', head, tool.name),
+        identifier(PREFIX, head, tool.name),
         [head, tool.name.replaceAll('_', '-')],
         tool.description,
         tool.inputSchema,
@@ -369,7 +386,7 @@ export function functionsOf(install: CLIInstall): CLIFunction[] {
   if (openapi !== null)
     return openapi.operations.map((operation) =>
       sourced(
-        identifier(head, operation.name),
+        identifier(PREFIX, head, operation.name),
         [head, operation.name],
         operation.description,
         operation.inputSchema,
@@ -380,7 +397,7 @@ export function functionsOf(install: CLIInstall): CLIFunction[] {
   if (functions !== null)
     return functions.functions.map((one) =>
       sourced(
-        identifier(head, one.name),
+        identifier(PREFIX, head, one.name),
         [head, one.name.replaceAll('_', '-')],
         one.description,
         one.inputSchema,
@@ -389,7 +406,7 @@ export function functionsOf(install: CLIInstall): CLIFunction[] {
     )
   const found: CLIFunction[] = []
   for (const [path, leaf] of leaves(cli.spec)) {
-    const name = identifier(head, ...(path.length > 0 ? [path.join('_')] : []))
+    const name = identifier(PREFIX, head, path.length > 0 ? path.join('_') : head)
     const words = [head, ...path]
     found.push(
       ownsArgv(cli) || !takesProperties(leaf)
@@ -481,7 +498,7 @@ export function boundFunctions(
   shell: ShellFn,
   mode: CodeMode,
 ): Record<string, FunctionCall> {
-  const calls: Record<string, FunctionCall> = {}
+  const calls = Object.create(null) as Record<string, FunctionCall>
   for (const [name, one] of installedFunctions(installs)) calls[name] = bound(one, shell, mode)
   return calls
 }

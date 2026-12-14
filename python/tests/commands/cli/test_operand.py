@@ -212,6 +212,25 @@ def test_flag_object_leaves_out_what_was_not_typed():
     assert flag_object(INPUTS, _view(), []) == {}
 
 
+def test_a_list_options_no_spelling_sends_it_empty_and_counts_as_given():
+    inputs = (
+        FlagInput(
+            "--tags",
+            "tags",
+            "str",
+            many=True,
+            negation="--no-tags",
+            required=True,
+        ),
+    )
+    emptied = _view(("no_tags", True))
+    assert flag_object(inputs, emptied, []) == {"tags": []}
+    given = _view(("tags", "a"), ("no_tags", True))
+    assert flag_object(inputs, given, []) == {"tags": ["a"]}
+    with pytest.raises(ValueError, match="'--tags' or '--no-tags'"):
+        flag_object(inputs, _view(), [])
+
+
 @pytest.mark.parametrize(
     "typed, value",
     [

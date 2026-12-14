@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { enoent, enotdir } from '../../errors/fs.ts'
-import { errnoFor } from '../../errors/wasi.ts'
+import { errnoFor, wasiErrno } from '../../errors/wasi.ts'
 import { FileTable } from '../handles/file_table.ts'
 import type { OpenMode } from '../handles/mode.ts'
 import { posixStat } from '../stat.ts'
@@ -199,6 +199,9 @@ class FdEntry {
  * @param ask - answers each line the guest writes to `HOST_FD`, the guest
  *   waiting for the answer, which it reads back as one line; null gives
  *   it no such descriptor.
+ * @param room - the bytes kept for that descriptor, a line not ended yet and
+ *   answers not read yet together, the run's memory cap; past it a write
+ *   fails EFBIG. Null for no cap.
  */
 export class WasiFs {
   exitCode: number | null = null
@@ -218,6 +221,7 @@ export class WasiFs {
     // workspace's system_time.
     private readonly offset = 0,
     private readonly ask: ((request: Uint8Array) => Uint8Array) | null = null,
+    private readonly room: number | null = null,
   ) {
     this.fds.set(0, new FdEntry('stdin', null, stdin ?? (() => new Uint8Array())))
     this.fds.set(1, new FdEntry('stdout'))
@@ -227,15 +231,25 @@ export class WasiFs {
       this.fds.set(HOST_FD, new FdEntry('host', null, (size) => this.answered(size)))
   }
 
-  /** Take what the guest wrote to its host descriptor, asking the host each line it completes. */
-  private asked(data: Uint8Array): void {
-    if (this.ask === null) return
+  /**
+   * Take what the guest wrote to its host descriptor, asking the host each
+   * line it completes; false, the line it was part of dropped, when what the
+   * host keeps would pass its room.
+   */
+  private asked(data: Uint8Array): boolean {
+    if (this.ask === null) return true
+    const held = this.asking.length + data.length + this.answers.length
+    if (this.room !== null && held > this.room) {
+      this.asking = new Uint8Array()
+      return false
+    }
     let rest = concat([this.asking, data])
     for (let at = rest.indexOf(10); at >= 0; at = rest.indexOf(10)) {
       this.answers = concat([this.answers, this.ask(rest.subarray(0, at)), Uint8Array.of(10)])
       rest = rest.subarray(at + 1)
     }
     this.asking = rest
+    return true
   }
 
   /** Hand the guest the answers it has not read yet. */
@@ -602,8 +616,9 @@ export class WasiFs {
       } else if (entry.kind === 'file') {
         if (entry.file?.mode.writable !== true) return EBADF
         entry.file.write(data)
-      } else if (entry.kind === 'host') this.asked(data)
-      else return EINVAL
+      } else if (entry.kind === 'host') {
+        if (!this.asked(data)) return wasiErrno('EFBIG')
+      } else return EINVAL
       total += blen
     }
     this.storeU32(nwritten, total)

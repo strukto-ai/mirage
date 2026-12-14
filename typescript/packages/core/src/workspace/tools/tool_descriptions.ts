@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { CodeMode, Language } from '../../runtime/types.ts'
+import type { CodeMode, CodeRuntime } from '../../runtime/types.ts'
 import type { JsonValue } from '../../types.ts'
 import type { CLIFunction } from '../cli/functions.ts'
 
@@ -293,45 +293,54 @@ export const GLOB_INPUT = {
   required: ['pattern'],
 } as const
 
-/** This one describes `code_execute`, before a workspace's own languages and functions. */
+/** This one describes `code_execute`, before a workspace's own sandboxes and functions. */
 export const CODE_EXECUTE_DESCRIPTION =
   "Run a program on the Mirage virtual filesystem, in the session's " +
   'working directory, and get back what it prints. Use it to chain ' +
   'commands, loop over results, or cut a large result down before it ' +
-  'comes back. Files open as they do in the shell tool, and nothing ' +
-  'but files is kept between calls.'
+  'comes back. Files open as they do in the shell tool. Variables do ' +
+  'not outlive a call: store(key, value) keeps a JSON value for a later ' +
+  'program of the same session, and load(key) gives it back, or ' +
+  'None (undefined in js) when there is none.'
 
 export const CODE_EXECUTE_INPUT = {
   type: 'object',
   properties: {
-    language: {
+    runtime: {
       type: 'string',
-      enum: ['python', 'js'],
-      description: 'The language the program is written in.',
+      enum: ['monty', 'quickjs'],
+      description: 'The sandbox the program runs on: monty runs Python, quickjs runs JavaScript.',
     },
     code: {
       type: 'string',
       description: 'The program.',
     },
   },
-  required: ['language', 'code'],
+  required: ['runtime', 'code'],
 } as const
 
 // The characters of a workspace's function list a description shows; past
 // it the list is cut and says how many it left out.
 export const FUNCTION_LIST_LIMIT = 6000
 
+// What each sandbox runs, as the description names it.
+const RUNS: Readonly<Record<CodeRuntime, string>> = {
+  monty: 'Python, a subset of it',
+  quickjs: 'JavaScript',
+}
+
 const ANSWERS: Readonly<Record<CodeMode, string>> = {
   claude_code:
     'A call returns what the command prints, read as JSON when that is ' +
     'an object or a list, and raises when the command fails. A js ' +
-    'program also returns the value of its last expression.',
+    'program prints with log(...) and also returns the value of its ' +
+    'last expression; each function is a global too.',
   codex:
     "A call returns {content: [{type: 'text', text}], isError}, for a " +
     'command that fails too; read a JSON answer with ' +
     "json.loads(result['content'][0]['text']) in python and " +
     'JSON.parse(result.content[0].text) in js. A js program prints ' +
-    'with text(value).',
+    'with text(value) and ends early with exit().',
 }
 
 /**
@@ -355,22 +364,25 @@ export function signature(one: CLIFunction): string {
 
 /**
  * The `code_execute` tool's description for one workspace: what the tool
- * does, the languages its machines interpret, how a program calls an
- * installed command as a function and what the call answers under the
- * workspace's code mode, then each function on a line, cut past
- * `FUNCTION_LIST_LIMIT` characters. Mirrors Python's
+ * does, the sandboxes it runs a program on and the language of each, how a
+ * program calls an installed command as a function and what the call
+ * answers under the workspace's code mode, then each function on a line,
+ * cut past `FUNCTION_LIST_LIMIT` characters. Mirrors Python's
  * `code_execute_description`.
  *
  * @param functions the workspace's functions, by name.
- * @param languages the languages a program may be in.
+ * @param runtimes the sandboxes a program may run on.
  * @param mode whose code mode the functions answer as.
  */
 export function codeExecuteDescription(
   functions: ReadonlyMap<string, CLIFunction>,
-  languages: readonly Language[],
+  runtimes: readonly CodeRuntime[],
   mode: CodeMode,
 ): string {
-  const lines = [CODE_EXECUTE_DESCRIPTION, `Languages: ${languages.join(', ')}.`]
+  const lines = [
+    CODE_EXECUTE_DESCRIPTION,
+    `Runtimes: ${runtimes.map((name) => `${name} (${RUNS[name]})`).join(', ')}.`,
+  ]
   if (functions.size === 0) return lines.join('\n')
   lines.push(
     'Each command installed in the workspace is also an async function ' +

@@ -21,18 +21,20 @@ import type { Context } from '../../config.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { flagObject } from '../operand.ts'
 import type { FlagInput } from '../types.ts'
-import { CALL, INTERPRETER } from './constants.ts'
+import { AWAITED, CALL, CALLED, INTERPRETER } from './constants.ts'
 import type { ScriptFunction } from './types.ts'
 
 const ENCODER = new TextEncoder()
 
 /**
  * The program one call of a file's function runs: the file's text, then the
- * call with the keyword arguments its first word carries as JSON, what it
+ * call with the keyword arguments its first word carries as JSON, an
+ * `async def` run by `asyncio.run` so CPython runs it as Monty does, what it
  * returned printed. Mirrors Python's `program`.
  */
 export function program(source: string, one: ScriptFunction): string {
-  const call = one.awaits ? `await ${one.name}` : one.name
+  const called = CALLED.replace('{name}', one.name)
+  const call = one.awaits ? AWAITED.replace('{called}', called) : called
   return `${source}\n${CALL.replace('{call}', call)}`
 }
 

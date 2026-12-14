@@ -127,9 +127,9 @@ def _tools(*args: str, stdin: str | None = None):
         (("glob", "**/*.py"), "glob", {"pattern": "**/*.py", "path": "/"}),
         (("glob", "*.md", "/d"), "glob", {"pattern": "*.md", "path": "/d"}),
         (
-            ("code_execute", "python", "--code", "print(1)"),
+            ("code_execute", "monty", "--code", "print(1)"),
             "code_execute",
-            {"language": "python", "code": "print(1)"},
+            {"runtime": "monty", "code": "print(1)"},
         ),
     ],
 )
@@ -156,10 +156,10 @@ def test_write_reads_stdin_without_content_and_a_session_is_a_param(client):
 
 
 def test_code_execute_reads_its_program_from_stdin_without_code(client):
-    result = _tools("code_execute", "js", stdin="1 + 1")
+    result = _tools("code_execute", "quickjs", stdin="1 + 1")
     assert result.exit_code == 0, result.output
     assert client.calls[0][2] == {
-        "json": {"language": "js", "code": "1 + 1"},
+        "json": {"runtime": "quickjs", "code": "1 + 1"},
         "params": None,
     }
 

@@ -30,7 +30,7 @@ import { MirageToolOperations, TOOL_NAMES } from './tool_operations.ts'
 const DEC = new TextDecoder()
 
 // The tools a workspace with no machine offers: every one but
-// code_execute, which needs a language to run.
+// code_execute, which needs a sandbox to run a program on.
 const FILE_TOOLS = TOOL_NAMES.slice(0, -1)
 
 let ws: Workspace
@@ -562,8 +562,8 @@ describe('the tool list', () => {
   })
 })
 
-// code_execute runs a program, so it is offered where a machine interprets
-// a language and the profile lets the session run that language's command.
+// code_execute runs a program, so it is offered where a sandbox runs one
+// and the profile lets the session run that sandbox's command.
 describe('code_execute', () => {
   const textOf = (result: { content: { text: string }[] }): string => result.content[0]?.text ?? ''
 
@@ -579,7 +579,7 @@ describe('code_execute', () => {
     )
     if (profile !== null) own.createSession('agent', { profile: SessionProfile(profile) })
     const session = new Session(own, profile === null ? null : 'agent')
-    expect(own.languages()).toEqual(['python'])
+    expect(own.codeRuntimes()).toEqual(['monty'])
     expect(session.tools.names().includes('code_execute')).toBe(offered)
   })
 
@@ -588,7 +588,7 @@ describe('code_execute', () => {
       { '/': new RAMVFS() },
       { mode: MountMode.EXEC, machines: [new PyodideRuntime()] },
     )
-    expect(own.languages()).toEqual([])
+    expect(own.codeRuntimes()).toEqual([])
     expect(own.tools.names()).not.toContain('code_execute')
   })
 
@@ -599,10 +599,10 @@ describe('code_execute', () => {
     )
     try {
       const code = "print('a b', 1 + 1)\nopen('/out.txt', 'w').write(\"x'y\")\n"
-      const said = await own.tools.call('code_execute', { language: 'python', code })
+      const said = await own.tools.call('code_execute', { runtime: 'monty', code })
       expect([textOf(said), said.isError]).toEqual(['a b 2\n', undefined])
       expect(DEC.decode(await own.vfs.read('/out.txt'))).toBe("x'y")
-      const failed = await own.tools.call('code_execute', { language: 'python', code: '1 / 0' })
+      const failed = await own.tools.call('code_execute', { runtime: 'monty', code: '1 / 0' })
       expect(failed.isError).toBe(true)
       expect(textOf(failed)).toContain('ZeroDivisionError')
       const history = DEC.decode((await own.shell('history')).stdout)
@@ -612,15 +612,50 @@ describe('code_execute', () => {
     }
   }, 30_000)
 
-  it('names a language no machine interprets', async () => {
+  it('hands a stored value to a later program of the same session', async () => {
+    const own = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()], maxEnv: 4096 },
+    )
+    own.createSession('other')
+    const other = new Session(own, 'other')
+    try {
+      const kept = await own.tools.codeExecute('monty', "store('rows', [{'id': 1}, {'id': 2}])")
+      expect([textOf(kept), kept.isError]).toEqual(['', undefined])
+      const read = "print(load('rows'), load('none'))"
+      expect(textOf(await own.tools.codeExecute('monty', read))).toBe(
+        "[{'id': 1}, {'id': 2}] None\n",
+      )
+      expect(textOf(await other.tools.codeExecute('monty', read))).toBe('None None\n')
+      for (const value of ['print', "{(1, 2): 'a'}"]) {
+        const refused = await own.tools.codeExecute('monty', `store('f', ${value})`)
+        expect(refused.isError).toBe(true)
+        expect(textOf(refused)).toContain('Only plain serializable objects can be stored')
+      }
+      const big =
+        "try:\n    store('big', 'x' * 5000)\n" +
+        'except ValueError as error:\n    print(type(error).__name__, error)'
+      expect(textOf(await own.tools.codeExecute('monty', big))).toBe(
+        'ValueError store: the stored values would pass 4096 bytes\n',
+      )
+      await own.closeSession('other')
+      expect(own.registry.stored.has('other')).toBe(false)
+    } finally {
+      await own.close()
+    }
+  }, 30_000)
+
+  it('names a runtime its workspace does not run', async () => {
     const own = new Workspace(
       { '/': new RAMVFS() },
       { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
     )
     try {
-      const said = await own.tools.call('code_execute', { language: 'js', code: '1' })
+      const said = await own.tools.call('code_execute', { runtime: 'quickjs', code: '1' })
       expect(said.isError).toBe(true)
-      expect(textOf(said)).toBe('bash: line 1: node: command not found\n')
+      expect(textOf(said)).toBe(
+        "code_execute: runtime 'quickjs' is not one of this workspace's: monty\n",
+      )
     } finally {
       await own.close()
     }

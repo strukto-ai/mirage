@@ -134,9 +134,9 @@ ITEMS = build_cli(
 
 def test_a_name_follows_its_install_and_an_mcp_tool_its_harness_name():
     assert [f.name for f in functions_of(CLIInstall("pager-eng", PAGER))] == [
-        "pager_eng__ack",
-        "pager_eng__list",
-        "pager_eng__raw",
+        "mcp__pager_eng__ack",
+        "mcp__pager_eng__list",
+        "mcp__pager_eng__raw",
     ]
     assert [f.name for f in functions_of(CLIInstall("items", ITEMS))] == [
         "mcp__items__add_item",
@@ -301,22 +301,36 @@ def test_an_mcp_tool_takes_its_own_arguments_as_options_or_one_json_object():
         "--tags=y '--meta={\"a\":1}'"
     )
     assert (
+        add.line({"name": "pear", "tags": [], "meta": None, "count": None})
+        == "items add-item --name=pear --no-tags --meta=null"
+    )
+    assert (
         composed.line({"a": [1, "two"]}) == 'items any-of \'{"a":[1,"two"]}\''
     )
 
 
 def test_the_first_of_two_functions_that_share_a_name_stands():
-    shadow = CLI(
-        spec=CommandSpec(name="x"), handlers={"": CLIHandler(fn=listed)}
-    )
     table = installed_functions(
         {
-            "pager": CLIInstall("pager", PAGER),
-            "pager__ack": CLIInstall("pager__ack", shadow),
+            "pa_ger": CLIInstall("pa_ger", PAGER),
+            "pa-ger": CLIInstall("pa-ger", PAGER),
         }
     )
-    assert list(table) == ["pager__ack", "pager__list", "pager__raw"]
-    assert table["pager__ack"].words == ("pager", "ack")
+    assert list(table) == [
+        "mcp__pa_ger__ack",
+        "mcp__pa_ger__list",
+        "mcp__pa_ger__raw",
+    ]
+    assert table["mcp__pa_ger__ack"].words == ("pa-ger", "ack")
+
+
+def test_a_cli_with_no_subcommands_repeats_its_install_name():
+    alone = CLI(
+        spec=CommandSpec(name="x"), handlers={"": CLIHandler(fn=listed)}
+    )
+    [only] = functions_of(CLIInstall("pdftotext", alone))
+    assert only.name == "mcp__pdftotext__pdftotext"
+    assert only.words == ("pdftotext",)
 
 
 def _shell_of(exit_code: int, out: str, err: str) -> ShellFn:
@@ -345,7 +359,7 @@ async def test_claude_code_answers_the_text_reads_json_and_raises_a_failure():
     assert await call_function(ack, GIVEN, number, mode) == "42"
     with pytest.raises(FunctionError, match="^ack: nope$") as failed:
         await call_function(ack, GIVEN, _shell_of(1, "", "ack: nope\n"), mode)
-    assert failed.value.tool == "pager__ack"
+    assert failed.value.tool == "mcp__pager__ack"
     with pytest.raises(FunctionError, match="pager ack: unknown argument"):
         await call_function(ack, {"nope": 1}, done, mode)
 
@@ -372,22 +386,22 @@ async def test_codex_answers_an_mcp_result_for_a_failure_too():
 
 
 PROGRAM = """
-rows = await pager__list()
+rows = await mcp__pager__list()
 print(type(rows).__name__, len(rows))
 for row in rows:
     if row["open"]:
-        print(await pager__ack({"incident_id": row["id"], "by": "sam"}))
-print(await pager__ack(incident_id="INC-9", by="kim"))
+        print(await mcp__pager__ack({"incident_id": row["id"], "by": "sam"}))
+print(await mcp__pager__ack(incident_id="INC-9", by="kim"))
 try:
-    await pager__ack({"incident_id": "INC-0", "by": "sam"})
+    await mcp__pager__ack({"incident_id": "INC-0", "by": "sam"})
 except RuntimeError as failed:
     print("failed:", failed)
 """
 
 CODEX = """
-listed = await pager__list()
+listed = await mcp__pager__list()
 print(listed["isError"], listed["content"][0]["text"][:12])
-failed = await pager__ack({"incident_id": "INC-0", "by": "sam"})
+failed = await mcp__pager__ack({"incident_id": "INC-0", "by": "sam"})
 print(failed["isError"], failed["content"][0]["text"])
 """
 

@@ -37,29 +37,21 @@ OBJECTS = ("dict", "Dict")
 
 
 def closing(text: str, start: int) -> int:
-    """Where the bracket open at ``start`` closes, quoted text skipped;
-    -1 when it never does.
+    """Where the bracket open at ``start`` closes, in source whose string
+    literals and comments are blanked (``masked``); -1 when it never does.
 
     Args:
-        text (str): the source.
+        text (str): the blanked source.
         start (int): the index of an opening bracket.
     """
     depth = 0
-    at = start
-    while at < len(text):
-        char = text[at]
-        if char in "\"'":
-            at = quoted(text, at)
-            if at < 0:
-                return -1
-            continue
-        if char in OPEN:
+    for at in range(start, len(text)):
+        if text[at] in OPEN:
             depth += 1
-        elif char in CLOSE:
+        elif text[at] in CLOSE:
             depth -= 1
             if depth == 0:
                 return at
-        at += 1
     return -1
 
 
@@ -85,6 +77,38 @@ def quoted(text: str, start: int) -> int:
             return at + len(quote)
         at += 1
     return -1
+
+
+def masked(source: str, strings: bool) -> str:
+    """The source with each comment blanked to spaces, and with
+    ``strings`` each string literal too, its newlines kept: what is left
+    reads as code alone, at the same offsets.
+
+    Args:
+        source (str): the file's text.
+        strings (bool): blank string literals as well as comments.
+    """
+    out = list(source)
+    at = 0
+    while at < len(source):
+        char = source[at]
+        if char == "#":
+            stop = source.find("\n", at)
+            stop = len(source) if stop < 0 else stop
+            out[at:stop] = " " * (stop - at)
+            at = stop
+            continue
+        if char in "\"'":
+            stop = quoted(source, at)
+            stop = len(source) if stop < 0 else stop
+            if strings:
+                out[at:stop] = [
+                    "\n" if one == "\n" else " " for one in source[at:stop]
+                ]
+            at = stop
+            continue
+        at += 1
+    return "".join(out)
 
 
 def split(text: str, mark: str) -> list[str]:
@@ -209,50 +233,78 @@ def described(doc: str) -> tuple[str, dict[str, str]]:
 
 def scan(source: str) -> tuple[ScriptFunction, ...]:
     """Every public function a Python file defines at its top level, as
-    the command it becomes.
+    the command it becomes, held to what an MCP server asks of a tool.
 
-    A function is a ``def`` or ``async def`` that opens a line; one whose
-    name opens with ``_`` is the file's own. Each parameter is a keyword
-    argument: its annotation gives the type, a default makes it optional,
-    and the docstring's ``Args:`` section describes it.
+    A function is a ``def`` or ``async def`` that opens a line outside a
+    string; one whose name opens with ``_`` is the file's own. Its
+    docstring is the tool's description, and it must have one. Each
+    parameter is a keyword argument: its annotation gives the type, a
+    default makes it optional, and the docstring's ``Args:`` section
+    describes it. A parameter named with a leading ``_``, as the MCP SDK
+    refuses one, and a positional-only one, which a call by keyword cannot
+    reach, are refused.
 
     Args:
         source (str): the file's text.
 
     Raises:
-        FunctionsError: no function, one defined twice, a header that
-            never closes, or a ``*args`` or ``**kwargs`` parameter.
+        FunctionsError: no function, one defined twice, one with no
+            docstring, a header that never closes, a ``*args``,
+            ``**kwargs``, positional-only or ``_`` parameter, or an
+            ``Args:`` entry for no parameter.
     """
+    code = masked(source, True)
+    bare = masked(source, False)
     found: dict[str, ScriptFunction] = {}
-    for header in HEADER.finditer(source):
+    for header in HEADER.finditer(code):
         name = header.group(2)
         if name.startswith("_"):
             continue
         if name in found:
             raise FunctionsError(f"function {name!r} is defined twice")
-        end = closing(source, header.end() - 1)
-        colon = -1 if end < 0 else source.find(":", end)
+        end = closing(code, header.end() - 1)
+        colon = -1 if end < 0 else code.find(":", end)
         if colon < 0:
             raise FunctionsError(f"function {name!r}: its header never closes")
-        doc, notes = described(docstring(source[colon + 1 :]))
+        doc, notes = described(docstring(bare[colon + 1 :]))
+        if not doc:
+            raise FunctionsError(
+                f"function {name!r} has no docstring: its first line is "
+                "the description an agent reads"
+            )
         properties: dict[str, JsonValue] = {}
         required: list[JsonValue] = []
-        for parameter in split(source[header.end() : end], ","):
+        for parameter in split(bare[header.end() : end], ","):
             text = parameter.strip()
-            if text in ("", "*", "/"):
+            if text in ("", "*"):
                 continue
+            if text == "/":
+                raise FunctionsError(
+                    f"function {name!r}: takes named arguments only, not "
+                    "positional-only ones"
+                )
             if text.startswith("*"):
                 raise FunctionsError(
                     f"function {name!r}: takes named arguments only, not {text}"
                 )
             named, _, default = (part.strip() for part in _halves(text, "="))
             key, _, annotation = (part.strip() for part in _halves(named, ":"))
+            if key.startswith("_"):
+                raise FunctionsError(
+                    f"function {name!r}: parameter {key!r} starts with '_'"
+                )
             schema = schema_of(annotation)
             if key in notes:
                 schema["description"] = notes[key]
             properties[key] = schema
             if not default:
                 required.append(key)
+        stray = [key for key in notes if key not in properties]
+        if stray:
+            raise FunctionsError(
+                f"function {name!r}: its docstring describes {stray[0]!r}, "
+                "which it does not take"
+            )
         found[name] = ScriptFunction(
             name,
             doc,

@@ -468,7 +468,7 @@ session.tools.edit(
 session.tools.ls(path, signal?): Promise<ToolResult>
 session.tools.grep(pattern, path, { ignoreCase?, ... }, signal?)
 session.tools.glob(pattern, path?): Promise<ToolResult>
-session.tools.codeExecute(language, code, signal?): Promise<ToolResult>
+session.tools.codeExecute(runtime, code, signal?): Promise<ToolResult>
 session.tools.call(name, args, signal?): Promise<ToolResult>
 session.tools.names(): readonly string[]
 ```
@@ -483,7 +483,7 @@ The agent tools, for a model rather than a program: every answer is text, and a 
 | `edit` | Replaces `old_string` once, or everywhere with `replace_all`. |
 | `ls`, `grep` | `ls` and `grep -rn`, as text. |
 | `glob` | The files a pattern matches, one per line. |
-| `code_execute` | What a `python` or `js` program prints. Offered when a machine runs that language; see [Code mode](/home/setup/cli/code-mode). |
+| `code_execute` | What a program prints, run on `monty` (Python) or `quickjs` (JavaScript). Offered when a machine runs either; see [Code mode](/home/setup/cli/code-mode). |
 
 <Expandable title="ToolResult">
   <ResponseField name="content" type="{ type: 'text', text: string }[]">The text handed back to the agent.</ResponseField>

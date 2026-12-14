@@ -174,11 +174,18 @@ export function absolutizeScripts(raw: Record<string, unknown>, base: string): v
   }
 }
 
-/** Rebase one clis entry's, policy program's or route_policy's relative `script` path onto `base`. */
+/**
+ * Rebase one clis entry's, policy program's or route_policy's relative
+ * `script` path, and a clis entry's `functions` file, onto `base`.
+ */
 function absolutizeScriptKey(entry: Record<string, unknown>, base: string): void {
   const script = entry.script
   if (typeof script === 'string' && isScriptPath(script) && !isAbsolute(script.trim())) {
     entry.script = join(base, script.trim())
+  }
+  const functions = entry.functions
+  if (typeof functions === 'string' && !functions.includes('\n') && !isAbsolute(functions.trim())) {
+    entry.functions = join(base, functions.trim())
   }
 }
 

@@ -47,6 +47,7 @@ from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.policy.builtin.output_cap import configured_walk_bound, walk_bound
 from mirage.rs.find import FindExpr
 from mirage.runtime.base import Runtime
+from mirage.runtime.stored import StoredValues
 from mirage.runtime.types import (
     CommandRuntime,
     DispatchFn,
@@ -73,7 +74,11 @@ from mirage.workspace.mount import (
 )
 from mirage.workspace.mount.errors import MountCommandAmbiguous
 from mirage.workspace.mount.namespace import Namespace
-from mirage.workspace.session import env_snapshot, session_view
+from mirage.workspace.session import (
+    SessionState,
+    env_snapshot,
+    session_view,
+)
 from mirage.workspace.types import ExecutionNode
 
 logger = logging.getLogger(__name__)
@@ -215,6 +220,28 @@ def nested_shell(execute_fn: ExecuteFn, session_id: str) -> ShellFn:
 
     async def shell(line: str, stdin: ByteSource | None = None) -> IOResult:
         return await execute_fn(line, session_id=session_id, stdin=stdin)
+
+    return shell
+
+
+def call_shell(execute_fn: ExecuteFn, session: SessionState) -> ShellFn:
+    """The entry point a program's function calls run their lines
+    through: the program's session one process deeper, so a call that
+    starts a program of its own (a functions file's ``python3``) runs as
+    the caller's child and never waits for the worker the caller holds.
+
+    Args:
+        execute_fn (ExecuteFn): runs a line in a session.
+        session (SessionState): the session the calling program runs in.
+    """
+
+    async def shell(line: str, stdin: ByteSource | None = None) -> IOResult:
+        return await execute_fn(
+            line,
+            session_id=session.session_id,
+            session=session.fork(process_depth=session.process_depth + 1),
+            stdin=stdin,
+        )
 
     return shell
 
@@ -437,12 +464,17 @@ async def run_on_mount(
                     ),
                     functions=(
                         bound_functions(
-                            registry.clis.items(), shell, registry.code_mode
+                            registry.clis.items(),
+                            call_shell(execute_fn, session),
+                            registry.code_mode,
                         )
-                        if line_runtime is not None and shell is not None
+                        if line_runtime is not None and execute_fn is not None
                         else {}
                     ),
                     code_mode=registry.code_mode,
+                    stored=registry.stored.setdefault(
+                        session.session_id, StoredValues(registry.max_env)
+                    ),
                 ),
                 shell=shell,
                 argv=argv,

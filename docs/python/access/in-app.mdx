@@ -458,7 +458,7 @@ await session.tools.edit(
 await session.tools.ls(path) -> ToolResult
 await session.tools.grep(pattern, path, ignore_case=False, ...)
 await session.tools.glob(pattern, path="/") -> ToolResult
-await session.tools.code_execute(language, code) -> ToolResult
+await session.tools.code_execute(runtime, code) -> ToolResult
 await session.tools.call(name, arguments) -> ToolResult
 session.tools.names() -> tuple[str, ...]
 ```
@@ -473,7 +473,7 @@ The agent tools, for a model rather than a program: every answer is text, and a 
 | `edit` | Replaces `old_string` once, or everywhere with `replace_all`. |
 | `ls`, `grep` | `ls` and `grep -rn`, as text. |
 | `glob` | The files a pattern matches, one per line. |
-| `code_execute` | What a `python` or `js` program prints. Offered when a machine runs that language; see [Code mode](/home/setup/cli/code-mode). |
+| `code_execute` | What a program prints, run on `monty` (Python) or `quickjs` (JavaScript). Offered when a machine runs either; see [Code mode](/home/setup/cli/code-mode). |
 
 <Expandable title="ToolResult">
   <ResponseField name="text" type="str">The text handed back to the agent.</ResponseField>

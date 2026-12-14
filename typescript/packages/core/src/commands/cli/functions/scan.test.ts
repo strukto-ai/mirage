@@ -50,6 +50,7 @@ async def cheapest(
 
 
 def bare(thing, flags: dict[str, bool] = {}, tags: Optional[list[str]] = None):
+    """Hold a thing."""
     return thing
 
 
@@ -89,7 +90,7 @@ describe('scan', () => {
       },
       required: ['weights'],
     })
-    expect([bare?.name, bare?.description]).toEqual(['bare', ''])
+    expect([bare?.name, bare?.description]).toEqual(['bare', 'Hold a thing.'])
     expect(bare?.inputSchema).toEqual({
       type: 'object',
       properties: {
@@ -125,12 +126,56 @@ describe('scan', () => {
   it.each([
     ['x = 1\n', 'the file defines no functions'],
     ['def _only():\n    pass\n', 'the file defines no functions'],
-    ['def a():\n    pass\n\ndef a(x):\n    pass\n', "function 'a' is defined twice"],
-    ['def a(x, *rest):\n    pass\n', "function 'a': takes named arguments only, not *rest"],
-    ['def a(**named):\n    pass\n', "function 'a': takes named arguments only, not **named"],
+    ['def a():\n    """A."""\n\ndef a(x):\n    """A."""\n', "function 'a' is defined twice"],
+    ['def a(x, *rest):\n    """A."""\n', "function 'a': takes named arguments only, not *rest"],
+    ['def a(**named):\n    """A."""\n', "function 'a': takes named arguments only, not **named"],
     ['def a(x\n', "function 'a': its header never closes"],
+    ["def a(x='oops):\n", "function 'a': its header never closes"],
+    [
+      'def a(x):\n    return x\n',
+      "function 'a' has no docstring: its first line is the description an agent reads",
+    ],
+    ['def a(_x):\n    """A."""\n', "function 'a': parameter '_x' starts with '_'"],
+    [
+      'def a(x, /, y):\n    """A."""\n',
+      "function 'a': takes named arguments only, not positional-only ones",
+    ],
+    [
+      'def a(x):\n    """A.\n\n    Args:\n        y: gone.\n    """\n',
+      "function 'a': its docstring describes 'y', which it does not take",
+    ],
   ])('refuses a file no CLI can be made from: %j', (source, reason) => {
     expect(() => scan(source)).toThrow(FunctionsError)
     expect(() => scan(source)).toThrow(reason)
+  })
+
+  it('reads neither a comment in a header nor a def in a string as code', () => {
+    const source = [
+      '"""Tools.',
+      '',
+      'def phantom(x: int):',
+      '"""',
+      '',
+      '',
+      'def lookup(',
+      "    key: str,  # the user's key, (a 'quoted' word",
+      '    phantom: str = "#",',
+      ") -> str:  # it's done",
+      '    """Look a key up."""',
+      '    return key',
+      '',
+      '',
+      'def phantom(x: int) -> int:',
+      '    """The real one."""',
+      '    return x',
+      '',
+    ].join('\n')
+    const [lookup, phantom] = scan(source)
+    expect(lookup?.inputSchema).toEqual({
+      type: 'object',
+      properties: { key: { type: 'string' }, phantom: { type: 'string' } },
+      required: ['key'],
+    })
+    expect([phantom?.name, phantom?.description]).toEqual(['phantom', 'The real one.'])
   })
 })

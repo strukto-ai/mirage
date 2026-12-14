@@ -293,8 +293,9 @@ def glob_cmd(
 
 
 def code_execute_cmd(
-    language: str = typer.Argument(
-        ..., help="The language the program is in: python or js."
+    runtime: str = typer.Argument(
+        ...,
+        help="The sandbox it runs on: monty (Python) or quickjs (JavaScript).",
     ),
     workspace_id: str | None = WORKSPACE,
     session_id: str | None = SESSION,
@@ -308,7 +309,7 @@ def code_execute_cmd(
         workspace_id,
         session_id,
         "code_execute",
-        {"language": language, "code": text},
+        {"runtime": runtime, "code": text},
     )
 
 

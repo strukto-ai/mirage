@@ -14,7 +14,7 @@
 
 from collections.abc import Mapping, Sequence
 
-from mirage.runtime.types import CodeMode, Language
+from mirage.runtime.types import CodeMode, CodeRuntime
 from mirage.types import JsonValue
 from mirage.workspace.cli.functions import CLIFunction
 
@@ -74,8 +74,10 @@ CODE_EXECUTE_DESCRIPTION = (
     "Run a program on the Mirage virtual filesystem, in the session's "
     "working directory, and get back what it prints. Use it to chain "
     "commands, loop over results, or cut a large result down before it "
-    "comes back. Files open as they do in the shell tool, and nothing "
-    "but files is kept between calls."
+    "comes back. Files open as they do in the shell tool. Variables do "
+    "not outlive a call: store(key, value) keeps a JSON value for a later "
+    "program of the same session, and load(key) gives it back, or "
+    "None (undefined in js) when there is none."
 )
 
 SHELL_INPUT: dict[str, JsonValue] = {
@@ -210,17 +212,20 @@ EDIT_INPUT: dict[str, JsonValue] = {
 CODE_EXECUTE_INPUT: dict[str, JsonValue] = {
     "type": "object",
     "properties": {
-        "language": {
+        "runtime": {
             "type": "string",
-            "enum": ["python", "js"],
-            "description": "The language the program is written in.",
+            "enum": ["monty", "quickjs"],
+            "description": (
+                "The sandbox the program runs on: monty runs Python, "
+                "quickjs runs JavaScript."
+            ),
         },
         "code": {
             "type": "string",
             "description": "The program.",
         },
     },
-    "required": ["language", "code"],
+    "required": ["runtime", "code"],
 }
 
 LS_INPUT: dict[str, JsonValue] = {
@@ -315,18 +320,25 @@ GLOB_INPUT: dict[str, JsonValue] = {
 # it the list is cut and says how many it left out.
 FUNCTION_LIST_LIMIT = 6000
 
+# What each sandbox runs, as the description names it.
+_RUNS: dict[CodeRuntime, str] = {
+    "monty": "Python, a subset of it",
+    "quickjs": "JavaScript",
+}
+
 _ANSWERS: dict[CodeMode, str] = {
     "claude_code": (
         "A call returns what the command prints, read as JSON when that is "
         "an object or a list, and raises when the command fails. A js "
-        "program also returns the value of its last expression."
+        "program prints with log(...) and also returns the value of its "
+        "last expression; each function is a global too."
     ),
     "codex": (
         "A call returns {content: [{type: 'text', text}], isError}, for a "
         "command that fails too; read a JSON answer with "
         "json.loads(result['content'][0]['text']) in python and "
         "JSON.parse(result.content[0].text) in js. A js program prints "
-        "with text(value)."
+        "with text(value) and ends early with exit()."
     ),
 }
 
@@ -353,24 +365,27 @@ def signature(function: CLIFunction) -> str:
 
 def code_execute_description(
     functions: Mapping[str, CLIFunction],
-    languages: Sequence[Language],
+    runtimes: Sequence[CodeRuntime],
     mode: CodeMode,
 ) -> str:
     """The ``code_execute`` tool's description for one workspace: what the
-    tool does, the languages its machines interpret, how a program calls
-    an installed command as a function and what the call answers under
-    the workspace's code mode, then each function on a line, cut past
-    ``FUNCTION_LIST_LIMIT`` characters.
+    tool does, the sandboxes it runs a program on and the language of
+    each, how a program calls an installed command as a function and what
+    the call answers under the workspace's code mode, then each function
+    on a line, cut past ``FUNCTION_LIST_LIMIT`` characters.
 
     Args:
         functions (Mapping[str, CLIFunction]): the workspace's functions,
             by name.
-        languages (Sequence[Language]): the languages a program may be in.
+        runtimes (Sequence[CodeRuntime]): the sandboxes a program may
+            run on.
         mode (CodeMode): whose code mode the functions answer as.
     """
     lines = [
         CODE_EXECUTE_DESCRIPTION,
-        f"Languages: {', '.join(languages)}.",
+        "Runtimes: "
+        + ", ".join(f"{name} ({_RUNS[name]})" for name in runtimes)
+        + ".",
     ]
     if not functions:
         return "\n".join(lines)

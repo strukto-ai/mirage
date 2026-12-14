@@ -18,7 +18,7 @@ import type { Decisions } from '../../policy/decisions.ts'
 import { PolicyDenied } from '../../policy/errors.ts'
 import { MOUNT_MODE_RANK, MountMode } from '../../types.ts'
 import { isEacces, isStaleWrite } from '../../errors/fs.ts'
-import type { CodeMode, Language } from '../../runtime/types.ts'
+import type { CodeMode, CodeRuntime } from '../../runtime/types.ts'
 import { TooManyMatches } from '../../shell/errors.ts'
 import { shellJoin } from '../../shell/join.ts'
 import { pathVisible } from '../../utils/hidden.ts'
@@ -52,7 +52,7 @@ export interface SessionLike {
   readonly vfs: Files
   mounts(): readonly MountEntry[]
   readonly codeMode: CodeMode
-  languages(): readonly Language[]
+  codeRuntimes(): readonly CodeRuntime[]
   shell(command: string, options?: SessionExecuteOptions): Promise<ExecuteResult>
   glob(pattern: string): Promise<string[]>
   loaded(): Promise<void>
@@ -172,8 +172,11 @@ export const TOOL_NAMES = [
   'code_execute',
 ] as const
 
-/** The command that runs a program of each language `code_execute` takes. */
-export const INTERPRETERS: Readonly<Record<Language, string>> = { python: 'python3', js: 'node' }
+/** The command `code_execute` runs a program through on each sandbox. */
+export const INTERPRETERS: Readonly<Record<CodeRuntime, string>> = {
+  monty: 'python3',
+  quickjs: 'node',
+}
 
 /**
  * Whether a session may write anywhere: a mount it can see whose mode,
@@ -253,22 +256,22 @@ export class MirageToolOperations {
    * closes (`closed`), `ls` and `grep` run those commands and need them, and
    * `write` and `edit` need somewhere the session may write. `read` and
    * `glob` are always offered; what they cannot reach answers as the
-   * error it is. `code_execute` needs a language whose command runs on a
-   * code mode sandbox (`Workspace.languages`: Monty, QuickJS) and that the
-   * session may run. A session not loaded yet
+   * error it is. `code_execute` needs a sandbox the workspace runs a program
+   * on (`Workspace.codeRuntimes`: Monty, QuickJS) whose command the session
+   * may run. A session not loaded yet
    * (a stored one before its first call) is offered every tool the
    * workspace can run, since its profile is not known here; the policies
    * still judge each call, and `offered` loads it first. Mirrors Python's
    * `names`.
    */
   names(): readonly string[] {
-    const languages = this.session.languages()
+    const sandboxes = this.session.codeRuntimes()
     let session: SessionState
     try {
       session = this.session.state
     } catch (err) {
       if (err instanceof Error && err.message.startsWith('unknown session:')) {
-        return TOOL_NAMES.filter((name) => name !== 'code_execute' || languages.length > 0)
+        return TOOL_NAMES.filter((name) => name !== 'code_execute' || sandboxes.length > 0)
       }
       throw err
     }
@@ -281,7 +284,7 @@ export class MirageToolOperations {
       ls: runs('ls', session.commands),
       grep: runs('grep', session.commands),
       glob: true,
-      code_execute: languages.some((language) => runs(INTERPRETERS[language], session.commands)),
+      code_execute: sandboxes.some((sandbox) => runs(INTERPRETERS[sandbox], session.commands)),
     }
     return TOOL_NAMES.filter((name) => offered[name] === true)
   }
@@ -308,25 +311,35 @@ export class MirageToolOperations {
   /**
    * Run a program in the session and answer what it printed.
    *
-   * The program runs as the line an agent would type, `python3 -c` or
-   * `node`, so the session's profile, the policies, the limits and history
-   * treat it as that line, and each function it calls runs as its command's
-   * own line. JavaScript answers the way the workspace's code mode does:
-   * `node -p` under `claude_code`, whose result is the program's last
-   * expression beside what it logged, and a module under `codex`, which
-   * prints with `text()`. Mirrors Python's `code_execute`.
+   * The program runs as the line an agent would type, `python3 -c` on Monty
+   * or `node` on QuickJS, so the session's profile, the policies, the limits
+   * and history treat it as that line, and each function it calls runs as
+   * its command's own line. JavaScript answers the way the workspace's code
+   * mode does: `node -p` under `claude_code`, whose result is the program's
+   * last expression beside what it logged, and a module under `codex`, which
+   * prints with `text()`. A runtime the workspace does not run answers as a
+   * failure. Mirrors Python's `code_execute`.
    *
-   * @param language the language the program is in.
+   * @param runtime the sandbox to run it on, `monty` for Python or
+   *   `quickjs` for JavaScript.
    * @param code the program.
    * @param signal aborts the run.
    */
-  codeExecute(language: Language, code: string, signal?: AbortSignal): Promise<ToolResult> {
+  async codeExecute(runtime: CodeRuntime, code: string, signal?: AbortSignal): Promise<ToolResult> {
+    const sandboxes = this.session.codeRuntimes()
+    if (!sandboxes.includes(runtime)) {
+      const listed = sandboxes.length > 0 ? sandboxes.join(', ') : 'none'
+      return errorResult(
+        `code_execute: runtime '${runtime}' is not one of this workspace's: ${listed}\n`,
+      )
+    }
+    const command = INTERPRETERS[runtime]
     const words =
-      language === 'python'
-        ? [INTERPRETERS[language], '-c', code]
+      runtime === 'monty'
+        ? [command, '-c', code]
         : this.session.codeMode === 'codex'
-          ? [INTERPRETERS[language], '-m', '-e', code]
-          : [INTERPRETERS[language], '-p', code]
+          ? [command, '-m', '-e', code]
+          : [command, '-p', code]
     return this.shell(shellJoin(words), signal)
   }
 
@@ -716,7 +729,7 @@ export class MirageToolOperations {
       case 'glob':
         return this.glob(args.pattern as string, (args.path as string | undefined) ?? '/')
       case 'code_execute':
-        return this.codeExecute(args.language as Language, args.code as string, signal)
+        return this.codeExecute(args.runtime as CodeRuntime, args.code as string, signal)
       default:
         throw new Error(`unknown tool: ${name}`)
     }

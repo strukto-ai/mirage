@@ -16,9 +16,11 @@ NAME = "functions"
 
 # The command that runs a function's file, and what follows the file's
 # text in the program it runs: the call of one function with the keyword
-# arguments its line carries as JSON, and what it returned printed, a
-# string as it is and any other value as JSON. ``argv`` is Monty's global;
-# another interpreter keeps the words in ``sys.argv``.
+# arguments its line carries as JSON, an ``async def`` run to its end by
+# ``asyncio.run`` (a module-level ``await`` is Monty's alone), and what it
+# returned printed, a string as it is and any other value as JSON.
+# ``argv`` is Monty's global; another interpreter keeps the words in
+# ``sys.argv``.
 INTERPRETER = "python3"
 CALL = """
 try:
@@ -26,8 +28,11 @@ try:
 except NameError:
     import sys as _sys
     _words = _sys.argv
+import asyncio as _asyncio
 import json as _json
-_said = {call}(**_json.loads(_words[1]))
+_said = {call}
 if _said is not None:
     print(_said if isinstance(_said, str) else _json.dumps(_said))
 """
+CALLED = "{name}(**_json.loads(_words[1]))"
+AWAITED = "_asyncio.run({called})"

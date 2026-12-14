@@ -19,7 +19,7 @@ from mirage.commands.cli.functions.constants import NAME
 from mirage.commands.cli.functions.errors import FunctionsError
 from mirage.commands.cli.functions.scan import scan
 from mirage.commands.cli.functions.types import FunctionsSource, ScriptFunction
-from mirage.commands.cli.source import command_clash, flag_leaf, inputs_note
+from mirage.commands.cli.source import flag_leaf, inputs_note
 from mirage.commands.cli.types import CLI, CLIHandler, FlagInput
 from mirage.commands.spec.types import CommandSpec
 
@@ -48,21 +48,16 @@ def leaf(
 
 def build_cli(source: FunctionsSource) -> CLI:
     """The CLI a script file's functions become, one subcommand a
-    function.
+    function. A public Python name holds no dash and opens with no
+    underscore, so no two functions become one subcommand and none reads
+    as an option.
 
     Args:
         source (FunctionsSource): the file's text and its functions.
 
     Raises:
-        FunctionsError: two functions become the same subcommand, or an
-            argument has no usable option name.
+        FunctionsError: an argument has no usable option name.
     """
-    clash = command_clash(
-        [(one.name, one.name.replace("_", "-")) for one in source.functions],
-        "function",
-    )
-    if clash is not None:
-        raise FunctionsError(clash)
     leaves = [leaf(one) for one in source.functions]
     return CLI(
         spec=CommandSpec(

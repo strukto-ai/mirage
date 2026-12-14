@@ -39,6 +39,7 @@ import { configuredWalkBound, walkBound } from '../../../policy/builtin/output_c
 import type { FindExpr } from '../../../rs/find.ts'
 import type { Runtime } from '../../../runtime/base.ts'
 import { boundFunctions } from '../../cli/functions.ts'
+import { StoredValues } from '../../../runtime/stored.ts'
 import type { DispatchFn, RouteDecision, ShellFn } from '../../../runtime/types.ts'
 import { WorkspaceRuntime } from '../../../runtime/workspace.ts'
 import { encodeText } from '../../../shell/bytes.ts'
@@ -89,6 +90,30 @@ export function nestedShell(
     executeFn(line, {
       sessionId: session.sessionId,
       session,
+      stdin,
+      ...(signal !== undefined ? { signal } : {}),
+    })
+}
+
+/**
+ * The entry point a program's function calls run their lines through: the
+ * program's session one process deeper, so a call that starts a program of
+ * its own (a functions file's `python3`) runs as the caller's child and never
+ * waits for the worker the caller holds. Mirrors Python's `call_shell`.
+ *
+ * @param executeFn runs a line in a session.
+ * @param session the session the calling program runs in.
+ * @param signal stops the calls with the program.
+ */
+export function callShell(
+  executeFn: ExecuteFn,
+  session: SessionState,
+  signal: AbortSignal | undefined,
+): ShellFn {
+  return (line: string, stdin: ByteSource | null = null) =>
+    executeFn(line, {
+      sessionId: session.sessionId,
+      session: session.fork({ processDepth: session.processDepth + 1 }),
       stdin,
       ...(signal !== undefined ? { signal } : {}),
     })
@@ -343,6 +368,8 @@ export async function runOnMount(
         : configuredWalkBound(target, cmdName, registry.commandLimits, session.commandLimits)
     if (ownerLimit >= 0 && charge?.checkOwner(ownerLimit) === false)
       return [null, new IOResult({ exitCode: 2 })]
+    const stored = registry.stored.get(session.sessionId) ?? new StoredValues(registry.maxEnv)
+    registry.stored.set(session.sessionId, stored)
     return await mount.runCommand(
       cmdName,
       paths,
@@ -370,12 +397,13 @@ export async function runOnMount(
             ? {
                 functions: boundFunctions(
                   registry.clis.items(),
-                  nestedShell(ctx.executeFn, session, signal),
+                  callShell(ctx.executeFn, session, signal),
                   registry.codeMode,
                 ),
               }
             : {}),
           codeMode: registry.codeMode,
+          stored,
         },
         ...(signal !== undefined ? { signal } : {}),
         ...(ctx.executeFn !== undefined

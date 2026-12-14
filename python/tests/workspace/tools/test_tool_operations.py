@@ -22,7 +22,7 @@ from mirage.workspace.tools.tool_operations import (
 )
 
 # The tools a workspace with no machine offers: every one but
-# code_execute, which needs a language to run.
+# code_execute, which needs a sandbox to run a program on.
 FILE_TOOLS = TOOL_NAMES[:-1]
 
 
@@ -763,8 +763,8 @@ async def test_a_tool_call_on_a_staged_mount_lands_as_one_unit():
         await ws.close()
 
 
-# code_execute runs a program, so it is offered where a machine interprets
-# a language and the profile lets the session run that language's command.
+# code_execute runs a program, so it is offered where a sandbox runs one
+# and the profile lets the session run that sandbox's command.
 @pytest.mark.parametrize(
     "profile,offered",
     [
@@ -784,7 +784,7 @@ def test_code_execute_is_offered_where_a_program_can_run(profile, offered):
     if profile is not None:
         ws.create_session("agent", profile=profile)
     session = Session(ws, "agent" if profile is not None else None)
-    assert ws.languages() == ("python",)
+    assert ws.code_runtimes() == ("monty",)
     assert ("code_execute" in session.tools.names()) is offered
 
 
@@ -792,7 +792,7 @@ def test_code_execute_is_not_offered_where_python3_cannot_call_functions():
     ws = Workspace(
         {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[LocalRuntime()]
     )
-    assert ws.languages() == ()
+    assert ws.code_runtimes() == ()
     assert "code_execute" not in ws.tools.names()
 
 
@@ -804,12 +804,12 @@ async def test_code_execute_runs_a_python_program_as_the_line_an_agent_types():
     try:
         code = "print('a b', 1 + 1)\nopen('/out.txt', 'w').write(\"x'y\")\n"
         said = await ws.tools.call(
-            "code_execute", {"language": "python", "code": code}
+            "code_execute", {"runtime": "monty", "code": code}
         )
         assert (said.text, said.is_error) == ("a b 2\n", False)
         assert await ws.vfs.read("/out.txt") == b"x'y"
         failed = await ws.tools.call(
-            "code_execute", {"language": "python", "code": "1 / 0"}
+            "code_execute", {"runtime": "monty", "code": "1 / 0"}
         )
         assert failed.is_error
         assert "ZeroDivisionError" in failed.text
@@ -820,15 +820,60 @@ async def test_code_execute_runs_a_python_program_as_the_line_an_agent_types():
 
 
 @pytest.mark.asyncio
-async def test_code_execute_names_a_language_no_machine_interprets():
+async def test_a_stored_value_reaches_a_later_program_of_the_same_session():
+    ws = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines=[MontyRuntime()],
+        max_env=4096,
+    )
+    ws.create_session("other")
+    other = Session(ws, "other")
+    try:
+        kept = await ws.tools.code_execute(
+            "monty", "store('rows', [{'id': 1}, {'id': 2}])"
+        )
+        assert (kept.text, kept.is_error) == ("", False)
+        read = "print(load('rows'), load('none'))"
+        said = await ws.tools.code_execute("monty", read)
+        assert said.text == "[{'id': 1}, {'id': 2}] None\n"
+        elsewhere = await other.tools.code_execute("monty", read)
+        assert elsewhere.text == "None None\n"
+        for value in ("print", "{(1, 2): 'a'}"):
+            refused = await ws.tools.code_execute(
+                "monty", f"store('f', {value})"
+            )
+            assert refused.is_error
+            assert (
+                "Only plain serializable objects can be stored" in refused.text
+            )
+        big = (
+            "try:\n    store('big', 'x' * 5000)\n"
+            "except ValueError as error:\n    print(type(error).__name__, error)"
+        )
+        past = await ws.tools.code_execute("monty", big)
+        assert past.text == (
+            "ValueError store: the stored values would pass 4096 bytes\n"
+        )
+        await ws.close_session("other")
+        assert "other" not in ws.registry.stored
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_code_execute_names_a_runtime_its_workspace_does_not_run():
     ws = Workspace(
         {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
     )
     try:
         said = await ws.tools.call(
-            "code_execute", {"language": "js", "code": "1"}
+            "code_execute", {"runtime": "quickjs", "code": "1"}
         )
         assert said.is_error
-        assert said.text == "bash: line 1: node: command not found\n"
+        assert said.text == (
+            "code_execute: runtime 'quickjs' is not one of this "
+            "workspace's: monty\n"
+        )
     finally:
         await ws.close()

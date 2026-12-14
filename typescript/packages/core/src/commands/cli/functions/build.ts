@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { CommandSpec } from '../../spec/types.ts'
-import { commandClash, flagLeaf, inputsNote } from '../source.ts'
+import { flagLeaf, inputsNote } from '../source.ts'
 import { CLI, CLIHandler, type CLIVerbFn, type FlagInput } from '../types.ts'
 import { callFunction } from './call.ts'
 import { NAME } from './constants.ts'
@@ -35,26 +35,22 @@ export function leaf(one: ScriptFunction): [CommandSpec, FlagInput[]] {
 }
 
 /**
- * The CLI a script file's functions become, one subcommand a function.
- * Throws FunctionsError when two functions become the same subcommand, or
- * an argument has no usable option name. Mirrors Python's `build_cli`.
+ * The CLI a script file's functions become, one subcommand a function. A
+ * public Python name holds no dash and opens with no underscore, so no two
+ * functions become one subcommand and none reads as an option. Throws
+ * FunctionsError when an argument has no usable option name. Mirrors
+ * Python's `build_cli`.
  */
 export function buildCli(source: FunctionsSource): CLI {
-  const clash = commandClash(
-    source.functions.map((one) => [one.name, one.name.replaceAll('_', '-')] as const),
-    'function',
-  )
-  if (clash !== null) throw new FunctionsError(clash)
-  const leaves = source.functions.map(leaf)
+  const leaves = source.functions.map((one) => [one, ...leaf(one)] as const)
   return new CLI({
     spec: new CommandSpec({
       name: NAME,
       epilog: inputsNote(true),
-      subcommands: leaves.map(([spec]) => spec),
+      subcommands: leaves.map(([, spec]) => spec),
     }),
     handlers: Object.fromEntries(
-      source.functions.map((one, index) => {
-        const [spec, inputs] = leaves[index] ?? leaf(one)
+      leaves.map(([one, spec, inputs]) => {
         const fn: CLIVerbFn = (accessor, paths, texts, ctx) =>
           callFunction(source.source, one, inputs, accessor, paths, texts, ctx)
         return [spec.name, new CLIHandler({ fn, write: true })]

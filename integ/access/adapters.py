@@ -443,7 +443,7 @@ def cli_args(tool: str, args: dict[str, Any]) -> list[str]:
     if tool == "glob":
         return [args["pattern"], args.get("path", "/")]
     if tool == "code_execute":
-        return [args["language"], "--code", args["code"]]
+        return [args["runtime"], "--code", args["code"]]
     flags = {
         "ignore_case": "-i",
         "fixed_strings": "-F",

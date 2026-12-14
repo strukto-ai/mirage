@@ -195,11 +195,9 @@ class QuickJsRuntime(JsRuntime[WasmExecution], CodeModeMixin):
         script = program.script_path.virtual if program.script_path else None
         placement = ctx.runtime or CommandRuntime()
         functions = placement.functions
-        if functions:
-            source = (
-                functions_preamble(list(functions), placement.code_mode)
-                + source
-            )
+        source = (
+            functions_preamble(list(functions), placement.code_mode) + source
+        )
         source = (
             node_preamble(
                 ["node", *([script] if script else []), *program.args],
@@ -219,6 +217,6 @@ class QuickJsRuntime(JsRuntime[WasmExecution], CodeModeMixin):
             output=output,
             errors=errors,
             max_memory=memory_room(),
-            ask=functools.partial(answer, functions) if functions else None,
+            ask=functools.partial(answer, functions, placement.stored),
         )
         return RunResult(exit_code=exit_code)

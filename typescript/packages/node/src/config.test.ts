@@ -1257,6 +1257,24 @@ describe('clis section', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
+  it('a functions path rebases on the config dir', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-cfg-'))
+    writeFileSync(
+      join(dir, 'orders.py'),
+      'def quote(weight: float) -> float:\n    """Price."""\n    return 1\n',
+    )
+    writeFileSync(
+      join(dir, 'ws.yaml'),
+      'mounts:\n  /data:\n    vfs: ram\n' +
+        'clis:\n  orders:\n    functions: ./orders.py\n    machine: in_process\n',
+    )
+    const cfg = loadWorkspaceConfigFile(join(dir, 'ws.yaml'))
+    const args = await configToWorkspaceArgs(cfg)
+    const [built] = args.options.clis?.orders ?? []
+    expect((built as CLI).spec.subcommands.map((node) => node.name)).toEqual(['quote'])
+    rmSync(dir, { recursive: true, force: true })
+  })
+
   it('a functions entry must reference a python file', async () => {
     for (const value of ['orders.js', 'def f():\n    pass\n']) {
       const cfg = loadWorkspaceConfig({

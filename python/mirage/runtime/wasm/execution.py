@@ -379,7 +379,13 @@ class WasmExecution:
             if canceled.is_set():
                 return INTERRUPTED_STATUS, b""
             wasi_fs = WasiFs(
-                fs, stdin, canceled, output=output, errors=errors, ask=ask
+                fs,
+                stdin,
+                canceled,
+                output=output,
+                errors=errors,
+                ask=ask,
+                room=cap,
             )
             install_wasi_fs(linker, store, wasi_fs)
             wasi = wasmtime.WasiConfig()

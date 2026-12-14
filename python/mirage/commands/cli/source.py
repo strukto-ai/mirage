@@ -316,8 +316,9 @@ def flag_leaf(
     one option, each its own name. A boolean also takes ``--no-<name>``,
     or ``true`` or ``false`` where another property holds that name; a
     list of scalars repeats, as does a scalar that may also come as a list
-    of it, and an object or any other union takes JSON text, whose schemas
-    the epilog shows. Long options are never abbreviated.
+    of it, and its ``--no-<name>``, where no other property holds that
+    name, sends it empty; an object or any other union takes JSON text,
+    whose schemas the epilog shows. Long options are never abbreviated.
 
     Args:
         name (str): the subcommand.
@@ -377,6 +378,13 @@ def flag_leaf(
             choices = ("true", "false")
         if kind == "json":
             shown[option] = prop
+        emptied = many and flag_kwarg_name(negation) not in taken
+        if emptied:
+            taken.add(flag_kwarg_name(negation))
+            if key in required:
+                text = (
+                    f"{text or ''} (required: {option} or {negation})".strip()
+                )
         value_type: ValueType = kind if kind in ("int", "float") else "str"
         arguments.append(
             Argument(
@@ -384,14 +392,28 @@ def flag_leaf(
                 type=value_type,
                 action="append" if many else "store",
                 choices=choices,
-                required=key in required,
+                required=key in required and not emptied,
                 metavar="JSON" if kind == "json" else None,
                 help=text,
             )
         )
+        if emptied:
+            arguments.append(
+                Argument(
+                    negation,
+                    action="store_true",
+                    help=f"set {option} to an empty list",
+                )
+            )
         inputs.append(
             FlagInput(
-                option, key, kind, many, bare_when_one=either is not None
+                option,
+                key,
+                kind,
+                many,
+                bare_when_one=either is not None,
+                negation=negation if emptied else None,
+                required=key in required and emptied,
             )
         )
     for defs in ("$defs", "definitions"):

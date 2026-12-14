@@ -24,6 +24,7 @@ import { MountMode, type PathSpec } from '../../../types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { FunctionError } from '../../errors.ts'
+import { StoredValues } from '../../stored.ts'
 import type { CodeMode, FunctionCall } from '../../types.ts'
 import { answer, FUNCTIONS_SHIM } from './functions.ts'
 import { QuickJsRuntime } from './runtime.ts'
@@ -46,38 +47,62 @@ describe('answer', () => {
     mcp__items__fail: () => Promise.reject(new FunctionError('mcp__items__fail', 'boom')),
     broken: () => Promise.reject(new Error('a bug')),
   }
-  const asked = async (line: string): Promise<unknown> =>
-    JSON.parse(DEC.decode(await answer(functions, ENC.encode(line))))
+  const asked = async (line: string, stored = new StoredValues()): Promise<unknown> =>
+    JSON.parse(DEC.decode(await answer(functions, stored, ENC.encode(line))))
 
   it('answers a call with its value, on one line', async () => {
-    const said = await answer(functions, ENC.encode('["echo", {"text": "a\\nb é"}]'))
+    const said = await answer(
+      functions,
+      new StoredValues(),
+      ENC.encode('["call", "echo", {"text": "a\\nb é"}]'),
+    )
     expect(DEC.decode(said)).toBe('{"value":{"got":{"text":"a\\nb é"}}}')
   })
 
-  it("answers a failed call with the error its program throws, an MCP tool's by Claude Code's name", async () => {
-    expect(await asked('["notes__fail", {}]')).toEqual({
-      error: { name: 'Error', message: 'fail: no' },
+  it("answers a failed call with the error its program throws, by Claude Code's name", async () => {
+    expect(await asked('["call", "notes__fail", {}]')).toEqual({
+      error: { name: 'McpToolError', message: 'fail: no' },
     })
-    expect(await asked('["mcp__items__fail", {}]')).toEqual({
+    expect(await asked('["call", "mcp__items__fail", {}]')).toEqual({
       error: { name: 'McpToolError', message: 'boom' },
     })
   })
 
   it('refuses a line that is no call, a name it does not have, and arguments that are no object', async () => {
-    for (const line of ['nope', '["echo"]', '{"echo": {}}'])
+    for (const line of ['nope', '[]', '{"echo": {}}'])
       expect(await asked(line)).toEqual({
-        error: { name: 'TypeError', message: 'a call is a name and one object' },
+        error: { name: 'TypeError', message: 'a request is a JSON list' },
       })
-    expect(await asked('["toString", {}]')).toEqual({
+    expect(await asked('["call", "echo"]')).toEqual({
+      error: { name: 'TypeError', message: 'a call is a name and one object' },
+    })
+    expect(await asked('["call", "toString", {}]')).toEqual({
       error: { name: 'ReferenceError', message: 'toString is not defined' },
     })
-    expect(await asked('["echo", [1]]')).toEqual({
+    expect(await asked('["call", "echo", [1]]')).toEqual({
       error: { name: 'TypeError', message: 'echo takes one object of arguments' },
     })
   })
 
+  it('loads back a stored value, and nothing for a key not stored', async () => {
+    const stored = new StoredValues(20)
+    expect(await asked('["store", "k", {"a": [1, null]}]', stored)).toEqual({})
+    expect(await asked('["load", "k"]', stored)).toEqual({ value: { a: [1, null] } })
+    expect(await asked('["store", "k", null]', stored)).toEqual({})
+    expect(await asked('["load", "k"]', stored)).toEqual({ value: null })
+    expect(await asked('["load", "gone"]', stored)).toEqual({})
+    expect(await asked(`["store", "big", "${'x'.repeat(30)}"]`, stored)).toEqual({
+      error: { name: 'RangeError', message: 'store: the stored values would pass 20 bytes' },
+    })
+    expect(await asked('["store", 1, 2]', stored)).toEqual({
+      error: { name: 'TypeError', message: 'store key must be a string' },
+    })
+  })
+
   it('lets any other failure through', async () => {
-    await expect(answer(functions, ENC.encode('["broken", {}]'))).rejects.toThrow('a bug')
+    await expect(
+      answer(functions, new StoredValues(), ENC.encode('["call", "broken", {}]')),
+    ).rejects.toThrow('a bug')
   })
 })
 
@@ -131,32 +156,32 @@ async function ranOn(
 }
 
 const CLAUDE = `
-const rows = await tools.notes__list()
+const rows = await tools.mcp__notes__list()
 log(Array.isArray(rows), rows.length)
-log(await notes__add({ text: 'x y' }))
+log(await mcp__notes__add({ text: 'x y' }))
 try {
-  await tools.notes__add({ text: 'bad' })
+  await tools.mcp__notes__add({ text: 'bad' })
 } catch (failed) {
   log('failed:', failed.name, failed.message, failed.toolName)
 }
-const all = await Promise.all(['1', '2', '3'].map((text) => tools.notes__add({ text })))
+const all = await Promise.all(['1', '2', '3'].map((text) => tools.mcp__notes__add({ text })))
 log(all.join('|'))
 log(Object.keys(tools).join(','), typeof text, Object.isFrozen(tools))
 `
 
 const CODEX = `
-const listed = await tools.notes__list()
+const listed = await tools.mcp__notes__list()
 text(listed.isError)
 text(listed.content[0].text.slice(0, 13))
-text(await tools.notes__add({ text: 'bad' }))
-text(typeof notes__add + ' ' + typeof log)
+text(await tools.mcp__notes__add({ text: 'bad' }))
+text(typeof mcp__notes__add + ' ' + typeof log)
 `
 
 describe('a QuickJS program', () => {
   it('calls an installed subcommand on tools and as a global, as Claude Code answers', async () => {
     expect(await ranOn('claude_code', 'prog.mjs', CLAUDE)).toEqual([
       0,
-      'true 2\nadded x y\nfailed: Error add: refused notes__add\nadded 1|added 2|added 3\nnotes__add,notes__list undefined true\n',
+      'true 2\nadded x y\nfailed: McpToolError add: refused mcp__notes__add\nadded 1|added 2|added 3\nmcp__notes__add,mcp__notes__list undefined true\n',
       '',
     ])
   }, 30_000)
@@ -170,7 +195,7 @@ describe('a QuickJS program', () => {
   }, 30_000)
 
   it('gives a script the same functions as a module', async () => {
-    const script = `tools.notes__add({ text: 'late' }).then((said) => console.log(said))\n`
+    const script = `tools.mcp__notes__add({ text: 'late' }).then((said) => console.log(said))\n`
     expect(await ranOn('claude_code', 'prog.js', script)).toEqual([0, 'added late\n', ''])
   }, 30_000)
 })
@@ -182,7 +207,7 @@ async function executed(mode: CodeMode, code: string): Promise<[string, boolean 
   )
   ws.registerCli('notes', NOTES)
   try {
-    const said = await ws.tools.call('code_execute', { language: 'js', code })
+    const said = await ws.tools.call('code_execute', { runtime: 'quickjs', code })
     return [said.content[0]?.text ?? '', said.isError]
   } finally {
     await ws.close()
@@ -192,16 +217,16 @@ async function executed(mode: CodeMode, code: string): Promise<[string, boolean 
 describe('code_execute', () => {
   it("returns a js program's last expression as Claude Code does", async () => {
     const code =
-      "const rows = await tools.notes__list()\nlog('n', rows.length)\nrows.map((row) => row.text)\n"
+      "const rows = await tools.mcp__notes__list()\nlog('n', rows.length)\nrows.map((row) => row.text)\n"
     expect(await executed('claude_code', code)).toEqual(["n 2\n[ 'a', 'b' ]\n", undefined])
-    const [said, failed] = await executed('claude_code', "await notes__add({text: 'bad'})")
+    const [said, failed] = await executed('claude_code', "await mcp__notes__add({text: 'bad'})")
     expect(failed).toBe(true)
-    expect(said.startsWith('Error: add: refused\n')).toBe(true)
+    expect(said.startsWith('McpToolError: add: refused\n')).toBe(true)
   }, 30_000)
 
   it('runs a js module that prints with text() as Codex does', async () => {
     const code =
-      'const listed = await tools.notes__list()\ntext(JSON.parse(listed.content[0].text).length)\nlisted.isError\n'
+      'const listed = await tools.mcp__notes__list()\ntext(JSON.parse(listed.content[0].text).length)\nlisted.isError\n'
     expect(await executed('codex', code)).toEqual(['2\n', undefined])
   }, 30_000)
 })

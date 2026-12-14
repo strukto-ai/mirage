@@ -170,7 +170,7 @@ from mirage.runtime.table import (
 from mirage.runtime.types import (
     CODE_MODE,
     CodeMode,
-    Language,
+    CodeRuntime,
     RouteDecision,
     RuntimeIdentity,
 )
@@ -2118,18 +2118,18 @@ class Workspace:
         or ``claude_code``."""
         return self._registry.code_mode
 
-    def languages(self) -> tuple[Language, ...]:
-        """The languages a program may be written in: each one whose
-        command, ``python3`` or ``node``, runs on a sandbox that hands a
-        program the workspace's functions (``CodeModeMixin``: Monty,
-        QuickJS). The host's own python3 does not count."""
+    def code_runtimes(self) -> tuple[CodeRuntime, ...]:
+        """The sandboxes ``code_execute`` runs a program on: ``monty``
+        when ``python3`` runs on Monty, ``quickjs`` when ``node`` runs on
+        QuickJS, each handing a program the workspace's functions
+        (``CodeModeMixin``). The host's own python3 does not count."""
         bound = self._registry.runtime_bindings
         return tuple(
-            language
-            for language, command in INTERPRETERS.items()
+            name
+            for name, command in INTERPRETERS.items()
             if isinstance(runtime := bound.get(command), LanguageRuntime)
             and isinstance(runtime, CodeModeMixin)
-            and runtime.language == language
+            and type(runtime).name == name
         )
 
     @property
@@ -3941,6 +3941,7 @@ class Workspace:
         await self.job_table.close_session(session_id)
         self._tools.pop(session_id, None)
         self._reads.pop(session_id, None)
+        self._registry.stored.pop(session_id, None)
 
     # ── mount management ────────────────────────────────────────────────────
 
@@ -4634,9 +4635,9 @@ class Session:
         """Whose code mode a program's functions answer as."""
         return self._ws.code_mode
 
-    def languages(self) -> tuple[Language, ...]:
-        """The languages a machine of the workspace interprets."""
-        return self._ws.languages()
+    def code_runtimes(self) -> tuple[CodeRuntime, ...]:
+        """The sandboxes ``code_execute`` runs a program on."""
+        return self._ws.code_runtimes()
 
     @property
     def vfs(self) -> Files:

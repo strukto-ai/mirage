@@ -169,12 +169,14 @@
    "workspace": {"mounts": {"/": {"vfs": "ram", "mode": "exec"}}, "machines": {"py": {"provider": "in_process", "runtime": "monty"}}},
    "setup": ["printf '3\\n4\\n' > /numbers.txt"],
    "cases": [
-    {"id": "runs_a_program", "input": {"tool": "code_execute", "arguments": {"language": "python", "code": "print(1 + 1)"}}, "expect": {"text": "2\n", "is_error": false}},
-    {"id": "reads_a_file", "input": {"tool": "code_execute", "arguments": {"language": "python", "code": "total = 0\nfor line in open('/numbers.txt'):\n    total += int(line)\nprint(total)"}}, "expect": {"text": "7\n", "is_error": false}},
-    {"id": "keeps_a_file_it_writes", "input": {"tool": "code_execute", "arguments": {"language": "python", "code": "open('/kept.txt', 'w').write('kept')"}}, "expect": {"text": "", "is_error": false}},
+    {"id": "runs_a_program", "input": {"tool": "code_execute", "arguments": {"runtime": "monty", "code": "print(1 + 1)"}}, "expect": {"text": "2\n", "is_error": false}},
+    {"id": "reads_a_file", "input": {"tool": "code_execute", "arguments": {"runtime": "monty", "code": "total = 0\nfor line in open('/numbers.txt'):\n    total += int(line)\nprint(total)"}}, "expect": {"text": "7\n", "is_error": false}},
+    {"id": "keeps_a_file_it_writes", "input": {"tool": "code_execute", "arguments": {"runtime": "monty", "code": "open('/kept.txt', 'w').write('kept')"}}, "expect": {"text": "", "is_error": false}},
     {"id": "shell_sees_that_file", "input": {"tool": "shell", "arguments": {"command": "cat /kept.txt"}}, "expect": {"text": "kept", "is_error": false}},
-    {"id": "reports_a_failure", "input": {"tool": "code_execute", "arguments": {"language": "python", "code": "raise ValueError('no')"}}, "expect": {"text": "Traceback (most recent call last):\n  File \"<python-input-0>\", line 1, in <module>\n    raise ValueError('no')\nValueError: no\n", "is_error": true}},
-    {"id": "refuses_a_language_no_machine_runs", "input": {"tool": "code_execute", "arguments": {"language": "js", "code": "1 + 1"}}, "expect": {"text": "bash: line 1: node: command not found\n", "is_error": true}}
+    {"id": "reports_a_failure", "input": {"tool": "code_execute", "arguments": {"runtime": "monty", "code": "raise ValueError('no')"}}, "expect": {"text": "Traceback (most recent call last):\n  File \"<python-input-0>\", line 1, in <module>\n    raise ValueError('no')\nValueError: no\n", "is_error": true}},
+    {"id": "stores_a_value_for_a_later_call", "input": {"tool": "code_execute", "arguments": {"runtime": "monty", "code": "store('total', 7)"}}, "expect": {"text": "", "is_error": false}},
+    {"id": "loads_it_in_that_later_call", "input": {"tool": "code_execute", "arguments": {"runtime": "monty", "code": "print(load('total') + 1)"}}, "expect": {"text": "8\n", "is_error": false}},
+    {"id": "refuses_a_runtime_the_workspace_lacks", "input": {"tool": "code_execute", "arguments": {"runtime": "quickjs", "code": "1 + 1"}}, "expect": {"text": "code_execute: runtime 'quickjs' is not one of this workspace's: monty\n", "is_error": true}}
    ]
   },
   {

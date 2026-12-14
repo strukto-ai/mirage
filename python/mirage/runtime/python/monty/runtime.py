@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import json
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, ClassVar
 
@@ -33,6 +34,7 @@ from mirage.runtime.python.monty.execution import MontyExecution
 from mirage.runtime.python.monty.fs import MontyFs
 from mirage.runtime.python.monty.loader import load_monty_module
 from mirage.runtime.types import (
+    CommandRuntime,
     FilesystemOperation,
     FunctionCall,
     OutputFn,
@@ -44,12 +46,14 @@ from mirage.types import JsonValue
 
 
 async def called(
-    call: FunctionCall, *given: JsonValue, **named: JsonValue
+    call: FunctionCall, /, *given: JsonValue, **named: JsonValue
 ) -> JsonValue:
     """One function call a program makes, as Python spells it: its
-    arguments as one dict, as keywords, or both, a keyword winning. A
-    call that fails raises ``RuntimeError``, the builtin Monty hands on
-    with its message.
+    arguments as one dict, as keywords, or both, a keyword winning. An
+    argument JSON cannot hold raises ``TypeError``, and a call that fails
+    raises ``RuntimeError``, the builtin Monty hands on with its message.
+    ``call`` is positional-only, so a function may take an argument named
+    ``call``.
 
     Args:
         call (FunctionCall): the function.
@@ -63,6 +67,10 @@ async def called(
         assert isinstance(one, dict)
         arguments.update(one)
     arguments.update(named)
+    try:
+        json.dumps(arguments)
+    except (TypeError, ValueError):
+        raise TypeError("the value is not JSON serializable") from None
     try:
         return await call(arguments)
     except FunctionError as error:
@@ -185,7 +193,7 @@ class MontyRuntime(PythonRuntime[MontyExecution], CodeModeMixin):
         nested = ctx.processes is not None and ctx.processes.depth > 0
         execution = self._execution() if nested else engine
         files = RuntimeFiles.of(ctx, self._binding)
-        functions = ctx.runtime.functions if ctx.runtime is not None else {}
+        placement = ctx.runtime or CommandRuntime()
         try:
             return await execution.run(
                 program,
@@ -196,8 +204,10 @@ class MontyRuntime(PythonRuntime[MontyExecution], CodeModeMixin):
                 {
                     **{
                         name: functools.partial(called, call)
-                        for name, call in functions.items()
+                        for name, call in placement.functions.items()
                     },
+                    "store": placement.stored.store,
+                    "load": placement.stored.load,
                     **self.external_lookup,
                 },
             )

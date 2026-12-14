@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import dataclasses
+import errno
 import functools
 import logging
 import posixpath
@@ -287,6 +288,10 @@ class WasiFs:
             guest writes to ``HOST_FD``, the guest waiting for the
             answer, which it reads back as one line; None gives it
             no such descriptor.
+        room (int | None): the bytes the host keeps for that descriptor,
+            a line not ended yet and answers not read yet together, the
+            run's memory cap; past it a write fails EFBIG. None for no
+            cap.
     """
 
     def __init__(
@@ -298,12 +303,14 @@ class WasiFs:
         output: Callable[[bytes], None],
         errors: Callable[[bytes], None],
         ask: Callable[[bytes], bytes] | None = None,
+        room: int | None = None,
     ) -> None:
         self._cancelled = cancelled or threading.Event()
         self._fs = fs
         self._output = output
         self._errors = errors
         self._ask = ask
+        self._room = room
         self._asking = b""
         self._answers = b""
         self.exit_code: int | None = None
@@ -324,8 +331,16 @@ class WasiFs:
 
         Args:
             data (bytes): the bytes of one write.
+
+        Raises:
+            OSError: EFBIG, the write would take what the host keeps
+                past its room; the line it was part of is dropped.
         """
         assert self._ask is not None
+        held = len(self._asking) + len(data) + len(self._answers)
+        if self._room is not None and held > self._room:
+            self._asking = b""
+            raise OSError(errno.EFBIG, "host descriptor is full")
         *lines, self._asking = (self._asking + data).split(b"\n")
         for line in lines:
             self._answers += self._ask(line) + b"\n"

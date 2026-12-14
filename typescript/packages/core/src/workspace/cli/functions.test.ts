@@ -146,9 +146,9 @@ function sample(schema: Readonly<Record<string, JsonValue>>): JsonValue {
 describe('functionsOf', () => {
   it('names a subcommand after its install and verbs, and an MCP tool as a harness does', () => {
     expect(functionsOf(installOf('pager-eng', PAGER)).map((one) => one.name)).toEqual([
-      'pager_eng__ack',
-      'pager_eng__list',
-      'pager_eng__raw',
+      'mcp__pager_eng__ack',
+      'mcp__pager_eng__list',
+      'mcp__pager_eng__raw',
     ])
     expect(functionsOf(installOf('items', ITEMS)).map((one) => one.name)).toEqual([
       'mcp__items__add_item',
@@ -264,27 +264,31 @@ describe('functionsOf', () => {
     expect(
       add?.line({ name: 'pear', count: 2, urgent: false, tags: ['x', 'y'], meta: { a: 1 } }),
     ).toBe('items add-item --name=pear --count=2 --no-urgent --tags=x --tags=y \'--meta={"a":1}\'')
+    expect(add?.line({ name: 'pear', tags: [], meta: null, count: null })).toBe(
+      'items add-item --name=pear --no-tags --meta=null',
+    )
     expect(any?.line({ a: [1, 'two'] })).toBe('items any-of \'{"a":[1,"two"]}\'')
   })
 
   it('keeps the first of two functions that share a name', () => {
     const table = installedFunctions(
       new Map([
-        ['pager', installOf('pager', PAGER)],
-        [
-          'pager__ack',
-          installOf(
-            'pager__ack',
-            new CLI({
-              spec: new CommandSpec({ name: 'x' }),
-              handlers: { '': new CLIHandler({ fn: listed }) },
-            }),
-          ),
-        ],
+        ['pa_ger', installOf('pa_ger', PAGER)],
+        ['pa-ger', installOf('pa-ger', PAGER)],
       ]),
     )
-    expect([...table.keys()]).toEqual(['pager__ack', 'pager__list', 'pager__raw'])
-    expect(table.get('pager__ack')?.words).toEqual(['pager', 'ack'])
+    expect([...table.keys()]).toEqual(['mcp__pa_ger__ack', 'mcp__pa_ger__list', 'mcp__pa_ger__raw'])
+    expect(table.get('mcp__pa_ger__ack')?.words).toEqual(['pa-ger', 'ack'])
+  })
+
+  it('repeats the install name for a CLI with no subcommands', () => {
+    const alone = new CLI({
+      spec: new CommandSpec({ name: 'x' }),
+      handlers: { '': new CLIHandler({ fn: listed }) },
+    })
+    const [only] = functionsOf(installOf('pdftotext', alone))
+    expect(only?.name).toBe('mcp__pdftotext__pdftotext')
+    expect(only?.words).toEqual(['pdftotext'])
   })
 })
 
@@ -306,7 +310,7 @@ describe('callFunction', () => {
     expect(await callFunction(ack, given, shellOf(0, '42\n', ''), 'claude_code')).toBe('42')
     const failed = callFunction(ack, given, shellOf(1, '', 'ack: nope\n'), 'claude_code')
     await expect(failed).rejects.toThrow(FunctionError)
-    await expect(failed).rejects.toMatchObject({ message: 'ack: nope', tool: 'pager__ack' })
+    await expect(failed).rejects.toMatchObject({ message: 'ack: nope', tool: 'mcp__pager__ack' })
     await expect(callFunction(ack, { nope: 1 }, shellOf(0, '', ''), 'claude_code')).rejects.toThrow(
       'pager ack: unknown argument: nope',
     )
@@ -331,22 +335,22 @@ describe('callFunction', () => {
 })
 
 const PROGRAM = `
-rows = await pager__list()
+rows = await mcp__pager__list()
 print(type(rows).__name__, len(rows))
 for row in rows:
     if row["open"]:
-        print(await pager__ack({"incident_id": row["id"], "by": "sam"}))
-print(await pager__ack(incident_id="INC-9", by="kim"))
+        print(await mcp__pager__ack({"incident_id": row["id"], "by": "sam"}))
+print(await mcp__pager__ack(incident_id="INC-9", by="kim"))
 try:
-    await pager__ack({"incident_id": "INC-0", "by": "sam"})
+    await mcp__pager__ack({"incident_id": "INC-0", "by": "sam"})
 except RuntimeError as failed:
     print("failed:", failed)
 `
 
 const CODEX = `
-listed = await pager__list()
+listed = await mcp__pager__list()
 print(listed["isError"], listed["content"][0]["text"][:12])
-failed = await pager__ack({"incident_id": "INC-0", "by": "sam"})
+failed = await mcp__pager__ack({"incident_id": "INC-0", "by": "sam"})
 print(failed["isError"], failed["content"][0]["text"])
 `
 

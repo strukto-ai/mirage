@@ -233,7 +233,7 @@ def quote(weight: float, service: str = "standard") -> dict:
 
 
 @pytest.mark.asyncio
-async def test_code_execute_is_offered_once_a_machine_runs_a_language(server):
+async def test_code_execute_is_offered_once_a_sandbox_runs_programs(server):
     assert "code_execute" not in [t.name for t in await list_tools(server)]
     ws = Workspace(
         {"/": RAMVFS()},
@@ -245,14 +245,18 @@ async def test_code_execute_is_offered_once_a_machine_runs_a_language(server):
     tools = {t.name: t for t in await list_tools(coding)}
     assert list(tools)[-1] == "code_execute"
     said = (tools["code_execute"].description or "").split("\n")
-    assert said[1] == "Languages: python."
-    assert "- orders__quote({weight, service?}): Price a shipment." in said
+    assert said[1] == "Runtimes: monty (Python, a subset of it)."
+    assert (
+        "- mcp__orders__quote({weight, service?}): Price a shipment." in said
+    )
+    runtime = tools["code_execute"].input_schema["properties"]["runtime"]
+    assert runtime["enum"] == ["monty", "quickjs"]
     result = await call_tool(
         coding,
         "code_execute",
         {
-            "language": "python",
-            "code": "said = await orders__quote(weight=2)\n"
+            "runtime": "monty",
+            "code": "said = await mcp__orders__quote(weight=2)\n"
             "print(said['isError'], said['content'][0]['text'])",
         },
     )

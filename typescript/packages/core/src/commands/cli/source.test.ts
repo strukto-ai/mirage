@@ -100,6 +100,7 @@ describe('flagLeaf', () => {
       [['--kind'], 'str', 'store', ['a', 'b'], false, null],
       [['--title'], 'str', 'store', [], false, null],
       [['--labels'], 'str', 'append', [], false, null],
+      [['--no-labels'], 'str', 'store_true', [], false, null],
       [['--draft'], 'str', 'store_true', [], false, null],
       [['--no-draft'], 'str', 'store_true', [], false, null],
       [['--meta'], 'str', 'store', [], false, 'JSON'],
@@ -113,7 +114,14 @@ describe('flagLeaf', () => {
       { ...plain, option: '--state', key: 'state', kind: 'str' },
       { ...plain, option: '--kind', key: 'kind', kind: 'str' },
       { ...plain, option: '--title', key: 'title', kind: 'str' },
-      { ...plain, option: '--labels', key: 'labels', kind: 'str', many: true },
+      {
+        ...plain,
+        option: '--labels',
+        key: 'labels',
+        kind: 'str',
+        many: true,
+        negation: '--no-labels',
+      },
       {
         option: '--draft',
         key: 'draft',
@@ -173,15 +181,40 @@ describe('flagLeaf', () => {
     expect(
       spec.arguments.map((a) => [a.names, a.type, a.action, a.required, a.metavar, a.help]),
     ).toEqual([
-      [['--query'], 'str', 'append', true, null, 'One query or several.'],
+      [
+        ['--query'],
+        'str',
+        'append',
+        false,
+        null,
+        'One query or several. (required: --query or --no-query)',
+      ],
+      [['--no-query'], 'str', 'store_true', false, null, 'set --query to an empty list'],
       [['--ids'], 'int', 'append', false, null, null],
+      [['--no-ids'], 'str', 'store_true', false, null, 'set --ids to an empty list'],
       [['--mixed'], 'str', 'store', false, 'JSON', null],
       [['--on'], 'str', 'store', false, 'JSON', null],
     ])
     const plain = { negation: null, required: false }
     expect(inputs).toEqual([
-      { ...plain, option: '--query', key: 'query', kind: 'str', many: true, bareWhenOne: true },
-      { ...plain, option: '--ids', key: 'ids', kind: 'int', many: true, bareWhenOne: true },
+      {
+        option: '--query',
+        key: 'query',
+        kind: 'str',
+        many: true,
+        bareWhenOne: true,
+        negation: '--no-query',
+        required: true,
+      },
+      {
+        option: '--ids',
+        key: 'ids',
+        kind: 'int',
+        many: true,
+        bareWhenOne: true,
+        negation: '--no-ids',
+        required: false,
+      },
       { ...plain, option: '--mixed', key: 'mixed', kind: 'json', many: false, bareWhenOne: false },
       { ...plain, option: '--on', key: 'on', kind: 'json', many: false, bareWhenOne: false },
     ])

@@ -70,9 +70,11 @@ describe('entryOf', () => {
     expect(entryOf(['notion', 'query'], spec)).toBe(
       'notion query --database-id str ' +
         '[--filter-properties str (repeat: --filter-properties a --filter-properties b)] ' +
-        '[--sorts json] [--filter json] [--page-size int=100] [--[no-]archived]\n' +
+        '[--no-filter-properties] [--sorts json] [--filter json] [--page-size int=100] ' +
+        '[--[no-]archived]\n' +
         '  Query a database. --filter-properties: A list of page property value IDs associated ' +
-        'with the database. --filter: When supplied, limits which pages are returned.\n' +
+        'with the database. --no-filter-properties: set --filter-properties to an empty list. ' +
+        '--filter: When supplied, limits which pages are returned.\n' +
         '  --sorts [{property, direction: ascending|descending}] · --filter any JSON object',
     )
   })
@@ -92,7 +94,8 @@ describe('entryOf', () => {
     const [spec] = flagLeaf('run', '', schema)
     expect(entryOf(['tool', 'run'], spec)).toBe(
       'tool run [--order asc|desc] [--ratio num] [--q str] ' +
-        '[--tags str (repeat: --tags a --tags b)] [--n int=5] [--body json]\n' +
+        '[--tags str (repeat: --tags a --tags b)] [--no-tags] [--n int=5] [--body json]\n' +
+        '  --no-tags: set --tags to an empty list.\n' +
         '  --body {a}',
     )
   })

@@ -13,7 +13,12 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.accessor.base import Accessor
-from mirage.commands.cli.functions.constants import CALL, INTERPRETER
+from mirage.commands.cli.functions.constants import (
+    AWAITED,
+    CALL,
+    CALLED,
+    INTERPRETER,
+)
 from mirage.commands.cli.functions.types import ScriptFunction
 from mirage.commands.cli.operand import flag_object
 from mirage.commands.cli.types import FlagInput
@@ -28,13 +33,16 @@ from mirage.types import PathSpec
 def program(source: str, function: ScriptFunction) -> str:
     """The program one call of a file's function runs: the file's text,
     then the call with the keyword arguments its first word carries as
-    JSON, what it returned printed.
+    JSON, an ``async def`` run by ``asyncio.run`` so CPython runs it as
+    Monty does, what it returned printed.
 
     Args:
         source (str): the file's text.
         function (ScriptFunction): the function to call.
     """
-    call = f"await {function.name}" if function.awaits else function.name
+    call = CALLED.format(name=function.name)
+    if function.awaits:
+        call = AWAITED.format(called=call)
     return f"{source}\n{CALL.format(call=call)}"
 
 

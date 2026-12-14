@@ -38,6 +38,10 @@ logger = logging.getLogger(__name__)
 # words as typed.
 WORDS_KEY = "args"
 
+# What every function's name opens with, as a coding harness opens an MCP
+# server's tools: ``mcp__<install>__<tool>``.
+PREFIX = "mcp"
+
 _WORDS_SCHEMA: dict[str, JsonValue] = {
     "type": "object",
     "properties": {
@@ -66,7 +70,7 @@ class CLIFunction:
     """One subcommand of an installed CLI as a function a program calls.
 
     Args:
-        name (str): what a program calls it by, ``gh__pr_list``.
+        name (str): what a program calls it by, ``mcp__gh__pr_list``.
         words (tuple[str, ...]): the words its line opens with: the
             installed name, then its verbs.
         description (str): what the subcommand does.
@@ -146,6 +150,10 @@ def flag_words(
             the order the line gives them.
         arguments (Mapping[str, JsonValue]): the object.
 
+    A null property is left out, but sent as ``null`` to an option that
+    takes JSON; an empty list is sent by the option's ``--no-`` spelling,
+    and left out by an option that has none.
+
     Raises:
         ValueError: a property the subcommand does not have, or a value
             its option cannot carry.
@@ -166,11 +174,17 @@ def flag_words(
     for flag in inputs:
         value = arguments.get(flag.key)
         if value is None:
+            if flag.key in arguments and flag.kind == "json":
+                words += _valued(flag.option, "null")
             continue
-        if flag.negation is not None:
+        if flag.negation is not None and not flag.many:
             if not isinstance(value, bool):
                 raise ValueError(f"{flag.option}: expected true or false")
             words.append(flag.option if value else flag.negation)
+            continue
+        if flag.many and value == []:
+            if flag.negation is not None:
+                words.append(flag.negation)
             continue
         values = value if flag.many and isinstance(value, list) else [value]
         for item in values:
@@ -385,14 +399,14 @@ def _sourced(
 def functions_of(install: CLIInstall) -> list[CLIFunction]:
     """Every subcommand of an installed CLI as a function.
 
-    A tool of an MCP server is ``mcp__<install>__<tool>``, the name a
-    coding harness gives it, and takes the tool's own arguments object,
-    as an OpenAPI operation and a script's function take theirs. A
-    subcommand of any other CLI is ``<install>__<verbs>``, its verbs joined
-    by ``_`` (``gh__pr_list``), and a CLI with
-    no subcommands is its install's name. A subcommand whose arguments
-    properties cannot state (``takes_properties``) takes its words as
-    typed, under ``args``.
+    Each is ``mcp__<install>__<tool>``, the name a coding harness gives
+    an MCP server's tool: an MCP server's tool, an OpenAPI operation and
+    a script's function keep their own name and take their own arguments
+    object; a subcommand of any other CLI is its verbs joined by ``_``
+    (``mcp__gh__pr_list``), and a CLI with no subcommands repeats its
+    install's name (``mcp__pdftotext__pdftotext``). A subcommand whose
+    arguments properties cannot state (``takes_properties``) takes its
+    words as typed, under ``args``.
 
     Args:
         install (CLIInstall): the installed CLI.
@@ -402,7 +416,7 @@ def functions_of(install: CLIInstall) -> list[CLIFunction]:
     if cli.mcp is not None:
         return [
             _sourced(
-                identifier("mcp", head, tool.name),
+                identifier(PREFIX, head, tool.name),
                 (head, tool.name.replace("_", "-")),
                 tool.description,
                 tool.input_schema,
@@ -413,7 +427,7 @@ def functions_of(install: CLIInstall) -> list[CLIFunction]:
     if cli.openapi is not None:
         return [
             _sourced(
-                identifier(head, operation.name),
+                identifier(PREFIX, head, operation.name),
                 (head, operation.name),
                 operation.description,
                 operation.input_schema,
@@ -424,7 +438,7 @@ def functions_of(install: CLIInstall) -> list[CLIFunction]:
     if cli.functions is not None:
         return [
             _sourced(
-                identifier(head, function.name),
+                identifier(PREFIX, head, function.name),
                 (head, function.name.replace("_", "-")),
                 function.description,
                 function.input_schema,
@@ -434,7 +448,7 @@ def functions_of(install: CLIInstall) -> list[CLIFunction]:
         ]
     found: list[CLIFunction] = []
     for path, leaf in leaves(cli.spec):
-        name = identifier(head, *(["_".join(path)] if path else []))
+        name = identifier(PREFIX, head, "_".join(path) if path else head)
         words = (head, *path)
         if owns_argv(cli) or not takes_properties(leaf):
             found.append(

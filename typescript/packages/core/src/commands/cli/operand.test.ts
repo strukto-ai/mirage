@@ -206,6 +206,17 @@ describe('flagObject', () => {
     expect(flagObject(INPUTS, view(), [])).toEqual({})
   })
 
+  it('sends a list empty by its no spelling, which counts as given', () => {
+    const inputs = [
+      input('--tags', 'tags', 'str', { many: true, negation: '--no-tags', required: true }),
+    ]
+    expect(flagObject(inputs, view(['no_tags', true]), [])).toEqual({ tags: [] })
+    expect(flagObject(inputs, view(['tags', 'a'], ['no_tags', true]), [])).toEqual({
+      tags: ['a'],
+    })
+    expect(() => flagObject(inputs, view(), [])).toThrow("'--tags' or '--no-tags'")
+  })
+
   it.each([
     ['true', true],
     ['false', false],

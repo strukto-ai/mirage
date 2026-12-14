@@ -259,7 +259,7 @@ async def cheapest(weights: list[float]) -> str:
     """Name the cheapest of several shipments, priced as standard."""
     prices = []
     for weight in weights:
-        said = await orders__quote(weight=weight)
+        said = await mcp__orders__quote(weight=weight)
         prices.append(json.loads(said["content"][0]["text"])["price"])
     return f"cheapest is {min(prices)}"
 ```
@@ -284,18 +284,24 @@ and `orders cheapest --weights 3 --weights 1.5` prints `cheapest is 7.5`.
 | --- | --- |
 | A `def` or `async def` at the top level | A subcommand, underscores as dashes. A name that starts with `_` is skipped. |
 | A parameter | An option. One without a default is required. |
-| `str`, `int`, `float`, `bool` | The option's type. `list[...]` repeats the option, and `dict` takes JSON. |
-| The docstring | The subcommand's description, and each `Args:` line the help of its option. |
+| `str`, `int`, `float`, `bool` | The option's type. `list[...]` repeats the option and its `--no-` spelling sends an empty list; `dict` takes JSON. |
+| The docstring | Required. The subcommand's description, and each `Args:` line the help of its option. |
 | The return value | What the subcommand prints: a string as it is, anything else as JSON. `None` prints nothing. |
 
 - The whole file runs on each call, on the machine's `python3`, so it can
   use what that interpreter can: on [Monty](/home/setup/runtime/monty), a
   Python subset with no imports from PyPI.
 - An `async def` can call the workspace's other functions, as `cheapest`
-  calls `orders__quote`. [Code mode](/home/setup/cli/code-mode) explains
-  them.
-- A function takes named parameters only. `*args` and `**kwargs` are
-  refused when the workspace is built.
+  calls `mcp__orders__quote`. [Code mode](/home/setup/cli/code-mode)
+  explains them. It runs to its end with `asyncio.run`, which works on
+  Monty and the host's own Python but not on
+  [Pyodide](/home/setup/runtime/pyodide#notes).
+- Each function needs a docstring: its first line is the description an
+  agent reads in `--help` and in `code_execute`'s list of functions.
+- A function takes named parameters only. `*args`, `**kwargs`, a
+  positional-only parameter and one whose name starts with `_` are refused
+  when the workspace is built, and so is an `Args:` line for a parameter
+  the function does not take.
 - In code, `functions_cli(source)` (`functionsCli`) builds the same CLI
   from the file's text, to pass to `register_cli`.
 

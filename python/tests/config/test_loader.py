@@ -1342,6 +1342,27 @@ def test_clis_functions_file_becomes_the_cli_its_functions_make(tmp_path):
     assert config == {}
 
 
+def test_clis_functions_path_rebases_on_the_config_dir(tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "orders.py").write_text(
+        'def quote(weight: float) -> float:\n    """Price."""\n    return 1\n'
+    )
+    (project / "workspace.yaml").write_text(
+        "mounts:\n"
+        "  /data:\n"
+        "    vfs: ram\n"
+        "clis:\n"
+        "  orders:\n"
+        "    functions: ./orders.py\n"
+        "    machine: in_process\n"
+    )
+    monkeypatch.chdir(tmp_path)
+    cfg = load_config(project / "workspace.yaml")
+    built, _ = cfg.to_workspace_kwargs()["clis"]["orders"]
+    assert [node.name for node in built.spec.subcommands] == ["quote"]
+
+
 def test_clis_functions_must_reference_a_python_file(tmp_path):
     for value in ("orders.js", "def f():\n    pass\n"):
         cfg = load_config(

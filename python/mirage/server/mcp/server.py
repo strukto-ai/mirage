@@ -253,8 +253,8 @@ class MirageMcpServer:
         return await work
 
     def _code_execute(self, tool: Tool) -> Tool:
-        """``code_execute`` as this workspace describes it: the languages
-        its machines interpret and the functions its installed CLIs give a
+        """``code_execute`` as this workspace describes it: the sandboxes
+        it runs a program on and the functions its installed CLIs give a
         program.
 
         Args:
@@ -265,7 +265,7 @@ class MirageMcpServer:
             update={
                 "description": code_execute_description(
                     installed_functions(self._workspace.clis()),
-                    self._workspace.languages(),
+                    self._workspace.code_runtimes(),
                     self._workspace.code_mode,
                 )
             }

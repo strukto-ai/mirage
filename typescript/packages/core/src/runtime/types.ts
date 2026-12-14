@@ -14,6 +14,7 @@
 
 import type { ByteSource, IOResult, OpReport } from '../io/types.ts'
 import type { FileStat, JsonValue, PathSpec, SetAttrFields } from '../types.ts'
+import type { StoredValues } from './stored.ts'
 
 /**
  * Whose code mode a program's functions answer as: what a call returns and
@@ -89,6 +90,11 @@ export interface CommandRuntime {
   readonly functions?: Readonly<Record<string, FunctionCall>>
   /** Whose code mode the functions answer as; absent for `CODE_MODE`. */
   readonly codeMode?: CodeMode
+  /**
+   * What the session's programs keep for a later one, `store(key, value)`
+   * and `load(key)`; absent outside a workspace, where a run keeps its own.
+   */
+  readonly stored?: StoredValues
 }
 
 /**
@@ -97,6 +103,14 @@ export interface CommandRuntime {
  * a selector that silently matches nothing and reports "no runtime".
  */
 export type Language = 'python' | 'js'
+
+/**
+ * The sandboxes `code_execute` runs a program on, by the name a machine's
+ * `runtime:` gives them: Monty runs Python, QuickJS JavaScript. Each hands a
+ * program the workspace's functions (`CodeModeMixin`). Mirrors Python's
+ * `CodeRuntime`.
+ */
+export type CodeRuntime = 'monty' | 'quickjs'
 
 /**
  * Which entry points code executed by a runtime has to the outside world.

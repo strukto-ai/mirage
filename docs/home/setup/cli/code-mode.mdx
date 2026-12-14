@@ -39,7 +39,7 @@ async def cheapest(weights: list[float]) -> str:
     """Name the cheapest of several shipments, priced as standard."""
     prices = []
     for weight in weights:
-        said = await orders__quote(weight=weight)
+        said = await mcp__orders__quote(weight=weight)
         prices.append(json.loads(said["content"][0]["text"])["price"])
     return f"cheapest is {min(prices)}"
 ```
@@ -78,9 +78,9 @@ mirage shell -w demo -c 'orders quote --weight 2.5'
 {"service": "standard", "price": 12.5}
 ```
 
-Each is also a function a program calls. A call answers as an MCP tool does,
-with the command's output in `content`. This program prices three orders and
-prints one line:
+Each is also a function a program calls, `mcp__orders__quote`. A call
+answers as an MCP tool does, with the command's output in `content`. This
+program prices three orders and prints one line:
 
 ```python program.py
 import json
@@ -88,14 +88,14 @@ import json
 weights = {"A1": 2.5, "B7": 0.4, "C3": 12}
 dear = []
 for order, weight in weights.items():
-    said = await orders__quote(weight=weight, service="express")
+    said = await mcp__orders__quote(weight=weight, service="express")
     if json.loads(said["content"][0]["text"])["price"] > 30:
         dear.append(order)
 print(len(weights), "priced;", "over 30:", ", ".join(dear))
 ```
 
 ```bash
-mirage workspace tools code_execute python -w demo < program.py
+mirage workspace tools code_execute monty -w demo < program.py
 ```
 
 ```json
@@ -115,28 +115,35 @@ An agent runs a program with the `code_execute` tool. Mirage offers it over
 the two sandboxes that hand a program the functions. The host's own Python,
 WASI and Pyodide do not.
 
-<ParamField body="language" type="string" required>`python` or `js`, of the languages the workspace's sandboxes run.</ParamField>
+<ParamField body="runtime" type="string" required>The sandbox the program runs on: `monty` runs Python, `quickjs` runs JavaScript. One that no machine of the workspace runs is refused.</ParamField>
 <ParamField body="code" type="string" required>The program.</ParamField>
 
-The tool's description lists the workspace's functions, so the agent knows
-what it can call before it writes a line. For the workspace above it ends:
+The tool's description names the workspace's runtimes and lists its
+functions, so the agent knows what it can call before it writes a line. For
+the workspace above it reads:
 
 ```text
+Run a program on the Mirage virtual filesystem, in the session's working directory, and get back what it prints. Use it to chain commands, loop over results, or cut a large result down before it comes back. Files open as they do in the shell tool. Variables do not outlive a call: store(key, value) keeps a JSON value for a later program of the same session, and load(key) gives it back, or None (undefined in js) when there is none.
+Runtimes: monty (Python, a subset of it).
+Each command installed in the workspace is also an async function that takes one object and runs that command's own line: `await tools.NAME({...})` in js, `await NAME({...})` in python.
+A call returns {content: [{type: 'text', text}], isError}, for a command that fails too; read a JSON answer with json.loads(result['content'][0]['text']) in python and JSON.parse(result.content[0].text) in js. A js program prints with text(value) and ends early with exit().
 Functions:
-- orders__quote({weight, service?}): Price a shipment.
-- orders__cheapest({weights}): Name the cheapest of several shipments, priced as standard.
+- mcp__orders__quote({weight, service?}): Price a shipment.
+- mcp__orders__cheapest({weights}): Name the cheapest of several shipments, priced as standard.
 The shell tool runs the same commands; `COMMAND --help` there gives a command's arguments in full.
 ```
 
-A `?` marks an optional key. Past 6,000 characters the list ends with a
-count of the functions left out; each one can still be called.
+Each function's line is its name, the keys it takes, and the first line of
+the MCP tool's, operation's or function's own description. A `?` marks an
+optional key. Past 6,000 characters the list ends with a count of the
+functions left out; each one can still be called.
 
 The tool runs the program as one shell line, such as `python3 -c '...'`, so
-it shows in `history` and a profile that denies `python3` takes the language
+it shows in `history` and a profile that denies `python3` takes `monty`
 away. The functions are there when a line names the interpreter itself:
 
 ```bash
-mirage shell -w demo -c "python3 -c 'print(await orders__quote(weight=1))'"
+mirage shell -w demo -c "python3 -c 'print(await mcp__orders__quote(weight=1))'"
 ```
 
 ```text
@@ -145,7 +152,7 @@ mirage shell -w demo -c "python3 -c 'print(await orders__quote(weight=1))'"
 
 ### In JavaScript
 
-Add a machine that runs QuickJS and `js` joins the tool's languages:
+Add a machine that runs QuickJS and `quickjs` joins the tool's runtimes:
 
 ```yaml
 machines:
@@ -158,14 +165,14 @@ machines:
 const weights = { A1: 2.5, B7: 0.4, C3: 12 }
 const dear = []
 for (const [order, weight] of Object.entries(weights)) {
-  const said = await tools.orders__quote({ weight, service: 'express' })
+  const said = await tools.mcp__orders__quote({ weight, service: 'express' })
   if (JSON.parse(said.content[0].text).price > 30) dear.push(order)
 }
 text(dear)
 ```
 
 ```bash
-mirage workspace tools code_execute js -w demo < program.js
+mirage workspace tools code_execute quickjs -w demo < program.js
 ```
 
 ```json
@@ -176,7 +183,7 @@ mirage workspace tools code_execute js -w demo < program.js
 ```
 
 Functions are on `tools`. `text(value)` prints a string as it is and
-anything else as JSON.
+anything else as JSON, and `exit()` ends the program early.
 
 ## What becomes a function
 
@@ -185,27 +192,34 @@ Every subcommand of every installed CLI, whatever it was built from:
 | Installed from | A subcommand | Its function | Takes |
 | --- | --- | --- | --- |
 | An [MCP server](/home/setup/cli/mcp), as `issues` | `issues search-issues` | `mcp__issues__search_issues` | The tool's arguments |
-| An [OpenAPI spec](/home/setup/cli/openapi), as `github` | `github licenses-get` | `github__licenses_get` | The operation's inputs |
-| A [functions file](/home/setup/cli/new#function-files), as `orders` | `orders quote` | `orders__quote` | The function's parameters |
-| Any other [CLI](/home/setup/clis), such as `gh` | `gh pr list` | `gh__pr_list` | One key per option and operand |
+| An [OpenAPI spec](/home/setup/cli/openapi), as `github` | `github licenses-get` | `mcp__github__licenses_get` | The operation's inputs |
+| A [functions file](/home/setup/cli/new#function-files), as `orders` | `orders quote` | `mcp__orders__quote` | The function's parameters |
+| Any other [CLI](/home/setup/clis), such as `gh` | `gh pr list` | `mcp__gh__pr_list` | One key per option and operand |
 
-- A name is the installed name, two underscores, then the subcommand's
-  words joined by one: `gh repo deploy-key list` is
-  `gh__repo_deploy_key_list`. A character that is not a letter, a digit or
-  an underscore becomes an underscore.
-- An MCP tool keeps the name coding agents already give it,
-  `mcp__<install>__<tool>`.
-- A CLI with no subcommands, such as `pdftotext`, is one function named
-  after its install.
+- A name is `mcp__`, the installed name, two underscores, then the MCP
+  tool's, operation's or function's own name. Codex and Claude Code name an
+  MCP server's tools the same way, so a model writes these names as it
+  writes any tool's.
+- For any other CLI that last part is the subcommand's words joined by one
+  underscore: `gh repo deploy-key list` is `mcp__gh__repo_deploy_key_list`.
+  A CLI with no subcommands, such as `pdftotext`, repeats its name:
+  `mcp__pdftotext__pdftotext`.
+- A character that is not a letter, a digit or an underscore becomes an
+  underscore.
 - A function takes one object. In Python the keys can also be keyword
-  arguments, as in `orders__quote(weight=2.5)`.
+  arguments, as in `mcp__orders__quote(weight=2.5)`.
+
+A call to an MCP tool, an operation or a function sends its arguments as
+given: an empty list goes as the option's `--no-` spelling, such as
+`--no-labels`, and `None` (`null` in JavaScript) as a JSON option's `null`.
+A key left out is not sent.
 
 For a hand-written CLI, an option's key is its long name with underscores
 and an operand's is its name in lower case. A boolean option takes `true`
 or `false`, and one that repeats takes a list:
 
 ```python
-await gh__pr_list(state="open", draft=False, json="number,title", limit=5)
+await mcp__gh__pr_list(state="open", draft=False, json="number,title", limit=5)
 ```
 
 runs `gh pr list --json=number,title --limit=5 --state=open --draft=false`.
@@ -214,21 +228,22 @@ A subcommand whose options one key each cannot state, such as `git log`,
 takes its words as typed, under `args`:
 
 ```python
-await git__log(args=["--oneline", "-5"])
+await mcp__git__log(args=["--oneline", "-5"])
 ```
 
 ### A real API
 
 The [OpenAPI example](/home/setup/cli/openapi) installs two parts of
-GitHub's public API with no token. With a `monty` machine beside it, one
-program makes three API calls and answers one line:
+GitHub's public API with no token. With a `monty` machine beside it and
+`mode: exec` on its mount, one program makes three API calls and answers
+one line:
 
 ```python licenses.py
 import json
 
 names = []
 for key in ("mit", "apache-2.0", "bsd-3-clause"):
-    said = await github__licenses_get(license=key)
+    said = await mcp__github__licenses_get(license=key)
     names.append(json.loads(said["content"][0]["text"])["name"])
 print("; ".join(names))
 ```
@@ -253,16 +268,16 @@ code_mode: claude_code
 | | `codex` | `claude_code` |
 | --- | --- | --- |
 | A call returns | `{content: [{type: "text", text}], isError}`, as an MCP tool answers | What the command prints, parsed when it is a JSON object or list |
-| A command that fails | Returns, with `isError: true` | Raises, with the command's error text |
+| A command that fails | Returns, with `isError: true` | Raises `RuntimeError` in Python and throws `McpToolError` in JavaScript, with the command's error text |
 | In `js`, functions are | On `tools` | On `tools`, and bare |
-| In `js`, the answer is | What `text(value)` prints | The last expression's value; `log(...)` prints more |
+| In `js`, the answer is | What `text(value)` prints; `exit()` ends the program | The last expression's value; `log(...)` prints more, and `self` is the global object |
 
 Under `codex` nothing raises, and the program reads the result:
 
 ```python
-said = await orders__quote(weight=2.5)
+said = await mcp__orders__quote(weight=2.5)
 print(said["isError"], said["content"][0]["text"])
-bad = await orders__quote(weight=2.5, service="air")
+bad = await mcp__orders__quote(weight=2.5, service="air")
 print(bad["isError"], bad["content"][0]["text"].splitlines()[-1])
 ```
 
@@ -277,10 +292,10 @@ exception to catch:
 <Tabs>
   <Tab title="Python" icon="/images/python-logo.svg">
     ```python
-    said = await orders__quote(weight=2.5)
+    said = await mcp__orders__quote(weight=2.5)
     print(said["price"])
     try:
-        await orders__quote(weight=1, service="air")
+        await mcp__orders__quote(weight=1, service="air")
     except RuntimeError as error:
         print("failed:", str(error).splitlines()[-1])
     ```
@@ -293,23 +308,73 @@ exception to catch:
   <Tab title="JavaScript" icon="js">
     ```javascript
     try {
-      await tools.orders__quote({ weight: 1, service: 'air' })
+      await tools.mcp__orders__quote({ weight: 1, service: 'air' })
     } catch (error) {
       log(error.name, error.toolName)
       log(error.message.split('\n').pop())
     }
-    (await orders__quote({ weight: 2.5 })).price
+    (await mcp__orders__quote({ weight: 2.5 })).price
     ```
 
     ```text
-    Error orders__quote
+    McpToolError mcp__orders__quote
     KeyError: air
     12.5
     ```
   </Tab>
 </Tabs>
 
-A failed MCP tool throws an `McpToolError` in JavaScript.
+A failed call throws an `McpToolError` in JavaScript, as Claude Code throws
+one for a failed MCP tool, with the function's name in `toolName`.
+
+## Keep a value for a later program
+
+A program's variables end with it. `store(key, value)` keeps a JSON value
+for a later program of the same session, and `load(key)` gives back a copy,
+or `None` (`undefined` in JavaScript) when nothing is stored under the key.
+They are Codex's helpers of the same names, offered in both runtimes under
+either code mode, and a program in one runtime loads what the other stored:
+
+```python first.py
+import json
+
+prices = {}
+for weight in (2.5, 0.4, 12):
+    said = await mcp__orders__quote(weight=weight, service="express")
+    prices[str(weight)] = json.loads(said["content"][0]["text"])["price"]
+store("prices", prices)
+print(len(prices), "prices stored")
+```
+
+```javascript second.js
+const prices = load('prices')
+text(Object.values(prices).reduce((sum, price) => sum + price, 0))
+```
+
+```bash
+mirage workspace tools code_execute monty -w demo < first.py
+mirage workspace tools code_execute quickjs -w demo < second.js
+```
+
+```json
+{
+  "text": "3 prices stored\n",
+  "is_error": false
+}
+{
+  "text": "223.5\n",
+  "is_error": false
+}
+```
+
+- A value is kept as JSON, so changing the copy a program loaded leaves the
+  stored one as it was. A value JSON cannot hold, such as a function or
+  `NaN`, is refused with a `TypeError`.
+- A session's values hold at most the workspace's `max_env` bytes of JSON,
+  2 MiB by default. Past it `store` raises `ValueError` in Python and throws
+  `RangeError` in JavaScript.
+- Each session keeps its own. Closing the session drops them, and a
+  snapshot does not keep them.
 
 ## In code
 
@@ -328,7 +393,7 @@ the tool in the same process:
     import json
     total = 0
     for weight in (2.5, 0.4, 12):
-        said = await orders__quote(weight=weight, service="express")
+        said = await mcp__orders__quote(weight=weight, service="express")
         total += json.loads(said["content"][0]["text"])["price"]
     print(total)
     """
@@ -339,7 +404,7 @@ the tool in the same process:
         machines={"py": MontyRuntime()},
     )
     ws.register_cli("orders", functions_cli(Path("orders.py").read_text()))
-    result = await ws.tools.code_execute("python", PROGRAM)
+    result = await ws.tools.code_execute("monty", PROGRAM)
     print(result.text, end="")
     ```
   </Tab>
@@ -352,7 +417,7 @@ the tool in the same process:
     import json
     total = 0
     for weight in (2.5, 0.4, 12):
-        said = await orders__quote(weight=weight, service="express")
+        said = await mcp__orders__quote(weight=weight, service="express")
         total += json.loads(said["content"][0]["text"])["price"]
     print(total)
     `
@@ -365,7 +430,7 @@ the tool in the same process:
       },
     )
     ws.registerCli('orders', functionsCli(readFileSync('orders.py', 'utf-8')))
-    const result = await ws.tools.codeExecute('python', PROGRAM)
+    const result = await ws.tools.codeExecute('monty', PROGRAM)
     process.stdout.write(result.content[0]?.text ?? '')
     ```
   </Tab>
@@ -381,9 +446,11 @@ the tool in the same process:
   error.
 - Calls inside one `node` program run one at a time, in the order made.
   `Promise.all` over several still resolves.
-- A program's variables end with it. Files it writes stay for the next
-  call.
-- On Cloudflare Workers the tool offers `python` only, since QuickJS does
+- Of Codex's helpers, `text`, `exit`, `store` and `load` are offered;
+  `image`, `audio`, `generatedImage`, `notify` and `yield_control` are not.
+  Claude Code's variables that outlive a call are not either: `store` keeps
+  a value, and a file a program writes stays for the next call.
+- On Cloudflare Workers the tool offers `monty` only, since QuickJS does
   not run there.
 - The [agent adapters](/home/agents) offer the shell and file tools, not
   `code_execute`.

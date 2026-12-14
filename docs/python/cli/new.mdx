@@ -368,7 +368,8 @@ ws.register_cli("orders", functions_cli(Path("orders.py").read_text()))
 
 - The functions run on the workspace's `python3`, so the workspace needs a
   machine that runs Python.
-- A file with no function, a function defined twice or a `*args` parameter
+- A file the [rules](/home/setup/cli/new#function-files) refuse, such as
+  one with no function, a function defined twice or one with no docstring,
   raises `FunctionsError`.
 - In YAML the same file is a `functions: ./orders.py` entry under `clis`.
 

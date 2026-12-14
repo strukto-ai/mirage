@@ -51,6 +51,7 @@ async function run(request: GuestRun): Promise<void> {
     request.env,
     request.offset,
     request.asks ? (line) => call({ op: 'ask', args: [line] }) as Uint8Array : null,
+    request.room,
   )
   try {
     const instance = await WebAssembly.instantiate(request.module, wasiImports(wasi))

@@ -15,8 +15,11 @@
 import pytest
 
 from mirage import MountMode, Workspace
+from mirage.accessor.base import NOOPAccessor
 from mirage.commands.cli.functions import FunctionsError, functions_cli
-from mirage.commands.cli.functions.call import program
+from mirage.commands.cli.functions.call import call_function, program
+from mirage.commands.config import Context
+from mirage.runtime.python.local.runtime import LocalRuntime
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.vfs.ram import RAMVFS
 
@@ -37,7 +40,7 @@ def quote(weight: float, service: str = "standard") -> dict:
 
 async def cheapest(weights: list[float]) -> str:
     """Name the cheapest of several shipments, priced as standard."""
-    priced = [await orders__quote(weight=weight) for weight in weights]
+    priced = [await mcp__orders__quote(weight=weight) for weight in weights]
     prices = [json.loads(one["content"][0]["text"])["price"] for one in priced]
     return f"cheapest is {min(prices)}"
 
@@ -83,16 +86,19 @@ def test_each_function_is_a_subcommand_that_keeps_the_files_source():
     ]
 
 
-def test_a_call_runs_the_files_text_then_the_function_awaited_when_async():
+def test_a_call_runs_the_files_text_then_an_async_function_by_asyncio_run():
     quote, cheapest, _ = functions_cli(SOURCE).functions.functions
     assert program("X = 1\n", quote).startswith("X = 1\n\n")
     assert "_said = quote(**_json.loads(_words[1]))" in program("", quote)
-    assert "_said = await cheapest(**" in program("", cheapest)
+    assert (
+        "_said = _asyncio.run(cheapest(**_json.loads(_words[1])))"
+        in program("", cheapest)
+    )
 
 
 def test_an_argument_no_option_can_carry_is_refused():
     with pytest.raises(FunctionsError) as refused:
-        functions_cli("def f(help: str):\n    pass\n")
+        functions_cli('def f(help: str):\n    """F."""\n')
     assert str(refused.value) == (
         "function 'f': property 'help' has no option name of its own"
     )
@@ -167,7 +173,7 @@ async def test_a_function_is_called_by_a_program_and_by_another_function():
     chained, called = await _ran(
         [
             "orders cheapest --weights 3 --weights 1.5 --weights 2",
-            "python3 -c 'print(await orders__quote(weight=4))'",
+            "python3 -c 'print(await mcp__orders__quote(weight=4))'",
         ]
     )
     assert chained == (0, "cheapest is 7.5\n", "")
@@ -177,6 +183,60 @@ async def test_a_function_is_called_by_a_program_and_by_another_function():
         '\'{"service": "standard", "price": 20}\'}], \'isError\': False}\n',
         "",
     )
+
+
+@pytest.mark.asyncio
+async def test_an_option_its_kind_cannot_read_fails_the_line_with_status_2():
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    ws.register_cli(
+        "notes",
+        functions_cli(
+            'def keep(meta: dict) -> dict:\n    """Keep."""\n    return meta\n'
+        ),
+    )
+    try:
+        ran = await ws.shell("notes keep --meta '{bad'")
+        assert (ran.exit_code, await ran.stdout_str()) == (2, "")
+        assert (await ran.stderr_str()).startswith("keep: --meta: ")
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_function_called_outside_a_session_says_it_needs_one():
+    built = functions_cli(
+        'def ping() -> str:\n    """Ping."""\n    return "x"\n'
+    )
+    assert built.functions is not None
+    (one,) = built.functions.functions
+    out, io = await call_function(
+        built.functions.source, one, (), NOOPAccessor(), [], [], Context()
+    )
+    assert out is None
+    assert (io.exit_code, io.stderr) == (
+        1,
+        b"ping: needs a session to run in\n",
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_async_function_runs_on_the_hosts_own_python_too():
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[LocalRuntime()]
+    )
+    ws.register_cli(
+        "pings",
+        functions_cli(
+            'async def ping(n: int) -> int:\n    """Ping."""\n    return n + 1\n'
+        ),
+    )
+    try:
+        ran = await ws.shell("pings ping --n 1")
+        assert (ran.exit_code, await ran.stdout_str()) == (0, "2\n")
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio

@@ -27,29 +27,50 @@ import {
 } from '../../config.ts'
 import { RuntimeFiles } from '../../files.ts'
 import { CODE_MODE_RUNTIME, type CodeModeMixin } from '../../mixin.ts'
+import { StoredValues } from '../../stored.ts'
 import { unhonoredNotice } from '../flags.ts'
 import { remoteUrl, type MontyConfig } from './config.ts'
 import { MontyExecution } from './execution.ts'
 
+// A value as Monty hands it, read as the JSON value it is: a dict comes as a
+// `Map`, a list or a tuple as an array, and a call's keywords as one plain
+// object. A value JSON cannot hold, such as a set, bytes, a date, a function,
+// an instance or an int past 2**53, throws a TypeError, as Python's json
+// refuses it.
+function plain(value: unknown): JsonValue {
+  if (value === null || ['string', 'number', 'boolean'].includes(typeof value))
+    return value as JsonValue
+  if (Array.isArray(value)) return value.map(plain)
+  if (value instanceof Map) {
+    return Object.fromEntries(
+      [...value].map(([key, item]: [unknown, unknown]) => {
+        if (key !== null && !['string', 'number', 'boolean'].includes(typeof key))
+          throw new TypeError('the value is not JSON serializable')
+        return [String(key), plain(item)]
+      }),
+    )
+  }
+  if (
+    typeof value === 'object' &&
+    [Object.prototype, null].includes(Object.getPrototypeOf(value) as object | null) &&
+    !Object.hasOwn(value, '__monty_type__')
+  )
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, plain(item)]))
+  throw new TypeError('the value is not JSON serializable')
+}
+
 /**
  * One function call a program makes, as Python spells it: its arguments as
  * one dict, as keywords, or both, a keyword winning. Monty hands a dict as
- * a `Map` and the keywords as one last plain object. A call that fails
- * throws `RuntimeError`, the builtin Monty hands on with its message.
- * Mirrors Python's `called`.
+ * a `Map` and the keywords as one last plain object. An argument JSON
+ * cannot hold throws a TypeError, and a call that fails throws
+ * `RuntimeError`, the builtin Monty hands on with its message. Mirrors
+ * Python's `called`.
  *
  * @param call the function.
  * @param raw at most one dict of arguments, then the keywords.
  */
 export async function called(call: FunctionCall, ...raw: unknown[]): Promise<JsonValue> {
-  const plain = (value: unknown): unknown =>
-    value instanceof Map
-      ? Object.fromEntries([...value].map(([key, item]) => [String(key), plain(item)]))
-      : Array.isArray(value)
-        ? value.map(plain)
-        : typeof value === 'object' && value !== null
-          ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, plain(item)]))
-          : value
   const given: Record<string, JsonValue> = {}
   for (const one of raw) {
     const read = plain(one)
@@ -99,7 +120,7 @@ export async function called(call: FunctionCall, ...raw: unknown[]): Promise<Jso
  * file and environment calls still come back through the workspace dispatch.
  */
 export class MontyRuntime extends PythonRuntime<MontyExecution> implements CodeModeMixin {
-  readonly [CODE_MODE_RUNTIME] = true as const
+  readonly [CODE_MODE_RUNTIME] = 'monty' as const
   static override readonly configFields: ConfigFields = {
     maxMemory: { type: 'string' },
     url: { type: 'string' },
@@ -179,6 +200,7 @@ export class MontyRuntime extends PythonRuntime<MontyExecution> implements CodeM
     // Every file call is the guest's own: none is left to land at the end.
     const files = RuntimeFiles.of(ctx, this.binding)
     const live = ctx.signal === undefined ? files : (files?.withSignal(ctx.signal) ?? null)
+    const stored = ctx.runtime?.stored ?? new StoredValues()
     return await execution
       .run(program, ctx, live, output, errors, {
         ...Object.fromEntries(
@@ -187,6 +209,21 @@ export class MontyRuntime extends PythonRuntime<MontyExecution> implements CodeM
             (...raw: unknown[]) => called(call, ...raw),
           ]),
         ),
+        store: (key: unknown, value: unknown) => {
+          let read: JsonValue | undefined
+          try {
+            read = plain(value)
+          } catch (error) {
+            if (!(error instanceof TypeError)) throw error
+          }
+          try {
+            stored.store(key, read)
+          } catch (error) {
+            if (!(error instanceof RangeError)) throw error
+            throw Object.assign(new Error(error.message), { name: 'ValueError' })
+          }
+        },
+        load: (key: unknown) => stored.load(key),
         ...this.externalLookup,
       })
       .finally(async () => {

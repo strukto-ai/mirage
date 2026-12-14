@@ -18,6 +18,7 @@ import { memoryRoom } from '../../../io/memory.ts'
 import { HomeConfig, resolveHome, type ConfigFields, type RuntimeOptions } from '../../config.ts'
 import { RuntimeFiles } from '../../files.ts'
 import { CODE_MODE_RUNTIME, type CodeModeMixin } from '../../mixin.ts'
+import { StoredValues } from '../../stored.ts'
 import { CODE_MODE, type OutputFn, type Program, type RunResult } from '../../types.ts'
 import { mergeSignals } from '../../../utils/abort.ts'
 import { concat } from '../../../utils/bytes.ts'
@@ -62,7 +63,7 @@ const DEC = new TextDecoder()
  * directory on Node and a URL on a page. Mirrors Python's `QuickJsRuntime`.
  */
 export class QuickJsRuntime extends JsRuntime<WasmExecution> implements CodeModeMixin {
-  readonly [CODE_MODE_RUNTIME] = true as const
+  readonly [CODE_MODE_RUNTIME] = 'quickjs' as const
   static override readonly configFields: ConfigFields = HomeConfig
   readonly name = 'quickjs'
   // The engine is a WASI guest whose `std.open`/`os.readdir` wait on the
@@ -157,9 +158,8 @@ export class QuickJsRuntime extends JsRuntime<WasmExecution> implements CodeMode
     }
     const script = program.scriptPath?.virtual ?? null
     const functions = ctx.runtime?.functions ?? {}
-    const names = Object.keys(functions)
-    if (names.length > 0)
-      source = functionsPreamble(names, ctx.runtime?.codeMode ?? CODE_MODE) + source
+    const stored = ctx.runtime?.stored ?? new StoredValues()
+    source = functionsPreamble(Object.keys(functions), ctx.runtime?.codeMode ?? CODE_MODE) + source
     source =
       nodePreamble(['node', ...(script !== null ? [script] : []), ...program.args], script) + source
     if (cwd.virtual !== '/') source = cwdPreamble(cwd) + source
@@ -189,7 +189,7 @@ export class QuickJsRuntime extends JsRuntime<WasmExecution> implements CodeMode
         errors,
         stop,
         memoryRoom(),
-        names.length > 0 ? (request) => answer(functions, request) : null,
+        (request) => answer(functions, stored, request),
       )
       return { exitCode }
     } catch (err) {

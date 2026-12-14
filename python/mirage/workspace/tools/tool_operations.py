@@ -25,7 +25,7 @@ from mirage.errors.types import StaleWriteError
 from mirage.io.types import IOResult
 from mirage.policy.decisions import Decisions
 from mirage.policy.match import closed, runs
-from mirage.runtime.types import CodeMode, Language
+from mirage.runtime.types import CodeMode, CodeRuntime
 from mirage.shell.errors import TooManyMatches
 from mirage.shell.join import shell_join
 from mirage.types import MOUNT_MODE_RANK, MountMode
@@ -61,9 +61,8 @@ TOOL_NAMES = (
     "code_execute",
 )
 
-# The command that runs a program of each language ``code_execute``
-# takes.
-INTERPRETERS: dict[Language, str] = {"python": "python3", "js": "node"}
+# The command ``code_execute`` runs a program through on each sandbox.
+INTERPRETERS: dict[CodeRuntime, str] = {"monty": "python3", "quickjs": "node"}
 
 # The edit tool's fields for one edit, which its list form replaces.
 _ONE_EDIT = frozenset({"path", "old_string", "new_string", "replace_all"})
@@ -90,7 +89,7 @@ class SessionLike(Protocol):
     @property
     def code_mode(self) -> CodeMode: ...
 
-    def languages(self) -> tuple[Language, ...]: ...
+    def code_runtimes(self) -> tuple[CodeRuntime, ...]: ...
 
     async def shell(self, command: str) -> IOResult: ...
 
@@ -301,9 +300,9 @@ class MirageToolOperations:
         need them, and ``write`` and ``edit`` need somewhere the session
         may write. ``read`` and ``glob`` are always offered; what they
         cannot reach answers as the error it is. ``code_execute`` needs
-        a language whose command runs on a code mode sandbox
-        (``Workspace.languages``: Monty, QuickJS) and that the session
-        may run.
+        a sandbox the workspace runs a program on
+        (``Workspace.code_runtimes``: Monty, QuickJS) whose command the
+        session may run.
 
         A session not loaded yet (a stored one before its first call) is
         offered every tool the workspace can run, since its profile is not
@@ -313,14 +312,14 @@ class MirageToolOperations:
         Returns:
             tuple[str, ...]: the tool names, a subset of ``TOOL_NAMES``.
         """
-        languages = self._session.languages()
+        sandboxes = self._session.code_runtimes()
         try:
             session = self._session.state
         except KeyError:
             return tuple(
                 name
                 for name in TOOL_NAMES
-                if name != "code_execute" or languages
+                if name != "code_execute" or sandboxes
             )
         rules = session.commands
         offered = {
@@ -331,7 +330,7 @@ class MirageToolOperations:
             "grep": runs("grep", rules),
             "glob": True,
             "code_execute": any(
-                runs(INTERPRETERS[language], rules) for language in languages
+                runs(INTERPRETERS[sandbox], rules) for sandbox in sandboxes
             ),
         }
         offered["edit"] = offered["write"]
@@ -641,31 +640,44 @@ class MirageToolOperations:
         io = await self._session.shell(" ".join(words))
         return ToolResult(io_to_str(io), io.exit_code > 1)
 
-    async def code_execute(self, language: Language, code: str) -> ToolResult:
+    async def code_execute(
+        self, runtime: CodeRuntime, code: str
+    ) -> ToolResult:
         """Run a program in the session and answer what it printed.
 
         The program runs as the line an agent would type, ``python3 -c``
-        or ``node``, so the session's profile, the policies, the limits
-        and history treat it as that line, and each function it calls
-        runs as its command's own line. JavaScript answers the way the
-        workspace's code mode does: ``node -p`` under ``claude_code``,
-        whose result is the program's last expression beside what it
-        logged, and a module under ``codex``, which prints with
-        ``text()``.
+        on Monty or ``node`` on QuickJS, so the session's profile, the
+        policies, the limits and history treat it as that line, and each
+        function it calls runs as its command's own line. JavaScript
+        answers the way the workspace's code mode does: ``node -p`` under
+        ``claude_code``, whose result is the program's last expression
+        beside what it logged, and a module under ``codex``, which prints
+        with ``text()``.
 
         Args:
-            language (Language): the language the program is in.
+            runtime (CodeRuntime): the sandbox to run it on, ``monty``
+                for Python or ``quickjs`` for JavaScript.
             code (str): the program.
 
         Returns:
-            ToolResult: what the program printed, or its failure.
+            ToolResult: what the program printed, its failure, or that
+            the workspace runs no such sandbox.
         """
-        if language == "python":
-            words = [INTERPRETERS[language], "-c", code]
+        sandboxes = self._session.code_runtimes()
+        if runtime not in sandboxes:
+            listed = ", ".join(sandboxes) or "none"
+            return ToolResult(
+                f"code_execute: runtime {runtime!r} is not one of this "
+                f"workspace's: {listed}\n",
+                True,
+            )
+        command = INTERPRETERS[runtime]
+        if runtime == "monty":
+            words = [command, "-c", code]
         elif self._session.code_mode == "codex":
-            words = [INTERPRETERS[language], "-m", "-e", code]
+            words = [command, "-m", "-e", code]
         else:
-            words = [INTERPRETERS[language], "-p", code]
+            words = [command, "-p", code]
         return await self.shell(shell_join(words))
 
     @one_call
@@ -804,6 +816,6 @@ class MirageToolOperations:
             )
         if name == "code_execute":
             return await self.code_execute(
-                arguments["language"], arguments["code"]
+                arguments["runtime"], arguments["code"]
             )
         raise KeyError(name)

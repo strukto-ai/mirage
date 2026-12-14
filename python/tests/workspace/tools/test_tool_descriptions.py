@@ -43,37 +43,41 @@ def _function(name: str, description: str = "") -> CLIFunction:
 
 
 def test_a_function_is_listed_by_its_name_its_keys_and_its_first_line():
-    quote = _function("orders__quote", "Price a shipment.\nIn dollars.")
+    quote = _function("mcp__orders__quote", "Price a shipment.\nIn dollars.")
     assert (
         shared.signature(quote)
-        == "orders__quote({weight, service?}): Price a shipment."
+        == "mcp__orders__quote({weight, service?}): Price a shipment."
     )
     assert shared.signature(_function("bare")) == "bare({weight, service?})"
 
 
-def test_code_execute_says_its_languages_its_mode_and_its_functions():
-    quote = _function("orders__quote", "Price a shipment.")
+def test_code_execute_says_its_runtimes_its_mode_and_its_functions():
+    quote = _function("mcp__orders__quote", "Price a shipment.")
     said = shared.code_execute_description(
-        {quote.name: quote}, ("python",), "claude_code"
+        {quote.name: quote}, ("monty",), "claude_code"
     ).split("\n")
     assert said[0] == shared.CODE_EXECUTE_DESCRIPTION
-    assert said[1] == "Languages: python."
+    assert said[1] == "Runtimes: monty (Python, a subset of it)."
     assert "raises when the command fails" in said[3]
     assert said[4:6] == [
         "Functions:",
-        "- orders__quote({weight, service?}): Price a shipment.",
+        "- mcp__orders__quote({weight, service?}): Price a shipment.",
     ]
     assert "`COMMAND --help`" in said[-1]
     codex = shared.code_execute_description(
-        {quote.name: quote}, ("python", "js"), "codex"
+        {quote.name: quote}, ("monty", "quickjs"), "codex"
     )
-    assert "Languages: python, js." in codex
+    assert (
+        "Runtimes: monty (Python, a subset of it), quickjs (JavaScript)."
+        in codex
+    )
     assert "isError" in codex
 
 
 def test_code_execute_names_no_function_where_none_is_installed():
-    assert shared.code_execute_description({}, ("python",), "codex") == (
-        f"{shared.CODE_EXECUTE_DESCRIPTION}\nLanguages: python."
+    assert shared.code_execute_description({}, ("monty",), "codex") == (
+        f"{shared.CODE_EXECUTE_DESCRIPTION}\n"
+        "Runtimes: monty (Python, a subset of it)."
     )
 
 
@@ -82,7 +86,7 @@ def test_a_long_function_list_ends_with_a_count_of_the_rest():
         f"f{index}": _function(f"f{index}", "x" * 100) for index in range(100)
     }
     said = shared.code_execute_description(
-        many, ("python",), "claude_code"
+        many, ("monty",), "claude_code"
     ).split("\n")
     listed = [line for line in said if line.startswith("- f")]
     assert 0 < len(listed) < 100

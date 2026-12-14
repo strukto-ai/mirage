@@ -30,6 +30,7 @@ from mirage.runtime.errors import FunctionError
 from mirage.runtime.js import QuickJsRuntime
 from mirage.runtime.js.quickjs import QUICKJS_HOME_ENV
 from mirage.runtime.js.quickjs.functions import answer, functions_preamble
+from mirage.runtime.stored import StoredValues
 from mirage.runtime.types import FunctionCall
 from mirage.runtime.wasm.constants import HOST_FD
 from mirage.types import JsonValue, PathSpec
@@ -62,7 +63,7 @@ async def _echo(given: Mapping[str, JsonValue]) -> JsonValue:
 
 
 async def _fail(given: Mapping[str, JsonValue]) -> JsonValue:
-    raise FunctionError("notes__fail", "fail: no")
+    raise FunctionError("mcp__notes__fail", "fail: no")
 
 
 async def _mcp_fail(given: Mapping[str, JsonValue]) -> JsonValue:
@@ -75,48 +76,59 @@ async def _broken(given: Mapping[str, JsonValue]) -> JsonValue:
 
 FUNCTIONS: dict[str, FunctionCall] = {
     "echo": _echo,
-    "notes__fail": _fail,
+    "mcp__notes__fail": _fail,
     "mcp__items__fail": _mcp_fail,
     "broken": _broken,
 }
 
 
-async def _asked(line: str) -> JsonValue:
-    return json.loads(await answer(FUNCTIONS, line.encode()))
+async def _asked(line: str, stored: StoredValues | None = None) -> JsonValue:
+    kept = StoredValues() if stored is None else stored
+    return json.loads(await answer(FUNCTIONS, kept, line.encode()))
 
 
 @pytest.mark.asyncio
 async def test_a_call_is_answered_with_its_value_on_one_line():
-    said = await answer(FUNCTIONS, '["echo", {"text": "a\\nb é"}]'.encode())
+    said = await answer(
+        FUNCTIONS,
+        StoredValues(),
+        '["call", "echo", {"text": "a\\nb é"}]'.encode(),
+    )
     assert said.decode() == '{"value": {"got": {"text": "a\\nb é"}}}'
 
 
 @pytest.mark.asyncio
 async def test_a_failed_call_is_answered_with_the_error_its_program_throws():
-    assert await _asked('["notes__fail", {}]') == {
-        "error": {"name": "Error", "message": "fail: no"}
+    assert await _asked('["call", "mcp__notes__fail", {}]') == {
+        "error": {"name": "McpToolError", "message": "fail: no"}
     }
-    assert await _asked('["mcp__items__fail", {}]') == {
+    assert await _asked('["call", "mcp__items__fail", {}]') == {
         "error": {"name": "McpToolError", "message": "boom"}
     }
 
 
 @pytest.mark.asyncio
 async def test_a_line_that_is_no_call_an_unknown_name_and_bad_arguments_are_refused():
-    for line in ("nope", '["echo"]', '{"echo": {}}'):
+    for line in ("nope", "[]", '{"echo": {}}'):
         assert await _asked(line) == {
             "error": {
                 "name": "TypeError",
-                "message": "a call is a name and one object",
+                "message": "a request is a JSON list",
             }
         }
-    assert await _asked('["toString", {}]') == {
+    assert await _asked('["call", "echo"]') == {
+        "error": {
+            "name": "TypeError",
+            "message": "a call is a name and one object",
+        }
+    }
+    assert await _asked('["call", "toString", {}]') == {
         "error": {
             "name": "ReferenceError",
             "message": "toString is not defined",
         }
     }
-    assert await _asked('["echo", [1]]') == {
+    assert await _asked('["call", "echo", [1]]') == {
         "error": {
             "name": "TypeError",
             "message": "echo takes one object of arguments",
@@ -125,9 +137,28 @@ async def test_a_line_that_is_no_call_an_unknown_name_and_bad_arguments_are_refu
 
 
 @pytest.mark.asyncio
+async def test_a_stored_value_is_loaded_back_and_a_missing_one_is_none():
+    stored = StoredValues(room=20)
+    assert await _asked('["store", "k", {"a": [1, null]}]', stored) == {}
+    assert await _asked('["load", "k"]', stored) == {"value": {"a": [1, None]}}
+    assert await _asked('["store", "k", null]', stored) == {}
+    assert await _asked('["load", "k"]', stored) == {"value": None}
+    assert await _asked('["load", "gone"]', stored) == {}
+    assert await _asked('["store", "big", "' + "x" * 30 + '"]', stored) == {
+        "error": {
+            "name": "RangeError",
+            "message": "store: the stored values would pass 20 bytes",
+        }
+    }
+    assert await _asked('["store", 1, 2]', stored) == {
+        "error": {"name": "TypeError", "message": "store key must be a string"}
+    }
+
+
+@pytest.mark.asyncio
 async def test_any_other_failure_is_let_through():
     with pytest.raises(KeyError):
-        await answer(FUNCTIONS, b'["broken", {}]')
+        await answer(FUNCTIONS, StoredValues(), b'["call", "broken", {}]')
 
 
 async def added(
@@ -185,25 +216,27 @@ async def _ran_on(mode: str, name: str, program: str) -> tuple[int, str, str]:
 
 
 CLAUDE = """
-const rows = await tools.notes__list()
+const rows = await tools.mcp__notes__list()
 log(Array.isArray(rows), rows.length)
-log(await notes__add({ text: 'x y' }))
+log(await mcp__notes__add({ text: 'x y' }))
 try {
-  await tools.notes__add({ text: 'bad' })
+  await tools.mcp__notes__add({ text: 'bad' })
 } catch (failed) {
   log('failed:', failed.name, failed.message, failed.toolName)
 }
-const all = await Promise.all(['1', '2', '3'].map((text) => tools.notes__add({ text })))
+const all = await Promise.all(
+  ['1', '2', '3'].map((text) => tools.mcp__notes__add({ text })),
+)
 log(all.join('|'))
 log(Object.keys(tools).join(','), typeof text, Object.isFrozen(tools))
 """
 
 CODEX = """
-const listed = await tools.notes__list()
+const listed = await tools.mcp__notes__list()
 text(listed.isError)
 text(listed.content[0].text.slice(0, 13))
-text(await tools.notes__add({ text: 'bad' }))
-text(typeof notes__add + ' ' + typeof log)
+text(await tools.mcp__notes__add({ text: 'bad' }))
+text(typeof mcp__notes__add + ' ' + typeof log)
 """
 
 
@@ -212,8 +245,8 @@ text(typeof notes__add + ' ' + typeof log)
 async def test_a_quickjs_program_calls_a_subcommand_on_tools_and_as_a_global():
     assert await _ran_on("claude_code", "prog.mjs", CLAUDE) == (
         0,
-        "true 2\nadded x y\nfailed: Error add: refused notes__add\n"
-        "added 1|added 2|added 3\nnotes__add,notes__list undefined true\n",
+        "true 2\nadded x y\nfailed: McpToolError add: refused mcp__notes__add\n"
+        "added 1|added 2|added 3\nmcp__notes__add,mcp__notes__list undefined true\n",
         "",
     )
 
@@ -233,7 +266,10 @@ async def test_a_quickjs_program_gets_mcp_results_and_text_in_codex_mode():
 @live
 @pytest.mark.asyncio
 async def test_a_script_gets_the_same_functions_as_a_module():
-    script = "tools.notes__add({ text: 'late' }).then((said) => console.log(said))\n"
+    script = (
+        "tools.mcp__notes__add({ text: 'late' })"
+        ".then((said) => console.log(said))\n"
+    )
     assert await _ran_on("claude_code", "prog.js", script) == (
         0,
         "added late\n",
@@ -251,7 +287,7 @@ async def _executed(mode: str, code: str) -> tuple[str, bool]:
     ws.register_cli("notes", NOTES)
     try:
         said = await ws.tools.call(
-            "code_execute", {"language": "js", "code": code}
+            "code_execute", {"runtime": "quickjs", "code": code}
         )
         return said.text, said.is_error
     finally:
@@ -262,7 +298,7 @@ async def _executed(mode: str, code: str) -> tuple[str, bool]:
 @pytest.mark.asyncio
 async def test_code_execute_returns_a_js_programs_last_expression_as_claude_code():
     code = (
-        "const rows = await tools.notes__list()\n"
+        "const rows = await tools.mcp__notes__list()\n"
         "log('n', rows.length)\n"
         "rows.map((row) => row.text)\n"
     )
@@ -271,17 +307,17 @@ async def test_code_execute_returns_a_js_programs_last_expression_as_claude_code
         False,
     )
     said, failed = await _executed(
-        "claude_code", "await notes__add({text: 'bad'})"
+        "claude_code", "await mcp__notes__add({text: 'bad'})"
     )
     assert failed
-    assert said.startswith("Error: add: refused\n")
+    assert said.startswith("McpToolError: add: refused\n")
 
 
 @live
 @pytest.mark.asyncio
 async def test_code_execute_runs_a_js_module_that_prints_with_text_as_codex():
     code = (
-        "const listed = await tools.notes__list()\n"
+        "const listed = await tools.mcp__notes__list()\n"
         "text(JSON.parse(listed.content[0].text).length)\n"
         "listed.isError\n"
     )

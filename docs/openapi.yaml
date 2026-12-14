@@ -2757,20 +2757,20 @@ paths:
             schema:
               type: object
               properties:
-                language:
+                runtime:
                   type: string
                   enum:
-                    - python
-                    - js
-                  description: The language the program is written in.
+                    - monty
+                    - quickjs
+                  description: 'The sandbox the program runs on: monty runs Python, quickjs runs JavaScript.'
                 code:
                   type: string
                   description: The program.
               required:
-                - language
+                - runtime
                 - code
             example:
-              language: python
+              runtime: monty
               code: print(1 + 1)
       x-excluded: true
   /v1/workspaces/{workspace_id}/vfs/read:

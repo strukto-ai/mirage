@@ -24,6 +24,7 @@ from mirage.io.types import materialize
 from mirage.runtime.binding import answer_of
 from mirage.runtime.js import QuickJsRuntime
 from mirage.runtime.js.quickjs import QUICKJS_HOME_ENV
+from mirage.runtime.js.quickjs.functions import functions_preamble
 from mirage.runtime.js.quickjs.node import node_preamble
 from mirage.runtime.types import Program, RunAnswer, RunResult
 from mirage.runtime.wasm import WasmView
@@ -108,10 +109,11 @@ class _ArgvSpy:
 
 
 def _script(code: str, argv: list[str]) -> str:
-    # What -e carries for a classic script: Node's globals, then the
-    # script evaluated on its own.
+    # What -e carries for a classic script: Node's globals, the code mode
+    # globals, then the script evaluated on its own.
     return (
         node_preamble(argv, None)
+        + functions_preamble([], "codex")
         + f'std.evalScript("{code}", {{ backtrace_barrier: true }});'
     )
 
@@ -175,7 +177,9 @@ async def test_module_mode_is_still_the_interpreters_own_switch():
         "--std",
         "-m",
         "-e",
-        node_preamble(["node"], None) + "CODE",
+        node_preamble(["node"], None)
+        + functions_preamble([], "codex")
+        + "CODE",
         "--",
     ]
 

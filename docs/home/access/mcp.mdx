@@ -248,7 +248,7 @@ and return only what matters. The tool's description lists those functions.
 [Code mode](/home/setup/cli/code-mode) covers their names, what a call
 returns and a full example.
 
-<ParamField body="language" type="string" required>`python` or `js`, of the languages the workspace's sandboxes run.</ParamField>
+<ParamField body="runtime" type="string" required>The sandbox the program runs on: `monty` runs Python, `quickjs` runs JavaScript. One that no machine of the workspace runs is refused.</ParamField>
 <ParamField body="code" type="string" required>The program.</ParamField>
 
 With the `orders` CLI of that page installed, this program makes three
@@ -260,7 +260,7 @@ import json
 weights = {"A1": 2.5, "B7": 0.4, "C3": 12}
 dear = []
 for order, weight in weights.items():
-    said = await orders__quote(weight=weight, service="express")
+    said = await mcp__orders__quote(weight=weight, service="express")
     if json.loads(said["content"][0]["text"])["price"] > 30:
         dear.append(order)
 print(len(weights), "priced;", "over 30:", ", ".join(dear))

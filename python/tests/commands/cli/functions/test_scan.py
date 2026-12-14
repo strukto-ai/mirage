@@ -51,6 +51,7 @@ async def cheapest(
 
 
 def bare(thing, flags: dict[str, bool] = {}, tags: Optional[list[str]] = None):
+    """Hold a thing."""
     return thing
 
 
@@ -90,7 +91,7 @@ def test_each_public_top_level_function_is_read_with_its_signature():
         },
         "required": ["weights"],
     }
-    assert (bare.name, bare.description) == ("bare", "")
+    assert (bare.name, bare.description) == ("bare", "Hold a thing.")
     assert bare.input_schema == {
         "type": "object",
         "properties": {
@@ -138,21 +139,73 @@ def test_an_annotation_states_the_json_type_it_names(annotation, schema):
         ("x = 1\n", "the file defines no functions"),
         ("def _only():\n    pass\n", "the file defines no functions"),
         (
-            "def a():\n    pass\n\ndef a(x):\n    pass\n",
+            'def a():\n    """A."""\n\ndef a(x):\n    """A."""\n',
             "function 'a' is defined twice",
         ),
         (
-            "def a(x, *rest):\n    pass\n",
+            'def a(x, *rest):\n    """A."""\n',
             "function 'a': takes named arguments only, not *rest",
         ),
         (
-            "def a(**named):\n    pass\n",
+            'def a(**named):\n    """A."""\n',
             "function 'a': takes named arguments only, not **named",
         ),
         ("def a(x\n", "function 'a': its header never closes"),
+        ("def a(x='oops):\n", "function 'a': its header never closes"),
+        (
+            "def a(x):\n    return x\n",
+            "function 'a' has no docstring: its first line is the "
+            "description an agent reads",
+        ),
+        (
+            'def a(_x):\n    """A."""\n',
+            "function 'a': parameter '_x' starts with '_'",
+        ),
+        (
+            'def a(x, /, y):\n    """A."""\n',
+            "function 'a': takes named arguments only, not positional-only "
+            "ones",
+        ),
+        (
+            'def a(x):\n    """A.\n\n    Args:\n        y: gone.\n    """\n',
+            "function 'a': its docstring describes 'y', which it does not "
+            "take",
+        ),
     ],
 )
 def test_a_file_no_cli_can_be_made_from_is_refused(source, reason):
     with pytest.raises(FunctionsError) as refused:
         scan(source)
     assert str(refused.value) == reason
+
+
+def test_a_comment_in_a_header_and_a_def_in_a_string_are_not_code():
+    source = (
+        '"""Tools.\n'
+        "\n"
+        "def phantom(x: int):\n"
+        '"""\n'
+        "\n"
+        "\n"
+        "def lookup(\n"
+        "    key: str,  # the user's key, (a 'quoted' word\n"
+        '    phantom: str = "#",\n'
+        ") -> str:  # it's done\n"
+        '    """Look a key up."""\n'
+        "    return key\n"
+        "\n"
+        "\n"
+        "def phantom(x: int) -> int:\n"
+        '    """The real one."""\n'
+        "    return x\n"
+    )
+    lookup, phantom = scan(source)
+    assert lookup.input_schema == {
+        "type": "object",
+        "properties": {
+            "key": {"type": "string"},
+            "phantom": {"type": "string"},
+        },
+        "required": ["key"],
+    }
+    assert (phantom.name, phantom.description) == ("phantom", "The real one.")

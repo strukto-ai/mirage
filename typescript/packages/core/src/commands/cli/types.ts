@@ -115,10 +115,10 @@ export type FlagKind = 'str' | 'int' | 'float' | 'bool' | 'json'
  * One option of a flag-mode leaf and the property of the argument object it
  * sets: `bareWhenOne` makes one occurrence of a repeating option send its
  * value alone rather than a list of one, for a schema that takes either;
- * `negation` is a boolean's `--no-` spelling, which sets it false, and
- * `required` marks a boolean that must be given one way or the other (the
- * parser checks every other required option itself). Mirrors Python's
- * `FlagInput`.
+ * `negation` is the `--no-` spelling, which sets a boolean false and a list
+ * empty, and `required` marks an option with a `--no-` spelling that must be
+ * given one way or the other (the parser checks every other required option
+ * itself). Mirrors Python's `FlagInput`.
  */
 export interface FlagInput {
   readonly option: string

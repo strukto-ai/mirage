@@ -213,15 +213,15 @@ export function createMirageMcpServer(
   server.server.registerCapabilities({ tools: { listChanged: true } })
   const listed = async (): Promise<(typeof TOOLS)[number][]> => {
     const names = await operations.offered()
-    // `code_execute` as this workspace describes it: the languages its
-    // machines interpret and the functions its installed CLIs give a program.
+    // `code_execute` as this workspace describes it: the sandboxes it runs a
+    // program on and the functions its installed CLIs give a program.
     const tools = TOOLS.filter((tool) => names.includes(tool.name)).map((tool) =>
       tool.name === 'code_execute'
         ? {
             ...tool,
             description: codeExecuteDescription(
               installedFunctions(workspace.clis()),
-              workspace.languages(),
+              workspace.codeRuntimes(),
               workspace.codeMode,
             ),
           }
