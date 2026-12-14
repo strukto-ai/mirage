@@ -44,7 +44,8 @@ none and the wheel needs only `aiohttp` and `nodejs-wheel-binaries`.
 the source: the commands below, and Python when this package sits beside
 `typescript/` or `SIMWORLD_HOME` names it.
 `scripts/check_simworld_install.py` packs both, installs each into an empty
-folder and serves a sim from there.
+folder and starts every sim from there. It builds the wheel from the sdist and
+type-checks a program that imports the installed client.
 
 ## Run one
 

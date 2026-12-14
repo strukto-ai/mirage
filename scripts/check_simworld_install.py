@@ -17,6 +17,7 @@ import os
 import pathlib
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -25,17 +26,34 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 TYPESCRIPT = ROOT / "world" / "typescript"
 PYTHON = ROOT / "world" / "python"
 NOTICES = (TYPESCRIPT / "THIRD_PARTY_NOTICES", PYTHON / "THIRD_PARTY_NOTICES")
+SIMS = TYPESCRIPT / "src" / "sims"
+TSC = ROOT / "typescript" / "node_modules" / "typescript7" / "bin" / "tsc"
+LIMIT_SECONDS = 600
 
 NODE_CHECK = """
 import { spawn } from 'node:child_process'
 import { Run, command } from '@struktoai/simworld/client'
 
-const [program, args] = command('trello')
-const child = spawn(program, args, { stdio: ['ignore', 'pipe', 'inherit'] })
-try {
-  const said = await new Promise((ok) => child.stdout.once('data', ok))
-  const line = String(said).trim()
-  const run = new Run(line.split('=')[1], {})
+async function serving(service, check) {
+  const [program, args] = command(service)
+  const child = spawn(program, args, { stdio: ['ignore', 'pipe', 'inherit'] })
+  try {
+    const said = await new Promise((ok) => child.stdout.once('data', ok))
+    const [line] = String(said).split('\\n')
+    await check(line.slice(line.indexOf('=') + 1))
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill()
+      await new Promise((gone) => child.once('exit', gone))
+    }
+  }
+}
+
+for (const service of process.argv.slice(2)) {
+  await serving(service, (origin) => fetch(`${origin}/_world/health`))
+}
+await serving('trello', async (origin) => {
+  const run = new Run(origin, {})
   await run.replaceRows({
     workspaces: [{ id: 'w1', name: 'team' }],
     boards: [{ id: 'b1', workspaceId: 'w1', name: 'Plan' }],
@@ -44,23 +62,39 @@ try {
   const board = await run.call('GET', '/boards/b1')
   await run.close()
   if (board.name !== 'Roadmap') throw new Error(`the board is named ${board.name}`)
-} finally {
-  if (child.exitCode === null && child.signalCode === null) {
-    child.kill()
-    await new Promise((gone) => child.once('exit', gone))
-  }
-}
+})
+"""
+
+TYPES_CHECK = """
+import { Run, command } from '@struktoai/simworld/client'
+import type { Where } from '@struktoai/simworld/client'
+
+const where: Where = { id: ['b1'], name: 'Plan' }
+const started: [string, string[]] = command('trello')
+const run = new Run('http://127.0.0.1:9', {})
+const rows: Promise<Record<string, unknown>[]> = run.rows('boards', where)
+const changed: Promise<number> = run.changeRows('boards', where, { name: 'Roadmap' })
+// @ts-expect-error a table is named by text, which only the package's own types say
+void run.rows(7)
+void [started, rows, changed]
 """
 
 PYTHON_CHECK = """
 import asyncio
+import sys
 
+import aiohttp
 import simworld
 from simworld import process
 
 
 async def main() -> None:
     assert process.program() == ([process.node(), str(process.SERVER)], None)
+    async with aiohttp.ClientSession() as http:
+        for service in sys.argv[1:]:
+            with simworld.serve(service) as origin:
+                async with http.get(f"{origin}/_world/health"):
+                    pass
     with simworld.serve("trello") as origin:
         run = simworld.Run(origin, {})
         await run.replace_rows(
@@ -84,21 +118,44 @@ def run(
 ) -> str:
     """Run a command and answer what it printed, failing with its output.
 
+    One still running after ``LIMIT_SECONDS`` fails too, and is killed
+    with every process it started, so a sim that stopped answering cannot
+    hold the job.
+
     Args:
         argv (list[str]): the program and its arguments.
         cwd (pathlib.Path): the folder it runs in.
         env (dict[str, str] | None): its environment; this process's if
             None.
     """
-    done = subprocess.run(
-        argv, cwd=cwd, env=env, capture_output=True, text=True, check=False
+    process = subprocess.Popen(
+        argv,
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
     )
-    if done.returncode != 0:
+    try:
+        out, err = process.communicate(timeout=LIMIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        out, err = process.communicate()
         sys.exit(
-            f"{shlex.join(argv)} exited {done.returncode} in {cwd}\n"
-            f"{done.stdout}{done.stderr}"
+            f"{shlex.join(argv)} ran past {LIMIT_SECONDS} s in {cwd}\n"
+            f"{out}{err}"
         )
-    return done.stdout
+    finally:
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+    if process.returncode != 0:
+        sys.exit(
+            f"{shlex.join(argv)} exited {process.returncode} in {cwd}\n"
+            f"{out}{err}"
+        )
+    return out
 
 
 def build() -> None:
@@ -118,9 +175,29 @@ def build() -> None:
         )
 
 
+def check_files(server: pathlib.Path) -> None:
+    """Fail unless an installed server holds every file a sim reads beside
+    its code: its schema, its README and what it captured.
+
+    Args:
+        server (pathlib.Path): the installed server's folder.
+    """
+    missing = sorted(
+        str(path.relative_to(SIMS))
+        for path in SIMS.rglob("*")
+        if path.is_file()
+        and path.suffix != ".ts"
+        and not path.name.startswith(".")
+        and not (server / "sims" / path.relative_to(SIMS)).is_file()
+    )
+    if missing:
+        sys.exit(f"{server} holds no {', '.join(missing)}")
+
+
 def check_npm(pnpm: list[str], tmp: pathlib.Path) -> pathlib.Path:
     """Pack the TypeScript package, install the tarball into an empty
-    folder and serve a sim from there. Answers the tarball.
+    folder, and from there start every sim, run a rows call and type-check
+    a program that imports the client. Answers the tarball.
 
     Args:
         pnpm (list[str]): the command that runs pnpm.
@@ -142,29 +219,50 @@ def check_npm(pnpm: list[str], tmp: pathlib.Path) -> pathlib.Path:
         ],
         app,
     )
-    listed = run(
+    check_files(app / "node_modules" / "@struktoai" / "simworld" / "dist")
+    services = run(
         [str(app / "node_modules" / ".bin" / "simworld"), "list"], app
-    )
-    if "trello" not in listed.split():
-        sys.exit(f"the installed command lists no trello: {listed}")
+    ).split()
+    if "trello" not in services:
+        sys.exit(f"the installed command lists no trello: {services}")
     (app / "check.mjs").write_text(NODE_CHECK)
-    run(["node", "check.mjs"], app)
+    run(["node", "check.mjs", *services], app)
+    (app / "check.ts").write_text(TYPES_CHECK)
+    run(
+        [
+            "node",
+            str(TSC),
+            "--noEmit",
+            "--strict",
+            "--target",
+            "es2022",
+            "--module",
+            "nodenext",
+            "--typeRoots",
+            str(TYPESCRIPT / "node_modules" / "@types"),
+            "--types",
+            "node",
+            "check.ts",
+        ],
+        app,
+    )
+    print(f"npm: {len(services)} sims serve, and the client's types check")
     return tarball
 
 
 def check_wheel(tmp: pathlib.Path) -> list[pathlib.Path]:
-    """Build the wheel and the sdist, install the wheel into a new
-    environment and serve a sim from there, on the Node the wheel depends
-    on. Answers both artifacts.
+    """Build the sdist and, from it, the wheel; install the wheel into a
+    new environment and from there start every sim and run a rows call,
+    on the Node the wheel depends on. Answers both artifacts.
+
+    The wheel is built from the sdist, as an installer with no wheel to
+    take builds it, so what the wheel serves is what the sdist holds.
 
     Args:
         tmp (pathlib.Path): a writable folder.
     """
     out = tmp / "python-dist"
-    run(
-        ["uv", "build", "--wheel", "--sdist", "--out-dir", str(out), "."],
-        PYTHON,
-    )
+    run(["uv", "build", "--out-dir", str(out), "."], PYTHON)
     [wheel] = out.glob("*.whl")
     [sdist] = out.glob("*.tar.gz")
     app = tmp / "python-app"
@@ -183,20 +281,26 @@ def check_wheel(tmp: pathlib.Path) -> list[pathlib.Path]:
         ],
         app,
     )
-    (app / "check.py").write_text(PYTHON_CHECK)
     env = {
         name: value
         for name, value in os.environ.items()
         if name not in ("SIMWORLD_HOME", "SIMWORLD_NODE", "VIRTUAL_ENV")
     }
-    run([str(python), "check.py"], app, env)
+    said = "import simworld.process as p; print(p.SERVER.parent, p.node())"
+    server, node = run([str(python), "-c", said], app, env).split()
+    check_files(pathlib.Path(server))
+    cli = str(pathlib.Path(server) / "cli.mjs")
+    services = run([node, cli, "list"], app).split()
+    (app / "check.py").write_text(PYTHON_CHECK)
+    run([str(python), "check.py", *services], app, env)
+    print(f"wheel, built from the sdist: {len(services)} sims serve")
     return [wheel, sdist]
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Fail unless simworld installs from its npm tarball "
-        "and from its wheel, and serves a sim from each."
+        "and from its wheel, and serves every sim from each."
     )
     parser.add_argument(
         "--pnpm",
