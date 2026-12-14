@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+import sys
 from pathlib import Path
 
 import aiohttp
@@ -454,6 +455,17 @@ async def test_rows_loaded_into_trello_keep_a_person_on_no_board() -> None:
                 assert actions[0]["memberCreator"]["username"] == "cy"
         finally:
             await run.close()
+
+
+def test_a_sim_that_says_nothing_fails_as_slow(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    silent = [sys.executable, "-c", "import time; time.sleep(60)"]
+    monkeypatch.setattr(process, "program", lambda: (silent, None))
+    monkeypatch.setattr(process, "START_SECONDS", 0.2)
+    with pytest.raises(RuntimeError, match="did not announce"):
+        with simworld.serve("trello"):
+            pass
 
 
 def test_a_sim_that_cannot_start_fails_with_its_status(

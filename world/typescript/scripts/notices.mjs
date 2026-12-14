@@ -72,11 +72,16 @@ function plain(text) {
     .trim()
 }
 
-// A package's author as its package.json names one, without an address.
+// A package's author as its package.json names one, as the author wrote it
+// but for the address in "Name <address> (more)", which is cut out.
 function holderOf(read) {
   const author = typeof read.author === 'string' ? read.author : read.author?.name
-  if (typeof author !== 'string' || author === '') return null
-  return author.replace(/\s*<[^>]*>/, '').trim()
+  if (typeof author !== 'string') return null
+  const from = author.indexOf('<')
+  const to = author.indexOf('>', from)
+  const name =
+    from === -1 || to === -1 ? author : `${author.slice(0, from).trimEnd()}${author.slice(to + 1)}`
+  return name.trim() === '' ? null : name.trim()
 }
 
 // The folder of the package a bundled file belongs to: the nearest one above

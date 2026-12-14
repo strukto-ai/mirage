@@ -32,18 +32,24 @@ import { Run, command } from '@struktoai/simworld/client'
 
 const [program, args] = command('trello')
 const child = spawn(program, args, { stdio: ['ignore', 'pipe', 'inherit'] })
-const said = await new Promise((ok) => child.stdout.once('data', ok))
-const line = String(said).trim()
-const run = new Run(line.split('=')[1], {})
-await run.replaceRows({
-  workspaces: [{ id: 'w1', name: 'team' }],
-  boards: [{ id: 'b1', workspaceId: 'w1', name: 'Plan' }],
-})
-await run.changeRows('boards', { id: 'b1' }, { name: 'Roadmap' })
-const board = await run.call('GET', '/boards/b1')
-await run.close()
-child.kill()
-if (board.name !== 'Roadmap') throw new Error(`the board is named ${board.name}`)
+try {
+  const said = await new Promise((ok) => child.stdout.once('data', ok))
+  const line = String(said).trim()
+  const run = new Run(line.split('=')[1], {})
+  await run.replaceRows({
+    workspaces: [{ id: 'w1', name: 'team' }],
+    boards: [{ id: 'b1', workspaceId: 'w1', name: 'Plan' }],
+  })
+  await run.changeRows('boards', { id: 'b1' }, { name: 'Roadmap' })
+  const board = await run.call('GET', '/boards/b1')
+  await run.close()
+  if (board.name !== 'Roadmap') throw new Error(`the board is named ${board.name}`)
+} finally {
+  if (child.exitCode === null && child.signalCode === null) {
+    child.kill()
+    await new Promise((gone) => child.once('exit', gone))
+  }
+}
 """
 
 PYTHON_CHECK = """

@@ -14,8 +14,9 @@
 
 import asyncio
 import os
-import selectors
+import queue
 import subprocess
+import threading
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
@@ -128,9 +129,9 @@ def serve(
     A sim that exits before it announces fails at once, with its status;
     one still starting after ``START_SECONDS`` fails as slow, not as
     missing.
-    The wait is a selector, not ``select()``: a caller may hold
-    thousands of descriptors, and ``select()`` refuses one numbered 1024
-    or more.
+    The wait is a thread that reads the line: Windows has no selector
+    that waits on a pipe, and ``select()`` refuses a descriptor numbered
+    1024 or more, which a caller holding thousands of them reaches.
 
     Args:
         service (str): the service, as ``simworld list`` names it.
@@ -150,16 +151,20 @@ def serve(
         env={**os.environ, **(env or {})},
     )
     assert process.stdout is not None
+    out = process.stdout
+    said: queue.Queue[str] = queue.Queue()
+    reader = threading.Thread(
+        target=lambda: said.put(out.readline()), daemon=True
+    )
+    reader.start()
     try:
-        with selectors.DefaultSelector() as waiting:
-            waiting.register(process.stdout, selectors.EVENT_READ)
-            ready = waiting.select(START_SECONDS)
-        if not ready:
+        try:
+            line = said.get(timeout=START_SECONDS)
+        except queue.Empty:
             raise RuntimeError(
                 f"{service} sim did not announce its origin within "
                 f"{START_SECONDS} s"
-            )
-        line = process.stdout.readline()
+            ) from None
         if not line:
             raise RuntimeError(
                 f"{service} sim exited (status "
@@ -179,7 +184,8 @@ def serve(
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
-        process.stdout.close()
+        reader.join(STOP_SECONDS)
+        out.close()
 
 
 async def start(
