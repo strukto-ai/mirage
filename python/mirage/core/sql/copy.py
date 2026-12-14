@@ -19,13 +19,15 @@ from mirage.core.sql.inode import (
     InoRef,
     by_entry,
     by_ino,
-    is_dir,
     make_node,
     now_stamp,
     resized_from,
 )
 from mirage.core.sql.path import (
+    check_archive_path,
     check_dest_parents,
+    check_file_operand,
+    check_write_target,
     found,
     leaf,
     parent_ref,
@@ -33,7 +35,6 @@ from mirage.core.sql.path import (
     walk,
 )
 from mirage.core.sql.write import land_fresh
-from mirage.errors.fs import eisdir
 from mirage.types import PathSpec
 from mirage.vfs.sql.types import SqlStatement
 
@@ -44,12 +45,11 @@ async def copy(accessor: SqlAccessor, src: PathSpec, dst: PathSpec) -> None:
     frm = await walk(accessor, src)
     to = await walk(accessor, dst)
     check_dest_parents(to, dst)
+    check_archive_path(accessor, to, dst)
     node = found(frm, src)
-    if is_dir(node):
-        raise eisdir(src)
+    check_file_operand(node, src)
+    check_write_target(to, dst)
     there = target(to)
-    if there is not None and is_dir(there):
-        raise eisdir(dst)
     if there is not None and there.ino == node.ino:
         return
 

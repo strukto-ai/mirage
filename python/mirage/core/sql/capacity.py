@@ -12,11 +12,36 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import weakref
+
 from mirage.accessor.sql import SqlAccessor
 from mirage.core.sql.constants import SQL
-from mirage.core.sql.inode import inode_of, is_dir, is_file
+from mirage.core.sql.inode import inode_of, is_dir, is_file, is_link
 from mirage.core.sql.path import Walk, target, walk
 from mirage.types import PathSpec
+from mirage.vfs.capacity import StorageUsage, storage_usage
+from mirage.vfs.sql.types import SqlDriver
+
+# Mounts with the same driver and limit share one whole-database count.
+_shared: weakref.WeakKeyDictionary[SqlDriver, dict[int, StorageUsage]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def shared_usage(
+    name: str, driver: SqlDriver, capacity: int | str | None
+) -> StorageUsage | None:
+    usage = storage_usage(name, capacity)
+    if usage is None:
+        return None
+    by_limit = _shared.setdefault(driver, {})
+    return by_limit.setdefault(usage.limit, usage)
+
+
+def invalidate_usage(driver: SqlDriver) -> None:
+    """Recount mounted quotas after a write outside the VFS charge path."""
+    for usage in _shared.get(driver, {}).values():
+        usage.stale()
 
 
 async def size_of(
@@ -31,7 +56,7 @@ async def size_of(
         found (Walk | None): the path already walked.
     """
     node = target(await walk(accessor, path) if found is None else found)
-    if node is None:
+    if node is None or is_link(node):
         return 0
     if not is_dir(node):
         return node.size
@@ -44,7 +69,14 @@ async def size_of(
 
 
 async def count(accessor: SqlAccessor) -> int:
-    """The bytes every file of the database holds. Mirrors TypeScript's
-    ``count``."""
-    rows = await accessor.query(SQL["used_bytes"])
+    """The bytes every file of the database holds, excluding unnamed
+    inodes from incomplete publication on a synced store. Mirrors
+    TypeScript's ``count``."""
+    sql = SQL["used_bytes"]
+    if accessor.synced():
+        sql += (
+            " AND EXISTS (SELECT 1 FROM fs_dentry d"
+            " WHERE d.ino = fs_inode.ino)"
+        )
+    rows = await accessor.query(sql)
     return int(rows[0]["n"] or 0) if rows else 0

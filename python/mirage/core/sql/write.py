@@ -30,6 +30,7 @@ from mirage.core.sql.inode import (
 )
 from mirage.core.sql.path import (
     Walk,
+    check_archive_path,
     check_dest_parents,
     check_write_target,
     found,
@@ -159,6 +160,7 @@ async def write(
     timer = start_op()
     w = await walk(accessor, path) if walked is None else walked
     check_dest_parents(w, path)
+    check_archive_path(accessor, w, path)
     check_write_target(w, path)
     op = "append" if append else "write"
     existing = target(w)
@@ -261,6 +263,7 @@ async def batch_write(
     for spec, _ in files:
         w = await walk(accessor, spec)
         check_dest_parents(w, spec)
+        check_archive_path(accessor, w, spec)
         check_write_target(w, spec)
         walks.append(w)
     nodes = [target(w) for w in walks]

@@ -23,12 +23,13 @@ from mirage.core.sql.constants import (
     DIR,
     FILE,
     LAST_INO,
+    LINK,
     MAX_PARAMS,
     SQL,
     subdirs_of,
 )
 from mirage.core.sql.fingerprint import token_of
-from mirage.types import FileStat, FileType
+from mirage.types import LINK_TARGET_KEY, FileStat, FileType
 from mirage.utils.dates import to_iso_z
 from mirage.utils.filetype import content_type_for_path
 from mirage.utils.path import gnu_basename
@@ -44,7 +45,7 @@ class Inode:
     """One ``fs_inode`` row. Mirrors TypeScript's ``Inode``."""
 
     ino: int
-    # The type bits: ``DIR`` or ``FILE``.
+    # The type bits: ``DIR``, ``FILE``, or ``LINK`` in a synced database.
     mode: int
     size: int
     mtime: int
@@ -66,6 +67,53 @@ def is_dir(node: Inode) -> bool:
 
 def is_file(node: Inode) -> bool:
     return node.mode == FILE
+
+
+def is_link(node: Inode) -> bool:
+    return node.mode == LINK
+
+
+@dataclass(frozen=True)
+class SyncAttr:
+    """What a synced database's ``sync_attr`` holds for an inode.
+    Mirrors TypeScript's ``SyncAttr``."""
+
+    # The permission bits, or None when none were set.
+    perm: int | None
+    # A link's target, or None for any other entry.
+    target: str | None
+
+
+async def sync_attrs(
+    accessor: SqlAccessor, nodes: Sequence[Inode]
+) -> dict[int, SyncAttr]:
+    """The ``sync_attr`` rows of ``nodes``, by inode; none unless the
+    database is synced, so an unsynced or Postgres mount never names the
+    table. Mirrors TypeScript's ``syncAttrs``.
+
+    Args:
+        accessor (SqlAccessor): the mount's database.
+        nodes (Sequence[Inode]): the inodes to read.
+    """
+    attrs: dict[int, SyncAttr] = {}
+    if not accessor.synced():
+        return attrs
+    inos = [node.ino for node in nodes]
+    for i in range(0, len(inos), MAX_PARAMS):
+        batch = inos[i : i + MAX_PARAMS]
+        slots = ", ".join("?" for _ in batch)
+        rows = await accessor.query(
+            f"SELECT ino, perm, link_target FROM sync_attr WHERE ino IN ({slots})",
+            tuple(batch),
+        )
+        for row in rows:
+            perm = row.get("perm")
+            target = row.get("link_target")
+            attrs[int(row["ino"] or 0)] = SyncAttr(
+                perm=None if perm is None else int(perm),
+                target=None if target is None else str(target),
+            )
+    return attrs
 
 
 def now_stamp(accessor: SqlAccessor, after: Inode | None = None) -> Stamp:
@@ -103,21 +151,40 @@ def iso_of(seconds: int, nanoseconds: int) -> str:
     return to_iso_z(at.replace(microsecond=nanoseconds // 1000))
 
 
-def inode_stat(p: str, node: Inode, subdirs: int = 0) -> FileStat:
+def inode_stat(
+    p: str, node: Inode, subdirs: int = 0, attr: SyncAttr | None = None
+) -> FileStat:
     """What ``stat`` answers for the inode at mount path ``p``: its type,
     size, mtime and link count, a folder's being 2 and one per folder
-    ``subdirs`` says it holds. Mirrors TypeScript's ``inodeStat``."""
+    ``subdirs`` says it holds. A synced database's ``attr`` adds the
+    permission bits and a link's target. Mirrors TypeScript's
+    ``inodeStat``."""
     modified = iso_of(node.mtime, node.mtime_nsec)
+    mode = None if attr is None else attr.perm
     if is_dir(node):
         return FileStat(
             name=gnu_basename(p),
             modified=modified,
+            mode=mode,
             type=FileType.DIRECTORY,
             nlink=2 + subdirs,
+        )
+    if is_link(node):
+        return FileStat(
+            name=gnu_basename(p),
+            size=node.size,
+            modified=modified,
+            mode=mode,
+            type=FileType.SYMLINK,
+            nlink=1,
+            extra={}
+            if attr is None or attr.target is None
+            else {LINK_TARGET_KEY: attr.target},
         )
     return FileStat(
         name=gnu_basename(p),
         size=node.size,
+        mode=mode,
         modified=modified,
         fingerprint=token_of(node.ino, node.mtime, node.mtime_nsec),
         type=FileType.FILE,
@@ -251,24 +318,35 @@ def _unnamed(table: str) -> str:
     return f"NOT EXISTS (SELECT 1 FROM fs_dentry d WHERE d.ino = {table}.ino)"
 
 
-def drop_inodes(inos: Sequence[int]) -> list[SqlStatement]:
+def drop_inodes(
+    accessor: SqlAccessor, inos: Sequence[int]
+) -> list[SqlStatement]:
     """After the entries naming ``inos`` were removed: each inode no
-    entry names any more, and its bytes. One an entry still names keeps
-    everything: a directory something was written under since, whose
-    guarded removal kept its entry, or a file another writer moved, whose
-    entry the removal missed."""
+    entry names any more, its bytes, and on a synced database its
+    ``sync_attr`` row. One an entry still names keeps everything: a
+    directory something was written under since, whose guarded removal
+    kept its entry, or a file another writer moved, whose entry the
+    removal missed.
+
+    Args:
+        accessor (SqlAccessor): the database the entries were removed
+            from.
+        inos (Sequence[int]): the inodes the removed entries named.
+    """
+    tables = (
+        ("fs_data", "sync_attr", "fs_inode")
+        if accessor.synced()
+        else ("fs_data", "fs_inode")
+    )
     out: list[SqlStatement] = []
     for i in range(0, len(inos), 500):
         listed = ", ".join(by_ino(ino).sql for ino in inos[i : i + 500])
         out += [
             SqlStatement(
-                f"DELETE FROM fs_data WHERE ino IN ({listed})"
-                f" AND {_unnamed('fs_data')}"
-            ),
-            SqlStatement(
-                f"DELETE FROM fs_inode WHERE ino IN ({listed})"
-                f" AND {_unnamed('fs_inode')}"
-            ),
+                f"DELETE FROM {table} WHERE ino IN ({listed})"
+                f" AND {_unnamed(table)}"
+            )
+            for table in tables
         ]
     return out
 

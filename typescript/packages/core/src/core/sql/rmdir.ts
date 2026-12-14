@@ -38,7 +38,7 @@ export async function rmdir(accessor: SqlAccessor, path: PathSpec): Promise<void
         SELECT 1 FROM fs_dentry c WHERE c.parent_ino = ${byIno(node.ino).sql})`,
       params: [parent.ino, leaf(w)],
     },
-    ...dropInodes([node.ino]),
+    ...dropInodes(accessor, [node.ino]),
     touched(byIno(parent.ino), nowStamp(accessor)),
   ])
   if ((await accessor.query(SQL.hasEntry, [parent.ino, leaf(w)])).length > 0) {

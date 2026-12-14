@@ -19,7 +19,7 @@ import { mountedPath } from '../../utils/key_prefix.ts'
 import type { SqlStatement } from '../../vfs/sql/types.ts'
 import { DIR } from './constants.ts'
 import { byEntry, byIno, isDir, makeNode, nowStamp } from './inode.ts'
-import { checkDestParents, leaf, parentRef, target, walk } from './path.ts'
+import { checkArchivePath, checkDestParents, leaf, parentRef, target, walk } from './path.ts'
 
 // A new directory's entry names its parent by the entry above it, a subquery
 // a level, so the deepest statement grows faster than one level a level:
@@ -38,6 +38,7 @@ const LEVELS_PER_BATCH = 6
  */
 export async function mkdir(accessor: SqlAccessor, path: PathSpec, parents = false): Promise<void> {
   const w = await walk(accessor, path)
+  checkArchivePath(accessor, w, path)
   const now = nowStamp(accessor)
   if (!parents) {
     if (target(w) !== null) throw eexist(path)

@@ -20,3 +20,16 @@ class MemoryExhausted(Exception):
 
     def __init__(self) -> None:
         super().__init__("memory exhausted")
+
+
+class SyncArchiveError(Exception):
+    """An ``MSYNC1`` sync archive broke one of its rules.
+
+    Args:
+        reason (str): Which rule (``digest``, ``order``, ``truncated``,
+            ...), as the guest names it.
+    """
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(f"sync archive refused: {reason}")
+        self.reason = reason

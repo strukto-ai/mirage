@@ -1015,6 +1015,7 @@ dependencies = [
  "mail-parser",
  "md-5",
  "memchr",
+ "mirage-msync",
  "num-bigint",
  "num-derive",
  "num-traits",

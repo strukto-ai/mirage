@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { SqlAccessor } from '../../accessor/sql.ts'
-import { count as sqlCount, sizeOf as sqlSizeOf } from '../../core/sql/capacity.ts'
+import { count as sqlCount, sharedUsage, sizeOf as sqlSizeOf } from '../../core/sql/capacity.ts'
 import { copy as sqlCopy } from '../../core/sql/copy.ts'
 import { create as sqlCreate } from '../../core/sql/create.ts'
 import { exists as sqlExists } from '../../core/sql/exists.ts'
@@ -44,7 +44,7 @@ import {
 } from '../../types.ts'
 import { stripSlash } from '../../utils/slash.ts'
 import { BaseVFS } from '../base.ts'
-import { charge, chargeBatch, storageUsage, type Charge, type StorageUsage } from '../capacity.ts'
+import { charge, chargeBatch, type Charge, type StorageUsage } from '../capacity.ts'
 import { LOCAL_WALK_LIMIT } from '../constants.ts'
 import type { Handed, VFSStateBase } from '../types.ts'
 import type { SqlDriver } from './types.ts'
@@ -56,26 +56,6 @@ export interface SqlVFSOptions {
   root?: string
   /** Whether closing the mount closes `driver`; a passed driver is borrowed by default. */
   ownsDriver?: boolean
-}
-
-// The usages of the mounts on one driver, by limit. Each counts every file
-// of the database, so mounts with one limit count against one usage and
-// their writes together stay within it.
-const shared = new WeakMap<SqlDriver, Map<number, StorageUsage>>()
-
-function sharedUsage(
-  name: string,
-  driver: SqlDriver,
-  capacity: number | string | null,
-): StorageUsage | null {
-  const usage = storageUsage(name, capacity)
-  if (usage === null) return null
-  const byLimit = shared.get(driver) ?? new Map<number, StorageUsage>()
-  shared.set(driver, byLimit)
-  const known = byLimit.get(usage.limit)
-  if (known !== undefined) return known
-  byLimit.set(usage.limit, usage)
-  return usage
 }
 
 /**

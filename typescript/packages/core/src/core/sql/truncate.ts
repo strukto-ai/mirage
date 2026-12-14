@@ -18,7 +18,15 @@ import { VFSName, type PathSpec } from '../../types.ts'
 import { FILE } from './constants.ts'
 import { cutBytes } from './data.ts'
 import { makeNode, nowStamp, resizedFrom } from './inode.ts'
-import { checkDestParents, checkWriteTarget, leaf, parentRef, target, walk } from './path.ts'
+import {
+  checkArchivePath,
+  checkDestParents,
+  checkWriteTarget,
+  leaf,
+  parentRef,
+  target,
+  walk,
+} from './path.ts'
 import { landFresh } from './write.ts'
 
 /**
@@ -35,6 +43,7 @@ export async function truncate(
   const timer = startOp()
   const w = await walk(accessor, path)
   checkDestParents(w, path)
+  checkArchivePath(accessor, w, path)
   checkWriteTarget(w, path)
   const node = target(w)
   if (node === null) {
