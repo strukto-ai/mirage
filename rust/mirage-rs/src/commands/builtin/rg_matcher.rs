@@ -2877,6 +2877,15 @@ mod tests {
                 },
                 Some((vec!["needled"], false)),
             ),
+            (
+                "alphafoo|alphabar",
+                rg_matcher::Options {
+                    ignore_case: true,
+                    whole_word: true,
+                    ..Default::default()
+                },
+                Some((vec!["alphafoo", "alphabar"], true)),
+            ),
             ("(?i:alpha|.*)", rg_matcher::Options::default(), None),
             ("(?i:alphaΣ)", rg_matcher::Options::default(), None),
             (r"(?i-u:alpha\xFF)", rg_matcher::Options::default(), None),

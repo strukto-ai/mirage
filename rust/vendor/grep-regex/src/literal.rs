@@ -67,11 +67,11 @@ pub(crate) fn lookup_prefixes(hir: &Hir, word: bool) -> Option<(Vec<String>, boo
                     texts.push(piece.to_owned());
                 }
             }
-            if let Some(prefix) = shared_lookup_prefix(&texts) {
-                // Classes that the case fold freed from the budget spell out
-                // one term per member; their shared prefix asks once.
+            // Classes that the case fold freed from the budget spell out one
+            // term per member; their shared prefix asks once. Whole words
+            // stay whole, since a word search can answer them.
+            if let Some(prefix) = shared_lookup_prefix(&texts).filter(|_| !whole_word) {
                 texts = vec![prefix];
-                whole_word = false;
             }
         } else if ascii {
             let mut folded = Vec::new();
