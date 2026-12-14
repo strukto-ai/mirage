@@ -376,7 +376,7 @@ run_case() {
     return 1
   fi
 
-  local shell_args=(shell -w "$wsid")
+  local workspace_args=(-w "$wsid")
   session_id=$(jq -r '.session_id // empty' <<<"$world_json")
   if [ -n "$session_id" ]; then
     if ! $cli workspace session create -w "$wsid" -s "$session_id" \
@@ -385,33 +385,30 @@ run_case() {
       $cli workspace delete "$wsid" >/dev/null 2>&1 </dev/null || true
       return 1
     fi
-    shell_args+=(--session "$session_id")
+    workspace_args+=(--session "$session_id")
   fi
 
-  # Seed declared mount files through the shell (cat reads the piped
-  # stdin, the redirect writes the mount). A nested seed name needs its
-  # parent first: the redirect refuses a missing directory, and it
-  # refuses silently here, which reads as a file that was never
-  # declared (run.py and run.ts mkdir the parent the same way).
-  local prefix name quoted_path quoted_parent ok=0
-  while IFS=$'\t' read -r prefix name; do
-    [ -n "$prefix" ] || continue
-    quoted_path=$(jq -nr --arg path "$prefix/$name" '$path | @sh')
-    case "$name" in
-      */*)
-        quoted_parent=$(jq -nr --arg path "$prefix/${name%/*}" '$path | @sh')
-        $cli "${shell_args[@]}" -c "mkdir -p $quoted_parent" \
-          >/dev/null </dev/null || return 1
-        ;;
-    esac
-    jq -j --arg p "$prefix" --arg n "$name" \
-      '.world.mounts[$p].files[$n]' <<<"$case_json" \
-      | $cli "${shell_args[@]}" -c "cat > $quoted_path" >/dev/null || return 1
-  done < <(jq -r '(.world.mounts // {}) | to_entries[]
-                  | .key as $p | (.value.files // {}) | keys[]
-                  | [$p, .] | @tsv' <<<"$case_json")
+  # One CLI call seeds the workspace and creates missing parents. Keep the
+  # contents in JSON so empty files and trailing newlines survive together.
+  local files
+  if ! files=$(jq -c '[
+    (.mounts // {} | to_entries[]) as $mount
+    | ($mount.value.files // {}) as $files | ($files | keys[]) as $name
+    | {path: (($mount.key | rtrimstr("/")) + "/" + $name), content: $files[$name]}
+  ]' <<<"$world_json"); then
+    failures+=("$case_id: invalid mount files")
+    $cli workspace delete "$wsid" >/dev/null 2>&1 </dev/null || true
+    return 1
+  fi
+  if [ "$files" != '[]' ] && ! $cli workspace tools write "${workspace_args[@]}" \
+      --files - <<<"$files" >"$work/seed.out" 2>&1; then
+    failures+=("$case_id: seed failed: $(head -c 300 "$work/seed.out")")
+    $cli workspace delete "$wsid" >/dev/null 2>&1 </dev/null || true
+    return 1
+  fi
 
-  local steps step index=0 branches k sid
+  local shell_args=(shell "${workspace_args[@]}")
+  local steps step index=0 branches k sid ok=0
   steps=$(jq -c '.steps[]' <<<"$case_json")
   while IFS= read -r step; do
     if jq -e 'has("parallel")' >/dev/null <<<"$step"; then
@@ -499,7 +496,6 @@ run_host() {
 
   local file suite suite_json requires unmet only claim granted
   while IFS= read -r file <&3; do
-    suite_json=$(cat "$SUITE_DIR/$file")
     suite="${file%.json}"
     if [ "${#ONLY_SUITES[@]}" -gt 0 ]; then
       local picked=0
@@ -526,6 +522,7 @@ run_host() {
       fi
       continue
     fi
+    suite_json=$(cat "$SUITE_DIR/$file")
     requires=$(jq -r --arg h "$host" \
       '(.requires // []) | if type == "array" then . else (.[$h] // []) end | .[]' \
       <<<"$suite_json")

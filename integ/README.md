@@ -503,17 +503,24 @@ After a change under `rust/` the bootstrap also builds `mirage._rs` once,
 behind the wasm modules it compiles on the same change, so the jobs that wait
 on it restore that build instead of compiling it in each.
 
-The shared shards (three Python, two TypeScript, whose targets run faster)
-still run every eligible target once with four processes each; only the six
-shared-contract targets select fewer cases,
-and a pull request that runs `Shared backends full` leaves them out
+The shared shards (three Python, two TypeScript) run every eligible target
+once with four processes per shard. A pull request that runs
+`Shared backends full` leaves its six targets out of the shared shards
 (`shard.py --skip-targets`).
-`ci/shard_seconds.json` uses successful target timings from run 41797128971:
-focused coverage for those six backends, full coverage for every other target.
-The scheduler balances the shared fake launcher's load and the worker pool's
-predicted finish time. Targets keep their complete ordered case sequence;
-only their shard placement and launch order change. Timing replay is a
-scheduling estimate, not a measured end-to-end improvement.
+Otherwise those six run the focused contract. Every other target runs its
+full set of cases.
+
+The scheduler uses `ci/shard_seconds.json` to balance the fake server load
+and the worker pool's predicted finish time. After placing targets, it groups
+up to four adjacent independent targets measured at 20 seconds or less into
+one process. They share imports and corpus validation. Each keeps its own
+workspace and ordered cases. A batch reports one combined time, and parity
+reads the target name from each result row.
+
+The TiDB job runs both hosts in the background while the event tests use
+their own services. One Simworld process serves the six endpoints in
+`ci/events-fakes.json`. The event runner checks independent backends in
+parallel and keeps each backend's mutations and delivery checks in order.
 
 Two Cloudflare jobs each run two isolated workers. Google Drive runs alongside
 RAM and Google Drive folder alongside the remaining targets. Both jobs reuse
@@ -530,8 +537,10 @@ and `sandbox/mounts`, which mounts fixed paths in their shared Docker container.
 The `integ/runtime/**` filter covers the driver; the gate selftest checks its
 overlap, exact suite coverage, database and mount serialization, duplicate
 launch detection and failure propagation.
-The runtime suites run as nine jobs, split at whole-suite boundaries by
-each suite's measured time; the last takes every suite no other names.
+The runtime suites run in seven jobs, split at whole-suite boundaries by
+each suite's measured time. The last takes every suite no other job names.
+The CLI runner seeds each workspace with one `workspace tools write --files`
+call before running the case's shell commands.
 Both SDK hosts and both CLI daemons keep every existing runtime/backend
 combination, including fresh-interpreter cases and the oldest supported
 Pyodide check. The suite partition gate rejects missing, duplicate and unknown

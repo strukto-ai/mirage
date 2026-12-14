@@ -1917,9 +1917,8 @@ def _claim(suite: str, place: int, case: dict[str, Any]) -> bool:
     Alone, it runs every case. Beside others, the first to make the
     case's directory in the folder they share does, and a helper asks
     only for a case that stands alone, which leaves the rest to the
-    driver it helps, one at a time as before. The directory carries the
-    case's place in its suite, since a suite may list one id twice
-    (policy/cached_reads does) and each still runs.
+    driver it helps, one at a time as before. The directory includes
+    the case's position so distinct entries with the same id still run.
 
     Args:
         suite (str): the suite's name.
@@ -2163,12 +2162,12 @@ async def main() -> int:
     passed = failed = skipped = 0
     failures: list[str] = []
     for path in sorted(SUITE_DIR.rglob("*.json")):
-        suite = json.loads(path.read_text())
         name = path.relative_to(SUITE_DIR).with_suffix("").as_posix()
         if only and not any(
             name == o or name.startswith(f"{o}/") for o in only
         ):
             continue
+        suite = json.loads(path.read_text())
         requires = suite.get("requires", {})
         if isinstance(requires, list):
             host_requires = requires

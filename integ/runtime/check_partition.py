@@ -84,10 +84,20 @@ def workflow() -> tuple[str, list[str], dict[str, str], str]:
 
 def check() -> tuple[list[str], dict[str, str], dict[str, list[str]], str]:
     """Prove each suite occurs once across the workflow's legs."""
-    names = sorted(
-        str(path.relative_to(ROOT / "integ/runtime").with_suffix(""))
-        for path in (ROOT / "integ/runtime").rglob("*.json")
-    )
+    root = ROOT / "integ/runtime"
+    names = []
+    for path in root.rglob("*.json"):
+        name = path.relative_to(root).with_suffix("").as_posix()
+        names.append(name)
+        seen: set[str] = set()
+        for case in json.loads(path.read_text())["cases"]:
+            key = json.dumps(case, sort_keys=True)
+            if key in seen:
+                raise ValueError(
+                    f"duplicate runtime case: {name}/{case['id']}"
+                )
+            seen.add(key)
+    names.sort()
     if any(
         re.fullmatch(r"[a-z0-9_+]+/[a-z0-9_+]+", name) is None
         for name in names

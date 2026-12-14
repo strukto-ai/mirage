@@ -1036,14 +1036,15 @@ def selftest_fake_ports() -> None:
         not shared,
         f"{shared}",
     )
-    pinned = json.loads((ROOT / "ci" / "fakes.json").read_text())
     clashes = [
         f"{name} defaults to {port}, which CI pins for {other}"
-        for name, port in defaults.items()
-        for other, arm in pinned.items()
+        for config in ("fakes.json", "events-fakes.json")
+        for other, arm in json.loads(
+            (ROOT / "ci" / config).read_text()
+        ).items()
         if isinstance(arm, dict)
-        and arm.get("port") == port
-        and other.replace("-", "_") != name
+        for name, port in defaults.items()
+        if arm.get("port") == port and other.replace("-", "_") != name
     ]
     workflow = (
         ROOT.parent / ".github" / "workflows" / "test_integ.yml"
@@ -1906,10 +1907,71 @@ def selftest_typescript_gates(require: bool) -> None:
     )
 
 
+def selftest_short_batches() -> None:
+    """Only adjacent, measured, independent targets can share a process."""
+    manifest = {
+        "services": {"one-world": {"shared": True}},
+        "targets": [
+            {"id": "long"},
+            *({"id": name} for name in "abcdef"),
+            {"id": "alone", "exclusive": True},
+            {"id": "permissions", "non_root": True},
+            {"id": "flags", "node_flags": ["--expose-gc"]},
+            {"id": "shared", "service": "one-world"},
+            {"id": "new"},
+        ],
+    }
+    measured = {t["id"]: 10 for t in manifest["targets"] if t["id"] != "new"}
+    measured.update(long=21, a=20)
+    items = [([name], measured[name]) for name in "abcdef"]
+    batches = shard.batch_short_targets(manifest, items, measured)
+    check(
+        "shard: bound short batches and sum their weights",
+        batches == [(list("abcd"), 50), (list("ef"), 20)],
+        repr(batches),
+    )
+    for names in (
+        ["long"],
+        ["alone"],
+        ["permissions"],
+        ["flags"],
+        ["shared"],
+        ["new"],
+        ["c", "d"],
+    ):
+        items = [(["a"], 20), (names, measured.get(names[0], 1)), (["b"], 10)]
+        check(
+            f"shard: leave {' '.join(names)} in its own process",
+            shard.batch_short_targets(manifest, items, measured) == items,
+        )
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        probe = [
+            sys.executable,
+            "-c",
+            "import json, sys; from pathlib import Path; "
+            "Path(sys.argv[-1]).write_text(json.dumps(sys.argv[1:-1])); "
+            "sys.exit(1)",
+            "--strict",
+        ]
+        ids, code, _, _ = shard.run_item(["a", "b"], probe, root, root)
+        emit = root / "a.json"
+        check(
+            "shard: a batch forwards every target, one emit and a failing exit",
+            ids == ["a", "b"]
+            and code == 1
+            and emit.is_file()
+            and json.loads(emit.read_text())
+            == ["--strict", "--target", "a", "--target", "b", "--emit"],
+            repr((ids, code)),
+        )
+
+
 def selftest_shard() -> None:
     """The shard jobs run every target of their facets once, and nothing
     else: a facet that puts no target into the split, a target the host
     cannot run, or a service another job provisions must not ride it."""
+    selftest_short_batches()
     items = [
         ([str(i)], weight)
         for i, weight in enumerate([9, 6, 4, 6, 6, 4, 1, 10, 8, 7, 6, 3])
@@ -2087,6 +2149,18 @@ def selftest_shard() -> None:
             == sorted(set(ran) - harness.SHARED_TARGETS),
             f"{sorted({i for ids, _ in left for i in ids} ^ set(ran))}",
         )
+        for scope, selected in (("focused", items), ("full", left)):
+            parts = shard.split(
+                selected, 3 if host == "python" else 2, 4, shared
+            )
+            for index, part in enumerate(parts):
+                batches = shard.batch_short_targets(manifest, part, seconds)
+                check(
+                    f"shard ({host}, {scope}, {index}): batches preserve target order",
+                    [i for ids, _ in batches for i in ids]
+                    == [i for ids, _ in part for i in ids],
+                    repr(batches),
+                )
     check(
         "shard: a browser-only target is not split onto the python host",
         "opfs"
