@@ -18,6 +18,82 @@ TypeScript names methods and arguments in camelCase (`files_containing` is
 `filesContaining`). The examples extend `NotesVFS` from
 [Adding a New VFS](/home/setup/vfs/new#write-one), mounted at `/notes`.
 
+### `search_files`
+
+Use this hook when a database can look up several terms together. For example,
+`rg -i 'transcript|reconciliation' /notes` sends both complete literals in
+one call for `/notes`. A backend can combine them with `OR`. Mirage checks
+the original pattern and prints results in traversal order, even if the
+index returns them in relevance order.
+
+Keep the built-in commands when mounting this VFS beside or inside another
+mount. Mirage handles flags, operand order and nested mounts. Each backend
+only answers for its own paths.
+
+<Tabs>
+  <Tab title="Python" icon="/images/python-logo.svg">
+    ```python
+    from collections.abc import AsyncIterator
+    from mirage import FileEntry, PathSpec
+
+    def search_files(
+        self,
+        scope: PathSpec,
+        *,
+        texts: tuple[str, ...],
+        whole_word: bool,
+        ignore_case: bool,
+        inline_bytes: int,
+    ) -> AsyncIterator[FileEntry] | None:
+        if not self.index.supports(texts, ignore_case=ignore_case):
+            return None
+        return self.index.candidates(scope, texts, ignore_case, inline_bytes)
+    ```
+  </Tab>
+  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
+    ```typescript
+    import type { BaseVFS, FileEntry, PathSpec } from '@struktoai/mirage-node'
+
+    override searchFiles(
+      scope: PathSpec,
+      { texts, ignoreCase, inlineBytes }: Parameters<BaseVFS['searchFiles']>[1],
+    ): AsyncIterable<FileEntry> | null {
+      if (!this.index.supports(texts, ignoreCase)) return null
+      return this.index.candidates(scope, texts, ignoreCase, inlineBytes)
+    }
+    ```
+  </Tab>
+</Tabs>
+
+Here `index` is your service client. Its cursor yields `FileEntry` rows.
+A backend that can always answer may implement the hook as an async
+generator. A backend that needs to check its index first can return the
+iterator or decline, either directly or asynchronously.
+The [Python SQLite adapter](https://github.com/strukto-ai/mirage/blob/main/python/tests/commands/builtin/generic_bind/test_search_files.py)
+and [TypeScript SQLite adapter](https://github.com/strukto-ai/mirage/blob/main/typescript/packages/core/src/commands/builtin/generic_bind/search_files.test.ts)
+show the full query and cursor.
+
+- Supply the mounted `path` for every possible match under `scope`.
+  Include optional `stat` and complete `content` bytes to avoid fetching
+  them again. You can also return parent directories with only their stat.
+- The sum of content lengths must fit `inline_bytes`. After that, continue
+  returning paths and metadata. A ranked top-K result can hide matches.
+- A substring search can answer `whole_word` queries because Mirage checks
+  word boundaries. For `ignore_case`, include Unicode simple case variants
+  such as `ſ` for `s` and `K` for `k`. Include files that may match after
+  decoding, such as UTF-16 text with a byte-order mark.
+- Decline before streaming if the index cannot give a complete answer.
+  Mirage can then try `files_containing` or walk the tree. An empty
+  stream means zero candidates. Raise on a failed cursor.
+
+Set `search_covers_tree = True` (`searchCoversTree = true`) only when
+the index covers every regular file and skipping other paths preserves
+ordering, access errors and ignore rules. This lets Mirage skip the
+listing for a single explicit directory when safe. Filters, policies,
+nested mounts or a query that needs nonmatching files can still require a
+walk. Without this guarantee, Mirage can reuse returned bytes and metadata
+while checking other paths normally.
+
 ### `files_containing`
 
 Return every file under the folder that could match. Extra candidates cost a
@@ -288,6 +364,20 @@ How many files are inside `path`, or `None` when Mirage could not count them. Ty
 With this example, `diff -r /notes /backup` on a folder of 150 pages prints
 `diff: more than 100 pages; narrow the path` and exits 2, diff's status for
 trouble, since 1 would say the trees differ.
+
+## `search_limit`
+
+A VFS can set `search_limit` (`searchLimit`) to cap candidates from
+`search_files` separately. For example, `walk_limit = 0` with
+`search_limit = 500` permits up to 500 indexed candidates and refuses
+an unsupported recursive search such as `grep -rv needle /notes` before
+listing that directory. An explicitly named file remains readable.
+On overflow, the command keeps earlier output, reports the limit and exits 2.
+
+By default indexed candidates share `walk_limit`. An explicit command,
+workspace, mount or session walk limit takes precedence over both backend
+defaults. A zero backend walk limit also affects other walks, including
+`find` and `ls -R`.
 
 ## `walk_limit`
 

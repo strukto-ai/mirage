@@ -28,6 +28,7 @@ const wc: CommandFn = async (_accessor, paths, texts, ctx) => {
     files.answers('line_count') ? files.lineCount : undefined,
     fileSize(files, ctx),
     statSize(files),
+    files.readMany,
   )
 }
 

@@ -90,6 +90,7 @@ if TYPE_CHECKING:
         ContentType,
         DriftPolicy,
         FileEntry,
+        FileRead,
         FileStat,
         FileType,
         Limit,
@@ -149,6 +150,7 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
     ),
     "mirage.types": (
         "FileEntry",
+        "FileRead",
         "FileStat",
         "MountBackend",
         "MountMode",
@@ -251,6 +253,7 @@ __all__ = [
     "Deny",
     "ExecutionNode",
     "FileEntry",
+    "FileRead",
     "FileStat",
     "FuseManager",
     "Policy",

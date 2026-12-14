@@ -19,6 +19,10 @@ and restoring access permits a new invocation. Control-file hooks and retained
 handle steps are SDK-only fixtures, so the CLI/daemon runner skips them. Retained
 metadata is checked before and after unlink, hide and stat-hook refusal.
 
+`indexed.json` runs the built-in commands over a custom VFS with grouped search
+and batched reads. It checks mixed and nested mounts, backend calls, candidate
+limits, access checks, line windows, filtered walks and archive contents.
+
 `shortcuts.json` exercises native head, tail, line count, checksum, search and
 follow operations with no hooks, then checks cold and warm reads under separately
 registered pre- and post-VFS hooks. Recursive search includes inverse matches and

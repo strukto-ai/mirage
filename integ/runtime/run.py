@@ -39,13 +39,14 @@ import tempfile  # noqa: E402
 import traceback  # noqa: E402
 import uuid  # noqa: E402
 import weakref  # noqa: E402
-from collections.abc import AsyncIterator  # noqa: E402
+from collections.abc import AsyncIterator, Sequence  # noqa: E402
 from typing import Any, TextIO  # noqa: E402
 from urllib.parse import quote  # noqa: E402
 
 from mirage import (  # noqa: E402
     EXTERNAL_COMMANDS,
     FileEntry,
+    FileRead,
     MountMode,
     ProcessExecutorMixin,
     Workspace,
@@ -112,7 +113,16 @@ HELPER = os.environ.get("INTEG_RUNTIME_HELPER") == "1"
 # database and a machine's files are every case's. Mirrors run.ts
 # OWN_STORES.
 OWN_STORES = frozenset(
-    {"ram", "shortcuts", "sizeless", "disk", "ssh", "redis", "gdrive"}
+    {
+        "ram",
+        "shortcuts",
+        "indexed",
+        "sizeless",
+        "disk",
+        "ssh",
+        "redis",
+        "gdrive",
+    }
 )
 # What a case's `backends` entry needs on this host before it can run.
 BACKEND_REQUIRES: dict[str, list[str]] = {
@@ -800,24 +810,6 @@ class ShortcutRAMVFS(RAMVFS):
     async def checksum(self, path: PathSpec, algorithm: str) -> str:
         return hashlib.new(algorithm, self._body("checksum", path)).hexdigest()
 
-    async def search_files(
-        self, scope: PathSpec, **kwargs: Any
-    ) -> AsyncIterator[FileEntry] | None:
-        if len(kwargs["texts"]) < 2:
-            return None
-        self.asked.append("search_files")
-        return self._candidates(scope, kwargs["inline_bytes"])
-
-    async def _candidates(
-        self, scope: PathSpec, remaining: int
-    ) -> AsyncIterator[FileEntry]:
-        prefix = scope.mount_path.rstrip("/") + "/"
-        for key, body in self._store.files.items():
-            if key.startswith(prefix):
-                content = body if len(body) <= remaining else None
-                remaining -= len(content or b"")
-                yield FileEntry(mounted_path(scope, key), content=content)
-
     async def files_containing(
         self, path: PathSpec, text: str, *, whole_word: bool, ignore_case: bool
     ) -> list[PathSpec]:
@@ -849,11 +841,101 @@ class ShortcutRAMVFS(RAMVFS):
         return stream()
 
 
+class IndexedRAMVFS(RAMVFS):
+    """A complete index with no legacy file or line search shortcuts."""
+
+    search_covers_tree = True
+
+    def __init__(self, spec: dict[str, Any]) -> None:
+        super().__init__()
+        self.walk_limit = spec.get("walk_limit", self.walk_limit)
+        self.search_limit = spec.get("search_limit")
+        self.asked: list[str] = []
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        if path.mount_path in self._store.files:
+            self.asked.append(f"stat {path.virtual}")
+        return await super().stat(path)
+
+    async def readdir(self, path: PathSpec) -> list[FileStat]:
+        self.asked.append(f"readdir {path.virtual}")
+        return await super().readdir(path)
+
+    async def read_tree(
+        self, path: PathSpec, limit: int | None = None
+    ) -> dict[str, FileStat] | None:
+        self.asked.append(f"read_tree {path.virtual}")
+        return await super().read_tree(path, limit)
+
+    async def read_many(
+        self,
+        paths: Sequence[PathSpec],
+        *,
+        first_lines: int | None = None,
+        last_lines: int | None = None,
+    ) -> AsyncIterator[FileRead]:
+        window = ""
+        if first_lines is not None:
+            window = f" first_lines={first_lines}"
+        if last_lines is not None:
+            window = f" last_lines={last_lines}"
+        names = " ".join(path.virtual for path in paths)
+        self.asked.append(f"read_many{window} {names}")
+        for path in reversed(paths):
+            data = self._store.files.get(path.mount_path)
+            if data is None:
+                continue
+            if first_lines is not None:
+                data = b"".join(data.splitlines(keepends=True)[:first_lines])
+            if last_lines is not None:
+                data = b"".join(data.splitlines(keepends=True)[-last_lines:])
+            yield FileRead(path, data, await super().stat(path))
+
+    def search_files(
+        self,
+        scope: PathSpec,
+        *,
+        texts: tuple[str, ...],
+        ignore_case: bool,
+        whole_word: bool,
+        inline_bytes: int,
+    ) -> AsyncIterator[FileEntry] | None:
+        flags = ("i" if ignore_case else "") + ("w" if whole_word else "")
+        mode = f" -{flags}" if flags else ""
+        self.asked.append(
+            f"search_files {scope.virtual}{mode} {'|'.join(texts)}"
+        )
+        if any(len(text) < 3 for text in texts):
+            return None
+        terms = tuple(t.casefold() if ignore_case else t for t in texts)
+        return self._candidates(scope, terms, ignore_case, inline_bytes)
+
+    async def _candidates(
+        self,
+        scope: PathSpec,
+        terms: tuple[str, ...],
+        ignore_case: bool,
+        remaining: int,
+    ) -> AsyncIterator[FileEntry]:
+        prefix = scope.mount_path.rstrip("/") + "/"
+        for key, data in self._store.files.items():
+            if not key.startswith(prefix):
+                continue
+            body = data.decode()
+            if ignore_case:
+                body = body.casefold()
+            if any(term in body for term in terms):
+                path = mounted_path(scope, key)
+                content = data if len(data) <= remaining else None
+                remaining -= len(content or b"")
+                yield FileEntry(path, await super().stat(path), content)
+
+
 def _native_calls(ws: Workspace) -> list[str]:
     return [
         name
         for entry in ws.mounts()
-        if isinstance(entry.vfs, ShortcutRAMVFS)
+        if isinstance(entry.vfs, (ShortcutRAMVFS, IndexedRAMVFS))
         for name in entry.vfs.asked
     ]
 
@@ -928,6 +1010,8 @@ async def _build_vfs(spec: dict[str, Any], run_id: str) -> Any:
     kind = spec["vfs"]
     if kind == "shortcuts":
         return ShortcutRAMVFS(spec.get("search_covers_tree", False))
+    if kind == "indexed":
+        return IndexedRAMVFS(spec)
     if kind == "sizeless":
         return SizelessRAMVFS()
     if kind == "ram":
@@ -1068,7 +1152,14 @@ async def _build_workspace(world: dict[str, Any], run_id: str) -> Workspace:
             (vfs, mode, guards) if guards or "mode" in spec else vfs
         )
         for name, content in spec.get("files", {}).items():
-            seeds.append((prefix, name, content.encode()))
+            if isinstance(vfs, IndexedRAMVFS):
+                # Seed the parent store before a nested mount shadows its keys.
+                path = PathSpec.from_str_path(f"/{name}")
+                if "/" in name:
+                    await vfs.mkdir(path.parent, parents=True)
+                await vfs.write(path, content.encode())
+            else:
+                seeds.append((prefix, name, content.encode()))
     # A `<backend>+cache` variant serves repeat reads from the file
     # cache, which a workspace keeps only when its config asks for one.
     kwargs: dict[str, Any] = {"cache": CacheConfig()}

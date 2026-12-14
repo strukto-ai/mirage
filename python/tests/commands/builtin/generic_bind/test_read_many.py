@@ -1,0 +1,193 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+from collections.abc import AsyncIterator, Sequence
+
+import pytest
+
+from mirage.errors.fs import enoent
+from mirage.types import FileRead, FileStat, FileType, PathSpec
+from mirage.vfs.base import BaseVFS
+from mirage.workspace import Workspace
+
+pytestmark = pytest.mark.asyncio
+
+FILES = {"a": b"one\ntwo\n", "b": b"three\nfour", "empty": b""}
+
+
+class GroupedVFS(BaseVFS):
+    name = "documents"
+
+    def __init__(self, issue: str = "") -> None:
+        super().__init__()
+        self.issue = issue
+        self.reads: list[str] = []
+        self.stats: list[str] = []
+        self.groups: list[tuple[list[str], int | None, int | None]] = []
+        self.closed = 0
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        key = path.vfs_path
+        self.stats.append(key)
+        if not key:
+            return FileStat(name="/", type=FileType.DIRECTORY)
+        if key not in FILES:
+            raise enoent(path)
+        return FileStat(name=key, type=FileType.FILE, size=len(FILES[key]))
+
+    async def readdir(self, path: PathSpec) -> list[FileStat]:
+        if path.vfs_path:
+            raise enoent(path)
+        return [
+            FileStat(name=key, type=FileType.FILE, size=len(data))
+            for key, data in FILES.items()
+        ]
+
+    async def read(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> bytes:
+        self.reads.append(path.vfs_path)
+        return FILES[path.vfs_path][offset:][:size]
+
+    async def read_many(
+        self,
+        paths: Sequence[PathSpec],
+        *,
+        first_lines: int | None = None,
+        last_lines: int | None = None,
+    ) -> AsyncIterator[FileRead] | None:
+        self.groups.append(
+            ([p.vfs_path for p in paths], first_lines, last_lines)
+        )
+        if self.issue == "decline":
+            return None
+
+        async def rows() -> AsyncIterator[FileRead]:
+            try:
+                for path in reversed(paths):
+                    key = path.vfs_path
+                    if key not in FILES:
+                        continue
+                    data = FILES[key]
+                    lines = data.splitlines(keepends=True)
+                    if first_lines is not None:
+                        data = b"".join(lines[:first_lines])
+                    if last_lines is not None:
+                        data = b"".join(lines[-last_lines:])
+                    if key == "b":
+                        if self.issue == "omit":
+                            continue
+                        if self.issue == "duplicate":
+                            yield FileRead(path, b"wrong")
+                        if self.issue == "fail":
+                            raise enoent(path)
+                        if self.issue == "oversize":
+                            data = b"x" * ((1 << 20) + 1)
+                        yield FileRead(path, data)
+                    else:
+                        stat = FileStat(
+                            name=key,
+                            type=FileType.FILE,
+                            size=len(FILES[key]),
+                        )
+                        yield FileRead(path, data, stat)
+            finally:
+                self.closed += 1
+
+        return rows()
+
+
+async def _run(vfs: GroupedVFS, line: str) -> tuple[str, str, int]:
+    workspace = Workspace({"/db": vfs})
+    try:
+        result = await workspace.shell(line)
+        return (
+            await result.stdout_str(),
+            await result.stderr_str(),
+            result.exit_code,
+        )
+    finally:
+        await workspace.close()
+
+
+@pytest.mark.parametrize(
+    ("command", "first", "last", "output"),
+    [
+        ("cat", None, None, "one\ntwo\nthree\nfourone\ntwo\n"),
+        ("head -qn 1", 1, None, "one\nthree\none\n"),
+        ("tail -qn 1", None, 1, "two\nfourtwo\n"),
+        ("wc -l", None, None, " 2 /db/a\n 1 /db/b\n 2 /db/a\n 5 total\n"),
+    ],
+)
+async def test_grouped_reads(
+    command: str, first: int | None, last: int | None, output: str
+) -> None:
+    vfs = GroupedVFS()
+    result = await _run(vfs, f"{command} /db/a /db/b /db/a")
+    assert result == (output, "", 0)
+    assert vfs.groups == [(["a", "b"], first, last)]
+    assert not vfs.reads and not vfs.stats and vfs.closed == 1
+
+
+@pytest.mark.parametrize(
+    "issue", ["omit", "duplicate", "oversize", "decline", "fail"]
+)
+async def test_dropped_rows_fall_back(issue: str) -> None:
+    vfs = GroupedVFS(issue)
+    result = await _run(vfs, "cat /db/b /db/a /db/empty")
+    assert result == ("three\nfourone\ntwo\n", "", 0)
+    assert "b" in vfs.reads
+    assert ("a" in vfs.reads) == (issue in {"decline", "fail"})
+    assert vfs.closed == int(issue != "decline")
+
+
+async def test_missing_path_and_declined_window() -> None:
+    vfs = GroupedVFS("omit")
+    result = await _run(vfs, "head -qn 1 /db/a /db/missing /db/b")
+    assert result[0] == "one\nthree\n"
+    assert "/db/missing" in result[1] and result[2] == 1
+    assert vfs.reads == ["b"]
+
+
+async def test_only_line_windows_use_the_group() -> None:
+    vfs = GroupedVFS()
+    result = await _run(
+        vfs, "head -n 1 /db/a; tail -n +1 /db/a; head -c 2 /db/a; cat /db/a"
+    )
+    assert result == ("one\none\ntwo\nonone\ntwo\n", "", 0)
+    assert vfs.groups == [(["a"], 1, None), (["a"], None, None)]
+    assert vfs.reads == ["a", "a"]
+
+
+class CountingVFS(GroupedVFS):
+    async def line_count(self, path: PathSpec) -> int:
+        return FILES[path.vfs_path].count(b"\n")
+
+
+@pytest.mark.parametrize(
+    ("command", "output", "code"),
+    [
+        ("wc -l /db/a", "2 /db/a\n", 0),
+        ("wc -c /db/a", "8 /db/a\n", 0),
+        ("wc --total=BAD /db/a", "", 1),
+        ("wc --files0-from=/db/a /db/b", "", 1),
+    ],
+)
+async def test_wc_uses_no_file_bodies(
+    command: str, output: str, code: int
+) -> None:
+    vfs = CountingVFS()
+    result = await _run(vfs, command)
+    assert (result[0], result[2]) == (output, code)
+    assert not vfs.groups and not vfs.reads

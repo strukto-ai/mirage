@@ -16,7 +16,7 @@ import { readFileSync } from 'node:fs'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
 import { enoent } from '../../../errors/fs.ts'
-import { type FileEntry, FileStat, FileType, type PathSpec } from '../../../types.ts'
+import { type FileEntry, FileStat, FileType, Limit, type PathSpec } from '../../../types.ts'
 import { mountedPath, normalize } from '../../../utils/key_prefix.ts'
 import { BaseVFS } from '../../../vfs/base.ts'
 import type { Handed } from '../../../vfs/types.ts'
@@ -25,6 +25,8 @@ import { Workspace } from '../../../workspace/workspace/workspace.ts'
 interface Fixture {
   documents: Record<'a' | 'child/b' | 'other', string>
   unrelated: number
+  decoy: string
+  literals: [string, string[]][]
   setupSql: string[]
   indexSql: string
   rankSql: string
@@ -76,7 +78,7 @@ class SQLiteVFS extends BaseVFS {
     for (const [key, body] of Object.entries(FIXTURE.documents)) insert.run(key, body)
     if (wide === true) {
       for (let i = 0; i < FIXTURE.unrelated; i++) {
-        insert.run(`unrelated-${String(i)}`, 'meeting minutes\n')
+        insert.run(`unrelated-${String(i)}`, FIXTURE.decoy)
       }
     }
     if (ignore === true) insert.run('.rgignore', 'child/\n')
@@ -152,14 +154,8 @@ class IndexedSQLiteVFS extends SQLiteVFS {
 
   override searchFiles(
     scope: PathSpec,
-    options: Record<string, unknown>,
+    { texts, ignoreCase, wholeWord, inlineBytes }: Parameters<BaseVFS['searchFiles']>[1],
   ): Promise<AsyncIterable<FileEntry> | null> {
-    const { texts, ignoreCase, wholeWord, inlineBytes } = options as {
-      texts: readonly string[]
-      ignoreCase: boolean
-      wholeWord: boolean
-      inlineBytes: number
-    }
     this.searches.push([scope.virtual, texts, ignoreCase, wholeWord])
     if (this.options.decline === true || texts.some((text) => text.length < 3)) {
       return Promise.resolve(null)
@@ -181,7 +177,12 @@ class IndexedSQLiteVFS extends SQLiteVFS {
         normalize(scope.vfsPath),
       ) as Iterable<SearchRow>
       let first = true
+      let parent = DIRECTORIES.get('child')
       for (const { path, size, content } of rows) {
+        if (parent !== undefined && !scope.vfsPath && path.startsWith('child/')) {
+          yield { path: mountedPath(scope, '/child'), stat: parent }
+          parent = undefined
+        }
         if (this.options.fail === true && !first) throw new Error('search cursor failed')
         first = false
         let data: Uint8Array | undefined
@@ -275,10 +276,14 @@ describe('grouped search through Workspace.shell', () => {
       name !== 'column',
       name === 'column' || name === 'word',
     ])
-    expect(terms).toHaveLength(name === 'rg' || name === 'grepAlternatives' ? 2 : 1)
+    expect(terms).toEqual(
+      name === 'rg' || name === 'grepAlternatives'
+        ? ['transcript', 'reconciliation']
+        : ['transcript'],
+    )
     expect(db.selects).toEqual([FIXTURE.rankSql])
     expect([db.listings, db.reads, db.legacy]).toEqual([[], [], []])
-    expect(db.stats.filter((key) => !DIRECTORIES.has(key))).toEqual([])
+    expect(db.stats.filter((key) => key !== '')).toEqual([])
     expect(db.activeCursors).toBe(0)
     if (name === 'rg') {
       expect(db.yielded).toEqual(['child/b', 'a'])
@@ -286,6 +291,48 @@ describe('grouped search through Workspace.shell', () => {
       expect(ordinary.reads).toHaveLength(Object.keys(FIXTURE.documents).length + FIXTURE.unrelated)
     }
   })
+
+  it.each([true, false])(
+    'keeps explicit walk bounds with searchLimit (override %s)',
+    async (override) => {
+      const db = new IndexedSQLiteVFS()
+      db.searchLimit = override ? 5 : 1
+      const commandLimits = override ? { rg: new Limit({ walkLimit: 1 }) } : {}
+      const workspace = new Workspace({ '/db': db }, { commandLimits })
+      try {
+        const result = await workspace.shell(CASES.rg)
+        expect(result.exitCode).toBe(2)
+        expect(new TextDecoder().decode(result.stdout)).toMatch(/^\/db\/a:/)
+        expect(new TextDecoder().decode(result.stderr)).toContain('stopped after 1 files')
+        expect([db.reads, db.listings]).toEqual([[], []])
+      } finally {
+        await workspace.close()
+        db.db.close()
+      }
+    },
+  )
+
+  it.each(FIXTURE.literals)('uses complete literals for %s', async (command, texts) => {
+    const db = new IndexedSQLiteVFS()
+    const result = await shell(db, command)
+    expect(result).toEqual(await shell(new SQLiteVFS(), command))
+    expect(result[0]).not.toBe('')
+    expect(result[2]).toBe(0)
+    expect(db.searches).toEqual([['/db', texts, true, false]])
+    expect(db.selects).toEqual([FIXTURE.rankSql])
+    expect([db.legacy, db.listings, db.reads]).toEqual([[], [], []])
+  })
+
+  it.each(['NEEDLE', '(NEEDLE)'])(
+    'uses substrings for rg ASCII word boundaries in %s',
+    async (pattern) => {
+      const db = new IndexedSQLiteVFS()
+      const command = `rg --no-unicode -wl '${pattern}' /db`
+      expect(await shell(db, command)).toEqual(['/db/other\n', '', 0])
+      expect(db.searches).toEqual([['/db', ['NEEDLE'], false, false]])
+      expect([db.listings, db.reads]).toEqual([[], []])
+    },
+  )
 
   it.each([
     'grep -rc transcript /db',
@@ -305,8 +352,14 @@ describe('grouped search through Workspace.shell', () => {
     expect(await shell(db, CASES.rg)).toEqual(await shell(new SQLiteVFS(), CASES.rg))
     expect(db.searches).toHaveLength(1)
     const terms = db.searches[0]?.[1] ?? []
-    expect(db.legacy).toEqual(terms)
-    expect(db.selects.filter((sql) => sql === FIXTURE.rankSql)).toHaveLength(terms.length)
+    expect(terms).toEqual(['transcript', 'reconciliation'])
+    expect(db.legacy).toEqual(['tran', 'reco'])
+    expect(db.selects.filter((sql) => sql === FIXTURE.rankSql)).toHaveLength(db.legacy.length)
+
+    const folded = new IndexedSQLiteVFS({ decline: true })
+    expect(await shell(folded, 'rg -il needles /db')).toEqual(['/db/other\n', '', 0])
+    expect(folded.legacy).toEqual([])
+    expect(folded.reads).toContain('other')
 
     const empty = new IndexedSQLiteVFS()
     expect(await shell(empty, 'grep -rin absent /db')).toEqual(['', '', 1])

@@ -1,13 +1,19 @@
-from collections.abc import Awaitable
+from collections.abc import AsyncIterator, Awaitable
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import (
     Any,
     NamedTuple,
     Protocol,
+    TypeVar,
 )
 
 from mirage.types import PathSpec, SearchQuery
+
+# An async generator can stream directly. A factory can decline before
+# opening a cursor, including after an asynchronous capability check.
+T = TypeVar("T")
+BatchStream = AsyncIterator[T] | Awaitable[AsyncIterator[T] | None] | None
 
 
 class Effect(StrEnum):

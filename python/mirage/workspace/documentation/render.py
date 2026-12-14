@@ -52,7 +52,12 @@ from mirage.workspace.session.session import SessionState
 SHARED = frozenset(c.name for c in (*GENERIC_COMMANDS, *GENERAL_COMMANDS))
 SEARCHES = ("grep -r", "rg")
 FINDS = ("grep", "rg")
-ANSWERS = ("files_containing", "lines_containing", *(op for op, _ in ASKS))
+ANSWERS = (
+    "search_files",
+    "files_containing",
+    "lines_containing",
+    *(op for op, _ in ASKS),
+)
 
 
 def listed(
@@ -398,7 +403,9 @@ def supported(
     name = code(mount.vfs.name)
     word = ("-w",) if mount.vfs.whole_word_search else ()
     searches = [code(c) for c in SEARCHES if runs((*c.split(), *word))]
-    if searches and mount.answers("files_containing"):
+    if searches and (
+        mount.answers("search_files") or mount.answers("files_containing")
+    ):
         word_text = " with `-w`" if word else ""
         query = (
             "can ask SQLite"
@@ -472,7 +479,9 @@ def limitations(
     vfs = mount.vfs
     word = ("-w",) if vfs.whole_word_search else ()
     searches = [code(c) for c in SEARCHES if runs((*c.split(), *word))]
-    if searches and mount.answers("files_containing"):
+    if searches and (
+        mount.answers("search_files") or mount.answers("files_containing")
+    ):
         reads = f"{listing(searches)} {agree(searches, 'read')}"
         if vfs.whole_word_search:
             parts.append(f"Without `-w`, {reads} every file.")
@@ -482,6 +491,17 @@ def limitations(
                 f"{code(vfs.name)} answers only for {globs}; "
                 f"{reads} every other file."
             )
+    if (
+        searches
+        and mount.answers("search_files")
+        and vfs.search_limit is not None
+    ):
+        cap = (
+            f"after {vfs.search_limit} files"
+            if vfs.search_limit >= 0
+            else "only when complete"
+        )
+        parts.append(f"Indexed searches stop {cap} by default.")
     if vfs.walk_limit >= 0:
         limit = vfs.walk_limit
         walks = [code(c) for c in WALKS if runs(c.split())]

@@ -1353,6 +1353,7 @@ class MountRegistry:
                 visible=m.visible,
                 searchable=m.vfs.searchable,
                 walk_limit=m.vfs.walk_limit,
+                search_limit=m.vfs.search_limit,
                 command_limits=m.command_limits,
                 workspace_limits=self.command_limits,
                 calls=m.calls,

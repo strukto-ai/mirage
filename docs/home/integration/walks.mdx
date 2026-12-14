@@ -22,7 +22,10 @@ each folder with `readdir` instead. TypeScript names methods in camelCase
 Every file and folder below one folder.
 
 **Commands:** `find`, `du`, `ls -R`, `tree`, `grep -r` and `rg` on a folder,
-and `cp -r` inside the mount when the VFS overrides `copy`. `find -maxdepth N`,
+`zip -r` and `tar -c` on directory operands, and `cp -r` inside the mount when the
+VFS overrides `copy`. Mirage applies filters such as `find -name` and `zip -x`.
+Archive creation still checks the walk limit and reads the selected files.
+It stops at nested mount boundaries. `find -maxdepth N`,
 `tree -L N`, `rg --max-depth N` and `cp -r` to another mount list each folder
 without asking, and `ls` without `-R` lists one folder. Every walk stops at
 its command's [`walk_limit`](/home/integration/search#walk_limit).

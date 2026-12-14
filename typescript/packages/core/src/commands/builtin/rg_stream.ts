@@ -8,6 +8,7 @@ import { openStream, openStreamSync } from '../../rs/stream.ts'
 import { encodeText } from '../../shell/bytes.ts'
 import type { JsonValue } from '../../types.ts'
 import { UsageError } from '../errors.ts'
+import { isLiteralPattern } from './grep_pushdown.ts'
 import { foldsCase, type RgFlags, type Tally, type Totals } from './rg_search.ts'
 
 const COMPILED = z.object({
@@ -284,4 +285,25 @@ export async function formatTotals(
 
 export function compiledTerms(program: RgProgram): Compiled {
   return COMPILED.parse(JSON.parse(DEC.decode(program.stream.metadata())))
+}
+
+/**
+ * Keep literal alternatives intact before case expansion shortens them.
+ * Only the grouped hook promises complete Unicode case folding. For a
+ * regex with any nonliteral branch, use the engine's conservative hints.
+ */
+export function groupedLiterals(pattern: string, f: RgFlags): SearchHints | null {
+  const joined = f.fixedString ? pattern : pattern.replaceAll('|', '\n')
+  const texts = [...new Set(joined.split('\n'))]
+  const wholeWord = f.wholeWord || f.lineRegexp
+  if (
+    texts.some(
+      (text) =>
+        !text ||
+        (!wholeWord && encodeText(text).length < 3) ||
+        !isLiteralPattern(text, f.fixedString),
+    )
+  )
+    return null
+  return { texts, whole_word: wholeWord, ignore_case: foldsCase(pattern, f.fixedString, f) }
 }

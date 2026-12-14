@@ -1303,7 +1303,16 @@ export interface ReadRange {
   size?: number
 }
 
-/** A candidate file under the search scope. Mirrors Python's FileEntry. */
+/** One regular file answered by a batch read. Mirrors Python's FileRead. */
+export interface FileRead {
+  readonly path: PathSpec
+  /** The requested lines, or the complete file by default. */
+  readonly data: Uint8Array
+  /** Metadata for the complete file. */
+  readonly stat?: FileStat
+}
+
+/** A candidate file, or a parent directory with stat only. Mirrors Python's FileEntry. */
 export interface FileEntry {
   readonly path: PathSpec
   /** Metadata as the file's stat would return it. */

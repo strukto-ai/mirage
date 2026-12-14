@@ -128,17 +128,20 @@ Mount it like any other VFS:
 
 ## Add functions as the service grows
 
-Every other function is optional. Define one, and the commands that need it
-start working; leave it out, and those commands answer
-`Operation not supported`.
+Every other function is optional. Some enable new operations, such as
+writing a file. Others speed up commands that already work. For example,
+`find` can list each directory with `readdir` or get a complete subtree
+from `read_tree` in one request.
 
 | Functions | Enables |
 | --- | --- |
 | `write`, `append`, `create`, `truncate` | `>`, `>>`, `touch`, `truncate`, `sed -i` |
 | `mkdir`, `rmdir`, `unlink`, `rm_r`, `rename`, `copy`, `dir_copy`, `setattr` | `mkdir`, `rm`, `mv`, `cp`, `chmod`, `touch -d` |
-| `files_containing`, `lines_containing` | [Search](/home/integration/search) for `grep` and `rg` from the service's own index |
+| `read_tree` | [Walks](/home/integration/walks) for `find`, `du`, `ls -R`, `tree`, `zip -r` and `tar -c` |
+| `search_files`, `files_containing`, `lines_containing` | [Search](/home/integration/search) for `grep` and `rg` from the service's index |
+| `read_many` | [Batch reads](/home/integration/reads) for `cat`, `head`, `tail` and `wc` |
 | `first_lines`, `last_lines`, `line_count`, `follow` | Fast `head`, `tail`, `wc -l` and `tail -f` ([Lines](/home/integration/lines)) |
-| `checksum`, `read_tree` | Fast `md5sum` and `sha256sum` ([Checksums](/home/integration/checksums)), and `find`, `du`, `ls -R` and `tree` ([Walks](/home/integration/walks)) |
+| `checksum` | Fast `md5sum` and `sha256sum` ([Checksums](/home/integration/checksums)) |
 | `delta_hook` | [Notifications](/home/notifications#poll) from the service's change feed |
 
 Some commands fall back to simpler functions: `>>` without `append` reads the
@@ -190,10 +193,15 @@ and `>>` reads the page and writes it back. `mv` still answers
 
 ## Plug in the service's search
 
-`files_containing` and `lines_containing` hand Mirage the service's own search.
-`grep` and `rg` ask them which files or lines can hold the text and read only
-those; they still match every line themselves, so the output is the same as a
-full read. Returning `None` (`null`) reads every file.
+[Choose a hook](/home/integration/overview#choose-a-vfs-method) based on what
+your index returns. If it can search for several terms in one query, use
+[`search_files`](/home/integration/search#search_files). Return candidate paths
+and, when available, their metadata and contents. Mirage still matches each
+line and formats the results.
+
+For a service that answers one literal at a time, use `files_containing`.
+The example below returns matching paths. A service that can return the
+matching lines of one file can implement `lines_containing`.
 
 <Tabs>
   <Tab title="Python" icon="/images/python-logo.svg">

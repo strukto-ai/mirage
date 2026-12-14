@@ -588,6 +588,7 @@ async def wc_generic(
     line_count: Callable[[PathSpec], Awaitable[int | None]] | None = None,
     size_of: Callable[[PathSpec], Awaitable[int | None]] | None = None,
     stat_size: Callable[[PathSpec], Awaitable[int | None]] | None = None,
+    read_many: Callable[[list[PathSpec]], Awaitable[None]] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Run wc over resolved operands, GNU semantics; mirrors wcGeneric.
 
@@ -612,6 +613,8 @@ async def wc_generic(
         stat_size (Callable[[PathSpec], Awaitable[int | None]] | None):
             a regular file's size for the column width, asked for a row
             ``line_count`` counted (see ``format_multi``).
+        read_many (Callable | None): prepare all operands together if
+            the requested counts require the file bodies.
     """
     try:
         parsed = parse_flags(ctx.flags)
@@ -621,6 +624,12 @@ async def wc_generic(
         )
     except ValueError as exc:
         return None, IOResult(exit_code=1, stderr=encode_text(str(exc) + "\n"))
+    shortcut = shown_counts(parsed) == 1 and (
+        (parsed.lines and line_count is not None)
+        or (parsed.bytes_ and size_of is not None)
+    )
+    if paths and parsed.files0_from is None and not shortcut and read_many:
+        await read_many(paths)
     stream = stdin_stream(stream, ctx.stdin)
     listed_from = None
     if parsed.files0_from is not None:

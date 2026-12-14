@@ -25,6 +25,7 @@ import type {
   CapacityResult,
   DirListing,
   FileEntry,
+  FileRead,
   FileStat,
   PathSpec,
   SearchQuery,
@@ -36,7 +37,7 @@ import type { StorageUsage } from './capacity.ts'
 import { WALK_LIMIT } from './constants.ts'
 import type { RedactedSchema } from './secrets.ts'
 import { redactedConfigDump } from './secrets.ts'
-import type { VFSStateBase } from './types.ts'
+import type { BatchStream, VFSStateBase } from './types.ts'
 import { type ConfigState, Effect, type Handed, Target } from './types.ts'
 
 // The accessor a driver that brings none runs over: the default Python's
@@ -101,15 +102,17 @@ export interface VFSOptions<A extends Accessor = Accessor> {
 /**
  * A backend: an accessor, the facts about it, and its functions.
  *
- * A VFS answers `readdir`, `read` and `stat`; every other function
- * (`write`, `unlink`, a native `find` or `search`, ...) is optional, and a VFS answers exactly the ones it defines. Every generic
- * shell command (`ls`, `cat`, `grep`, `find`, `head`, `wc`, ...) runs on
- * the three required ones, and a line that needs a function the VFS does
- * not define answers `Operation not supported` at that call, so `gzip -c`
- * and `tar -t` still run as readers on a read-only backend. A method
- * marked `@vfsCall` is also reachable by name through the dispatcher
- * (`ws.dispatch('search_abc', path)`), with every check the dispatcher runs; the
- * built-in ones are marked here, and an override keeps the mark.
+ * Implement `readdir`, `read` and `stat` first. Built-in commands handle
+ * flags, output and traversal across mounts. Optional methods can answer
+ * more than one file per request.
+ *
+ * - `readTree` lists every entry and its metadata below a directory.
+ * - `searchFiles` finds possible content matches below a directory.
+ * - `readMany` fetches bytes for paths the command already knows.
+ *
+ * A method marked `@vfsCall` is also reachable by name through the
+ * dispatcher. Overrides inherit the mark. An operation with no available
+ * implementation or fallback reports `Operation not supported`.
  *
  * Everything a tree needs to run one (the placement, the index store, the
  * registered commands, the reference it was built from) lives on the
@@ -266,7 +269,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * caps it; null when uncapped. */
   readonly usage: StorageUsage | null = null
   /**
-   * The files `filesContaining` answers for, as mount-relative globs matched
+   * The files `searchFiles` and `filesContaining` cover, as mount-relative globs matched
    * segment by segment (a glob naming a directory covers what is below it);
    * null for every file. grep and rg read any other file whatever the
    * answer, as a full scan would.
@@ -299,6 +302,8 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * the workspace's, replaces it when the VFS is mounted.
    */
   walkLimit: number = WALK_LIMIT
+  /** Backend default for searchFiles candidates. Null shares walkLimit. */
+  searchLimit: number | null = null
   /**
    * Extensions whose `read` is a rendering rather than the stored bytes,
    * each to the name of the method that renders it, which takes `read`'s
@@ -494,25 +499,59 @@ export class BaseVFS<A extends Accessor = Accessor> {
   }
 
   /**
-   * Every entry under a directory, in one answer.
+   * List a subtree in one request, without reading file contents.
+   * Return each descendant's stat keyed by its relative name (`a`,
+   * `a/b.txt`). Omit the root. Return null to use `readdir` or throw
+   * the directory's listing error. An override can decline when more
+   * entries exist than the walk can use (`handed.limit`).
    *
-   * `find`, `du`, `ls -R`, `tree`, `grep -r` and `rg` ask this before they
-   * walk a directory, so a backend that can list a subtree on its own (a
-   * recursive listing, one query over many folders) does not take a
-   * `readdir` per directory. The answer stands in for the walk: every file and
-   * directory below `path`, keyed by its path below `path` (`a`, `a/b.txt`),
-   * each with the stat `stat` gives for it. The walk lists each directory from it in name order.
-   * Resolve null to have the command walk `readdir` the usual way; reject with
-   * what `readdir` of `path` rejects with otherwise. `handed.limit` is the
-   * most entries the walk can still use; resolve null once the tree holds
-   * more. A walk that reads one directory at a time asks with `level: true`,
-   * which the mount answers from its own listing (the directory's children,
-   * each with its stat) and never asks this function. Mirrors Python's
-   * `read_tree`.
+   * `find`, `du`, `ls -R`, `tree`, `zip -r` and `tar -c` use this for
+   * recursive walks. Depth-limited walks can ask for individual listings.
+   * Recursive grep and rg can skip this call when `searchFiles` covers
+   * the tree. Mirrors Python's `read_tree`.
    */
   @vfsCall({ effect: Effect.READ, target: Target.DIR, subtree: true })
   readTree(path: PathSpec, _handed?: Handed): Promise<Map<string, FileStat> | null> {
     return Promise.reject(enotsup(this.name, 'readTree', path))
+  }
+
+  /**
+   * Stream all possible hits for grep or rg in any order. Return null to
+   * decline before streaming. An empty stream means no candidates. Include
+   * every possible match, even when the byte allowance runs out. Extra
+   * candidates are checked by the command. Throw on failure.
+   *
+   * @param scope directory on this mount. Use mountedPath(scope, '/' + key).
+   * @param options `texts` (readonly string[]) gives alternative literals.
+   *   With `ignoreCase`, include all Unicode simple case variants (including
+   *   ſ for s and K for k) or decline. `wholeWord` requests word matches. `inlineBytes`
+   *   (number) bounds the sum of all complete file bodies returned.
+   */
+  @vfsCall({ effect: Effect.READ, target: Target.DIR, subtree: true })
+  searchFiles(
+    _scope: PathSpec,
+    _options: {
+      texts: readonly string[]
+      wholeWord: boolean
+      ignoreCase: boolean
+      inlineBytes: number
+    },
+    _handed?: Handed,
+  ): BatchStream<FileEntry> {
+    return null
+  }
+
+  /**
+   * Read regular files together, in any order. Return null to decline.
+   * Omit individual paths for ordinary reads to report their errors.
+   * firstLines or lastLines requests just that many lines, preserving
+   * line endings and counting a final unterminated line.
+   */
+  readMany(
+    _paths: readonly PathSpec[],
+    _options: { firstLines?: number; lastLines?: number },
+  ): BatchStream<FileRead> {
+    return null
   }
 
   /**
@@ -738,26 +777,6 @@ export class BaseVFS<A extends Accessor = Accessor> {
    */
   batchWrite(files: readonly (readonly [PathSpec, Uint8Array])[]): Promise<void> {
     return Promise.reject(enotsup(this.name, 'write', files[0]?.[0] ?? ''))
-  }
-
-  /**
-   * Stream all possible hits for grep or rg in any order. Return null to
-   * decline before streaming. An empty stream means no candidates. Include
-   * every possible match, even when the byte allowance runs out. Extra
-   * candidates are checked by the command. Throw on failure.
-   *
-   * @param scope directory on this mount. Use mountedPath(scope, '/' + key).
-   * @param options `texts` (readonly string[]) gives alternative literals.
-   *   `wholeWord` and `ignoreCase` (boolean) describe the match. `inlineBytes`
-   *   (number) bounds the sum of all complete file bodies returned.
-   */
-  @vfsCall({ effect: Effect.READ, target: Target.DIR, subtree: true })
-  searchFiles(
-    _scope: PathSpec,
-    _options: Record<string, unknown>,
-    _handed?: Handed,
-  ): Promise<AsyncIterable<FileEntry> | null> {
-    return Promise.resolve(null)
   }
 
   /**

@@ -43,6 +43,7 @@ async def wc(
         (files.line_count if files.answers("line_count") else None),
         file_size(files, ctx),
         stat_size(files),
+        files.read_many,
     )
 
 

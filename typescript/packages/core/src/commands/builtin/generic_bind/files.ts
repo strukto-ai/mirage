@@ -28,7 +28,7 @@ import { rstripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import type { MountView, SessionAccess } from '../../../view/types.ts'
 import { READ_AHEAD_BYTES, ReadBatch } from '../../../workspace/dispatcher/read_batch.ts'
-import { type SearchBatch, SearchBudget } from '../../../workspace/dispatcher/search_batch.ts'
+import { type FileBatch, BatchCollector } from '../../../workspace/dispatcher/search_batch.ts'
 import type { Context } from '../../config.ts'
 import { chunks } from '../../../io/cooperative.ts'
 import {
@@ -42,6 +42,7 @@ import {
   owedNames,
 } from '../utils/links.ts'
 import { isImplicitDir } from '../utils/paths.ts'
+import { isStdin } from '../utils/stream.ts'
 import type { ReadTree } from '../utils/tree.ts'
 import { callerStream } from './dispatch.ts'
 import { getLogger } from '../../../utils/log.ts'
@@ -103,6 +104,11 @@ export interface CommandFiles {
   ) => Promise<Record<string, number | string>>
   /** The first `n` lines; null when the file is to be read, as it is when the read cache holds it. */
   readonly firstLines: (path: PathSpec, n: number) => Promise<Uint8Array | null>
+  /** Offer resolved operands together before their individual opens. */
+  readonly readMany: (
+    paths: readonly PathSpec[],
+    options?: { firstLines?: number; lastLines?: number },
+  ) => Promise<void>
   /** The last `n` lines; null when the file is to be read. */
   readonly lastLines: (path: PathSpec, n: number) => Promise<Uint8Array | null>
   /** How many lines the file holds; null when it is to be read. */
@@ -133,7 +139,7 @@ export interface CommandFiles {
       inline_bytes: number
       prune: boolean
     },
-  ) => Promise<SearchBatch | null>
+  ) => Promise<FileBatch | null>
   /** The lines of `path` that may contain `text`; null when the search cannot answer for this file. */
   readonly linesContaining: (
     path: PathSpec,
@@ -937,7 +943,10 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
   const crossing = crossesMounts(ctx)
   const reading = crossing ? undefined : READINGS.get(ctx)
   let searchAnswered = false
-  let searchBudget: SearchBudget | undefined
+  let offered: FileBatch | null = null
+  let prefix: number | undefined
+  let suffix: number | undefined
+  let searchBudget: BatchCollector | undefined
   const signal = reading === undefined ? undefined : ctx.signal
   // What the mount can do is the serving mount's to say: an option can route
   // the command to it with no operand there (`shuf -i 1-1 -o /ram/out` typed
@@ -980,16 +989,25 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
     )
     rawStream = (path) => callerStream(dispatch, caller, path)
   } else {
-    rawStat = (path) => dispatchedStat(dispatch, path)
+    rawStat = async (path) => (await offered?.stat(path)) ?? dispatchedStat(dispatch, path)
     rawReaddir = async (path, nofollow, limit) =>
       (await call('readdir', path, [], {
         ...(nofollow === true ? { nofollow } : {}),
         ...(limit === undefined ? {} : { limit }),
       })) as string[]
     const stream = reading?.stream ?? null
-    // Prefetching a listing here would read files the search ruled out.
-    rawStream = (path) =>
-      stream?.(ctx, path) ?? dispatchedStream(searchAnswered ? vfs.dispatch : dispatch, path)
+    const heldStream = async function* (path: PathSpec, batch: FileBatch) {
+      const data = await batch.read(path)
+      if (data !== null) yield data
+      else yield* dispatchedStream(vfs.dispatch, path)
+    }
+    rawStream = (path) => {
+      if (offered !== null && prefix === undefined && suffix === undefined)
+        return heldStream(path, offered)
+      // A miss must not prefetch files the request already answered.
+      const read = searchAnswered || offered !== null ? vfs.dispatch : dispatch
+      return stream?.(ctx, path) ?? dispatchedStream(read, path)
+    }
   }
   const read = (
     path: PathSpec,
@@ -1004,8 +1022,25 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
   }
   // A run across mounts runs in no mount's cache scope: it takes an operand's
   // size from its stat, warm or not.
-  const isWarm = async (path: PathSpec): Promise<boolean> =>
-    crossing ? false : (await call('read', path, [], { filetype: null, warm: true })) === true
+  const isWarm = async (path: PathSpec): Promise<boolean> => {
+    if (crossing) return false
+    if (offered?.paths.has(path.virtual) === true && offered.candidatesCurrent(path)) return true
+    return (await call('read', path, [], { filetype: null, warm: true })) === true
+  }
+  const answers = (name: string): boolean =>
+    (name === 'read_range' || name === 'search_files' || name === 'read_many') &&
+    reading?.stream != null
+      ? false
+      : crossing
+        ? CROSSING_CALLS.has(name) || name === 'read_tree'
+        : (mounts?.answers(anchor, name) ?? false)
+  const window = async (path: PathSpec, n: number, name: string, requested?: number) => {
+    if (offered !== null && requested === n) {
+      const data = await offered.read(path)
+      if (data !== null) return data
+    }
+    return answers(name) ? ((await call(name, path, [n])) as Uint8Array | null) : null
+  }
   const stat = guard(rawStat)
   const readdir = guard(rawReaddir)
   const table = linksOf(ctx)
@@ -1055,14 +1090,28 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
       async (path: PathSpec, fields: SetAttrFields) =>
         (await call('setattr', path, [], { ...fields })) as Record<string, number | string>,
     ),
-    firstLines: guard(
-      async (path: PathSpec, n: number) =>
-        (await call('first_lines', path, [n])) as Uint8Array | null,
+    readMany: guard(
+      async (
+        resolved: readonly PathSpec[],
+        options?: { firstLines?: number; lastLines?: number },
+      ) => {
+        if (!answers('read_many')) return
+        const [path, ...paths] = resolved.filter((p) => !isStdin(p))
+        if (path === undefined) return
+        const batch = (await call('read_many', path, [], {
+          paths,
+          first_lines: options?.firstLines,
+          last_lines: options?.lastLines,
+        })) as FileBatch | null
+        if (batch !== null && batch.paths.size > 0) {
+          offered = batch
+          prefix = options?.firstLines
+          suffix = options?.lastLines
+        }
+      },
     ),
-    lastLines: guard(
-      async (path: PathSpec, n: number) =>
-        (await call('last_lines', path, [n])) as Uint8Array | null,
-    ),
+    firstLines: guard((path: PathSpec, n: number) => window(path, n, 'first_lines', prefix)),
+    lastLines: guard((path: PathSpec, n: number) => window(path, n, 'last_lines', suffix)),
     lineCount: guard(async (path: PathSpec) => (await call('line_count', path)) as number | null),
     checksum: guard(
       async (path: PathSpec, algorithm: string) =>
@@ -1113,11 +1162,11 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
       })) as ByteSource | null,
     searchFiles: guard(
       async (path: PathSpec, options: Parameters<CommandFiles['searchFiles']>[1]) => {
-        searchBudget ??= new SearchBudget()
+        searchBudget ??= new BatchCollector()
         const batch = (await call('search_files', path, [], {
           ...options,
           search_budget: searchBudget,
-        })) as SearchBatch | null
+        })) as FileBatch | null
         searchAnswered ||= batch !== null
         return batch
       },
@@ -1134,10 +1183,8 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
       },
     ),
     answers: (name: string) =>
-      (name === 'read_range' || name === 'search_files') && reading?.stream != null
-        ? false
-        : crossing
-          ? CROSSING_CALLS.has(name) || name === 'read_tree'
-          : (mounts?.answers(anchor, name) ?? false),
+      (prefix !== undefined && name === 'first_lines') ||
+      (suffix !== undefined && name === 'last_lines') ||
+      answers(name),
   }
 }

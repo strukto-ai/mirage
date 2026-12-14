@@ -59,6 +59,7 @@ import {
   type CommandContext,
   type ExecuteResultContext,
   type FileEntry,
+  type FileRead,
   type MountSpec,
   type VfsContext,
   type VfsResultContext,
@@ -99,7 +100,16 @@ const HELPER = process.env.INTEG_RUNTIME_HELPER === '1'
 // S3 mount is one only under a prefix of its own (`scoped`); MongoDB's
 // database and a machine's files are every case's. Mirrors run.py
 // OWN_STORES.
-const OWN_STORES = new Set(['ram', 'shortcuts', 'sizeless', 'disk', 'ssh', 'redis', 'gdrive'])
+const OWN_STORES = new Set([
+  'ram',
+  'shortcuts',
+  'indexed',
+  'sizeless',
+  'disk',
+  'ssh',
+  'redis',
+  'gdrive',
+])
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -182,6 +192,8 @@ interface MountSpecJson {
   files?: Record<string, string>
   pinned_files?: Record<string, string>
   search_covers_tree?: boolean
+  walk_limit?: number
+  search_limit?: number
   generated_files?: number
   cache_reads?: boolean
   // Names, spelled as `files` spells them, whose stat and read fail the
@@ -784,26 +796,6 @@ class ShortcutRAMVFS extends RAMVFS {
     return Promise.resolve(createHash(algorithm).update(this.body('checksum', path)).digest('hex'))
   }
 
-  override searchFiles(
-    scope: PathSpec,
-    options: Record<string, unknown>,
-  ): Promise<AsyncIterable<FileEntry> | null> {
-    if (!Array.isArray(options.texts) || options.texts.length < 2) return Promise.resolve(null)
-    this.asked.push('search_files')
-    return Promise.resolve(this.candidates(scope, Number(options.inlineBytes)))
-  }
-
-  private async *candidates(scope: PathSpec, remaining: number): AsyncIterable<FileEntry> {
-    const prefix = rstripSlash(scope.mountPath) + '/'
-    for (const [key, content] of this.store.files) {
-      if (!key.startsWith(prefix)) continue
-      const path = mountedPath(scope, key)
-      const inline = content.byteLength <= remaining
-      if (inline) remaining -= content.byteLength
-      yield Promise.resolve(inline ? { path, content } : { path })
-    }
-  }
-
   override filesContaining(
     path: PathSpec,
     text: string,
@@ -845,10 +837,97 @@ class ShortcutRAMVFS extends RAMVFS {
   }
 }
 
+/** A complete index with no legacy file or line search shortcuts. */
+class IndexedRAMVFS extends RAMVFS {
+  override readonly searchCoversTree = true
+  override readonly searchLimit: number | null
+  readonly asked: string[] = []
+
+  constructor(spec: MountSpecJson) {
+    super()
+    this.walkLimit = spec.walk_limit ?? this.walkLimit
+    this.searchLimit = spec.search_limit ?? null
+  }
+
+  override stat(path: PathSpec): Promise<FileStat> {
+    if (this.store.files.has(path.mountPath)) this.asked.push(`stat ${path.virtual}`)
+    return super.stat(path)
+  }
+
+  override readdir(path: PathSpec): Promise<FileStat[]> {
+    this.asked.push(`readdir ${path.virtual}`)
+    return super.readdir(path)
+  }
+
+  override readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
+    this.asked.push(`read_tree ${path.virtual}`)
+    return super.readTree(path, handed)
+  }
+
+  override async *readMany(
+    paths: readonly PathSpec[],
+    { firstLines, lastLines }: Parameters<BaseVFS['readMany']>[1],
+  ): AsyncIterable<FileRead> {
+    let window = ''
+    if (firstLines !== undefined) window = ` first_lines=${firstLines}`
+    if (lastLines !== undefined) window = ` last_lines=${lastLines}`
+    const names = paths.map((path) => path.virtual).join(' ')
+    this.asked.push(`read_many${window} ${names}`)
+    for (const path of [...paths].reverse()) {
+      let data = this.store.files.get(path.mountPath)
+      if (data === undefined) continue
+      if (firstLines !== undefined || lastLines !== undefined) {
+        const lines = DEC.decode(data).split(/(?<=\n)/)
+        data = ENC.encode(
+          (lastLines === undefined ? lines.slice(0, firstLines) : lines.slice(-lastLines)).join(''),
+        )
+      }
+      yield { path, data, stat: await super.stat(path) }
+    }
+  }
+
+  override searchFiles(
+    scope: PathSpec,
+    options: Parameters<BaseVFS['searchFiles']>[1],
+  ): AsyncIterable<FileEntry> | null {
+    const { texts, ignoreCase, wholeWord, inlineBytes } = options
+    const flags = (ignoreCase ? 'i' : '') + (wholeWord ? 'w' : '')
+    const mode = flags ? ` -${flags}` : ''
+    this.asked.push(`search_files ${scope.virtual}${mode} ${texts.join('|')}`)
+    if (texts.some((text) => [...text].length < 3)) return null
+    const terms = texts.map(
+      (text) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), ignoreCase ? 'iu' : 'u'),
+    )
+    return this.candidates(scope, terms, inlineBytes)
+  }
+
+  private async *candidates(
+    scope: PathSpec,
+    terms: readonly RegExp[],
+    remaining: number,
+  ): AsyncIterable<FileEntry> {
+    const prefix = rstripSlash(scope.mountPath) + '/'
+    for (const [key, data] of this.store.files) {
+      if (!key.startsWith(prefix)) continue
+      const body = DEC.decode(data)
+      if (!terms.some((term) => term.test(body))) continue
+      const path = mountedPath(scope, key)
+      const stat = await super.stat(path)
+      const inline = data.byteLength <= remaining
+      if (inline) remaining -= data.byteLength
+      yield inline ? { path, stat, content: data } : { path, stat }
+    }
+  }
+}
+
 function nativeCalls(ws: Workspace): string[] {
   return ws
     .mounts()
-    .flatMap((entry) => (entry.vfs instanceof ShortcutRAMVFS ? entry.vfs.asked : []))
+    .flatMap((entry) =>
+      entry.vfs instanceof ShortcutRAMVFS || entry.vfs instanceof IndexedRAMVFS
+        ? entry.vfs.asked
+        : [],
+    )
 }
 
 /**
@@ -925,6 +1004,7 @@ class FailingRAMVFS extends RAMVFS {
 
 async function buildVfs(spec: MountSpecJson, runId: string): Promise<BaseVFS> {
   if (spec.vfs === 'shortcuts') return new ShortcutRAMVFS(spec.search_covers_tree ?? false)
+  if (spec.vfs === 'indexed') return new IndexedRAMVFS(spec)
   if (spec.vfs === 'sizeless') return new SizelessRAMVFS()
   if (spec.vfs === 'ram') {
     const vfs =
@@ -1047,7 +1127,12 @@ async function buildWorkspace(world: World, runId: string): Promise<Workspace> {
     mounts[prefix] =
       Object.keys(guards).length > 0 || spec.mode !== undefined ? [vfs, mode, guards] : vfs
     for (const [name, content] of Object.entries(spec.files ?? {})) {
-      seeds.push([prefix, name, content])
+      if (vfs instanceof IndexedRAMVFS) {
+        // Seed the parent store before a nested mount shadows its keys.
+        const path = PathSpec.fromStrPath(`/${name}`)
+        if (name.includes('/')) await vfs.mkdir(path.parent, true)
+        await vfs.write(path, ENC.encode(content))
+      } else seeds.push([prefix, name, content])
     }
   }
   // A `<backend>+cache` variant serves repeat reads from the file cache,

@@ -1366,8 +1366,9 @@
         "track_reads": true,
         "mounts": {
           "/data": {
-            "vfs": "shortcuts",
+            "vfs": "indexed",
             "files": {
+              "nonmatch.txt": "publications\n",
               "secret.txt": "TOPSECRET plans\nsecond\n"
             }
           }
@@ -1375,15 +1376,16 @@
       },
       "steps": [
         {
-          "command": "grep -rE 'TOPSECRET|public' /data",
+          "command": "grep -rwE 'TOPSECRET|public' /data",
           "expect": {
             "exit": 0,
             "stdout": "/data/secret.txt:TOPSECRET plans\n",
             "stderr": "",
             "native_calls": [
-              "search_files"
+              "search_files /data TOPSECRET|public"
             ],
             "backend_reads": {
+              "/data/nonmatch.txt": 0,
               "/data/secret.txt": 0
             }
           }
@@ -1396,7 +1398,7 @@
         "track_reads": true,
         "mounts": {
           "/data": {
-            "vfs": "shortcuts",
+            "vfs": "indexed",
             "files": {
               "secret.txt": "TOPSECRET plans\nsecond\n"
             }
@@ -1418,7 +1420,7 @@
             "exit": 2,
             "stdout": "",
             "stderr_contains": "Permission denied",
-            "native_calls": [],
+            "native_calls": ["read_tree /data"],
             "backend_reads": {
               "/data/secret.txt": 1
             }

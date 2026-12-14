@@ -2,6 +2,9 @@ import type { Accessor } from '../accessor/base.ts'
 import type { IndexCacheStore } from '../cache/index/store.ts'
 import type { FileStat, PathSpec, SearchQuery } from '../types.ts'
 
+/** A direct async iterable, or a factory result that can decline the batch. */
+export type BatchStream<T> = AsyncIterable<T> | Promise<AsyncIterable<T> | null> | null
+
 /**
  * The stats a VFS function may be handed, each filled from the mount's
  * stored listings: what is at its path (`entry`), at its path's parent

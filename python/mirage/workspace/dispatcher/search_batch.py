@@ -13,24 +13,133 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass
 
 from mirage.cache.index.config import row_json
-from mirage.io.memory import check_memory, memory_budget
-from mirage.types import FileEntry, FileStat, PathSpec
+from mirage.io.memory import check_memory, memory_budget, memory_room
+from mirage.io.stream import close_quietly
+from mirage.io.yield_budget import YieldBudget
+from mirage.types import FileEntry, FileRead, FileStat, FileType, PathSpec
 from mirage.utils.sanitize import byte_length
 
 logger = logging.getLogger(__name__)
 
 
-class SearchBudget:
-    """Retained candidate payload across all scopes of one command."""
+def _candidate(entry: FileEntry, left: int) -> FileEntry:
+    """Keep the path even when a search row cannot supply stat or data.
+
+    Args:
+        entry (FileEntry): a search result.
+        left (int): remaining inline bytes.
+    """
+    stat, data = entry.stat, entry.content
+    if stat is not None:
+        if stat.type is FileType.DIRECTORY and data is None:
+            return entry
+        if stat.type is not FileType.FILE or (
+            data is not None and stat.size not in (None, len(data))
+        ):
+            return FileEntry(path=entry.path)
+    if data is not None and (left <= 0 or len(data) > left):
+        return FileEntry(path=entry.path, stat=stat)
+    return entry
+
+
+class BatchCollector:
+    """Validate and collect file rows within the command’s memory budget."""
 
     def __init__(self) -> None:
         self._held = 0
 
-    def retain(self, entry: FileEntry) -> FileEntry:
+    async def candidates(
+        self, stream: AsyncIterator[FileEntry], allowance: int
+    ) -> list[FileEntry]:
+        """Collect a search cursor without dropping any candidate paths.
+
+        Args:
+            stream (AsyncIterator[FileEntry]): the backend's search result.
+            allowance (int): maximum bytes to retain across all candidates.
+        """
+        return await self._collect(stream, allowance, _candidate)
+
+    async def reads(
+        self,
+        stream: AsyncIterator[FileRead],
+        scopes: Mapping[str, PathSpec],
+        limit: int,
+        whole: bool,
+    ) -> list[FileEntry]:
+        """Keep only unambiguous answers for the requested files.
+
+        Args:
+            stream (AsyncIterator[FileRead]): the backend's read result.
+            scopes (Mapping[str, PathSpec]): requested files by virtual path.
+            limit (int): maximum bytes to retain.
+            whole (bool): whether the answer must cover the whole file.
+        """
+        seen: set[str] = set()
+        duplicates: set[str] = set()
+
+        def requested(answer: FileRead, left: int) -> FileEntry | None:
+            virtual = answer.path.virtual
+            path = scopes.get(virtual)
+            if path is None or path.vfs_path != answer.path.vfs_path:
+                return None
+            if virtual in seen:
+                duplicates.add(virtual)
+                return None
+            seen.add(virtual)
+            size = len(answer.data)
+            stat = answer.stat or FileStat(
+                name=virtual.rsplit("/", 1)[-1],
+                type=FileType.FILE,
+                size=size if whole else None,
+            )
+            if (
+                stat.type is not FileType.FILE
+                or size > left
+                or (whole and stat.size not in (None, size))
+                or (stat.size is not None and stat.size < size)
+            ):
+                return None
+            return FileEntry(path, stat=stat, content=answer.data)
+
+        room = memory_room()
+        allowance = limit if room is None else min(limit, room)
+        entries = await self._collect(stream, allowance, requested)
+        if not duplicates:
+            return entries
+        return [e for e in entries if e.path.virtual not in duplicates]
+
+    async def _collect[T](
+        self,
+        stream: AsyncIterator[T],
+        allowance: int,
+        prepare: Callable[[T, int], FileEntry | None],
+    ) -> list[FileEntry]:
+        """Drain and close the cursor while the mount and caller are bound.
+
+        Args:
+            stream (AsyncIterator[T]): rows from the backend.
+            allowance (int): remaining inline bytes.
+            prepare (Callable): validate a row against the remaining space.
+        """
+        entries: list[FileEntry] = []
+        budget = YieldBudget()
+        try:
+            async for row in stream:
+                await budget.run()
+                entry = prepare(row, allowance)
+                if entry is not None:
+                    if entry.content is not None:
+                        allowance -= len(entry.content)
+                    entries.append(self._retain(entry))
+        finally:
+            await close_quietly(stream)
+        return entries
+
+    def _retain(self, entry: FileEntry) -> FileEntry:
         """Charge the path, index wire row and any retained bytes.
 
         Args:
@@ -63,17 +172,17 @@ class SearchBudget:
 
 
 @dataclass(frozen=True, slots=True)
-class SearchBatch:
-    """A search's candidate paths with on-demand access to admitted answers.
+class FileBatch:
+    """Admitted paths and their command-local read and stat answers.
 
     Args:
         paths (frozenset[str]): canonical virtual names of candidate files.
         candidates_current (Callable[[PathSpec], bool]): whether the
             candidate snapshot still applies to a file.
         read (Callable[[PathSpec], Awaitable[bytes | None]]): return stored
-            bytes through the read boundary, if the search supplied them.
+            bytes through the read boundary, if the batch supplied them.
         stat (Callable[[PathSpec], Awaitable[FileStat | None]]): return a row
-            through the stat boundary, if the search supplied one.
+            through the stat boundary, if the batch supplied one.
         _can_prune (Callable[[], bool]): whether traversal may omit all misses.
     """
 

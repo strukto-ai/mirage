@@ -119,7 +119,6 @@ from mirage.io.memory import check_memory, memory_room
 from mirage.io.spool import MEMORY_LIMIT, ByteSpool
 from mirage.io.stream import OutputStream, close_quietly, rechunk
 from mirage.io.types import ByteSource, IOResult, materialize
-from mirage.io.yield_budget import YieldBudget
 from mirage.machine.sync.types import MountSyncConfig
 from mirage.machine.sync.upper import MachineChanges
 from mirage.observe.context import (
@@ -165,7 +164,7 @@ from mirage.vfs.ram import RAMVFS
 from mirage.vfs.types import Effect
 from mirage.view.types import SessionAccess, StatPath
 from mirage.workspace.dispatcher.constants import CALLS
-from mirage.workspace.dispatcher.search_batch import SearchBudget
+from mirage.workspace.dispatcher.search_batch import BatchCollector
 from mirage.workspace.executor.command.handler import (
     answered,
     call_leaf,
@@ -202,38 +201,6 @@ from mirage.workspace.mount.write_policy import (
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
-
-
-async def _collect_candidates(
-    stream: AsyncIterator[FileEntry], allowance: int, memory: SearchBudget
-) -> list[FileEntry]:
-    """Consume the cursor while the mount and its caller are still bound.
-
-    Args:
-        stream (AsyncIterator[FileEntry]): the backend's search result.
-        allowance (int): maximum bytes to retain across all candidates.
-        memory (SearchBudget): payload retained across the command's scopes.
-    """
-    hits: list[FileEntry] = []
-    budget = YieldBudget()
-    left = allowance
-    try:
-        async for entry in stream:
-            await budget.run()
-            stat, data = entry.stat, entry.content
-            if stat is not None and (
-                stat.type is not FileType.FILE
-                or (data is not None and stat.size not in (None, len(data)))
-            ):
-                entry = FileEntry(path=entry.path)
-            elif data is not None and (left <= 0 or len(data) > left):
-                entry = FileEntry(path=entry.path, stat=stat)
-            elif data is not None:
-                left -= len(data)
-            hits.append(memory.retain(entry))
-    finally:
-        await close_quietly(stream)
-    return hits
 
 
 def _wrap_mount_streams(
@@ -815,7 +782,7 @@ class MountEntry:
         )
         return frozenset(
             name
-            for name in {*CALLS, *declared_calls(type(vfs))}
+            for name in {*CALLS, *declared_calls(type(vfs)), "read_many"}
             if vfs.supports(name) and name not in held
         ) | ({"read_range"} if vfs.reads_ranges else set())
 
@@ -2465,7 +2432,7 @@ class MountEntry:
         await index.invalidate_dir(folder_of(key))
         return await entry_at(index, key, warm) or fetched.get(key)
 
-    async def observe_search_hit(self, path: PathSpec) -> None:
+    async def observe_batch_hit(self, path: PathSpec) -> None:
         """Expire listings contradicted by an admitted search answer.
 
         Args:
@@ -3026,7 +2993,7 @@ class MountEntry:
             scope = self._scope(path)
             search_budget = None
             if name == "search_files" and isinstance(
-                kwargs.get("search_budget"), SearchBudget
+                kwargs.get("search_budget"), BatchCollector
             ):
                 search_budget = kwargs.pop("search_budget")
             kwargs.setdefault("index", self.index)
@@ -3086,10 +3053,9 @@ class MountEntry:
                             if result is None:
                                 continue
                             if name == "search_files":
-                                return await _collect_candidates(
-                                    result,
-                                    kwargs["inline_bytes"],
-                                    search_budget or SearchBudget(),
+                                memory = search_budget or BatchCollector()
+                                return await memory.candidates(
+                                    result, kwargs["inline_bytes"]
                                 )
                             if self._lists:
                                 result = await self._kept(
@@ -3238,6 +3204,38 @@ class MountEntry:
                     [self._scope(p) for p in paths], query
                 ),
             )
+
+    async def read_many(
+        self,
+        paths: list[str],
+        limit: int,
+        first_lines: int | None,
+        last_lines: int | None,
+    ) -> list[FileEntry] | None:
+        """Collect only requested answers while the mount is held.
+
+        Args:
+            paths (list[str]): admitted virtual files.
+            limit (int): maximum bytes to hold for this command.
+            first_lines (int | None): requested prefix.
+            last_lines (int | None): requested suffix.
+        """
+        scopes = {path: self._scope(path) for path in paths}
+        whole = first_lines is None and last_lines is None
+
+        async def collect() -> list[FileEntry] | None:
+            answer = self.vfs.read_many(
+                list(scopes.values()),
+                first_lines=first_lines,
+                last_lines=last_lines,
+            )
+            stream = await answer if inspect.isawaitable(answer) else answer
+            if stream is None:
+                return None
+            return await BatchCollector().reads(stream, scopes, limit, whole)
+
+        async with self.use():
+            return await self._framed(collect)
 
     async def batch_read(
         self, paths: list[str], limit: int, held_bytes: int = 0

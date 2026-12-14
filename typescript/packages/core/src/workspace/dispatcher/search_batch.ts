@@ -13,19 +13,117 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { rowJson } from '../../cache/index/config.ts'
-import { checkMemory, memoryBudget } from '../../io/memory.ts'
-import type { FileEntry, FileStat, PathSpec } from '../../types.ts'
+import { callerSignal } from '../../context/session_context.ts'
+import { checkMemory, memoryBudget, memoryRoom } from '../../io/memory.ts'
+import { closeQuietly } from '../../io/stream.ts'
+import { YieldBudget } from '../../io/yield_budget.ts'
+import { type FileEntry, type FileRead, FileStat, FileType, type PathSpec } from '../../types.ts'
 import { getLogger } from '../../utils/log.ts'
 import { byteLength } from '../../utils/sanitize.ts'
 
 const logger = getLogger('mirage.workspace.dispatcher.search_batch')
 
-/** Retained candidate payload across all scopes of one command. */
-export class SearchBudget {
+/** Keep the path even when a search row cannot supply stat or data. */
+function candidate(entry: FileEntry, left: number): FileEntry {
+  const { path, stat, content } = entry
+  if (stat !== undefined) {
+    if (stat.type === FileType.DIRECTORY && content === undefined) return entry
+    if (
+      stat.type !== FileType.FILE ||
+      (content !== undefined && stat.size !== null && stat.size !== content.byteLength)
+    ) {
+      return { path }
+    }
+  }
+  if (content === undefined || left <= 0 || content.byteLength > left) {
+    return stat === undefined ? { path } : { path, stat }
+  }
+  return entry
+}
+
+/** Validate and collect file rows within the command’s memory budget. */
+export class BatchCollector {
   private held = 0
 
+  /** Collect a search cursor without dropping any candidate paths. */
+  candidates(stream: AsyncIterable<FileEntry>, allowance: number): Promise<FileEntry[]> {
+    return this.collect(stream, allowance, candidate)
+  }
+
+  /** Keep only unambiguous answers for the requested files. */
+  async reads(
+    stream: AsyncIterable<FileRead>,
+    scopes: ReadonlyMap<string, PathSpec>,
+    limit: number,
+    whole: boolean,
+  ): Promise<FileEntry[]> {
+    const seen = new Set<string>()
+    const duplicates = new Set<string>()
+    const requested = (
+      { path: answer, data, stat: row }: FileRead,
+      left: number,
+    ): FileEntry | null => {
+      const { virtual } = answer
+      const path = scopes.get(virtual)
+      if (path?.vfsPath !== answer.vfsPath) return null
+      if (seen.has(virtual)) {
+        duplicates.add(virtual)
+        return null
+      }
+      seen.add(virtual)
+      const size = data.byteLength
+      const stat =
+        row ??
+        new FileStat({
+          name: virtual.slice(virtual.lastIndexOf('/') + 1),
+          type: FileType.FILE,
+          size: whole ? size : null,
+        })
+      if (
+        stat.type !== FileType.FILE ||
+        size > left ||
+        (whole && stat.size !== null && stat.size !== size) ||
+        (stat.size !== null && stat.size < size)
+      )
+        return null
+      return { path, stat, content: data }
+    }
+
+    const allowance = Math.min(limit, memoryRoom() ?? limit)
+    const entries = await this.collect(stream, allowance, requested)
+    return duplicates.size === 0 ? entries : entries.filter((e) => !duplicates.has(e.path.virtual))
+  }
+
+  /** Drain under the mount's caller and copy bytes before the cursor can reuse its buffer. */
+  private async collect<T>(
+    stream: AsyncIterable<T>,
+    allowance: number,
+    prepare: (row: T, left: number) => FileEntry | null,
+  ): Promise<FileEntry[]> {
+    const entries: FileEntry[] = []
+    const budget = new YieldBudget(callerSignal())
+    const cursor = stream[Symbol.asyncIterator]()
+    try {
+      for (;;) {
+        await budget.run()
+        const next = await cursor.next()
+        if (next.done) break
+        let entry = prepare(next.value, allowance)
+        if (entry === null) continue
+        if (entry.content !== undefined) {
+          allowance -= entry.content.byteLength
+          entry = { ...entry, content: new Uint8Array(entry.content) }
+        }
+        entries.push(this.retain(entry))
+      }
+    } finally {
+      await closeQuietly(cursor)
+    }
+    return entries
+  }
+
   /** Charge the path, index wire row and any retained bytes. */
-  retain(entry: FileEntry): FileEntry {
+  private retain(entry: FileEntry): FileEntry {
     if (memoryBudget() === null) return entry
     this.held += byteLength(entry.path.virtual) + byteLength(entry.path.vfsPath)
     let kept = entry
@@ -49,8 +147,8 @@ export class SearchBudget {
   }
 }
 
-/** Candidate paths with on-demand access to admitted search hits. */
-export class SearchBatch {
+/** Admitted paths and their command-local read and stat answers. */
+export class FileBatch {
   constructor(
     readonly paths: ReadonlySet<string>,
     readonly candidatesCurrent: (path: PathSpec) => boolean,

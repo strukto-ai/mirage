@@ -21,6 +21,7 @@ import { commandFiles, dirAwareStat, resolveOrEmpty } from '../files.ts'
 const cat: CommandFn = async (_accessor, paths, texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
+  await files.readMany(resolved)
   return catGeneric(resolved, texts, ctx, dirAwareStat(files, ctx), files.read)
 }
 

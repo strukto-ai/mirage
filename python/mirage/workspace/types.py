@@ -48,6 +48,8 @@ class MountRow:
             answers for; None for every file.
         walk_limit (int): the mount VFS's ``walk_limit``, -1
             for no cap.
+        search_limit (int | None): backend limit for indexed candidates,
+            or None to share the walk limit.
         command_limits (Mapping[str, Limit]): the mount's own command
             limits.
         workspace_limits (Mapping[str, Limit]): the workspace's, which
@@ -74,6 +76,7 @@ class MountRow:
     visible: Callable[[str | None], bool] | None = None
     searchable: tuple[str, ...] | None = None
     walk_limit: int = -1
+    search_limit: int | None = None
     command_limits: Mapping[str, Limit] = field(default_factory=dict)
     workspace_limits: Mapping[str, Limit] = field(default_factory=dict)
     calls: frozenset[str] = frozenset()

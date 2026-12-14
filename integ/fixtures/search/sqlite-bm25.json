@@ -2,15 +2,23 @@
   "documents": {
     "a": "Café notes\nTranscript signed\ntranscripted draft\n",
     "child/b": "reconciliation and transcript complete\n",
-    "other": "meeting minutes\n"
+    "other": "NEEDLEſ and Kitten\nnext|release\n"
   },
   "unrelated": 1000,
+  "decoy": "transport records\n",
   "setupSql": [
     "CREATE TABLE documents (path TEXT PRIMARY KEY, body TEXT NOT NULL)",
     "CREATE VIRTUAL TABLE documents_fts USING fts5(body, content='documents', tokenize='trigram')"
   ],
   "indexSql": "INSERT INTO documents_fts(documents_fts) VALUES ('rebuild')",
   "rankSql": "SELECT d.path, length(CAST(d.body AS BLOB)) AS size, CASE WHEN length(CAST(d.body AS BLOB)) <= ? THEN CAST(d.body AS BLOB) END AS content FROM documents_fts JOIN documents AS d ON d.rowid = documents_fts.rowid WHERE documents_fts MATCH ? AND instr(d.path, ?) = 1 ORDER BY bm25(documents_fts), d.path",
+  "literals": [
+    ["rg -il needles /db", ["needles"]],
+    ["rg -i kitten /db", ["kitten"]],
+    ["rg -i transcript /db", ["transcript"]],
+    ["rg -i -e transcript -e reconciliation -e transcript /db", ["transcript", "reconciliation"]],
+    ["rg -iF 'next|release' /db", ["next|release"]]
+  ],
   "commands": {
     "rg": "rg -i 'transcript|reconciliation' /db",
     "grep": "grep -rin transcript /db",

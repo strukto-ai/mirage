@@ -31,7 +31,7 @@ import {
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { SessionState } from '../session/session.ts'
 import { Workspace } from '../workspace/workspace.ts'
-import { SearchBatch } from './search_batch.ts'
+import { FileBatch } from './search_batch.ts'
 
 class IndexedRAM extends RAMVFS {
   override readonly searchCoversTree = true
@@ -75,13 +75,13 @@ function hit(
   }
 }
 
-async function search(ws: Workspace, scope: string): Promise<SearchBatch> {
+async function search(ws: Workspace, scope: string): Promise<FileBatch> {
   const batch = await ws.dispatch('search_files', scope, [], {
     texts: ['apple'],
     inline_bytes: 1024,
     prune: true,
   })
-  if (!(batch instanceof SearchBatch)) throw new Error('expected a search batch')
+  if (!(batch instanceof FileBatch)) throw new Error('expected a search batch')
   return batch
 }
 

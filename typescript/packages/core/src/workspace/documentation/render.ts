@@ -39,6 +39,7 @@ const SHARED: ReadonlySet<string> = new Set(
 const SEARCHES: readonly string[] = ['grep -r', 'rg']
 const FINDS: readonly string[] = ['grep', 'rg']
 const ANSWERS: readonly string[] = [
+  'search_files',
   'files_containing',
   'lines_containing',
   ...ASKS.map(([op]) => op),
@@ -310,7 +311,7 @@ function supported(
   const name = code(mount.vfs.name)
   const word = mount.vfs.wholeWordSearch ? ['-w'] : []
   const searches = SEARCHES.filter((c) => runs([...c.split(' '), ...word])).map(code)
-  if (searches.length > 0 && mount.answers('files_containing')) {
+  if (searches.length > 0 && (mount.answers('search_files') || mount.answers('files_containing'))) {
     const wordText = word.length > 0 ? ' with `-w`' : ''
     const query = mount.vfs.name === 'sql' ? 'can ask SQLite' : `${agree(searches, 'ask')} ${name}`
     parts.push(`${listing(searches)}${wordText} ${query} which files may match.`)
@@ -359,7 +360,7 @@ function limitations(
   const vfs = mount.vfs
   const word = vfs.wholeWordSearch ? ['-w'] : []
   const searches = SEARCHES.filter((c) => runs([...c.split(' '), ...word])).map(code)
-  if (searches.length > 0 && mount.answers('files_containing')) {
+  if (searches.length > 0 && (mount.answers('search_files') || mount.answers('files_containing'))) {
     const reads = `${listing(searches)} ${agree(searches, 'read')}`
     if (vfs.wholeWordSearch) parts.push(`Without \`-w\`, ${reads} every file.`)
     if (vfs.searchable !== null)
@@ -367,6 +368,11 @@ function limitations(
         `${code(vfs.name)} answers only for ${listing(vfs.searchable.map(code))}; ` +
           `${reads} every other file.`,
       )
+  }
+  if (searches.length > 0 && mount.answers('search_files') && vfs.searchLimit !== null) {
+    const cap =
+      vfs.searchLimit >= 0 ? `after ${String(vfs.searchLimit)} files` : 'only when complete'
+    parts.push(`Indexed searches stop ${cap} by default.`)
   }
   if (vfs.walkLimit >= 0) {
     const limit = String(vfs.walkLimit)

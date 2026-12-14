@@ -23,7 +23,7 @@ from typing import Literal
 import pytest
 
 from mirage.errors.fs import enoent
-from mirage.types import FileEntry, FileStat, FileType, PathSpec
+from mirage.types import FileEntry, FileStat, FileType, Limit, PathSpec
 from mirage.utils.key_prefix import mounted_path, normalize
 from mirage.vfs.base import BaseVFS
 from mirage.workspace import Workspace
@@ -61,7 +61,7 @@ class SQLiteVFS(BaseVFS):
         documents = dict(FIXTURE["documents"])
         if wide:
             documents.update(
-                (f"unrelated-{i}", "meeting minutes\n")
+                (f"unrelated-{i}", FIXTURE["decoy"])
                 for i in range(FIXTURE["unrelated"])
             )
         if ignore:
@@ -195,7 +195,17 @@ class IndexedSQLiteVFS(SQLiteVFS):
                     normalize(scope.vfs_path),
                 )
             ) as cursor:
+                parent_sent = False
                 for at, (key, size, content) in enumerate(cursor):
+                    if (
+                        not parent_sent
+                        and not scope.vfs_path
+                        and key.startswith("child/")
+                    ):
+                        yield FileEntry(
+                            mounted_path(scope, "/child"), DIRECTORIES["child"]
+                        )
+                        parent_sent = True
                     if self.fail and at == 1:
                         raise OSError("search cursor failed")
                     if content is not None and size <= remaining:
@@ -275,10 +285,14 @@ async def test_grouped_search_matches_the_shell_with_one_select(
     [(scope, terms, ignore_case, whole_word)] = db.searches
     assert scope == "/db" and ignore_case == (name != "column")
     assert whole_word == (name in {"column", "word"})
-    assert len(terms) == (2 if name in {"rg", "grepAlternatives"} else 1)
+    assert terms == (
+        ("transcript", "reconciliation")
+        if name in {"rg", "grepAlternatives"}
+        else ("transcript",)
+    )
     assert db.selects == [FIXTURE["rankSql"]]
     assert not db.listings and not db.reads and not db.legacy
-    assert set(db.stats) <= DIRECTORIES.keys()
+    assert set(db.stats) <= {""}
     assert db.active_cursors == 0
     if name == "rg":
         assert db.yielded == ["child/b", "a"]
@@ -287,6 +301,45 @@ async def test_grouped_search_matches_the_shell_with_one_select(
             len(ordinary.reads)
             == len(FIXTURE["documents"]) + FIXTURE["unrelated"]
         )
+
+
+@pytest.mark.parametrize("override", [True, False])
+async def test_search_limit_keeps_explicit_walk_bounds(override: bool) -> None:
+    db = IndexedSQLiteVFS()
+    db.search_limit = 5 if override else 1
+    limits = {"rg": Limit(walk_limit=1)} if override else {}
+    with closing(db.db):
+        workspace = Workspace({"/db": db}, command_limits=limits)
+        try:
+            result = await workspace.shell(CASES["rg"])
+            assert result.exit_code == 2
+            assert (await result.stdout_str()).startswith("/db/a:")
+            assert "stopped after 1 files" in await result.stderr_str()
+            assert not db.reads and not db.listings
+        finally:
+            await workspace.close()
+
+
+@pytest.mark.parametrize("command, texts", FIXTURE["literals"])
+async def test_grouped_rg_uses_complete_literals(
+    command: str, texts: list[str]
+) -> None:
+    db = IndexedSQLiteVFS()
+    result = await _shell(db, command)
+    assert result == await _shell(SQLiteVFS(), command)
+    assert result[0] and result[2] == 0
+    assert db.searches == [("/db", tuple(texts), True, False)]
+    assert db.selects == [FIXTURE["rankSql"]]
+    assert not db.legacy and not db.listings and not db.reads
+
+
+@pytest.mark.parametrize("pattern", ["NEEDLE", "(NEEDLE)"])
+async def test_rg_ascii_word_boundary_uses_substrings(pattern: str) -> None:
+    db = IndexedSQLiteVFS()
+    command = f"rg --no-unicode -wl '{pattern}' /db"
+    assert await _shell(db, command) == ("/db/other\n", "", 0)
+    assert db.searches == [("/db", ("NEEDLE",), False, False)]
+    assert not db.listings and not db.reads
 
 
 @pytest.mark.parametrize(
@@ -314,8 +367,14 @@ async def test_decline_falls_back_to_legacy_but_empty_results_do_not() -> None:
         SQLiteVFS(), CASES["rg"]
     )
     [(_, terms, _, _)] = db.searches
-    assert db.legacy == list(terms)
-    assert db.selects.count(FIXTURE["rankSql"]) == len(terms)
+    assert terms == ("transcript", "reconciliation")
+    assert db.legacy == ["tran", "reco"]
+    assert db.selects.count(FIXTURE["rankSql"]) == len(db.legacy)
+
+    folded = IndexedSQLiteVFS(decline=True)
+    command = "rg -il needles /db"
+    assert await _shell(folded, command) == ("/db/other\n", "", 0)
+    assert not folded.legacy and "other" in folded.reads
 
     empty = IndexedSQLiteVFS()
     assert await _shell(empty, "grep -rin absent /db") == ("", "", 1)

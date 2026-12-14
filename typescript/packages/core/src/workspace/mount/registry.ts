@@ -902,6 +902,7 @@ export class MountRegistry {
         calls: mount.calls,
         searchable: vfs.searchable,
         walkLimit: vfs.walkLimit,
+        searchLimit: vfs.searchLimit,
         soleWriter: vfs.soleWriter,
         renders: (filetype: string | null) => mount.renders(filetype),
         sizesAlwaysKnown: vfs.sizesAlwaysKnown,

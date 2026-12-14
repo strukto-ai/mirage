@@ -35,7 +35,7 @@ from mirage.types import (
 )
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
-from mirage.workspace.dispatcher.search_batch import SearchBatch
+from mirage.workspace.dispatcher.search_batch import FileBatch
 from mirage.workspace.session import SessionState
 
 
@@ -77,7 +77,7 @@ def hit(
     )
 
 
-async def search(ws: Workspace, scope: str) -> SearchBatch:
+async def search(ws: Workspace, scope: str) -> FileBatch:
     batch, _ = await ws.dispatch(
         "search_files",
         PathSpec.from_str_path(scope),
@@ -85,7 +85,7 @@ async def search(ws: Workspace, scope: str) -> SearchBatch:
         inline_bytes=1024,
         prune=True,
     )
-    assert isinstance(batch, SearchBatch)
+    assert isinstance(batch, FileBatch)
     return batch
 
 

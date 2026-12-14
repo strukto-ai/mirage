@@ -1283,7 +1283,8 @@ class FileEntry:
     """A candidate returned by a mount's search.
 
     Args:
-        path (PathSpec): mounted path of a regular file under the scope.
+        path (PathSpec): mounted path of a regular file under the scope
+            or a parent directory with a stat row and no content.
         stat (FileStat | None): metadata as the file's stat would return it.
         content (bytes | None): complete stored bytes, including empty files.
     """
@@ -1291,6 +1292,21 @@ class FileEntry:
     path: PathSpec
     stat: FileStat | None = None
     content: bytes | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class FileRead:
+    """One regular file answered by a batch read.
+
+    Args:
+        path (PathSpec): one of the requested paths.
+        data (bytes): the requested lines, or the complete file by default.
+        stat (FileStat | None): metadata for the complete file.
+    """
+
+    path: PathSpec
+    data: bytes
+    stat: FileStat | None = None
 
 
 class FileChangeKind(StrEnum):

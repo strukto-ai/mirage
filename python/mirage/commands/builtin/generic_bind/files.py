@@ -44,6 +44,7 @@ from mirage.commands.builtin.utils.links import (
     owed_names,
 )
 from mirage.commands.builtin.utils.paths import is_implicit_dir
+from mirage.commands.builtin.utils.stream import is_stdin
 from mirage.commands.builtin.utils.tree import ReadTree
 from mirage.commands.config import Context
 from mirage.context import session_visibility
@@ -70,7 +71,7 @@ from mirage.utils.hidden import move_reveals
 from mirage.utils.path import CycleError
 from mirage.view.types import MountView, SessionAccess
 from mirage.workspace.dispatcher.read_batch import READ_AHEAD_BYTES, ReadBatch
-from mirage.workspace.dispatcher.search_batch import SearchBatch, SearchBudget
+from mirage.workspace.dispatcher.search_batch import BatchCollector, FileBatch
 
 logger = logging.getLogger(__name__)
 
@@ -116,6 +117,8 @@ class CommandFiles:
             ``no_create`` requires an atomic existence precondition, or
             ENOTSUP before writing.
         set_attrs (Callable): ``set_attrs(path, fields)``.
+        read_many (Callable): offer resolved files together before their
+            individual opens, optionally for a line window alone.
         first_lines (Callable): the first ``n`` lines; None when the file
             is to be read, as it is when the read cache holds it.
         last_lines (Callable): the last ``n`` lines; None when the file
@@ -162,6 +165,7 @@ class CommandFiles:
     set_attrs: Callable[
         [PathSpec, SetAttrFields], Awaitable[dict[str, int | str]]
     ]
+    read_many: Callable[..., Awaitable[None]]
     first_lines: Callable[[PathSpec, int], Awaitable[bytes | None]]
     last_lines: Callable[[PathSpec, int], Awaitable[bytes | None]]
     line_count: Callable[[PathSpec], Awaitable[int | None]]
@@ -171,7 +175,7 @@ class CommandFiles:
     ]
     read_tree: ReadTree
     files_containing: Callable[..., Awaitable[list[PathSpec] | None]]
-    search_files: Callable[..., Awaitable[SearchBatch | None]]
+    search_files: Callable[..., Awaitable[FileBatch | None]]
     lines_containing: Callable[..., Awaitable[ByteSource | None]]
     resolve_glob: ResolveGlobFn
     answers: Callable[[str], bool]
@@ -1124,7 +1128,10 @@ def command_files(
     crossing = crosses_mounts(ctx)
     reading = None if crossing else _READINGS.get()
     search_answered = False
-    search_budget: SearchBudget | None = None
+    offered: FileBatch | None = None
+    prefix: int | None = None
+    suffix: int | None = None
+    search_budget: BatchCollector | None = None
     # What the mount can do is the serving mount's to say: an option can
     # route the command to it with no operand there (`shuf -i 1-1
     # -o /ram/out` typed on another mount).
@@ -1164,6 +1171,10 @@ def command_files(
     else:
 
         async def stat_at(path: PathSpec) -> FileStat:
+            if offered is not None:
+                row = await offered.stat(path)
+                if row is not None:
+                    return row
             return await _dispatched_stat(dispatch, path)
 
         async def readdir_at(
@@ -1176,14 +1187,30 @@ def command_files(
 
         replaced = reading.stream if reading is not None else None
 
+        async def held_stream(
+            path: PathSpec, batch: FileBatch
+        ) -> AsyncIterator[bytes]:
+            data = await batch.read(path)
+            if data is not None:
+                yield data
+                return
+            source = _dispatched_stream(vfs.dispatch, path)
+            try:
+                async for chunk in source:
+                    yield chunk
+            finally:
+                await close_quietly(source)
+
         def stream_at(path: PathSpec) -> AsyncIterator[bytes]:
+            if offered is not None and prefix is None and suffix is None:
+                return held_stream(path, offered)
             if replaced is not None:
                 own = replaced(ctx, path)
                 if own is not None:
                     return own
             # Prefetching a listing here would read files the search ruled out.
             return _dispatched_stream(
-                vfs.dispatch if search_answered else dispatch, path
+                vfs.dispatch if search_answered or offered else dispatch, path
             )
 
         raw_stat = stat_at
@@ -1195,6 +1222,12 @@ def command_files(
         # operand's size from its stat, warm or not.
         if crossing:
             return False
+        if (
+            offered is not None
+            and path.virtual in offered.paths
+            and offered.candidates_current(path)
+        ):
+            return True
         held, _ = await dispatch("read", path, filetype=None, warm=True)
         return held is True
 
@@ -1259,11 +1292,38 @@ def command_files(
             dict[str, int | str], await call("setattr", path, **fields)
         )
 
-    async def first_lines(path: PathSpec, n: int) -> bytes | None:
-        return cast(bytes | None, await call("first_lines", path, n=n))
+    async def read_many(
+        resolved: Sequence[PathSpec],
+        *,
+        first_lines: int | None = None,
+        last_lines: int | None = None,
+    ) -> None:
+        nonlocal offered, prefix, suffix
+        if not answers("read_many"):
+            return
+        operands = [path for path in resolved if not is_stdin(path)]
+        if not operands:
+            return
+        batch = await call(
+            "read_many",
+            operands[0],
+            paths=operands[1:],
+            first_lines=first_lines,
+            last_lines=last_lines,
+        )
+        if isinstance(batch, FileBatch) and batch.paths:
+            offered, prefix, suffix = batch, first_lines, last_lines
 
-    async def last_lines(path: PathSpec, n: int) -> bytes | None:
-        return cast(bytes | None, await call("last_lines", path, n=n))
+    async def window(
+        path: PathSpec, n: int, name: str, requested: int | None
+    ) -> bytes | None:
+        if offered is not None and requested == n:
+            data = await offered.read(path)
+            if data is not None:
+                return data
+        if not answers(name):
+            return None
+        return cast(bytes | None, await call(name, path, n=n))
 
     async def line_count(path: PathSpec) -> int | None:
         return cast(int | None, await call("line_count", path))
@@ -1336,12 +1396,12 @@ def command_files(
         ignore_case: bool,
         inline_bytes: int,
         prune: bool,
-    ) -> SearchBatch | None:
+    ) -> FileBatch | None:
         nonlocal search_answered, search_budget
         if search_budget is None:
-            search_budget = SearchBudget()
+            search_budget = BatchCollector()
         batch = cast(
-            SearchBatch | None,
+            FileBatch | None,
             await call(
                 "search_files",
                 path,
@@ -1358,7 +1418,7 @@ def command_files(
 
     def answers(name: str) -> bool:
         if (
-            name in {"read_range", "search_files"}
+            name in {"read_range", "search_files", "read_many"}
             and reading is not None
             and reading.stream is not None
         ):
@@ -1394,8 +1454,9 @@ def command_files(
         dir_copy=dir_copy,
         truncate=truncate,
         set_attrs=set_attrs,
-        first_lines=first_lines,
-        last_lines=last_lines,
+        read_many=read_many,
+        first_lines=lambda path, n: window(path, n, "first_lines", prefix),
+        last_lines=lambda path, n: window(path, n, "last_lines", suffix),
         line_count=line_count,
         checksum=checksum,
         follow=follow,
@@ -1417,5 +1478,9 @@ def command_files(
             follow_of(ctx),
             ahead.noted,
         ),
-        answers=answers,
+        answers=lambda name: (
+            (prefix is not None and name == "first_lines")
+            or (suffix is not None and name == "last_lines")
+            or answers(name)
+        ),
     )

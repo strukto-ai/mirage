@@ -198,7 +198,7 @@ import {
   XATTR_OPS,
 } from './constants.ts'
 import { type HeldFile, READ_AHEAD_BYTES, ReadBatch } from './read_batch.ts'
-import { SearchBatch } from './search_batch.ts'
+import { FileBatch } from './search_batch.ts'
 import { sees } from './reader.ts'
 import { LentPayload, memoryAnswered, primed, served, withMemory } from './stream.ts'
 import { getLogger } from '../../utils/log.ts'
@@ -1384,6 +1384,18 @@ export class Dispatcher {
     if (name === 'read' && (stream !== undefined || direct !== undefined || warm !== undefined))
       kwargs = own
     if (name === 'stat' && fresh !== undefined) kwargs = own
+    if (name === 'read_many') {
+      const { paths, first_lines, last_lines } = (kwargs ?? {}) as {
+        paths?: PathSpec[]
+        first_lines?: number
+        last_lines?: number
+      }
+      const offered = await this.readMany([path, ...(paths ?? [])], issuer, caller, {
+        ...(first_lines === undefined ? {} : { firstLines: first_lines }),
+        ...(last_lines === undefined ? {} : { lastLines: last_lines }),
+      })
+      return [offered, new IOResult()]
+    }
     if (name === 'batch_read') {
       const { paths, stats, hold } = (kwargs ?? {}) as {
         paths?: PathSpec[]
@@ -1665,7 +1677,7 @@ export class Dispatcher {
     if (cached !== null) return [seenHeld(stage, call, unfollowed(call, cached)), new IOResult()]
     if (searchPolicyGeneration !== null)
       return [
-        await this.searchBatch(call, mount, searchPrune, searchPolicyGeneration, () =>
+        await this.fileBatch(call, mount, searchPrune, searchPolicyGeneration, () =>
           this.perform(name, call, mount, vfs, scope, mode, boundary, mark),
         ),
         new IOResult(),
@@ -1675,16 +1687,132 @@ export class Dispatcher {
     return [seenHeld(stage, call, unfollowed(call, result)), new IOResult()]
   }
 
-  /** Capture freshness before running the mount's grouped search. */
-  private async searchBatch(
+  /** Admit explicit reads before any grouped request to the mount. */
+  private async readMany(
+    paths: readonly PathSpec[],
+    issuer: symbol | undefined,
+    caller: Caller | undefined,
+    options: { firstLines?: number; lastLines?: number },
+  ): Promise<FileBatch | null> {
+    const generation = this.policies.generation
+    const first = paths[0]
+    if (
+      first === undefined ||
+      caller === undefined ||
+      this.explaining() !== null ||
+      (await this.policies.wantsFor('preVfs', this.sessionId())) ||
+      (await this.policies.wantsFor('postVfs', this.sessionId()))
+    )
+      return null
+    await this.prepare()
+    const mount = this.namespace.tryMountFor(first.virtual)
+    if (
+      mount === null ||
+      mount.retiring ||
+      !mount.vfs.supports('readMany') ||
+      !mount.vfs.supports('read') ||
+      mount.cachesReads ||
+      keepsVersions(mount.write) ||
+      mount.read.policy === ReadPolicy.FRESH
+    )
+      return null
+    await mount.ensureReady()
+    const mark = declared(mount.vfs.constructor, 'read') ?? CALLS.get('read')
+    if (mark === undefined) throw new Error('missing read call definition')
+    const gate = caller.ruleGate
+    const admitted = new Map<string, Call>()
+    for (const path of paths) {
+      const { virtual } = path
+      if (
+        admitted.has(virtual) ||
+        virtual.endsWith('/') ||
+        path.rawPath.endsWith('/') ||
+        path.walkError !== null ||
+        path.dotted !== null ||
+        !path.resolved ||
+        this.namespace.tryMountFor(virtual) !== mount ||
+        this.tableAnswers('read', virtual, {}) ||
+        gate?.scopes(virtual) === true ||
+        !this.batchReadable(virtual, mount, caller)
+      )
+        continue
+      try {
+        const call = await this.walk(
+          'read',
+          path,
+          [],
+          { filetype: null },
+          gate,
+          undefined,
+          issuer,
+          caller,
+        )
+        this.follow(call)
+        if (call.path.virtual !== virtual || this.rendersRead(call, mount)) continue
+        await this.refuseCrossMount(call, mount)
+        await this.admit(call, this.boundary(mount), mark)
+        admitted.set(virtual, call)
+      } catch (err) {
+        if (!isFsError(err)) throw err
+        logger.debug?.('read-ahead passes over ' + virtual, err)
+      }
+    }
+    const call = admitted.values().next().value
+    const names = [...admitted.keys()]
+    if (
+      call === undefined ||
+      this.policies.generation !== generation ||
+      names.some(
+        (name) =>
+          mount.retiring ||
+          this.namespace.tryMountFor(name) !== mount ||
+          !this.batchReadable(name, mount, caller),
+      )
+    )
+      return null
+    try {
+      return await this.fileBatch(
+        call,
+        mount,
+        false,
+        generation,
+        () => mount.readMany(names, READ_AHEAD_BYTES, options),
+        true,
+      )
+    } catch (err) {
+      if (!isFsError(err)) throw err
+      logger.debug?.('read-ahead on ' + mount.prefix + ' dropped', err)
+      return null
+    }
+  }
+
+  /** Whether the mount's stored bytes can answer this path now. */
+  private batchReadable(virtual: string, mount: MountEntry, caller: Caller): boolean {
+    const key = mountKey(virtual, rstripSlash(mount.prefix))
+    const stage = caller.stage
+    return (
+      sees(sessionVisibility(this.access), this.namespace, virtual) &&
+      this.storedBatchPath(virtual) &&
+      !mount.revisions.has(virtual) &&
+      revisionFor(virtual) === null &&
+      !mount.holdsLivePipe(virtual, this.access) &&
+      !this.state.writers.held(`${String(this.storeId(mount.vfs))}:${key}`) &&
+      !this.batchRedirected(virtual, caller) &&
+      (stage?.open !== true || stage.under(virtual).length === 0)
+    )
+  }
+
+  /** Capture freshness before running a grouped search or read. */
+  private async fileBatch(
     call: Call,
     mount: MountEntry,
     prune: boolean,
     policyGeneration: number,
     collect: () => Promise<unknown>,
-  ): Promise<SearchBatch | null> {
-    const scope = call.path.virtual
+    explicit = false,
+  ): Promise<FileBatch | null> {
     const prefix = rstripSlash(mount.prefix)
+    const scope = explicit ? prefix || '/' : call.path.virtual
     const changes = this.namespace.registry.changes
     const count = changes.count
     const links = this.namespace.symlinkTargets()
@@ -1708,7 +1836,7 @@ export class Dispatcher {
         !underPath(virtual, scope) ||
         this.namespace.tryMountFor(virtual) !== mount ||
         !sees(call.vis, this.namespace, virtual) ||
-        !this.searchStoredPath(virtual)
+        !this.storedBatchPath(virtual)
       )
         continue
       // A duplicate or inconsistently named hit is only a candidate.
@@ -1726,9 +1854,9 @@ export class Dispatcher {
         return false
       const caller = currentCaller()
       const stage = caller.stage
-      const storeKey = `${String(this.storeId(mount.vfs))}:${mountKey(virtual, prefix)}`
       return (
         complete &&
+        (!explicit || this.policies.generation === policyGeneration) &&
         caller.session === searcher &&
         sessionVisibility(this.access) === call.vis &&
         underPath(virtual, scope) &&
@@ -1736,15 +1864,9 @@ export class Dispatcher {
         !mount.retiring &&
         this.namespace.symlinkTargets() === links &&
         !changes.reachedSince(count, [virtual]) &&
-        (stage?.open !== true || stage.under(virtual).length === 0) &&
-        (path === undefined ||
-          (sees(sessionVisibility(this.access), this.namespace, virtual) &&
-            this.searchStoredPath(virtual) &&
-            !mount.revisions.has(virtual) &&
-            revisionFor(virtual) === null &&
-            !mount.holdsLivePipe(virtual, this.access) &&
-            !this.state.writers.held(storeKey) &&
-            !this.searchRedirected(virtual, caller)))
+        (path === undefined
+          ? stage?.open !== true || stage.under(virtual).length === 0
+          : this.batchReadable(virtual, mount, caller))
       )
     }
 
@@ -1760,28 +1882,28 @@ export class Dispatcher {
       this.namespace.registry.descendantMounts(scope).length === 0 &&
       this.namespace.linkStatsBelow(scope).length === 0 &&
       !hiddenUnder(call.vis, scope) &&
-      !this.searchRedirected(scope, currentCaller()) &&
+      !this.batchRedirected(scope, currentCaller()) &&
       candidatesCurrent()
 
     const read = async (path: PathSpec): Promise<Uint8Array | null> => {
       const entry = held.get(path.virtual)
       if (entry?.content === undefined) return null
-      const answer = await this.searchHit('read', path, entry, mount, candidatesCurrent)
+      const answer = await this.batchHit('read', path, entry, mount, candidatesCurrent)
       return answer instanceof Uint8Array ? answer : null
     }
 
     const stat = async (path: PathSpec): Promise<FileStat | null> => {
       const entry = held.get(path.virtual)
       if (entry?.stat === undefined) return null
-      const answer = await this.searchHit('stat', path, entry, mount, candidatesCurrent)
+      const answer = await this.batchHit('stat', path, entry, mount, candidatesCurrent)
       return answer instanceof FileStat ? answer : null
     }
 
-    return new SearchBatch(new Set(held.keys()), candidatesCurrent, read, stat, canPrune)
+    return new FileBatch(new Set(held.keys()), candidatesCurrent, read, stat, canPrune)
   }
 
   /** Whether a search hit names the backend path its read reaches. */
-  private searchStoredPath(virtual: string): boolean {
+  private storedBatchPath(virtual: string): boolean {
     try {
       return this.namespace.follow(virtual) === virtual
     } catch (error) {
@@ -1792,14 +1914,14 @@ export class Dispatcher {
   }
 
   /** Whether an output descriptor can replace a search answer. */
-  private searchRedirected(virtual: string, caller: Caller): boolean {
+  private batchRedirected(virtual: string, caller: Caller): boolean {
     const outputs = caller.streamed.map(([file]) => this.followed(file.where.virtual))
     if (caller.outputFile !== null) outputs.push(this.followed(caller.outputFile))
     return outputs.some((output) => underPath(output, virtual))
   }
 
-  /** Use the search's value through the ordinary per-file boundary. */
-  private async searchHit(
+  /** Use a retained value through the ordinary per-file boundary. */
+  private async batchHit(
     name: 'read' | 'stat',
     path: PathSpec,
     entry: FileEntry,
@@ -1825,7 +1947,9 @@ export class Dispatcher {
       call.path.virtual !== path.virtual ||
       !current(path) ||
       (name === 'read' && !mount.vfs.supports('read')) ||
-      (name === 'stat' && (names(call, caller) || probed(call, mount) !== null))
+      (name === 'stat' &&
+        ((mount.read.policy === ReadPolicy.FRESH && names(call, caller)) ||
+          probed(call, mount) !== null))
     )
       return null
 
@@ -1843,7 +1967,7 @@ export class Dispatcher {
       },
     )
     if (result === null || !current(path)) return null
-    await mount.observeSearchHit(path)
+    await mount.observeBatchHit(path)
     if (!current(path)) return null
     if (answer instanceof Uint8Array) {
       await setMountContext(() => {

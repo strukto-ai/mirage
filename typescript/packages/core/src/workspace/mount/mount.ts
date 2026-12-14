@@ -76,7 +76,6 @@ import type { ByteSpool } from '../../io/spool.ts'
 import { MEMORY_LIMIT } from '../../io/spool.ts'
 import { closeQuietly, OutputStream, rechunk } from '../../io/stream.ts'
 import { type ByteSource, IOResult, materialize } from '../../io/types.ts'
-import { YieldBudget } from '../../io/yield_budget.ts'
 import type { MountSyncConfig } from '../../machine/sync/types.ts'
 import {
   activeRecords,
@@ -112,7 +111,6 @@ import { getExtension } from '../../utils/filetype.ts'
 import { pathVisible } from '../../utils/hidden.ts'
 import { type IdSource, SystemIdSource } from '../../utils/ids.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
-import { normalizeFields } from '../../utils/normalize.ts'
 import { norm } from '../../utils/path.ts'
 import { isUnsatisfiableRange, sliceWindow } from '../../utils/ranges.ts'
 import { rstripSlash } from '../../utils/slash.ts'
@@ -134,7 +132,7 @@ import {
   runHandler,
 } from '../executor/command/handler.ts'
 import { INTERPRETER_NAMES } from '../lookup/constants.ts'
-import { SearchBudget } from '../dispatcher/search_batch.ts'
+import { BatchCollector } from '../dispatcher/search_batch.ts'
 import { HANDED, STAGED_COPIES, STORED_OPS } from './constants.ts'
 import {
   beyondWindow,
@@ -155,43 +153,6 @@ import { getLogger } from '../../utils/log.ts'
 const logger = getLogger('mirage.workspace.mount.mount')
 
 type CmdKey = string
-
-/** Drain and close under the mount's caller. The backend may reuse its byte buffers. */
-async function collectCandidates(
-  stream: AsyncIterable<FileEntry>,
-  allowance: number,
-  memory: SearchBudget,
-): Promise<FileEntry[]> {
-  const hits: FileEntry[] = []
-  const budget = new YieldBudget(callerSignal())
-  let left = allowance
-  const cursor = stream[Symbol.asyncIterator]()
-  try {
-    for (;;) {
-      await budget.run()
-      const next = await cursor.next()
-      if (next.done) break
-      const { path, stat, content } = next.value
-      let entry: FileEntry
-      if (
-        stat !== undefined &&
-        (stat.type !== FileType.FILE ||
-          (content !== undefined && stat.size !== null && stat.size !== content.byteLength))
-      ) {
-        entry = { path }
-      } else if (content === undefined || left <= 0 || content.byteLength > left) {
-        entry = stat === undefined ? { path } : { path, stat }
-      } else {
-        entry = { ...next.value, content: new Uint8Array(content) }
-        left -= content.byteLength
-      }
-      hits.push(memory.retain(entry))
-    }
-  } finally {
-    await closeQuietly(cursor)
-  }
-  return hits
-}
 
 /**
  * One way to answer an op on a mount: the scope keyed below the mount, the
@@ -258,7 +219,6 @@ function handedOf(kw: OpKwargs): Handed | undefined {
  * TypeScript function having no keyword parameters. Mirrors Python's `_taken`.
  */
 function taken(name: string, kwargs: OpKwargs): void {
-  if (name === 'search_files') return
   const keywords: Readonly<Record<string, readonly string[]>> = {
     readdir: ['limit'],
     read_tree: ['limit'],
@@ -266,6 +226,7 @@ function taken(name: string, kwargs: OpKwargs): void {
     write: ['atomic'],
     mkdir: ['parents'],
     truncate: ['no_create'],
+    search_files: ['texts', 'whole_word', 'ignore_case', 'inline_bytes', 'search_budget'],
     files_containing: ['whole_word', 'ignore_case'],
     lines_containing: ['ignore_case'],
     before_full_walk: ['files'],
@@ -582,6 +543,7 @@ export class MountEntry {
       ),
     )
     if (vfs.readsRanges) calls.add('read_range')
+    if (vfs.supports('readMany')) calls.add('read_many')
     return calls
   }
 
@@ -1170,7 +1132,12 @@ export class MountEntry {
           (scope, _args, kw) =>
             vfs.searchFiles(
               scope,
-              normalizeFields(kw, { drop: ['handed', 'filetype', 'index'] }),
+              {
+                texts: kw.texts as readonly string[],
+                wholeWord: kw.whole_word === true,
+                ignoreCase: kw.ignore_case === true,
+                inlineBytes: Number(kw.inline_bytes),
+              },
               handedOf(kw),
             ),
         ]
@@ -1544,7 +1511,7 @@ export class MountEntry {
   }
 
   /** Expire listings contradicted by an admitted search answer. */
-  async observeSearchHit(path: PathSpec): Promise<void> {
+  async observeBatchHit(path: PathSpec): Promise<void> {
     await this.observe(this.index, [this.scope(path.virtual)])
   }
 
@@ -1872,7 +1839,7 @@ export class MountEntry {
     }
     taken(name, kwargs)
     const searchBudget = name === 'search_files' ? kwargs.search_budget : undefined
-    if (searchBudget instanceof SearchBudget) delete kwargs.search_budget
+    if (searchBudget instanceof BatchCollector) delete kwargs.search_budget
     this.requireWritable(name, scope, [...args, ...Object.values(kwargs)], access)
     const index = kwargs.index ?? this.index
     const answer = async (): Promise<unknown> => {
@@ -1903,11 +1870,9 @@ export class MountEntry {
         found = null
         if (result === null || result === undefined) continue
         if (name === 'search_files') {
-          return collectCandidates(
-            result as AsyncIterable<FileEntry>,
-            Number(kwargs.inline_bytes),
-            searchBudget instanceof SearchBudget ? searchBudget : new SearchBudget(),
-          )
+          const memory =
+            searchBudget instanceof BatchCollector ? searchBudget : new BatchCollector()
+          return memory.candidates(result as AsyncIterable<FileEntry>, Number(kwargs.inline_bytes))
         }
         const kept = this.lists ? await this.kept(name, scope, index, result, refill) : result
         if (name === 'stat') {
@@ -2701,6 +2666,23 @@ export class MountEntry {
         this.vfs.batchWrite(files.map(([virtual, data]) => [this.scope(virtual), data] as const)),
       )
     })
+  }
+
+  /** Collect only requested answers while the mount is held. */
+  async readMany(
+    paths: readonly string[],
+    limit: number,
+    options: { firstLines?: number; lastLines?: number },
+  ): Promise<FileEntry[] | null> {
+    const scopes = new Map(paths.map((p) => [p, this.scope(p)]))
+    const whole = options.firstLines === undefined && options.lastLines === undefined
+    return this.use(() =>
+      this.framed(async () => {
+        const stream = await this.vfs.readMany([...scopes.values()], options)
+        if (stream === null) return null
+        return new BatchCollector().reads(stream, scopes, limit, whole)
+      }),
+    )
   }
 
   /**
