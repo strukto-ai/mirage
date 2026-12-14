@@ -5889,6 +5889,20 @@
         "stdout": "f:1:1:ab\nf:1:3:baba\nf:1:1:ab\nf:1:3:baba\nf:1:1:abab\nf:1:5:ab\nf:1\n0\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "git_grep_only_matching_regex_alternatives",
+      "seq": 567682,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "(git init -q -b main /repo/alternatives && cd /repo/alternatives && printf '%4096s' '' | sed 's/ /ab/g' > dense && printf '!bb\\nabb\\nxaabb\\n' > f && git add dense f && git grep -Eho -e 'a+' -e 'b+' -- dense | grep -c '^[ab]$' && git grep -Ewon -e '^' -e 'b+' -- f && git grep -Gon -e '\\(a\\)\\1' -e '\\(b\\)\\1' -- f); rm -rf /repo/alternatives",
+      "expect": {
+        "exit": 0,
+        "stdout": "8192\nf:1:bb\nf:1:bb\nf:2:bb\nf:3:aa\nf:3:bb\n",
+        "stderr": ""
+      }
     }
   ]
 }

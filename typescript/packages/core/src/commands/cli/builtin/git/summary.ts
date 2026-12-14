@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { Errors } from 'isomorphic-git'
+import { GITLINK_MODE } from './constants.ts'
 import { plural } from './dates.ts'
 import { short } from './format.ts'
 import { lineOpcodes } from './opcodes.ts'
@@ -56,17 +57,16 @@ export interface FileStat {
   readonly newSize: number
 }
 
-/**
- * A blob's bytes, empty when there is nothing to read.
- *
- * A gitlink names a commit in another repository, so its id is legitimately
- * absent from this store, or names one of its commits rather than a blob; it
- * reads as empty rather than failing the whole table.
- */
-async function blobData(repo: Repo, oid: string | null): Promise<Uint8Array> {
-  if (oid === null) return new Uint8Array(0)
+export function gitlinkLine(oid: string): Uint8Array {
+  return encodeText(`Subproject commit ${oid}\n`)
+}
+
+/** Count a gitlink as the commit line the patch shows. */
+async function blobData(repo: Repo, entry: TreeEntry | null): Promise<Uint8Array> {
+  if (entry === null) return new Uint8Array(0)
+  if (entry.mode === GITLINK_MODE) return gitlinkLine(entry.oid)
   try {
-    return await readBlobBytes(repo, oid)
+    return await readBlobBytes(repo, entry.oid)
   } catch (err) {
     if (err instanceof Errors.NotFoundError || err instanceof Errors.ObjectTypeError)
       return new Uint8Array(0)
@@ -108,8 +108,8 @@ export async function diffstat(
     const old = before.get(path) ?? null
     const now = after.get(path) ?? null
     if (old?.oid === now?.oid && old?.mode === now?.mode) continue
-    const oldData = await blobData(repo, old?.oid ?? null)
-    const newData = await blobData(repo, now?.oid ?? null)
+    const oldData = await blobData(repo, old)
+    const newData = await blobData(repo, now)
     const binary =
       oldData.subarray(0, BINARY_SNIFF).includes(0) || newData.subarray(0, BINARY_SNIFF).includes(0)
     let insertions = 0

@@ -435,8 +435,18 @@
       }
     },
     {
-      "id": "git_walk_cleanup",
+      "id": "git_walk_diff_tree_gitlink_whitespace",
       "seq": 17600143,
+      "command": "(cd /repo/walk && a=$(printf '160000 sub\\0aaaaaaaaaaaaaaaaaaaa' | git hash-object -w -t tree --stdin) && b=$(printf '160000 sub\\0bbbbbbbbbbbbbbbbbbbb' | git hash-object -w -t tree --stdin) && git diff-tree -r -w --quiet \"$a\" \"$b\"; echo $?; git diff-tree -r -w --quiet --diff-filter=D \"$a\" \"$b\" && git diff-tree -r -w --numstat --exit-code \"$a\" \"$b\")",
+      "expect": {
+        "exit": 1,
+        "stdout": "1\n1\t1\tsub\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_walk_cleanup",
+      "seq": 17600144,
       "command": "rm -rf /repo/walk",
       "expect": {
         "exit": 0,

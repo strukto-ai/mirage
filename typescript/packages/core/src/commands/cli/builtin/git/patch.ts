@@ -18,7 +18,7 @@ import { groupOpcodes, lineOpcodes, type Opcode } from './opcodes.ts'
 import { quotePath } from './render.ts'
 import { readBlobBytes, type Repo } from './repo.ts'
 import { readable } from './seen.ts'
-import { BINARY_SNIFF } from './summary.ts'
+import { BINARY_SNIFF, gitlinkLine } from './summary.ts'
 import type { TreeEntry } from './tree.ts'
 
 export const HUNK_CONTEXT = 3
@@ -30,7 +30,7 @@ export const DEV_NULL = '/dev/null'
 /** An entry's bytes: a blob's contents, a submodule's commit line, empty for a missing side. */
 export async function blobData(repo: Repo, entry: TreeEntry | null): Promise<Uint8Array> {
   if (!entry) return new Uint8Array()
-  if (entry.mode === GITLINK_MODE) return encodeText(`Subproject commit ${entry.oid}\n`)
+  if (entry.mode === GITLINK_MODE) return gitlinkLine(entry.oid)
   readable(repo, entry.oid)
   return readBlobBytes(repo, entry.oid)
 }

@@ -89,7 +89,7 @@ class GrepFlags:
     Args:
         patterns (tuple[PosixRegex, ...]): alternative
             line matchers.
-        literals (LineRegex | None): a single search for literal alternatives.
+        fragments (LineRegex | None): shared matcher for -o output.
         whole_word (bool): require a nonempty word match.
         only (bool): show each nonempty matching fragment.
         column (bool): include the byte column.
@@ -113,7 +113,7 @@ class GrepFlags:
     """
 
     patterns: tuple[PosixRegex, ...]
-    literals: LineRegex | None
+    fragments: LineRegex | None
     whole_word: bool
     only: bool
     column: bool
@@ -160,26 +160,38 @@ def parse_flags(
     whole_word = fl.as_bool("word_regexp")
     only = fl.as_bool("only_matching") and not fl.as_bool("invert_match")
     parts = [part for value in patterns for part in value.split("\n")]
+    listing = (
+        "files_without_match"
+        if fl.as_bool("files_without_match")
+        else "files_with_matches"
+        if fl.as_bool("files_with_matches")
+        else ""
+    )
+    count = fl.as_bool("count")
+    quiet = fl.as_bool("quiet")
     compiled = []
-    literals = None
+    fragments = None
+    refusal = None
     needles: tuple[bytes, ...] | None = ()
-    # A single native scan avoids resending the line for each fragment.
-    # Empty matches and word boundaries have Git-specific semantics.
-    if (
-        only
-        and not whole_word
-        and len(parts) > 1
-        and all(
-            part and (fixed or posix_escape(part) == part) for part in parts
-        )
-    ):
-        literals = LineRegex(
-            [byte_view(part, utf8) for part in parts],
-            "fixed",
-            ignore_case,
-            utf8,
-        )
-        needles = literals.needles
+    if only and not (listing or count or quiet):
+        try:
+            fragments = LineRegex(
+                [byte_view(part, utf8) for part in parts],
+                "fixed"
+                if fixed
+                else "extended"
+                if syntax is RegexSyntax.EXTENDED
+                else "basic",
+                ignore_case,
+                utf8,
+                whole_word,
+                git=True,
+            )
+        except RegexError as exc:
+            # Compile separately below to name the offending -e argument.
+            refusal = exc
+    if fragments is not None:
+        needles = fragments.needles
     else:
         for part in parts:
             view = byte_view(part, utf8)
@@ -200,13 +212,10 @@ def parse_flags(
                 if needles is None or pattern.needles is None
                 else needles + pattern.needles
             )
-    listing = (
-        "files_without_match"
-        if fl.as_bool("files_without_match")
-        else "files_with_matches"
-        if fl.as_bool("files_with_matches")
-        else ""
-    )
+        if refusal:
+            raise PatternCompileError(
+                origin, parts[0], refusal.message
+            ) from refusal
     filename = True
     for name in fl.typed_order("h", "H"):
         filename = name == "H"
@@ -227,15 +236,15 @@ def parse_flags(
         numbers = name == "line_number"
     return GrepFlags(
         tuple(compiled),
-        literals,
+        fragments,
         whole_word,
         only,
         fl.as_bool("column"),
         fl.as_bool("invert_match"),
         numbers,
-        fl.as_bool("count"),
+        count,
         listing,
-        fl.as_bool("quiet"),
+        quiet,
         filename,
         fl.as_bool("null"),
         binary,
@@ -251,56 +260,24 @@ def parse_flags(
 
 
 async def _matches(line: str, flags: GrepFlags) -> list[Span]:
-    found: list[Span] = []
-    fragments = flags.only and not (
-        flags.count or flags.listing or flags.quiet
-    )
-    if flags.literals:
-        if fragments:
-            return await flags.literals.extents(line)
-        return [(0, 0)] if await flags.literals.matches(line) else []
-    if (fragments or flags.whole_word) and len(flags.patterns) == 1:
-        for groups in await flags.patterns[0].all(line):
-            span = groups[0]
-            if span is None or (flags.whole_word and span[0] == span[1]):
-                continue
-            found.append(span)
-            if not fragments or span[0] == span[1]:
-                break
-        return found
-    at = 0
-    while True:
-        best: Span | None = None
-        for pattern in flags.patterns:
-            hit = await pattern.search(line, at)
+    if flags.fragments:
+        return await flags.fragments.extents(line)
+    best: Span | None = None
+    for pattern in flags.patterns:
+        if flags.whole_word:
+            span = None
+            for groups in await pattern.all(line):
+                if groups[0] and groups[0][0] != groups[0][1]:
+                    span = groups[0]
+                    break
+        else:
+            hit = await pattern.search(line)
             span = hit[0] if hit else None
-            if span and flags.whole_word and span[0] == span[1]:
-                span = next(
-                    (
-                        match
-                        for groups in await pattern.all(line)
-                        if (match := groups[0])
-                        and match[0] >= at
-                        and match[0] < match[1]
-                    ),
-                    None,
-                )
-            if span is None:
-                continue
-            if not (fragments or flags.column):
-                return [span]
-            if (
-                best is None
-                or span[0] < best[0]
-                or (span[0] == best[0] and span[1] > best[1])
-            ):
-                best = span
-        if best is None:
-            return found
-        found.append(best)
-        if not fragments or best[0] == best[1] or best[1] == len(line):
-            return found
-        at = best[1]
+        if span and (best is None or span[0] < best[0]):
+            best = span
+            if not flags.column or best[0] == 0:
+                break
+    return [best] if best else []
 
 
 def _row(

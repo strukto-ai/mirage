@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from dulwich.object_store import BaseObjectStore
 from dulwich.objects import Blob, Commit, ObjectID
 
+from mirage.commands.cli.builtin.git.constants import GITLINK
 from mirage.commands.cli.builtin.git.dates import plural
 from mirage.commands.cli.builtin.git.format import short
 from mirage.commands.cli.builtin.git.opcodes import line_opcodes
@@ -63,20 +64,24 @@ class FileStat:
     unmerged: bool = False
 
 
-def _blob_data(store: BaseObjectStore, sha: bytes | None) -> bytes:
-    """A blob's bytes, empty when there is nothing to read.
+def gitlink_line(sha: bytes) -> bytes:
+    return b"Subproject commit " + sha + b"\n"
 
-    A gitlink names a commit in another repository, so its id is
-    legitimately absent from this store; it reads as empty rather than
-    failing the whole table.
+
+def _blob_data(
+    store: BaseObjectStore, entry: tuple[int, bytes] | None
+) -> bytes:
+    """Count a gitlink as the commit line the patch shows.
 
     Args:
         store (BaseObjectStore): the object database.
-        sha (bytes | None): the blob id, None when the file is being
-            created or removed.
+        entry (tuple[int, bytes] | None): the mode and id, or a missing side.
     """
-    if sha is None:
+    if entry is None:
         return b""
+    mode, sha = entry
+    if mode == GITLINK:
+        return gitlink_line(sha)
     try:
         obj = store[ObjectID(sha)]
     except KeyError:
@@ -128,15 +133,13 @@ def diffstat(
         new = after.get(path)
         if old == new:
             continue
-        old_sha = None if old is None else old[1]
-        new_sha = None if new is None else new[1]
-        old_data = _blob_data(store, old_sha)
-        new_data = _blob_data(store, new_sha)
+        old_data = _blob_data(store, old)
+        new_data = _blob_data(store, new)
         binary = (
             b"\0" in old_data[:BINARY_SNIFF]
             or b"\0" in new_data[:BINARY_SNIFF]
         )
-        if binary or old_sha == new_sha:
+        if binary or (old and new and old[1] == new[1]):
             insertions, deletions = 0, 0
         else:
             insertions, deletions = _count_lines(old_data, new_data, ignore)

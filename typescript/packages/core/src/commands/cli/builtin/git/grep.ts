@@ -58,7 +58,7 @@ const logger = getLogger('mirage.commands.cli.builtin.git.grep')
 /** A compiled search and presentation, independent of content source. */
 interface GrepFlags {
   readonly patterns: readonly PosixRegex[]
-  readonly literals: LineRegex | null
+  readonly fragments: LineRegex | null
   /** Texts one of which every matching line holds, null when none are known. */
   readonly needles: readonly string[] | null
   readonly ignoreCase: boolean
@@ -99,21 +99,38 @@ function parseFlags(
   const only = fl.asBool('only_matching') && !fl.asBool('invert_match')
   const parts: string[] = []
   for (const value of patterns) for (const part of value.split('\n')) parts.push(part)
+  const listing = fl.asBool('files_without_match')
+    ? 'files_without_match'
+    : fl.asBool('files_with_matches')
+      ? 'files_with_matches'
+      : ''
+  const count = fl.asBool('count')
+  const quiet = fl.asBool('quiet')
   const compiled: PosixRegex[] = []
-  let literals: LineRegex | null = null
+  let fragments: LineRegex | null = null
+  let refusal: RegexError | null = null
   let needles: string[] | null = []
-  // A single native scan avoids resending the line for each fragment.
-  // Empty matches and word boundaries have Git-specific semantics.
-  const plain: string[] = []
-  if (only && !wholeWord && parts.length > 1) {
-    for (const part of parts) {
-      if (!part || (!fixed && posixEscape(part) !== part)) break
-      plain.push(byteView(part, utf8))
+  if (only && !(listing || count || quiet)) {
+    const views: string[] = []
+    for (const part of parts) views.push(byteView(part, utf8))
+    try {
+      fragments = new LineRegex(
+        views,
+        fixed ? 'fixed' : syntax,
+        ignoreCase,
+        utf8,
+        wholeWord,
+        false,
+        true,
+      )
+    } catch (err) {
+      if (!(err instanceof RegexError)) throw err
+      // Compile separately below to name the offending -e argument.
+      refusal = err
     }
   }
-  if (plain.length && plain.length === parts.length) {
-    literals = new LineRegex(plain, 'fixed', ignoreCase, utf8)
-    needles = literals.needles
+  if (fragments) {
+    needles = fragments.needles
   } else {
     for (const part of parts) {
       const view = byteView(part, utf8)
@@ -136,12 +153,8 @@ function parseFlags(
       needles =
         needles === null || pattern.needles === null ? null : needles.concat(pattern.needles)
     }
+    if (refusal) throw new PatternCompileError(origin, parts[0] ?? '', refusal.message)
   }
-  const listing = fl.asBool('files_without_match')
-    ? 'files_without_match'
-    : fl.asBool('files_with_matches')
-      ? 'files_with_matches'
-      : ''
   let filename = true
   for (const name of fl.typedOrder('h', 'H')) filename = name === 'H'
   let binary = 'binary'
@@ -158,7 +171,7 @@ function parseFlags(
     numbers = name === 'line_number'
   return {
     patterns: compiled,
-    literals,
+    fragments,
     wholeWord,
     only,
     column: fl.asBool('column'),
@@ -166,9 +179,9 @@ function parseFlags(
     ignoreCase,
     invert: fl.asBool('invert_match'),
     numbers,
-    count: fl.asBool('count'),
+    count,
     listing,
-    quiet: fl.asBool('quiet'),
+    quiet,
     filename,
     nul: fl.asBool('null'),
     binary,
@@ -182,45 +195,24 @@ function parseFlags(
 }
 
 async function matches(line: string, flags: GrepFlags, signal?: AbortSignal): Promise<Span[]> {
-  const found: Span[] = []
-  const fragments = flags.only && !(flags.count || flags.listing || flags.quiet)
-  if (flags.literals) {
-    if (fragments) return flags.literals.extents(line, signal)
-    return (await flags.literals.matches(line, signal)) ? [[0, 0]] : []
-  }
-  const single = flags.patterns.length === 1 ? flags.patterns[0] : undefined
-  if ((fragments || flags.wholeWord) && single) {
-    for (const groups of await single.all(line, signal)) {
-      const span = groups[0]
-      if (!span || (flags.wholeWord && span[0] === span[1])) continue
-      found.push(span)
-      if (!fragments || span[0] === span[1]) break
-    }
-    return found
-  }
-  let at = 0
-  for (;;) {
-    let best: Span | undefined
-    for (const pattern of flags.patterns) {
-      let span = (await pattern.search(line, at, signal))?.[0]
-      if (span && flags.wholeWord && span[0] === span[1]) {
-        span = null
-        for (const [match] of await pattern.all(line, signal)) {
-          if (match && match[0] >= at && match[0] < match[1]) {
-            span = match
-            break
-          }
+  if (flags.fragments) return flags.fragments.extents(line, signal)
+  let best: Span | null = null
+  for (const pattern of flags.patterns) {
+    let span: Span | null | undefined
+    if (flags.wholeWord) {
+      for (const [match] of await pattern.all(line, signal)) {
+        if (match && match[0] !== match[1]) {
+          span = match
+          break
         }
       }
-      if (!span) continue
-      if (!(fragments || flags.column)) return [span]
-      if (!best || span[0] < best[0] || (span[0] === best[0] && span[1] > best[1])) best = span
+    } else span = (await pattern.search(line, 0, signal))?.[0]
+    if (span && (!best || span[0] < best[0])) {
+      best = span
+      if (!flags.column || best[0] === 0) break
     }
-    if (!best) return found
-    found.push(best)
-    if (!fragments || best[0] === best[1] || best[1] === line.length) return found
-    at = best[1]
   }
+  return best ? [best] : []
 }
 
 const NEWLINE = new Uint8Array([10])
