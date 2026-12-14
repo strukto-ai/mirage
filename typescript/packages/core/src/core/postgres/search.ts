@@ -220,7 +220,9 @@ export async function linesContaining(
   ) {
     return null
   }
-  const op = ignoreCase ? 'ILIKE' : 'LIKE'
+  // The C collation folds ASCII letters only, as rg asks: under a Turkish
+  // collation ILIKE never pairs I with i.
+  const op = ignoreCase ? 'COLLATE "C" ILIKE' : 'LIKE'
   const clauses: string[] = []
   for (const [name, how] of searched) {
     clauses.push(`${quoteIdent(name)}::text ${op} $1`)

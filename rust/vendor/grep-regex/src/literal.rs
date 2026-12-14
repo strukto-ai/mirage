@@ -9,6 +9,203 @@ use {
 
 use crate::{config::ConfiguredHIR, error::Error};
 
+const LOOKUP_CLASS_LIMIT: usize = 10;
+const LOOKUP_TERM_LIMIT: usize = 16;
+
+/// Prefixes for a backend's literal lookup, with whole-word and ASCII-fold
+/// flags. The lookup HIR is never used to match the regex itself.
+pub(crate) fn lookup_prefixes(hir: &Hir, word: bool) -> Option<(Vec<String>, bool, bool)> {
+    let extract = |hir: &Hir, fold: bool| {
+        let prefixes = hir::literal::Extractor::new()
+            .limit_class(LOOKUP_CLASS_LIMIT)
+            .extract(hir);
+        let literals = prefixes.literals()?;
+        let mut whole_word = word && literals.iter().all(|literal| literal.is_exact());
+        let mut texts: Vec<String> = literals
+            .iter()
+            .map(|literal| {
+                std::str::from_utf8(literal.as_bytes())
+                    .ok()
+                    .map(str::to_owned)
+            })
+            .collect::<Option<_>>()?;
+        let ascii = texts.iter().all(|text| text.is_ascii());
+        let min_len = if whole_word { 1 } else { 3 };
+        if texts.is_empty() || texts.iter().any(|text| text.len() < min_len) || (fold && !ascii) {
+            return None;
+        }
+        let mut ignore_case = fold;
+        if fold {
+            let lowered: Vec<String> = texts.iter().map(|text| text.to_ascii_lowercase()).collect();
+            let pieces: Vec<&str> = lowered
+                .iter()
+                .map(|text| caseless_lookup_piece(text))
+                .collect();
+            // A piece of a text is not a whole word, so every text is then
+            // searched as a substring.
+            let cut = |piece: &str, text: &String| piece.len() < text.len();
+            if pieces
+                .iter()
+                .zip(&lowered)
+                .any(|(piece, text)| cut(piece, text))
+            {
+                whole_word = false;
+            }
+            texts = Vec::new();
+            for (piece, text) in pieces.into_iter().zip(&lowered) {
+                let min_len = if cut(piece, text) {
+                    2
+                } else if whole_word {
+                    1
+                } else {
+                    3
+                };
+                if piece.len() < min_len {
+                    return None;
+                }
+                if !texts.iter().any(|kept| kept == piece) {
+                    texts.push(piece.to_owned());
+                }
+            }
+            // Classes that the case fold freed from the budget spell out one
+            // term per member; their shared prefix asks once. Whole words
+            // that fit the term limit stay whole, since a word search can
+            // answer them.
+            if !whole_word || texts.len() > LOOKUP_TERM_LIMIT {
+                if let Some(prefix) = shared_lookup_prefix(&texts) {
+                    texts = vec![prefix];
+                    whole_word = false;
+                }
+            }
+        } else if ascii {
+            let mut folded = Vec::new();
+            for text in &texts {
+                let text = text.to_ascii_lowercase();
+                if !folded.contains(&text) {
+                    folded.push(text);
+                }
+            }
+            if folded.len() < texts.len() {
+                texts = folded;
+                ignore_case = true;
+            }
+        }
+        (texts.len() <= LOOKUP_TERM_LIMIT).then_some((texts, whole_word, ignore_case))
+    };
+    fold_lookup_classes(hir)
+        .and_then(|folded| extract(&folded, true))
+        .or_else(|| extract(hir, false))
+}
+
+// Collapse ASCII case choices before the extractor budgets their cross
+// product. Keep every other class member in the lookup expression.
+fn fold_lookup_classes(hir: &Hir) -> Option<Hir> {
+    use hir::{Class, ClassBytes, ClassBytesRange, ClassUnicode, ClassUnicodeRange, HirKind};
+
+    Some(match hir.kind() {
+        HirKind::Class(Class::Unicode(class)) => {
+            let chars = fold_lookup_class(class.iter().flat_map(|r| r.start()..=r.end()))?;
+            Hir::class(Class::Unicode(ClassUnicode::new(
+                chars.into_iter().map(|c| ClassUnicodeRange::new(c, c)),
+            )))
+        }
+        HirKind::Class(Class::Bytes(class)) => {
+            let chars = fold_lookup_class(
+                class
+                    .iter()
+                    .flat_map(|r| r.start()..=r.end())
+                    .map(char::from),
+            )?;
+            Hir::class(Class::Bytes(ClassBytes::new(
+                chars
+                    .into_iter()
+                    .map(|c| ClassBytesRange::new(c as u8, c as u8)),
+            )))
+        }
+        HirKind::Capture(capture) => Hir::capture(hir::Capture {
+            sub: Box::new(fold_lookup_classes(&capture.sub)?),
+            index: capture.index,
+            name: capture.name.clone(),
+        }),
+        HirKind::Repetition(repetition) => {
+            Hir::repetition(repetition.with(fold_lookup_classes(&repetition.sub)?))
+        }
+        HirKind::Concat(children) | HirKind::Alternation(children) => {
+            let mut children_with_folds = children.iter().map(fold_lookup_classes);
+            let (index, first) = children_with_folds
+                .by_ref()
+                .enumerate()
+                .find_map(|(index, folded)| folded.map(|folded| (index, folded)))?;
+            let children = children[..index]
+                .iter()
+                .cloned()
+                .chain([first])
+                .chain(
+                    children[index + 1..]
+                        .iter()
+                        .zip(children_with_folds)
+                        .map(|(original, folded)| folded.unwrap_or_else(|| original.clone())),
+                )
+                .collect();
+            if matches!(hir.kind(), HirKind::Concat(_)) {
+                Hir::concat(children)
+            } else {
+                Hir::alternation(children)
+            }
+        }
+        _ => return None,
+    })
+}
+
+/// The prefix every text shares, when there are several and it is long
+/// enough to search as a substring.
+fn shared_lookup_prefix(texts: &[String]) -> Option<String> {
+    let (first, rest) = texts.split_first()?;
+    let len = rest.iter().fold(first.len(), |len, text| {
+        first
+            .bytes()
+            .zip(text.bytes())
+            .take(len)
+            .take_while(|(a, b)| a == b)
+            .count()
+    });
+    (!rest.is_empty() && len >= 3).then(|| first[..len].to_owned())
+}
+
+/// The longest run of a caseless lookup text between the letters that
+/// `fold_lookup_class` marks.
+fn caseless_lookup_piece(text: &str) -> &str {
+    text.split(FOLDS_OUTSIDE_ASCII)
+        .max_by_key(|piece| piece.len())
+        .unwrap_or_default()
+}
+
+/// Stands for a class holding `s` or `k` with the long s (U+017F) or the
+/// Kelvin sign (U+212A): their Unicode case fold, which a backend's ASCII
+/// case rules miss, so a lookup text is cut there.
+const FOLDS_OUTSIDE_ASCII: char = '\0';
+
+fn fold_lookup_class(chars: impl Iterator<Item = char>) -> Option<Vec<char>> {
+    let chars: Vec<char> = chars.take(LOOKUP_CLASS_LIMIT + 1).collect();
+    let long_s = chars.contains(&'\u{17F}');
+    let kelvin = chars.contains(&'\u{212A}');
+    let mut folded: Vec<char> = chars
+        .into_iter()
+        .map(|c| match c.to_ascii_lowercase() {
+            's' | '\u{17F}' if long_s => FOLDS_OUTSIDE_ASCII,
+            'k' | '\u{212A}' if kelvin => FOLDS_OUTSIDE_ASCII,
+            c => c,
+        })
+        .collect();
+    let count = folded.len();
+    if count > LOOKUP_CLASS_LIMIT {
+        return None;
+    }
+    folded.sort_unstable();
+    folded.dedup();
+    (folded.len() < count).then_some(folded)
+}
+
 /// A type that encapsulates "inner" literal extractiong from a regex.
 ///
 /// It uses a huge pile of heuristics to try to pluck out literals from a regex

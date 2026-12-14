@@ -143,7 +143,10 @@ async def test_a_keyed_relation_comes_in_key_order():
 async def test_ignore_case_uses_ilike():
     conn = _conn(USERS, [])
     await _lines(conn, "ALI", ignore_case=True)
-    assert '"name"::text ILIKE $1' in conn.fetch.await_args_list[3].args[0]
+    assert (
+        '"name"::text COLLATE "C" ILIKE $1'
+        in conn.fetch.await_args_list[3].args[0]
+    )
 
 
 @pytest.mark.parametrize(

@@ -514,6 +514,38 @@ it.each<[string, string[], string[]]>([
   expect(queries).toEqual(terms.map((term) => [term, true, true]))
 })
 
+it.each<[string, string[], string]>([
+  ['rg -il needle /m', ['needle'], '/m/needle.txt\n/m/variants.txt\n'],
+  ['rg -il needles /m', ['needle'], '/m/variants.txt\n'],
+  ['rg -il needled /m', ['needled'], '/m/variants.txt\n'],
+  [
+    "rg -i 'transcript|reconciliation' /m",
+    ['cript', 'reconciliation'],
+    '/m/variants.txt:TRANſCRIPT\n/m/variants.txt:ReCoNcIlIaTiOn\n',
+  ],
+  ['rg -il kilo /m', ['ilo'], '/m/variants.txt\n'],
+  ["rg -i '^needles$' /m", ['needle'], '/m/variants.txt:NEEDLEſ\n'],
+])('cuts caseless hints at s and k in %s', async (line, terms, output) => {
+  const vfs = new SearchRAM({ lines: null })
+  vfs.store.files.set('/needle.txt', ENC.encode('NEEDLE\ntransaction\nrecord\n'))
+  vfs.store.files.set(
+    '/variants.txt',
+    ENC.encode('NEEDLEſ\nNEEDLED\npreNEEDLEſsuffix\nTRANſCRIPT\nReCoNcIlIaTiOn\nKILO\n'),
+  )
+  const ws = new Workspace({ '/m': vfs })
+  try {
+    const result = await ws.shell(line)
+    expect([DEC.decode(result.stdout), DEC.decode(result.stderr), result.exitCode]).toEqual([
+      output,
+      '',
+      0,
+    ])
+    expect(vfs.asked).toEqual(terms.map((term) => [term, false]))
+  } finally {
+    await ws.close()
+  }
+})
+
 it('does not request a whole word for a truncated literal prefix', async () => {
   const vfs = new SearchRAM({ lines: null })
   const word = 'a'.repeat(101)
