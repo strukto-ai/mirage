@@ -77,13 +77,15 @@ async def test_head_writes_the_front_of_a_kept_chunk_without_copying_the_rest():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("flags", [{"n": 3}, {"n": -2}])
-async def test_head_writes_what_it_keeps_of_a_chunk_in_one_piece(flags):
+@pytest.mark.parametrize(
+    "count,expected", [(3, [b"1\n2\n", b"3\n"]), (-2, [b"1\n2\n3\n"])]
+)
+async def test_head_batches_the_lines_released_by_each_chunk(count, expected):
     # A piece per line costs a pipe a turn of the loop per line.
     pieces = [
-        c async for c in head_stream(_five_lines_in_two_chunks(), **flags)
+        c async for c in head_stream(_five_lines_in_two_chunks(), n=count)
     ]
-    assert pieces == [b"1\n2\n", b"3\n"]
+    assert pieces == expected
 
 
 @pytest.mark.asyncio

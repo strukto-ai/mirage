@@ -65,32 +65,43 @@ interface ZipFlags {
   readonly namesFromStdin: boolean
 }
 
-const LEVELS = ['0', 'args_1', '2', '3', '4', '5', '6', '7', '8', '9'] as const
+const LEVELS = [
+  'store',
+  'compress_1',
+  'compress_2',
+  'compress_3',
+  'compress_4',
+  'compress_5',
+  'compress_6',
+  'compress_7',
+  'compress_8',
+  'compress_9',
+]
 
 function parseFlags(bag: Record<string, FlagValue>): ZipFlags {
   const fl = new FlagView(bag, specOf('zip'))
   const lastLevel = fl.texts(...LEVELS).at(-1)
-  const ends = fl.asInt('args_l', 0)
+  const ends = fl.asBool('from_crlf') ? 2 : fl.asInt('to_crlf', 0)
   return {
-    recursive: fl.asBool('r'),
-    junkPaths: fl.asBool('j'),
-    quiet: fl.asBool('q'),
-    storeLinks: fl.asBool('y'),
-    exclude: fl.asList('x'),
-    include: fl.asList('i'),
-    update: fl.asBool('u'),
-    freshen: fl.asBool('f'),
-    delete: fl.asBool('d'),
-    moveFiles: fl.asBool('m'),
-    level: lastLevel === undefined ? null : Number(lastLevel[0].slice(-1)),
-    test: fl.asBool('T'),
-    verbose: fl.asBool('v'),
+    recursive: fl.asBool('recurse_paths'),
+    junkPaths: fl.asBool('junk_paths'),
+    quiet: fl.asBool('quiet'),
+    storeLinks: fl.asBool('symlinks'),
+    exclude: fl.asList('exclude'),
+    include: fl.asList('include'),
+    update: fl.asBool('update'),
+    freshen: fl.asBool('freshen'),
+    delete: fl.asBool('delete'),
+    moveFiles: fl.asBool('move'),
+    level: lastLevel === undefined ? null : LEVELS.indexOf(lastLevel[0]),
+    test: fl.asBool('test'),
+    verbose: fl.asBool('verbose'),
     lineEnds: ends === 0 ? 'keep' : ends === 1 ? 'to_crlf' : 'to_lf',
-    noDirectories: fl.asBool('D'),
-    temp: fl.asPath('b') ?? null,
-    commentMembers: fl.asBool('c'),
-    commentArchive: fl.asBool('z'),
-    namesFromStdin: fl.asBool('@'),
+    noDirectories: fl.asBool('no_dir_entries'),
+    temp: fl.asPath('temp_path') ?? null,
+    commentMembers: fl.asBool('entry_comments'),
+    commentArchive: fl.asBool('archive_comment'),
+    namesFromStdin: fl.asBool('names_stdin'),
   }
 }
 
@@ -255,5 +266,5 @@ export async function zipGeneric(
  * `facts`.
  */
 export function facts(fl: FlagView, _operands: readonly (string | PathSpec)[]): LineFacts {
-  return new LineFacts({ follows: Follow.NONE, readsSubtree: fl.asBool('r') })
+  return new LineFacts({ follows: Follow.NONE, readsSubtree: fl.asBool('recurse_paths') })
 }

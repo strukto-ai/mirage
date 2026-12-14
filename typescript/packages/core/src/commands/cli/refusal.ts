@@ -311,7 +311,11 @@ export function clapUsage(
       bits.push(operands > compiled.positional.length ? angled(slot) : slot)
     }
   }
-  return `Usage: ${bits.join(' ')}`
+  const line = bits.join(' ')
+  if (used === null && spec instanceof GroupedCommand && spec.name === 'api') {
+    return `Usage: ${line}\n       ${line} <COMMAND>`
+  }
+  return `Usage: ${line}`
 }
 
 /**
@@ -633,7 +637,8 @@ export function clapLeafRefusal(
   parsed: ClapRefusalFacts,
   argv: readonly string[] = [],
 ): Uint8Array | null {
-  const footer = "\n\nFor more information, try '--help'.\n"
+  const api = spec instanceof GroupedCommand && spec.name === 'api'
+  const footer = `\n\nFor more information, try '${api ? 'help' : '--help'}'.\n`
   const compiled = compileSpec(spec)
   const byDest = new Map(compiled.options.map((opt) => [argumentDest(opt), opt]))
   const shown = (spelling: string): string => {
@@ -660,7 +665,8 @@ export function clapLeafRefusal(
         compiled.positional.length > 0 || compiled.rest !== null
           ? `\n\n  tip: to pass '${word}' as a value, use '-- ${word}'`
           : ''
-      const usage = seenUsage(prog, spec, argv, word)
+      const usage =
+        api && !word.startsWith('--') ? clapUsage(prog, spec) : seenUsage(prog, spec, argv, word)
       return ENC.encode(`${clapUnexpectedArgument(word)}${tip}\n\n${usage}${footer}`)
     }
     const badInt = parsed.invalidIntOptions?.[0]
@@ -779,6 +785,10 @@ export function leafRefusal(
   }
   const needy = parsed.needsValueOptions[0]
   if (kind === 'needs_value' && needy !== undefined) {
+    if (needy === 'n' && ['log', 'reflog', 'rev-list'].includes(path))
+      return [encodeText('error: -n requires an argument\n'), 128, null]
+    if (needy === '--max-count' && path !== 'grep')
+      return [encodeText("fatal: Option '--max-count' requires a value\n"), 128, null]
     const named = needy.startsWith(LONG_PREFIX)
       ? `option \`${needy.slice(2)}'`
       : `switch \`${needy.replace(/^-+/, '')}'`

@@ -98,11 +98,15 @@ export async function replacePageMarkdown(
   transport: NotionTransport,
   pageId: string,
   markdown: string,
+  allowDeletingContent = false,
 ): Promise<JsonObject> {
   return transport.callTool('API-patch-page-markdown', {
     page_id: pageId,
     type: 'replace_content',
-    replace_content: { new_str: markdown },
+    replace_content: {
+      new_str: markdown,
+      ...(allowDeletingContent && { allow_deleting_content: true }),
+    },
   })
 }
 

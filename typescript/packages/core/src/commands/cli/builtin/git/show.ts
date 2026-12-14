@@ -54,7 +54,6 @@ import {
   checkOperands,
   loneHelp,
   optionOperand,
-  revisionArg,
   splitMarked,
   startPoint,
   verbUsage,
@@ -254,7 +253,7 @@ export async function show(
         decor,
         parsed.diff.summary && !parsed.diff.noPatch && parsed.pretty.kind !== 'oneline',
       )
-      parts.push(encodeText(`${shownOne && !terminated ? '\n' : ''}${entry}`))
+      parts.push(encodeText(`${shownOne && !terminated ? parsed.diff.terminator : ''}${entry}`))
       shownOne = true
     }
     return concat(parts)
@@ -315,7 +314,9 @@ export async function diffTree(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags)
-  if (optionOperand(ctx, texts, loneHelp(ctx, texts)) !== null) {
+  const [revisions, paths] = splitMarked(texts, ctx.argv ?? [])
+  const first = revisions[0]
+  if (optionOperand(ctx, texts, loneHelp(ctx, texts)) !== null || first === undefined) {
     throw new UsageError('', verbUsage(ctx))
   }
   const repo = await opened(ctx, fl)
@@ -330,8 +331,6 @@ export async function diffTree(
   const quiet = fl.asBool('quiet')
   const report = quiet || fl.asBool('exit_code')
   if (quiet) parsed = { ...parsed, noPatch: true }
-  const [revisions, paths] = splitMarked(texts, ctx.argv ?? [])
-  const first = revisionArg(revisions)
   const [second, spare] = await secondTree(fl, repo, revisions.slice(1))
   const pathspecs = pathspecPatterns(repo.location, startPoint(fl).virtual, [...spare, ...paths])
   const flags = { ...parsed, pathspecs }

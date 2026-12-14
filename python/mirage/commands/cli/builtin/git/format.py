@@ -57,7 +57,7 @@ FIXED_DATE_KINDS = {
 # The presets this build renders, and the real git presets it refuses
 # by name rather than calling invalid.
 PRESET_KINDS = ("oneline", "short", "medium", "full", "fuller", "raw")
-UNSUPPORTED_PRESETS = ("email", "mboxrd", "reference")
+UNSUPPORTED_PRESETS = ("email", "mboxrd")
 HEX_DIGITS = "0123456789abcdefABCDEF"
 
 Decorations = dict[bytes, list[str]]
@@ -116,11 +116,12 @@ class CommitDisplay(Protocol):
     def decorate(self) -> Decoration: ...
 
 
-def parse_pretty(value: str) -> LogFormat:
+def parse_pretty(value: str, dated: bool = False) -> LogFormat:
     """Read a --pretty/--format value the way git reads it.
 
     Args:
         value (str): the flag's value as spelled.
+        dated (bool): an explicit date style overrides the reference preset.
 
     Raises:
         UnsupportedPrettyError: a real git preset this build lacks.
@@ -134,6 +135,10 @@ def parse_pretty(value: str) -> LogFormat:
     # every commit as nothing and therefore prints nothing at all.
     if "%" in value or value == "":
         return LogFormat(kind="tformat", template=value)
+    if value == "reference":
+        return LogFormat(
+            "tformat", "%h (%s, %ad)" if dated else "%h (%s, %as)"
+        )
     if value in PRESET_KINDS:
         return LogFormat(kind=value)
     if value in UNSUPPORTED_PRESETS:
@@ -415,6 +420,7 @@ def render_template(
     date: DateMode = DEFAULT_DATE,
     mailmap: tuple[MailmapEntry, ...] = (),
     parents: Sequence[bytes] | None = None,
+    notes: str = "",
 ) -> str:
     """Expand a format:/tformat: template for one commit.
 
@@ -430,6 +436,7 @@ def render_template(
         commit (Commit): the commit to render.
         length (int): abbreviated id width for %h/%p/%t.
         decor (Decorations | None): ref labels for %d/%D.
+        notes (str): replacement for %N, kept literal by rev-list.
         parents (Sequence[bytes] | None): the parents %p/%P print, the
             commit's own when None.
     """
@@ -444,8 +451,12 @@ def render_template(
             i += 1
             continue
         marker = template[i + 1]
-        expanded = _simple_placeholder(
-            marker, commit, message, length, labels, parents
+        expanded = (
+            notes
+            if marker == "N"
+            else _simple_placeholder(
+                marker, commit, message, length, labels, parents
+            )
         )
         if expanded is not None:
             out.append(expanded)
@@ -506,6 +517,10 @@ def _simple_placeholder(
         return " ".join(short(p, length) for p in shown)
     if marker == "s":
         return _subject_folded(message)
+    if marker == "f":
+        line = message.partition("\n")[0]
+        clean = re.sub(r"[^a-zA-Z0-9_.]+", "-", line).lstrip("-").rstrip(".-")
+        return re.sub(r"\.{2,}", ".", clean)
     if marker == "b":
         return _body(message)
     if marker == "B":
@@ -573,6 +588,7 @@ def commit_header(
     width: int,
     decor: Decorations | None,
     parents: Sequence[bytes] | None = None,
+    terminator: str = "\n",
 ) -> bytes:
     """One commit's header, as ``log`` and ``show`` print it.
 
@@ -591,6 +607,7 @@ def commit_header(
         decor (Decorations | None): ref labels when the format asked.
         parents (Sequence[bytes] | None): the parents to print, the
             commit's own when None.
+        terminator (str): boundary for oneline and tformat records.
     """
     fmt = display.pretty
     decorated = display.decorate is not Decoration.NONE
@@ -601,7 +618,7 @@ def commit_header(
             if decorated
             else oneline(commit, length)
         )
-        return f"{line}\n".encode()
+        return (line + terminator).encode()
     if fmt.kind in TEMPLATE_KINDS:
         rendered = render_template(
             fmt.template or "",
@@ -613,7 +630,7 @@ def commit_header(
             parents,
         )
         if fmt.kind == "tformat":
-            return encode_text(f"{rendered}\n") if fmt.template else b""
+            return encode_text(rendered + terminator) if fmt.template else b""
         return encode_text(rendered)
     block = preset_block(
         commit,

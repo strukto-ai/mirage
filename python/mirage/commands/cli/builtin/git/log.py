@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import replace
 
 from dulwich.objects import Commit
@@ -103,6 +103,7 @@ def _rendered(
     decor: Decorations | None,
     boundary: frozenset[bytes] = frozenset(),
     parents: Mapping[bytes, tuple[bytes, ...]] | None = None,
+    terminator: str = "\n",
 ) -> bytes:
     """The bytes a log invocation prints for its selected commits.
 
@@ -121,20 +122,64 @@ def _rendered(
         boundary (frozenset[bytes]): the ``--boundary`` commits.
         parents (Mapping[bytes, tuple[bytes, ...]] | None): the parents a
             path-limited walk prints its commits with.
+        terminator (str): separator or terminator between commits.
     """
     terminated = flags.pretty.kind in TERMINATED_KINDS
     drawn = parents or {}
     entries = (
         (
             commit,
-            commit_header(commit, flags, width, decor, drawn.get(commit.id)),
+            commit_header(
+                commit, flags, width, decor, drawn.get(commit.id), terminator
+            ),
         )
         for commit in commits
     )
-    return (b"" if terminated else b"\n").join(
+    return (b"" if terminated else terminator.encode()).join(
         _marked(entry, flags.pretty.kind) if commit.id in boundary else entry
         for commit, entry in entries
     )
+
+
+def _graph_rows(body: str, diff: DiffFlags) -> Iterator[str]:
+    """Keep each NUL-delimited record together, even on renames.
+
+    Args:
+        body (str): a diff block, possibly ending in a text patch.
+        diff (DiffFlags): output options for the block.
+    """
+    start = 0
+    listing = diff.terminator == "\0"
+    while start < len(body):
+        if listing and not diff.name_only and body.startswith("diff ", start):
+            listing = False
+        if listing and (
+            diff.name_only
+            or diff.name_status
+            or (diff.raw and body[start] == ":")
+            or (diff.numstat and body[start] in "0123456789-")
+        ):
+            end = body.index("\0", start)
+            paths = 0
+            if not diff.name_only:
+                field = body[start:end]
+                if diff.name_status or body[start] == ":":
+                    status = field.rsplit(" ", 1)[-1]
+                    rename = (
+                        status.startswith(("R", "C")) and status[1:].isdigit()
+                    )
+                    paths = 2 if rename else 1
+                elif field.count("\t") == 2 and field.endswith("\t"):
+                    paths = 2
+            for _ in range(paths):
+                end = body.index("\0", end + 1)
+        else:
+            end = start if body[start] == "\0" else body.find("\n", start)
+            if end < 0:
+                yield body[start:]
+                break
+        yield body[start : end + 1]
+        start = end + 1
 
 
 def _graphed(
@@ -142,8 +187,8 @@ def _graphed(
     walk: Walk,
     flags: LogFlags,
     decor: Decorations | None,
-    diff: DiffFlags | None,
-    sides: dict[bytes, list[Side]],
+    diff: DiffFlags,
+    sides: dict[bytes, list[Side]] | None,
 ) -> bytes:
     """The bytes a ``--graph`` log prints, commit by commit.
 
@@ -177,13 +222,12 @@ def _graphed(
         flags (LogFlags): the parsed invocation.
         decor (Decorations | None): ref labels per commit, when the
             format prints any.
-        diff (DiffFlags | None): the diff flags, None when no diff was
-            asked for.
-        sides (dict[bytes, list[Side]]): each shown commit's
+        diff (DiffFlags): output options, including the log terminator.
+        sides (dict[bytes, list[Side]] | None): each shown commit's
             comparisons, as the session sees them, when a diff was
             asked for.
     """
-    width = abbrev_for(repo)
+    width = diff.raw_width or abbrev_for(repo)
     steps = (*walk.steps, *(WalkStep(c, True) for c in walk.boundary))
     graph = CommitGraph(
         walk.interesting.__contains__,
@@ -212,7 +256,7 @@ def _graphed(
             continue
         bodies = (
             commit_output(repo, commit, diff, sides[commit.id])
-            if diff is not None
+            if sides is not None
             else []
         )
         blocks = [
@@ -225,9 +269,9 @@ def _graphed(
         ]
         for parent, body in blocks or [(None, "")]:
             if shown_one and not terminated:
-                if not missing_newline:
+                if not missing_newline and diff.terminator == "\n":
                     out += graph.filler()
-                out += "\n"
+                out += diff.terminator
             shown_one = True
             out += graph.lead_in()
             source = ""
@@ -271,25 +315,21 @@ def _graphed(
             if terminated and not empty:
                 if not missing_newline:
                     out += graph.filler()
-                out += "\n"
-            combined = diff is not None and is_combined(commit, diff)
-            if diff is None or not blocks:
+                out += diff.terminator
+            if not blocks:
                 continue
+            combined = is_combined(commit, diff)
             if body == "" and not (
                 combined or (diff.summary and fmt.kind != "oneline")
             ):
                 continue
-            separator = (
-                None if empty else separator_line(commit, fmt.kind, diff)
-            )
-            if separator is not None:
-                out += f"{graph.filler()}{separator}\n"
+            separator = "" if empty else separator_line(commit, fmt.kind, diff)
+            if separator:
+                out += graph.filler() + separator
             names = combined and (diff.name_only or diff.name_status)
-            for line in body.split("\n")[:-1]:
-                if names or (combined and line.startswith(COMBINED_MODE)):
-                    out += f"{line}\n"
-                else:
-                    out += f"{graph.filler()}{line}\n"
+            for line in _graph_rows(body, diff):
+                bare = names or (combined and line.startswith(COMBINED_MODE))
+                out += line if bare else graph.filler() + line
     return encode_text(out)
 
 
@@ -346,6 +386,9 @@ async def log(
                 vfs, location, b"core", b"quotepath", True
             ),
         )
+    elif fl.as_str("diff_filter", "").islower():
+        # Git 2.50 only expands an exclusion-only filter when producing diffs.
+        diff_flags = replace(diff_flags, diff_filter=(frozenset(), False))
     diff_flags = replace(
         diff_flags, pickaxe=parsed.pickaxe, pathspecs=patterns
     )
@@ -367,16 +410,17 @@ async def log(
     if not diffing:
         out = (
             await asyncio.to_thread(
-                _graphed, repo, walk, parsed, decor, None, {}
+                _graphed, repo, walk, parsed, decor, diff_flags, None
             )
             if parsed.graph
             else _rendered(
                 commits,
                 parsed,
-                abbrev_for(repo),
+                diff_flags.raw_width or abbrev_for(repo),
                 decor,
                 boundary,
                 walk.parents,
+                diff_flags.terminator,
             )
         )
         return out or None, IOResult()
@@ -421,7 +465,9 @@ async def log(
                     entry = _marked(entry, parsed.pretty.kind)
                 blocks.append(entry)
             out = (
-                b"" if parsed.pretty.kind in TERMINATED_KINDS else b"\n"
+                b""
+                if parsed.pretty.kind in TERMINATED_KINDS
+                else diff_flags.terminator.encode()
             ).join(blocks)
         return out or None
 

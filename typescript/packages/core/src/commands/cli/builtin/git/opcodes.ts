@@ -27,18 +27,41 @@ export type Opcode = readonly [
 
 const DEC = new TextDecoder()
 
+/** Normalize only the comparison, preserving line indexes for the patch. */
+function comparisonBytes(data: string, ignore: string): Uint8Array {
+  if (!ignore || !data) return encodeText(data)
+  if (ignore === 'cr') data = data.replaceAll('\r\n', '\n')
+  if (!data.endsWith('\n')) data += '\n'
+  if (ignore === 'cr') return encodeText(data)
+  if (ignore === 'all') return encodeText(data.replace(/[ \t\r]+/g, ''))
+  if (ignore === 'change') return encodeText(data.replace(/[ \t\r]+/g, ' ').replaceAll(' \n', '\n'))
+  return encodeText(data.replace(/[ \t\r]+/g, trimEndSpace))
+}
+
+function trimEndSpace(match: string, offset: number, data: string): string {
+  return data[offset + match.length] === '\n' ? '' : match
+}
+
 /**
  * The steps from one side's lines to the other's, as git diff takes them:
  * Myers' algorithm, each changed run then placed by git's default
  * indentation heuristic (the `git_diff` stream). Mirrors Python's
  * `line_opcodes`.
  */
-export function lineOpcodes(old: readonly string[], fresh: readonly string[]): Opcode[] {
-  const before = encodeText(old.join(''))
+export function lineOpcodes(
+  old: readonly string[],
+  fresh: readonly string[],
+  ignore = '',
+): Opcode[] {
+  const before = comparisonBytes(old.join(''), ignore)
   const stream = openStreamSync('git_diff', { before: before.byteLength })
   let out: Uint8Array
   try {
-    out = concat([stream.feed(before), stream.feed(encodeText(fresh.join(''))), stream.finish()])
+    out = concat([
+      stream.feed(before),
+      stream.feed(comparisonBytes(fresh.join(''), ignore)),
+      stream.finish(),
+    ])
   } finally {
     stream.close()
   }

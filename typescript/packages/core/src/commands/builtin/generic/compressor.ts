@@ -390,17 +390,7 @@ async function* resumed(
   first: IteratorResult<Uint8Array>,
   rest: AsyncIterator<Uint8Array>,
 ): AsyncGenerator<Uint8Array> {
-  try {
-    if (first.done === true) return
-    yield first.value
-    for (;;) {
-      const next = await rest.next()
-      if (next.done === true) return
-      yield next.value
-    }
-  } finally {
-    await rest.return?.()
-  }
+  for (let step = first; step.done !== true; step = await rest.next()) yield step.value
 }
 
 export interface CompressorFiles {
@@ -592,7 +582,6 @@ export async function compressFiles(
         }
         first = { done: true, value: undefined }
       }
-      const opened = resumed(first, reading)
       try {
         if (
           tool.checksSuffixToStdout === true &&
@@ -633,10 +622,11 @@ export async function compressFiles(
         const hear = (notes: CodecNotes): void => {
           heard.push(notes)
         }
+        const sourceBytes = counted(resumed(first, reading), readIn)
         const coded = counted(
           decoding
             ? decodeStream(
-                counted(opened, readIn),
+                sourceBytes,
                 tool.codec,
                 flags.test,
                 { ...tool.decodeOptions, ...verbosity },
@@ -644,7 +634,7 @@ export async function compressFiles(
                 hear,
               )
             : encodeStream(
-                counted(opened, readIn),
+                sourceBytes,
                 tool.codec,
                 flags.level,
                 { ...tool.encodeOptions, ...verbosity },
@@ -723,7 +713,7 @@ export async function compressFiles(
         }
         if (!flags.keep) await removeInput(p, link, files.unlink, resolver)
       } finally {
-        await closeQuietly(opened)
+        await closeQuietly(reading)
       }
     }
   }

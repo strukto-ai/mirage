@@ -405,6 +405,7 @@ def admin_specs() -> tuple[CommandSpec, ...]:
         ),
         CommandSpec(
             name="ruleset",
+            aliases=("rs",),
             description="View info about repo rulesets",
             subcommands=(
                 CommandSpec(

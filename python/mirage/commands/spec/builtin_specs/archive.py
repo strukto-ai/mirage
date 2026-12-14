@@ -97,6 +97,11 @@ _XZ_ARGUMENTS = (
     PATHS_OPERAND,
 )
 
+_ZIP_LEVELS = tuple(
+    Argument(f"-{n}", f"--compress-{n}", action="store_true")
+    for n in range(1, 10)
+)
+
 _BZIP2_ARGUMENTS = (
     Argument("-z", "--compress", action="store_true"),
     Argument("-d", "--decompress", action="store_true"),
@@ -202,33 +207,35 @@ SPECS: dict[str, CommandSpec] = {
     "gunzip": CommandSpec(arguments=_GZIP_ARGUMENTS),
     "zip": CommandSpec(
         arguments=(
-            Argument("-r", action="store_true"),
-            Argument("-j", action="store_true"),
-            Argument("-q", action="store_true"),
-            Argument("-X", "--no-extra", action="store_true"),
+            Argument("-r", "--recurse-paths", action="store_true"),
+            Argument("-j", "--junk-paths", action="store_true"),
+            Argument("-q", "--quiet", action="store_true"),
+            Argument("-X", "--no-extra", "--strip-extra", action="store_true"),
             # -y stores a symlink as a symlink; without it zip archives
             # what the link points at, which is tar's -h inverted.
-            Argument("-y", action="store_true"),
+            Argument("-y", "--symlinks", action="store_true"),
             # Info-ZIP reads -x as a variadic list of patterns; mirage
             # takes one per occurrence, since its spec has no variadic
             # option value and `-x a -x b` says the same thing.
-            Argument("-x", action="append"),
+            Argument("-x", "--exclude", action="append"),
             # -i is -x's counterpart, one pattern per occurrence as -x is.
-            Argument("-i", action="append"),
-            Argument("-u", action="store_true"),
-            Argument("-f", action="store_true"),
-            Argument("-d", action="store_true"),
-            Argument("-m", action="store_true"),
-            Argument("-T", action="store_true"),
-            Argument("-v", action="store_true"),
+            Argument("-i", "--include", action="append"),
+            Argument("-u", "--update", action="store_true"),
+            Argument("-f", "--freshen", action="store_true"),
+            Argument("-d", "--delete", action="store_true"),
+            Argument("-m", "--move", action="store_true"),
+            Argument("-T", "--test", action="store_true"),
+            Argument("-v", "--verbose", action="store_true"),
             # -l turns line ends to CRLF and -ll back to LF.
-            Argument("-l", action="count"),
-            Argument("-D", action="store_true"),
-            Argument("-b", type="path"),
-            Argument("-c", action="store_true"),
-            Argument("-z", action="store_true"),
-            Argument("-@", action="store_true"),
-            *(Argument(f"-{n}", action="store_true") for n in range(10)),
+            Argument("-l", "--to-crlf", action="count"),
+            Argument("--from-crlf", action="store_true"),
+            Argument("-D", "--no-dir-entries", action="store_true"),
+            Argument("-b", "--temp-path", type="path"),
+            Argument("-c", "--entry-comments", action="store_true"),
+            Argument("-z", "--archive-comment", action="store_true"),
+            Argument("-@", "--names-stdin", action="store_true"),
+            Argument("-0", "--store", action="store_true"),
+            *_ZIP_LEVELS,
             PATHS_OPERAND,
         )
     ),
@@ -241,16 +248,17 @@ SPECS: dict[str, CommandSpec] = {
             # -qq says less than -q.
             Argument("-q", action="count"),
             Argument("-p", action="store_true"),
+            Argument("-c", action="store_true"),
             Argument("-t", action="store_true"),
             # -v is -l's verbose table, or the version banner when no
             # archive is named. zipinfo's own -v (a per-entry technical
             # dump) is not rendered: under -Z the letter is ignored.
             Argument("-v", action="store_true"),
-            # Info-ZIP reads -x as a variadic list of patterns; mirage
-            # takes one per occurrence, since its spec has no variadic
-            # option value and `-x a -x b` says the same thing (zip's -x
-            # has the same shape).
-            Argument("-x", action="append"),
+            Argument(
+                "-x",
+                action="store_true",
+                help="Exclude the following member patterns up to -d.",
+            ),
             # -Z is ZipInfo mode: the archive is listed from its central
             # directory instead of extracted, and the other letters are
             # read as zipinfo's (-1/-2 names only, -s short, -m medium and

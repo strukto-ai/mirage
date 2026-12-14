@@ -6,7 +6,7 @@ import { byteView, encodeText, fromByteView, utf8Locale } from '../../../../shel
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { RegexSyntax } from '../../../builtin/types.ts'
 import { RegexError } from '../../../../rs/errors.ts'
-import { posixEscape, posixRegex, type PosixRegex } from '../../../../rs/regex.ts'
+import { posixEscape, posixRegex, type PosixRegex, type Span } from '../../../../rs/regex.ts'
 import type { PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
@@ -20,6 +20,7 @@ import {
   FATAL_EXIT,
   GitError,
   InvalidRevisionNameError,
+  NoSuchPathError,
   PatternCompileError,
   UsageError,
 } from './errors.ts'
@@ -48,14 +49,15 @@ import { getLogger } from '../../../../utils/log.ts'
 
 const logger = getLogger('mirage.commands.cli.builtin.git.grep')
 
-type LineMatcher = (line: string, signal?: AbortSignal) => Promise<boolean>
-
 /** A compiled search and presentation, independent of content source. */
 interface GrepFlags {
-  readonly patterns: readonly LineMatcher[]
+  readonly patterns: readonly PosixRegex[]
   /** Texts one of which every matching line holds, null when none are known. */
   readonly needles: readonly string[] | null
   readonly ignoreCase: boolean
+  readonly wholeWord: boolean
+  readonly only: boolean
+  readonly column: boolean
   readonly invert: boolean
   readonly numbers: boolean
   readonly count: boolean
@@ -70,15 +72,6 @@ interface GrepFlags {
   readonly heading: boolean
   readonly between: boolean
   readonly limit: number
-}
-
-// A line test for one pattern; under -w only a match that consumes something
-// counts, so an empty match does not select the line. Mirrors Python's
-// _line_matcher.
-function lineMatcher(pattern: PosixRegex, nonempty: boolean): LineMatcher {
-  if (!nonempty) return async (line, signal) => (await pattern.search(line, 0, signal)) !== null
-  return async (line, signal) =>
-    (await pattern.all(line, signal)).some((span) => span[0] != null && span[0][0] !== span[0][1])
 }
 
 /** Compile patterns once, retaining Git's option precedence and errors. */
@@ -96,7 +89,7 @@ function parseFlags(
   }
   const ignoreCase = fl.asBool('ignore_case')
   const wholeWord = fl.asBool('word_regexp')
-  const compiled: LineMatcher[] = []
+  const compiled: PosixRegex[] = []
   let needles: string[] | null = []
   for (const value of patterns) {
     for (const part of value.split('\n')) {
@@ -116,7 +109,7 @@ function parseFlags(
         if (err instanceof RegexError) throw new PatternCompileError(origin, part, err.message)
         throw err
       }
-      compiled.push(lineMatcher(pattern, wholeWord))
+      compiled.push(pattern)
       needles =
         needles === null || pattern.needles === null ? null : needles.concat(pattern.needles)
     }
@@ -137,12 +130,18 @@ function parseFlags(
     if (name !== 'after_context') before = amount
     if (name !== 'before_context') after = amount
   }
+  let numbers = false
+  for (const [name] of fl.occurrences('line_number', 'no_line_number'))
+    numbers = name === 'line_number'
   return {
     patterns: compiled,
+    wholeWord,
+    only: fl.asBool('only_matching') && !fl.asBool('invert_match'),
+    column: fl.asBool('column'),
     needles,
     ignoreCase,
     invert: fl.asBool('invert_match'),
-    numbers: fl.asBool('line_number'),
+    numbers,
     count: fl.asBool('count'),
     listing,
     quiet: fl.asBool('quiet'),
@@ -158,6 +157,52 @@ function parseFlags(
   }
 }
 
+async function matches(line: string, flags: GrepFlags, signal?: AbortSignal): Promise<Span[]> {
+  const found: Span[] = []
+  for (const pattern of flags.patterns) {
+    if (flags.only || flags.wholeWord) {
+      for (const groups of await pattern.all(line, signal)) {
+        const span = groups[0]
+        if (span && (!flags.wholeWord || span[0] !== span[1])) {
+          found.push(span)
+          if (!flags.only) break
+        }
+      }
+    } else {
+      const hit = await pattern.search(line, 0, signal)
+      if (hit?.[0]) found.push(hit[0])
+    }
+    if (found.length && !(flags.only || flags.column)) break
+  }
+  if (flags.patterns.length > 1 && found.length > 1) found.sort(spanOrder)
+  return found
+}
+
+function spanOrder(a: Span, b: Span): number {
+  return a[0] - b[0] || b[1] - a[1]
+}
+
+const NEWLINE = new Uint8Array([10])
+
+function row(
+  flags: GrepFlags,
+  label: string,
+  mark: string,
+  number: number,
+  text: Uint8Array,
+  column = 0,
+): Uint8Array[] {
+  return [
+    encodeText(
+      (flags.filename && !flags.heading ? label + mark : '') +
+        (flags.numbers ? String(number) + mark : '') +
+        (column ? String(column) + mark : ''),
+    ),
+    text,
+    NEWLINE,
+  ]
+}
+
 /** Select and render one file, preserving its content bytes. */
 async function searched(
   data: Uint8Array,
@@ -167,56 +212,87 @@ async function searched(
 ): Promise<[Uint8Array, boolean]> {
   const binary = data.subarray(0, BINARY_SNIFF).includes(0) && flags.binary !== 'text'
   if (binary && flags.binary === 'skip') return [new Uint8Array(), false]
-  const lines = byteView(data, flags.utf8).split('\n')
-  if (lines.at(-1) === '') lines.pop()
-  const selected: [number, string][] = []
-  const budget = new YieldBudget(signal)
-  for (const [index, line] of lines.entries()) {
-    if (selected.length === flags.limit) break
-    await budget.run()
-    let hit = false
-    for (const matches of flags.patterns) {
-      if (await matches(line, signal)) {
-        hit = true
-        break
-      }
-    }
-    if (hit !== flags.invert) selected.push([index + 1, line])
-  }
-  const matched = selected.length > 0
-  const found = flags.listing === 'files_without_match' ? !matched : matched
-  if (!found || flags.quiet) return [new Uint8Array(), found]
   const sep = flags.nul ? '\0' : ':'
-  if (flags.listing) return [encodeText(label + (flags.nul ? '\0' : '\n')), true]
-  const prefix = flags.filename ? label + sep : ''
-  if (flags.count) return [encodeText(prefix + String(selected.length) + '\n'), true]
-  if (binary) return [encodeText(`Binary file ${label} matches\n`), true]
-  const named = flags.filename && !flags.heading
   const contextSep = flags.nul ? '\0' : '-'
-  const row = (lineNumber: number, text: string, mark: string): Uint8Array[] => [
-    encodeText((named ? label + mark : '') + (flags.numbers ? String(lineNumber) + mark : '')),
-    fromByteView(text, flags.utf8),
-    encodeText('\n'),
-  ]
-  const chosen = new Set(selected.map(([lineNumber]) => lineNumber))
-  const rows: Uint8Array[] = flags.filename && flags.heading ? [encodeText(`${label}\n`)] : []
-  let last = 0
-  let openedGroup = false
-  for (const [lineNumber, line] of selected) {
-    const first = Math.max(lineNumber - flags.before, last + 1)
-    if ((flags.before > 0 || flags.after > 0) && openedGroup && first > last + 1)
-      rows.push(encodeText('--\n'))
-    for (let above = first; above < lineNumber; above += 1)
-      rows.push(...row(above, lines[above - 1] ?? '', contextSep))
-    rows.push(...row(lineNumber, line, sep))
-    openedGroup = true
-    last = lineNumber
-    for (let below = lineNumber + 1; below <= lineNumber + flags.after; below += 1) {
-      if (below > lines.length || chosen.has(below)) break
-      rows.push(...row(below, lines[below - 1] ?? '', contextSep))
-      last = below
+  const rows: Uint8Array[] = []
+  const budget = new YieldBudget(signal)
+  let count = 0,
+    number = 0,
+    last = 0,
+    after = 0,
+    offset = 0
+  let previous = 0,
+    pending = 0
+  const single =
+    flags.patterns.length === 1 && !(flags.wholeWord || flags.only || flags.column)
+      ? flags.patterns[0]
+      : undefined
+  const needle = !flags.ignoreCase && flags.needles?.length === 1 ? flags.needles[0] : undefined
+  while (offset < data.length) {
+    if (count === flags.limit && number >= after) break
+    let stop = data.indexOf(10, offset)
+    if (stop < 0) stop = data.length
+    const raw = data.subarray(offset, stop)
+    offset = stop + 1
+    number++
+    await budget.run()
+    const line = byteView(raw, flags.utf8)
+    const candidate = !needle || line.includes(needle)
+    const spans = candidate && !single ? await matches(line, flags, signal) : null
+    const hit =
+      candidate && (single ? (await single.search(line, 0, signal)) !== null : !!spans?.length)
+    const selected = count !== flags.limit && hit !== flags.invert
+    if (!selected && number > after) {
+      if (flags.before && !flags.only) {
+        if (pending === flags.before) previous = data.indexOf(10, previous) + 1
+        else pending++
+      }
+      continue
     }
+    if (selected) {
+      count++
+      if (flags.quiet || flags.listing || (binary && !flags.count)) break
+      if (flags.count) continue
+      after = number + flags.after
+    }
+    const gap = number - last - pending - 1
+    if (last && gap > 0 && (flags.before || flags.after)) {
+      const extra = flags.only && selected ? Math.min(flags.before, gap - 1) : 0
+      rows.push(encodeText('--\n'.repeat(1 + extra)))
+    }
+    while (pending) {
+      const end = data.indexOf(10, previous)
+      rows.push(...row(flags, label, contextSep, number - pending, data.subarray(previous, end)))
+      previous = end + 1
+      pending--
+    }
+    previous = offset
+    if (flags.only && !spans?.length) continue
+    last = number
+    const mark = selected ? sep : contextSep
+    let column = 0
+    if (flags.column && (spans?.length || selected)) {
+      const start = spans?.[0]?.[0] ?? 0
+      column = 1 + fromByteView(line.slice(0, start), flags.utf8).length
+    }
+    if (flags.only) {
+      let end = 0
+      for (const [start, stop] of spans ?? []) {
+        if (start < end || start === stop) continue
+        const fragment = fromByteView(line.slice(start, stop), flags.utf8)
+        rows.push(...row(flags, label, mark, number, fragment, column))
+        if (column) column += fromByteView(line.slice(end, stop), flags.utf8).length
+        end = stop
+      }
+    } else rows.push(...row(flags, label, mark, number, raw, column))
   }
+  const found = flags.listing === 'files_without_match' ? count === 0 : count > 0
+  if (!found || flags.quiet) return [new Uint8Array(), found]
+  if (flags.listing) return [encodeText(label + (flags.nul ? '\0' : '\n')), true]
+  if (flags.count)
+    return [encodeText((flags.filename ? label + sep : '') + String(count) + '\n'), true]
+  if (binary) return [encodeText(`Binary file ${label} matches\n`), true]
+  if (rows.length && flags.filename && flags.heading) rows.unshift(encodeText(`${label}\n`))
   return [concat(rows), true]
 }
 
@@ -261,6 +337,8 @@ export async function grep(
     paths = words.slice(cut + 1)
     words = words.slice(0, cut)
   }
+  const threads = fl.asInt('threads', 0)
+  if (threads < 0) throw new GitError(`invalid number of threads specified (${String(threads)})`)
   const flags = parseFlags(fl, patterns, origin, utf8Locale(ctx.env))
   const repo = await opened(ctx, fl)
   const start = startPoint(fl).virtual
@@ -271,14 +349,19 @@ export async function grep(
     throw new GitError("options '--untracked' and '--cached' cannot be used together")
   if (!untracked && (fl.asBool('exclude_standard') || fl.asBool('no_exclude_standard')))
     throw new GitError('--[no-]exclude-standard cannot be used for tracked contents')
-  if (untracked) {
-    paths = [...words, ...paths]
-    words = []
-  }
+  if (untracked && marked && words.length)
+    throw new GitError('--no-index or --untracked cannot be used with revs')
   const sources: [string, Map<string, TreeEntry>][] = []
   for (const [index, word] of words.entries()) {
     if (word.startsWith('-'))
       throw new GitError(`option '${word}' must come before non-option arguments`)
+    if (untracked) {
+      const relative = repoRelative(repo.location, start, word)
+      if (!/[*?[]/.test(word) && !(await exists(repo.vfs, repo.location.worktree.join(relative))))
+        throw new NoSuchPathError(word)
+      paths.push(word)
+      continue
+    }
     try {
       sources.push([word, await searchEntries(repo, word)])
     } catch (err) {

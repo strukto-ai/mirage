@@ -40,7 +40,12 @@ export async function edit(
   // The PATCH answers with the page's new markdown, which is what `--json` is
   // for; printing the id under it would throw the response away on the one
   // flag that asks for it.
-  const edited = await replacePageMarkdown(notionTransport(accessor, ctx.flags), pageId, markdown)
+  const edited = await replacePageMarkdown(
+    notionTransport(accessor, ctx.flags),
+    pageId,
+    markdown,
+    fl.asBool('allow_deleting_content'),
+  )
   if (fl.asBool('json')) return [prettyJson(edited), new IOResult()]
   return [ENC.encode(`${pageId}\n`), new IOResult()]
 }

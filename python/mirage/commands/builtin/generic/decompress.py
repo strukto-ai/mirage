@@ -32,7 +32,7 @@ from mirage.errors.fs import eloop, enoent, fs_strerror, is_unopened
 from mirage.errors.render import fs_error_line
 from mirage.errors.types import DotWalkMissing
 from mirage.io.spool import ByteSpool, spooled
-from mirage.io.stream import close_quietly
+from mirage.io.stream import close_quietly, ensure_stream, prime_stream
 from mirage.io.types import ByteSource, IOResult
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import encode_text
@@ -169,29 +169,6 @@ def _retries(
     ]
 
 
-async def _resumed(
-    first: bytes | None, rest: AsyncIterator[bytes]
-) -> AsyncIterator[bytes]:
-    try:
-        if first is None:
-            return
-        yield first
-        async for chunk in rest:
-            yield chunk
-    finally:
-        await close_quietly(rest)
-
-
-async def _opened(source: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
-    """``source`` read up to its first chunk, so a failed open raises here.
-
-    Args:
-        source (AsyncIterator[bytes]): an input not yet read.
-    """
-    first = await anext(source, None)
-    return _resumed(first, source)
-
-
 @dataclass(frozen=True, slots=True)
 class GzipInput:
     """One input gzip opened, and the name it opened it by.
@@ -267,7 +244,9 @@ async def open_gzip_input(
                 and name is not path
                 else source(name)
             )
-            return GzipInput(name, await _opened(reads), link)
+            return GzipInput(
+                name, ensure_stream(await prime_stream(reads)), link
+            )
         except IsADirectoryError:
             report(
                 f"gzip: {name.raw_path} is a directory -- ignored\n", 2, True

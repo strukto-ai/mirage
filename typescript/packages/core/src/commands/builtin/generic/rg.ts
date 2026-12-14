@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { GzipDataError, gunzipStream } from '../../../utils/compress.ts'
+import { GzipDataError, decodeStream } from '../../../utils/compress.ts'
 import { mountParentReaddir, mountParentStat, toPathspec } from '../utils/wrap.ts'
 import { PipeClosed } from '../../../io/errors.ts'
 import { IOResult, materialize, UnreadableInput, type ByteSource } from '../../../io/types.ts'
@@ -85,10 +85,17 @@ const logger = getLogger('mirage.commands.builtin.generic.rg')
 const ENC = new TextEncoder()
 // ripgrep's own words for a line with no pattern, exit 2 (14.1.1).
 export const RG_NO_PATTERN = 'rg: ripgrep requires at least one pattern to execute a search'
-// The names -z searches decompressed, and the rule ripgrep frames gzip's
-// refusal in (14.1.1).
-const GZIP_NAMES = ['.gz', '.tgz']
-const GZIP_RULE = '-'.repeat(79)
+// -z selects a decoder by suffix. xz -d detects its input format.
+const SEARCH_CODECS = new Map([
+  ['gz', 'gzip'],
+  ['tgz', 'gzip'],
+  ['bz2', 'bzip2'],
+  ['tbz2', 'bzip2'],
+  ['xz', 'auto'],
+  ['txz', 'auto'],
+  ['lzma', 'lzma'],
+])
+const ERROR_RULE = '-'.repeat(79)
 // What ripgrep says when a line that named no path searched nothing, exit 2
 // (14.1.1).
 export const NOTHING_SEARCHED =
@@ -264,6 +271,11 @@ export function parseFlags(fl: FlagView): RgFlags {
   }
   const separator = values.context_separator
   const pathSeparator = values.path_separator
+  const globs: string[] = []
+  for (const [option, glob] of fl.texts('glob', 'glob_not')) {
+    if (option === 'glob_not') globs.push(glob.startsWith('!') ? glob.slice(1) : `!${glob}`)
+    else globs.push(glob)
+  }
   const selections: TypeSelection[] = []
   for (const [name, value] of fl.occurrences('type', 'type_not')) {
     if (typeof value === 'string') selections.push([value, name === 'type_not'])
@@ -330,7 +342,7 @@ export function parseFlags(fl: FlagView): RgFlags {
     contextSeparator: separator === null || jsonRecords ? null : textView(separator),
     fieldMatchSeparator: textView(values.field_match_separator),
     fieldContextSeparator: textView(values.field_context_separator),
-    globs: fl.asList('glob'),
+    globs,
     iglobs: fl.asList('iglob'),
     globCaseInsensitive:
       last(fl, 'glob_case_insensitive', 'no_glob_case_insensitive') === 'glob_case_insensitive',
@@ -677,8 +689,7 @@ async function noted(
   return [out, io]
 }
 
-// gzip's output up to where its input is damaged, the damage kept in
-// `faults`: ripgrep searches what gzip wrote before it failed.
+// Search the decoded bytes before reporting any decompression error.
 async function* upToDamage(
   source: AsyncIterable<Uint8Array>,
   faults: GzipDataError[],
@@ -1077,7 +1088,7 @@ async function preprocessed(
     ]
   if (io.exitCode !== 0) {
     const err = io.stderr === null ? '' : decodeText(await materialize(io.stderr))
-    const body = err ? `\n${GZIP_RULE}\n${err}${GZIP_RULE}` : '<stderr is empty>'
+    const body = err ? `\n${ERROR_RULE}\n${err}${ERROR_RULE}` : '<stderr is empty>'
     return [new Uint8Array(), `${head} failed: '${shown}': ${body}`]
   }
   return [io.stdout === null ? new Uint8Array() : await materialize(io.stdout), null]
@@ -1116,7 +1127,9 @@ async function* searchAll(
   const multi = paths.length > 1
   let lone = !multi
   const preGlobs = new Overrides(f.preGlobs ?? [], [], false)
-  const progressive = f.stats !== true && f.json !== true && f.searchZip !== true
+  // Only end-of-file results must be withheld if decompression fails.
+  const deferSummary = f.countOnly || f.countMatches || f.filesWithoutMatch
+  const progressive = f.stats !== true && f.json !== true && !(f.searchZip === true && deferSummary)
   let printed = false
   let selected = false
   let skipped = false
@@ -1167,13 +1180,12 @@ async function* searchAll(
           }
           source = ensureStream(text)
           size = text.byteLength
-        } else if (
-          f.searchZip === true &&
-          GZIP_NAMES.some((ext) => h.virtual.endsWith(ext)) &&
-          !pipe
-        ) {
-          source = upToDamage(gunzipStream(opened), faults)
-          size = null
+        } else if (f.searchZip === true && !pipe) {
+          const codec = SEARCH_CODECS.get(h.virtual.slice(h.virtual.lastIndexOf('.') + 1))
+          if (codec !== undefined) {
+            source = upToDamage(decodeStream(opened, codec), faults)
+            size = null
+          }
         }
         for await (const c of streamHaystack(
           source,
@@ -1203,13 +1215,10 @@ async function* searchAll(
         if (fault !== undefined) throw fault
       } catch (err) {
         if (err instanceof GzipDataError) {
-          // -z runs gzip, whose refusal ripgrep frames in rules. gzip's output
-          // streams into the search, so the lines it decoded before the damage
-          // still print, but not what ripgrep writes once the file is done (a
-          // count, --files-without-match), and the file adds to no total.
-          warnings.push(`rg: ${name}: \n${GZIP_RULE}\n${err.render(name).trimStart()}${GZIP_RULE}`)
+          const reason = err.render(name).trimStart().split(`(${name})`).join(name)
+          warnings.push(`rg: ${name}: \n${ERROR_RULE}\n${reason}${ERROR_RULE}`)
           damaged = true
-          if (f.countOnly || f.countMatches || f.filesWithoutMatch) chunks.length = 0
+          if (deferSummary) chunks.length = 0
         } else if (err instanceof WalkLimitError) {
           if (!stopped.has(err.directory.virtual)) {
             stopped.add(err.directory.virtual)

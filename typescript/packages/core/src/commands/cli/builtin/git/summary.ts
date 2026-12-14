@@ -25,7 +25,7 @@ import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 const ROOT_COMMIT = '(root-commit) '
 // A diffstat is 80 columns wide when the output is not a terminal, and a file
 // reads as binary when its first 8000 bytes hold a NUL.
-const STAT_WIDTH = 80
+export const STAT_WIDTH = 80
 export const BINARY_SNIFF = 8000
 // The narrowest name column and graph a diffstat shrinks to, how a cut name
 // starts, and what a binary row puts in the count column.
@@ -75,10 +75,14 @@ async function blobData(repo: Repo, oid: string | null): Promise<Uint8Array> {
 }
 
 /** Line insertions and deletions between two text blobs. */
-function countLines(oldData: Uint8Array, newData: Uint8Array): [number, number] {
+function countLines(oldData: Uint8Array, newData: Uint8Array, ignore: string): [number, number] {
   let insertions = 0
   let deletions = 0
-  for (const [tag, i1, i2, j1, j2] of lineOpcodes([decodeText(oldData)], [decodeText(newData)])) {
+  for (const [tag, i1, i2, j1, j2] of lineOpcodes(
+    [decodeText(oldData)],
+    [decodeText(newData)],
+    ignore,
+  )) {
     if (tag === 'equal') continue
     deletions += i2 - i1
     insertions += j2 - j1
@@ -97,6 +101,7 @@ export async function diffstat(
   repo: Repo,
   before: ReadonlyMap<string, TreeEntry>,
   after: ReadonlyMap<string, TreeEntry>,
+  ignore = '',
 ): Promise<FileStat[]> {
   const stats: FileStat[] = []
   for (const path of [...new Set([...before.keys(), ...after.keys()])].sort(compareCodePoints)) {
@@ -110,7 +115,7 @@ export async function diffstat(
     let insertions = 0
     let deletions = 0
     if (!binary && old?.oid !== now?.oid) {
-      ;[insertions, deletions] = countLines(oldData, newData)
+      ;[insertions, deletions] = countLines(oldData, newData, ignore)
     }
     stats.push({
       path,

@@ -153,6 +153,29 @@ describe('ntn tree', () => {
   })
 })
 
+async function checkInvalidApiOptions(notion: NotionWorkspace): Promise<void> {
+  const ws = new Workspace({})
+  try {
+    ws.registerCli('ntn', NTN, { ...notion.config() })
+    for (const args of [
+      '-X',
+      '-d',
+      '-z',
+      'v1/search -X GET --method POST',
+      'ls',
+      'v1/users/me ls',
+      'v1/users/me --help',
+    ]) {
+      const result = await ws.shell(`ntn api ${args}`)
+      expect(result.exitCode).toBe(2)
+    }
+    expect((await ws.shell('ntn api help')).exitCode).toBe(0)
+    expect(await notion.run.requests()).toEqual([])
+  } finally {
+    await ws.close()
+  }
+}
+
 describe('ntn verbs', () => {
   let origin = ''
   let notion: NotionWorkspace
@@ -435,6 +458,7 @@ describe('ntn verbs', () => {
   })
 
   it('api infers the method and strips the version prefix from the path', async () => {
+    await checkInvalidApiOptions(notion)
     await api(notion.accessor(), [], ['v1/users/me'], context())
     await api(notion.accessor(), [], ['v1/search', 'query=Roadmap'], context())
     await api(notion.accessor(), [], [`v1/blocks/${TOP}/children`, 'page_size==1'], context())

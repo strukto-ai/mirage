@@ -265,6 +265,7 @@ export const SPECS: Record<string, CommandSpec> = {
       new Argument('--field-match-separator'),
       new Argument('--field-context-separator'),
       new Argument(['-g', '--glob'], { action: 'append' }),
+      new Argument(['-G', '--glob-not'], { action: 'append' }),
       new Argument('--iglob', { action: 'append' }),
       new Argument('--glob-case-insensitive', { action: 'store_true' }),
       new Argument('--no-glob-case-insensitive', { action: 'store_true' }),

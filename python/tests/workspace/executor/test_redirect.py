@@ -1241,6 +1241,8 @@ async def test_stdin_from_a_character_device_leaves_rg_the_cwd():
 
 
 class FailingVFS(RAMVFS):
+    closed = False
+
     def __init__(self):
         super().__init__()
         self._store.files["/bad"] = b"firstrest"
@@ -1248,8 +1250,23 @@ class FailingVFS(RAMVFS):
     async def read(
         self, path: PathSpec, offset: int = 0, size: int | None = None
     ) -> AsyncIterator[bytes]:
-        yield b"first"
-        raise PermissionError(13, "Permission denied", path.virtual)
+        try:
+            yield b"first"
+            raise PermissionError(13, "Permission denied", path.virtual)
+        finally:
+            self.closed = True
+
+
+@pytest.mark.asyncio
+async def test_redirect_closes_an_input_rebound_by_exec():
+    files = FailingVFS()
+    ws = Workspace({"/data": files}, mode=MountMode.WRITE)
+    try:
+        result = await ws.shell("{ exec 1</data/bad; } >/data/out")
+        assert result.exit_code == 0
+        assert files.closed
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio

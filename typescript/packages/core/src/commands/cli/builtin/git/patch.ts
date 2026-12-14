@@ -65,9 +65,10 @@ export async function filePatch(
   functionContext = false,
   forceText = false,
   prefixes: readonly [string, string] = ['a/', 'b/'],
+  ignore = '',
 ): Promise<string> {
   if (before && after && before.mode.slice(0, 3) !== after.mode.slice(0, 3)) {
-    const rest = [score, width, fully, count, functionContext, forceText, prefixes] as const
+    const rest = [score, width, fully, count, functionContext, forceText, prefixes, ignore] as const
     return (
       (await filePatch(repo, path, oldPath, before, null, ...rest)) +
       (await filePatch(repo, path, oldPath, null, after, ...rest))
@@ -102,7 +103,8 @@ export async function filePatch(
     to = after ? target : DEV_NULL
   if (!forceText && [old, fresh].some((data) => data.subarray(0, BINARY_SNIFF).includes(0)))
     return text([...head, `Binary files ${from} and ${to} differ`])
-  const body = hunks(byteLines(old), byteLines(fresh), count, functionContext)
+  const body = hunks(byteLines(old), byteLines(fresh), count, functionContext, ignore)
+  if (ignore && !body && before && before.mode === after?.mode && score === null) return ''
   return (
     text(body ? [...head, `--- ${from}${labelTab(from)}`, `+++ ${to}${labelTab(to)}`] : head) + body
   )
@@ -128,11 +130,12 @@ function hunks(
   fresh: readonly string[],
   count: number,
   functionContext = false,
+  ignore = '',
 ): string {
   const out: string[] = []
   let context = ''
   let searched = -1
-  const codes = lineOpcodes(old, fresh)
+  const codes = lineOpcodes(old, fresh, ignore)
   const groups = groupOpcodes(codes, count)
   for (const group of functionContext ? functionGroups(old, codes, groups) : groups) {
     const first = group[0],
@@ -158,7 +161,7 @@ function hunks(
     out.push(header + '\n')
     for (const [tag, i1, i2, j1, j2] of group) {
       if (tag === 'equal') {
-        for (const line of old.slice(i1, i2)) out.push(hunkLine(' ', line))
+        for (const line of fresh.slice(j1, j2)) out.push(hunkLine(' ', line))
         continue
       }
       for (const line of old.slice(i1, i2)) out.push(hunkLine('-', line))

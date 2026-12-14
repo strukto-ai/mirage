@@ -95,7 +95,6 @@ from mirage.commands.cli.builtin.git.util import (
     lone_help,
     option_operand,
     require_vfs,
-    revision_arg,
     split_marked,
     start_point,
     verb_usage,
@@ -324,7 +323,12 @@ def _render(
                 and flags.pretty.kind != "oneline",
             )
             parts.append(
-                (b"\n" if shown_one and not terminated else b"") + entry
+                (
+                    flags.diff.terminator.encode()
+                    if shown_one and not terminated
+                    else b""
+                )
+                + entry
             )
             shown_one = True
     return b"".join(parts)
@@ -496,7 +500,11 @@ async def diff_tree(
     """
     fl = FlagView(ctx.flags)
     vfs = require_vfs(ctx)
-    if option_operand(ctx, texts, lone_help(ctx, texts)) is not None:
+    revisions, pathspecs = split_marked(tuple(texts), ctx.argv)
+    if (
+        option_operand(ctx, texts, lone_help(ctx, texts)) is not None
+        or not revisions
+    ):
         raise UsageError("", verb_usage(ctx))
     repo, location = await opened(ctx, fl)
     fully = await config_bool(vfs, location, b"core", b"quotepath", True)
@@ -511,8 +519,7 @@ async def diff_tree(
     report = quiet or fl.as_bool("exit_code")
     if quiet:
         parsed = replace(parsed, no_patch=True)
-    revisions, pathspecs = split_marked(tuple(texts), ctx.argv)
-    first = revision_arg(revisions)
+    first = revisions[0]
     second, spare = await _second_tree(ctx, fl, repo, revisions[1:])
     parsed = replace(
         parsed,

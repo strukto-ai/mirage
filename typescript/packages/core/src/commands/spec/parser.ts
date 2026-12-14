@@ -64,6 +64,7 @@ import {
   type Attached,
   type CommandSpec,
   type ParsedFlagValue,
+  UsageStyle,
   type ValueType,
   WordKind,
 } from './types.ts'
@@ -746,6 +747,9 @@ export function parseCommand(
 
   let i = 0
   let endOfFlags = false
+  const clap = spec.usageStyle === UsageStyle.CLAP
+  const unzip = builtin && cmdName === 'unzip'
+  let unzipExclusions = false
   const recordOperand = (word: string): void => {
     rawArgs.push(word)
     rawIndices.push(scanOrigins[i] ?? -1)
@@ -817,10 +821,22 @@ export function parseCommand(
       continue
     }
 
-    if (endOfFlags) {
+    // After the archive, Info-ZIP reads only the first -x and
+    // -d[DIR] as options. Other dash words are member patterns.
+    if (
+      endOfFlags ||
+      (unzip &&
+        rawArgs.length > 0 &&
+        (unzipExclusions || tok !== '-x') &&
+        ('-d' in flags || !tok.startsWith('-d')))
+    ) {
       recordOperand(tok)
       i += 1
       continue
+    }
+
+    if (unzip && rawArgs.length > 0 && tok === '-x') {
+      unzipExclusions = true
     }
 
     if (spelledWords.has(tok)) flagOccurrences(flags).push([SPELLED, tok])
@@ -829,6 +845,25 @@ export function parseCommand(
       endOfFlags = true
       i += 1
       continue
+    }
+
+    if (
+      clap &&
+      scanArgv[i + 1]?.startsWith('-') === true &&
+      scanArgv[i + 1] !== '-' &&
+      (cs.longValueSpellings.has(tok) || cs.valueSpellings.includes(tok))
+    ) {
+      const following = scanArgv[i + 1] ?? ''
+      const option = following.startsWith('--')
+        ? (following.split('=', 1)[0] ?? '')
+        : following.slice(0, 2)
+      if (!cs.dest.has(option) && option !== '--' && option !== '-h') {
+        i += 1
+        continue
+      }
+      needsValueOptions.push(tok)
+      refusals.refuse('needs_value')
+      break
     }
 
     if (tok.startsWith('--')) {
@@ -1091,8 +1126,19 @@ export function parseCommand(
         continue
       }
 
-      const mixed = matchMixedCluster(tok, cs)
+      // A missing value leaves the exact option intact (xxd -cols).
+      const mixed = whole ? null : matchMixedCluster(tok, cs)
       if (mixed !== null) {
+        // Git's revision walker only reads -n at the start of a word.
+        if (
+          abbreviations !== undefined &&
+          mixed.valueFlag === '-n' &&
+          cs.numericDest === '--max-count'
+        ) {
+          recordOperand(tok)
+          i += 1
+          continue
+        }
         const arity = cs.nargsByDest.get(cs.destOf(mixed.valueFlag))
         if (arity !== undefined) {
           const remaining = arity - (mixed.attached === null ? 0 : 1)
@@ -1150,23 +1196,19 @@ export function parseCommand(
         }
       }
 
-      if (lenientDashOperands || (NUMERIC_SHORT.test(tok) && !isBuiltinGrammar(cmdName, spec))) {
+      // Git and unzip pass unknown words through, but a known switch
+      // at the end of the line still requires its value.
+      const needy = cs.valueSpellings.includes(tok) ? tok : mixed?.valueFlag
+      if (needy !== undefined && (!lenientDashOperands || abbreviations !== undefined || unzip)) {
+        if (needy !== tok && mixed !== null) {
+          for (const name of mixed.bools) setBoolFlag(flags, cs, name)
+        }
+        if (!refusedOnTape(needy)) {
+          needsValueOptions.push(needy.slice(1))
+          refusals.refuse('needs_value')
+        }
+      } else if (lenientDashOperands || (!builtin && !clap && NUMERIC_SHORT.test(tok))) {
         recordOperand(tok)
-      } else if (cs.valueSpellings.includes(tok)) {
-        // A declared value flag with no argument left on the line.
-        if (!refusedOnTape(tok)) {
-          needsValueOptions.push(tok.slice(1))
-          refusals.refuse('needs_value')
-        }
-      } else if (mixed !== null && mixed.attached === null) {
-        // A cluster ending in a value flag that ran out of line. getopt
-        // reads its letters in turn, so a program checking its own options
-        // sees them first.
-        for (const name of mixed.bools) setBoolFlag(flags, cs, name)
-        if (!refusedOnTape(mixed.valueFlag)) {
-          needsValueOptions.push(mixed.valueFlag.slice(1))
-          refusals.refuse('needs_value')
-        }
       } else {
         // GNU reports the first offending character, not the token.
         let bad = tok.slice(1, 2)

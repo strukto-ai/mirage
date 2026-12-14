@@ -626,13 +626,12 @@ impl Iconv {
             }
             let room = limit - out.len();
             if let Some(width) = self.ascii.filter(|_| raw[at].is_ascii()) {
-                let run = ascii_run(&raw[at..]).min(room.div_ceil(width));
-                if run > 0 {
-                    self.write_bom(out);
-                    widen(&raw[at..at + run], width, self.order, out);
-                    at += run;
-                    continue;
-                }
+                let end = raw.len().min(at + room.div_ceil(width));
+                let run = ascii_run(&raw[at..end]);
+                self.write_bom(out);
+                widen(&raw[at..at + run], width, self.order, out);
+                at += run;
+                continue;
             }
             if self.utf8 {
                 let end = raw.len().min(at + room.div_ceil(4));

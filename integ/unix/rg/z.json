@@ -108,6 +108,50 @@
         "c",
         "v"
       ]
+    },
+    {
+      "id": "rg_z_streams_bzip2_xz_and_lzma",
+      "seq": 14490252,
+      "targets": [
+        "ram",
+        "disk",
+        "opfs"
+      ],
+      "command": "mkdir -p /data/rgcodec; cd /data/rgcodec; printf 'alpha\\nhit one\\nhit two\\n' > src; bzip2 -c src > a.bz2; xz -c src > b.xz; lzma -c src > c.lzma; cp a.bz2 d.tbz2; cp b.xz e.txz; rg -z -j1 -m1 -n hit a.bz2 b.xz c.lzma; rg --search-zip -j1 -c hit d.tbz2 e.txz; rg -z -q two c.lzma; echo rc=$?; rg -z --no-search-zip hit a.bz2; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "a.bz2:2:hit one\nb.xz:2:hit one\nc.lzma:2:hit one\nd.tbz2:2\ne.txz:2\nrc=0\nrc=1\n",
+        "stderr": ""
+      },
+      "flags": [
+        "z",
+        "search_zip",
+        "no_search_zip",
+        "j",
+        "m",
+        "n",
+        "c",
+        "q"
+      ]
+    },
+    {
+      "id": "rg_z_bad_compressed_input_continues",
+      "seq": 14490253,
+      "targets": [
+        "ram",
+        "disk",
+        "opfs"
+      ],
+      "command": "mkdir -p /data/rgbad; cd /data/rgbad; printf 'plain hit\\n' > plain; cp plain bad.bz2; cp plain bad.xz; rg -j1 -z hit bad.bz2 bad.xz plain",
+      "expect": {
+        "exit": 2,
+        "stdout": "plain:plain hit\n",
+        "stderr": "rg: bad.bz2: \n-------------------------------------------------------------------------------\nbzip2: bad.bz2 is not a bzip2 file.\n-------------------------------------------------------------------------------\nrg: bad.xz: \n-------------------------------------------------------------------------------\nxz: bad.xz: File format not recognized\n-------------------------------------------------------------------------------\n"
+      },
+      "flags": [
+        "j",
+        "z"
+      ]
     }
   ]
 }

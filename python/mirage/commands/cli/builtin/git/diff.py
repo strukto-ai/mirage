@@ -30,6 +30,7 @@ from mirage.commands.cli.builtin.git.diff_output import (
     DiffFlags,
     changed_entries,
     compare,
+    differs,
     filtered,
     limited,
     parse_diff_flags,
@@ -44,6 +45,7 @@ from mirage.commands.cli.builtin.git.errors import (
     NoMergeBaseError,
     UsageError,
 )
+from mirage.commands.cli.builtin.git.history import walk_operands
 from mirage.commands.cli.builtin.git.index_file import (
     read_index,
     refuse_unresolved,
@@ -188,13 +190,11 @@ async def diff(
     vfs = require_vfs(ctx)
     fl = FlagView(ctx.flags)
     cached = fl.as_bool("cached") or fl.as_bool("staged")
-    revisions, pathspecs = split_marked(tuple(texts), ctx.argv)
     word = option_operand(ctx, texts, STDERR)
-    if word is not None and (
-        cached or any(not text.startswith("-") for text in revisions)
-    ):
-        raise UsageError("", verb_usage(ctx))
     if word is not None:
+        leading, _ = split_marked(tuple(texts), ctx.argv)
+        if cached or any(not text.startswith("-") for text in leading):
+            raise UsageError("", verb_usage(ctx))
         raise InvalidOptionError(word, verb_usage(ctx))
     repo, location = await opened(ctx, fl)
     parsed = parse_diff_flags(
@@ -206,16 +206,13 @@ async def diff(
         prefix_settings=await prefix_config(vfs, location),
     )
     rules = None
-    if fl.as_bool("check"):
-        if parsed.name_only or parsed.name_status:
-            raise GitError(
-                "options '--name-only', '--name-status', '--check', and '-s' "
-                "cannot be used together"
-            )
+    if parsed.check:
         values = await config_values(vfs, location, b"core", b"whitespace")
         rules = parse_rules(values[-1] if values else None)
     warning = b""
-    patterns = pathspec_patterns(location, start_point(fl).virtual, pathspecs)
+    revisions, patterns, _ = await walk_operands(
+        ctx, fl, repo, location, texts
+    )
     state_side: Tree = {}
     if cached:
         state = await read_index(vfs, location.gitdir)
@@ -296,6 +293,8 @@ def _compared(
     quiet = fl.as_bool("quiet")
     report = quiet or fl.as_bool("exit_code")
     patterns = parsed.pathspecs
+    if parsed.reversed_sides:
+        sides = sides[1], sides[0]
     rows = deltas(
         location,
         [(limited(sides[0], patterns), limited(sides[1], patterns))],
@@ -309,19 +308,21 @@ def _compared(
             # --exit-code answers with.
             rows = compare(repo, old_side, new_side, parsed.renames)
             kept = filtered(with_unmerged(rows, parsed), parsed)
+            if quiet:
+                return b"", differs(repo, kept, parsed, quiet)
             body = (
                 render_changes(repo, rows, parsed)
                 if rules is None or parsed.no_patch
                 else check_changes(repo, kept, rules)
             )
-            return body, bool(kept)
+            return body, report and differs(repo, kept, parsed, quiet)
 
-        body, differs = await asyncio.to_thread(output)
-        if report and differs:
+        body, changed = await asyncio.to_thread(output)
+        if changed:
             io.exit_code = 1
-        if rules is not None and body and not quiet:
+        if rules is not None and body:
             io.exit_code |= CHECK_FAILED
-        return None if quiet else body or None
+        return body or None
 
     io = IOResult(stderr=warning if warning else None, rows=Rows(rows, render))
     return None, io

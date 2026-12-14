@@ -151,8 +151,11 @@ describe('headGeneric over chunks', () => {
   }
 
   // A piece per line costs a pipe a turn of the loop per line.
-  it.each(['3', '-2'])('-n %s writes what it keeps of a chunk in one piece', async (lines) => {
-    expect(await headOf(['1\n2\n', '3\n4\n5\n'], lines)).toEqual(['1\n2\n', '3\n'])
+  it.each([
+    ['3', ['1\n2\n', '3\n']],
+    ['-2', ['1\n2\n3\n']],
+  ] as const)('-n %s batches the lines released by each chunk', async (lines, expected) => {
+    expect(await headOf(['1\n2\n', '3\n4\n5\n'], lines)).toEqual(expected)
   })
 
   // head -n -N and -c -N hold back a window that may never be printed, so

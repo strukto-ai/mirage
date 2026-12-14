@@ -16,7 +16,6 @@ import { compileSpec } from '../../../spec/compile.ts'
 import { CommandSpec } from '../../../spec/types.ts'
 
 import type { CommandFnResult, Context } from '../../../config.ts'
-import { HEAD } from './constants.ts'
 import type { FlagView } from '../../../spec/flag_view.ts'
 import { IOResult } from '../../../../io/types.ts'
 import {
@@ -82,16 +81,6 @@ const ENC = new TextEncoder()
  */
 export function startPoint(fl: FlagView): PathSpec {
   return fl.asPath('C') ?? PathSpec.fromStrPath(ROOT)
-}
-
-/**
- * The revision operand a verb was given, or git's own default.
- *
- * @param texts positional text operands
- * @param fallback what an absent operand means
- */
-export function revisionArg(texts: readonly string[], fallback: string = HEAD): string {
-  return texts[0] ?? fallback
 }
 
 /**

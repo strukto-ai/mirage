@@ -1,6 +1,20 @@
 {
   "cases": [
     {
+      "id": "git_log_graph_nul_paths",
+      "seq": 567580,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "(cd /repo && git log --graph --oneline -z -2 --name-status; git log --graph --format=%s -z -1 --numstat; git log --graph --oneline -z -1 --raw)",
+      "expect": {
+        "exit": 0,
+        "stdout": "* 8ef2542 add two\u0000| M\u0000numbers.txt\u0000* 225f39c add docs\u0000| A\u0000docs/readme.md\u0000* add two\u0000| \n| 1\t0\tnumbers.txt\u0000* 8ef2542 add two\u0000| :100644 100644 5626abf 814f4a4 M\u0000numbers.txt\u0000",
+        "stderr": ""
+      }
+    },
+    {
       "id": "git_log_oneline",
       "seq": 568000,
       "targets": [
@@ -161,7 +175,7 @@
         "git-disk",
         "git-ram"
       ],
-      "command": "git -C /repo diff HEAD~1 HEAD | grep -F '+two'; rm -rf /repo/hk && git init -q /repo/hk && cd /repo/hk && printf 'ONE = 1\\n\\n# Three, the\\n# last of\\n# them.\\nTHREE = 3\\n' > c.py && printf '%s tail\\n  x1\\n  x2\\n  x3\\n  x4\\n  x5\\n  x6\\n' \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\uac00\ub098\" > k.txt && git add . && git -c user.name=a -c user.email=a@b commit -qm one && printf 'ONE = 1\\n\\n# Two.\\nTWO = 2\\n\\n# Three, the\\n# last of\\n# them.\\nTHREE = 3\\n' > c.py && sed 's/^  x5$/  y5/' k.txt > k.new && mv k.new k.txt && git diff --stat && git diff; cd /repo && rm -rf hk",
+      "command": "git -C /repo diff HEAD~1 HEAD | grep -F '+two'; rm -rf /repo/hk && git init -q /repo/hk && cd /repo/hk && printf 'ONE = 1\\n\\n# Three, the\\n# last of\\n# them.\\nTHREE = 3\\n' > c.py && printf '%s tail\\n  x1\\n  x2\\n  x3\\n  x4\\n  x5\\n  x6\\n' \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA가나\" > k.txt && git add . && git -c user.name=a -c user.email=a@b commit -qm one && printf 'ONE = 1\\n\\n# Two.\\nTWO = 2\\n\\n# Three, the\\n# last of\\n# them.\\nTHREE = 3\\n' > c.py && sed 's/^  x5$/  y5/' k.txt > k.new && mv k.new k.txt && git diff --stat && git diff; cd /repo && rm -rf hk",
       "expect": {
         "exit": 0,
         "stdout": "+two\n c.py  | 3 +++\n k.txt | 2 +-\n 2 files changed, 4 insertions(+), 1 deletion(-)\ndiff --git a/c.py b/c.py\nindex 61b1312..bef0d4a 100644\n--- a/c.py\n+++ b/c.py\n@@ -1,5 +1,8 @@\n ONE = 1\n \n+# Two.\n+TWO = 2\n+\n # Three, the\n # last of\n # them.\ndiff --git a/k.txt b/k.txt\nindex 95b838f..5d74bc2 100644\n--- a/k.txt\n+++ b/k.txt\n@@ -3,5 +3,5 @@ AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n   x2\n   x3\n   x4\n-  x5\n+  y5\n   x6\n",
@@ -417,6 +431,76 @@
       "expect": {
         "exit": 0,
         "stdout": "8ef2542\n8ef2542\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_revision_walkers_require_max_count",
+      "seq": 568045,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "(cd /repo && git log -n; echo $?; git rev-list HEAD -n; echo $?; git reflog -n; echo $?; git log --max-count; echo $?; git rev-list --max-count; echo $?; git reflog --max-count; echo $?; git shortlog --max-count; echo $?; git grep --max-count; echo $?; git log -pn; echo $?; git log -pn1; echo $?)",
+      "expect": {
+        "exit": 0,
+        "stdout": "128\n128\n128\n128\n128\n128\n128\n129\n128\n128\n",
+        "stderr": "error: -n requires an argument\nerror: -n requires an argument\nerror: -n requires an argument\nfatal: Option '--max-count' requires a value\nfatal: Option '--max-count' requires a value\nfatal: Option '--max-count' requires a value\nfatal: Option '--max-count' requires a value\nerror: option `max-count' requires a value\nfatal: unrecognized argument: -pn\nfatal: unrecognized argument: -pn1\n"
+      }
+    },
+    {
+      "id": "git_pickaxe_requires_a_value_before_the_marker",
+      "seq": 568046,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "(cd /repo && git log -S; echo $?; git log -G; echo $?; git rev-list HEAD -S; echo $?; git rev-list -G; echo $?; git shortlog -S; echo $?; git shortlog -G; echo $?; git log -pG; echo $?; git log -- -S; echo $?)",
+      "expect": {
+        "exit": 0,
+        "stdout": "129\n129\n129\n129\n129\n129\n129\n0\n",
+        "stderr": "error: switch `S' requires a value\nerror: switch `G' requires a value\nerror: switch `S' requires a value\nerror: switch `G' requires a value\nerror: switch `S' requires a value\nerror: switch `G' requires a value\nerror: switch `G' requires a value\n"
+      }
+    },
+    {
+      "id": "git_unified_preserves_revisions_and_paths",
+      "seq": 568047,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "(cd /repo && git log -1 --format=%s -U HEAD && git show --format=%s --unified HEAD && git diff -U HEAD~1 HEAD numbers.txt && git diff -U numbers.txt && git diff -- -U)",
+      "expect": {
+        "exit": 0,
+        "stdout": "add two\n\ndiff --git a/numbers.txt b/numbers.txt\nindex 5626abf..814f4a4 100644\n--- a/numbers.txt\n+++ b/numbers.txt\n@@ -1 +1,2 @@\n one\n+two\nadd two\n\ndiff --git a/numbers.txt b/numbers.txt\nindex 5626abf..814f4a4 100644\n--- a/numbers.txt\n+++ b/numbers.txt\n@@ -1 +1,2 @@\n one\n+two\ndiff --git a/numbers.txt b/numbers.txt\nindex 5626abf..814f4a4 100644\n--- a/numbers.txt\n+++ b/numbers.txt\n@@ -1 +1,2 @@\n one\n+two\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_unified_keeps_an_attached_count",
+      "seq": 568048,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "(cd /repo && git diff -U$(printf '%04401d' 0) --unified HEAD~1 HEAD && git diff --unified=0 -U HEAD~1 HEAD && git diff --unified= HEAD~1 HEAD; git diff -Ux; echo $?; git log --unified 2; echo $?)",
+      "expect": {
+        "exit": 0,
+        "stdout": "diff --git a/numbers.txt b/numbers.txt\nindex 5626abf..814f4a4 100644\n--- a/numbers.txt\n+++ b/numbers.txt\n@@ -1,0 +2 @@ one\n+two\ndiff --git a/numbers.txt b/numbers.txt\nindex 5626abf..814f4a4 100644\n--- a/numbers.txt\n+++ b/numbers.txt\n@@ -1,0 +2 @@ one\n+two\ndiff --git a/numbers.txt b/numbers.txt\nindex 5626abf..814f4a4 100644\n--- a/numbers.txt\n+++ b/numbers.txt\n@@ -1,0 +2 @@ one\n+two\n129\n128\n",
+        "stderr": "error: --unified expects a numerical value\nfatal: ambiguous argument '2': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'\n"
+      }
+    },
+    {
+      "id": "git_unified_plumbing_requires_tree_operands",
+      "seq": 568049,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "(cd /repo && git diff-files -U && git diff-index -U HEAD && git diff-index HEAD -U && git diff-tree --no-commit-id -U HEAD && git diff-tree --no-commit-id HEAD -U; git diff-tree -U 2>/dev/null; echo $?; git diff-index -U 2>/dev/null; echo $?)",
+      "expect": {
+        "exit": 0,
+        "stdout": "diff --git a/numbers.txt b/numbers.txt\nindex 5626abf..814f4a4 100644\n--- a/numbers.txt\n+++ b/numbers.txt\n@@ -1 +1,2 @@\n one\n+two\ndiff --git a/numbers.txt b/numbers.txt\nindex 5626abf..814f4a4 100644\n--- a/numbers.txt\n+++ b/numbers.txt\n@@ -1 +1,2 @@\n one\n+two\n129\n129\n",
         "stderr": ""
       }
     },
@@ -2793,11 +2877,11 @@
         "git-disk",
         "git-ram"
       ],
-      "command": "git -C /repo tag zunicode 'HEAD~\u0663'; echo exit=$?; git -C /repo tag -l zunicode",
+      "command": "git -C /repo tag zunicode 'HEAD~٣'; echo exit=$?; git -C /repo tag -l zunicode",
       "expect": {
         "exit": 0,
         "stdout": "exit=128\n",
-        "stderr": "fatal: Failed to resolve 'HEAD~\u0663' as a valid ref.\n"
+        "stderr": "fatal: Failed to resolve 'HEAD~٣' as a valid ref.\n"
       }
     },
     {
@@ -3549,7 +3633,7 @@
         "git-disk",
         "git-ram"
       ],
-      "command": "git -C /repo reset > /dev/null; printf 'x\\n' > '/repo/\u00e9.txt' && git -C /repo add \u00e9.txt && git -C /repo commit -m quoted > /dev/null && git -C /repo show --format= --name-status HEAD && git -C /repo show --format= --stat HEAD",
+      "command": "git -C /repo reset > /dev/null; printf 'x\\n' > '/repo/é.txt' && git -C /repo add é.txt && git -C /repo commit -m quoted > /dev/null && git -C /repo show --format= --name-status HEAD && git -C /repo show --format= --stat HEAD",
       "expect": {
         "exit": 0,
         "stdout": "A\t\"\\303\\251.txt\"\n \"\\303\\251.txt\" | 1 +\n 1 file changed, 1 insertion(+)\n",
@@ -3661,10 +3745,10 @@
         "git-disk",
         "git-ram"
       ],
-      "command": "git -C /repo reset -q; cp /repo/.git/config /repo/.git/config.keep && printf '[core]\\n\\tquotePath = false\\n' >> /repo/.git/config && printf 'n\\n' > '/repo/\u00f1.txt' && git -C /repo add \u00f1.txt && git -C /repo commit -m n > /dev/null && git -C /repo show --format= --name-status HEAD && printf 'm\\n' >> '/repo/\u00f1.txt' && git -C /repo status --porcelain -uno && printf '[core]\\n\\tquotePath = junk\\n' >> /repo/.git/config; git -C /repo status --porcelain 2>&1; echo $?; mv /repo/.git/config.keep /repo/.git/config; git -C /repo status --porcelain -uno; git -C /repo restore \u00f1.txt",
+      "command": "git -C /repo reset -q; cp /repo/.git/config /repo/.git/config.keep && printf '[core]\\n\\tquotePath = false\\n' >> /repo/.git/config && printf 'n\\n' > '/repo/ñ.txt' && git -C /repo add ñ.txt && git -C /repo commit -m n > /dev/null && git -C /repo show --format= --name-status HEAD && printf 'm\\n' >> '/repo/ñ.txt' && git -C /repo status --porcelain -uno && printf '[core]\\n\\tquotePath = junk\\n' >> /repo/.git/config; git -C /repo status --porcelain 2>&1; echo $?; mv /repo/.git/config.keep /repo/.git/config; git -C /repo status --porcelain -uno; git -C /repo restore ñ.txt",
       "expect": {
         "exit": 0,
-        "stdout": "A\t\u00f1.txt\n M \u00f1.txt\nfatal: bad boolean config value 'junk' for 'core.quotepath'\n128\n M \"\\303\\261.txt\"\n",
+        "stdout": "A\tñ.txt\n M ñ.txt\nfatal: bad boolean config value 'junk' for 'core.quotepath'\n128\n M \"\\303\\261.txt\"\n",
         "stderr": ""
       }
     },
@@ -4739,10 +4823,10 @@
         "git-disk",
         "git-ram"
       ],
-      "command": "(mkdir -p /repo/casefold; cp -r /repo/.git /repo/casefold/.git; cd /repo/casefold; export GIT_AUTHOR_DATE=2025-08-05T10:00:00Z GIT_COMMITTER_DATE=2025-08-05T10:00:00Z; printf '\u00c9LAN Aa\\n' > case.txt; git add case.txt; GIT_AUTHOR_NAME=\u00c9lodie GIT_AUTHOR_EMAIL=elodie@example.com git commit -m '\u00c9LAN Aa' > /dev/null; export GIT_AUTHOR_DATE=2025-08-06T10:00:00Z GIT_COMMITTER_DATE=2025-08-06T10:00:00Z; printf '\u00e9lan aA\\n' >> case.txt; git add case.txt; GIT_AUTHOR_NAME=\u00e9lodie GIT_AUTHOR_EMAIL=elodie@example.com git commit -m '\u00e9lan aA' > /dev/null; git log --format=%s --grep=\u00e9 -i; git log --format=%s --author=\u00c9LODIE -i; git log --format=%s --grep=\u00e9 --author=\u00c9 -i; git shortlog -sn --all --grep=\u00e9 -i; cd /repo; rm -r casefold)",
+      "command": "(mkdir -p /repo/casefold; cp -r /repo/.git /repo/casefold/.git; cd /repo/casefold; export GIT_AUTHOR_DATE=2025-08-05T10:00:00Z GIT_COMMITTER_DATE=2025-08-05T10:00:00Z; printf 'ÉLAN Aa\\n' > case.txt; git add case.txt; GIT_AUTHOR_NAME=Élodie GIT_AUTHOR_EMAIL=elodie@example.com git commit -m 'ÉLAN Aa' > /dev/null; export GIT_AUTHOR_DATE=2025-08-06T10:00:00Z GIT_COMMITTER_DATE=2025-08-06T10:00:00Z; printf 'élan aA\\n' >> case.txt; git add case.txt; GIT_AUTHOR_NAME=élodie GIT_AUTHOR_EMAIL=elodie@example.com git commit -m 'élan aA' > /dev/null; git log --format=%s --grep=é -i; git log --format=%s --author=ÉLODIE -i; git log --format=%s --grep=é --author=É -i; git shortlog -sn --all --grep=é -i; cd /repo; rm -r casefold)",
       "expect": {
         "exit": 0,
-        "stdout": "\u00e9lan aA\n\u00c9LAN Aa\n     1\t\u00e9lodie\n",
+        "stdout": "élan aA\nÉLAN Aa\n     1\télodie\n",
         "stderr": ""
       }
     },
@@ -4753,10 +4837,10 @@
         "git-disk",
         "git-ram"
       ],
-      "command": "(mkdir -p /repo/casefold; cp -r /repo/.git /repo/casefold/.git; cd /repo/casefold; export GIT_AUTHOR_DATE=2025-08-05T10:00:00Z GIT_COMMITTER_DATE=2025-08-05T10:00:00Z; printf '\u00c9LAN Aa\\n' > case.txt; git add case.txt; GIT_AUTHOR_NAME=\u00c9lodie GIT_AUTHOR_EMAIL=elodie@example.com git commit -m '\u00c9LAN Aa' > /dev/null; export GIT_AUTHOR_DATE=2025-08-06T10:00:00Z GIT_COMMITTER_DATE=2025-08-06T10:00:00Z; printf '\u00e9lan aA\\n' >> case.txt; git add case.txt; GIT_AUTHOR_NAME=\u00e9lodie GIT_AUTHOR_EMAIL=elodie@example.com git commit -m '\u00e9lan aA' > /dev/null; git log --format=%s --grep=\u00e9 --grep=\u00c9 -i --max-count=2 --reverse; git log --format=%s --grep=\u00e9 -i --max-count=0; git log --format=%s --grep=\u00e9 --grep=\u00c9 -i --max-count=-1 -n1; cd /repo; rm -r casefold)",
+      "command": "(mkdir -p /repo/casefold; cp -r /repo/.git /repo/casefold/.git; cd /repo/casefold; export GIT_AUTHOR_DATE=2025-08-05T10:00:00Z GIT_COMMITTER_DATE=2025-08-05T10:00:00Z; printf 'ÉLAN Aa\\n' > case.txt; git add case.txt; GIT_AUTHOR_NAME=Élodie GIT_AUTHOR_EMAIL=elodie@example.com git commit -m 'ÉLAN Aa' > /dev/null; export GIT_AUTHOR_DATE=2025-08-06T10:00:00Z GIT_COMMITTER_DATE=2025-08-06T10:00:00Z; printf 'élan aA\\n' >> case.txt; git add case.txt; GIT_AUTHOR_NAME=élodie GIT_AUTHOR_EMAIL=elodie@example.com git commit -m 'élan aA' > /dev/null; git log --format=%s --grep=é --grep=É -i --max-count=2 --reverse; git log --format=%s --grep=é -i --max-count=0; git log --format=%s --grep=é --grep=É -i --max-count=-1 -n1; cd /repo; rm -r casefold)",
       "expect": {
         "exit": 0,
-        "stdout": "\u00c9LAN Aa\n\u00e9lan aA\n\u00e9lan aA\n",
+        "stdout": "ÉLAN Aa\nélan aA\nélan aA\n",
         "stderr": ""
       }
     },
@@ -4767,10 +4851,10 @@
         "git-disk",
         "git-ram"
       ],
-      "command": "(mkdir -p /repo/casefold; cp -r /repo/.git /repo/casefold/.git; cd /repo/casefold; export GIT_AUTHOR_DATE=2025-08-05T10:00:00Z GIT_COMMITTER_DATE=2025-08-05T10:00:00Z; printf '\u00c9LAN Aa\\n' > case.txt; git add case.txt; GIT_AUTHOR_NAME=\u00c9lodie GIT_AUTHOR_EMAIL=elodie@example.com git commit -m '\u00c9LAN Aa' > /dev/null; export GIT_AUTHOR_DATE=2025-08-06T10:00:00Z GIT_COMMITTER_DATE=2025-08-06T10:00:00Z; printf '\u00e9lan aA\\n' >> case.txt; git add case.txt; GIT_AUTHOR_NAME=\u00e9lodie GIT_AUTHOR_EMAIL=elodie@example.com git commit -m '\u00e9lan aA' > /dev/null; git log --format=%s -S \u00c9lan -i; git log --format=%s -S \u00e9lan -i; git log --format=%s --grep='missing\n\u00e9lan' -i; cd /repo; rm -r casefold)",
+      "command": "(mkdir -p /repo/casefold; cp -r /repo/.git /repo/casefold/.git; cd /repo/casefold; export GIT_AUTHOR_DATE=2025-08-05T10:00:00Z GIT_COMMITTER_DATE=2025-08-05T10:00:00Z; printf 'ÉLAN Aa\\n' > case.txt; git add case.txt; GIT_AUTHOR_NAME=Élodie GIT_AUTHOR_EMAIL=elodie@example.com git commit -m 'ÉLAN Aa' > /dev/null; export GIT_AUTHOR_DATE=2025-08-06T10:00:00Z GIT_COMMITTER_DATE=2025-08-06T10:00:00Z; printf 'élan aA\\n' >> case.txt; git add case.txt; GIT_AUTHOR_NAME=élodie GIT_AUTHOR_EMAIL=elodie@example.com git commit -m 'élan aA' > /dev/null; git log --format=%s -S Élan -i; git log --format=%s -S élan -i; git log --format=%s --grep='missing\nélan' -i; cd /repo; rm -r casefold)",
       "expect": {
         "exit": 0,
-        "stdout": "\u00c9LAN Aa\n\u00e9lan aA\n\u00e9lan aA\n",
+        "stdout": "ÉLAN Aa\nélan aA\nélan aA\n",
         "stderr": ""
       }
     },
@@ -5312,7 +5396,7 @@
       "command": "cp /repo/.git/config /repo/.git/config.loc && printf '[remote \"\\303\\251\"]\\n\\turl = u1\\n' >> /repo/.git/config && LC_ALL=C git -C /repo config --get-regexp '^remote\\.[[:alpha:]]\\.url$'; echo rc=$?; LC_ALL=C.UTF-8 git -C /repo config --get-regexp '^remote\\.[[:alpha:]]\\.url$'; echo rc=$?; mv /repo/.git/config.loc /repo/.git/config",
       "expect": {
         "exit": 0,
-        "stdout": "rc=1\nremote.\u00e9.url u1\nrc=0\n",
+        "stdout": "rc=1\nremote.é.url u1\nrc=0\n",
         "stderr": ""
       }
     },
@@ -5496,6 +5580,300 @@
         "exit": 0,
         "stdout": "f.txt:1: trailing whitespace.\n+a \nf.txt:3: space before tab in indent.\n+ \tc\nf.txt:4: leftover conflict marker\nf.txt:5: new blank line at EOF.\nrc=2\nrc=3\nf.txt:5: new blank line at EOF.\nrc=128\nrc=0\n6\nb:1: trailing whitespace.\n+x \nrc=2\nrc=0\n",
         "stderr": "fatal: options '--name-only', '--name-status', '--check', and '-s' cannot be used together\n"
+      }
+    },
+    {
+      "id": "git_rev_list_graph_and_parents",
+      "seq": 567660,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "(cd /repo && git rev-list --graph --oneline --abbrev=5 -2 HEAD; git rev-list --parents --oneline -2 HEAD; git rev-list --abbrev-commit -1 HEAD; git rev-list --oneline --no-abbrev-commit -1 HEAD)",
+      "expect": {
+        "exit": 0,
+        "stdout": "* 8ef25 add two\n* 225f3 add docs\n8ef2542 225f39c50d27e015653a38d589474ce2880399e6 add two\n225f39c 265ec3adb16a0c90ad09a180687677927b9d7b7f add docs\n8ef2542\n8ef25423772bbfe671c8e285ae1d63991d59db19 add two\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_rev_list_custom_headers",
+      "seq": 567661,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "(cd /repo && git rev-list --format=%s -2 HEAD; git rev-list --no-commit-header --pretty=format:%h/%s -2 HEAD; git rev-list --pretty=short -1 HEAD; git rev-list --quiet HEAD; git rev-list --pretty=short --count HEAD)",
+      "expect": {
+        "exit": 0,
+        "stdout": "commit 8ef25423772bbfe671c8e285ae1d63991d59db19\nadd two\ncommit 225f39c50d27e015653a38d589474ce2880399e6\nadd docs\n8ef2542/add two\n225f39c/add docs\ncommit 8ef25423772bbfe671c8e285ae1d63991d59db19\nAuthor: Integ Author <integ@example.com>\n\n    add two\n\n4\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_rev_list_rejects_log_switches",
+      "seq": 567662,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "(cd /repo && git rev-list --decorate HEAD 2>/dev/null; echo $?; git rev-list -Spattern HEAD 2>/dev/null; echo $?; git rev-list -Gpattern HEAD 2>/dev/null; echo $?; git rev-list --cc HEAD 2>/dev/null; echo $?)",
+      "expect": {
+        "exit": 0,
+        "stdout": "129\n129\n129\n129\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_log_subject_filename_reference",
+      "seq": 567663,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "(cd /repo && git log -2 --format='%h %f [%N]'; git log -1 --pretty=reference; git show -s --pretty=reference --date=unix HEAD)",
+      "expect": {
+        "exit": 0,
+        "stdout": "8ef2542 add-two []\n225f39c add-docs []\n8ef2542 (add two, 2026-01-08)\n8ef2542 (add two, 1767883500)\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_grep_matching_columns",
+      "seq": 567664,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "(cd /repo && git grep --name-only alpha; git grep --only-matching -n --column a -- letters.txt; git grep -o -e a -e alpha -m1 -- letters.txt; git grep -n --no-line-number --column pha -- letters.txt)",
+      "expect": {
+        "exit": 0,
+        "stdout": "letters.txt\nletters.txt:1:1:a\nletters.txt:1:2:a\nletters.txt:2:4:a\nletters.txt:3:2:a\nletters.txt:3:4:a\nletters.txt:4:5:a\nletters.txt:alpha\nletters.txt:3:alpha\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_grep_only_matching_context",
+      "seq": 567665,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "(cd /repo && git grep -o -C1 alpha -- letters.txt; git grep -o -n ^ -- letters.txt; echo $?; git grep -c -o a -- letters.txt; git grep -v -o alpha -- letters.txt; git grep -n --column -A1 pha -- letters.txt; git grep -o --column -m1 -A2 a -- letters.txt; git grep -o -C2 -e alpha -e delta -- letters.txt)",
+      "expect": {
+        "exit": 0,
+        "stdout": "letters.txt:alpha\n0\nletters.txt:4\nletters.txt:beta\nletters.txt:gamma\nletters.txt:delta\nletters.txt:1:3:alpha\nletters.txt-2-beta\nletters.txt:1:a\nletters.txt:2:a\nletters.txt-4-a\nletters.txt-2-a\nletters.txt-4-a\nletters.txt:alpha\n--\n--\n--\nletters.txt:delta\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_grep_thread_and_untracked_errors",
+      "seq": 567666,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "(cd /repo && git grep --threads=-1 alpha; echo $?; git grep --untracked alpha HEAD; echo $?; git grep --untracked alpha HEAD -- letters.txt; echo $?; git grep --untracked alpha -- missing; echo $?; git grep --untracked alpha letters.txt)",
+      "expect": {
+        "exit": 0,
+        "stdout": "128\n128\n128\n1\nletters.txt:alpha\n",
+        "stderr": "fatal: invalid number of threads specified (-1)\nfatal: HEAD: no such path in the working tree.\nUse 'git <command> -- <path>...' to specify paths that do not exist locally.\nfatal: --no-index or --untracked cannot be used with revs\n"
+      }
+    },
+    {
+      "id": "git_diff_conflicting_modes",
+      "seq": 567667,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "git -C /repo diff --name-status --name-only HEAD^ HEAD",
+      "expect": {
+        "exit": 128,
+        "stdout": "",
+        "stderr": "fatal: options '--name-only', '--name-status', '--check', and '-s' cannot be used together\n"
+      }
+    },
+    {
+      "id": "git_show_conflicting_modes",
+      "seq": 567668,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "git -C /repo show -s --name-only",
+      "expect": {
+        "exit": 128,
+        "stdout": "",
+        "stderr": "fatal: options '--name-only', '--name-status', '--check', and '-s' cannot be used together\n"
+      }
+    },
+    {
+      "id": "git_log_conflicting_modes",
+      "seq": 567669,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "git -C /repo log -1 --name-only --name-status",
+      "expect": {
+        "exit": 128,
+        "stdout": "",
+        "stderr": "fatal: options '--name-only', '--name-status', '--check', and '-s' cannot be used together\n"
+      }
+    },
+    {
+      "id": "git_diff_modes_restore_after_s",
+      "seq": 567670,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "git -C /repo diff --name-only -s -p HEAD^ HEAD && git -C /repo show --format= -s --stat HEAD && git -C /repo log -1 -W --oneline",
+      "expect": {
+        "exit": 0,
+        "stdout": "diff --git a/numbers.txt b/numbers.txt\nindex 5626abf..814f4a4 100644\n--- a/numbers.txt\n+++ b/numbers.txt\n@@ -1 +1,2 @@\n one\n+two\n numbers.txt | 1 +\n 1 file changed, 1 insertion(+)\n8ef2542 add two\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_diff_nul_names_and_headers",
+      "seq": 567671,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "git -C /repo diff -z --name-status HEAD^ HEAD && git -C /repo show --format= -z --numstat HEAD && git -C /repo log -2 -z --format=%s",
+      "expect": {
+        "exit": 0,
+        "stdout": "M\u0000numbers.txt\u00001\t0\tnumbers.txt\u0000add two\u0000add docs\u0000",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_diff_reverse_patch_stat",
+      "seq": 567672,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "git -C /repo diff --patch-with-stat --stat-width=36 -R HEAD^ HEAD",
+      "expect": {
+        "exit": 0,
+        "stdout": " numbers.txt | 1 -\n 1 file changed, 1 deletion(-)\n\ndiff --git b/numbers.txt a/numbers.txt\nindex 814f4a4..5626abf 100644\n--- b/numbers.txt\n+++ a/numbers.txt\n@@ -1,2 +1 @@\n one\n-two\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_diff_whitespace_and_exit",
+      "seq": 567673,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "(git init -q -b main /repo/tempdiff && cd /repo/tempdiff && printf 'a b\\nc\\n' > f && git add f && printf 'a  b\\nc \\n' > f && git diff -b --exit-code && git diff --ignore-space-at-eol --numstat && git diff -w --quiet --name-only && git diff -w --quiet --raw && git diff -w --quiet && git diff -w --name-status && printf 'ab\\nd\\n' > f && git diff -w --numstat && git diff -b --numstat); rm -rf /repo/tempdiff",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\t1\tf\nM\tf\n1\t1\tf\n2\t2\tf\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_diff_rename_order_and_nul",
+      "seq": 567674,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "(git init -q -b main /repo/tempnames && cd /repo/tempnames && echo content > old && git add old && git commit -qm first && mv old new && git add -A && git diff --cached --no-renames -M -z --name-status && git diff --cached -M --no-renames --name-status && git diff --cached -z --numstat); rm -rf /repo/tempnames",
+      "expect": {
+        "exit": 0,
+        "stdout": "R100\u0000old\u0000new\u0000A\tnew\nD\told\n0\t0\t\u0000old\u0000new\u0000",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_reverse_history_sides",
+      "seq": 567676,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "git -C /repo show -R --format= --name-status HEAD^ && git -C /repo log -1 -R --format= --name-status HEAD^",
+      "expect": {
+        "exit": 0,
+        "stdout": "D\tdocs/readme.md\nD\tdocs/readme.md\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_log_negative_filter_no_patch",
+      "seq": 567675,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "git -C /repo log --diff-filter=r --oneline && git -C /repo log --diff-filter=m --format=%s --name-only -1",
+      "expect": {
+        "exit": 0,
+        "stdout": "add docs\n\ndocs/readme.md\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_diff_crlf_and_unterminated_lines",
+      "seq": 567677,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "(git init -q -b main /repo/tempcr && cd /repo/tempcr && printf 'a\\r\\nb' > f && git add f && printf 'a\\nb\\n' > f && git diff --ignore-cr-at-eol --exit-code && printf 'a\\nb\\r' > f && git diff --ignore-cr-at-eol --numstat && printf 'a \\nb\\n' > f && git diff -w --raw --stat --exit-code && git diff -w --name-status --exit-code; echo $?); rm -rf /repo/tempcr",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\t1\tf\n:100644 100644 0c991fc 0000000 M\tf\nM\tf\n1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_diff_default_stat_width",
+      "seq": 567678,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "git -C /repo diff --stat-width=-1 HEAD^ HEAD && git -C /repo diff --stat-width=0 HEAD^ HEAD",
+      "expect": {
+        "exit": 0,
+        "stdout": " numbers.txt | 1 +\n 1 file changed, 1 insertion(+)\n numbers.txt | 1 +\n 1 file changed, 1 insertion(+)\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_history_abbrev_precedence",
+      "seq": 567679,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "git -C /repo show --abbrev=4 --format='%h %p' --raw HEAD && git -C /repo log --no-abbrev --abbrev=5 -1 --oneline --raw && git -C /repo log --abbrev=4 --oneline --graph -2 && git -C /repo show -s --abbrev=5 --no-abbrev --format=%h",
+      "expect": {
+        "exit": 0,
+        "stdout": "8ef2 225f\n\n:100644 100644 5626 814f M\tnumbers.txt\n8ef25 add two\n:100644 100644 5626a 814f4 M\tnumbers.txt\n* 8ef2 add two\n* 225f add docs\n8ef25423772bbfe671c8e285ae1d63991d59db19\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_history_whitespace",
+      "seq": 567680,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "(git init -q -b main /repo/wshistory && cd /repo/wshistory && printf 'a b\\nc\\n' > f && git add f && git commit -qm first && printf 'a  b\\nc \\n' > f && git add f && git commit -qm second && git show -w --format= --numstat && git log -1 -b --format= --stat && git show --ignore-space-at-eol --format= --numstat && git log -1 --ignore-cr-at-eol --format= --numstat); rm -rf /repo/wshistory",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\t1\tf\n2\t2\tf\n",
+        "stderr": ""
       }
     }
   ]

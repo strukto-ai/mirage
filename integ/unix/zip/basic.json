@@ -69,6 +69,34 @@
         "stdout": "\tzip warning: name not matched: missing\n  adding: f (stored 0%)\nrc=0\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "zip_long_options_match_short_forms",
+      "seq": 14490254,
+      "targets": [
+        "ram",
+        "disk",
+        "opfs"
+      ],
+      "command": "mkdir -p /data/zip-long/d; cd /data/zip-long; printf 'alpha\\n' > d/a.txt; printf 'other\\n' > d/b.log; zip --quiet --recurse-paths --no-dir-entries --store one.zip d --include '*.txt'; unzip -Z1 one.zip; zip --quiet --compress-9 --junk-paths two.zip d/a.txt d/b.log --exclude '*.log'; unzip -Z1 two.zip; printf 'd/a.txt\\n' | zip --quiet --names-stdin --junk-paths --to-crlf three.zip; unzip -p three.zip; zip --quiet --delete two.zip a.txt; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "d/a.txt\na.txt\nalpha\r\nrc=0\n",
+        "stderr": ""
+      },
+      "flags": [
+        "q",
+        "r",
+        "D",
+        "0",
+        "i",
+        "9",
+        "j",
+        "x",
+        "@",
+        "l",
+        "d"
+      ]
     }
   ]
 }

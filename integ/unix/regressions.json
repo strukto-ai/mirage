@@ -298,6 +298,231 @@
         "stdout": "",
         "stderr": ""
       }
+    },
+    {
+      "id": "join_duplicate_groups_unpaired_tail",
+      "seq": 19127001,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "printf 'a,L1\\na,L2\\nb,\\nd,left' > /data/join-l && printf 'A,R1\\nA,R2\\nc,right\\nd,\\n' > /data/join-r && join -t, -i -v1 -v2 -e _ -o 0,1.2,2.2 /data/join-l /data/join-r && join -t, -i -e _ -o 0,1.2,2.2 /data/join-l /data/join-r && rm /data/join-l /data/join-r",
+      "expect": {
+        "exit": 0,
+        "stdout": "b,_,_\nc,_,right\na,L1,R1\na,L1,R2\na,L2,R1\na,L2,R2\nd,left,_\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "grep_before_context_groups_and_offsets",
+      "seq": 19127002,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "printf 'hit hit\\nx\\nhit\\nx\\ny\\nhit\\n' | grep -onB1 hit && printf 'a\\0\\0y\\0hit\\0z\\0hit\\0' | grep -znbB2 hit && seq 20000 | grep -B1000000 -cm1 '^20000$'",
+      "expect": {
+        "exit": 0,
+        "stdout": "1:hit\n1:hit\n3:hit\n--\n6:hit\n2-2-\u00003-3-y\u00004:5:hit\u00005-9-z\u00006:11:hit\u00001\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "cut_and_uniq_count_nul_records",
+      "seq": 19127003,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "printf 'AACDEF\\0AACDEF\\0AAJKEF\\0xyz' | cut -zb 2-4 --complement --output-delimiter=: | uniq -zc",
+      "expect": {
+        "exit": 0,
+        "stdout": "      3 A:EF\u0000      1 x\u0000",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sort_and_select_across_windows",
+      "seq": 19127004,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "seq 9000 | sort -nr | head -n -1 | tail -n 3 && seq 20000 | iconv -f UTF-8 -t UCS-4LE | wc -c",
+      "expect": {
+        "exit": 0,
+        "stdout": "4\n3\n2\n435576\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "xxd_long_aliases_take_separate_values",
+      "seq": 19127005,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "printf abcdef | xxd -plain -cols 2 -seek 1 -len 4",
+      "expect": {
+        "exit": 0,
+        "stdout": "6263\n6465\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "xz_filter_chain_and_decode_aliases",
+      "seq": 19127006,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "(set -o pipefail; printf 'q\\nr\\n' | xz --format=xz --x86 --lzma2 --to-stdout | unxz --stdout | base64 --wrap=0 | base64 -D)",
+      "expect": {
+        "exit": 0,
+        "stdout": "q\nr\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "zcmp_and_zdiff_forward_comparison_flags",
+      "seq": 19127007,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "printf 'a\\nb\\n' | gzip -nc > /data/flag-a.gz && printf 'a\\nB\\n' | gzip -nc > /data/flag-b.gz && zcmp -n 2 /data/flag-a.gz /data/flag-b.gz && zdiff -i /data/flag-a.gz /data/flag-b.gz && rm /data/flag-a.gz /data/flag-b.gz",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "env_and_printenv_null_aliases_preserve_order",
+      "seq": 19127008,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "env --ignore-environment --null A=1 B=2 && env -i A=1 B=2 printenv -0 B A && env -i A=1 B=2 printenv --null A B",
+      "expect": {
+        "exit": 0,
+        "stdout": "A=1\u0000B=2\u00002\u00001\u00001\u00002\u0000",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "tail_follow_aliases_keep_default_line_count_on_pipe",
+      "seq": 19127009,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "seq 15 | tail -f && seq 15 | tail --follow",
+      "expect": {
+        "exit": 0,
+        "stdout": "6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sort_odd_runs_and_stable_ties",
+      "seq": 19127420,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "seq 8193 -1 1 | sort -n | tail -n 3 && seq 8193 | sort -s -k 1.1,1.1 | head -n 4 && seq 16385 | sort -u -k 1.1,1.1 | wc -l",
+      "expect": {
+        "exit": 0,
+        "stdout": "8191\n8192\n8193\n1\n10\n11\n12\n9\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "head_tail_incomplete_record_across_windows",
+      "seq": 19127421,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "{ seq 10000; printf end; } | head -n -3 | tail -n 2; { seq 10000; printf end; } | tail -n 3; printf '\\n'; seq 10000 | tail -n +9998 | head -c -2",
+      "expect": {
+        "exit": 0,
+        "stdout": "9997\n9998\n9999\n10000\nend\n9998\n9999\n1000",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sort_head_tail_nul_terminated",
+      "seq": 19127422,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "seq 10000 | tr '\\n' '\\0' | sort -znr | head -z -n -1 | tail -z -n 3 | tr '\\0' '\\n'",
+      "expect": {
+        "exit": 0,
+        "stdout": "4\n3\n2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sort_uneven_runs_across_chunks",
+      "seq": 19127423,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "{ seq 512 | sed 's/.*/d/'; seq 512 | sed 's/.*/c/'; seq 8192 | sed 's/.*/b/'; seq 512 | sed 's/.*/a/'; } | sort | uniq -c",
+      "expect": {
+        "exit": 0,
+        "stdout": "    512 a\n   8192 b\n    512 c\n    512 d\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "head_tail_byte_windows_and_unterminated_nul",
+      "seq": 19127424,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "seq 10000 | tail -c +16385 | head -c -16384 | wc -c && { printf '%32768s' ''; printf '\\0ok\\0end'; } | tail -z -n 2 | tr '\\0' ':'",
+      "expect": {
+        "exit": 0,
+        "stdout": "16126\nok:end",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "head_tail_reverse_reads_across_chunks",
+      "seq": 19127425,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "seq 10000 > /data/tail-window && tail -n 3 /data/tail-window && tail -c 7 /data/tail-window && head -n -9998 /data/tail-window && rm /data/tail-window",
+      "expect": {
+        "exit": 0,
+        "stdout": "9998\n9999\n10000\n\n10000\n1\n2\n",
+        "stderr": ""
+      }
     }
   ]
 }

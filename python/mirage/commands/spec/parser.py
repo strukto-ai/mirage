@@ -49,6 +49,7 @@ from mirage.commands.spec.types import (
     Attached,
     CommandSpec,
     ParsedFlagValue,
+    UsageStyle,
     ValueType,
     WordKind,
 )
@@ -863,6 +864,9 @@ def parse_command(
 
     i = 0
     end_of_flags = False
+    clap = spec.usage_style is UsageStyle.CLAP
+    unzip = builtin and cmd_name == "unzip"
+    unzip_exclusions = False
     # The letters of a cluster after one getopt refused, which a program
     # that reads past a refusal reads on as a cluster of their own in the
     # same word (`du -ydx` refuses y, then the depth x).
@@ -877,10 +881,20 @@ def parse_command(
         word_kinds[scan_origins[i]] = "str"
         scanned[scan_origins[i]] = True
 
-        if end_of_flags:
+        # After the archive, Info-ZIP reads only the first -x and
+        # -d[DIR] as options. Other dash words are member patterns.
+        if end_of_flags or (
+            unzip
+            and raw_args
+            and (unzip_exclusions or tok != "-x")
+            and ("-d" in flags or not tok.startswith("-d"))
+        ):
             record_operand(tok)
             i += 1
             continue
+
+        if unzip and raw_args and tok == "-x":
+            unzip_exclusions = True
 
         if tok in spelled_words:
             flags.occurrences.append((constants.SPELLED, tok))
@@ -889,6 +903,26 @@ def parse_command(
             end_of_flags = True
             i += 1
             continue
+
+        if (
+            clap
+            and i + 1 < len(scan_argv)
+            and scan_argv[i + 1].startswith("-")
+            and scan_argv[i + 1] != "-"
+            and (tok in cs.long_value_spellings or tok in cs.value_spellings)
+        ):
+            following = scan_argv[i + 1]
+            option = (
+                following.partition("=")[0]
+                if following.startswith("--")
+                else following[:2]
+            )
+            if option not in cs.dest and option not in ("--", "-h"):
+                i += 1
+                continue
+            needs_value_options.append(tok)
+            refusals.refuse("needs_value")
+            break
 
         if tok.startswith("--"):
             if outside_sole_argument:
@@ -1209,9 +1243,19 @@ def parse_command(
                 i += 1
                 continue
 
-            mixed = _match_mixed_cluster(tok, cs)
+            # A missing value leaves the exact option intact (xxd -cols).
+            mixed = None if whole else _match_mixed_cluster(tok, cs)
             if mixed is not None:
                 cluster_bools, vflag, attached = mixed
+                # Git's revision walker only reads -n at the start of a word.
+                if (
+                    abbreviations is not None
+                    and vflag == "-n"
+                    and cs.numeric_dest == "--max-count"
+                ):
+                    record_operand(tok)
+                    i += 1
+                    continue
                 arity = cs.nargs_by_dest.get(cs.dest_of(vflag))
                 if arity is not None:
                     remaining = arity - (attached is not None)
@@ -1271,13 +1315,10 @@ def parse_command(
                     i += 2
                     continue
 
-            if lenient_dash_operands or (
-                NUMERIC_SHORT.match(tok)
-                and not is_builtin_grammar(cmd_name, spec)
-            ):
-                record_operand(tok)
-            elif tok in cs.value_spellings or (
-                mixed is not None and mixed[2] is None
+            # Git and unzip pass unknown words through, but a known
+            # switch at the end of the line still requires its value.
+            if (tok in cs.value_spellings or mixed is not None) and (
+                not lenient_dash_operands or abbreviations is not None or unzip
             ):
                 # A declared value flag (alone or ending a cluster) with no
                 # argument left on the line. GNU reports the flag character.
@@ -1293,6 +1334,10 @@ def parse_command(
                 if not refused_on_tape(f"-{needy}"):
                     needs_value_options.append(needy)
                     refusals.refuse("needs_value")
+            elif lenient_dash_operands or (
+                not builtin and not clap and NUMERIC_SHORT.match(tok)
+            ):
+                record_operand(tok)
             else:
                 # GNU reports the first offending character, not the token.
                 at = next(

@@ -195,8 +195,18 @@
       }
     },
     {
-      "id": "git_combined_teardown",
+      "id": "git_combined_nul_separator",
       "seq": 17200019,
+      "command": "git -C /repo/merges log --graph --oneline --cc -z --raw --numstat --stat -p -1 merge -- conflict.txt; git -C /repo/merges show --oneline --cc --name-status -z merge -- conflict.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "*   34e6438 merge\n|\\  \u0000| | \u0000| | 1\t1\tconflict.txt\u0000| |  conflict.txt | 2 +-\n| |  1 file changed, 1 insertion(+), 1 deletion(-)\n| | ::100644 100644 100644 5a06346 dd7f740 c3d6731 MM\u0000conflict.txt\u0000| | \u0000| | diff --cc conflict.txt\n| | index 5a06346,dd7f740..c3d6731\n| | --- a/conflict.txt\n| | +++ b/conflict.txt\n| | @@@ -2,7 -2,7 +2,7 @@@\n| |   2\n| |   3\n| |   4\n| | - ours\n| |  -theirs\n| | ++both\n| |   6\n| |   7\n| |   8\n34e6438 merge\u0000\u0000MM\u0000conflict.txt\u0000",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_combined_teardown",
+      "seq": 17200020,
       "command": "rm -rf /repo/merges",
       "expect": {
         "exit": 0,

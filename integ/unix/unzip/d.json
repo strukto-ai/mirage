@@ -33,6 +33,21 @@
         "d",
         "q"
       ]
+    },
+    {
+      "id": "unzip_missing_destination_precedes_archive_lookup",
+      "seq": 19127321,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "unzip -pd; echo rc=$?; unzip -p /data/absent.zip one.txt -d; echo rc=$?; unzip -p /data/absent.zip -x -d",
+      "expect": {
+        "exit": 10,
+        "stdout": "rc=10\nrc=10\n",
+        "stderr": "error:  must specify directory to which to extract with -d option\nerror:  must specify directory to which to extract with -d option\nerror:  must specify directory to which to extract with -d option\n"
+      }
     }
   ]
 }

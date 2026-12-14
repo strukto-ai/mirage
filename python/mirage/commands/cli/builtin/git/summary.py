@@ -84,16 +84,19 @@ def _blob_data(store: BaseObjectStore, sha: bytes | None) -> bytes:
     return obj.data if isinstance(obj, Blob) else b""
 
 
-def _count_lines(old_data: bytes, new_data: bytes) -> tuple[int, int]:
+def _count_lines(
+    old_data: bytes, new_data: bytes, ignore: str = ""
+) -> tuple[int, int]:
     """Line insertions and deletions between two text blobs.
 
     Args:
         old_data (bytes): the old side's bytes.
         new_data (bytes): the new side's bytes.
+        ignore (str): whitespace comparison mode.
     """
     insertions = 0
     deletions = 0
-    for tag, i1, i2, j1, j2 in line_opcodes([old_data], [new_data]):
+    for tag, i1, i2, j1, j2 in line_opcodes([old_data], [new_data], ignore):
         if tag == "equal":
             continue
         deletions += i2 - i1
@@ -105,6 +108,7 @@ def diffstat(
     store: BaseObjectStore,
     before: dict[bytes, tuple[int, bytes]],
     after: dict[bytes, tuple[int, bytes]],
+    ignore: str = "",
 ) -> list[FileStat]:
     """Per-path change counts between two trees, in path order.
 
@@ -116,6 +120,7 @@ def diffstat(
         store (BaseObjectStore): the object database.
         before (dict): the parent tree, path to (mode, blob id).
         after (dict): the new tree, path to (mode, blob id).
+        ignore (str): whitespace comparison mode.
     """
     stats: list[FileStat] = []
     for path in sorted(set(before) | set(after)):
@@ -134,7 +139,7 @@ def diffstat(
         if binary or old_sha == new_sha:
             insertions, deletions = 0, 0
         else:
-            insertions, deletions = _count_lines(old_data, new_data)
+            insertions, deletions = _count_lines(old_data, new_data, ignore)
         stats.append(
             FileStat(
                 path=path.decode("utf-8", errors="replace"),

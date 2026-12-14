@@ -48,6 +48,12 @@ fn a_new_archive_lists_and_pipes_back() {
     assert_eq!((status, out.as_str()), (0, "a.txt\nd/\nd/b.txt\n"));
     let (status, out, _) = unzip(&mut host, "z.zip", json!({"p": true, "members": ["d/*"]}));
     assert_eq!((status, out.len()), (0, 85000));
+    let (status, out, _) = unzip(&mut host, "z.zip", json!({"c": true, "members": ["a.txt"]}));
+    assert_eq!(status, 0);
+    assert_eq!(
+        out,
+        "Archive:  z.zip\n extracting: a.txt                   \nhello\n\n"
+    );
     let (status, out, _) = unzip(&mut host, "z.zip", json!({"l": true}));
     assert_eq!(status, 0);
     assert_eq!(

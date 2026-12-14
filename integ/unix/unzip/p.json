@@ -281,6 +281,28 @@
         "p",
         "x"
       ]
+    },
+    {
+      "id": "unzip_c_streams_without_extracting",
+      "seq": 14490255,
+      "targets": [
+        "ram",
+        "disk",
+        "opfs"
+      ],
+      "command": "mkdir -p /data/unzip-c; cd /data/unzip-c; printf 'alpha\\r\\n' > a.txt; printf 'beta\\n' > b.txt; zip -q0 store.zip a.txt b.txt; rm a.txt b.txt; unzip -c store.zip a.txt; unzip -qc store.zip -x a.txt; unzip -qcaa store.zip a.txt; unzip -paa store.zip a.txt; unzip -qc store.zip missing; echo rc=$?; test ! -f a.txt && test ! -f b.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "Archive:  store.zip\n extracting: a.txt                   \nalpha\r\n\nbeta\nalpha\nalpha\nrc=11\n",
+        "stderr": "caution: filename not matched:  missing\n"
+      },
+      "flags": [
+        "c",
+        "q",
+        "x",
+        "a",
+        "p"
+      ]
     }
   ]
 }

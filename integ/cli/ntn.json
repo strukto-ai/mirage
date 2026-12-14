@@ -152,7 +152,7 @@
       "targets": [
         "cli-ntn"
       ],
-      "command": "ntn datasources resolve eeee1111-2222-3333-4444-555566667777",
+      "command": "ntn datasources resolve eeee1111-2222-3333-4444-555566667777 --plain",
       "expect": {
         "exit": 0,
         "stdout": "d5000000-2222-3333-4444-555566667777\tTasks\n",
@@ -334,7 +334,7 @@
       "targets": [
         "cli-ntn"
       ],
-      "command": "ntn pages create --content '# CLI page' --parent page:aaaa1111-2222-3333-4444-555566667777",
+      "command": "ntn pages create --content '# CLI page' --parent page:aaaa1111-2222-3333-4444-555566667777 --plain",
       "expect": {
         "exit": 0,
         "stdout": "a0000000-0000-4000-8000-000000000001\n",
@@ -386,7 +386,7 @@
       "targets": [
         "cli-ntn"
       ],
-      "command": "ntn pages edit a0000000-0000-4000-8000-000000000003 --content '# Edited body'",
+      "command": "ntn pages edit a0000000-0000-4000-8000-000000000003 --content '# Edited body' --plain --allow-deleting-content",
       "expect": {
         "exit": 0,
         "stdout": "a0000000-0000-4000-8000-000000000003\n",
@@ -1371,6 +1371,215 @@
         "stderr": "ntn api: memory exhausted\n"
       },
       "conformance_skip": "the real ntn runs under no workspace memory cap and pads the 20 MB body"
+    },
+    {
+      "id": "ntn_api_missing_method",
+      "seq": 19127901,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn api -X",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: a value is required for '--method <METHOD>' but none was supplied\n\nFor more information, try 'help'.\n"
+      }
+    },
+    {
+      "id": "ntn_api_missing_body_after_path",
+      "seq": 19127904,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn api v1/search -d",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: a value is required for '--data <JSON|@PATH|@->' but none was supplied\n\nFor more information, try 'help'.\n"
+      }
+    },
+    {
+      "id": "ntn_api_missing_long_method",
+      "seq": 19127905,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn api --method",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: a value is required for '--method <METHOD>' but none was supplied\n\nFor more information, try 'help'.\n"
+      }
+    },
+    {
+      "id": "ntn_api_next_option_is_not_method",
+      "seq": 19127907,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn api v1/users/me -X -d {}",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: a value is required for '--method <METHOD>' but none was supplied\n\nFor more information, try 'help'.\n"
+      }
+    },
+    {
+      "id": "ntn_api_unknown_short",
+      "seq": 19127908,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn api -z",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected argument '-z' found\n\n  tip: to pass '-z' as a value, use '-- -z'\n\nUsage: ntn api [OPTIONS] [PATH] [INPUT]...\n       ntn api [OPTIONS] [PATH] [INPUT]... <COMMAND>\n\nFor more information, try 'help'.\n"
+      }
+    },
+    {
+      "id": "ntn_api_dash_input_after_separator",
+      "seq": 19127910,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn api v1/users/me -- -X",
+      "expect": {
+        "exit": 5,
+        "stdout": "",
+        "stderr": "error: Failed to parse inline request input: unexpected input: \"-X\"\n  hint: Use `Header:Value`, `name==value`, `path=value`, or `path:=json`.\n"
+      }
+    },
+    {
+      "id": "ntn_api_dash_number",
+      "seq": 19127911,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn api -1",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected argument '-1' found\n\n  tip: to pass '-1' as a value, use '-- -1'\n\nUsage: ntn api [OPTIONS] [PATH] [INPUT]...\n       ntn api [OPTIONS] [PATH] [INPUT]... <COMMAND>\n\nFor more information, try 'help'.\n"
+      }
+    },
+    {
+      "id": "ntn_api_no_path_with_method",
+      "seq": 19127912,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn api -X GET",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the following required arguments were not provided:\n  <PATH>\n\nUsage: ntn api --method <METHOD> --notion-version <VERSION> <PATH> [INPUT]...\n\nFor more information, try 'help'.\n"
+      }
+    },
+    {
+      "id": "ntn_api_duplicate_method",
+      "seq": 19127914,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn api v1/users/me -X GET --method POST",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the argument '--method <METHOD>' cannot be used multiple times\n\nUsage: ntn api [OPTIONS] [PATH] [INPUT]...\n       ntn api [OPTIONS] [PATH] [INPUT]... <COMMAND>\n\nFor more information, try 'help'.\n"
+      }
+    },
+    {
+      "id": "ntn_api_missing_path",
+      "seq": 19127915,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn api",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the following required arguments were not provided:\n  <PATH>\n\nUsage: ntn api --notion-version <VERSION> <PATH> [INPUT]...\n\nFor more information, try 'help'.\n"
+      }
+    },
+    {
+      "id": "ntn_api_unknown_with_option",
+      "seq": 19127917,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn api v1/users/me -X GET --bogus",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected argument '--bogus' found\n\n  tip: to pass '--bogus' as a value, use '-- --bogus'\n\nUsage: ntn api --method <METHOD> <PATH> [INPUT]...\n\nFor more information, try 'help'.\n"
+      }
+    },
+    {
+      "id": "ntn_api_unknown_option_while_waiting_for_method",
+      "seq": 19127918,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn api v1/users/me -X --bogus",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected argument '--bogus' found\n\n  tip: to pass '--bogus' as a value, use '-- --bogus'\n\nUsage: ntn api <PATH> [INPUT]...\n\nFor more information, try 'help'.\n"
+      }
+    },
+    {
+      "id": "ntn_help_subcommands_and_short_options",
+      "seq": 19127920,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn api help | head -1; ntn pages get -h | head -1; ntn help pages get | head -1; ntn pages help get | head -1",
+      "expect": {
+        "exit": 0,
+        "stdout": "Call the public Notion API (beta)\nRetrieve a page as Markdown\nRetrieve a page as Markdown\nRetrieve a page as Markdown\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ntn_api_ls_never_calls_a_literal_endpoint",
+      "seq": 19127921,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn api -X GET ls",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: ntn api ls requires the live OpenAPI index, unavailable in Mirage\n"
+      },
+      "conformance_skip": "The real CLI downloads the public OpenAPI index from a separate service."
+    },
+    {
+      "id": "ntn_plain_and_json_conflict_before_edit",
+      "seq": 19127922,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn pages edit --json --plain aaaa1111-2222-3333-4444-555566667777 --content X",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the argument '--json' cannot be used with '--plain'\n\nUsage: ntn pages edit --json --content <MARKDOWN> --notion-version <VERSION> <PAGE_ID>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ntn_api_short_help_with_env_version_requires_path",
+      "seq": 19127923,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn api -h",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the following required arguments were not provided:\n  <PATH>\n\nUsage: ntn api --help --notion-version <VERSION> <PATH> [INPUT]...\n\nFor more information, try 'help'.\n"
+      }
     }
   ]
 }

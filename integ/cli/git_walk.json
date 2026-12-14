@@ -395,8 +395,18 @@
       }
     },
     {
-      "id": "git_walk_cleanup",
+      "id": "git_walk_log_graph_nul_rename",
       "seq": 17600139,
+      "command": "git -C /repo/walk log --graph --oneline --name-status -z -1 main~1; git -C /repo/walk log --graph --format=%s --numstat -z -1 main~1; git -C /repo/walk log --cc --oneline -z -1 main~3; git -C /repo/walk log --pretty=short -m --name-only -z -1 main~3",
+      "expect": {
+        "exit": 0,
+        "stdout": "* 34f082c R\u0000| R100\u0000r\u0000r2\u0000* R\u0000| \n| 0\t0\t\u0000r\u0000r2\u000029c60de M\u0000\u0000commit 29c60de525842711689bfe6027dc2cace0152366 (from 07ddcb302ffbc80806ec698a3b7def871bdf1aee)\nMerge: 07ddcb3 2594311\nAuthor: A <a@example.com>\n\n    M\n\ng\u0000\u0000commit 29c60de525842711689bfe6027dc2cace0152366 (from 2594311a57b331a05141e0fedf31b23ce1565856)\nMerge: 07ddcb3 2594311\nAuthor: A <a@example.com>\n\n    M\n\nf\u0000",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_walk_cleanup",
+      "seq": 17600140,
       "command": "rm -rf /repo/walk",
       "expect": {
         "exit": 0,

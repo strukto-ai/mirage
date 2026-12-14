@@ -28,8 +28,18 @@ from mirage.commands.cli.builtin.git.errors import (
     UnrecognizedArgumentError,
     UsageError,
 )
-from mirage.commands.cli.builtin.git.format import abbrev_width
+from mirage.commands.cli.builtin.git.format import (
+    FULL_SHA,
+    abbrev_width,
+    needs_decorations,
+    preset_block,
+    render_template,
+    subject,
+)
+from mirage.commands.cli.builtin.git.graph import CommitGraph
 from mirage.commands.cli.builtin.git.history import (
+    LogFlags,
+    decorations,
     in_print_order,
     parse_flags,
     ref_commits,
@@ -103,6 +113,7 @@ from mirage.commands.spec.types import (
     UsageStyle,
 )
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 from mirage.utils.fnmatch import fnmatch
 from mirage.utils.glob_walk import GLOB_CHARS
@@ -720,40 +731,122 @@ async def show_ref(
     return "".join(lines).encode(), IOResult(exit_code=0 if names else 1)
 
 
+def _listed(
+    repo: BaseRepo,
+    flags: LogFlags,
+    fl: FlagView,
+    revisions: tuple[str, ...],
+    dashed: bool,
+) -> bytes:
+    starts, hidden = walk_ends(repo, revisions, dashed)
+    if flags.all_refs:
+        starts[:0] = ref_commits(repo)
+    walk = walked(repo, starts, flags, tuple(hidden))
+    commits = in_print_order(walk, flags)
+    count = fl.as_bool("count")
+    if fl.as_bool("quiet"):
+        return b"0\n" if count else b""
+    if count and not flags.graph:
+        return f"{len(commits)}\n".encode()
+    boundary = frozenset(c.id for c in walk.boundary)
+    graph = (
+        CommitGraph(
+            walk.interesting.__contains__,
+            flags.first_parent,
+            commits,
+            boundary,
+            walk.parents or None,
+        )
+        if flags.graph
+        else None
+    )
+    pretty = (
+        flags.pretty if fl.occurrences("oneline", "pretty", "format") else None
+    )
+    decor = decorations(repo) if pretty and needs_decorations(pretty) else None
+    width = abbrev_for(repo)
+    short = False
+    for key, value in fl.occurrences(
+        "abbrev", "no_abbrev", "abbrev_commit", "no_abbrev_commit", "oneline"
+    ):
+        if key in ("abbrev", "no_abbrev"):
+            width = (
+                FULL_SHA
+                if key == "no_abbrev"
+                else abbrev_width(value, abbrev_for(repo))
+            )
+        else:
+            short = key != "no_abbrev_commit"
+    parents = fl.as_bool("parents")
+    header = not fl.as_bool("no_commit_header")
+    out = bytearray()
+    for commit in commits:
+        if graph:
+            graph.walk(commit)
+            out.extend(graph.lead_in().encode())
+        if count:
+            continue
+        oid = commit.id.decode()
+        if short:
+            oid = oid[:width]
+        if not graph and commit.id in boundary:
+            oid = "-" + oid
+        kept = walk.parents.get(commit.id)
+        suffix = (
+            "".join(
+                " " + p.decode()
+                for p in (commit.parents if kept is None else kept)
+            )
+            if parents
+            else ""
+        )
+        if pretty is None:
+            text = oid + suffix + "\n"
+        elif pretty.kind == "oneline":
+            text = f"{oid}{suffix} {subject(commit)}\n"
+        elif pretty.template is not None:
+            body = render_template(
+                pretty.template,
+                commit,
+                width,
+                decor,
+                flags.date,
+                parents=kept,
+                notes="%N",
+            )
+            text = f"commit {oid}{suffix}\n" if header else suffix
+            if body:
+                text += body + "\n"
+        else:
+            block = preset_block(
+                commit, pretty.kind, width, flags.date, parents=kept
+            )
+            block[0] = f"commit {oid}{suffix}"
+            text = "\n".join(block) + "\n\n"
+        out.extend(encode_text(graph.around(text) if graph else text))
+    if count:
+        out.extend(f"{len(commits)}\n".encode())
+    return bytes(out)
+
+
 async def rev_list(
     accessor: Accessor, paths: list[PathSpec], texts: list[str], ctx: Context
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags)
-    if option_operand(ctx, texts, lone_help(ctx, texts)):
+    if option_operand(ctx, texts, lone_help(ctx, texts)) or fl.occurrences(
+        "c", "cc", "decorate", "no_decorate", "S", "G"
+    ):
         raise UsageError("", verb_usage(ctx))
     repo, location = await opened(ctx, fl)
-    flags = parse_flags(fl)
+    flags = parse_flags(fl, ctx.env)
     revisions, patterns, dashed = await walk_operands(
         ctx, fl, repo, location, texts
     )
-    # A line naming only paths has no revision either (git 2.47.3).
     if not revisions and not flags.all_refs:
         raise UsageError("", verb_usage(ctx))
     walking = replace(flags, pathspecs=patterns)
-
-    def listed() -> list[bytes]:
-        # An id per commit, with ``-`` in front of a ``--boundary`` one
-        # (git 2.47.3), walked on a worker thread.
-        starts, hidden = walk_ends(repo, revisions, dashed)
-        if walking.all_refs:
-            starts[:0] = ref_commits(repo)
-        walk = walked(repo, starts, walking, tuple(hidden))
-        boundary = {commit.id for commit in walk.boundary}
-        return [
-            (b"-" if commit.id in boundary else b"") + commit.id
-            for commit in in_print_order(walk, walking)
-        ]
-
-    commits = await asyncio.to_thread(listed)
-    return (
-        f"{len(commits)}\n".encode()
-        if fl.as_bool("count")
-        else b"".join(oid + b"\n" for oid in commits)
+    return await asyncio.to_thread(
+        _listed, repo, walking, fl, revisions, dashed
     ), IOResult()
 
 

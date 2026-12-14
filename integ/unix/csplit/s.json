@@ -72,6 +72,24 @@
         "s",
         "f"
       ]
+    },
+    {
+      "id": "csplit_q_suppresses_sizes",
+      "seq": 14490258,
+      "targets": [
+        "ram",
+        "disk",
+        "opfs"
+      ],
+      "command": "mkdir -p /data/quiet-csplit; cd /data/quiet-csplit; printf 'left\\nright\\n' > input; csplit -q input 2; cat xx00 xx01",
+      "expect": {
+        "exit": 0,
+        "stdout": "left\nright\n",
+        "stderr": ""
+      },
+      "flags": [
+        "q"
+      ]
     }
   ]
 }

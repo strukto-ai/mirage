@@ -21,6 +21,7 @@ from mirage.commands.builtin.utils.stream import (
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.spec.standard import help_page, version_line
 from mirage.commands.spec.types import CommandName, FlagValue
 from mirage.commands.spec.usage import (
     extra_operand_error,
@@ -489,9 +490,15 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> XxdFlags | IOResult:
         flags (Mapping[str, FlagValue]): the parsed flags.
 
     Returns:
-        XxdFlags | IOResult: the flags, or xxd's refusal of a -c.
+        XxdFlags | IOResult: the flags or an answer before opening a file.
     """
     fl = FlagView(flags, spec=SPECS["xxd"])
+    # xxd writes both short-form answers to stderr.
+    for key in fl.typed_order("h", "v"):
+        if fl.as_bool(key):
+            if key == "v":
+                return IOResult(stderr=version_line("xxd"))
+            return IOResult(stderr=help_page("xxd", SPECS["xxd"]), exit_code=1)
     try:
         values = scan(
             "xxd",
@@ -515,6 +522,11 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> XxdFlags | IOResult:
         )
     except StreamRefusal as refusal:
         return refused(refusal)
+    if fl.as_bool("r") and (fl.as_bool("i") or fl.as_bool("e")):
+        return IOResult(
+            stderr=b"xxd: Sorry, cannot revert this type of hexdump\n",
+            exit_code=255,
+        )
     match values:
         case {
             "render": dict(render),

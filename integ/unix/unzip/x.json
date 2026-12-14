@@ -107,6 +107,36 @@
         "p",
         "x"
       ]
+    },
+    {
+      "id": "unzip_empty_exclusions_and_dash_patterns",
+      "seq": 19127322,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "(mkdir -p /data/unzip-x-list/q && cd /data/unzip-x-list && printf 'a\\n' > q/a && printf 'b\\n' > q/b && printf 'dash\\n' > q/-p && zip -qj z.zip q/a q/b q/-p && unzip -p z.zip -x && unzip -p z.zip b -x && unzip -p z.zip -x -p && unzip -p z.zip -x -d ignore && unzip -t z.zip -x | tail -1) && rm -r /data/unzip-x-list",
+      "expect": {
+        "exit": 0,
+        "stdout": "a\nb\ndash\nb\na\nb\na\nb\ndash\nNo errors detected in z.zip for the 3 files tested.\n",
+        "stderr": "caution:  not extracting; -d ignored\n"
+      }
+    },
+    {
+      "id": "unzip_after_archive_options_are_member_patterns",
+      "seq": 19127323,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "(mkdir -p /data/unzip-dash-members/q && cd /data/unzip-dash-members && printf 'a\\n' > q/a && printf 'dash\\n' > q/-p && zip -qj z.zip q/a q/-p && unzip -p z.zip -p && unzip -p z.zip a -d out -p && unzip -p z.zip -d out -p && unzip -p z.zip -x -x -p; for pattern in -xa -xx --help; do unzip -p z.zip \"$pattern\"; echo rc=$?; done; unzip -p z.zip -dout -d; echo rc=$?) && rm -r /data/unzip-dash-members",
+      "expect": {
+        "exit": 0,
+        "stdout": "dash\na\ndash\na\nrc=11\nrc=11\nrc=11\nrc=11\n",
+        "stderr": "caution:  not extracting; -d ignored\ncaution:  not extracting; -d ignored\ncaution: excluded filename not matched:  -x\ncaution: filename not matched:  -xa\ncaution: filename not matched:  -xx\ncaution: filename not matched:  --help\ncaution:  not extracting; -d ignored\ncaution: filename not matched:  -d\n"
+      }
     }
   ]
 }

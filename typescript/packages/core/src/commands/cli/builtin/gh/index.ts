@@ -620,6 +620,10 @@ function pr(): CommandSpec {
   })
 }
 
+const HOSTNAME = new Argument(['-h', '--hostname'], {
+  help: 'The hostname of the GitHub instance authenticated with',
+})
+
 function repo(): CommandSpec {
   return new CommandSpec({
     name: 'repo',
@@ -630,15 +634,25 @@ function repo(): CommandSpec {
         aliases: ['ls'],
         description: 'List repositories',
         arguments: [
+          flag({ long: '--archived', description: 'Show only archived repositories' }),
+          flag({ long: '--fork', description: 'Show only forks' }),
           JSON_FIELDS,
           JQ,
+          new Argument(['-l', '--language'], { help: 'Filter by primary coding language' }),
           new Argument(['-L', '--limit'], {
             type: 'int',
             default: '30',
             help: 'Maximum number of repositories to list',
           }),
+          flag({ long: '--no-archived', description: 'Omit archived repositories' }),
+          flag({ long: '--source', description: 'Show only non-forks' }),
           new Argument('OWNER', { nargs: '?', metavar: '[<owner>]' }),
           TEMPLATE,
+          new Argument('--topic', { action: 'append', help: 'Filter by topic' }),
+          new Argument('--visibility', {
+            choices: ['public', 'private', 'internal'],
+            help: 'Filter by repository visibility: {public|private|internal}',
+          }),
         ],
       }),
       new CommandSpec({
@@ -662,6 +676,7 @@ function repo(): CommandSpec {
         description: 'View a repository',
         arguments: [
           REPO,
+          new Argument(['-b', '--branch'], { help: 'View a specific branch of the repository' }),
           JSON_FIELDS,
           JQ,
           new Argument('REPOSITORY', { nargs: '?', metavar: '[<repository>]' }),
@@ -670,6 +685,7 @@ function repo(): CommandSpec {
       }),
       new CommandSpec({
         name: 'create',
+        aliases: ['new'],
         description: 'Create a repository',
         arguments: [
           flag({ long: '--public', description: 'Make the new repository public' }),
@@ -813,6 +829,7 @@ function release(): CommandSpec {
       }),
       new CommandSpec({
         name: 'create',
+        aliases: ['new'],
         description: 'Create a release',
         arguments: [
           REPO,
@@ -1254,14 +1271,16 @@ export const GH = new CLI({
         name: 'auth',
         description: 'Manage authentication',
         subcommands: [
-          new CommandSpec({ name: 'status', description: 'Check the configured token' }),
+          new CommandSpec({
+            name: 'status',
+            description: 'Check the configured token',
+            arguments: [HOSTNAME],
+          }),
           new CommandSpec({
             name: 'token',
             description: 'Token display is unavailable in Mirage',
             arguments: [
-              new Argument(['-h', '--hostname'], {
-                help: 'The hostname of the GitHub instance authenticated with',
-              }),
+              HOSTNAME,
               new Argument(['-u', '--user'], {
                 help: 'The account selector; tokens are never printed',
               }),

@@ -64,34 +64,34 @@ class ZipFlags:
     names_from_stdin: bool = False
 
 
-_LEVELS = ("0", "args_1", *(str(level) for level in range(2, 10)))
+_LEVELS = ("store", *(f"compress_{level}" for level in range(1, 10)))
 
 
 def parse_flags(flags: Mapping[str, FlagValue]) -> ZipFlags:
     fl = FlagView(flags, spec=SPECS["zip"])
     levels = fl.texts(*_LEVELS)
-    temp = fl.raw("b")
-    ends = fl.as_int("args_l", 0)
+    temp = fl.raw("temp_path")
+    ends = 2 if fl.as_bool("from_crlf") else fl.as_int("to_crlf", 0)
     return ZipFlags(
-        recursive=fl.as_bool("r"),
-        junk_paths=fl.as_bool("j"),
-        quiet=fl.as_bool("q"),
-        store_links=fl.as_bool("y"),
-        exclude=tuple(fl.as_list("x")),
-        include=tuple(fl.as_list("i")),
-        update=fl.as_bool("u"),
-        freshen=fl.as_bool("f"),
-        delete=fl.as_bool("d"),
-        move_files=fl.as_bool("m"),
-        level=int(levels[-1][0][-1]) if levels else None,
-        test=fl.as_bool("T"),
-        verbose=fl.as_bool("v"),
+        recursive=fl.as_bool("recurse_paths"),
+        junk_paths=fl.as_bool("junk_paths"),
+        quiet=fl.as_bool("quiet"),
+        store_links=fl.as_bool("symlinks"),
+        exclude=tuple(fl.as_list("exclude")),
+        include=tuple(fl.as_list("include")),
+        update=fl.as_bool("update"),
+        freshen=fl.as_bool("freshen"),
+        delete=fl.as_bool("delete"),
+        move_files=fl.as_bool("move"),
+        level=_LEVELS.index(levels[-1][0]) if levels else None,
+        test=fl.as_bool("test"),
+        verbose=fl.as_bool("verbose"),
         line_ends="keep" if ends == 0 else "to_crlf" if ends == 1 else "to_lf",
-        no_directories=fl.as_bool("D"),
+        no_directories=fl.as_bool("no_dir_entries"),
         temp=temp if isinstance(temp, PathSpec) else None,
-        comment_members=fl.as_bool("c"),
-        comment_archive=fl.as_bool("z"),
-        names_from_stdin=fl.as_bool("@"),
+        comment_members=fl.as_bool("entry_comments"),
+        comment_archive=fl.as_bool("archive_comment"),
+        names_from_stdin=fl.as_bool("names_stdin"),
     )
 
 
@@ -280,7 +280,9 @@ def facts(fl: FlagView, operands: Sequence[str | PathSpec]) -> LineFacts:
         fl (FlagView): spec-validated view over the raw flag kwargs.
         operands (Sequence[str | PathSpec]): the line's operands.
     """
-    return LineFacts(follows=Follow.NONE, reads_subtree=fl.as_bool("r"))
+    return LineFacts(
+        follows=Follow.NONE, reads_subtree=fl.as_bool("recurse_paths")
+    )
 
 
 __all__ = ["facts", "zip_generic"]

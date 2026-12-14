@@ -1,8 +1,9 @@
+import { INT_VALUE } from '../../../spec/constants.ts'
 import type { FlagView } from '../../../spec/flag_view.ts'
 import { pairRenames, kindOf } from './changes.ts'
 import { combinedLines } from './combined.ts'
 import { TEMPLATE_KINDS, TERMINATED_KINDS, TREE_MODE } from './constants.ts'
-import { GitError, DiffFilterError } from './errors.ts'
+import { GitError, DiffFilterError, UsageError } from './errors.ts'
 import { pathspecSelects } from './pathspec.ts'
 import { commitHeader, type CommitDisplay, type CommitFacts, type Decorations } from './format.ts'
 import { blobData, DEV_NULL, filePatch, HUNK_CONTEXT, OID_HEX, shortOid } from './patch.ts'
@@ -13,12 +14,13 @@ import { abbrevWidth } from './format.ts'
 import { maybeBool } from './util.ts'
 import { commitFacts, storedItems, type Repo } from './repo.ts'
 import { decoded, readable, shownEntries } from './seen.ts'
-import { BINARY_SNIFF, diffstat, statTable, type FileStat } from './summary.ts'
+import { BINARY_SNIFF, STAT_WIDTH, diffstat, statTable, type FileStat } from './summary.ts'
 import { matches, type Pickaxe } from './pickaxe.ts'
 import { treeEntries, type TreeEntry } from './tree.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 
 const RENAME_SCORE = 50
+const MAX_CONTEXT = 2 ** 31 - 1
 const UNMERGED = 'U'
 const CHANGE_CLASSES = 'ACDMRTUXB'
 // What a combined diff's mode line starts with; `log --graph` prints that line
@@ -30,11 +32,15 @@ export interface DiffFlags {
   nameOnly: boolean
   nameStatus: boolean
   stat: boolean
+  statWidth?: number
+  ignore?: string
   numstat: boolean
   shortstat: boolean
   summary: boolean
   patch: boolean
   noPatch: boolean
+  check: boolean
+  terminator: string
   renames: number | null
   merge: string
   raw: boolean
@@ -50,6 +56,7 @@ export interface DiffFlags {
   indexWidth?: number | null
   rawWidth?: number | null
   workTree?: boolean
+  reversedSides?: boolean
   sameAsIndex?: ReadonlySet<string>
   unmerged?: ReadonlyMap<string, readonly [TreeEntry | null, TreeEntry | null, TreeEntry | null]>
 }
@@ -119,7 +126,7 @@ function prefixesOf(
     } else if (name === 'src_prefix' && typeof value === 'string') source = value
     else if (name === 'dst_prefix' && typeof value === 'string') target = value
   }
-  return [source, target]
+  return fl.asBool('R') ? [target, source] : [source, target]
 }
 
 /** A similarity option's value as a percentage: `50%`, or a fraction's digits as in `-M5`. */
@@ -140,21 +147,50 @@ export function parseDiffFlags(
   quotePathFully = true,
   prefixSettings: Record<string, string | undefined> = {},
 ): DiffFlags {
-  const nameOnly = fl.asBool('name_only'),
-    nameStatus = fl.asBool('name_status'),
-    stat = fl.asBool('stat'),
-    numstat = fl.asBool('numstat'),
-    shortstat = fl.asBool('shortstat'),
-    summary = fl.asBool('summary'),
-    raw = fl.asBool('raw')
-  const modes = nameOnly || nameStatus || stat || numstat || shortstat || summary || raw
-  const rename = fl.raw('find_renames')
+  const modes = new Set<string>()
   let threshold: number | null = porcelain && defaultRenames ? RENAME_SCORE : null
-  if (rename !== undefined && rename !== false) {
-    threshold = RENAME_SCORE
-    if (typeof rename === 'string' && rename !== '') threshold = similarity(rename)
+  for (const [option, value] of fl.occurrences(
+    'name_only',
+    'name_status',
+    'check',
+    'stat',
+    'numstat',
+    'shortstat',
+    'summary',
+    'raw',
+    'patch',
+    'no_patch',
+    'unified',
+    'find_renames',
+    'no_renames',
+    'patch_with_stat',
+    'patch_with_raw',
+    'stat_width',
+  )) {
+    if (value === false) continue
+    if (option === 'no_renames') threshold = null
+    else if (option === 'find_renames')
+      threshold = typeof value === 'string' && value !== '' ? similarity(value) : RENAME_SCORE
+    else if (option === 'no_patch') {
+      modes.clear()
+      modes.add(option)
+    } else if (option === 'name_only' || option === 'name_status' || option === 'check')
+      modes.add(option)
+    else {
+      modes.delete('no_patch')
+      if (option === 'stat_width') modes.add('stat')
+      else if (option.startsWith('patch_with_')) modes.add('patch').add(option.slice(11))
+      else modes.add(option === 'unified' ? 'patch' : option)
+    }
   }
-  if (fl.asBool('no_renames')) threshold = null
+  const nameOnly = modes.has('name_only'),
+    nameStatus = modes.has('name_status'),
+    check = modes.has('check'),
+    noPatch = modes.has('no_patch')
+  if (Number(nameOnly) + Number(nameStatus) + Number(check) + Number(noPatch) > 1)
+    throw new GitError(
+      "options '--name-only', '--name-status', '--check', and '-s' cannot be used together",
+    )
   let merge = fl.asStr('diff_merges', defaultMerge)
   if (fl.asBool('m')) merge = 'separate'
   if (fl.asBool('c')) merge = 'combined'
@@ -171,34 +207,61 @@ export function parseDiffFlags(
   merge = aliases[merge] ?? merge
   if (!['off', 'separate', 'combined', 'dense-combined', 'first-parent'].includes(merge))
     throw new GitError(`invalid value for '--diff-merges': '${merge}'`)
-  const context = fl.asInt('unified') ?? HUNK_CONTEXT
+  // A bare -U requests a patch and keeps any earlier explicit count.
+  const unified = fl.occurrences('unified')
+  let context = HUNK_CONTEXT
+  for (const [, value] of unified) {
+    if (value === true) continue
+    if (value !== '' && !INT_VALUE.test(String(value)))
+      throw new UsageError('', 'error: --unified expects a numerical value')
+    context = Math.max(-MAX_CONTEXT, Math.min(MAX_CONTEXT, Number(value)))
+  }
   if (context < 0) throw new GitError('negative context length')
   const patch =
-    fl.asBool('patch') ||
-    fl.asBool('function_context') ||
-    fl.asInt('unified') != null ||
-    ((defaultPatch || fl.asBool('cc') || (porcelain && fl.asBool('c'))) && !modes)
-  const abbrevWanted = fl.raw('abbrev')
+    modes.has('patch') ||
+    (modes.size === 0 && (defaultPatch || fl.asBool('cc') || (porcelain && fl.asBool('c'))))
+  const [option, abbrevWanted] = fl.occurrences('abbrev', 'no_abbrev').at(-1) ?? []
   const named = typeof abbrevWanted === 'string' ? abbrevWidth(abbrevWanted, OID_HEX) : null
+  const width = fl.asStr('stat_width')
+  if (width && !INT_VALUE.test(width))
+    throw new UsageError('', 'error: stat-width expects a numerical value')
+  const statWidth = Math.max(-MAX_CONTEXT, Math.min(MAX_CONTEXT, Number(width ?? 0)))
+  let ignore = ''
+  for (const [flag, mode] of [
+    ['ignore_all_space', 'all'],
+    ['ignore_space_change', 'change'],
+    ['ignore_space_at_eol', 'eol'],
+    ['ignore_cr_at_eol', 'cr'],
+  ] as const) {
+    if (fl.asBool(flag)) {
+      ignore = mode
+      break
+    }
+  }
   return {
+    statWidth: statWidth === -1 || statWidth === 0 ? STAT_WIDTH : statWidth,
+    ignore,
     diffFilter: diffFilterOf(fl.asStr('diff_filter')),
     prefixes: prefixesOf(fl, prefixSettings),
     indexWidth: fl.asBool('full_index') ? OID_HEX : named,
-    rawWidth: fl.asBool('no_abbrev') ? OID_HEX : named,
+    rawWidth: option === 'no_abbrev' ? OID_HEX : named,
     context,
+    reversedSides: fl.asBool('R'),
     functionContext: fl.asBool('function_context'),
     forceText: fl.asBool('text'),
     nameOnly,
     nameStatus,
-    stat,
-    numstat,
-    shortstat,
-    summary,
+    stat: modes.has('stat'),
+    numstat: modes.has('numstat'),
+    shortstat: modes.has('shortstat'),
+    summary: modes.has('summary'),
     patch,
-    noPatch: fl.asBool('no_patch'),
+    noPatch,
+    check,
+    terminator: fl.asBool('z') ? '\0' : '\n',
     renames: threshold,
     merge,
-    raw: raw || (!porcelain && !modes && !patch),
+    raw: modes.has('raw') || (!porcelain && !modes.size && !patch),
     abbrev: porcelain || abbrevWanted === true,
     quotePathFully,
     pathspecs: [],
@@ -334,7 +397,7 @@ export async function renderChanges(
   if (flags.noPatch) return ''
   const width = flags.rawWidth ?? (flags.abbrev ? repo.abbrev : OID_HEX)
   const fully = flags.quotePathFully
-  let output: string[] = []
+  const output: string[] = []
   const numbers: string[] = [],
     summaries: string[] = []
   const stats: FileStat[] = [],
@@ -343,19 +406,27 @@ export async function renderChanges(
   for (const row of rows) {
     const shown = quotePath(row.path, false, fully)
     const status = row.status === 'R' ? `R${String(row.score).padStart(3, '0')}` : row.status
-    const paths = row.status === 'R' ? `${quotePath(row.oldPath, false, fully)}\t${shown}` : shown
+    const nul = flags.terminator === '\0',
+      field = nul ? '\0' : '\t'
+    let paths = nul ? row.path : shown
+    if (row.status === 'R')
+      paths = (nul ? row.oldPath : quotePath(row.oldPath, false, fully)) + field + paths
     if (flags.nameOnly) {
-      output.push(shown)
+      output.push(nul ? row.path : shown)
       continue
     }
     if (flags.nameStatus) {
-      output.push(`${status}\t${paths}`)
+      output.push(status + field + paths)
       continue
     }
-    if (flags.raw)
+    if (flags.raw) {
+      const known = showsNewId(row, flags)
+      const old = known || !flags.reversedSides ? row.old : null
+      const fresh = known || flags.reversedSides ? row.new : null
       output.push(
-        `:${row.old?.mode ?? '000000'} ${row.new?.mode ?? '000000'} ${shortOid(row.old, width)} ${shortOid(showsNewId(row, flags) ? row.new : null, width)} ${status}\t${paths}`,
+        `:${row.old?.mode ?? '000000'} ${row.new?.mode ?? '000000'} ${shortOid(old, width)} ${shortOid(fresh, width)} ${status}${field}${paths}`,
       )
+    }
     const display = row.status === 'R' ? renameName(row.oldPath, row.path, fully) : shown
     if (flags.stat || flags.numstat || flags.shortstat)
       stats.push(
@@ -369,13 +440,24 @@ export async function renderChanges(
               newSize: 0,
               unmerged: true,
             }
-          : await rowStat(repo, row, display),
+          : await rowStat(repo, row, display, flags.ignore),
       )
     const stat = stats.at(-1)
-    if (flags.numstat && stat)
+    if (
+      flags.ignore &&
+      (flags.stat || flags.numstat || flags.shortstat) &&
+      stat &&
+      unchanged(row, stat)
+    ) {
+      stats.pop()
+      continue
+    }
+    if (flags.numstat && stat) {
+      const name = nul ? (row.status === 'R' ? '\0' + paths : row.path) : display
       numbers.push(
-        `${stat.binary ? '-\t-' : `${String(stat.insertions)}\t${String(stat.deletions)}`}\t${display}`,
+        `${stat.binary ? '-\t-' : `${String(stat.insertions)}\t${String(stat.deletions)}`}\t${name}`,
       )
+    }
     if (flags.summary) for (const item of summaryLines(row, display, shown)) summaries.push(item)
     if (flags.patch && flags.unmerged?.has(row.path) === true) {
       if (!combined.has(row.path)) {
@@ -397,30 +479,54 @@ export async function renderChanges(
           flags.functionContext,
           flags.forceText,
           flags.prefixes,
+          flags.ignore,
         ),
       )
   }
+  let head = ''
+  for (const line of output) head += line + flags.terminator
+  for (const line of numbers) head += line + flags.terminator
   if (!(flags.nameOnly || flags.nameStatus)) {
-    const table = statTable(stats)
-    output = [
-      ...output,
-      ...numbers,
-      ...(flags.stat ? table : flags.shortstat ? table.slice(-1) : []),
-      ...summaries,
-    ]
+    const table = statTable(stats, flags.statWidth)
+    const text = flags.stat ? table : flags.shortstat ? table.slice(-1) : []
+    for (const line of text) head += line + '\n'
+    for (const line of summaries) head += line + '\n'
   }
-  const head = output.map((l) => l + '\n').join(''),
-    body = patches.join('')
-  return head + (head && body ? '\n' : '') + body
+  const body = patches.join('')
+  return head + (head && body ? flags.terminator : '') + body
+}
+
+function unchanged(row: Change, stat: FileStat): boolean {
+  return (
+    row.status === 'M' &&
+    row.old?.mode === row.new?.mode &&
+    !(stat.binary || stat.insertions || stat.deletions)
+  )
+}
+
+export async function differs(
+  repo: Repo,
+  rows: Change[],
+  flags: DiffFlags,
+  quiet: boolean,
+): Promise<boolean> {
+  const rawOnly = flags.raw && !(flags.stat || flags.numstat || flags.shortstat)
+  if (!flags.ignore || (!quiet && (flags.nameOnly || flags.nameStatus || flags.check || rawOnly)))
+    return rows.length > 0
+  for (const row of rows) {
+    if (row.status !== 'M' || !unchanged(row, await rowStat(repo, row, '', flags.ignore)))
+      return true
+  }
+  return false
 }
 
 /** The diffstat row for one change, named the way git prints it. */
-async function rowStat(repo: Repo, row: Change, display: string): Promise<FileStat> {
+async function rowStat(repo: Repo, row: Change, display: string, ignore = ''): Promise<FileStat> {
   const before = new Map(row.old ? [[row.path, row.old]] : []),
     after = new Map(row.new ? [[row.path, row.new]] : [])
   // Counting lines reads both sides, as a patch does.
   for (const side of [row.old, row.new]) if (side !== null) readable(repo, side.oid)
-  const counted = (await diffstat(repo, before, after))[0]
+  const counted = (await diffstat(repo, before, after, ignore))[0]
   if (counted) return { ...counted, path: display }
   const fresh = (await diffstat(repo, new Map(), after))[0]
   if (!fresh) throw new Error('Missing renamed entry')
@@ -564,6 +670,8 @@ export async function commitSummary(
     summary: true,
     patch: false,
     noPatch: false,
+    check: false,
+    terminator: '\n',
     renames: RENAME_SCORE,
     merge: 'off',
     raw: false,
@@ -602,6 +710,7 @@ async function rowsOf(
   after: ReadonlyMap<string, TreeEntry>,
   flags: DiffFlags,
 ): Promise<Change[]> {
+  if (flags.reversedSides) [before, after] = [after, before]
   return picked(repo, await compare(repo, before, after, flags.renames), flags.pickaxe)
 }
 
@@ -761,7 +870,7 @@ export async function commitOutput(
     flags,
   )
   if (flags.noPatch) return []
-  const width = flags.abbrev ? repo.abbrev : OID_HEX
+  const width = flags.rawWidth ?? (flags.abbrev ? repo.abbrev : OID_HEX)
   const names = flags.nameOnly || flags.nameStatus
   const stat =
     !names && (flags.stat || flags.numstat || flags.shortstat || flags.summary)
@@ -771,16 +880,17 @@ export async function commitOutput(
     .map((path) => {
       const rows = maps.map((m) => changeAt(m, path)),
         status = rows.map((r) => r.status).join(''),
-        shown = quotePath(path, false, flags.quotePathFully)
-      if (flags.nameOnly) return shown + '\n'
-      if (flags.nameStatus) return `${status}\t${shown}\n`
+        shown = flags.terminator === '\0' ? path : quotePath(path, false, flags.quotePathFully),
+        field = flags.terminator === '\0' ? '\0' : '\t'
+      if (flags.nameOnly) return shown + flags.terminator
+      if (flags.nameStatus) return status + field + shown + flags.terminator
       const ends = [...rows.map((r) => r.old), rows[0]?.new ?? null]
       return (
         ':'.repeat(maps.length) +
         ends.map((e) => e?.mode ?? '000000').join(' ') +
         ' ' +
         ends.map((e) => shortOid(e, width)).join(' ') +
-        ` ${status}\t${shown}\n`
+        ` ${status}${field}${shown}${flags.terminator}`
       )
     })
     .join('')
@@ -798,7 +908,7 @@ export async function commitOutput(
           flags.indexWidth,
         )
       : ''
-  return [head + (head && body ? '\n' : '') + body]
+  return [head + (head && body ? flags.terminator : '') + body]
 }
 
 /**
@@ -902,7 +1012,7 @@ export function isCombined(commit: CommitFacts, flags: DiffFlags): boolean {
 }
 
 /**
- * The line git prints between a commit's text and its diff, null for none.
+ * The separator between a commit's text and its diff, terminator included.
  *
  * `---` when both a diffstat and a patch follow, otherwise an empty line,
  * and none under oneline. A combined diff (`-c`, `--cc`) always gets the
@@ -912,10 +1022,10 @@ export function isCombined(commit: CommitFacts, flags: DiffFlags): boolean {
  * @param kind the pretty format's kind
  * @param flags the diff flags
  */
-export function separatorLine(commit: CommitFacts, kind: string, flags: DiffFlags): string | null {
-  if (isCombined(commit, flags)) return ''
-  if (kind === 'oneline') return null
-  return flags.stat && flags.patch ? '---' : ''
+export function separatorLine(commit: CommitFacts, kind: string, flags: DiffFlags): string {
+  if (isCombined(commit, flags)) return flags.terminator
+  if (kind === 'oneline') return ''
+  return flags.stat && flags.patch ? '---\n' : '\n'
 }
 
 export function joinOutput(
@@ -939,11 +1049,12 @@ export function joinOutput(
         parent = (commit.parents[index] ?? '').slice(0, length)
       text = text.replace(id, `${id} (from ${parent})`)
     }
-    let gap = text && body && line !== null ? `${line}\n` : ''
-    if (!body && text && (emptySummary || isCombined(commit, flags))) gap = '\n'
+    let gap = text && (body || isCombined(commit, flags)) ? line : ''
+    if (!body && text && !gap && emptySummary) gap = '\n'
     blocks.push(text + gap + body)
   })
-  const separator = TEMPLATE_KINDS.includes(kind) || TERMINATED_KINDS.includes(kind) ? '' : '\n'
+  const separator =
+    TEMPLATE_KINDS.includes(kind) || TERMINATED_KINDS.includes(kind) ? '' : flags.terminator
   return blocks.join(separator) || head
 }
 
@@ -972,7 +1083,8 @@ export async function commitEntry(
   emptySummary = false,
   parents: readonly string[] | null = null,
 ): Promise<string> {
-  const head = commitHeader(commit, display, repo.abbrev, decor, parents)
+  const width = diff.rawWidth ?? repo.abbrev
+  const head = commitHeader(commit, display, width, decor, parents, diff.terminator)
   const bodies = await commitOutput(repo, commit, diff, sides)
-  return joinOutput(commit, head, bodies, display.pretty.kind, repo.abbrev, diff, emptySummary)
+  return joinOutput(commit, head, bodies, display.pretty.kind, width, diff, emptySummary)
 }

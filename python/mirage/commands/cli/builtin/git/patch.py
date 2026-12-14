@@ -81,6 +81,7 @@ def file_patch(
     function_context: bool = False,
     force_text: bool = False,
     prefixes: tuple[str, str] = ("a/", "b/"),
+    ignore: str = "",
 ) -> bytes:
     """One path's patch, headers and hunks, as git diff prints it.
 
@@ -105,6 +106,7 @@ def file_patch(
         function_context (bool): ``-W``, widen hunks to whole functions.
         force_text (bool): render binary blobs as text under ``--text``.
         prefixes (tuple[str, str]): the labels the two sides go under.
+        ignore (str): whitespace comparison mode.
     """
     if old and new and S_IFMT(old[0]) != S_IFMT(new[0]):
         rest = (
@@ -115,6 +117,7 @@ def file_patch(
             function_context,
             force_text,
             prefixes,
+            ignore,
         )
         return file_patch(repo, name, origin, old, None, *rest) + file_patch(
             repo, name, origin, None, new, *rest
@@ -157,8 +160,21 @@ def file_patch(
         head.append(f"Binary files {source} and {target} differ")
         return encode_text("".join(line + "\n" for line in head))
     body = hunks(
-        byte_lines(before), byte_lines(after), context, function_context
+        byte_lines(before),
+        byte_lines(after),
+        context,
+        function_context,
+        ignore,
     )
+    if (
+        ignore
+        and not body
+        and old
+        and new
+        and old[0] == new[0]
+        and score is None
+    ):
+        return b""
     if body:
         head += [
             f"--- {source}{_label_tab(source)}",
@@ -191,6 +207,7 @@ def hunks(
     new: list[bytes],
     count: int = HUNK_CONTEXT,
     function_context: bool = False,
+    ignore: str = "",
 ) -> bytes:
     """The ``@@`` hunks of a two-way patch, as git diff prints them.
 
@@ -204,11 +221,12 @@ def hunks(
         count (int): the requested number of context lines.
         function_context (bool): ``-W``, widen each hunk to the whole
             function around its change.
+        ignore (str): whitespace comparison mode.
     """
     out = []
     context = b""
     searched = -1
-    codes = line_opcodes(old, new)
+    codes = line_opcodes(old, new, ignore)
     groups = group_opcodes(codes, count)
     if function_context:
         groups = _function_groups(old, codes, groups)
@@ -233,7 +251,7 @@ def hunks(
         out.append(head + b"\n")
         for tag, i1, i2, j1, j2 in group:
             if tag == "equal":
-                out.extend(_hunk_line(b" ", line) for line in old[i1:i2])
+                out.extend(_hunk_line(b" ", line) for line in new[j1:j2])
                 continue
             out.extend(_hunk_line(b"-", line) for line in old[i1:i2])
             out.extend(_hunk_line(b"+", line) for line in new[j1:j2])

@@ -73,6 +73,20 @@ struct Config {
     separator: Option<Vec<u8>>,
 }
 
+impl Config {
+    fn summary(&self) -> bool {
+        self.count || self.quiet || self.files_with_matches || self.files_without_match
+    }
+
+    fn context(&self) -> usize {
+        if self.only_matching || self.summary() {
+            0
+        } else {
+            self.before
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Begin {
@@ -534,24 +548,20 @@ impl Grep {
         }
         let mut written = 0;
         if hit {
-            let first = input.before.front().map_or(number, |held| held.number);
             if let Some(separator) = &config.separator {
+                // -o uses the same group boundaries without buffering the context.
+                let first = number.saturating_sub(wide(config.before));
                 let gap = input.last_printed != 0 && first > input.last_printed + 1;
                 if gap || (input.last_printed == 0 && input.after_output) {
                     Self::emit(config, input, stderr, out, separator, None);
                     written += 1;
                 }
             }
-            let mut before = std::mem::take(&mut input.before);
-            if !config.only_matching {
-                for held in &before {
-                    let line = Some((held.number, false, held.offset));
-                    Self::emit(config, input, stderr, out, &held.text, line);
-                    written += 1;
-                }
+            while let Some(held) = input.before.pop_front() {
+                let line = Some((held.number, false, held.offset));
+                Self::emit(config, input, stderr, out, &held.text, line);
+                written += 1;
             }
-            before.clear();
-            input.before = before;
             input.last_printed = number;
             input.after_until = number.saturating_add(config.after);
             if !config.only_matching {
@@ -622,13 +632,7 @@ impl Grep {
             input.stop = Stop::Return;
             return;
         }
-        Self::hold(
-            config,
-            input,
-            opened.number,
-            opened.offset,
-            &hay[start..end],
-        );
+        Self::hold(config, input, opened.offset, &hay[start..end]);
         if config.max_count.is_some_and(|max| input.count >= max)
             && opened.number >= input.after_until
         {
@@ -639,16 +643,15 @@ impl Grep {
     /// Hold a line for a later hit's leading context; a printed line is
     /// never context again, so the held lines are always the unprinted
     /// ones and a hit prints them all.
-    fn hold(config: &Config, input: &mut Input, number: u64, offset: u64, text: &[u8]) {
-        if config.before == 0 || number <= input.last_printed {
+    fn hold(config: &Config, input: &mut Input, offset: u64, text: &[u8]) {
+        let before = config.context();
+        if before == 0 || input.number <= input.last_printed {
             return;
         }
-        let mut held = if input.before.len() >= config.before {
-            input
-                .before
-                .pop_front()
-                .map(|held| held.text)
-                .unwrap_or_default()
+        let mut held = if input.before.len() == before
+            && let Some(line) = input.before.pop_front()
+        {
+            line.text
         } else {
             Vec::new()
         };
@@ -656,7 +659,7 @@ impl Grep {
         held.extend_from_slice(text);
         crate::release_capacity(&mut held);
         input.before.push_back(Held {
-            number,
+            number: input.number,
             offset,
             text: held,
         });
@@ -692,23 +695,26 @@ impl Grep {
         let Some(input) = self.input.as_mut() else {
             return;
         };
-        let lines = memchr_iter(term, &hay[from..until]).count();
-        // The last few stay for a later line's leading context.
-        let mut kept = Vec::new();
-        let mut end = until - 1;
-        while kept.len() < config.before.min(lines) {
-            let start = memrchr(term, &hay[from..end]).map_or(from, |at| from + at + 1);
-            kept.push((start, end));
-            end = start.saturating_sub(1);
+        let gap = &hay[from..until];
+        // Find the leading context backwards, then keep it in input order.
+        let before = config.context();
+        let skip = if before == 0 {
+            gap.len()
+        } else if let Some(at) = memchr_iter(term, gap).nth_back(before) {
+            at + 1
+        } else {
+            0
+        };
+        input.number += wide(memchr_iter(term, &gap[..skip]).count());
+        let mut start = skip;
+        for at in memchr_iter(term, &gap[skip..]) {
+            input.number += 1;
+            let end = skip + at;
+            let offset = input.offset + wide(start);
+            Self::hold(config, input, offset, &gap[start..end]);
+            start = end + 1;
         }
-        // `kept` runs from the gap's last line back.
-        for (back, &(start, end)) in kept.iter().enumerate().rev() {
-            let number = input.number + wide(lines - back);
-            let offset = input.offset + wide(start - from);
-            Self::hold(config, input, number, offset, &hay[start..end]);
-        }
-        input.number += wide(lines);
-        input.offset += wide(until - from);
+        input.offset += wide(gap.len());
     }
 
     /// End the input where a -P search gave up, in GNU grep's words.
@@ -740,13 +746,7 @@ impl Grep {
             .input
             .as_ref()
             .is_some_and(|input| config.max_count.is_some_and(|max| input.count >= max));
-        config.only_matching
-            && !config.invert
-            && !config.count
-            && !config.quiet
-            && !config.files_with_matches
-            && !config.files_without_match
-            && !capped
+        config.only_matching && !config.invert && !config.summary() && !capped
     }
 
     /// Print the -o matches of the line `matches` holds, from where they

@@ -42,6 +42,7 @@ const LETTERS: Record<string, string> = {
   v: 'v',
   t: 't',
   p: 'p',
+  c: 'c',
   Z: 'Z',
   '1': 'args_1',
   '2': '2',
@@ -63,7 +64,6 @@ interface UnzipFlags {
   readonly quiet: number
   readonly dest: PathSpec | null
   readonly typed: boolean
-  readonly excludes: readonly string[]
   readonly textMode: number
   readonly lower: number
 }
@@ -79,45 +79,37 @@ function parseFlags(fl: FlagView): UnzipFlags {
     quiet: Math.min(fl.asInt('q', 0), 2),
     dest: fl.asPath('d') ?? null,
     typed: fl.raw('d') !== undefined,
-    excludes: fl.asList('x'),
     textMode: Math.min(fl.asInt('a', 0), 2),
     lower: Math.min(fl.asInt('L', 0), 2),
   }
 }
 
 /**
- * The member patterns and the -x patterns, as Info-ZIP reads them: -x takes
- * every operand typed after it, up to a -d, so the operands are placed by
- * where the flag tape recorded them; the first is the archive. A line whose
- * operands the tape does not account for keeps one pattern per -x. Mirrors
- * Python's _patterns.
+ * After the archive, -x starts an exclusion list. A destination ends a
+ * list already underway, but can precede all the patterns. An empty
+ * filter still requests a filtered summary, as a literal wildcard would.
+ * Direct callers supply exclusions as a list. Mirrors Python's _patterns.
  */
-function patterns(
-  fl: FlagView,
-  texts: readonly string[],
-  excludes: readonly string[],
-): [string[], string[]] {
-  const tape = fl.occurrences('x', 'd', OPERAND)
-  if (tape.filter(([name]) => name === OPERAND).length !== texts.length + 1) {
-    return [[...texts], [...excludes]]
+function patterns(fl: FlagView, texts: readonly string[]): [readonly string[], readonly string[]] {
+  if (!fl.asBool('x') && (texts.length === 0 || fl.raw('d') === undefined)) {
+    return [texts, fl.asList('x')]
   }
-  const members: string[] = []
-  const excluded: string[] = []
-  let listing = false
+  let memberEnd: number | undefined
+  let start: number | undefined
   let index = -1
-  for (const [name, value] of tape) {
+  for (const [name] of fl.occurrences('x', 'd', OPERAND)) {
     if (name === OPERAND) {
-      const word = texts[index]
-      if (index >= 0 && word !== undefined) (listing ? excluded : members).push(word)
       index += 1
-    } else if (name === 'x' && typeof value === 'string') {
-      excluded.push(value)
-      listing = true
+    } else if (name === 'x' && index >= 0) {
+      start = index
     } else if (name === 'd') {
-      listing = false
+      if (start !== undefined) break
+      if (index > 0) memberEnd = index
     }
   }
-  return [members, excluded]
+  if (start === undefined && memberEnd === undefined) return [texts, fl.asList('x')]
+  const members = index === 0 ? ['*'] : texts.slice(0, memberEnd ?? start)
+  return [members, start === undefined ? [] : texts.slice(start, index)]
 }
 
 /**
@@ -153,7 +145,7 @@ export function unzipGeneric(
       Object.values(letters).some((on) => on) ||
       dest !== null ||
       flags.quiet > 0 ||
-      flags.excludes.length > 0
+      fl.raw('x') !== undefined
     if (!typed) {
       return [ENC.encode(`${usageBlock()}\n`), new IOResult()]
     }
@@ -163,12 +155,15 @@ export function unzipGeneric(
   // that reached here held a letter it does not know.
   if (archive.rawPath.startsWith('-')) throw new UsageError(usageBlock(), USAGE_EXIT)
   if (letters.Z !== true) {
+    if (letters.c && (letters.f || letters.t || letters.u)) {
+      throw new UsageError(usageBlock(), USAGE_EXIT)
+    }
     for (const letter of ZIPINFO_LETTERS) {
       if (letters[letter] === true)
         throw new UsageError(`unzip: -${letter} is a ZipInfo option and needs -Z`, USAGE_EXIT)
     }
   }
-  const [chosen, excludes] = patterns(fl, members, flags.excludes)
+  const [chosen, excludes] = patterns(fl, members)
   const config: Record<string, util.JSONType> = {
     archive: byteView(archive.rawPath),
     members: chosen.map((member) => byteView(member)),
@@ -187,8 +182,10 @@ export function unzipGeneric(
 
 /**
  * An unzip line writes unless it lists, tests or pipes (`-l`, `-t`, `-v`,
- * `-p`, `-Z`). Mirrors Python's `facts`.
+ * `-p`, `-c`, `-Z`). Mirrors Python's `facts`.
  */
 export function facts(fl: FlagView, _operands: readonly (string | PathSpec)[]): LineFacts {
-  return new LineFacts({ writes: !['args_l', 't', 'v', 'p', 'Z'].some((dest) => fl.asBool(dest)) })
+  return new LineFacts({
+    writes: !['args_l', 't', 'v', 'p', 'c', 'Z'].some(fl.asBool.bind(fl)),
+  })
 }
