@@ -361,14 +361,6 @@ async def test_a_denied_warm_read_is_not_counted_as_network_traffic():
         await ws.close()
 
 
-class ColdRemote(RAMVFS):
-    caches_reads = False
-    name = "s3"
-
-    def commands(self):
-        return [replace(rc, vfs=self.name) for rc in super().commands()]
-
-
 class BrokenPostVfs(Policy):
     async def post_vfs(self, ctx: VfsResultContext):
         if ctx.write and ctx.path.virtual == "/data/prod/x.txt":

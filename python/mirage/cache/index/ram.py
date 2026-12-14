@@ -15,6 +15,7 @@
 import bisect
 from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
+from itertools import chain, pairwise
 
 from mirage.cache.index.config import (
     Evicted,
@@ -25,14 +26,14 @@ from mirage.cache.index.config import (
     row_json,
 )
 from mirage.cache.index.store import IndexCacheStore
-from mirage.cache.lock import KeyLockMixin
 from mirage.types import FileStat, FileType
 from mirage.utils.clock import Clock
 from mirage.utils.key_prefix import under_path
 
 
-class RAMIndexCacheStore(IndexCacheStore, KeyLockMixin):
-    """In-memory index cache using plain dicts + asyncio locks.
+class RAMIndexCacheStore(IndexCacheStore):
+    """In-memory index cache. Each mutation runs without suspending, so it
+    finishes before another task can observe it. Keep I/O outside the update.
 
     A folder's tombstones map each child its last full knowledge named
     to whether it was a folder. Once an invalidation has buried every
@@ -116,17 +117,20 @@ class RAMIndexCacheStore(IndexCacheStore, KeyLockMixin):
             return LookupResult(status=LookupStatus.NOT_FOUND)
         return LookupResult(entry=entry)
 
+    async def get_many(self, vfs_paths: Sequence[str]) -> dict[str, FileStat]:
+        return {
+            path: entry
+            for path in vfs_paths
+            if (entry := self._entries.get(path)) is not None
+        }
+
     async def put(self, vfs_path: str, entry: FileStat) -> None:
         folder = vfs_path.rsplit("/", 1)[0] or "/"
-        async with self._lock_for(folder):
-            if (
-                self._is_folder(vfs_path)
-                and entry.type is not FileType.DIRECTORY
-            ):
-                self._bury(folder, (vfs_path,))
-            self._entries[vfs_path] = entry
-            if entry.type is FileType.DIRECTORY:
-                self._touch(vfs_path)
+        if self._is_folder(vfs_path) and entry.type is not FileType.DIRECTORY:
+            self._bury(folder, (vfs_path,))
+        self._entries[vfs_path] = entry
+        if entry.type is FileType.DIRECTORY:
+            self._touch(vfs_path)
 
     async def add_entry(
         self,
@@ -135,73 +139,65 @@ class RAMIndexCacheStore(IndexCacheStore, KeyLockMixin):
         expired_at: datetime | None = None,
     ) -> None:
         folder = vfs_path.rsplit("/", 1)[0] or "/"
-        async with self._lock_for(folder):
-            now = datetime.fromtimestamp(self.clock.now(), timezone.utc)
-            listed = self._listed(folder)
-            children = [] if listed is None else listed
-            exp = self._expiry.get(folder)
-            was_folder = self._is_folder(vfs_path) or self._folder_flags.get(
-                folder, {}
-            ).get(vfs_path, False)
-            stale = folder not in self._children or exp is None or now >= exp
-            if stale:
-                self._bury(folder, tuple(children))
-            if was_folder and entry.type is not FileType.DIRECTORY:
-                self._bury(folder, (vfs_path,))
-                self._partial.add(folder)
-                self._windows.discard(folder)
-                self._versions.pop(folder, None)
-            self._entries[vfs_path] = entry
-            if stale:
-                lifetime = now + timedelta(seconds=self._ttl)
-                self._children[folder] = [vfs_path]
-                self._fresh.pop(folder, None)
-                self._unsorted.discard(folder)
-                self._dropped.pop(folder, None)
-                self._touch(folder)
-                self._folder_flags[folder] = {}
-                self._expiry[folder] = (
-                    lifetime
-                    if expired_at is None
-                    else min(lifetime, expired_at)
-                )
-                self._partial.add(folder)
-                self._windows.discard(folder)
-                self._versions.pop(folder, None)
-            elif vfs_path not in self._folder_flags.get(folder, {}):
-                if folder in self._unsorted:
-                    children.insert(
-                        next(
-                            (
-                                at
-                                for at, c in enumerate(children)
-                                if c > vfs_path
-                            ),
-                            len(children),
-                        ),
-                        vfs_path,
-                    )
-                else:
-                    bisect.insort(children, vfs_path)
-                if folder in self._fresh:
-                    self._fresh[folder][vfs_path] = None
-            self._folder_flags.setdefault(folder, {})[vfs_path] = (
-                entry.type is FileType.DIRECTORY
+        now = datetime.fromtimestamp(self.clock.now(), timezone.utc)
+        listed = self._listed(folder)
+        children = [] if listed is None else listed
+        exp = self._expiry.get(folder)
+        was_folder = self._is_folder(vfs_path) or self._folder_flags.get(
+            folder, {}
+        ).get(vfs_path, False)
+        stale = folder not in self._children or exp is None or now >= exp
+        if stale:
+            self._bury(folder, children)
+        if was_folder and entry.type is not FileType.DIRECTORY:
+            self._bury(folder, (vfs_path,))
+            self._partial.add(folder)
+            self._windows.discard(folder)
+            self._versions.pop(folder, None)
+        self._entries[vfs_path] = entry
+        if stale:
+            lifetime = now + timedelta(seconds=self._ttl)
+            self._children[folder] = [vfs_path]
+            self._fresh.pop(folder, None)
+            self._unsorted.discard(folder)
+            self._dropped.pop(folder, None)
+            self._touch(folder)
+            self._folder_flags[folder] = {}
+            self._expiry[folder] = (
+                lifetime if expired_at is None else min(lifetime, expired_at)
             )
-            if entry.type is FileType.DIRECTORY:
-                self._touch(vfs_path)
+            self._partial.add(folder)
+            self._windows.discard(folder)
+            self._versions.pop(folder, None)
+        elif vfs_path not in self._folder_flags.get(folder, {}):
+            if folder in self._unsorted:
+                children.insert(
+                    next(
+                        (at for at, c in enumerate(children) if c > vfs_path),
+                        len(children),
+                    ),
+                    vfs_path,
+                )
+            else:
+                bisect.insort(children, vfs_path)
+            if folder in self._fresh:
+                self._fresh[folder][vfs_path] = None
+        self._folder_flags.setdefault(folder, {})[vfs_path] = (
+            entry.type is FileType.DIRECTORY
+        )
+        if entry.type is FileType.DIRECTORY:
+            self._touch(vfs_path)
 
     async def replace_if_unchanged(
         self, vfs_path: str, predecessor: str, entry: FileStat
     ) -> bool:
-        async with self._lock_for(vfs_path):
-            current = self._entries.get(vfs_path)
-            if current is None or current != parse_row(predecessor):
-                return False
-            self._entries[vfs_path] = entry
-            if entry.type is FileType.DIRECTORY:
-                self._touch(vfs_path)
-            return True
+        current = self._entries.get(vfs_path)
+        if current is None or current != parse_row(predecessor):
+            return False
+        self._entries[vfs_path] = entry
+        if entry.type is FileType.DIRECTORY:
+            self._touch(vfs_path)
+        return True
 
     async def list_dir(
         self, vfs_path: str, child: str | None = None
@@ -248,104 +244,86 @@ class RAMIndexCacheStore(IndexCacheStore, KeyLockMixin):
         version: str | None = None,
         refill: str | None = None,
     ) -> list[Evicted] | None:
-        async with self._lock_for(vfs_path):
-            if refill is not None and refill != str(self._observation):
-                return None
-            now = datetime.fromtimestamp(self.clock.now(), timezone.utc)
-            exp = expired_at or (now + timedelta(seconds=self._ttl))
-            prefix = "/" if vfs_path == "/" else vfs_path + "/"
-            rows: dict[str, FileStat] = {
-                prefix + name: entry for name, entry in entries
-            }
-            child_keys = list(rows)
-            if partial:
-                self._bury(
-                    vfs_path,
-                    (
-                        *(self._listed(vfs_path) or []),
-                        *(
-                            key
-                            for key in rows
-                            if key in self._children or self._is_folder(key)
-                        ),
+        if refill is not None and refill != str(self._observation):
+            return None
+        now = datetime.fromtimestamp(self.clock.now(), timezone.utc)
+        exp = expired_at or (now + timedelta(seconds=self._ttl))
+        prefix = "/" if vfs_path == "/" else vfs_path + "/"
+        rows: dict[str, FileStat] = {
+            prefix + name: entry for name, entry in entries
+        }
+        child_keys = list(rows)
+        if partial:
+            self._bury(
+                vfs_path,
+                (
+                    *(self._listed(vfs_path) or []),
+                    *(
+                        key
+                        for key in rows
+                        if key in self._children or self._is_folder(key)
                     ),
-                )
-            buried = {} if partial else self._tombstones.pop(vfs_path, {})
-            candidates = dict.fromkeys(self._listed(vfs_path) or [])
-            current_folders = self._folder_flags.get(vfs_path, {})
-            candidates.update(dict.fromkeys(buried))
-            candidates.update(dict.fromkeys(rows))
-            gone = (
-                [
-                    self._evict(
-                        key,
-                        buried.get(key, False)
-                        or current_folders.get(key, False),
-                        excluded,
-                    )
-                    for key in candidates
-                    if (
-                        key not in rows
-                        or (
-                            rows[key].type is not FileType.DIRECTORY
-                            and (
-                                buried.get(key, False)
-                                or current_folders.get(key, False)
-                                or key in self._children
-                                or self._is_folder(key)
-                            )
-                        )
-                    )
-                    and not any(under_path(key, p) for p in excluded)
-                ]
-                if evict
-                else []
+                ),
             )
-            self._entries.update(rows)
-            self._children[vfs_path] = child_keys
-            self._fresh.pop(vfs_path, None)
-            self._dropped.pop(vfs_path, None)
-            self._order(vfs_path, child_keys)
-            self._folder_flags[vfs_path] = {
-                key: row.type is FileType.DIRECTORY
-                for key, row in rows.items()
-            }
-            self._remember_directory(vfs_path)
-            self._expiry[vfs_path] = exp
-            self._stamp(vfs_path, None if partial else version)
-            if partial:
-                self._partial.add(vfs_path)
-            else:
-                self._partial.discard(vfs_path)
-            if partial or evict:
-                self._windows.discard(vfs_path)
-            else:
-                self._windows.add(vfs_path)
-            return gone
+        gone: list[Evicted] = []
+        if not partial:
+            buried = self._tombstones.pop(vfs_path, {})
+            if evict:
+                gone = self._evict(vfs_path, rows, buried, excluded)
+        self._entries.update(rows)
+        self._children[vfs_path] = child_keys
+        self._fresh.pop(vfs_path, None)
+        self._dropped.pop(vfs_path, None)
+        self._order(vfs_path, child_keys)
+        self._folder_flags[vfs_path] = {
+            key: row.type is FileType.DIRECTORY for key, row in rows.items()
+        }
+        self._remember_directory(vfs_path)
+        self._expiry[vfs_path] = exp
+        self._stamp(vfs_path, None if partial else version)
+        if partial:
+            self._partial.add(vfs_path)
+        else:
+            self._partial.discard(vfs_path)
+        if partial or evict:
+            self._windows.discard(vfs_path)
+        else:
+            self._windows.add(vfs_path)
+        return gone
 
     def _evict(
         self,
-        key: str,
-        buried_folder: bool = False,
-        excluded: tuple[str, ...] = (),
-    ) -> Evicted:
-        """Drop a child a complete listing no longer names.
-
-        Args:
-            key (str): the gone child's key.
-            buried_folder (bool): a tombstone recorded it as a folder,
-                after its row was already dropped.
-            excluded (tuple[str, ...]): nested mount roots to preserve.
-        """
-        entry = self._entries.pop(key, None)
-        folder = (
-            buried_folder
-            or key in self._children
-            or (entry is not None and entry.type is FileType.DIRECTORY)
-        )
-        if folder:
-            self._drop_prefix(key, excluded=excluded)
-        return Evicted(key, folder=folder)
+        folder: str,
+        rows: dict[str, FileStat],
+        buried: dict[str, bool],
+        excluded: tuple[str, ...],
+    ) -> list[Evicted]:
+        """Report lost children in listing order and prune their subtrees together."""
+        flags = self._folder_flags.get(folder, {})
+        candidates = chain(self._listed(folder) or [], buried, rows)
+        gone: list[Evicted] = []
+        roots: set[str] = set()
+        for key in dict.fromkeys(candidates):
+            row = rows.get(key)
+            if row is not None and row.type is FileType.DIRECTORY:
+                continue
+            was_folder = (
+                buried.get(key, False)
+                or flags.get(key, False)
+                or key in self._children
+                or self._is_folder(key)
+            )
+            if row is not None and not was_folder:
+                continue
+            if any(under_path(key, p) for p in excluded):
+                continue
+            self._entries.pop(key, None)
+            gone.append(Evicted(key, folder=was_folder))
+            if was_folder:
+                roots.add(key.rstrip("/"))
+        if roots:
+            self._drop_subtrees(roots, excluded)
+        return gone
 
     def _bury(self, vfs_path: str, paths: Sequence[str]) -> None:
         if not paths:
@@ -384,13 +362,7 @@ class RAMIndexCacheStore(IndexCacheStore, KeyLockMixin):
         """
         if len(fresh) < 2:
             return list(fresh)
-        place = {
-            child: at for at, child in enumerate(self._listed(folder) or [])
-        }
-        return sorted(
-            (child for child in fresh if child in place),
-            key=place.__getitem__,
-        )
+        return [key for key in self._listed(folder) or [] if key in fresh]
 
     def _listed(self, folder: str) -> list[str] | None:
         """A folder's children, without the ones invalidations removed
@@ -414,7 +386,7 @@ class RAMIndexCacheStore(IndexCacheStore, KeyLockMixin):
             folder (str): the folder.
             children (Sequence[str]): its listing as written.
         """
-        if any(a > b for a, b in zip(children, children[1:])):
+        if any(a > b for a, b in pairwise(children)):
             self._unsorted.add(folder)
         else:
             self._unsorted.discard(folder)
@@ -439,60 +411,60 @@ class RAMIndexCacheStore(IndexCacheStore, KeyLockMixin):
         now = datetime.fromtimestamp(self.clock.now(), timezone.utc)
         for path in paths:
             folder = path.rsplit("/", 1)[0] or "/"
-            async with self._lock_for(folder):
-                expiry = self._expiry.get(folder)
-                if expiry is None or now >= expiry:
-                    self._observation += 1
-                    continue
-                if folder in self._partial or folder in self._windows:
-                    if path not in self._folder_flags.get(folder, {}):
-                        self._observation += 1
-                    continue
-                if path in self._folder_flags.get(folder, {}):
-                    continue
-                self._expiry[folder] = datetime.fromtimestamp(0, timezone.utc)
-                self._versions.pop(folder, None)
-                changed = True
+            expiry = self._expiry.get(folder)
+            if expiry is None or now >= expiry:
                 self._observation += 1
+                continue
+            if folder in self._partial or folder in self._windows:
+                if path not in self._folder_flags.get(folder, {}):
+                    self._observation += 1
+                continue
+            if path in self._folder_flags.get(folder, {}):
+                continue
+            self._expiry[folder] = datetime.fromtimestamp(0, timezone.utc)
+            self._versions.pop(folder, None)
+            changed = True
+            self._observation += 1
         return changed
 
     async def invalidate_entry(self, vfs_path: str) -> None:
         folder = vfs_path.rsplit("/", 1)[0] or "/"
-        async with self._lock_for(folder):
-            fresh = self._fresh.get(folder)
-            self._bury(
-                folder,
-                (self._listed(folder) or [])
-                if fresh is None
-                else self._since(folder, fresh),
-            )
-            if vfs_path in self._children or self._is_folder(vfs_path):
-                self._bury(folder, (vfs_path,))
-            self._entries.pop(vfs_path, None)
-            if folder in self._children:
-                self._fresh[folder] = {}
-                if vfs_path in self._folder_flags.get(folder, {}):
-                    self._dropped.setdefault(folder, set()).add(vfs_path)
-                self._partial.add(folder)
-                self._windows.discard(folder)
-                self._versions.pop(folder, None)
-                self._folder_flags.get(folder, {}).pop(vfs_path, None)
+        fresh = self._fresh.get(folder)
+        self._bury(
+            folder,
+            (self._listed(folder) or [])
+            if fresh is None
+            else self._since(folder, fresh),
+        )
+        if vfs_path in self._children or self._is_folder(vfs_path):
+            self._bury(folder, (vfs_path,))
+        self._entries.pop(vfs_path, None)
+        if folder in self._children:
+            self._fresh[folder] = {}
+            if vfs_path in self._folder_flags.get(folder, {}):
+                self._dropped.setdefault(folder, set()).add(vfs_path)
+            self._partial.add(folder)
+            self._windows.discard(folder)
+            self._versions.pop(folder, None)
+            self._folder_flags.get(folder, {}).pop(vfs_path, None)
 
     async def invalidate_dir(self, vfs_path: str) -> None:
-        async with self._lock_for(vfs_path):
-            listed = self._listed(vfs_path) or []
-            self._bury(vfs_path, listed)
-            for child in listed:
-                self._entries.pop(child, None)
-            self._expiry.pop(vfs_path, None)
-            self._children.pop(vfs_path, None)
-            self._fresh.pop(vfs_path, None)
-            self._dropped.pop(vfs_path, None)
-            self._unsorted.discard(vfs_path)
-            self._folder_flags.pop(vfs_path, None)
-            self._partial.discard(vfs_path)
-            self._windows.discard(vfs_path)
-            self._versions.pop(vfs_path, None)
+        listed = self._listed(vfs_path) or []
+        self._bury(vfs_path, listed)
+        for child in listed:
+            self._entries.pop(child, None)
+        self._drop_listing(vfs_path)
+
+    def _drop_listing(self, path: str) -> None:
+        self._expiry.pop(path, None)
+        self._children.pop(path, None)
+        self._fresh.pop(path, None)
+        self._dropped.pop(path, None)
+        self._unsorted.discard(path)
+        self._folder_flags.pop(path, None)
+        self._partial.discard(path)
+        self._windows.discard(path)
+        self._versions.pop(path, None)
 
     async def invalidate_prefix(
         self,
@@ -503,14 +475,16 @@ class RAMIndexCacheStore(IndexCacheStore, KeyLockMixin):
     ) -> None:
         self._observation += 1
         if remember:
-            for folder in list(self._children):
+            for folder in self._children:
                 if under_path(folder, vfs_path) and not any(
                     under_path(folder, prefix) for prefix in excluded
                 ):
                     self._bury(folder, self._listed(folder) or [])
         # Forgetting what is cached is not evidence that anything went away,
         # so an existing tombstone survives for the next complete listing.
-        self._drop_prefix(vfs_path, keep_tombstones=True, excluded=excluded)
+        self._drop_subtrees(
+            {vfs_path.rstrip("/")}, excluded, keep_tombstones=True
+        )
 
     async def holds_subtree(self, vfs_path: str) -> bool:
         return any(under_path(key, vfs_path) for key in self._children)
@@ -519,56 +493,50 @@ class RAMIndexCacheStore(IndexCacheStore, KeyLockMixin):
         entry = self._entries.get(key)
         return entry is not None and entry.type is FileType.DIRECTORY
 
-    def _drop_prefix(
+    def _drop_subtrees(
         self,
-        vfs_path: str,
+        roots: set[str],
+        excluded: tuple[str, ...],
         *,
         keep_tombstones: bool = False,
-        excluded: tuple[str, ...] = (),
     ) -> None:
+        # A few boundary-aware prefix tests avoid walking unrelated deep paths.
+        prefixes = (
+            tuple(root + "/" if root else "" for root in roots)
+            if len(roots) <= 8
+            else None
+        )
+        # Keep one extra character so /d10 cannot be truncated to /d1.
+        limit = max(map(len, roots)) + 1 if prefixes is None else 0
+
+        def matches(key: str) -> bool:
+            if prefixes is not None:
+                if not key.startswith(prefixes) and key not in roots:
+                    return False
+            else:
+                # Check ancestors by path component, independent of the
+                # number of siblings that disappeared in this listing.
+                path = key[:limit]
+                while path not in roots:
+                    if not path:
+                        return False
+                    path = path.rpartition("/")[0]
+            return not any(under_path(key, p) for p in excluded)
+
         if not keep_tombstones:
-            for tomb_key in [
-                k
-                for k in self._tombstones
-                if under_path(k, vfs_path)
-                and not any(under_path(k, p) for p in excluded)
-            ]:
-                self._tombstones.pop(tomb_key, None)
-        for entry_key in [
-            k
-            for k in self._entries
-            if under_path(k, vfs_path)
-            and not any(under_path(k, p) for p in excluded)
-        ]:
-            self._entries.pop(entry_key, None)
-        for dir_key in [
-            k
-            for k in self._children
-            if under_path(k, vfs_path)
-            and not any(under_path(k, p) for p in excluded)
-        ]:
-            self._children.pop(dir_key, None)
-            self._fresh.pop(dir_key, None)
-            self._dropped.pop(dir_key, None)
-            self._unsorted.discard(dir_key)
-            self._folder_flags.pop(dir_key, None)
-        for exp_key in [
-            k
-            for k in self._expiry
-            if under_path(k, vfs_path)
-            and not any(under_path(k, p) for p in excluded)
-        ]:
-            self._expiry.pop(exp_key, None)
-            self._partial.discard(exp_key)
-            self._windows.discard(exp_key)
-            self._versions.pop(exp_key, None)
+            for key in list(filter(matches, self._tombstones)):
+                del self._tombstones[key]
+        for key in list(filter(matches, self._entries)):
+            del self._entries[key]
+        for key in list(filter(matches, self._children)):
+            self._drop_listing(key)
 
     async def invalidate(self) -> None:
         self._observation += 1
         past = datetime.fromtimestamp(
             self.clock.now(), timezone.utc
         ) - timedelta(seconds=1)
-        for key in list(self._expiry):
+        for key in self._expiry:
             self._expiry[key] = past
 
     async def clear(self) -> None:
@@ -584,7 +552,6 @@ class RAMIndexCacheStore(IndexCacheStore, KeyLockMixin):
         self._dropped.clear()
         self._unsorted.clear()
         self._versions.clear()
-        self._clear_locks()
 
 
 class ListingCheckStore(RAMIndexCacheStore):

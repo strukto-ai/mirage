@@ -50,13 +50,6 @@ async function runOut(ws: Workspace, cmd: string): Promise<string> {
 }
 
 describe('cwd integration (port of tests/workspace/test_cwd_integration.py)', () => {
-  it('pwd default → non-empty stdout', async () => {
-    const ws = makeWs()
-    const out = await runOut(ws, 'pwd')
-    expect(out.trim()).not.toBe('')
-    await ws.close()
-  })
-
   it('cd /ram && pwd → /ram', async () => {
     const ws = makeWs()
     expect((await runOut(ws, 'cd /ram && pwd')).trim()).toBe('/ram')

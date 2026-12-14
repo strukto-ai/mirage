@@ -16,7 +16,7 @@ import asyncio
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Mapping
 
-from mirage.concurrency.limiter import settle
+from mirage.concurrency.limiter import bounded_map, settle
 from mirage.workspace.record.types import (
     RecordBulkReader,
     RecordBulkWriter,
@@ -25,6 +25,8 @@ from mirage.workspace.record.types import (
 )
 
 NodeFields = dict[str, str | int | float | None]
+
+FALLBACK_WORKERS = 16
 
 
 class NamespaceStore(ABC):
@@ -140,12 +142,10 @@ class RecordNamespaceStore(NamespaceStore):
             entries = await self._records.get_all()
             return {name: fields for name, (fields, _) in entries.items()}
         names = await self._records.list_names()
-        records = await asyncio.gather(
-            *(self._records.get(name) for name in names)
-        )
+        records = await bounded_map(names, self._records.get, FALLBACK_WORKERS)
         return {
             name: fields
-            for name, (fields, _) in zip(names, records)
+            for name, (fields, _) in zip(names, records, strict=True)
             if fields is not None
         }
 
@@ -174,12 +174,17 @@ class RecordNamespaceStore(NamespaceStore):
         if isinstance(self._records, RecordBulkWriter):
             await self.set_many(entries)
             return
-        writes = asyncio.gather(
-            *(
-                self._records.put(key, fields)
-                for key, fields in entries.items()
-            ),
-            return_exceptions=True,
+
+        # A restore attempts every record, even if a sibling write fails.
+        async def put(item: tuple[str, RecordFields]) -> BaseException | None:
+            try:
+                await self._records.put(*item)
+            except (Exception, asyncio.CancelledError) as exc:
+                return exc
+            return None
+
+        writes = asyncio.create_task(
+            bounded_map(list(entries.items()), put, FALLBACK_WORKERS)
         )
         try:
             results = await asyncio.shield(writes)
@@ -187,7 +192,7 @@ class RecordNamespaceStore(NamespaceStore):
             await settle(writes)
             raise
         for result in results:
-            if isinstance(result, BaseException):
+            if result is not None:
                 raise result
 
     async def clear(self) -> None:

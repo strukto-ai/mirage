@@ -1,6 +1,7 @@
 mod common;
 
 use common::{ALLOCATED, ALLOCATION_CALLS, LARGEST_REALLOC, LIVE, PEAK};
+use mirage_rs::workspace::executor::builtin::{read_counted, read_fields, read_text};
 use std::sync::atomic::Ordering;
 
 fn short_record_allocations(config: &[u8], data: &[u8], expected: &[u8]) -> usize {
@@ -30,7 +31,7 @@ fn short_record_allocations(config: &[u8], data: &[u8], expected: &[u8]) -> usiz
     calls
 }
 
-fn filter_memory(kind: &str, config: &[u8], begin: &[u8], chunk: &[u8], bytes: usize) {
+fn filter_memory(kind: &str, config: &[u8], begin: &[u8], chunk: &[u8], bytes: usize) -> usize {
     let mut stream = mirage_rs::open(kind, config).unwrap();
     if kind != "cat" {
         stream.begin(begin).unwrap();
@@ -38,6 +39,7 @@ fn filter_memory(kind: &str, config: &[u8], begin: &[u8], chunk: &[u8], bytes: u
     let mut out = Vec::new();
     let baseline = LIVE.load(Ordering::Relaxed);
     PEAK.store(baseline, Ordering::Relaxed);
+    ALLOCATED.store(0, Ordering::Relaxed);
     for _ in 0..bytes / chunk.len() {
         out.clear();
         stream.feed(chunk, &mut out).unwrap();
@@ -58,10 +60,19 @@ fn filter_memory(kind: &str, config: &[u8], begin: &[u8], chunk: &[u8], bytes: u
         "{kind} retained {peak} live bytes while processing {bytes} input bytes",
     );
     assert_eq!(stream.status(), 0);
+    ALLOCATED.load(Ordering::Relaxed)
 }
 
 #[test]
 fn short_records_bound_allocation_volume_and_live_input() {
+    {
+        let line = vec![b'x'; 1 << 20];
+        ALLOCATED.store(0, Ordering::Relaxed);
+        assert_eq!(read_counted(&line, false), (line.len(), false));
+        assert_eq!(read_text(&line, false), line);
+        assert_eq!(read_fields(&line, b" \t\n", 2, false)[0], line);
+        assert!(ALLOCATED.load(Ordering::Relaxed) <= 2 * line.len() + 1024);
+    }
     diff_releases_finished_inputs();
     comparison_rows_stay_bounded();
     checksum_lists_stay_bounded();
@@ -83,6 +94,24 @@ fn short_records_bound_allocation_volume_and_live_input() {
     let rows = row.repeat(16);
     let unended = vec![255; 16 * 1024];
     for bytes in [4 * 1024 * 1024, 64 * 1024 * 1024] {
+        filter_memory(
+            "grep",
+            br#"{"patterns":["absent"],"syntax":"fixed","count":true,"invert":true}"#,
+            br#"{"label":"f"}"#,
+            &unended,
+            bytes,
+        );
+        let allocated = filter_memory(
+            "rg",
+            br#"{"pattern":"theta","fixed_string":true,"count_only":true}"#,
+            br#"{"binary_mode":"text"}"#,
+            &rows,
+            bytes,
+        );
+        assert!(
+            allocated < 1024 * 1024,
+            "rg allocated {allocated} bytes on {bytes} bytes"
+        );
         filter_memory("cat", br#"{"number_lines":true}"#, b"{}", &rows, bytes);
         filter_memory(
             "cat",
@@ -91,12 +120,16 @@ fn short_records_bound_allocation_volume_and_live_input() {
             &unended,
             bytes,
         );
-        filter_memory(
+        let allocated = filter_memory(
             "grep",
             br#"{"patterns":["theta"],"syntax":"basic","count":true}"#,
             br#"{"label":"f"}"#,
             &rows,
             bytes,
+        );
+        assert!(
+            allocated < rows.len(),
+            "grep allocated {allocated} bytes for complete records"
         );
         for mode in ["convert", "quit"] {
             let begin = format!(r#"{{"binary_mode":"{mode}","encoding":"windows-1252"}}"#);

@@ -19,9 +19,7 @@ const FIXTURE = 'unit'
 export const GUILD = '111'
 export const GUILD_DIR = 'My Server__111'
 export const GENERAL = '211'
-export const RANDOM = '212'
 export const ALICE = '311'
-export const BOB = '312'
 // general's day of two messages: hello, then files with kept.txt and a
 // tombstoned attachment.
 export const DAY = '2024-01-15'

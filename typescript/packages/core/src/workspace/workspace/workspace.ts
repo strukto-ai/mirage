@@ -47,6 +47,7 @@ import type { Line, LineState } from '../../execution/line/types.ts'
 import { IOConfig } from '../../io/config.ts'
 import { MAX_BODY_BYTES, MAX_MEMORY, MemoryBudget } from '../../io/memory.ts'
 import { networkRule, type NetworkSetting, runWithNetwork, sameNetwork } from '../../io/network.ts'
+import { YieldBudget } from '../../io/yield_budget.ts'
 import { HISTFILESIZE } from '../../core/history/constants.ts'
 import { EVENT_COMMAND, EVENT_RESULT, EVENT_VFS } from '../../observe/log_entry.ts'
 import { Observer } from '../../observe/observer.ts'
@@ -146,7 +147,7 @@ import {
   underCeiling,
   WritePolicy,
 } from '../../types.ts'
-import { abortable } from '../../utils/abort.ts'
+import { abortable, makeAbortError } from '../../utils/abort.ts'
 import { asyncContextIsolatesTasks } from '../../utils/async_context.ts'
 import {
   type Clock,
@@ -341,6 +342,7 @@ export class Workspace {
   private closed = false
   readonly documents: Documents
   private readonly lineLock = new KeyLock()
+  private readonly lineBudget = new YieldBudget()
   private readonly lineStops = new Map<
     AbortController,
     { sessionId: string | undefined; ended: Promise<void> }
@@ -3149,6 +3151,13 @@ export class Workspace {
       return await this.lineLock.withLock(
         key,
         async () => {
+          // Consecutive short lines can otherwise stay in microtasks forever,
+          // keeping each line's weak signal references alive until the next turn.
+          const turn = this.lineBudget.run()
+          if (turn !== undefined) {
+            await turn
+            if (signal?.aborted) throw makeAbortError(signal)
+          }
           if (this.isShuttingDown()) throw new Error('Workspace is closed')
           return run()
         },

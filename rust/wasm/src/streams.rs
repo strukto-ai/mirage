@@ -256,11 +256,9 @@ pub extern "C" fn mirage_rs_request(handle: u32) -> i32 {
     with_slot(handle, -1, |slot| {
         slot.out.clear();
         mirage_rs::release_capacity(&mut slot.out);
-        let mut data = Vec::new();
-        match slot.stream.request(&mut data) {
+        match slot.stream.request(&mut slot.out) {
             Some(header) => {
-                data.extend_from_slice(&header);
-                slot.out = data;
+                slot.out.extend_from_slice(&header);
                 i32::try_from(header.len()).unwrap_or(-1)
             }
             None => -1,

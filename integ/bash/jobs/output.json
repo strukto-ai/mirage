@@ -594,6 +594,41 @@
         "stdout": "a\nb\nc\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "job_printf_after_many_foreground_statements",
+      "seq": 513117,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(i=0; while [ \"$i\" -lt 500 ]; do i=$((i+1)); done; printf '%s\\n' ready; { for j in {1..16}; do printf '%s ' \"$j\"; done; } & wait \"$!\"; printf '%s\\n' \"$i\")",
+      "expect": {
+        "exit": 0,
+        "stdout": "ready\n1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 500\n",
+        "stderr": ""
+      }
     }
   ]
 }

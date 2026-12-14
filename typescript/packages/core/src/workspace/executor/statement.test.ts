@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { ExecutionFrame } from '../frame.ts'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { IOResult } from '../../io/types.ts'
 import { SessionState } from '../session/session.ts'
@@ -160,6 +160,20 @@ describe('errexitActs', () => {
     })
     expect(errexitActs(node, 1, session)).toBe(true)
   })
+})
+
+it('skips job output holds when statements have no late output', async () => {
+  const session = new SessionState({ sessionId: 't' })
+  const jobs = session.tty.jobs
+  const hold = vi.spyOn(jobs, 'holdUntil')
+  const merged = new IOResult()
+  for (let i = 0; i < 32; i++) {
+    const recorder = new Recorder()
+    const leave = recordJobs(session, recorder)
+    await landLate(recorder, leave, null, null, [], merged)
+  }
+  expect(jobs.recorder).toBeNull()
+  expect(hold).not.toHaveBeenCalled()
 })
 
 it('lands a job write made before its statement landed after the statement', async () => {

@@ -35,10 +35,10 @@ export async function rmdir(accessor: RedisAccessor, path: PathSpec): Promise<vo
   const store = accessor.store
   if (!(await store.hasDir(p))) throw await lookupError(store, path, p)
   const prefix = `${rstripSlash(p)}/`
-  const files = await store.listFiles()
-  const dirs = await store.listDirs()
-  const candidates = [...files, ...dirs]
-  if (candidates.some((k) => k !== p && k.startsWith(prefix))) throw enotempty(path)
+  if ((await store.listFiles(prefix)).some((k) => k !== p)) throw enotempty(path)
+  for (const key of await store.listDirs()) {
+    if (key !== p && key.startsWith(prefix)) throw enotempty(path)
+  }
   await store.removeDir(p)
   // A child written after the listing keeps the directory: ENOTEMPTY, and
   // its entry goes back.

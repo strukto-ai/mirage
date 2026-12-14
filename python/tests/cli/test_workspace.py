@@ -13,10 +13,11 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+import tempfile
 import threading
 import uuid
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -123,23 +124,10 @@ def test_create_validates_the_document_it_sends(tmp_path, monkeypatch):
     assert reads == [path]
 
 
-class _FakeResponse:
-    def __init__(self, status_code: int, content: bytes) -> None:
-        self.status_code = status_code
-        self.content = content
-
-    @property
-    def text(self) -> str:
-        return self.content.decode()
-
-    def json(self) -> Any:
-        return json.loads(self.content)
-
-
 class _FakeClient:
-    def __init__(self, answer: _FakeResponse) -> None:
+    def __init__(self, answer: httpx.Response) -> None:
         self.answer = answer
-        self.answers: dict[str, _FakeResponse] = {}
+        self.answers: dict[str, httpx.Response] = {}
         self.before: Callable[[str], None] | None = None
         self.settings = DaemonSettings()
         self.calls: list[tuple[str, str, dict[str, Any]]] = []
@@ -152,6 +140,9 @@ class _FakeClient:
 
     def ensure_running(self, allow_spawn: bool = True) -> None:
         return None
+
+    def stream(self, method, path, **kwargs):
+        return closing(self.request(method, path, **kwargs))
 
     def request(self, method: str, path: str, **kwargs: Any):
         files = kwargs.get("files")
@@ -175,7 +166,7 @@ class _FakeClient:
 @pytest.fixture()
 def fake(monkeypatch):
     detail = b'{"id": "w2", "mounts": [], "sessions": [], "created_at": 0}'
-    client = _FakeClient(_FakeResponse(201, detail))
+    client = _FakeClient(httpx.Response(201, content=detail))
     monkeypatch.setattr(workspace_cli, "make_client", lambda: client)
     return client
 
@@ -184,17 +175,64 @@ def _invoke(*args: str):
     return CliRunner().invoke(workspace_cli.app, list(args))
 
 
-def test_snapshot_writes_the_answered_tar_here(fake, tmp_path):
-    fake.answer = _FakeResponse(200, b"TAR")
+@pytest.mark.parametrize("existing", [False, True])
+def test_snapshot_writes_the_answered_tar_here(
+    fake, tmp_path, existing, monkeypatch
+):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "missing"))
+    fake.answer = httpx.Response(200, content=iter([b"T", b"A\x00R"]))
     out = tmp_path / "w.tar"
+    if existing:
+        out.write_bytes(b"old snapshot")
+        out.chmod(0o600)
+        (tmp_path / "alias").hardlink_to(out)
     result = _invoke("snapshot", "w", str(out))
-    assert result.exit_code == 0, result.output
-    assert out.read_bytes() == b"TAR"
+    assert result.exit_code == 0, result.exception
+    assert out.read_bytes() == b"TA\x00R"
+    if existing:
+        assert out.samefile(tmp_path / "alias")
+        assert out.stat().st_mode & 0o777 == 0o600
+    assert json.loads(result.output)["size"] == 4
     assert fake.calls[0][:2] == ("GET", "/v1/workspaces/w/snapshot")
 
 
+def test_snapshot_follows_a_link_in_a_read_only_directory(fake, tmp_path):
+    fake.answer = httpx.Response(200, content=b"TAR")
+    out = tmp_path / "w.tar"
+    alias = tmp_path / "alias"
+    out.write_bytes(b"old")
+    alias.symlink_to(out)
+    tmp_path.chmod(0o500)
+    try:
+        result = _invoke("snapshot", "w", str(alias))
+        assert result.exit_code == 0, result.exception
+        assert alias.is_symlink()
+        assert out.read_bytes() == b"TAR"
+    finally:
+        tmp_path.chmod(0o700)
+
+
+def test_snapshot_keeps_previous_output_on_disconnect(fake, tmp_path):
+    out = tmp_path / "w.tar"
+    out.write_bytes(b"original")
+
+    def interrupted():
+        yield b"partial"
+        assert out.read_bytes() == b"original"
+        raise httpx.ReadError("disconnected")
+
+    fake.answer = httpx.Response(200, content=interrupted())
+    result = _invoke("snapshot", "w", str(out))
+    assert isinstance(result.exception, httpx.ReadError)
+    assert out.read_bytes() == b"original"
+    assert list(tmp_path.iterdir()) == [out]
+    assert fake.answer.is_closed
+
+
 def test_snapshot_with_a_key_goes_to_the_store(fake):
-    fake.answer = _FakeResponse(200, b'{"id": "w", "key": "a.tar", "size": 3}')
+    fake.answer = httpx.Response(
+        200, json={"id": "w", "key": "a.tar", "size": 3}
+    )
     result = _invoke("snapshot", "w", "--key", "a.tar")
     assert result.exit_code == 0, result.output
     method, path, kwargs = fake.calls[0]
@@ -271,7 +309,7 @@ def test_an_explained_create_reads_as_its_verdict_and_answers():
 
 
 def test_logs_queries_and_preserves_json_page(fake):
-    fake.answer = _FakeResponse(200, b'{"items": [], "next": null}')
+    fake.answer = httpx.Response(200, json={"items": [], "next": None})
     result = _invoke(
         "logs", "-w", "w", "-s", "s1", "--limit", "2", "--after", "cursor"
     )
@@ -319,13 +357,8 @@ def test_logs_terminal_rows_and_cursor():
     assert _format_logs({"items": [], "next": None}) == "No logs."
 
 
-def test_logs_jsonl_streams_without_json_wrapping(fake, monkeypatch):
-    @contextmanager
-    def stream(method, path, **kwargs):
-        fake.calls.append((method, path, kwargs))
-        yield httpx.Response(200, content=b'{"command":"echo hi"}\n')
-
-    monkeypatch.setattr(fake, "stream", stream, raising=False)
+def test_logs_jsonl_streams_without_json_wrapping(fake):
+    fake.answer = httpx.Response(200, content=b'{"command":"echo hi"}\n')
     result = _invoke("logs", "-w", "w", "--jsonl", "--session", "s1")
     assert result.exit_code == 0, result.exception
     assert result.output == '{"command":"echo hi"}\n'
@@ -426,7 +459,7 @@ def test_create_sends_a_policy_name_as_written(fake, tmp_path):
 
 @pytest.mark.parametrize("verb", ["stop", "start"])
 def test_stop_and_start_post_to_the_workspace(fake, verb):
-    fake.answer = _FakeResponse(200, b'{"id": "w", "status": "stopped"}')
+    fake.answer = httpx.Response(200, json={"id": "w", "status": "stopped"})
     result = _invoke(verb, "w")
     assert result.exit_code == 0, result.output
     assert fake.calls[0][:2] == ("POST", f"/v1/workspaces/w/{verb}")
@@ -434,7 +467,7 @@ def test_stop_and_start_post_to_the_workspace(fake, verb):
 
 def test_delete_names_the_workspace_when_the_answer_has_no_body(fake):
     # A delete answers 204 with no body.
-    fake.answer = _FakeResponse(204, b"")
+    fake.answer = httpx.Response(204)
     result = _invoke("delete", "my-ws")
     assert result.exit_code == 0, result.output
     assert fake.calls[0][:2] == ("DELETE", "/v1/workspaces/my-ws")
@@ -442,10 +475,10 @@ def test_delete_names_the_workspace_when_the_answer_has_no_body(fake):
 
 
 def test_delete_goes_on_past_a_failure_and_exits_2(fake):
-    fake.answer = _FakeResponse(204, b"")
-    fake.answers["/v1/workspaces/missing"] = _FakeResponse(
+    fake.answer = httpx.Response(204)
+    fake.answers["/v1/workspaces/missing"] = httpx.Response(
         404,
-        b'{"error": {"code": "not_found", "message": "no workspace missing"}}',
+        content=b'{"error": {"code": "not_found", "message": "no workspace missing"}}',
     )
     result = CliRunner().invoke(
         workspace_cli.app, ["delete", "a", "missing", "b"]
@@ -461,9 +494,9 @@ def test_delete_goes_on_past_a_failure_and_exits_2(fake):
 
 
 def test_delete_goes_on_past_a_dropped_connection(fake):
-    fake.answer = _FakeResponse(204, b"")
-    fake.answers["/v1/workspaces/proxied"] = _FakeResponse(
-        200, b"<html>ok</html>"
+    fake.answer = httpx.Response(204)
+    fake.answers["/v1/workspaces/proxied"] = httpx.Response(
+        200, content=b"<html>ok</html>"
     )
     result = CliRunner().invoke(
         workspace_cli.app, ["delete", "a", "dropped", "proxied", "b"]
@@ -568,7 +601,7 @@ def test_close_cancel_and_kill_are_not_workspace_commands(fake, gone):
 def test_a_record_list_asks_for_what_its_options_name(
     fake, args, path, params
 ):
-    fake.answer = _FakeResponse(200, b'{"items": []}')
+    fake.answer = httpx.Response(200, json={"items": []})
     result = _invoke(*args)
     assert result.exit_code == 0, result.output
     method, called, kwargs = fake.calls[0]
@@ -588,14 +621,14 @@ def test_a_record_list_asks_for_what_its_options_name(
 )
 def test_a_list_prints_the_items_it_was_answered(fake, args):
     rows = [{"id": "a", "state": "running"}]
-    fake.answer = _FakeResponse(200, json.dumps({"items": rows}).encode())
+    fake.answer = httpx.Response(200, json={"items": rows})
     result = _invoke(*args)
     assert result.exit_code == 0, result.output
     assert json.loads(result.output) == rows
 
 
 def test_a_list_answered_without_items_fails(fake):
-    fake.answer = _FakeResponse(200, b"[]")
+    fake.answer = httpx.Response(200, json=[])
     result = _invoke("list-lines", "-w", "w")
     assert result.exit_code == 2
     assert "the server answered no list" in result.output
@@ -606,7 +639,7 @@ def test_a_list_answered_without_items_fails(fake):
 )
 def test_a_record_list_reads_the_current_workspace(fake, monkeypatch, verb):
     monkeypatch.setenv("MIRAGE_WORKSPACE", "cur")
-    fake.answer = _FakeResponse(200, b'{"items": []}')
+    fake.answer = httpx.Response(200, json={"items": []})
     result = _invoke(verb)
     assert result.exit_code == 0, result.output
     assert fake.calls[0][1].startswith("/v1/workspaces/cur/")
@@ -775,7 +808,7 @@ class _Routes(_FakeClient):
     Markdown, anything else as JSON) and 404s the rest."""
 
     def __init__(self) -> None:
-        super().__init__(_FakeResponse(200, b""))
+        super().__init__(httpx.Response(200))
 
     def request(self, method: str, path: str, **kwargs: Any):
         self.calls.append((method, path, kwargs))
@@ -879,18 +912,14 @@ def test_vfs_md_and_skill_md_print_expose_or_refuse(routes):
     assert _invoke("skill-md", "nope").exit_code == 2
 
 
-def test_a_snapshot_or_jsonl_error_answer_exits_2(fake, tmp_path, monkeypatch):
+def test_a_snapshot_or_jsonl_error_answer_exits_2(fake, tmp_path):
     fake.answer = httpx.Response(404, json={"error": {"message": "gone"}})
     out = tmp_path / "w.tar"
     snap = _invoke("snapshot", "w", str(out))
     assert (snap.exit_code, out.exists()) == (2, False)
     assert "gone" in snap.output
 
-    @contextmanager
-    def stream(method, path, **kwargs):
-        yield httpx.Response(500, json={"error": {"message": "broke"}})
-
-    monkeypatch.setattr(fake, "stream", stream, raising=False)
+    fake.answer = httpx.Response(500, json={"error": {"message": "broke"}})
     logs = _invoke("logs", "-w", "w", "--jsonl")
     assert logs.exit_code == 2
     assert "broke" in logs.output
@@ -973,8 +1002,10 @@ def test_asks_and_lines_read_as_tables():
 
 
 def test_delete_reports_a_redirect_and_a_login_error_as_failures(fake):
-    fake.answer = _FakeResponse(204, b"")
-    fake.answers["/v1/workspaces/moved"] = _FakeResponse(302, b"<html></html>")
+    fake.answer = httpx.Response(204)
+    fake.answers["/v1/workspaces/moved"] = httpx.Response(
+        302, content=b"<html></html>"
+    )
 
     def refuse(path: str) -> None:
         if path.endswith("/expired"):
@@ -992,7 +1023,7 @@ def test_delete_reports_a_redirect_and_a_login_error_as_failures(fake):
 
 
 def test_delete_sends_ten_at_once_and_keeps_the_given_order(fake):
-    fake.answer = _FakeResponse(204, b"")
+    fake.answer = httpx.Response(204)
     ids = [f"w{i}" for i in range(12)]
     ten_in_flight = threading.Barrier(workspace_cli.DELETE_CONCURRENCY)
     last_sent = threading.Event()

@@ -247,11 +247,12 @@ async def _read_counted(
         held += len(data)
         check_memory(held)
         piece = decode_text(data)
-        n, escaped = Shell.read_counted(piece, escaped)
         text += piece
+        # The iterator already counted the characters up to the delimiter.
+        if not complete or (not escaped and "\\" not in piece):
+            return text, complete
+        n, escaped = Shell.read_counted(piece, escaped)
         got += n
-        if not complete:
-            return text, False
         if len(piece) < want:
             if not escaped or delim is None:
                 return text, True
@@ -451,18 +452,19 @@ async def handle_read(
                 ExecutionNode(command="read", exit_code=code),
             )
         line, complete = got
-    ifs = visible_env(session).get("IFS", " \t\n")
-    whole = Shell.read_text(line, raw)
+    # With no name the line goes to REPLY whole, its blanks kept.
+    if exact is not None or (array_name is None and not parse.operands):
+        whole = line if raw or "\\" not in line else Shell.read_text(line, raw)
+        parts = [] if array_name is not None and not whole else [whole]
+    else:
+        ifs = visible_env(session).get("IFS", " \t\n")
+        slots = 0 if array_name is not None else len(variables)
+        parts = Shell.read_fields(line, ifs, slots, raw)
     if array_name is not None:
-        parts = (
-            [] if exact is not None else Shell.read_fields(line, ifs, 0, raw)
-        )
-        if exact is not None and whole:
-            parts = [whole]
         if view.is_readonly(array_name):
             return readonly_refusal("read", array_name)
         try:
-            await view.set(array_name, make_array(list(parts)))
+            await view.set(array_name, make_array(parts))
         except PolicyDenied as exc:
             return refusal("read", exc)
         code = 0 if complete else 1
@@ -471,11 +473,6 @@ async def handle_read(
             IOResult(exit_code=code),
             ExecutionNode(command="read", exit_code=code),
         )
-    # With no name the line goes to REPLY whole, its blanks kept.
-    if exact is not None or not parse.operands:
-        parts = [whole]
-    else:
-        parts = Shell.read_fields(line, ifs, len(variables), raw)
     for i, var in enumerate(variables):
         if TARGET_RE.match(var) is None:
             # bash stops at the first name it cannot assign, the ones

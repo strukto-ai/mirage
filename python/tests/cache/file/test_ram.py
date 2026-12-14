@@ -15,74 +15,127 @@
 import asyncio
 import hashlib
 import json
-from collections.abc import Coroutine
 
 import pytest
 
+from mirage.cache.file.entry import CacheEntry
 from mirage.cache.file.ram import RAMFileCacheStore
+from mirage.concurrency.limiter import owned_task
+from mirage.io.yield_budget import YieldBudget
 from mirage.utils.clock import ManualClock
 from mirage.workspace.snapshot.keys import CacheKey
 from mirage.workspace.snapshot.state import _restore_cache
 
 
 @pytest.mark.asyncio
-async def test_data_stored_in_store_files():
-    cache = RAMFileCacheStore(cache_limit="1MB")
-    await cache.set("/f.txt", b"hello")
-    assert cache._store.files["/f.txt"] == b"hello"
+async def test_cold_misses_leave_no_locks_and_wait_for_a_queued_write():
+    cache = RAMFileCacheStore()
+    for i in range(100):
+        assert await cache.get(f"/missing/{i}") is None
+    assert not cache._key_locks
+    async with cache._key_lock.with_lock("/a"):
+        writer = owned_task(cache.set("/a", b"data"))
+        reader = owned_task(cache.get("/a"))
+        assert not reader.done()
+    await writer
+    assert await reader == b"data"
 
 
 @pytest.mark.asyncio
-async def test_entry_stored_in_entries():
-    cache = RAMFileCacheStore(cache_limit="1MB")
-    await cache.set("/f.txt", b"hello")
-    entry = cache._entries["/f.txt"]
-    assert entry.size == 5
-
-
-@pytest.mark.asyncio
-async def test_remove_cleans_store():
-    cache = RAMFileCacheStore(cache_limit="1MB")
-    await cache.set("/f.txt", b"data")
-    assert "/f.txt" in cache._store.files
-    await cache.remove("/f.txt")
-    assert "/f.txt" not in cache._store.files
-    assert "/f.txt" not in cache._entries
-
-
-@pytest.mark.asyncio
-async def test_clear_empties_store():
-    cache = RAMFileCacheStore(cache_limit="1MB")
-    await cache.set("/a", b"aaa")
-    await cache.set("/b", b"bbb")
-    await cache.clear()
-    assert len(cache._store.files) == 0
-    assert len(cache._entries) == 0
-
-
-@pytest.mark.asyncio
-async def test_locks_cleaned_after_remove():
-    cache = RAMFileCacheStore(cache_limit="1MB")
+@pytest.mark.parametrize("clear", [False, True], ids=["remove", "clear"])
+async def test_removal_releases_bytes_metadata_and_locks(clear):
+    cache = RAMFileCacheStore()
     await cache.set("/a", b"data")
-    await cache.remove("/a")
-    assert "/a" not in cache._key_locks
+    assert cache._store.files["/a"] == b"data"
+    assert cache._entries["/a"].size == 4
+    if clear:
+        await cache.set("/b", b"more")
+        await cache.clear()
+    else:
+        await cache.remove("/a")
+    assert not cache._store.files
+    assert not cache._entries
+    assert not cache._key_locks
+    assert cache.cache_size == 0
 
 
 @pytest.mark.asyncio
-async def test_locks_cleaned_after_clear():
-    cache = RAMFileCacheStore(cache_limit="1MB")
-    await cache.set("/a", b"aaa")
-    await cache.set("/b", b"bbb")
-    await cache.clear()
-    assert len(cache._key_locks) == 0
+async def test_eviction_rechecks_the_oldest_key_after_a_queued_read():
+    cache = RAMFileCacheStore(cache_limit=3)
+    for key in ("/a", "/b", "/c"):
+        await cache.set(key, b"x")
+    async with cache._key_lock.with_lock("/a"):
+        read = owned_task(cache.get("/a"))
+        write = owned_task(cache.set("/d", b"yy"))
+        assert not write.done()
+    assert await read == b"x"
+    await write
+    assert await cache.sizes(["/a", "/b", "/c", "/d"]) == [1, None, None, 2]
+    assert cache.cache_size == 3
+    assert not cache._key_locks
 
 
 @pytest.mark.asyncio
-async def test_locks_cleaned_after_eviction():
-    cache = RAMFileCacheStore(cache_limit=100)
-    await cache.set("/a", b"x" * 60)
-    await cache.set("/b", b"y" * 60)
-    assert "/a" not in cache._key_locks
+@pytest.mark.parametrize("operation", ["read", "old", "new"])
+async def test_unchanged_entries_do_not_join_a_pending_eviction(operation):
+    cache = RAMFileCacheStore(cache_limit=5)
+    await cache.set("/a", b"a")
+    await cache.keep_fingerprints({"/v": "v"})
+    await cache.set("/x", b"x", fingerprint="new")
+    async with cache._key_lock.with_lock("/a"):
+        write = owned_task(cache.set("/b", b"b"))
+        assert not write.done()
+        pending = (
+            owned_task(cache.get("/v"))
+            if operation == "read"
+            else owned_task(cache.keep_fingerprints({"/x": operation}))
+        )
+        pending.cancel()
+    await write
+    assert await cache.fingerprints(["/v", "/x"]) == ["v", "new"]
+    assert await cache.get("/x") == b"x"
+    assert await pending is None
+
+
+@pytest.mark.asyncio
+async def test_a_restore_ignores_invalid_sizes_before_replacing_bytes():
+    cache = RAMFileCacheStore(cache_limit=2)
+    await cache.set("/a", b"a")
+    for size in (-1, 0, 2):
+        cache.load_entry("/a", b"x", CacheEntry(size=size, cached_at=0))
+    assert await cache.get("/a") == b"a"
+    assert cache.cache_size == 1
+
+
+@pytest.mark.asyncio
+async def test_bulk_eviction_rechecks_capacity_after_yielding(monkeypatch):
+    cache = RAMFileCacheStore(cache_limit=1024)
+    for i in range(1024):
+        await cache.set(str(i), b"x")
+
+    async def replace(_budget):
+        await cache.clear()
+        await cache.set("replacement", b"y")
+
+    monkeypatch.setattr(YieldBudget, "run", replace)
+    await cache.set("large", bytes(1024))
+    assert await cache.get("replacement") == b"y"
+    assert cache.cache_size == 1
+
+
+@pytest.mark.asyncio
+async def test_cancelled_eviction_leaves_the_cache_within_its_limit():
+    cache = RAMFileCacheStore(cache_limit=1)
+    await cache.set("/a", b"x")
+    async with cache._key_lock.with_lock("/a"):
+        write = owned_task(cache.set("/b", b"y"))
+        assert not write.done()
+        write.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await write
+    assert cache.cache_size == 1
+    assert await cache.sizes(["/a", "/b"]) == [1, None]
+    assert not cache._key_locks
 
 
 @pytest.mark.asyncio
@@ -126,44 +179,32 @@ async def test_a_cancelled_write_keeps_the_previous_entry(operation):
     # else covers `_invalidation.leave` surviving a cancellation.
     cache = RAMFileCacheStore(cache_limit="64MB")
     await cache.set("/file", b"old", fingerprint="etag-old")
-    lock = cache._lock_for("/file")
-    await lock.acquire()
-    try:
-        with pytest.raises(asyncio.TimeoutError):
-            await asyncio.wait_for(_fill(cache, operation, "/file"), 0.02)
-    finally:
-        lock.release()
+    async with cache._key_lock.with_lock("/file"):
+        pending = owned_task(_fill(cache, operation, "/file"))
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
     assert await cache.get("/file") == b"old"
     assert cache.cache_size == 3
     assert await cache.is_fresh("/file", "etag-old")
     assert cache._invalidation._writers == {}
 
 
-def _fill(
-    cache: RAMFileCacheStore, operation: str, key: str
-) -> Coroutine[None, None, bool | None]:
+async def _fill(cache: RAMFileCacheStore, operation: str, key: str) -> None:
     if operation == "keep_fingerprints":
-        return cache.keep_fingerprints({key: "v1"})
-    return getattr(cache, operation)(key, b"x")
+        await cache.keep_fingerprints({key: "v1"})
+    else:
+        await cache.set(key, b"x")
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("operation", ["set", "keep_fingerprints"])
 async def test_clear_while_a_writer_is_parked_discards_its_write(operation):
     cache = RAMFileCacheStore()
-    lock = cache._lock_for("/large")
-    await lock.acquire()
-    pending = asyncio.create_task(_fill(cache, operation, "/large"))
-    clearing: asyncio.Task[None] | None = None
-    try:
-        await asyncio.sleep(0.01)
-        # `clear` bumps the epoch synchronously, before its first await, so
-        # the parked writer sees it the moment it is granted the lock.
-        clearing = asyncio.create_task(cache.clear())
-        await asyncio.sleep(0.01)
-    finally:
-        lock.release()
-    await asyncio.gather(pending, clearing)
+    async with cache._key_lock.with_lock("/large"):
+        pending = owned_task(_fill(cache, operation, "/large"))
+        await cache.clear()
+    await pending
     assert await cache.get("/large") is None
     assert (await cache.fingerprints(["/large"]))[0] is None
     assert cache.cache_size == 0
@@ -172,79 +213,33 @@ async def test_clear_while_a_writer_is_parked_discards_its_write(operation):
 @pytest.mark.asyncio
 async def test_a_subtree_removal_while_a_writer_is_parked_discards_its_write():
     cache = RAMFileCacheStore()
-    lock = cache._lock_for("/d/large")
-    await lock.acquire()
-    pending = asyncio.create_task(cache.set("/d/large", b"x"))
-    evicting: asyncio.Task[None] | None = None
-    try:
-        await asyncio.sleep(0.01)
-        evicting = asyncio.create_task(cache.remove("/d", subtree=True))
-        await asyncio.sleep(0.01)
-    finally:
-        lock.release()
-    await asyncio.gather(pending, evicting)
+    async with cache._key_lock.with_lock("/d/large"):
+        pending = owned_task(cache.set("/d/large", b"x"))
+        await cache.remove("/d", subtree=True)
+    await pending
     assert await cache.get("/d/large") is None
 
 
 @pytest.mark.asyncio
 async def test_a_writer_queued_behind_a_removal_of_its_key_is_discarded():
-    # The per-key counter as `remove` advances it, under the key's lock:
-    # the clear case above bumps the store-wide epoch instead. The second writer holds
-    # bytes read before the removal, so it must not repopulate the key that
-    # was just dropped.
-    #
-    # A sleep after *each* task, not just at the end: `remove` finishes by
-    # dropping the key's lock (`_discard_lock`), so a writer that had not yet
-    # reached `_lock_for` would take a fresh lock, never queue behind the
-    # removal, and the assertion would hold for the wrong reason.
     cache = RAMFileCacheStore()
-    lock = cache._lock_for("/large")
-    await lock.acquire()
-    first = asyncio.create_task(cache.set("/large", b"x"))
-    await asyncio.sleep(0.01)
-    removal = asyncio.create_task(cache.remove("/large"))
-    await asyncio.sleep(0.01)
-    second = asyncio.create_task(cache.set("/large", b"y"))
-    await asyncio.sleep(0.01)
-    lock.release()
+    async with cache._key_lock.with_lock("/large"):
+        first = owned_task(cache.set("/large", b"x"))
+        removal = owned_task(cache.remove("/large"))
+        second = owned_task(cache.set("/large", b"y"))
     await asyncio.gather(first, removal, second)
     assert await cache.get("/large") is None
 
 
 @pytest.mark.asyncio
-async def test_a_parked_fill_survives_the_removal_of_another_key():
-    # Per-key scoping: a removal of an unrelated key must not throw away a
-    # fill that is waiting its turn. `remove` takes a different lock, so it
-    # runs to completion while this writer is still parked.
+@pytest.mark.parametrize("subtree", [False, True])
+async def test_parked_fill_survives_an_unrelated_removal(subtree):
     cache = RAMFileCacheStore()
-    data = b"x" * 1000
-    lock = cache._lock_for("/large")
-    await lock.acquire()
-    fill = asyncio.create_task(cache.set("/large", data))
-    try:
-        await asyncio.sleep(0.01)
-        await cache.remove("/other")
-    finally:
-        lock.release()
+    async with cache._key_lock.with_lock("/large"):
+        fill = owned_task(cache.set("/large", b"x"))
+        await cache.remove("/other", subtree=subtree)
     await fill
-    assert await cache.get("/large") == data
-
-
-@pytest.mark.asyncio
-async def test_a_parked_fill_survives_a_prefix_eviction_elsewhere():
-    # Prefix scoping: `rm -r /a` or `mv /a ...` must not throw away a fill
-    # of an unrelated key that is waiting its turn.
-    cache = RAMFileCacheStore()
-    lock = cache._lock_for("/b")
-    await lock.acquire()
-    fill = asyncio.create_task(cache.set("/b", b"x"))
-    try:
-        await asyncio.sleep(0.01)
-        await cache.remove("/a", subtree=True)
-    finally:
-        lock.release()
-    await fill
-    assert await cache.get("/b") == b"x"
+    assert await cache.get("/large") == b"x"
 
 
 @pytest.mark.asyncio
@@ -487,6 +482,7 @@ async def test_ttl_boundary_is_exact_on_the_store_clock():
     assert await cache.exists("/f.txt") is False
     assert await cache.get("/f.txt") is None
     assert cache.cache_size == 0
+    assert not cache._key_locks
 
 
 @pytest.mark.asyncio

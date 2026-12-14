@@ -14,7 +14,7 @@
 
 
 from tests.commands.builtin.conftest import file_workspace as _ws
-from tests.commands.builtin.conftest import optional_output_bytes as _bytes
+from tests.commands.builtin.conftest import output_bytes as _bytes
 from tests.commands.builtin.conftest import run_raw as _run_raw
 from tests.commands.builtin.conftest import stderr_text as _stderr_text
 

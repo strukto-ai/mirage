@@ -559,6 +559,76 @@
         "stdout": "a\nb\n1 []\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "read_raw_and_split_rows_across_chunks",
+      "seq": 1310016,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(rows=$(printf '%s  level=INFO code=200 log\\\\path end  \\n' {0..1023}); n=0; while IFS= read -r row; do n=$((n+1)); last=$row; done <<< \"$rows\"; printf '%s:[%s]\\n' \"$n\" \"$last\"; n=0; while read -r id level code rest; do n=$((n+1)); last=\"$id:$level:$code:$rest\"; done <<< \"$rows\"; printf '%s:[%s]\\n' \"$n\" \"$last\")",
+      "expect": {
+        "exit": 0,
+        "stdout": "1024:[1023  level=INFO code=200 log\\path end  ]\n1024:[1023:level=INFO:code=200:log\\path end]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "read_mebibyte_records_across_an_escape",
+      "seq": 1310017,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "{ printf '%16383s\\\\z%1032191s\\n' A Z B Y; printf 'tail\\n'; } | { IFS= read -r record; printf '%s:%s:%s\\n' \"${#record}\" \"${record:16382:3}\" \"${record: -1}\"; IFS= read record; printf '%s:%s:%s\\n' \"${#record}\" \"${record:16382:2}\" \"${record: -1}\"; read -r tail; echo \"$tail\"; }",
+      "expect": {
+        "exit": 0,
+        "stdout": "1048576:A\\z:Z\n1048575:Bz:Y\ntail\n",
+        "stderr": ""
+      }
     }
   ]
 }

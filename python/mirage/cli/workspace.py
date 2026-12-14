@@ -13,13 +13,16 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import codecs
+import errno
 import json
 import logging
 import os
+import shutil
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from functools import partial
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, NotRequired, TypedDict, cast
 from urllib.parse import quote
 
@@ -73,6 +76,13 @@ def resolve_config(path: Path) -> dict[str, Any]:
     return resolved
 
 
+def _read_document(path: Path, kind: str) -> Any:
+    try:
+        return parse_yaml(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        fail(f"invalid {kind} YAML/JSON at {path}: {exc}", exit_code=2)
+
+
 def _load_config_argument(path: Path) -> dict[str, Any]:
     """Read a workspace YAML/JSON config and interpolate ``${VAR}`` from
     the CLI's env, then rebase its relative script paths and code refs
@@ -89,10 +99,7 @@ def _load_config_argument(path: Path) -> dict[str, Any]:
         _interpolate_env,
     )
 
-    try:
-        raw = parse_yaml(path.read_text(encoding="utf-8"))
-    except yaml.YAMLError as e:
-        fail(f"invalid config YAML/JSON at {path}: {e}", exit_code=2)
+    raw = _read_document(path, "config")
     try:
         if not isinstance(raw, dict):
             raise ValueError(
@@ -123,10 +130,7 @@ def load_profile_argument(path: Path) -> dict[str, Any]:
         _interpolate_env,
     )
 
-    try:
-        doc = parse_yaml(path.read_text(encoding="utf-8"))
-    except yaml.YAMLError as e:
-        fail(f"invalid profile YAML/JSON at {path}: {e}", exit_code=2)
+    doc = _read_document(path, "profile")
     if not isinstance(doc, dict):
         fail(f"profile file must hold a mapping: {path}", exit_code=2)
     try:
@@ -624,6 +628,39 @@ def clone_cmd(
     emit(handle_response(r), human=_format_workspace_detail)
 
 
+def _write_snapshot(response: httpx.Response, target: Path) -> int:
+    """Finish the download before touching the output, even on disconnect.
+
+    Args:
+        response (httpx.Response): the streamed tar.
+        target (Path): the local output path.
+    """
+    prefix = ".mirage-snapshot-"
+    try:
+        staging = TemporaryDirectory(dir=target.parent, prefix=prefix)
+    except OSError as exc:
+        # An existing output can be writable even if its directory isn't.
+        if exc.errno not in (errno.EACCES, errno.EPERM, errno.EROFS):
+            raise
+        logger.debug("staging snapshot in system temp: %s", exc)
+        staging = TemporaryDirectory(prefix=prefix)
+    with staging as folder:
+        staged = Path(folder) / "snapshot"
+        with staged.open("wb") as file:
+            for chunk in response.iter_bytes():
+                file.write(chunk)
+            size = file.tell()
+        try:
+            os.link(staged, target)
+        except OSError as exc:
+            # Existing paths keep their mode and links. A different
+            # volume also needs a copy.
+            logger.debug("copying snapshot after link failed: %s", exc)
+            with staged.open("rb") as source, target.open("wb") as output:
+                shutil.copyfileobj(source, output)
+    return size
+
+
 @app.command("snapshot")
 def snapshot_cmd(
     workspace_id: str = typer.Argument(...),
@@ -650,13 +687,15 @@ def snapshot_cmd(
             d = handle_response(r)
             target = key
         else:
-            r = client.request("GET", path, timeout=None)
-            if r.status_code >= 400:
-                handle_response(r)
             assert output is not None
-            target = str(output.expanduser())
-            Path(target).write_bytes(r.content)
-            d = {"id": workspace_id, "path": target, "size": len(r.content)}
+            output = output.expanduser()
+            with client.stream("GET", path, timeout=None) as response:
+                if response.status_code >= 400:
+                    response.read()
+                    handle_response(response)
+                size = _write_snapshot(response, output)
+            target = str(output)
+            d = {"id": workspace_id, "path": target, "size": size}
     emit(
         d,
         human=lambda x: (

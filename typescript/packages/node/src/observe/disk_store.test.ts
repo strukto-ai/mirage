@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { chmodSync, mkdtempSync, rmSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Observer } from '@struktoai/mirage-core/observe/observer'
@@ -39,23 +39,13 @@ function decode(files: Map<string, Uint8Array>): Record<string, string> {
 }
 
 describe('DiskObserverStore', () => {
-  it('append creates and extends', async () => {
+  it('append creates and extends, write overwrites', async () => {
     const store = new DiskObserverStore(join(root, 'obs'))
     await store.append('/d/s.jsonl', ENC.encode('a\n'))
     await store.append('/d/s.jsonl', ENC.encode('b\n'))
     expect(decode(await store.readAll())).toEqual({ '/d/s.jsonl': 'a\nb\n' })
-  })
-
-  it('write overwrites', async () => {
-    const store = new DiskObserverStore(join(root, 'obs'))
-    await store.append('/d/s.jsonl', ENC.encode('old\n'))
     await store.write('/d/s.jsonl', ENC.encode('new\n'))
     expect(decode(await store.readAll())).toEqual({ '/d/s.jsonl': 'new\n' })
-  })
-
-  it('readAll on a missing root returns empty', async () => {
-    const store = new DiskObserverStore(join(root, 'missing'))
-    expect((await store.readAll()).size).toBe(0)
   })
 
   it('readMatching filters by suffix', async () => {
@@ -69,11 +59,12 @@ describe('DiskObserverStore', () => {
     })
   })
 
-  it('clear empties the store', async () => {
+  it('an unwritten root reads as empty and clear removes the recorded tree', async () => {
     const store = new DiskObserverStore(join(root, 'obs'))
+    expect((await store.readAll()).size).toBe(0)
     await store.append('/d/s.jsonl', ENC.encode('a\n'))
     await store.clear()
-    expect((await store.readAll()).size).toBe(0)
+    expect(existsSync(join(root, 'obs'))).toBe(false)
   })
 
   it('backs an Observer round-trip', async () => {
@@ -84,20 +75,37 @@ describe('DiskObserverStore', () => {
     expect(last?.type).toBe('clear')
     expect(last?.session).toBe('s1')
   })
-  it('an unwritten root reads as no history', async () => {
-    const store = new DiskObserverStore(join(root, 'never-written'))
-    expect((await store.readAll()).size).toBe(0)
+
+  it('read and clear leave link targets alone', async () => {
+    const outside = join(root, 'outside')
+    await new DiskObserverStore(outside).write('/s.jsonl', ENC.encode('outside'))
+    const dir = join(root, 'obs')
+    const store = new DiskObserverStore(dir)
+    await store.append('/s.jsonl', ENC.encode('inside'))
+    symlinkSync(outside, join(dir, 'dir'), 'dir')
+    symlinkSync(join(outside, 's.jsonl'), join(dir, 'file'))
+    expect(decode(await store.readAll())).toEqual({ '/s.jsonl': 'inside' })
+    await store.clear()
+    expect(existsSync(dir)).toBe(false)
+    symlinkSync(outside, dir, 'dir')
+    const linked = new DiskObserverStore(dir + '/')
+    expect((await linked.readAll()).size).toBe(0)
+    await linked.clear()
+    expect(existsSync(dir)).toBe(true)
+    expect(readFileSync(join(outside, 's.jsonl'), 'utf8')).toBe('outside')
   })
 
   it('an unreadable directory raises instead of reading empty', async () => {
     // A partial recording that reports success is worse than a failure:
     // /.bash_history and the history builtin would show a truncated
     // recording with nothing to say it was truncated.
-    const dir = join(root, 'obs')
-    await new DiskObserverStore(dir).append('/d/s.jsonl', ENC.encode('a\n'))
+    const store = new DiskObserverStore(join(root, 'obs'))
+    await store.append('/d/s.jsonl', ENC.encode('a\n'))
+    const dir = join(root, 'obs', 'd')
     chmodSync(dir, 0o000)
     try {
-      await expect(new DiskObserverStore(dir).readAll()).rejects.toThrow(/EACCES|EPERM/)
+      await expect(store.readAll()).rejects.toThrow(/EACCES|EPERM/)
+      await expect(store.clear()).rejects.toThrow(/EACCES|EPERM/)
     } finally {
       chmodSync(dir, 0o755)
     }

@@ -421,6 +421,111 @@
         "c",
         "r"
       ]
+    },
+    {
+      "id": "grep_log_counts_and_pipelines",
+      "seq": 19019005,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( f=/data/grep-rows.log; awk 'BEGIN { for (i=0; i<2048; i++) printf \"%04d %-122s\\n\", i, (i%1024 ? \"level=INFO code=200 x\" : \"level=ERROR code=503 x\") }' > \"$f\" && wc -l < \"$f\"; grep -Fm 1 ERROR \"$f\" | wc -l; grep -Fc ERROR \"$f\"; grep -Ec 'level=ERROR code=5[0-9]{2}' \"$f\"; grep -Fc INFO \"$f\"; grep -F ERROR \"$f\" | wc -l; grep -F INFO \"$f\" | wc -l; grep -F ERROR \"$f\" | cut -d ' ' -f 3 | sort | uniq -c; grep -Fc FATAL \"$f\"; echo rc=$?; printf 'FATAL\\n' > \"$f\" && grep -Fc FATAL \"$f\"; rm \"$f\" )",
+      "expect": {
+        "exit": 0,
+        "stdout": "2048\n1\n2\n2\n2046\n2\n2046\n      2 code=503\n0\nrc=1\n1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "grep_count_across_long_unterminated_records",
+      "seq": 19019006,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( head -c 131070 /dev/zero | tr '\\0' x; printf 'ERROR'; head -c 131072 /dev/zero | tr '\\0' y; printf 'ERROR\\nok\\nERROR'; head -c 131072 /dev/zero | tr '\\0' z ) | grep -Fc ERROR; head -c 1048576 /dev/zero | tr '\\0' x | grep -Fc ERROR",
+      "expect": {
+        "exit": 1,
+        "stdout": "2\n0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "grep_count_mixed_source_declarations",
+      "seq": 19019007,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( f=/data/grep-declarations.txt; awk 'BEGIN { for (i=0; i<1024; i++) print \"async def _p():\\nasync  fn rs() {}\\nasync function js() {}\\nasync () => 0\\nsync()\" }' > \"$f\" && wc -l < \"$f\"; for file in /data/grep-declarations*.txt; do hits=$(grep -Fc 'async ' \"$file\"); if [ \"$hits\" -gt 0 ]; then printf '%s %s\\n' \"$file\" \"$hits\"; fi; done; grep -Ec 'async +(def|fn|function) +[a-zA-Z_]' \"$f\"; grep -F 'async ' \"$f\" | wc -l; rm \"$f\" )",
+      "expect": {
+        "exit": 0,
+        "stdout": "5120\n/data/grep-declarations.txt 4096\n3072\n4096\n",
+        "stderr": ""
+      }
     }
   ]
 }

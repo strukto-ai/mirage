@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { buffer } from 'node:stream/consumers'
 import type { Command } from 'commander'
 import { makeClient } from './client.ts'
@@ -26,7 +26,7 @@ interface ApiOptions {
 /** A file's text, or stdin's for `-`, refused when it isn't UTF-8; a byte-order mark stays, as in Python. */
 async function text(path: string): Promise<string> {
   try {
-    const raw = path === '-' ? await buffer(process.stdin) : readFileSync(path)
+    const raw = path === '-' ? await buffer(process.stdin) : await readFile(path)
     return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(raw)
   } catch (err) {
     fail(`cannot read ${path}: ${err instanceof Error ? err.message : String(err)}`, 2)

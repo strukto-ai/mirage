@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::commands::builtin::rg_matcher::{
     CaptureRequirement, LineFinder, Matches, NextLine, Options, Program, Search, line_start,
 };
+use crate::commands::builtin::utils::integer::decimal;
 use crate::utils::utf8::Validator as Utf8;
 use crate::{Stream, StreamError, constants::WORK, parse_config};
 
@@ -1023,15 +1024,15 @@ impl Printed {
             head.extend_from_slice(if config.null { b"\0" } else { sep });
         }
         if config.line_numbers {
-            head.extend_from_slice(self.number.to_string().as_bytes());
+            decimal(self.number, false, 0, &mut head);
             head.extend_from_slice(sep);
         }
         if let Some(column) = self.column {
-            head.extend_from_slice(column.to_string().as_bytes());
+            decimal(column, false, 0, &mut head);
             head.extend_from_slice(sep);
         }
         if config.byte_offsets {
-            head.extend_from_slice(self.offset.to_string().as_bytes());
+            decimal(self.offset, false, 0, &mut head);
             head.extend_from_slice(sep);
         }
         pieces.push_back(Piece::bytes(head));
@@ -1109,18 +1110,17 @@ impl JsonRecord {
                 self.record.data.clone(),
                 self.record.content.start..self.record.full_end,
             ));
-            let line = if config.line_numbers {
-                self.record.number.to_string()
+            let mut fields = Vec::with_capacity(96);
+            fields.extend_from_slice(br#","line_number":"#);
+            if config.line_numbers {
+                decimal(self.record.number, false, 0, &mut fields);
             } else {
-                "null".to_owned()
-            };
-            pieces.push_back(Piece::bytes(
-                format!(
-                    ",\"line_number\":{line},\"absolute_offset\":{},\"submatches\":[",
-                    self.record.offset
-                )
-                .into_bytes(),
-            ));
+                fields.extend_from_slice(b"null");
+            }
+            fields.extend_from_slice(br#","absolute_offset":"#);
+            decimal(self.record.offset, false, 0, &mut fields);
+            fields.extend_from_slice(br#","submatches":["#);
+            pieces.push_back(Piece::bytes(fields));
             self.stage = 1;
             return false;
         }
@@ -2569,7 +2569,7 @@ impl Input {
                     head.extend_from_slice(label);
                     head.push(if config.null { 0 } else { b':' });
                 }
-                head.extend_from_slice(self.count.to_string().as_bytes());
+                decimal(self.count, false, 0, &mut head);
                 head.extend_from_slice(config.end());
                 self.pieces.push_back(Piece::bytes(head));
             }
@@ -3087,23 +3087,19 @@ impl Rg {
                     state.binary_converted = read.converted;
                     state.done = read.skipped;
                     if self.config.multiline {
-                        let data = if read.position == 0 {
-                            std::mem::take(&mut read.data)
-                        } else {
-                            read.data[read.position..].to_vec()
-                        };
+                        let data = std::mem::take(&mut read.data);
                         source.ready.pop_front();
                         if !data.is_empty() {
                             state.reads.push_back(data);
                         }
-                    } else if read.position == 0 && state.adopt(&mut read.data) {
-                        source.ready.pop_front();
                     } else {
-                        let end = read.data.len().min(read.position + 64 * 1024);
-                        state.append(&read.data[read.position..end]);
-                        read.position = end;
-                        if end == read.data.len() {
-                            source.ready.pop_front();
+                        if read.position != 0 || !state.adopt(&mut read.data) {
+                            let end = read.data.len().min(read.position + 64 * 1024);
+                            state.append(&read.data[read.position..end]);
+                            read.position = end;
+                        }
+                        if read.position == read.data.len() {
+                            source.retire();
                         }
                     }
                 } else if source.stopped {

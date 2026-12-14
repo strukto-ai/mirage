@@ -43,10 +43,10 @@ async def test_readlink_missing_operand():
         await readlink_generic([], [], Context())
 
 
-def test_readlink_n(env):
-    env.create_file("rl.txt", b"x")
-    result = env.run("readlink -n -f /data/rl.txt")
-    assert not result.endswith("\n")
+def test_readlink_f_with_and_without_a_newline(env):
+    env.create_file("f.txt", b"x")
+    assert env.run("readlink -f /data/f.txt") == "/data/f.txt\n"
+    assert env.run("readlink -n -f /data/f.txt") == "/data/f.txt"
 
 
 def test_readlink_m(env):

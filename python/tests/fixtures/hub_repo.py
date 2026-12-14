@@ -91,30 +91,6 @@ def pointer_size(data: bytes) -> int:
     return len(text)
 
 
-def file_row(path: str, data: bytes, xet: bool = True) -> dict[str, Any]:
-    """A tree or paths-info row for a file, as the Hub lists one.
-
-    Args:
-        path (str): the file's path in the repo.
-        data (bytes): what the row describes.
-        xet (bool): whether the file is stored on Xet.
-    """
-    row: dict[str, Any] = {
-        "type": "file",
-        "oid": blob_oid(data),
-        "size": len(data),
-        "path": path,
-    }
-    if xet:
-        row["lfs"] = {
-            "oid": lfs_oid(data),
-            "size": len(data),
-            "pointerSize": pointer_size(data),
-        }
-        row["xetHash"] = xet_hash(data)
-    return row
-
-
 class HubRepo:
     """One repository on the integ Hugging Face Hub fake, and the commits a
     test arranges it by.

@@ -11,7 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
-import { readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { POLICY_NAME } from '@struktoai/mirage-core/resources/constants'
 import { isRecord } from '@struktoai/mirage-core/utils/records'
 import type { Command } from 'commander'
@@ -65,11 +65,11 @@ export function keepPolicyNames(config: Record<string, unknown>, rebase: () => v
 }
 
 /** The program `--source` names: `@FILE` reads a file, anything else is the program itself. */
-export function readSource(given: string): string {
+async function readSource(given: string): Promise<string> {
   if (!given.startsWith('@')) return given
   const path = given.slice(1)
   try {
-    return readFileSync(path, 'utf-8')
+    return await readFile(path, 'utf-8')
   } catch (e) {
     return fail(`cannot read ${path}: ${(e as Error).message}`, 2)
   }
@@ -132,7 +132,7 @@ export function registerPolicyCommands(program: Command): void {
 async function createCmd(name: string, opts: { source: string }): Promise<void> {
   const saved = (await call('POST', '', {
     name,
-    source: readSource(opts.source),
+    source: await readSource(opts.source),
   })) as PolicyBody
   emit(saved, (p) => `Created policy ${p.name}.`)
 }
@@ -154,7 +154,7 @@ async function getCmd(name: string, opts: { output?: Output }): Promise<void> {
 
 async function updateCmd(name: string, opts: { source: string }): Promise<void> {
   const saved = (await call('PUT', ref(name), {
-    source: readSource(opts.source),
+    source: await readSource(opts.source),
   })) as PolicyBody
   emit(saved, (p) => `Updated policy ${p.name}.`)
 }

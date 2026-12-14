@@ -7,6 +7,9 @@ export const LOOPBACK: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', 
 // took one round trip per ten keys.
 export const SCAN_COUNT = 1000
 
+// Maximum keys in one length pipeline, REST batch or Workers DEL.
+export const KEY_BATCH = 500
+
 export const TRUNCATE_SCRIPT = `
 if ARGV[3] == '1' and redis.call('EXISTS', KEYS[1]) == 0 then
     return 0

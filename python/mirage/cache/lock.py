@@ -31,12 +31,11 @@ class KeyLockMixin:
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        self._key_locks: dict[str, asyncio.Lock] = {}
+        self._key_lock = KeyLock()
+        self._key_locks = self._key_lock._locks
 
     def _lock_for(self, key: str) -> asyncio.Lock:
-        if key not in self._key_locks:
-            self._key_locks[key] = asyncio.Lock()
-        return self._key_locks[key]
+        return self._key_lock._lock_for(key)
 
     def _discard_lock(self, key: str) -> None:
         self._key_locks.pop(key, None)
@@ -90,6 +89,12 @@ class KeyLock:
         self._users: dict[str, int] = {}
         self._let_go: dict[str, int] = {}
 
+    def _lock_for(self, key: str) -> asyncio.Lock:
+        lock = self._locks.get(key)
+        if lock is None:
+            lock = self._locks[key] = asyncio.Lock()
+        return lock
+
     def held(self, key: str) -> bool:
         """Whether a caller holds or awaits ``key``, so one more would
         wait; a holder that let it go (``KeyHold.released``) holds it
@@ -114,9 +119,7 @@ class KeyLock:
         Args:
             key (str): what the callers contend on.
         """
-        lock = self._locks.get(key)
-        if lock is None:
-            lock = self._locks[key] = asyncio.Lock()
+        lock = self._lock_for(key)
         self._users[key] = self._users.get(key, 0) + 1
         try:
             await lock.acquire()

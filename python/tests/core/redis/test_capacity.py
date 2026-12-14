@@ -21,6 +21,7 @@ from redis.exceptions import ResponseError
 from mirage.accessor.redis import RedisAccessor
 from mirage.core.redis.capacity import capacity, count, size_of
 from mirage.types import CapacityResult, CapacityState, PathSpec
+from mirage.vfs.redis.constants import KEY_BATCH
 from mirage.vfs.redis.store import RedisStore
 
 REDIS_URL = os.environ.get("REDIS_URL", "")
@@ -88,6 +89,7 @@ async def test_a_live_server_reports_its_memory(redis_prefix):
 
 @pytest.mark.asyncio
 async def test_size_of_counts_a_file_a_directory_and_nothing(store):
+    assert await count(store) == 0
     await store.store.add_dir("/d")
     await store.store.add_dir("/d/e")
     await store.store.set_file("/a", b"123")
@@ -96,4 +98,26 @@ async def test_size_of_counts_a_file_a_directory_and_nothing(store):
     assert await size_of(store, PathSpec.from_str_path("/a")) == 3
     assert await size_of(store, PathSpec.from_str_path("/d")) == 6
     assert await size_of(store, PathSpec.from_str_path("/none")) == 0
+    assert await size_of(store, PathSpec.from_str_path("/")) == 9
     assert await count(store) == 9
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not REDIS_URL, reason="REDIS_URL not set")
+async def test_count_uses_bounded_batches_on_one_connection(redis_prefix):
+    joiner = "&" if "?" in REDIS_URL else "?"
+    store = RedisStore(
+        url=f"{REDIS_URL}{joiner}max_connections=1", key_prefix=redis_prefix
+    )
+    try:
+        files = [(f"/{i}", b"ab") for i in range(KEY_BATCH + 1)]
+        await store.set_files(files, "2026-01-01T00:00:00Z")
+        store.list_files = AsyncMock(wraps=store.list_files)
+        store.sum_lengths = AsyncMock(wraps=store.sum_lengths)
+        assert await count(RedisAccessor(store)) == 2 * len(files)
+        store.list_files.assert_not_called()
+        batches = store.sum_lengths.await_args_list
+        assert [len(call.args[0]) for call in batches] == [KEY_BATCH, 1]
+    finally:
+        await store.clear()
+        await store.close()

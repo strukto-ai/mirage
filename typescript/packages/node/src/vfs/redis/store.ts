@@ -217,15 +217,20 @@ export class RedisStore implements RedisStoreLike {
     return (await c.exists(this.fk(path))) > 0
   }
 
-  async *scanPaths(prefix: string): AsyncIterable<[string, boolean]> {
+  async *scanFiles(prefix: string): AsyncIterable<string> {
     const client = await this.client()
     const head = this.fk('')
     for await (const page of client.scanIterator({
       MATCH: escapeGlob(head + prefix) + '*',
       COUNT: SCAN_COUNT,
     })) {
-      for (const key of page) yield [key.slice(head.length), false]
+      for (const key of Array.isArray(page) ? page : [page]) yield key.slice(head.length)
     }
+  }
+
+  async *scanPaths(prefix: string): AsyncIterable<[string, boolean]> {
+    for await (const path of this.scanFiles(prefix)) yield [path, false]
+    const client = await this.client()
     for await (const page of client.sScanIterator(this.dk(), {
       MATCH: escapeGlob(prefix) + '*',
       COUNT: SCAN_COUNT,
@@ -235,20 +240,20 @@ export class RedisStore implements RedisStoreLike {
   }
 
   async listFiles(prefix = ''): Promise<string[]> {
-    const c = await this.client()
-    const pattern = `${escapeGlob(`${this.keyPrefix}file:${prefix}`)}*`
-    const strip = `${this.keyPrefix}file:`.length
     const result: string[] = []
-    for await (const k of c.scanIterator({ MATCH: pattern, COUNT: SCAN_COUNT })) {
-      const keys = Array.isArray(k) ? k : [k]
-      for (const key of keys) result.push(key.slice(strip))
-    }
+    for await (const path of this.scanFiles(prefix)) result.push(path)
     return result.sort(compareCodePoints)
   }
 
   async fileLen(path: string): Promise<number> {
     const c = await this.client()
     return c.strLen(this.fk(path))
+  }
+
+  async sumLengths(paths: readonly string[]): Promise<number> {
+    const client = await this.client()
+    const sizes = await Promise.all(paths.map((path) => client.strLen(this.fk(path))))
+    return sizes.reduce((sum, size) => sum + size, 0)
   }
 
   async hasDir(path: string): Promise<boolean> {

@@ -23,8 +23,7 @@ export async function rmR(accessor: RedisAccessor, path: PathSpec): Promise<void
   const p = norm(path.mountPath)
   const store = accessor.store
   const prefix = rstripSlash(p) + '/'
-  const files = await store.listFiles()
-  for (const key of files) {
+  for (const key of await store.listFiles(p)) {
     if (key === p || key.startsWith(prefix)) {
       await store.delFile(key)
       await store.delModified(key)

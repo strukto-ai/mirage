@@ -14,8 +14,9 @@
 
 import type { RedisAccessor } from '../../accessor/redis.ts'
 import { CapacityState, type CapacityResult, type PathSpec } from '../../types.ts'
-import { norm } from '../../utils/path.ts'
+import { norm, normDir } from '../../utils/path.ts'
 import { getLogger } from '../../utils/log.ts'
+import { KEY_BATCH } from '../../vfs/redis/constants.ts'
 
 const logger = getLogger('mirage.core.redis.capacity')
 
@@ -60,14 +61,21 @@ export async function sizeOf(accessor: RedisAccessor, path: PathSpec): Promise<n
   const key = norm(path.mountPath)
   if (await store.hasFile(key)) return store.fileLen(key)
   if (!(await store.hasDir(key))) return 0
-  const files = await store.listFiles(key.endsWith('/') ? key : `${key}/`)
-  const sizes = await Promise.all(files.map((f) => store.fileLen(f)))
-  return sizes.reduce((a, b) => a + b, 0)
+  return count(accessor, normDir(key))
 }
 
-/** The bytes every file of the mount holds. Mirrors Python's `count`. */
-export async function count(accessor: RedisAccessor): Promise<number> {
+/** Count bytes in bounded pipelines as file names arrive. */
+export async function count(accessor: RedisAccessor, prefix = ''): Promise<number> {
   const store = accessor.store
-  const sizes = await Promise.all((await store.listFiles()).map((f) => store.fileLen(f)))
-  return sizes.reduce((a, b) => a + b, 0)
+  let total = 0
+  let batch: string[] = []
+  for await (const path of store.scanFiles(prefix)) {
+    batch.push(path)
+    if (batch.length === KEY_BATCH) {
+      total += await store.sumLengths(batch)
+      batch = []
+    }
+  }
+  if (batch.length > 0) total += await store.sumLengths(batch)
+  return total
 }

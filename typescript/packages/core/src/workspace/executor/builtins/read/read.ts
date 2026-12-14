@@ -137,12 +137,17 @@ async function readCounted(
     held += data.byteLength
     checkMemory(held)
     const piece = decodeText(data)
+    text += piece
+    // The iterator already counted the characters up to the delimiter.
+    if (!complete || (!escaped && !piece.includes('\\'))) return [text, complete]
     const [n, after] = counted(piece, escaped)
     escaped = after
-    text += piece
     got += n
-    if (!complete) return [text, false]
-    if (Array.from(piece).length < want) {
+    let length = piece.length
+    if (delim !== null && n < want && length >= want) {
+      for (const ch of piece) if (ch.length === 2) length--
+    }
+    if (length < want) {
       if (!escaped || delim === null) return [text, true]
       text += decodeText(new Uint8Array([delim]))
       if (delim !== 10) got++
@@ -309,10 +314,16 @@ export async function handleRead(
       return readRefusal(`${shellVoice()}read: read error: 0: Bad file descriptor\n`)
     }
   }
-  const ifs = visibleEnv(session).IFS ?? ' \t\n'
-  const whole = readText(line, raw)
+  // With no name the line goes to REPLY whole, its blanks kept.
+  let parts: string[]
+  if (exact !== null || (arrayName === null && parse.operands.length === 0)) {
+    const whole = raw || !line.includes('\\') ? line : readText(line, raw)
+    parts = arrayName !== null && whole === '' ? [] : [whole]
+  } else {
+    const ifs = visibleEnv(session).IFS ?? ' \t\n'
+    parts = readFields(line, ifs, arrayName === null ? variables.length : 0, raw)
+  }
   if (arrayName !== null) {
-    const parts = exact !== null ? (whole !== '' ? [whole] : []) : readFields(line, ifs, 0, raw)
     if (view.isReadonly(arrayName)) return readonlyRefusal('read', arrayName)
     try {
       await view.set(arrayName, makeArray(parts))
@@ -327,11 +338,6 @@ export async function handleRead(
       new ExecutionNode({ command: 'read', exitCode: code }),
     ]
   }
-  // With no name the line goes to REPLY whole, its blanks kept.
-  const parts =
-    exact !== null || parse.operands.length === 0
-      ? [whole]
-      : readFields(line, ifs, variables.length, raw)
   for (let i = 0; i < variables.length; i++) {
     const name = variables[i]
     if (name === undefined) continue
