@@ -230,6 +230,27 @@ async function shell(vfs: SQLiteVFS, command: string): Promise<[string, string, 
 }
 
 describe('grouped search through Workspace.shell', () => {
+  it('bounds candidate metadata across scopes', async () => {
+    const db = new IndexedSQLiteVFS({ inlineCap: 0 })
+    const ws = new Workspace({ '/db': db }, { maxMemory: 64 * 1024 })
+    try {
+      const insert = db.db.prepare('INSERT INTO documents VALUES (?, ?)')
+      for (let i = 0; i < 140; i++) insert.run(`child/doc-${String(i)}`, 'transcript')
+      db.db.exec(FIXTURE.indexSql)
+      const result = await ws.shell('grep -rq transcript /db /db/child')
+      expect(new TextDecoder().decode(result.stderr)).toContain('memory exhausted')
+      expect(result.stdout.byteLength).toBe(0)
+      expect(result.exitCode).not.toBe(0)
+      expect(db.searches).toHaveLength(2)
+      expect(db.yielded.length).toBeLessThan(2 * 140)
+      expect(db.activeCursors).toBe(0)
+      expect(db.legacy).toEqual([])
+    } finally {
+      await ws.close()
+      db.db.close()
+    }
+  })
+
   it.each(Object.entries(CASES))('%s matches the shell with one SELECT', async (name, command) => {
     const db = new IndexedSQLiteVFS({ wide: true })
     const ordinary = new SQLiteVFS({ wide: true })

@@ -311,6 +311,26 @@ async def test_decline_falls_back_to_legacy_but_empty_results_do_not() -> None:
     assert not empty.legacy and not empty.listings and not empty.reads
 
 
+async def test_search_bounds_candidate_metadata_across_scopes() -> None:
+    db = IndexedSQLiteVFS(inline_cap=0)
+    with closing(db.db):
+        db.db.executemany(
+            "INSERT INTO documents VALUES (?, ?)",
+            [(f"child/doc-{i}", "transcript") for i in range(140)],
+        )
+        db.db.execute(FIXTURE["indexSql"])
+        ws = Workspace({"/db": db}, max_memory=64 * 1024)
+        try:
+            result = await ws.shell("grep -rq transcript /db /db/child")
+            assert "memory exhausted" in await result.stderr_str()
+            assert not await result.stdout_str() and result.exit_code != 0
+            assert len(db.searches) == 2
+            assert len(db.yielded) < 2 * 140
+            assert db.active_cursors == 0 and not db.legacy
+        finally:
+            await ws.close()
+
+
 async def test_a_failed_cursor_does_not_publish_or_retry_hits() -> None:
     db = IndexedSQLiteVFS(fail=True)
     stdout, stderr, code = await _shell(db, CASES["rg"])

@@ -165,6 +165,7 @@ from mirage.vfs.ram import RAMVFS
 from mirage.vfs.types import Effect
 from mirage.view.types import SessionAccess, StatPath
 from mirage.workspace.dispatcher.constants import CALLS
+from mirage.workspace.dispatcher.search_batch import SearchBudget
 from mirage.workspace.executor.command.handler import (
     answered,
     call_leaf,
@@ -204,13 +205,14 @@ T = TypeVar("T")
 
 
 async def _collect_candidates(
-    stream: AsyncIterator[FileEntry], allowance: int
+    stream: AsyncIterator[FileEntry], allowance: int, memory: SearchBudget
 ) -> list[FileEntry]:
     """Consume the cursor while the mount and its caller are still bound.
 
     Args:
         stream (AsyncIterator[FileEntry]): the backend's search result.
         allowance (int): maximum bytes to retain across all candidates.
+        memory (SearchBudget): payload retained across the command's scopes.
     """
     hits: list[FileEntry] = []
     budget = YieldBudget()
@@ -223,13 +225,13 @@ async def _collect_candidates(
                 stat.type is not FileType.FILE
                 or (data is not None and stat.size not in (None, len(data)))
             ):
-                hits.append(FileEntry(path=entry.path))
+                entry = FileEntry(path=entry.path)
             elif data is not None and (left <= 0 or len(data) > left):
-                hits.append(FileEntry(path=entry.path, stat=stat))
-            else:
-                hits.append(entry)
-                if data is not None:
-                    left -= len(data)
+                entry = FileEntry(path=entry.path, stat=stat)
+            elif data is not None:
+                left -= len(data)
+            memory.retain(entry)
+            hits.append(entry)
     finally:
         await close_quietly(stream)
     return hits
@@ -3023,6 +3025,11 @@ class MountEntry:
             )
 
             scope = self._scope(path)
+            search_budget = None
+            if name == "search_files" and isinstance(
+                kwargs.get("search_budget"), SearchBudget
+            ):
+                search_budget = kwargs.pop("search_budget")
             kwargs.setdefault("index", self.index)
             index = kwargs["index"]
             token = bind_caller(self._on_mount(current_caller()))
@@ -3081,7 +3088,9 @@ class MountEntry:
                                 continue
                             if name == "search_files":
                                 return await _collect_candidates(
-                                    result, kwargs["inline_bytes"]
+                                    result,
+                                    kwargs["inline_bytes"],
+                                    search_budget or SearchBudget(),
                                 )
                             if self._lists:
                                 result = await self._kept(

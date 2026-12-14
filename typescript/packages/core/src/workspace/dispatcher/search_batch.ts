@@ -12,7 +12,23 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { FileStat, PathSpec } from '../../types.ts'
+import { rowJson } from '../../cache/index/config.ts'
+import { checkMemory } from '../../io/memory.ts'
+import type { FileEntry, FileStat, PathSpec } from '../../types.ts'
+import { byteLength } from '../../utils/sanitize.ts'
+
+/** Retained candidate payload across all scopes of one command. */
+export class SearchBudget {
+  private held = 0
+
+  /** Charge the path, index wire row and any retained bytes. */
+  retain(entry: FileEntry): void {
+    this.held += byteLength(entry.path.virtual) + byteLength(entry.path.vfsPath)
+    if (entry.stat !== undefined) this.held += byteLength(rowJson(entry.stat))
+    this.held += entry.content?.byteLength ?? 0
+    checkMemory(this.held)
+  }
+}
 
 /** Candidate paths with on-demand access to admitted search hits. */
 export class SearchBatch {

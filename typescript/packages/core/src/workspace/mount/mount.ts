@@ -134,6 +134,7 @@ import {
   runHandler,
 } from '../executor/command/handler.ts'
 import { INTERPRETER_NAMES } from '../lookup/constants.ts'
+import { SearchBudget } from '../dispatcher/search_batch.ts'
 import { HANDED, STAGED_COPIES, STORED_OPS } from './constants.ts'
 import {
   beyondWindow,
@@ -159,6 +160,7 @@ type CmdKey = string
 async function collectCandidates(
   stream: AsyncIterable<FileEntry>,
   allowance: number,
+  memory: SearchBudget,
 ): Promise<FileEntry[]> {
   const hits: FileEntry[] = []
   const budget = new YieldBudget(callerSignal())
@@ -170,18 +172,21 @@ async function collectCandidates(
       const next = await cursor.next()
       if (next.done) break
       const { path, stat, content } = next.value
+      let entry: FileEntry
       if (
         stat !== undefined &&
         (stat.type !== FileType.FILE ||
           (content !== undefined && stat.size !== null && stat.size !== content.byteLength))
       ) {
-        hits.push({ path })
+        entry = { path }
       } else if (content === undefined || left <= 0 || content.byteLength > left) {
-        hits.push(stat === undefined ? { path } : { path, stat })
+        entry = stat === undefined ? { path } : { path, stat }
       } else {
-        hits.push({ ...next.value, content: new Uint8Array(content) })
+        entry = { ...next.value, content: new Uint8Array(content) }
         left -= content.byteLength
       }
+      memory.retain(entry)
+      hits.push(entry)
     }
   } finally {
     await closeQuietly(cursor)
@@ -1867,6 +1872,8 @@ export class MountEntry {
       throw enotsup(this.vfs.name, name, copies && dst instanceof PathSpec ? dst : scope)
     }
     taken(name, kwargs)
+    const searchBudget = name === 'search_files' ? kwargs.search_budget : undefined
+    if (searchBudget instanceof SearchBudget) delete kwargs.search_budget
     this.requireWritable(name, scope, [...args, ...Object.values(kwargs)], access)
     const index = kwargs.index ?? this.index
     const answer = async (): Promise<unknown> => {
@@ -1897,7 +1904,11 @@ export class MountEntry {
         found = null
         if (result === null || result === undefined) continue
         if (name === 'search_files') {
-          return collectCandidates(result as AsyncIterable<FileEntry>, Number(kwargs.inline_bytes))
+          return collectCandidates(
+            result as AsyncIterable<FileEntry>,
+            Number(kwargs.inline_bytes),
+            searchBudget instanceof SearchBudget ? searchBudget : new SearchBudget(),
+          )
         }
         const kept = this.lists ? await this.kept(name, scope, index, result, refill) : result
         if (name === 'stat') {

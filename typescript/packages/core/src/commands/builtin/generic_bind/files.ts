@@ -28,7 +28,7 @@ import { rstripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import type { MountView, SessionAccess } from '../../../view/types.ts'
 import { READ_AHEAD_BYTES, ReadBatch } from '../../../workspace/dispatcher/read_batch.ts'
-import type { SearchBatch } from '../../../workspace/dispatcher/search_batch.ts'
+import { type SearchBatch, SearchBudget } from '../../../workspace/dispatcher/search_batch.ts'
 import type { Context } from '../../config.ts'
 import { chunks } from '../../../io/cooperative.ts'
 import {
@@ -937,6 +937,7 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
   const crossing = crossesMounts(ctx)
   const reading = crossing ? undefined : READINGS.get(ctx)
   let searchAnswered = false
+  let searchBudget: SearchBudget | undefined
   const signal = reading === undefined ? undefined : ctx.signal
   // What the mount can do is the serving mount's to say: an option can route
   // the command to it with no operand there (`shuf -i 1-1 -o /ram/out` typed
@@ -1112,7 +1113,11 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
       })) as ByteSource | null,
     searchFiles: guard(
       async (path: PathSpec, options: Parameters<CommandFiles['searchFiles']>[1]) => {
-        const batch = (await call('search_files', path, [], options)) as SearchBatch | null
+        searchBudget ??= new SearchBudget()
+        const batch = (await call('search_files', path, [], {
+          ...options,
+          search_budget: searchBudget,
+        })) as SearchBatch | null
         searchAnswered ||= batch !== null
         return batch
       },

@@ -15,7 +15,32 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
-from mirage.types import FileStat, PathSpec
+from mirage.cache.index.config import row_json
+from mirage.io.memory import check_memory
+from mirage.types import FileEntry, FileStat, PathSpec
+from mirage.utils.sanitize import byte_length
+
+
+class SearchBudget:
+    """Retained candidate payload across all scopes of one command."""
+
+    def __init__(self) -> None:
+        self._held = 0
+
+    def retain(self, entry: FileEntry) -> None:
+        """Charge the path, index wire row and any retained bytes.
+
+        Args:
+            entry (FileEntry): candidate after the inline limit is applied.
+        """
+        self._held += byte_length(entry.path.virtual) + byte_length(
+            entry.path.vfs_path
+        )
+        if entry.stat is not None:
+            self._held += byte_length(row_json(entry.stat))
+        if entry.content is not None:
+            self._held += len(entry.content)
+        check_memory(self._held)
 
 
 @dataclass(frozen=True, slots=True)

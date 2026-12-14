@@ -70,7 +70,7 @@ from mirage.utils.hidden import move_reveals
 from mirage.utils.path import CycleError
 from mirage.view.types import MountView, SessionAccess
 from mirage.workspace.dispatcher.read_batch import READ_AHEAD_BYTES, ReadBatch
-from mirage.workspace.dispatcher.search_batch import SearchBatch
+from mirage.workspace.dispatcher.search_batch import SearchBatch, SearchBudget
 
 logger = logging.getLogger(__name__)
 
@@ -1124,6 +1124,7 @@ def command_files(
     crossing = crosses_mounts(ctx)
     reading = None if crossing else _READINGS.get()
     search_answered = False
+    search_budget: SearchBudget | None = None
     # What the mount can do is the serving mount's to say: an option can
     # route the command to it with no operand there (`shuf -i 1-1
     # -o /ram/out` typed on another mount).
@@ -1336,12 +1337,15 @@ def command_files(
         inline_bytes: int,
         prune: bool,
     ) -> SearchBatch | None:
-        nonlocal search_answered
+        nonlocal search_answered, search_budget
+        if search_budget is None:
+            search_budget = SearchBudget()
         batch = cast(
             SearchBatch | None,
             await call(
                 "search_files",
                 path,
+                search_budget=search_budget,
                 texts=texts,
                 whole_word=whole_word,
                 ignore_case=ignore_case,
