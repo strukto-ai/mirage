@@ -301,7 +301,6 @@ async function searched(
     }
     previous = offset
     if (flags.only && !spans?.length) continue
-    last = number
     const mark = selected ? sep : contextSep
     let column = 0
     if (flags.column && (spans?.length || selected)) {
@@ -317,7 +316,9 @@ async function searched(
         if (column) column += fromByteView(line.slice(end, stop), flags.utf8).length
         end = stop
       }
+      if (!end) continue
     } else rows.push(...row(flags, label, mark, number, raw, column))
+    last = number
   }
   const found = flags.listing === 'files_without_match' ? count === 0 : count > 0
   if (!found || flags.quiet) return [new Uint8Array(), found]

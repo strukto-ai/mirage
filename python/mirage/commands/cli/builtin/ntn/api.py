@@ -371,6 +371,7 @@ async def api(
                 "unavailable in Mirage\n",
                 CLAP_EXIT,
             )
+        # ntn 0.21.9 omits the installed name only for the help flag.
         return node_help(
             "api", ctx.spec, ctx.spec.usage_style
         ).encode(), IOResult()

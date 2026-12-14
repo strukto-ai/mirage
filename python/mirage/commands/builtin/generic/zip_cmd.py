@@ -62,6 +62,7 @@ class ZipFlags:
     comment_members: bool = False
     comment_archive: bool = False
     names_from_stdin: bool = False
+    no_extra: bool = False
 
 
 _LEVELS = ("store", *(f"compress_{level}" for level in range(1, 10)))
@@ -76,6 +77,7 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> ZipFlags:
         recursive=fl.as_bool("recurse_paths"),
         junk_paths=fl.as_bool("junk_paths"),
         quiet=fl.as_bool("quiet"),
+        no_extra=fl.as_bool("no_extra"),
         store_links=fl.as_bool("symlinks"),
         exclude=tuple(fl.as_list("exclude")),
         include=tuple(fl.as_list("include")),
@@ -245,6 +247,7 @@ async def zip_generic(
         "include": [byte_view(pattern) for pattern in flags.include],
         "junk": flags.junk_paths,
         "quiet": flags.quiet,
+        "no_extra": flags.no_extra,
         "update": flags.update,
         "freshen": flags.freshen,
         "refresh_all": (flags.update or flags.freshen) and not operands,

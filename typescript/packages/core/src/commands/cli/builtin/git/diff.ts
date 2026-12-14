@@ -171,9 +171,11 @@ export async function diff(
     if (fresh === null) {
       const state = await readIndex(repo, repo.vfs)
       after = await workEntries(repo, vfs, state, patternRoots(pathspecs))
-      if (old === null) for (const path of state.conflicts.keys()) after.delete(path)
       indexSide = shownEntries(repo, stagedEntries(state))
       before = old ?? indexSide
+      if (old === null && state.conflicts.size > 0) {
+        parsed.unmerged = unmergedSides(repo, state, pathspecs, before, after)
+      }
       workTree = true
     } else {
       before = old ?? new Map<string, TreeEntry>()

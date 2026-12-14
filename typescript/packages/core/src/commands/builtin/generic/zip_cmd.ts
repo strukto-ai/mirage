@@ -47,6 +47,7 @@ interface ZipFlags {
   readonly recursive: boolean
   readonly junkPaths: boolean
   readonly quiet: boolean
+  readonly noExtra: boolean
   readonly storeLinks: boolean
   readonly exclude: readonly string[]
   readonly include: readonly string[]
@@ -86,6 +87,7 @@ function parseFlags(bag: Record<string, FlagValue>): ZipFlags {
     recursive: fl.asBool('recurse_paths'),
     junkPaths: fl.asBool('junk_paths'),
     quiet: fl.asBool('quiet'),
+    noExtra: fl.asBool('no_extra'),
     storeLinks: fl.asBool('symlinks'),
     exclude: fl.asList('exclude'),
     include: fl.asList('include'),
@@ -238,6 +240,7 @@ export async function zipGeneric(
     include: flags.include.map((pattern) => byteView(pattern)),
     junk: flags.junkPaths,
     quiet: flags.quiet,
+    no_extra: flags.noExtra,
     update: flags.update,
     freshen: flags.freshen,
     refresh_all: (flags.update || flags.freshen) && operands.length === 0,

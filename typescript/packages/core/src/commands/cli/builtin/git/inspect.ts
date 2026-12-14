@@ -51,6 +51,7 @@ import { commitFacts, configBool, objectType, repoArgs, type Repo } from './repo
 import { opened } from './session.ts'
 import { configLines, type ConfigLine } from './fs.ts'
 import { exists, readFile, readOptional } from './io.ts'
+import { loadMailmap } from './mailmap.ts'
 import { absoluteOperand } from './pathspec.ts'
 import { fnmatch } from '../../../../utils/fnmatch.ts'
 import {
@@ -595,6 +596,9 @@ async function listed(
     : null
   const pretty = fl.occurrences('oneline', 'pretty', 'format').length ? flags.pretty : null
   const decor = pretty && needsDecorations(pretty) ? await decorations(repo) : null
+  const mailmap = /%[ac][NE]/.test(pretty?.template ?? '')
+    ? await loadMailmap(repo.vfs, repo.location)
+    : []
   let width = repo.abbrev
   let short = false
   for (const [key, value] of fl.occurrences(
@@ -626,7 +630,16 @@ async function listed(
     if (!pretty) text = oid + suffix + '\n'
     else if (pretty.kind === 'oneline') text = `${oid}${suffix} ${subject(commit)}\n`
     else if (pretty.template !== null) {
-      const body = renderTemplate(pretty.template, commit, width, decor, flags.date, [], kept, '%N')
+      const body = renderTemplate(
+        pretty.template,
+        commit,
+        width,
+        decor,
+        flags.date,
+        mailmap,
+        kept,
+        '%N',
+      )
       text = header ? `commit ${oid}${suffix}\n` : suffix
       if (body) text += body + '\n'
     } else {

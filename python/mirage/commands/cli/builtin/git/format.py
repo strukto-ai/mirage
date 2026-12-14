@@ -518,7 +518,7 @@ def _simple_placeholder(
     if marker == "s":
         return _subject_folded(message)
     if marker == "f":
-        line = message.partition("\n")[0]
+        line = message.lstrip(" \t\r\n").partition("\n")[0]
         clean = re.sub(r"[^a-zA-Z0-9_.]+", "-", line).lstrip("-").rstrip(".-")
         return re.sub(r"\.{2,}", ".", clean)
     if marker == "b":

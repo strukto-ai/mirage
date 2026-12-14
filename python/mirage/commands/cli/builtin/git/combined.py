@@ -15,7 +15,10 @@
 from dataclasses import dataclass
 
 from mirage.commands.cli.builtin.git.constants import FUNCNAME_START, GIT_SPACE
-from mirage.commands.cli.builtin.git.opcodes import line_opcodes
+from mirage.commands.cli.builtin.git.opcodes import (
+    comparison_key,
+    line_opcodes,
+)
 
 # Measured against git 2.47.3 and 2.50.1. Both print a -U0 hunk that
 # reaches past the last line with every count one short, so dropping a
@@ -75,6 +78,7 @@ def combined_lines(
     result: list[str],
     dense: bool,
     context: int = CONTEXT,
+    ignore: str = "",
 ) -> list[str]:
     """The hunks of a combined diff, one column per parent.
 
@@ -97,8 +101,9 @@ def combined_lines(
         result (list[str]): the merge result's lines, newlines kept.
         dense (bool): ``--cc`` rather than ``-c``.
         context (int): the requested number of context lines.
+        ignore (str): whitespace comparison mode.
     """
-    layout = _compare_sides(parents, result)
+    layout = _compare_sides(parents, result, ignore)
     marks = _changed_rows(layout, context)
     if dense:
         every = (1 << layout.width) - 1
@@ -129,12 +134,15 @@ def combined_lines(
     return out
 
 
-def _compare_sides(parents: list[list[str]], result: list[str]) -> Layout:
+def _compare_sides(
+    parents: list[list[str]], result: list[str], ignore: str
+) -> Layout:
     """Compare every parent with the result.
 
     Args:
         parents (list[list[str]]): each parent's lines, newlines kept.
         result (list[str]): the merge result's lines, newlines kept.
+        ignore (str): whitespace comparison mode.
     """
     newcomers = [0] * len(result)
     gaps: list[list[Removal]] = [[] for _ in range(len(result) + 1)]
@@ -143,13 +151,14 @@ def _compare_sides(parents: list[list[str]], result: list[str]) -> Layout:
         for tag, lo, hi, start, stop in line_opcodes(
             [line.encode() for line in lines],
             [line.encode() for line in result],
+            ignore,
         ):
             if tag == "equal":
                 continue
             for row in range(start, stop):
                 newcomers[row] |= bit
             if hi > lo:
-                gaps[start] = _coalesce(gaps[start], lines[lo:hi], bit)
+                gaps[start] = _coalesce(gaps[start], lines[lo:hi], bit, ignore)
     return Layout(result, newcomers, gaps, len(parents))
 
 
@@ -297,7 +306,7 @@ def _columns(bits: int, sign: str, width: int) -> str:
 
 
 def _coalesce(
-    held: list[Removal], dropped: list[str], bit: int
+    held: list[Removal], dropped: list[str], bit: int, ignore: str
 ) -> list[Removal]:
     """Fold one more parent's dropped lines into a row.
 
@@ -309,11 +318,13 @@ def _coalesce(
         held (list[Removal]): the row's lines from earlier parents.
         dropped (list[str]): the lines this parent dropped there.
         bit (int): this parent's bit.
+        ignore (str): whitespace comparison mode.
     """
     if not held:
         return [(line, bit) for line in dropped]
     pairs = _pairing(
-        [_bare(line) for line, _ in held], [_bare(line) for line in dropped]
+        [_bare(line, ignore) for line, _ in held],
+        [_bare(line, ignore) for line in dropped],
     )
     merged: list[Removal] = []
     old = new = 0
@@ -326,13 +337,16 @@ def _coalesce(
     return merged
 
 
-def _bare(line: str) -> str:
+def _bare(line: str, ignore: str) -> str:
     """A line without its newline, so a dropped final line with none
     still pairs with the same line elsewhere.
 
     Args:
         line (str): the line.
+        ignore (str): whitespace comparison mode.
     """
+    if ignore:
+        return comparison_key(line.encode(), ignore).decode()
     return line[:-1] if line.endswith("\n") else line
 
 

@@ -117,6 +117,45 @@
         "l",
         "d"
       ]
+    },
+    {
+      "id": "zip_strip_extra_omits_optional_fields",
+      "seq": 14490269,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(mkdir -p /data/zip-extra && printf x > /data/zip-extra/a && cd /data/zip-extra && zip -q first.zip a && zip -qX first.zip a && zip -q --strip-extra second.zip a && zip -q --no-extra third.zip a && wc -c < first.zip && wc -c < second.zip && wc -c < third.zip && unzip -p second.zip a)",
+      "expect": {
+        "exit": 0,
+        "stdout": "101\n101\n101\nx",
+        "stderr": ""
+      },
+      "flags": [
+        "q",
+        "X"
+      ]
     }
   ]
 }

@@ -421,7 +421,7 @@ function simplePlaceholder(
     case 's':
       return subjectFolded(commit.message)
     case 'f': {
-      const line = commit.message.split('\n', 1)[0] ?? ''
+      const line = commit.message.replace(/^[ \t\r\n]+/, '').split('\n', 1)[0] ?? ''
       const clean = line
         .replace(/[^a-zA-Z0-9_.]+/g, '-')
         .replace(/^-/, '')

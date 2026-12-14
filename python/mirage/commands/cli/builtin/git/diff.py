@@ -237,11 +237,15 @@ async def diff(
             after = await work_entries(
                 vfs, repo, location, state, pattern_roots(patterns)
             )
-            if old is None:
-                for path in state.conflicts:
-                    after.pop(path, None)
             state_side = shown_entries(repo, staged_entries(state))
             before = state_side if old is None else old
+            if old is None and state.conflicts:
+                parsed = replace(
+                    parsed,
+                    unmerged=_unmerged_sides(
+                        repo, location, state, patterns, before, after
+                    ),
+                )
             parsed = replace(parsed, work_tree=True)
         else:
             before, after = old or {}, new

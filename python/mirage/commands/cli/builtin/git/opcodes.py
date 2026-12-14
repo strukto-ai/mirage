@@ -21,7 +21,7 @@ from mirage.rs.stream import open_stream
 Opcode = tuple[str, int, int, int, int]
 
 
-def _comparison_bytes(data: bytes, ignore: str) -> bytes:
+def comparison_key(data: bytes, ignore: str) -> bytes:
     """Keep line positions intact while normalizing only the comparison."""
     if not ignore or not data:
         return data
@@ -55,12 +55,12 @@ def line_opcodes(
         new (Sequence[bytes]): the new side's lines, newlines kept.
         ignore (str): whitespace comparison mode.
     """
-    before = _comparison_bytes(b"".join(old), ignore)
+    before = comparison_key(b"".join(old), ignore)
     stream = open_stream("git_diff", {"before": len(before)})
     try:
         out = (
             stream.feed(before)
-            + stream.feed(_comparison_bytes(b"".join(new), ignore))
+            + stream.feed(comparison_key(b"".join(new), ignore))
             + stream.finish()
         )
     finally:

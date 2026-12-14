@@ -83,7 +83,8 @@ enum Matcher {
     },
     Lines {
         regex: Box<Regex>,
-        stop_empty: bool,
+        git: bool,
+        word: bool,
         warnings: Vec<&'static str>,
         needles: Option<Vec<Vec<u8>>>,
     },
@@ -164,7 +165,8 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
             };
             Matcher::Lines {
                 regex: Box::new(compiled.regex),
-                stop_empty: git && !word,
+                git,
+                word,
                 warnings: compiled.warnings,
                 needles,
             }
@@ -231,7 +233,7 @@ impl RegexStream {
     /// `Step::Paused` leaves the rest to the next `drain`. A line search's
     /// subject ends in the terminator `finish` added.
     fn answer(&mut self, budget: &mut u64) -> Result<Step<()>, StreamError> {
-        let hay = self.subject.as_slice();
+        let hay = self.subject.as_mut_slice();
         let out = &mut self.reply;
         match (&mut self.matcher, self.operation) {
             (Matcher::Posix { regex, .. }, Operation::Search) => {
@@ -273,7 +275,7 @@ impl RegexStream {
             }
             (
                 Matcher::Lines {
-                    regex, stop_empty, ..
+                    regex, git, word, ..
                 },
                 Operation::Extents,
             ) => {
@@ -291,11 +293,17 @@ impl RegexStream {
                     };
                     // Git selects a line on an empty match but stops printing
                     // fragments there. Under -w only nonempty matches count.
-                    if end > start || *stop_empty {
+                    if end > start || (*git && !*word) {
                         put(out, Some(start));
                         put(out, Some(end));
                         if end == start {
                             break;
+                        }
+                        // Git checks -w against the remaining fragment. A
+                        // nonword byte in the consumed prefix keeps ^ tied
+                        // to the original line without copying the suffix.
+                        if *git && *word {
+                            hay[end - 1] = b' ';
                         }
                         self.at = end;
                     } else {
@@ -430,6 +438,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(words(&ask(word.as_mut(), request, b"!bb")), [1, 3]);
+        let mut edges = open(
+            br#"{"mode":"lines","git":true,"word":true,"syntax":"extended","patterns":["x","@","^!"]}"#,
+        )
+        .unwrap();
+        assert_eq!(words(&ask(edges.as_mut(), request, b"x@")), [0, 1, 1, 2]);
+        assert_eq!(words(&ask(edges.as_mut(), request, b"x!")), [0, 1]);
+        assert!(ask(edges.as_mut(), request, b"y@").is_empty());
     }
 
     #[test]

@@ -320,6 +320,43 @@
         "a",
         "p"
       ]
+    },
+    {
+      "id": "unzip_ca_normalizes_text_and_labels_empty_entries",
+      "seq": 14490268,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "gridfs",
+        "s3-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(mkdir -p /data/unzip-ca/dir && printf x > /data/unzip-ca/dir/child && cd /data/unzip-ca && printf 'a\\r\\nb\\r' > a.txt && touch empty && zip -q z.zip a.txt dir empty && unzip -ca z.zip && unzip -pa z.zip a.txt)",
+      "expect": {
+        "exit": 0,
+        "stdout": "Archive:  z.zip\n extracting: a.txt                   [text]  \na\nb\n\n extracting: dir/                    [empty] \n\n extracting: empty                   [empty] \n\na\nb\n",
+        "stderr": ""
+      },
+      "flags": [
+        "c",
+        "a",
+        "p"
+      ]
     }
   ]
 }

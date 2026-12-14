@@ -231,6 +231,8 @@ describe.each(MESSAGE_CASES)(
       assert(commits)
       const oid = commits[1]
       assert(oid)
+      const filename = ['show', '-s', '--format=%f', oid]
+      expect(await run(filename.join(' '))).toEqual([0, realGit(filename), ''])
       for (const verb of ['show', 'log']) {
         for (const preset of ['oneline', 'short', 'medium', 'raw']) {
           const args = [verb, verb === 'show' ? '-s' : '-1', `--pretty=${preset}`, oid]

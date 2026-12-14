@@ -1,4 +1,5 @@
 import asyncio
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from io import BytesIO
@@ -52,6 +53,7 @@ from mirage.commands.cli.builtin.git.io import (
     read_file,
     read_optional,
 )
+from mirage.commands.cli.builtin.git.mailmap import load_mailmap
 from mirage.commands.cli.builtin.git.objects import abbrev_for
 from mirage.commands.cli.builtin.git.pathspec import absolute_operand
 from mirage.commands.cli.builtin.git.ref_fields import (
@@ -811,6 +813,7 @@ def _listed(
                 width,
                 decor,
                 flags.date,
+                flags.mailmap,
                 parents=kept,
                 notes="%N",
             )
@@ -845,6 +848,13 @@ async def rev_list(
     if not revisions and not flags.all_refs:
         raise UsageError("", verb_usage(ctx))
     walking = replace(flags, pathspecs=patterns)
+    if re.search(r"%[ac][NE]", flags.pretty.template or ""):
+        assert ctx.vfs is not None
+        walking = replace(
+            walking,
+            mailmap=await load_mailmap(ctx.vfs, location),
+            use_mailmap=False,
+        )
     return await asyncio.to_thread(
         _listed, repo, walking, fl, revisions, dashed
     ), IOResult()

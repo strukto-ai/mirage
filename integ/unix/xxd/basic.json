@@ -133,15 +133,18 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "xxd -h 2>&1 | grep -q 'Usage:'; echo help=$?; xxd -h 2>/dev/null; echo rc=$?; xxd -v 2>&1 | grep -q '^xxd '; echo version=$?; xxd -v 2>/dev/null; echo rc=$?",
+      "command": "xxd -h 2>&1 | grep -q 'Usage:'; echo help=$?; xxd -h -v -h 2>/dev/null; echo rc=$?; xxd -v -c 2>&1 | grep -q '^xxd '; echo version=$?; xxd -v -h -v 2>/dev/null; echo rc=$?; printf x | xxd -i -n -v; xxd -cols -h -v 2>/dev/null; echo value=$?",
       "expect": {
         "exit": 0,
-        "stdout": "help=0\nrc=1\nversion=0\nrc=0\n",
+        "stdout": "help=0\nrc=1\nversion=0\nrc=0\nunsigned char _v[] = {\n  0x78\n};\nunsigned int _v_len = 1;\nvalue=0\n",
         "stderr": ""
       },
       "flags": [
         "h",
-        "v"
+        "v",
+        "c",
+        "i",
+        "n"
       ]
     },
     {

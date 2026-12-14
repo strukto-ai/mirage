@@ -91,7 +91,7 @@ pub(super) struct Config {
     /// -C: filespecs match without regard to case.
     #[serde(rename = "C")]
     ignore_case: bool,
-    /// -a: text members' CRLF to LF; twice, every member's.
+    /// -a: normalize text members' line endings; twice, every member's.
     a: u8,
     /// -L: names from uppercase systems lowered; twice, every name.
     #[serde(rename = "L")]
@@ -396,7 +396,7 @@ impl Run<'_> {
             let mut rest = chunk.as_slice();
             loop {
                 rest = &rest[decoder.step(rest, &mut window)..];
-                if !window.is_empty() && !sink.take(self.host, &window).await {
+                if !window.is_empty() && !sink.take(self.host, &mut window).await {
                     return Decoded::Sound;
                 }
                 if rest.is_empty() && !decoder.pending() {
@@ -411,13 +411,9 @@ impl Run<'_> {
         let mut sink = Output {
             file,
             convert: self.config.a >= 2 || (self.config.a == 1 && entry.internal & 1 != 0),
-            held_cr: false,
+            previous_cr: false,
         };
-        let verdict = self.decode(entry, &mut sink).await;
-        if sink.held_cr {
-            sink.write(self.host, b"\r").await;
-        }
-        verdict
+        self.decode(entry, &mut sink).await
     }
 
     fn progress(&self, entry: &Entry, shown: &[u8]) {
@@ -427,6 +423,7 @@ impl Run<'_> {
             _ => b"  inflating",
         };
         let tag: &[u8] = match (self.config.a, entry.internal & 1) {
+            (1, _) if entry.csize == 0 => b"[empty] ",
             (1, 1) => b"[text]  ",
             (1, _) => b"[binary]",
             _ => b"",
@@ -438,14 +435,14 @@ impl Run<'_> {
 
 /// Where a member's decoded bytes go; false stops the member.
 trait Sink {
-    async fn take(&mut self, host: &Host, window: &[u8]) -> bool;
+    async fn take(&mut self, host: &Host, window: &mut [u8]) -> bool;
 }
 
 /// `-t`: nowhere, the host given its turn after each window.
 struct Discard;
 
 impl Sink for Discard {
-    async fn take(&mut self, host: &Host, _: &[u8]) -> bool {
+    async fn take(&mut self, host: &Host, _: &mut [u8]) -> bool {
         host.pause().await;
         true
     }
@@ -455,7 +452,7 @@ impl Sink for Discard {
 struct Frames;
 
 impl Sink for Frames {
-    async fn take(&mut self, host: &Host, window: &[u8]) -> bool {
+    async fn take(&mut self, host: &Host, window: &mut [u8]) -> bool {
         host.print(&[0]);
         host.print(&(window.len() as u32).to_le_bytes());
         host.print(window);
@@ -464,41 +461,38 @@ impl Sink for Frames {
     }
 }
 
-/// A file or stdout, with at most one CR held across windows under `-a`.
+/// A file or stdout. A CR emits LF immediately, even at the end of a
+/// window. Only the LF that follows a CR needs to be skipped.
 struct Output<'f> {
     file: Option<&'f mut File>,
     convert: bool,
-    held_cr: bool,
+    previous_cr: bool,
 }
 
-impl Output<'_> {
-    async fn write(&mut self, host: &Host, window: &[u8]) -> bool {
+impl Sink for Output<'_> {
+    async fn take(&mut self, host: &Host, window: &mut [u8]) -> bool {
+        let mut len = window.len();
+        if self.convert {
+            len = 0;
+            for i in 0..window.len() {
+                let byte = window[i];
+                if byte != b'\n' || !self.previous_cr {
+                    window[len] = if byte == b'\r' { b'\n' } else { byte };
+                    len += 1;
+                }
+                self.previous_cr = byte == b'\r';
+            }
+            if len == 0 {
+                return true;
+            }
+        }
+        let window = &window[..len];
         if let Some(file) = &mut self.file {
             return file.take(host, window).await;
         }
         host.print(window);
         host.pause().await;
         true
-    }
-}
-
-impl Sink for Output<'_> {
-    async fn take(&mut self, host: &Host, window: &[u8]) -> bool {
-        if !self.convert {
-            return self.write(host, window).await;
-        }
-        let mut out = Vec::with_capacity(window.len() + 1);
-        for &byte in window {
-            if std::mem::take(&mut self.held_cr) && byte != b'\n' {
-                out.push(b'\r');
-            }
-            if byte == b'\r' {
-                self.held_cr = true;
-            } else {
-                out.push(byte);
-            }
-        }
-        out.is_empty() || self.write(host, &out).await
     }
 }
 

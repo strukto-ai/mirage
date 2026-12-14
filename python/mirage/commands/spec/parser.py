@@ -1100,6 +1100,11 @@ def parse_command(
             and len(tok) > 1
             and (not letter_options or constants.DASH_LETTER.match(tok))
         ):
+            # xxd stops at the first help or version switch. In `-n -v`,
+            # the parser already consumed -v as the value of -n.
+            if builtin and cmd_name == "xxd" and tok[1] in "hv":
+                _set_bool_flag(flags, cs, tok[:2])
+                break
             if negative_numbers and constants.NEGATIVE_NUMBER.match(tok):
                 record_operand(tok)
                 end_of_flags = True

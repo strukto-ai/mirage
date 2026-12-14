@@ -28,14 +28,14 @@ export type Opcode = readonly [
 const DEC = new TextDecoder()
 
 /** Normalize only the comparison, preserving line indexes for the patch. */
-function comparisonBytes(data: string, ignore: string): Uint8Array {
-  if (!ignore || !data) return encodeText(data)
+export function comparisonKey(data: string, ignore: string): string {
+  if (!ignore || !data) return data
   if (ignore === 'cr') data = data.replaceAll('\r\n', '\n')
   if (!data.endsWith('\n')) data += '\n'
-  if (ignore === 'cr') return encodeText(data)
-  if (ignore === 'all') return encodeText(data.replace(/[ \t\r]+/g, ''))
-  if (ignore === 'change') return encodeText(data.replace(/[ \t\r]+/g, ' ').replaceAll(' \n', '\n'))
-  return encodeText(data.replace(/[ \t\r]+/g, trimEndSpace))
+  if (ignore === 'cr') return data
+  if (ignore === 'all') return data.replace(/[ \t\r]+/g, '')
+  if (ignore === 'change') return data.replace(/[ \t\r]+/g, ' ').replaceAll(' \n', '\n')
+  return data.replace(/[ \t\r]+/g, trimEndSpace)
 }
 
 function trimEndSpace(match: string, offset: number, data: string): string {
@@ -53,13 +53,13 @@ export function lineOpcodes(
   fresh: readonly string[],
   ignore = '',
 ): Opcode[] {
-  const before = comparisonBytes(old.join(''), ignore)
+  const before = encodeText(comparisonKey(old.join(''), ignore))
   const stream = openStreamSync('git_diff', { before: before.byteLength })
   let out: Uint8Array
   try {
     out = concat([
       stream.feed(before),
-      stream.feed(comparisonBytes(fresh.join(''), ignore)),
+      stream.feed(encodeText(comparisonKey(fresh.join(''), ignore))),
       stream.finish(),
     ])
   } finally {

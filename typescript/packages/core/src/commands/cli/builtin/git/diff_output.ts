@@ -385,6 +385,7 @@ async function unmergedPatch(repo: Repo, path: string, flags: DiffFlags): Promis
     flags.prefixes,
     flags.indexWidth,
     true,
+    flags.ignore,
   )
 }
 
@@ -422,7 +423,7 @@ export async function renderChanges(
     if (flags.raw) {
       const known = showsNewId(row, flags)
       const old = known || !flags.reversedSides ? row.old : null
-      const fresh = known || flags.reversedSides ? row.new : null
+      const fresh = row.status !== UNMERGED && (known || flags.reversedSides) ? row.new : null
       output.push(
         `:${row.old?.mode ?? '000000'} ${row.new?.mode ?? '000000'} ${shortOid(old, width)} ${shortOid(fresh, width)} ${status}${field}${paths}`,
       )
@@ -917,6 +918,8 @@ export async function commitResult(
           flags.context,
           flags.prefixes,
           flags.indexWidth,
+          false,
+          flags.ignore,
         )
       : ''
   return [[head + (head && body ? flags.terminator : '') + body], false]
@@ -951,6 +954,7 @@ async function combinedPatch(
   prefixes: readonly [string, string] = ['a/', 'b/'],
   indexWidth: number | null | undefined = null,
   workTree = false,
+  ignore = '',
 ): Promise<string> {
   const output: string[] = []
   for (const path of paths) {
@@ -963,10 +967,10 @@ async function combinedPatch(
     const binary = [...parents, data].some((d) => d.subarray(0, BINARY_SNIFF).includes(0))
     const body = binary
       ? []
-      : combinedLines(parents.map(textLines), textLines(data), dense, context)
+      : combinedLines(parents.map(textLines), textLines(data), dense, context, ignore)
     const mode = fresh?.mode ?? '000000'
     const moved = old.some((e) => (e?.mode ?? '000000') !== mode)
-    if (!binary && !body.length && !moved) continue
+    if (!binary && !body.length && !moved && !workTree) continue
     const deleted = fresh === null,
       created = !deleted && rows.every((r) => r.status === 'A')
     output.push(`diff --${dense ? 'cc' : 'combined'} ${quotePath(path, false, fully)}\n`)

@@ -217,10 +217,10 @@
         "git-disk",
         "git-ram"
       ],
-      "command": "printf 'Canonical Author <integ@example.com>\\n' > /repo/.mailmap && git -C /repo log -1 --format='%an|%aN' 98b4ffe",
+      "command": "printf 'Canonical Author <integ@example.com>\\n' > /repo/.mailmap && git -C /repo log -1 --format='%an|%aN' 98b4ffe && git -C /repo rev-list --no-commit-header --format='%an|%aN|%cn|%cN' 98b4ffe",
       "expect": {
         "exit": 0,
-        "stdout": "Integ Author|Canonical Author\n",
+        "stdout": "Integ Author|Canonical Author\nInteg Author|Canonical Author|Integ Author|Canonical Author\n",
         "stderr": ""
       }
     },
@@ -273,10 +273,10 @@
         "git-disk",
         "git-ram"
       ],
-      "command": "printf 'Simple <integ@example.com>\\n<canonical@example.com> Integ Author <integ@example.com>\\n' > /repo/.mailmap && git -C /repo log -1 --format='%aN <%aE>' 98b4ffe",
+      "command": "printf 'Simple <integ@example.com>\\n<canonical@example.com> Integ Author <integ@example.com>\\n' > /repo/.mailmap && git -C /repo log -1 --format='%aN <%aE>' 98b4ffe && git -C /repo rev-list --no-commit-header --format='%ae|%aE|%ce|%cE' 98b4ffe",
       "expect": {
         "exit": 0,
-        "stdout": "Integ Author <canonical@example.com>\n",
+        "stdout": "Integ Author <canonical@example.com>\ninteg@example.com|canonical@example.com|integ@example.com|canonical@example.com\n",
         "stderr": ""
       }
     },

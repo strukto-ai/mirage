@@ -546,6 +546,7 @@ def _unmerged_patch(repo: BaseRepo, path: bytes, flags: DiffFlags) -> bytes:
         flags.prefixes,
         flags.index_width,
         True,
+        flags.ignore,
     )
 
 
@@ -603,7 +604,11 @@ def render_changes(
         if flags.raw:
             known = _shows_new_id(row, flags)
             old = row.old if known or not flags.reversed_sides else None
-            new = row.new if known or flags.reversed_sides else None
+            new = (
+                row.new
+                if row.status != UNMERGED and (known or flags.reversed_sides)
+                else None
+            )
             lines.append(
                 f":{_mode(row.old):06o} {_mode(row.new):06o} "
                 f"{short_oid(old, width)} {short_oid(new, width)} "
@@ -1156,6 +1161,7 @@ def commit_result(
             flags.context,
             flags.prefixes,
             flags.index_width,
+            ignore=flags.ignore,
         )
         if flags.patch and not names
         else b""
@@ -1200,6 +1206,7 @@ def combined_patch(
     prefixes: tuple[str, str] = ("a/", "b/"),
     index_width: int | None = None,
     work_tree: bool = False,
+    ignore: str = "",
 ) -> bytes:
     """Render ``-c``/``--cc`` for the paths that differ from every parent.
 
@@ -1219,6 +1226,7 @@ def combined_patch(
             repository's abbreviation.
         work_tree (bool): whether the new side is the working tree, whose
             id git shows as zeros.
+        ignore (str): whitespace comparison mode.
     """
     out = []
     for path in sorted(paths):
@@ -1238,11 +1246,12 @@ def combined_patch(
                 text_lines(new_data),
                 dense,
                 context,
+                ignore,
             )
         )
         mode = new[0] if new else 0
         moved = any((entry[0] if entry else 0) != mode for entry in old)
-        if not (binary or body or moved):
+        if not (binary or body or moved or work_tree):
             continue
         deleted = new is None
         created = not deleted and all(row.status == "A" for row in changes)

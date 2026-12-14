@@ -1014,6 +1014,12 @@ export function parseCommand(
     // A dash word with no letter after the dash is an operand to jq (`-1`,
     // `-.`, `- x`), so it falls through to the operands below.
     if (tok.startsWith('-') && tok.length > 1 && (!letterOptions || DASH_LETTER.test(tok))) {
+      // xxd stops at the first help or version switch. In `-n -v`,
+      // the parser already consumed -v as the value of -n.
+      if (builtin && cmdName === 'xxd' && (tok[1] === 'h' || tok[1] === 'v')) {
+        setBoolFlag(flags, cs, tok.slice(0, 2))
+        break
+      }
       if (negativeNumbers && NEGATIVE_NUMBER.test(tok)) {
         recordOperand(tok)
         endOfFlags = true

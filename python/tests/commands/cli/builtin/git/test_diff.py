@@ -164,6 +164,8 @@ async def assert_matches_git(ws, repo_path, command):
     "command",
     [
         "diff-files",
+        "diff-files -R",
+        "diff -R --raw",
         "diff-files --name-status",
         "diff-files --stat",
         "diff-files --numstat",
@@ -175,6 +177,17 @@ async def test_diff_files_on_a_conflict_matches_git(
 ):
     await conflicted(repo_path)
     await assert_matches_git(git_ws, repo_path, command)
+
+
+@pytest.mark.asyncio
+async def test_combined_whitespace_matches_git(git_ws, repo_path):
+    await conflicted(repo_path)
+    (repo_path / "a.txt").write_text("one  changed \n", encoding="utf-8")
+    await assert_matches_git(git_ws, repo_path, "diff-files -p -w")
+    await native(repo_path, "add a.txt")
+    await native(repo_path, "commit -q -m merge")
+    await assert_matches_git(git_ws, repo_path, "show --format= --cc -w HEAD")
+    await assert_matches_git(git_ws, repo_path, "show --format= -c -b HEAD")
 
 
 @pytest.mark.asyncio

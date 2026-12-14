@@ -200,6 +200,8 @@ describe('a merge stopped on a conflict', () => {
 
   it.each([
     'diff-files',
+    'diff-files -R',
+    'diff -R --raw',
     'diff-files --name-status',
     'diff-files --stat',
     'diff-files --numstat',
@@ -207,6 +209,21 @@ describe('a merge stopped on a conflict', () => {
   ])('matches git: %s', async (command) => {
     expect(await run(command)).toEqual(native(command.split(' ')))
   })
+})
+
+it('ignores spacing in combined hunks before and after committing a resolution', async () => {
+  conflicted()
+  writeFileSync(join(repoPath, 'a.txt'), 'one  changed \n')
+  ws = await mounted()
+  expect(await run('diff-files -p -w')).toEqual(native(['diff-files', '-p', '-w']))
+  await ws.close()
+  native(['add', 'a.txt'])
+  native(['commit', '-q', '-m', 'merge'])
+  ws = await mounted()
+  for (const line of ['show --format= --cc -w HEAD', 'show --format= -c -b HEAD']) {
+    expect(await run(line)).toEqual(native(line.split(' ')))
+  }
+  await ws.close()
 })
 
 describe('a merge that resolved a conflict', () => {

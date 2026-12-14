@@ -384,7 +384,6 @@ async def searched(
         previous = offset
         if flags.only and not spans:
             continue
-        last = number
         mark = sep if selected else context_sep
         column = 0
         if flags.column and (spans or selected):
@@ -401,8 +400,11 @@ async def searched(
                     # Git adds the bytes consumed through this match, including gaps.
                     column += len(from_byte_view(line[end:stop], flags.utf8))
                 end = stop
+            if not end:
+                continue
         else:
             rows.extend(_row(flags, name, mark, number, raw, column))
+        last = number
     found = (
         (count == 0) if flags.listing == "files_without_match" else count > 0
     )

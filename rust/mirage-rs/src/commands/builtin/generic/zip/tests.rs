@@ -463,6 +463,25 @@ fn a_member_keeps_its_utc_time_for_a_listing_or_an_unzip_in_another_zone() {
 }
 
 #[test]
+fn strip_extra_keeps_the_dos_time_in_both_headers() {
+    let mut host = Host::with(&[("a", "x")], "");
+    let mut entry = at("a", YEAR_2001);
+    entry["utc"] = json!(YEAR_2001);
+    let config = json!({
+        "archive": "z.zip", "output": "z.zip", "found": [entry], "no_extra": true,
+    });
+    assert_eq!(run(&mut host, "zip", config).0, 0);
+    let archive = &host.files["z.zip"];
+    let central = 30 + 1 + 1;
+    assert_eq!(&archive[28..30], &[0, 0]);
+    assert_eq!(&archive[central + 30..central + 32], &[0, 0]);
+    assert_eq!(&archive[10..14], &archive[central + 12..central + 16]);
+    host.offset = 9 * 3600;
+    let listed = unzip(&mut host, "z.zip", json!({"l": true})).1;
+    assert!(listed.contains("2001-09-09 01:46"), "{listed}");
+}
+
+#[test]
 fn a_delete_drops_the_members_its_patterns_match() {
     let mut host = sample();
     let config =
@@ -505,6 +524,20 @@ fn line_ends_change_for_text_and_stay_for_binary() {
     assert_eq!(text.1, "a\r\nb\r\n");
     let binary = unzip(&mut host, "z.zip", json!({"p": true, "members": ["b.bin"]}));
     assert_eq!(binary.1, "a\0\nb\n");
+}
+
+#[test]
+fn text_extraction_normalizes_cr_even_at_window_and_member_boundaries() {
+    let prefix = "x".repeat(super::format::WINDOW - 1);
+    let body = format!("{prefix}\r\na\rb\r\rc\r");
+    let mut host = Host::with(&[("t", &body)], "");
+    let config = json!({
+        "archive": "z.zip", "output": "z.zip", "level": 0, "found": [file("t", 2)],
+    });
+    assert_eq!(run(&mut host, "zip", config).0, 0);
+    let (status, out, err) = unzip(&mut host, "z.zip", json!({"p": true, "a": 2}));
+    assert_eq!((status, err.as_str()), (0, ""));
+    assert_eq!(out.strip_prefix(&prefix), Some("\na\nb\n\nc\n"));
 }
 
 #[test]

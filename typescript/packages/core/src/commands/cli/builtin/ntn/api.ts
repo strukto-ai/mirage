@@ -266,6 +266,7 @@ export async function api(
         'error: endpoint help requires the live OpenAPI index, unavailable in Mirage\n',
         CLAP_EXIT,
       )
+    // ntn 0.21.9 omits the installed name only for the help flag.
     return [ENC.encode(nodeHelp('api', ctx.spec, ctx.spec.usageStyle)), new IOResult()]
   }
   const inline: Record<string, unknown> = {}
