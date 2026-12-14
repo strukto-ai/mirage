@@ -1350,14 +1350,21 @@ async def main() -> None:
     results = ResultsFile()
     print(f"event battery results: {results.path}")
     failed = 0
+    errors: list[Exception] = []
     for path in files:
         # Each backend has its own writer and subscription. Overlap their
         # negative-delivery windows, keeping case and report order intact.
         specs = _expand(json.loads(path.read_text()))
-        async with asyncio.TaskGroup() as group:
-            runs = [group.create_task(_run_file(spec)) for spec in specs]
+        runs = await asyncio.gather(
+            *(_run_file(spec) for spec in specs), return_exceptions=True
+        )
         for spec, run in zip(specs, runs, strict=True):
-            for case_id, ok, detail in run.result():
+            if isinstance(run, BaseException):
+                if not isinstance(run, Exception):
+                    raise run
+                errors.append(run)
+                run = [("backend", False, type(run).__name__)]
+            for case_id, ok, detail in run:
                 status = "PASS" if ok else "FAIL"
                 line = f"{status} [{spec['vfs']}] {case_id}: {detail}"
                 print(line)
@@ -1370,6 +1377,8 @@ async def main() -> None:
         verdict = f"FAIL: {failed} event case(s) failed"
         results.add(verdict)
         print(verdict, file=sys.stderr)
+        if errors:
+            raise ExceptionGroup(verdict, errors)
         sys.exit(1)
     verdict = "OK: all event cases passed"
     results.add(verdict)

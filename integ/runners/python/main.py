@@ -587,13 +587,17 @@ async def main() -> None:
         eligible.append(target)
         ran += 1
 
-    # One worker means the old loop, unchanged. The pool cannot stand in for
-    # it: a target waiting on a busy lane lets a later one take the worker
-    # first, so the default run would quietly reorder itself.
+    # Keep a serial batch in selection order and try every target even
+    # when an earlier target fails to open or clean up its workspace.
     if args.target_jobs == 1:
+        raised: list[tuple[str, BaseException]] = []
         for target in eligible:
-            await run_target(target, cases, root, report, emit)
-        raised = []
+            try:
+                await run_target(target, cases, root, report, emit)
+            except Exception as exc:
+                print(f"ERROR [{target['id']}]", file=sys.stderr)
+                traceback.print_exc()
+                raised.append((target["id"], exc))
     else:
         raised = await run_pool(
             eligible, cases, root, report, emit, services, args.target_jobs
@@ -612,10 +616,6 @@ async def main() -> None:
     if args.emit and not raised:
         Path(args.emit).write_text(json.dumps(emit))
     print(f"\n{report.summary()}")
-    # Printed before the exit, because a pooled run that lost a target
-    # still ran every other one and its counts are the answer to "what
-    # else broke". The serial loop lets the exception abort the run, so
-    # this is the one place the two modes deliberately differ.
     if raised:
         print(f"{len(raised)} target(s) failed to run", file=sys.stderr)
         sys.exit(1)

@@ -916,6 +916,42 @@ def run_main_out(args: list[str], env: dict) -> tuple[int, str]:
     return proc.returncode, proc.stdout
 
 
+def selftest_batch_failure(host: str, command: list[str]) -> None:
+    """A broken opener must fail the batch without losing later targets.
+
+    Args:
+        host (str): the host named in the verdict.
+        command (list[str]): runner invocation from the integ directory.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        emit = Path(tmp) / "batch.json"
+        proc = subprocess.run(
+            [
+                *command,
+                "--strict",
+                "--target",
+                "mongodb",
+                "--target",
+                "ram-root",
+                "--emit",
+                str(emit),
+            ],
+            cwd=ROOT,
+            env={**os.environ, "MONGODB_URI": "invalid://localhost"},
+            capture_output=True,
+            text=True,
+        )
+        check(
+            f"batch ({host}): keep later results and reject partial parity",
+            proc.returncode == 1
+            and "ERROR [mongodb]" in proc.stderr
+            and "1 target(s) failed to run" in proc.stderr
+            and "ok   [ram-root]" in proc.stdout
+            and not emit.exists(),
+            f"exit {proc.returncode}: {proc.stderr[-400:]}",
+        )
+
+
 def selftest_strict_exit() -> None:
     """The deliverable: a strict run that loses a target must not be green.
 
@@ -1898,6 +1934,9 @@ def selftest_typescript_gates(require: bool) -> None:
         code == 2,
         f"exit {code}: {err}",
     )
+    selftest_batch_failure(
+        "typescript", [str(TSX), "runners/typescript/main.ts"]
+    )
     serial = ts_stdout(["--facet", "argerr", "--strict"])
     pooled = ts_stdout(["--facet", "argerr", "--strict", "--target-jobs", "4"])
     check(
@@ -2552,6 +2591,7 @@ def main() -> None:
     selftest_nextcloud_suite()
     selftest_shared_suite()
     selftest_strict_exit()
+    selftest_batch_failure("python", [sys.executable, str(MAIN)])
     selftest_fake_ports()
     selftest_target_pool()
     selftest_pool_runtime()
