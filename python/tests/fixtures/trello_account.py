@@ -31,7 +31,6 @@ LISTS = "/boards/:board/lists"
 LIST = "/lists/:list"
 CARDS = "/lists/:list/cards"
 CARD = "/cards/:card"
-ACTIONS = "/cards/:card/actions"
 SEARCH = "/search"
 # The unit world's directories, under a mount's root.
 ACME = "workspaces/Acme__w1"

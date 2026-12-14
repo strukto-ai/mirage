@@ -12,8 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { KEY_BATCH } from '@struktoai/mirage-core/vfs/redis/constants'
 import { describe, expect, it } from 'vitest'
 import { createFakeUpstash } from '../../../tests/test-utils.ts'
+import { RedisVFS } from './redis.ts'
 import { UpstashRedisStore } from './store.ts'
 
 const ENC = new TextEncoder()
@@ -54,6 +56,29 @@ describe('UpstashRedisStore', () => {
   it('surfaces a refused INFO', async () => {
     const { store } = make()
     await expect(store.infoMemory()).rejects.toThrow(/INFO/)
+  })
+
+  it('counts file bytes in bounded pipelines before the scan finishes', async () => {
+    const fake = createFakeUpstash({ scanPageSize: KEY_BATCH })
+    const sizes: number[] = []
+    const vfs = new RedisVFS({
+      url: fake.url,
+      token: fake.token,
+      fetchImpl: countingFetch(fake, sizes),
+      capacity: 4096,
+    })
+    try {
+      expect((await vfs.capacity()).used).toBe(0)
+      for (let i = 0; i <= 2 * KEY_BATCH; i++) {
+        fake.exec(['SET', `${vfs.keyPrefix}file:/${String(i)}`, 'ab'])
+      }
+      expect((await vfs.capacity()).used).toBe(2 * (2 * KEY_BATCH + 1))
+      expect(sizes).toEqual([KEY_BATCH, KEY_BATCH, 1])
+      expect(fake.commands.indexOf('STRLEN')).toBeLessThan(fake.commands.lastIndexOf('SCAN'))
+      expect(fake.commands).not.toContain('SSCAN')
+    } finally {
+      await vfs.close()
+    }
   })
 
   it('seeds the root directory before the first command', async () => {

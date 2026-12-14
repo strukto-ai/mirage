@@ -242,8 +242,14 @@ async function fakeServer(): Promise<{ url: string; seen: Seen[]; server: Server
           .end(JSON.stringify({ items: ROWS }))
         return
       }
+      if (url.endsWith('/dropped/snapshot')) {
+        res.writeHead(200, { 'content-length': 100, connection: 'close' }).end('partial')
+        return
+      }
       if (req.method === 'GET') {
-        res.writeHead(200, { 'content-type': 'application/x-tar' }).end('TAR')
+        res.writeHead(200, { 'content-type': 'application/x-tar' })
+        res.write('T')
+        res.end('A\0R')
         return
       }
       const answer = url.endsWith('/snapshot')
@@ -306,8 +312,13 @@ describe('mirage workspace snapshot and load', () => {
     const { url, seen, server } = await fakeServer()
     try {
       const out = join(dir, 'w.tar')
-      expect(await mirage(url, dir, 'snapshot', 'w', out)).toBe(0)
-      expect(readFileSync(out, 'utf8')).toBe('TAR')
+      const result = await runCli(['workspace', 'snapshot', 'w', out], {
+        MIRAGE_HOME: dir,
+        MIRAGE_DAEMON_URL: url,
+      })
+      expect(result.code).toBe(0)
+      expect(JSON.parse(result.stdout)).toEqual({ id: 'w', path: out, size: 4 })
+      expect(readFileSync(out, 'utf8')).toBe('TA\0R')
       expect(seen[0]).toMatchObject({ method: 'GET', url: '/v1/workspaces/w/snapshot' })
 
       expect(await mirage(url, dir, 'snapshot', 'w', '--key', 'a.tar')).toBe(0)
@@ -318,7 +329,7 @@ describe('mirage workspace snapshot and load', () => {
       expect(seen[2]?.type).toContain('multipart/form-data')
       expect(seen[2]?.body).toContain('{"id":"w2"}')
       expect(seen[2]?.body).toContain('name="snapshot"')
-      expect(seen[2]?.body).toContain('TAR')
+      expect(seen[2]?.body).toContain('TA\0R')
 
       const config = join(dir, 'c.yaml')
       writeFileSync(config, 'mounts:\n  /ram:\n    vfs: ram\n')
@@ -326,6 +337,22 @@ describe('mirage workspace snapshot and load', () => {
       const body = JSON.parse(seen[3]?.body ?? '') as { key: string; override: unknown }
       expect(body.key).toBe('a.tar')
       expect(body.override).toMatchObject({ mounts: { '/ram': { vfs: 'ram' } } })
+    } finally {
+      server.close()
+    }
+  })
+
+  it('replaces an existing snapshot only after receiving the full response', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-snapshot-'))
+    tempDirs.push(dir)
+    const { url, server } = await fakeServer()
+    try {
+      const out = join(dir, 'w.tar')
+      writeFileSync(out, 'original')
+      expect(await mirage(url, dir, 'snapshot', 'dropped', out)).toBe(1)
+      expect(readFileSync(out, 'utf8')).toBe('original')
+      expect(await mirage(url, dir, 'snapshot', 'w', out)).toBe(0)
+      expect(readFileSync(out, 'utf8')).toBe('TA\0R')
     } finally {
       server.close()
     }
@@ -984,6 +1011,7 @@ describe('mirage workspace load and snapshot refusals', () => {
       const refusals: [string[], string][] = [
         [['load'], 'load takes a FILE (or --key) and an optional CONFIG'],
         [['load', join(dir, 'missing.tar')], 'file not found'],
+        [['load', '--key', 'a.tar', join(dir, 'missing.yaml')], 'file not found'],
         [['load', '--key', 'a.tar', bad], 'invalid config YAML/JSON at'],
         [['load', '--key', 'a.tar', list], 'config source must be a mapping'],
       ]

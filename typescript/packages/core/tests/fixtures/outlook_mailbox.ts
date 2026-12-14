@@ -21,12 +21,10 @@ export const FOLDERS = '/me/mailFolders'
 export const CHILD_FOLDERS = '/me/mailFolders/:folder/childFolders'
 export const MESSAGES = '/me/mailFolders/:folder/messages'
 export const MESSAGE = '/me/messages/:message'
-export const ATTACHMENTS = '/me/messages/:message/attachments'
 export const ATTACHMENT_VALUE = '/me/messages/:message/attachments/:attachment/$value'
 
 // The ids integ/fixtures/outlook/v1/ gives the folders the tests list.
 export const INBOX = 'AAMkFolder-Inbox=='
-export const PROJECTS = 'AAMkFolder-Projects=='
 export const ARCHIVE = 'AAMkFolder-Archive=='
 
 /**

@@ -477,6 +477,12 @@ export async function landLate(
   allStdout: (ByteSource | null)[],
   mergedIo: IOResult,
 ): Promise<IOResult> {
+  const { busy } = recorder
+  if (!busy) {
+    leave()
+    return mergedIo
+  }
+
   let landed = (): void => undefined
   leave(
     new Promise<void>((resolve) => {

@@ -16,7 +16,7 @@ import asyncio
 import hashlib
 import os
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import Iterator
 from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
@@ -26,7 +26,6 @@ import pytest
 
 from mirage.core.ram.mkdir import mkdir
 from mirage.core.ram.write import write as mem_write
-from mirage.io.types import ByteSource
 from mirage.types import MountMode, PathSpec
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.disk import DiskVFS
@@ -189,18 +188,6 @@ def _slice_range(data: bytes, range_spec: str) -> bytes:
     return data[start : end + 1]
 
 
-async def _drain(ait: AsyncIterator[bytes]) -> list[bytes]:
-    return [chunk async for chunk in ait]
-
-
-def _collect(stdout: ByteSource | None) -> bytes:
-    if stdout is None:
-        return b""
-    if isinstance(stdout, bytes):
-        return stdout
-    return b"".join(asyncio.run(_drain(stdout)))
-
-
 class BackendEnv:
     """One backend mounted read-write at /data, with /data as the cwd.
 
@@ -274,9 +261,13 @@ class BackendEnv:
         Returns:
             str: the line's stdout, decoded with replacement.
         """
-        self.ws._cwd = "/data"
-        io = asyncio.run(self.ws.shell(cmd, stdin=stdin))
-        return _collect(io.stdout).decode(errors="replace")
+
+        async def execute() -> str:
+            self.ws._cwd = "/data"
+            io = await self.ws.shell(cmd, stdin=stdin)
+            return await io.stdout_str()
+
+        return asyncio.run(execute())
 
 
 BACKENDS = ["ram", "s3", "disk"]

@@ -28,7 +28,9 @@ import type { Line } from './types.ts'
  * `LineTable`.
  */
 export class LineTable {
-  private readonly handles = new Map<string, LineHandle>()
+  private readonly records = new Map<string, Line>()
+  private ended: Line[] = []
+  private newest?: string
 
   /**
    * @param clock the workspace clock ended lines age on.
@@ -43,36 +45,57 @@ export class LineTable {
   /** Track a line from its reading on. */
   start(line: LineHandle): void {
     this.prune()
-    this.handles.set(line.id.value, line)
-    if (this.note !== null) {
-      line.noted = this.note
-      this.note(line.record)
+    const key = line.id.value
+    const previous = this.records.get(key)
+    if (previous === undefined) this.newest = key
+    else if (previous.endedAt !== null) this.ended = this.ended.filter((item) => item !== previous)
+    // A handle's callbacks can keep the whole shell invocation alive.
+    let current = line.record
+    this.records.set(key, current)
+    line.noted = (record) => {
+      if (this.records.get(key) === current) {
+        current = record
+        this.records.set(key, record)
+        if (record.endedAt !== null) this.finished(record, record.endedAt)
+      }
+      this.note?.(record)
     }
+    line.noted(current)
+  }
+
+  private finished(record: Line, at: number): void {
+    const last = this.ended.at(-1)?.endedAt
+    // Restore read order on ties when overlapping lines finish out of order,
+    // and timestamp order when the wall clock moves back.
+    if (last != null && (at < last || (at === last && record.id.value !== this.newest))) {
+      this.ended = [...this.records.values()]
+        .filter((line) => line.endedAt !== null)
+        .sort((a, b) => (a.endedAt ?? 0) - (b.endedAt ?? 0))
+    } else this.ended.push(record)
   }
 
   /** A line's record, while the table keeps it. */
   get(id: LineId): Line | null {
     this.prune()
-    return this.handles.get(id.value)?.record ?? null
+    return this.records.get(id.value) ?? null
   }
 
   /** The records the table keeps, oldest first, a session's when one is named. */
   lines(sessionId?: string): Line[] {
     this.prune()
-    return [...this.handles.values()]
-      .map((line) => line.record)
-      .filter((line) => sessionId === undefined || line.sessionId === sessionId)
+    return [...this.records.values()].filter(
+      (line) => sessionId === undefined || line.sessionId === sessionId,
+    )
   }
 
   private prune(): void {
-    const ended = [...this.handles.values()]
-      .filter((line) => line.record.endedAt !== null)
-      .sort((a, b) => (a.record.endedAt ?? 0) - (b.record.endedAt ?? 0))
     const cutoff = this.clock.now() - HISTORY_SECONDS
-    const excess = ended.length - HISTORY_MAX_RECORDS
-    for (const [index, line] of ended.entries()) {
-      if (index >= excess && (line.record.endedAt ?? 0) > cutoff) break
-      this.handles.delete(line.id.value)
+    for (;;) {
+      const oldest = this.ended[0]
+      if (oldest === undefined) return
+      if (this.ended.length <= HISTORY_MAX_RECORDS && (oldest.endedAt ?? 0) > cutoff) return
+      this.records.delete(oldest.id.value)
+      this.ended.shift()
     }
   }
 }

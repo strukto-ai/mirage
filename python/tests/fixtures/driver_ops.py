@@ -15,7 +15,6 @@
 import functools
 import inspect
 from typing import Any
-from weakref import WeakKeyDictionary
 
 from mirage.cache.index import RAMIndexCacheStore
 from mirage.vfs.base import BaseVFS
@@ -39,9 +38,6 @@ class BoundVFS:
         return method
 
 
-_BOUND: WeakKeyDictionary[BaseVFS, BoundVFS] = WeakKeyDictionary()
-
-
 def ops(vfs: BaseVFS) -> BoundVFS:
     """The functions of ``vfs``, bound once per instance so its index
     store persists across calls.
@@ -49,8 +45,7 @@ def ops(vfs: BaseVFS) -> BoundVFS:
     Args:
         vfs (BaseVFS): the driver under test.
     """
-    bound = _BOUND.get(vfs)
+    bound = vars(vfs).get("_test_ops")
     if bound is None:
-        bound = BoundVFS(vfs)
-        _BOUND[vfs] = bound
+        bound = vars(vfs)["_test_ops"] = BoundVFS(vfs)
     return bound

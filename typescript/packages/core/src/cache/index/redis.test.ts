@@ -1354,6 +1354,25 @@ describe('Redis client protocol', () => {
     return { value, pipeline }
   }
 
+  it('batches each nonempty scan page and skips vanished rows', async () => {
+    const { value } = client()
+    const keys = [`${ENTRY_PREFIX}/a`, `${ENTRY_PREFIX}/gone`]
+    value.scanIterator = async function* () {
+      yield []
+      yield await Promise.resolve(keys)
+      yield `${ENTRY_PREFIX}/b`
+    }
+    vi.mocked(value.mGet)
+      .mockResolvedValueOnce([JSON.stringify(entry('a', 'a')), null])
+      .mockResolvedValueOnce([JSON.stringify(entry('b', 'b'))])
+    const store = new RedisIndexCacheStore({ client: value, keyPrefix: '' })
+    const rows = await store.entries()
+    expect([...rows.keys()]).toEqual(['/a', '/b'])
+    expect(rows.get('/b')?.fingerprint).toBe('b')
+    expect(vi.mocked(value.mGet).mock.calls).toEqual([[keys], [[`${ENTRY_PREFIX}/b`]]])
+    expect(value.get).not.toHaveBeenCalled()
+  })
+
   it('draws generation tokens from the id source', async () => {
     const { value } = client()
     const store = new RedisIndexCacheStore({

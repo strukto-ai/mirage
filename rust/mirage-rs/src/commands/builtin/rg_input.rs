@@ -14,7 +14,7 @@ pub(crate) fn encoding(label: &str) -> Option<&'static Encoding> {
 struct Decode {
     named: Option<&'static Encoding>,
     decoder: Option<Decoder>,
-    head: Vec<u8>,
+    buffer: Vec<u8>,
     sniff: bool,
 }
 
@@ -30,32 +30,32 @@ impl Decode {
         Ok(Self {
             named,
             decoder: None,
-            head: Vec::new(),
+            buffer: Vec::new(),
             sniff: label != "none",
         })
     }
 
     fn feed(&mut self, data: &[u8], last: bool) -> Vec<u8> {
         let mut data = data;
-        let mut head = Vec::new();
+        if self.decoder.is_none() {
+            self.buffer.extend_from_slice(data);
+        }
         if self.sniff {
-            self.head.extend_from_slice(data);
-            if self.head.len() < 3 && !last {
+            if self.buffer.len() < 3 && !last {
                 return Vec::new();
             }
-            head = std::mem::take(&mut self.head);
-            data = &head;
-            if let Some((bom, size)) = Encoding::for_bom(data) {
-                data = &data[size..];
+            if let Some((bom, size)) = Encoding::for_bom(&self.buffer) {
+                self.buffer.drain(..size);
                 if bom != UTF_8 {
                     self.named = Some(bom);
                 }
             }
+            data = &self.buffer;
             self.decoder = self.named.map(Encoding::new_decoder_with_bom_removal);
             self.sniff = false;
         }
         let Some(decoder) = &mut self.decoder else {
-            return data.to_vec();
+            return std::mem::take(&mut self.buffer);
         };
         let mut out = vec![
             0;
@@ -67,7 +67,7 @@ impl Decode {
         debug_assert_eq!(result, CoderResult::InputEmpty);
         debug_assert_eq!(read, data.len());
         out.truncate(written);
-        drop(head);
+        self.buffer = Vec::new();
         out
     }
 }
@@ -84,7 +84,7 @@ pub(crate) struct Read {
 /// the first newline. Pipes probe each available read without waiting.
 /// Offsets refer to decoded UTF-8, as in ripgrep 14.1.1.
 pub(crate) struct Haystack {
-    decoder: Decode,
+    decode: Decode,
     mode: String,
     filling: bool,
     held: Vec<u8>,
@@ -101,7 +101,7 @@ impl Haystack {
             return Err(StreamError::new("unknown rg binary mode"));
         }
         Ok(Self {
-            decoder: Decode::new(label)?,
+            decode: Decode::new(label)?,
             mode: mode.to_owned(),
             filling: !pipe && !matches!(mode, "" | "text"),
             held: Vec::new(),
@@ -117,7 +117,7 @@ impl Haystack {
         if self.stopped {
             return;
         }
-        let decoded = self.decoder.feed(data, last);
+        let mut decoded = self.decode.feed(data, last);
         if self.filling {
             if self.newline.is_none() {
                 self.newline = memchr(b'\n', &decoded).map(|at| self.held.len() + at);
@@ -148,15 +148,25 @@ impl Haystack {
             self.filling = false;
             let mut held = std::mem::take(&mut self.held);
             let end = end.unwrap_or(held.len()).min(held.len());
-            let tail = held.split_off(end);
+            decoded = held.split_off(end);
             self.probe(held, self.mode == "quit");
-            for block in tail.chunks(BLOCK) {
-                self.probe(block.to_vec(), false);
-            }
+        }
+        if decoded.len() <= BLOCK {
+            self.probe(decoded, false);
         } else {
             for block in decoded.chunks(BLOCK) {
                 self.probe(block.to_vec(), false);
             }
+        }
+    }
+
+    pub(crate) fn retire(&mut self) {
+        if let Some(mut read) = self.ready.pop_front()
+            && read.data.capacity() <= BLOCK
+            && self.decode.decoder.is_none()
+        {
+            read.data.clear();
+            self.decode.buffer = read.data;
         }
     }
 

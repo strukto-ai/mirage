@@ -220,35 +220,48 @@ class RedisStore:
     async def has_file(self, path: str) -> bool:
         return bool(await self._client.exists(self._fk(path)))
 
-    async def scan_paths(self, prefix: str) -> AsyncIterator[tuple[str, bool]]:
-        """Yield descendant keys a page at a time, with their directory flag."""
+    async def scan_files(self, prefix: str) -> AsyncIterator[str]:
+        """Yield matching files in scan order, without reading directories.
+
+        Args:
+            prefix (str): literal mount-relative path prefix.
+        """
         head = self._fk("")
         async for key in self._client.scan_iter(
             match=escape_glob(head + prefix) + "*", count=SCAN_COUNT
         ):
-            yield (
-                (key.decode() if isinstance(key, bytes) else key)[len(head) :],
-                False,
-            )
+            text = key.decode() if isinstance(key, bytes) else key
+            yield text[len(head) :]
+
+    async def scan_paths(self, prefix: str) -> AsyncIterator[tuple[str, bool]]:
+        """Yield descendant keys a page at a time, with their directory flag."""
+        async for path in self.scan_files(prefix):
+            yield path, False
         async for key in self._client.sscan_iter(
             self._dk(), match=escape_glob(prefix) + "*", count=SCAN_COUNT
         ):
             yield key.decode() if isinstance(key, bytes) else key, True
 
     async def list_files(self, prefix: str = "") -> list[str]:
-        pattern = f"{escape_glob(f'{self._prefix}file:{prefix}')}*"
-        strip = len(f"{self._prefix}file:")
-        result: list[str] = []
-        async for key in self._client.scan_iter(pattern, count=SCAN_COUNT):
-            if isinstance(key, bytes):
-                key = key.decode()
-            result.append(key[strip:])
-        return sorted(result)
+        result = [path async for path in self.scan_files(prefix)]
+        result.sort()
+        return result
 
     async def file_len(self, path: str) -> int:
         return await cast(
             "Awaitable[int]", self._client.strlen(self._fk(path))
         )
+
+    async def sum_lengths(self, paths: list[str]) -> int:
+        """Sum one batch of file lengths on a single connection.
+
+        Args:
+            paths (list[str]): mount-relative file names.
+        """
+        async with self._client.pipeline(transaction=False) as pipe:
+            for path in paths:
+                pipe.strlen(self._fk(path))
+            return sum(await pipe.execute())
 
     async def has_dir(self, path: str) -> bool:
         if path == "/":

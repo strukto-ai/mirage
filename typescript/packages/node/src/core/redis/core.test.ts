@@ -309,11 +309,22 @@ describe.skipIf(skip)('core/redis ops', () => {
     expect(DEC.decode(await read(acc, spec('/b')))).toBe('data')
   })
 
-  it('rename moves a dir with nested files', async () => {
-    await mkdir(acc, spec('/d1'))
-    await write(acc, spec('/d1/x'), ENC.encode('x'))
-    await rename(acc, spec('/d1'), spec('/d2'))
-    expect(DEC.decode(await read(acc, spec('/d2/x')))).toBe('x')
+  it('directory operations match literal names', async () => {
+    await mkdir(acc, spec('/dir'))
+    await write(acc, spec('/dir/child'), ENC.encode('child'))
+    await mkdir(acc, spec('/d*'))
+    await write(acc, spec('/d*/x'), ENC.encode('x'))
+    await rename(acc, spec('/d*'), spec('/dir2'))
+    expect(await store.hasDir('/dir2')).toBe(true)
+    expect(await store.getFile('/dir2/x')).toEqual(ENC.encode('x'))
+    expect(await store.getFile('/dir/child')).toEqual(ENC.encode('child'))
+    expect(await store.hasDir('/d*')).toBe(false)
+    expect(await store.hasFile('/d*/x')).toBe(false)
+    await mkdir(acc, spec('/d*'))
+    await rmdir(acc, spec('/d*'))
+    await rmR(acc, spec('/dir'))
+    expect(await store.hasFile('/dir/child')).toBe(false)
+    expect(await store.getFile('/dir2/x')).toEqual(ENC.encode('x'))
   })
 
   it.each([

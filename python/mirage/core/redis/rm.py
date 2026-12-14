@@ -24,7 +24,7 @@ async def rm_r(accessor: RedisAccessor, path_spec: PathSpec) -> None:
     store = accessor.store
     p = norm(path)
     prefix = p.rstrip("/") + "/"
-    for key in await store.list_files():
+    for key in await store.list_files(p):
         if key == p or key.startswith(prefix):
             await store.del_file(key)
             await store.del_modified(key)

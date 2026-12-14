@@ -12,9 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { boundedMap } from '../../../concurrency/limiter.ts'
 import type { RecordClient, RecordFields } from '../../record/types.ts'
 
 export type NodeFields = Record<string, string | number>
+
+const FALLBACK_WORKERS = 16
 
 /**
  * Storage seam for mirage's own state: one keyed table of JSON records.
@@ -76,7 +79,7 @@ export class RecordNamespaceStore extends NamespaceStore {
       return out
     }
     const names = await this.records.listNames()
-    const records = await Promise.all(names.map((name) => this.records.get(name)))
+    const records = await boundedMap(names, (name) => this.records.get(name), FALLBACK_WORKERS)
     names.forEach((name, i) => {
       const fields = records[i]?.[0]
       if (fields != null) out.set(name, fields)
@@ -112,11 +115,21 @@ export class RecordNamespaceStore extends NamespaceStore {
       await this.setMany(entries)
       return
     }
-    const results = await Promise.allSettled(
-      [...entries].map(async ([key, fields]) => this.records.put(key, fields)),
+    // A restore attempts every record, even if a sibling write fails.
+    const results = await boundedMap(
+      [...entries],
+      async ([key, fields]) => {
+        try {
+          await this.records.put(key, fields)
+          return undefined
+        } catch (reason) {
+          return { reason }
+        }
+      },
+      FALLBACK_WORKERS,
     )
     for (const result of results) {
-      if (result.status === 'rejected') throw result.reason
+      if (result !== undefined) throw result.reason
     }
   }
 

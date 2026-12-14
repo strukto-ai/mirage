@@ -126,7 +126,10 @@ class ShellExecution:
         self.events = ShellEvents(self, self._output)
         self._closing: asyncio.Task[None] | None = None
         self._task = owned_task(self._run(run, scope, cancel))
-        self._task.add_done_callback(self._observed)
+        if self._task.done():
+            self._observed(self._task)
+        else:
+            self._task.add_done_callback(self._observed)
 
     def on_settled(self, callback: Callable[[], None]) -> None:
         """Register the workspace's invocation-release hook."""

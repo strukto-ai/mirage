@@ -20,10 +20,10 @@ import sys
 import time
 from collections.abc import Iterable, Mapping
 from itertools import count
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote
 
-import aiofiles
 import aiofiles.os
 
 from mirage.concurrency.limiter import bounded_map, run_blocking, settle
@@ -163,7 +163,6 @@ class DiskRecordClient:
     """
 
     def __init__(self, root: str, prefix: str) -> None:
-        self._root = root
         self._dir = os.path.join(root, prefix)
 
     def path(self, name: str) -> str:
@@ -175,12 +174,15 @@ class DiskRecordClient:
         The token slot mirrors the S3 client's ETag but stays empty:
         disk CAS anchors on the lockfile, not on a version token.
         """
-        try:
-            async with aiofiles.open(self.path(name), "rb") as f:
-                body = await f.read()
-        except FileNotFoundError:
-            return None, ""
-        return json.loads(body), ""
+
+        def read() -> tuple[RecordFields | None, str]:
+            try:
+                with open(self.path(name), "rb") as f:
+                    return json.load(f), ""
+            except FileNotFoundError:
+                return None, ""
+
+        return await run_blocking(read)
 
     async def get_all(self) -> dict[str, RecordEntry]:
         names = await self.list_names()
@@ -266,13 +268,16 @@ class DiskRecordClient:
         Returns:
             bool: False when ``lock`` was lost and nothing was written.
         """
-        tmp = f"{path}.{os.getpid()}.{next(_tmp_counter)}.tmp"
-        async with aiofiles.open(tmp, "wb") as f:
-            await f.write(json.dumps(fields).encode())
-            await f.flush()
-            fd = f.fileno()
+        tmp = Path(f"{path}.{os.getpid()}.{next(_tmp_counter)}.tmp")
+        staged = False
 
-            def sync() -> None:
+        def stage() -> None:
+            nonlocal staged
+            with tmp.open("xb") as f:
+                staged = True
+                f.write(json.dumps(fields).encode())
+                f.flush()
+                fd = f.fileno()
                 # Full sync on macOS; plain fsync where the volume refuses it.
                 if sys.platform == "darwin":
                     try:
@@ -284,23 +289,35 @@ class DiskRecordClient:
                         )
                 os.fsync(fd)
 
-            await run_blocking(sync)
-        if lock is not None and not await run_blocking(
-            _owns, lock, path + ".lock"
-        ):
-            await run_blocking(os.unlink, tmp)
-            return False
-        await run_blocking(os.replace, tmp, path)
-        return True
+        def publish() -> bool:
+            nonlocal staged
+            if lock is not None and not _owns(lock, path + ".lock"):
+                return False
+            os.replace(tmp, path)
+            staged = False
+            return True
+
+        try:
+            await run_blocking(stage)
+            return await run_blocking(publish)
+        finally:
+            if staged:
+                await run_blocking(tmp.unlink, missing_ok=True)
 
     async def list_names(self) -> list[str]:
-        if not await aiofiles.os.path.isdir(self._dir):
-            return []
-        names: list[str] = []
-        for entry in await aiofiles.os.scandir(self._dir):
-            if entry.is_file() and entry.name.endswith(".json"):
-                names.append(unquote(entry.name.removesuffix(".json")))
-        return names
+        def scan() -> list[str]:
+            try:
+                entries = os.scandir(self._dir)
+            except (FileNotFoundError, NotADirectoryError):
+                return []
+            with entries:
+                return [
+                    unquote(entry.name.removesuffix(".json"))
+                    for entry in entries
+                    if entry.name.endswith(".json") and entry.is_file()
+                ]
+
+        return await run_blocking(scan)
 
     async def delete(self, names: Iterable[str]) -> None:
         for name in names:

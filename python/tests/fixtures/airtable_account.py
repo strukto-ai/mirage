@@ -27,8 +27,6 @@ TOKEN = "patTest0000000001.secret"
 ROADMAP = "appRoadmapBase001"
 OPS = "appOpsFinance0001"
 FEATURES = "tblFeatures000001"
-BUDGET = "tblBudget00000001"
-GRID = "viwGrid0000000001"
 DONE = "viwDone0000000001"
 DONE_FORMULA = "{Status}='Done'"
 # Airtable's answer for a base, table or record the token cannot reach.
@@ -39,7 +37,6 @@ MODEL_NOT_FOUND = (
     "ids are correct."
 )
 RECORDS = "/v0/:base/:table"
-RECORD = "/v0/:base/:table/:record"
 COMMENTS = "/v0/:base/:table/:record/comments"
 BASES = "/v0/meta/bases"
 TABLES = "/v0/meta/bases/:base/tables"

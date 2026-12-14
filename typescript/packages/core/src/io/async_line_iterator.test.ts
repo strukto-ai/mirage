@@ -192,6 +192,32 @@ describe('readChars counts characters, not bytes', () => {
     expect([decode(data), done]).toEqual(['\u00e9x', true])
   })
 
+  it('skips NULs unless they delimit the read and keeps the remaining bytes', async () => {
+    const prefix = 'x'.repeat(127)
+    const it = new AsyncLineIterator(
+      fromChunks([
+        encode(prefix + '\0'),
+        new Uint8Array([0xc3]),
+        new Uint8Array([0xa9]),
+        encode('next\0end'),
+      ]),
+    )
+    expect(await it.readChars(128, null)).toEqual([encode(prefix + 'é'), true])
+    expect(it.position).toBe(130)
+    const [data] = await it.readChars(4, 0)
+    expect(decode(data)).toBe('next')
+    expect(data.buffer.byteLength).toBe(4)
+    expect(await it.readChars(1, 0)).toEqual([encode(''), true])
+    expect(await it.readChunk()).toEqual(encode('end'))
+  })
+
+  it('checks the byte limit across chunks', async () => {
+    const it = new AsyncLineIterator(fromChunks([encode('x'.repeat(128)), encode('é')]))
+    await expect(
+      runWithMemory(new MemoryBudget(129, () => 0), () => it.readChars(129, null)),
+    ).rejects.toThrow(MemoryExhausted)
+  })
+
   it('reads a run of characters across pulls up to the delimiter', async () => {
     const lines = new AsyncLineIterator(
       fromChunks([encode('ab'), encode('c\u00e9'), encode('d\nz')]),

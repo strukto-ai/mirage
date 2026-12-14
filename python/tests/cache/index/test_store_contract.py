@@ -16,6 +16,7 @@ from mirage.cache.index.scope import command_scope
 from mirage.cache.index.store import IndexCacheStore
 from mirage.cache.index.view import IndexView
 from mirage.types import FileStat, FileType
+from mirage.utils.clock import ManualClock
 
 
 async def _unavailable(paths):
@@ -32,14 +33,15 @@ async def store_factory(request):
     prefix = f"contract:[{uuid4()}]:"
     stores = []
 
-    def build(ttl=3600):
+    def build(ttl=3600, clock=None):
         if backend == "ram":
             if stores:
                 return stores[0]
-            value = RAMIndexCacheStore(ttl=ttl)
+            value = RAMIndexCacheStore(ttl=ttl, clock=clock)
         else:
             value = RedisIndexCacheStore(
                 ttl=ttl,
+                clock=clock,
                 client=client,
                 url=url or "redis://localhost:6379/0",
                 key_prefix=prefix,
@@ -117,21 +119,16 @@ async def test_list_dir_not_found(store):
 
 
 @pytest.mark.asyncio
-async def test_set_dir_and_list(store):
-    entries = [
-        (
-            "a.txt",
-            FileStat(name="A", type=FileType.FILE, fingerprint="a"),
-        ),
-        (
-            "b.txt",
-            FileStat(name="B", type=FileType.FILE, fingerprint="b"),
-        ),
+async def test_set_dir_preserves_insertion_order(store):
+    names = [
+        "2026-05-03_zebra__id3.gdoc.json",
+        "2026-05-02_apple__id2.gdoc.json",
+        "2026-05-01_mango__id1.gdoc.json",
     ]
-    await store.set_dir("/mydir", entries)
+    await store.set_dir("/mydir", [(name, entry(name)) for name in names])
     result = await store.list_dir("/mydir")
     assert result.status is None
-    assert sorted(result.entries) == ["/mydir/a.txt", "/mydir/b.txt"]
+    assert result.entries == [f"/mydir/{name}" for name in names]
 
 
 @pytest.mark.asyncio
@@ -278,14 +275,13 @@ async def test_invalidation_is_visible_to_other_clients(store, store_factory):
 
 @pytest.mark.asyncio
 async def test_a_listing_expires_after_the_ttl(store_factory):
-    # The one test that waits on the clock builds its own one-second
-    # store; every other test lists under an hour's ttl, so a stalled
-    # runner cannot expire a listing between two of its awaits.
-    store = store_factory(ttl=1)
+    clock = ManualClock(start=1000)
+    store = store_factory(ttl=1, clock=clock)
     assert store.ttl == 1
     await store.set_dir("/dir", [("a", entry())])
     got = (await store.get("/dir/a")).entry
-    await asyncio.sleep(1.1)
+    assert (await store.list_dir("/dir")).entries == ["/dir/a"]
+    clock.advance(1)
     assert (await store.list_dir("/dir")).status == LookupStatus.EXPIRED
     assert (await store.get("/dir/a")).entry == got
     await store.invalidate_dir("/dir")
@@ -374,22 +370,27 @@ async def test_relist_over_an_expired_listing_still_evicts(store):
 
 
 @pytest.mark.asyncio
-async def test_a_dropped_folder_takes_its_subtree(store):
-    await store.set_dir("/dir", [("sub", folder("sub")), ("f", entry("f"))])
+async def test_dropped_folders_take_their_subtrees(store):
+    await store.set_dir(
+        "/dir", [("sub", folder("sub")), ("f", entry("f")), ("b", folder("b"))]
+    )
     await store.set_dir(
         "/dir/sub", [("x", entry("x")), ("deep", folder("deep"))]
     )
     await store.set_dir("/dir/sub/deep", [("y", entry("y"))])
     await store.set_dir("/dir/sub2", [("z", entry("z"))])
-    assert await store.set_dir("/dir", [("f", entry("f"))]) == [
-        Evicted("/dir/sub", folder=True)
-    ]
-    for path in ["/dir/sub", "/dir/sub/x", "/dir/sub/deep/y"]:
+    await store.set_dir("/dir/b", [("old", entry("old"))])
+    await store.set_dir("/dir/b/nested", [("keep", entry("keep"))])
+    assert await store.set_dir(
+        "/dir", [("f", entry("f"))], excluded=("/dir/b/nested",)
+    ) == [Evicted("/dir/sub", folder=True), Evicted("/dir/b", folder=True)]
+    for path in ["/dir/sub", "/dir/sub/x", "/dir/sub/deep/y", "/dir/b/old"]:
         assert (await store.get(path)).status == LookupStatus.NOT_FOUND
-    for path in ["/dir/sub", "/dir/sub/deep"]:
+    for path in ["/dir/sub", "/dir/sub/deep", "/dir/b"]:
         assert (await store.list_dir(path)).status == LookupStatus.NOT_FOUND
-    assert (await store.list_dir("/dir/sub2")).entries == ["/dir/sub2/z"]
-    assert (await store.get("/dir/sub2/z")).entry is not None
+    for path in ["/dir/sub2/z", "/dir/b/nested/keep"]:
+        assert (await store.list_dir(path.rsplit("/", 1)[0])).entries == [path]
+        assert (await store.get(path)).entry is not None
 
 
 @pytest.mark.asyncio
@@ -937,10 +938,14 @@ async def test_narrow_tombstones_survive_partial_overwrite(store, after):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("window", [False, True])
+@pytest.mark.parametrize(
+    "kind,window",
+    [(FileType.FILE, False), (FileType.FILE, True), (FileType.SYMLINK, False)],
+)
 async def test_authoritative_add_demotes_replaced_folder_listing(
-    store, window
+    store, kind, window
 ):
+    replacement = FileStat(name="sub", type=kind, fingerprint="sub")
     await store.set_dir(
         "/dir",
         [("sub", folder("sub")), ("sibling", entry("sibling"))],
@@ -948,7 +953,7 @@ async def test_authoritative_add_demotes_replaced_folder_listing(
         window=window,
     )
     await store.put("/dir/sub/stray", entry("stray"))
-    await store.add_entry("/dir/sub", entry("sub"))
+    await store.add_entry("/dir/sub", replacement)
     listing = await store.list_dir("/dir")
     assert listing.entries is None
     assert listing.partial_entries == ["/dir/sub", "/dir/sibling"]
@@ -956,7 +961,7 @@ async def test_authoritative_add_demotes_replaced_folder_listing(
     assert not listing.window
     assert (await store.get("/dir/sibling")).entry == entry("sibling")
     assert await store.set_dir(
-        "/dir", [("sub", entry("sub")), ("sibling", entry("sibling"))]
+        "/dir", [("sub", replacement), ("sibling", entry("sibling"))]
     ) == [Evicted("/dir/sub", folder=True)]
     assert (await store.get("/dir/sub/stray")).status == LookupStatus.NOT_FOUND
 

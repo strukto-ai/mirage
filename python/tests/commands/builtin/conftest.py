@@ -13,11 +13,11 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-from collections.abc import AsyncIterable, AsyncIterator
+from collections.abc import AsyncIterator
 
 import pytest
 
-from mirage.io.types import ByteSource, IOResult
+from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.types import MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
@@ -57,19 +57,17 @@ def run_raw(
     return io.stdout, io
 
 
-async def _collect(source: AsyncIterable[bytes]) -> list[bytes]:
-    return [chunk async for chunk in source]
-
-
-def output_bytes(stdout: bytes | AsyncIterable[bytes]) -> bytes:
+def output_bytes(stdout: ByteSource | None) -> bytes:
     """Collect command output from a synchronous test.
 
     Args:
-        stdout (bytes | AsyncIterable[bytes]): bytes or asynchronous output.
+        stdout (ByteSource | None): bytes, asynchronous output, or no output.
     """
+    if stdout is None:
+        return b""
     if isinstance(stdout, bytes):
         return stdout
-    return b"".join(asyncio.run(_collect(stdout)))
+    return asyncio.run(materialize(stdout))
 
 
 def file_workspace(**files: bytes) -> Workspace:
@@ -78,22 +76,16 @@ def file_workspace(**files: bytes) -> Workspace:
     Args:
         **files (bytes): initial contents keyed by mount-relative path.
     """
-    mem = RAMVFS()
-    for path, data in files.items():
-        asyncio.run(ops(mem).write(PathSpec.from_str_path(path), data=data))
-    return Workspace(
-        {"/data": (mem, MountMode.WRITE)},
-        mode=MountMode.WRITE,
-    )
+    ws, mem = ram_workspace()
 
+    async def seed() -> None:
+        write = ops(mem).write
+        for path, data in files.items():
+            await write(PathSpec.from_str_path(path), data=data)
 
-def optional_output_bytes(stdout: ByteSource | None) -> bytes:
-    """Collect optional output, rendering absent output as empty bytes.
-
-    Args:
-        stdout (ByteSource | None): bytes, asynchronous output, or no output.
-    """
-    return b"" if stdout is None else output_bytes(stdout)
+    if files:
+        asyncio.run(seed())
+    return ws
 
 
 def stderr_text(io: IOResult) -> str:

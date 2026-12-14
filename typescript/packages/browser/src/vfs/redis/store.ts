@@ -12,7 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { READ_FILES_SCRIPT, TRUNCATE_SCRIPT } from '@struktoai/mirage-core/vfs/redis/constants'
+import {
+  KEY_BATCH,
+  READ_FILES_SCRIPT,
+  SCAN_COUNT,
+  TRUNCATE_SCRIPT,
+} from '@struktoai/mirage-core/vfs/redis/constants'
 import type { RedisRestore, RedisStoreLike } from '@struktoai/mirage-core/vfs/redis/store'
 import type { JsonValue } from '@struktoai/mirage-core/types'
 import { decodeBase64 } from '@struktoai/mirage-core/utils/base64'
@@ -25,8 +30,6 @@ import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 // and a DEL or a pipeline is packed to the same budget by serialized size,
 // with KEY_BATCH keys as a ceiling on top for a reply that has to fit too.
 const DEFAULT_MAX_REQUEST_BYTES = 8 * 1024 * 1024
-const SCAN_COUNT = 1000
-const KEY_BATCH = 500
 
 export interface UpstashRedisStoreOptions {
   /**
@@ -299,12 +302,13 @@ export class UpstashRedisStore implements RedisStoreLike {
     )
   }
 
-  private async integer(args: readonly CommandArg[]): Promise<number> {
-    const reply = await this.command(args)
-    if (typeof reply !== 'number') {
-      throw new Error(`upstash: ${String(args[0])} did not answer an integer`)
-    }
+  private static expectInteger(reply: JsonValue | undefined, command: string): number {
+    if (typeof reply !== 'number') throw new Error(`upstash: ${command} did not answer an integer`)
     return reply
+  }
+
+  private async integer(args: readonly CommandArg[]): Promise<number> {
+    return UpstashRedisStore.expectInteger(await this.command(args), String(args[0]))
   }
 
   private async *scanKeys(pattern: string, set?: string): AsyncIterable<string> {
@@ -326,11 +330,15 @@ export class UpstashRedisStore implements RedisStoreLike {
     return keys
   }
 
-  async *scanPaths(prefix: string): AsyncIterable<[string, boolean]> {
+  async *scanFiles(prefix: string): AsyncIterable<string> {
     const head = this.fk('')
     for await (const key of this.scanKeys(escapeGlob(head + prefix) + '*')) {
-      yield [key.slice(head.length), false]
+      yield key.slice(head.length)
     }
+  }
+
+  async *scanPaths(prefix: string): AsyncIterable<[string, boolean]> {
+    for await (const path of this.scanFiles(prefix)) yield [path, false]
     for await (const key of this.scanKeys(escapeGlob(prefix) + '*', this.dk())) yield [key, true]
   }
 
@@ -500,13 +508,21 @@ export class UpstashRedisStore implements RedisStoreLike {
   }
 
   async listFiles(prefix = ''): Promise<string[]> {
-    const head = `${this.keyPrefix}file:`
-    const keys = await this.scan(`${escapeGlob(`${head}${prefix}`)}*`)
-    return keys.map((key) => key.slice(head.length)).sort(compareCodePoints)
+    const result: string[] = []
+    for await (const path of this.scanFiles(prefix)) result.push(path)
+    return result.sort(compareCodePoints)
   }
 
   fileLen(path: string): Promise<number> {
     return this.integer(['STRLEN', this.fk(path)])
+  }
+
+  async sumLengths(paths: readonly string[]): Promise<number> {
+    const replies = await this.pipeline(paths.map((path) => ['STRLEN', this.fk(path)]))
+    return paths.reduce(
+      (sum, _, i) => sum + UpstashRedisStore.expectInteger(replies[i], 'STRLEN'),
+      0,
+    )
   }
 
   async hasDir(path: string): Promise<boolean> {
@@ -560,12 +576,7 @@ export class UpstashRedisStore implements RedisStoreLike {
     let at = 0
     return paths.map(([, isDir]) => {
       const raw = pairsToRecord(expectStrings(replies[at++] ?? null, 'HGETALL'))
-      let size: number | null = null
-      if (!isDir) {
-        const reply = replies[at++] ?? null
-        if (typeof reply !== 'number') throw new Error('upstash: STRLEN did not answer an integer')
-        size = reply
-      }
+      const size = isDir ? null : UpstashRedisStore.expectInteger(replies[at++], 'STRLEN')
       const modified = replies[at++] ?? null
       return [raw, size, modified === null ? null : expectString(modified, 'GET')]
     })

@@ -27,7 +27,6 @@ export const LISTS = '/boards/:board/lists'
 export const LIST = '/lists/:list'
 export const CARDS = '/lists/:list/cards'
 export const CARD = '/cards/:card'
-export const ACTIONS = '/cards/:card/actions'
 export const SEARCH = '/search'
 // The unit world's directories, under a mount's root.
 export const ACME = 'workspaces/Acme__w1'

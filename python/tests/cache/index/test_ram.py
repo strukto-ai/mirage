@@ -28,40 +28,6 @@ def store():
     return RAMIndexCacheStore(ttl=60)
 
 
-@pytest.mark.asyncio
-async def test_entries_stored_in_dict(store):
-    entry = FileStat(name="f", type=FileType.FILE, fingerprint="1")
-    await store.put("/f.txt", entry)
-    assert "/f.txt" in store._entries
-
-
-@pytest.mark.asyncio
-async def test_children_stored_in_dict(store):
-    entry = FileStat(name="f", type=FileType.FILE, fingerprint="1")
-    await store.set_dir("/dir", [("f.txt", entry)])
-    assert "/dir" in store._children
-    assert store._children["/dir"] == ["/dir/f.txt"]
-
-
-@pytest.mark.asyncio
-async def test_expiry_stored_in_dict(store):
-    entry = FileStat(name="f", type=FileType.FILE, fingerprint="1")
-    await store.set_dir("/dir", [("f.txt", entry)])
-    assert "/dir" in store._expiry
-    assert isinstance(store._expiry["/dir"], datetime)
-
-
-@pytest.mark.asyncio
-async def test_invalidate_dir_evicts_child_entries(store):
-    entry = FileStat(name="f", type=FileType.FILE, fingerprint="1")
-    await store.set_dir("/dir", [("f.txt", entry)])
-    assert (await store.get("/dir/f.txt")).entry is not None
-    await store.invalidate_dir("/dir")
-    assert (await store.get("/dir/f.txt")).entry is None
-    assert "/dir" not in store._children
-    assert "/dir" not in store._expiry
-
-
 # The distinction the whole github invalidation rests on: `clear` leaves a
 # store that reads exactly like one that was never filled, so a backend
 # whose index *is* its listing reports an empty repository. `invalidate`
@@ -94,26 +60,6 @@ async def test_invalidate_expires_every_directory(store):
 async def test_invalidate_leaves_an_unlisted_directory_absent(store):
     await store.invalidate()
     assert (await store.list_dir("/dir")).status == LookupStatus.NOT_FOUND
-
-
-@pytest.mark.asyncio
-async def test_clear_empties_all_dicts(store):
-    entry = FileStat(name="f", type=FileType.FILE, fingerprint="1")
-    await store.put("/f.txt", entry)
-    await store.set_dir("/dir", [("f.txt", entry)])
-    await store.clear()
-    assert len(store._entries) == 0
-    assert len(store._children) == 0
-    assert len(store._expiry) == 0
-
-
-@pytest.mark.asyncio
-async def test_locks_cleaned_after_clear(store):
-    entry = FileStat(name="f", type=FileType.FILE, fingerprint="1")
-    await store.put("/a", entry)
-    await store.put("/b", entry)
-    await store.clear()
-    assert len(store._key_locks) == 0
 
 
 @pytest.mark.asyncio

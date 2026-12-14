@@ -74,12 +74,7 @@ async def rolling_client(request):
 @pytest.fixture
 def client():
     value = MagicMock()
-    value.scan = AsyncMock(
-        return_value=(
-            0,
-            [b"test:mirage:idx:entry:/folder/a.txt"],
-        )
-    )
+    value.scan = AsyncMock()
     value.mget = AsyncMock(return_value=[])
     value.set = AsyncMock()
     value.delete = AsyncMock()
@@ -136,10 +131,19 @@ async def test_invalidate_dir_is_one_script_over_its_three_keys(client):
 
 
 @pytest.mark.asyncio
-async def test_entries_decodes_keys_and_json(client):
+async def test_entries_batches_each_nonempty_scan_page(client):
+    keys = [
+        b"test:mirage:idx:entry:/folder/a.txt",
+        b"test:mirage:idx:entry:/gone",
+    ]
+    client.scan.side_effect = [(1, []), (0, keys)]
+    client.mget.return_value = [client.get.return_value, None]
     store = RedisIndexCacheStore(client=client, key_prefix="test:")
     entries = await store.entries()
+    assert list(entries) == ["/folder/a.txt"]
     assert entries["/folder/a.txt"].fingerprint == "a"
+    client.mget.assert_awaited_once_with(keys)
+    client.get.assert_not_awaited()
 
 
 @pytest.mark.asyncio

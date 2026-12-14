@@ -67,6 +67,25 @@ async def test_cas_put_refuses_a_stale_generation(tmp_path: Path):
 
 
 @pytest.mark.asyncio
+async def test_failed_rename_keeps_the_record_and_removes_the_temp_file(
+    tmp_path, monkeypatch
+):
+    client = DiskRecordClient(str(tmp_path), "")
+    await client.put("k", {"generation": 1})
+    target = client.path("k")
+
+    def fail_rename(src, dst):
+        assert dst == target
+        raise OSError("rename failed")
+
+    monkeypatch.setattr(os, "replace", fail_rename)
+    with pytest.raises(OSError, match="rename failed"):
+        await client.cas_put("k", {"generation": 2}, 1)
+    assert await client.get("k") == ({"generation": 1}, "")
+    assert os.listdir(tmp_path) == ["k.json"]
+
+
+@pytest.mark.asyncio
 async def test_concurrent_writers_lose_nothing(tmp_path: Path):
     # The lockfile is a filesystem-atomic mutex, so a lost update here
     # would silently drop one worker's write.

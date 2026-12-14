@@ -101,6 +101,7 @@ from mirage.io.memory import MAX_BODY_BYTES, MAX_MEMORY, MemoryBudget
 from mirage.io.network import NetworkSetting, network_rule, run_with_network
 from mirage.io.stream import materialize
 from mirage.io.types import ByteSource
+from mirage.io.yield_budget import YieldBudget
 from mirage.machine.program import (
     host_resources,
     scan_host,
@@ -540,6 +541,7 @@ class Workspace:
 
         self.job_table.taken = self._end_lost
         self.line_table = LineTable(self._clock, note=stores.execution.note)
+        self._line_budget = YieldBudget()
         self._lines: dict[asyncio.Event, tuple[str | None, asyncio.Event]] = {}
         self._shell_executions: dict[ShellExecution, None] = {}
         self._admitting = asyncio.Event()
@@ -4101,36 +4103,20 @@ class Workspace:
         run: Callable[[], Awaitable[IOResult]],
         line: LineHandle | None = None,
     ) -> IOResult:
-        """Run one line of a session at a time, as one bash process does.
+        """Serialize top-level lines that share a session's env, cwd and ``$?``.
 
-        Two top-level lines on one session share its env, cwd and ``$?``,
-        so letting them interleave hands one line the loop variable the
-        other just set: two ``for f`` loops both exit 0 and both print
-        the other's values. A nested line (``eval``, ``source``, ``$()``,
-        ``xargs``, a host callback fired mid-line) is the same shell
-        continuing and runs inline: it already holds the session, and
-        waiting on itself would deadlock. The ambient binding decides,
-        by the same rule ``execute_line`` uses to pick the session a
-        line runs as, so the lock key and the executed session never
-        disagree; a background job's fork keeps its parent's id and
-        continues inline too.
+        Use the same ambient session as ``execute_line``. Nested calls and
+        background forks run inline to avoid waiting on their own lock.
 
         Args:
-            session_id (str | None): the session the caller named, or
-                None for the default.
-            run (Callable[[], Awaitable[IOResult]]):
-                the line, started only once the session is held.
-            line (LineHandle | None): the line's record, listed as
-                waiting from here; ended as stopped, or with the error,
-                should it fail before it ends, as a line refused the
-                workspace's lease does.
+            session_id (str | None): the named session or the default.
+            run (Callable[[], Awaitable[IOResult]]): work under the lock.
+            line (LineHandle | None): tracks waiting, cancellation and failure.
         """
         ambient = get_current_session_for(self._session_mgr)
         if ambient is not None and session_id in (None, ambient.session_id):
             return await run()
-        # Hydrate first: a workspace on a shared store adopts the
-        # persisted default id there, and a key taken before that names
-        # a session no later line would wait on.
+        # Hydration can replace the default session id used as the lock key.
         await self.ensure_sessions_loaded()
         if session_id is None:
             session_id = self._session_mgr.default_id
@@ -4138,9 +4124,9 @@ class Workspace:
             self.line_table.start(line)
         try:
             async with self._session_mgr.line_lock_for(session_id):
-                # A line queued behind a running one wakes after close
-                # may have started; it runs nothing, like a line that
-                # arrived after.
+                # Give timers and cancellations a turn between short lines.
+                await self._line_budget.run()
+                # Close may have started while this line waited.
                 if self._shutting_down:
                     raise RuntimeError("Workspace is closed")
                 return await run()

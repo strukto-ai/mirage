@@ -290,6 +290,41 @@
         "count_matches",
         "j"
       ]
+    },
+    {
+      "id": "rg_count_reused_blocks_and_split_match",
+      "seq": 110000210,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( printf '\\357\\273\\277'; head -c 131070 /dev/zero | tr '\\0' x; printf 'ERROR\\n'; seq 4096 | sed 's/.*/level=INFO code=200/'; printf 'ERROR ERROR' ) | rg -Fc ERROR; seq 8192 | sed 's/.*/level=INFO code=200/' | rg -Fc INFO",
+      "expect": {
+        "exit": 0,
+        "stdout": "2\n8192\n",
+        "stderr": ""
+      }
     }
   ]
 }

@@ -83,6 +83,37 @@ it('uses single-record methods when bulk is absent', async () => {
   )
 })
 
+it('bounds in-flight requests when loading and restoring single records', async () => {
+  const client = makeMinimalClient()
+  const entries = new Map(Array.from({ length: 100 }, (_, i) => [String(i), { mode: i }] as const))
+  let active = 0
+  let peak = 0
+  const request = async (): Promise<void> => {
+    active += 1
+    peak = Math.max(peak, active)
+    await Promise.resolve()
+    active -= 1
+  }
+  const store = new RecordNamespaceStore({
+    ...client,
+    async get(name) {
+      await request()
+      return client.get(name)
+    },
+    async put(name, fields) {
+      await request()
+      await client.put(name, fields)
+    },
+  })
+  await store.replaceAll(entries)
+  expect(peak).toBeGreaterThan(1)
+  expect(peak).toBeLessThanOrEqual(16)
+  peak = 0
+  expect(await store.load()).toEqual(entries)
+  expect(peak).toBeGreaterThan(1)
+  expect(peak).toBeLessThanOrEqual(16)
+})
+
 it('stops single-record writes after a failure', async () => {
   const client = makeMinimalClient()
   const store = new RecordNamespaceStore(client)

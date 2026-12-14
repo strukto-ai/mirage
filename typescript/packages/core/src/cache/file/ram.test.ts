@@ -12,8 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
+import { YieldBudget } from '../../io/yield_budget.ts'
 import { ManualClock } from '../../utils/clock.ts'
 import { md5Hex } from '../../utils/hash.ts'
 import { RAMFileCacheStore } from './ram.ts'
@@ -34,9 +35,14 @@ describe('RAMFileCacheStore', () => {
     expect(c.cacheSize).toBe(5)
   })
 
-  it('returns null for missing keys', async () => {
+  it('a read waits for earlier queued writes even on a warm hit', async () => {
     const c = new RAMFileCacheStore()
     expect(await c.get('/missing')).toBeNull()
+    const first = c.set('/missing', encode('first'))
+    const second = c.set('/missing', encode('second'))
+    const read = c.get('/missing')
+    await Promise.all([first, second])
+    expect(decode(await read)).toBe('second')
   })
 
   it('overwrites on set', async () => {
@@ -72,14 +78,30 @@ describe('RAMFileCacheStore', () => {
     expect(decode(await c.get('/c'))).toBe('ccccc')
   })
 
-  it('get promotes to most-recently-used (LRU)', async () => {
-    const c = new RAMFileCacheStore({ limit: 10 })
-    await c.set('/a', encode('aaaaa'))
-    await c.set('/b', encode('bbbbb'))
+  it('a promoted entry survives a batch eviction', async () => {
+    const c = new RAMFileCacheStore({ limit: 3 })
+    for (const key of ['/a', '/b', '/c']) await c.set(key, encode('x'))
     await c.get('/a')
-    await c.set('/c', encode('ccccc'))
-    expect(await c.get('/b')).toBeNull()
-    expect(decode(await c.get('/a'))).toBe('aaaaa')
+    await c.set('/d', encode('yy'))
+    expect(await c.sizes(['/a', '/b', '/c', '/d'])).toEqual([1, null, null, 2])
+    expect(c.cacheSize).toBe(3)
+  })
+
+  it('rechecks capacity after yielding during bulk eviction', async () => {
+    const c = new RAMFileCacheStore({ limit: 1024 })
+    const byte = encode('x')
+    for (let i = 0; i < 1024; i++) await c.set(String(i), byte)
+    const run = vi.spyOn(YieldBudget.prototype, 'run').mockImplementationOnce(async () => {
+      await c.clear()
+      await c.set('replacement', byte)
+    })
+    try {
+      await c.set('large', new Uint8Array(1024))
+      expect(await c.get('replacement')).toEqual(byte)
+      expect(c.cacheSize).toBe(1)
+    } finally {
+      run.mockRestore()
+    }
   })
 
   it('isFresh compares fingerprints', async () => {

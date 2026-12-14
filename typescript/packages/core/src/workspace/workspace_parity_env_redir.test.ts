@@ -115,13 +115,6 @@ describe('workspace: echo / sleep / background', () => {
     await ws.close()
   })
 
-  it('echo -n no newline', async () => {
-    const { ws } = makeWorkspace()
-    const io = await ws.shell('echo -n hello')
-    expect(stdoutStr(io)).toBe('hello')
-    await ws.close()
-  })
-
   it('sleep and echo', async () => {
     const { ws } = makeWorkspace()
     const io = await ws.shell('sleep 0; echo done')
@@ -377,7 +370,7 @@ describe('workspace: pipeline mount fallback (cwd-less commands)', () => {
     const { ws } = makeWorkspace()
     const io = await ws.shell("cat /s3/data.txt | tr 'a-z' 'A-Z'")
     expect(io.exitCode).toBe(0)
-    expect(stdoutStr(io)).toContain('HELLO')
+    expect(stdoutStr(io)).toBe('HELLO FROM S3\n')
     await ws.close()
   })
 

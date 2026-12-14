@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { readFileSync } from 'node:fs'
+import { readFile as readText } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { Writable } from 'node:stream'
 import { buffer } from 'node:stream/consumers'
@@ -108,7 +108,7 @@ export function oneLine(text: string): string {
 async function readFile(path: string): Promise<string> {
   try {
     if (path === '-') return (await buffer(process.stdin)).toString('utf8')
-    return readFileSync(path, 'utf8')
+    return await readText(path, 'utf8')
   } catch (err) {
     fail(`cannot read ${path}: ${String(err)}`, 2)
   }

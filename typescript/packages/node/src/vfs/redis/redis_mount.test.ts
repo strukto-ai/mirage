@@ -149,7 +149,7 @@ describe('RedisVFS capacity', () => {
     const ws = new Workspace({ '/r': [data, MountMode.WRITE] })
     try {
       await data.capacity()
-      const scan = vi.spyOn(data.store, 'listFiles')
+      const scan = vi.spyOn(data.store, 'scanFiles')
       try {
         expect((await ws.shell('printf hi > /r/new')).exitCode).toBe(0)
         expect(scan).not.toHaveBeenCalled()

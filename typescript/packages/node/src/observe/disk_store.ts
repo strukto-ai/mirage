@@ -14,15 +14,16 @@
 
 import {
   appendFile,
+  lstat,
   mkdir,
   readdir,
   readFile,
   rmdir,
-  stat,
   unlink,
   writeFile,
 } from 'node:fs/promises'
 import path from 'node:path'
+import { boundedMap } from '@struktoai/mirage-core/concurrency/limiter'
 import { ObserverStoreBase } from '@struktoai/mirage-core/observe/store'
 
 /**
@@ -34,7 +35,8 @@ export class DiskObserverStore extends ObserverStoreBase {
 
   constructor(root: string) {
     super()
-    this.root = root
+    // A trailing slash makes lstat follow a directory symlink.
+    this.root = root && path.join(root, '.')
   }
 
   private abs(key: string): string {
@@ -54,52 +56,45 @@ export class DiskObserverStore extends ObserverStoreBase {
   }
 
   async readMatching(suffix: string): Promise<Map<string, Uint8Array>> {
-    const out = new Map<string, Uint8Array>()
-    const { files } = await this.walk()
-    for (const absPath of files) {
-      const rel = '/' + path.relative(this.root, absPath).split(path.sep).join('/')
-      if (!rel.endsWith(suffix)) continue
-      out.set(rel, new Uint8Array(await readFile(absPath)))
-    }
-    return out
+    const { files } = await this.walk(suffix)
+    const entries = await boundedMap(
+      files,
+      async (key) => {
+        const raw = await readFile(this.abs(key))
+        return [key, new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)] as const
+      },
+      16,
+    )
+    return new Map(entries)
   }
 
   async clear(): Promise<void> {
     const { files, dirs } = await this.walk()
-    for (const absPath of files) await unlink(absPath)
-    for (const d of [...dirs].reverse()) await rmdir(d)
+    for (const key of files) await unlink(this.abs(key))
+    for (const directory of dirs.reverse()) await rmdir(directory)
   }
 
-  private async rootIsDir(): Promise<boolean> {
-    try {
-      return (await stat(this.root)).isDirectory()
-    } catch (err) {
-      // Nothing recorded yet is the normal state before the first
-      // append; anything else (EACCES, EIO) is a real fault and must
-      // not read as an empty history.
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false
-      throw err
-    }
-  }
-
-  private async walk(): Promise<{ files: string[]; dirs: string[] }> {
+  /** Collect matching file keys, or all entries including links for clearing. */
+  private async walk(suffix?: string): Promise<{ files: string[]; dirs: string[] }> {
     const files: string[] = []
     const dirs: string[] = []
-    if (!(await this.rootIsDir())) return { files, dirs }
-    const stack: string[] = [this.root]
+    try {
+      if (!(await lstat(this.root)).isDirectory()) return { files, dirs }
+    } catch (err) {
+      // Only an unwritten root means no history. A failed scan must propagate.
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { files, dirs }
+      throw err
+    }
+    const stack = ['']
     while (stack.length > 0) {
-      const d = stack.pop()
-      if (d === undefined) break
-      // Deliberately unguarded: a readdir that fails mid-tree used to
-      // be swallowed, so readAll/readMatching returned a silently
-      // partial recording and clear() reported success while leaving
-      // files behind.
-      const entries = await readdir(d, { withFileTypes: true })
-      dirs.push(d)
-      for (const entry of entries) {
-        const full = path.join(d, entry.name)
-        if (entry.isDirectory()) stack.push(full)
-        else files.push(full)
+      const prefix = stack.pop()
+      if (prefix === undefined) break
+      const directory = this.abs(prefix)
+      if (suffix === undefined) dirs.push(directory)
+      for (const entry of await readdir(directory, { withFileTypes: true })) {
+        const key = `${prefix}/${entry.name}`
+        if (entry.isDirectory()) stack.push(key)
+        else if (suffix === undefined || (key.endsWith(suffix) && entry.isFile())) files.push(key)
       }
     }
     return { files, dirs }

@@ -1550,24 +1550,27 @@ impl<H: Host + Runs> Walk<'_, H> {
         if self.read.is_none() {
             return Ok(None);
         }
-        let Some(texts) = self.expanded(words).await else {
+        let Some(mut texts) = self.expanded(words).await else {
             return Ok(None);
         };
         let raw = texts.first().is_some_and(|word| word == b"-r");
-        let mut names = texts[usize::from(raw)..].to_vec();
-        let whole = names.is_empty();
-        if whole {
-            names.push(b"REPLY".to_vec());
+        let operands = &texts[usize::from(raw)..];
+        let whole = operands.is_empty();
+        let mut names = Vec::with_capacity(operands.len().max(1));
+        for operand in operands {
+            let Ok(name) = std::str::from_utf8(operand) else {
+                return Ok(None);
+            };
+            names.push(name);
         }
-        let names: Option<Vec<&str>> = names
-            .iter()
-            .map(|name| std::str::from_utf8(name).ok())
-            .map(|name| name.filter(|name| self.takes(name)))
-            .collect();
-        let Some(names) = names else {
-            return Ok(None);
-        };
-        if !self.takes("IFS") || ifs.is_some() && names.contains(&"IFS") {
+        if whole {
+            names.push("REPLY");
+        }
+        if !self.takes("IFS")
+            || names
+                .iter()
+                .any(|name| !self.takes(name) || ifs.is_some() && *name == "IFS")
+        {
             return Ok(None);
         }
         let ifs = match ifs {
@@ -1592,7 +1595,11 @@ impl<H: Host + Runs> Walk<'_, H> {
             read.push(b'\n');
         }
         let mut values = if whole {
-            vec![read_text(&line, raw)]
+            vec![if raw || !line.contains(&b'\\') {
+                line
+            } else {
+                read_text(&line, raw)
+            }]
         } else {
             read_fields(&line, &ifs, names.len(), raw)
         }
@@ -1602,7 +1609,7 @@ impl<H: Host + Runs> Walk<'_, H> {
             Writer::of(self.shell, Some(&mut *self.diagnostics))
                 .set(name, value, true, None, None)?;
         }
-        let last = texts.last().map_or_else(|| b"read".to_vec(), Vec::clone);
+        let last = texts.pop().unwrap_or_else(|| b"read".to_vec());
         self.shell.vars.seed("_", Value::Scalar(last));
         Ok(Some(0))
     }

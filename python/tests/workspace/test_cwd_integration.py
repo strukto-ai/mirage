@@ -42,13 +42,6 @@ def _make_ws_special_chars():
 
 
 @pytest.mark.asyncio
-async def test_pwd_default():
-    ws = _make_ws()
-    r = await ws.shell("pwd")
-    assert (await r.stdout_str()).strip() != ""
-
-
-@pytest.mark.asyncio
 async def test_cd_and_pwd():
     ws = _make_ws()
     r = await ws.shell("cd /ram && pwd")

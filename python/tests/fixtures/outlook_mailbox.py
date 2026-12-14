@@ -23,12 +23,10 @@ FOLDERS = "/me/mailFolders"
 CHILD_FOLDERS = "/me/mailFolders/:folder/childFolders"
 MESSAGES = "/me/mailFolders/:folder/messages"
 MESSAGE = "/me/messages/:message"
-ATTACHMENTS = "/me/messages/:message/attachments"
 ATTACHMENT_VALUE = "/me/messages/:message/attachments/:attachment/$value"
 
 # The ids integ/fixtures/outlook/v1/ gives the folders the tests list.
 INBOX = "AAMkFolder-Inbox=="
-PROJECTS = "AAMkFolder-Projects=="
 ARCHIVE = "AAMkFolder-Archive=="
 
 

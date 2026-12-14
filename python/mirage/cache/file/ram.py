@@ -14,12 +14,14 @@
 
 import asyncio
 from collections import OrderedDict
+from collections.abc import Callable
 
 from mirage.cache.file.entry import CacheEntry, Holds
 from mirage.cache.file.invalidation import Invalidation, with_fill_guard
 from mirage.cache.file.mixin import FileCacheMixin, validate_max_drain_bytes
 from mirage.cache.file.utils import token_or_none
 from mirage.cache.lock import KeyLockMixin
+from mirage.io.yield_budget import YieldBudget
 from mirage.types import PathSpec
 from mirage.utils.clock import Clock, SystemClock
 from mirage.utils.key_prefix import under_path
@@ -55,7 +57,6 @@ class RAMFileCacheStore(RAMVFS, FileCacheMixin, KeyLockMixin):
         self._cache_size: int = 0
         self._invalidation = Invalidation()
         self._entries: OrderedDict[str, CacheEntry] = OrderedDict()
-        self._clear_lock: asyncio.Lock = asyncio.Lock()
         self._clock: Clock = clock if clock is not None else SystemClock()
         self.max_drain_bytes: int | None = max_drain_bytes
 
@@ -64,29 +65,39 @@ class RAMFileCacheStore(RAMVFS, FileCacheMixin, KeyLockMixin):
         return int(self._clock.now())
 
     async def get(self, key: str) -> bytes | None:
+        if key not in self._entries and key not in self._key_locks:
+            return None
         held = await self.get_versioned(key)
         return held[0] if held is not None else None
 
     async def get_versioned(self, key: str) -> tuple[bytes, str | None] | None:
-        async with self._lock_for(key):
-            entry = self._entries.get(key)
-            if entry is None or not entry.has_bytes:
-                return None
-            if not entry.is_expired(self._seconds()):
-                self._entries.move_to_end(key)
-                data = self._store.files.get(key)
-                return (data, entry.fingerprint) if data is not None else None
-            self._drop_entry(key)
-            # A kept version outlives its bytes, as redis's meta key does.
-            kept = (
-                entry.fingerprint
-                if entry.holds is Holds.BYTES_AND_VERSION
-                else None
-            )
-            if kept:
-                self._put_version(key, kept)
-        if kept:
-            await self._evict()
+        # The lookup and LRU update never suspend. Join an existing queue
+        # so a read cannot pass an earlier writer.
+        if key in self._key_locks:
+            async with self._key_lock.with_lock(key):
+                result = self._read_entry(key)
+        else:
+            result = self._read_entry(key)
+        if (
+            result is None
+            and self._cache_size > self._cache_limit
+            and key in self._entries
+        ):
+            await self._evict(key)
+        return result
+
+    def _read_entry(self, key: str) -> tuple[bytes, str | None] | None:
+        entry = self._entries.get(key)
+        if entry is None or not entry.has_bytes:
+            return None
+        if entry.ttl is None or not entry.is_expired(self._seconds()):
+            self._entries.move_to_end(key)
+            data = self._store.files.get(key)
+            return (data, entry.fingerprint) if data is not None else None
+        self._drop_entry(key)
+        # A kept version outlives its bytes, as redis's meta key does.
+        if entry.holds is Holds.BYTES_AND_VERSION and entry.fingerprint:
+            self._put_version(key, entry.fingerprint)
         return None
 
     async def set(
@@ -96,23 +107,33 @@ class RAMFileCacheStore(RAMVFS, FileCacheMixin, KeyLockMixin):
         fingerprint: str | None = None,
         ttl: int | None = None,
     ) -> None:
-        # Stamped before waiting on the lock: bytes read before an
-        # invalidation are stale even when the lock was granted after it.
-        with with_fill_guard(self._invalidation, [key]) as is_live:
-            async with self._lock_for(key):
-                if not is_live(key):
-                    return
-                self._drop_entry(key)
-                entry = CacheEntry(
-                    size=len(data),
-                    cached_at=self._seconds(),
-                    fingerprint=token_or_none(fingerprint),
-                    ttl=ttl,
-                )
-                self._entries[key] = entry
-                self._store.files[key] = data
-                self._cache_size += entry.size
-        await self._evict()
+        def install() -> None:
+            self._drop_entry(key)
+            entry = CacheEntry(
+                size=len(data),
+                cached_at=self._seconds(),
+                fingerprint=token_or_none(fingerprint),
+                ttl=ttl,
+            )
+            self._entries[key] = entry
+            self._store.files[key] = data
+            self._cache_size += entry.size
+
+        await self._fill(key, install)
+
+    async def _fill(self, key: str, install: Callable[[], None]) -> None:
+        # Only a queued install can suspend. Stamp before waiting so an
+        # intervening invalidation discards the bytes it read earlier.
+        if key in self._key_locks:
+            with with_fill_guard(self._invalidation, [key]) as is_live:
+                async with self._key_lock.with_lock(key):
+                    if not is_live(key):
+                        return
+                    install()
+        else:
+            install()
+        if self._cache_size > self._cache_limit:
+            await self._evict(key)
 
     async def remove(
         self,
@@ -121,7 +142,7 @@ class RAMFileCacheStore(RAMVFS, FileCacheMixin, KeyLockMixin):
         subtree: bool = False,
         excluded: tuple[str, ...] = (),
     ) -> None:
-        async with self._lock_for(key):
+        async with self._key_lock.with_lock(key):
             # Advanced here, when the removal takes effect, not when it
             # was called: a writer queued behind it took its stamp before
             # this ran, and only a later invalidation tells it its bytes
@@ -129,7 +150,6 @@ class RAMFileCacheStore(RAMVFS, FileCacheMixin, KeyLockMixin):
             # hashing is not this removal's business.
             self._invalidation.invalidate(key)
             self._drop_entry(key)
-        self._discard_lock(key)
         if not subtree:
             return
         prefix = key.rstrip("/") + "/"
@@ -138,7 +158,7 @@ class RAMFileCacheStore(RAMVFS, FileCacheMixin, KeyLockMixin):
         self._invalidation.invalidate_prefix(prefix, excluded)
         for below in [
             k
-            for k in list(self._entries)
+            for k in self._entries
             if k.startswith(prefix)
             and not any(under_path(k, p) for p in excluded)
         ]:
@@ -163,39 +183,38 @@ class RAMFileCacheStore(RAMVFS, FileCacheMixin, KeyLockMixin):
 
     async def sizes(self, keys: list[str]) -> list[int | None]:
         now = self._seconds()
-        entries = [self._entries.get(key) for key in keys]
         return [
             e.size
             if e is not None and e.has_bytes and not e.is_expired(now)
             else None
-            for e in entries
+            for e in map(self._entries.get, keys)
         ]
 
     async def fingerprints(self, keys: list[str]) -> list[str | None]:
-        entries = [self._entries.get(key) for key in keys]
-        return [e.fingerprint if e is not None else None for e in entries]
+        return [
+            e.fingerprint if e is not None else None
+            for e in map(self._entries.get, keys)
+        ]
 
     async def keep_fingerprints(self, fingerprints: dict[str, str]) -> None:
         for key, fingerprint in fingerprints.items():
             await self._set_version(key, fingerprint)
 
     async def _set_version(self, key: str, fingerprint: str) -> None:
-        with with_fill_guard(self._invalidation, [key]) as is_live:
-            async with self._lock_for(key):
-                if not is_live(key):
-                    return
-                entry = self._entries.get(key)
-                if (
-                    entry is not None
-                    and entry.has_bytes
-                    and not entry.is_expired(self._seconds())
-                ):
-                    if entry.fingerprint == fingerprint:
-                        entry.holds = Holds.BYTES_AND_VERSION
-                    return
-                self._drop_entry(key)
-                self._put_version(key, fingerprint)
-        await self._evict()
+        def install() -> None:
+            entry = self._entries.get(key)
+            if (
+                entry is not None
+                and entry.has_bytes
+                and not entry.is_expired(self._seconds())
+            ):
+                if entry.fingerprint == fingerprint:
+                    entry.holds = Holds.BYTES_AND_VERSION
+                return
+            self._drop_entry(key)
+            self._put_version(key, fingerprint)
+
+        await self._fill(key, install)
 
     def _put_version(self, key: str, fingerprint: str) -> None:
         version = CacheEntry(
@@ -228,11 +247,9 @@ class RAMFileCacheStore(RAMVFS, FileCacheMixin, KeyLockMixin):
 
     async def clear(self) -> None:
         self._invalidation.invalidate_all()
-        async with self._clear_lock:
-            self._entries.clear()
-            self._store.files.clear()
-            self._cache_size = 0
-            self._clear_locks()
+        self._entries.clear()
+        self._store.files.clear()
+        self._cache_size = 0
 
     def load_entry(self, key: str, data: bytes, entry: CacheEntry) -> None:
         """Keep an entry as it was saved, as a snapshot restores one, and
@@ -259,14 +276,37 @@ class RAMFileCacheStore(RAMVFS, FileCacheMixin, KeyLockMixin):
             self._cache_size -= entry.size
         self._store.files.pop(key, None)
 
-    async def _evict(self) -> None:
-        while self._cache_size > self._cache_limit and self._entries:
-            evicted_key = next(iter(self._entries))
-            async with self._lock_for(evicted_key):
-                if evicted_key not in self._entries:
+    async def _evict(self, installed: str) -> None:
+        added = self._entries.get(installed)
+        budget = None
+        batch = 0
+        try:
+            while self._cache_size > self._cache_limit and self._entries:
+                if batch == 512:
+                    budget = budget or YieldBudget()
+                    await budget.run()
+                    batch = 0
                     continue
-                self._drop_entry(evicted_key)
-            self._discard_lock(evicted_key)
+                batch += 1
+                key = next(iter(self._entries))
+                if key not in self._key_locks:
+                    self._drop_entry(key)
+                    continue
+                async with self._key_lock.with_lock(key):
+                    # A prior read may have promoted the key while we waited.
+                    if (
+                        self._cache_size > self._cache_limit
+                        and next(iter(self._entries)) == key
+                    ):
+                        self._drop_entry(key)
+        except asyncio.CancelledError:
+            # Roll back our fill without undoing a newer write.
+            if (
+                self._cache_size > self._cache_limit
+                and self._entries.get(installed) is added
+            ):
+                self._drop_entry(installed)
+            raise
 
     @property
     def cache_size(self) -> int:

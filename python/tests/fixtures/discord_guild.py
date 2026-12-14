@@ -31,9 +31,7 @@ FIXTURE = "unit"
 GUILD = "111"
 GUILD_DIR = "My Server__111"
 GENERAL = "211"
-RANDOM = "212"
 ALICE = "311"
-BOB = "312"
 # general's day of two messages: hello, then files with kept.txt and a
 # tombstoned attachment.
 DAY = "2024-01-15"
@@ -45,7 +43,6 @@ SEARCH = "/api/v10/guilds/:guild_id/messages/search"
 MESSAGES = "/api/v10/channels/:channel_id/messages"
 MESSAGE = "/api/v10/channels/:channel_id/messages/:message_id"
 PINS = "/api/v10/channels/:channel_id/messages/pins"
-PIN = "/api/v10/channels/:channel_id/messages/pins/:message_id"
 THREADS = "/api/v10/channels/:channel_id/threads"
 ATTACHMENT = "/attachments/:attachment_id/:filename"
 UNTIL_CLEARED = 1_000_000

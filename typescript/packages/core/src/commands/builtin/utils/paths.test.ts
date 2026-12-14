@@ -23,7 +23,6 @@ import {
   dispatchStat,
   dotRefusal,
   followedTarget,
-  hiddenWalk,
   isImplicitDir,
   linkFollow,
   linkTarget,
@@ -162,12 +161,8 @@ it('names the file the links of a target lead to', () => {
   expect(followedTarget(typed, looping)).toBe(typed.virtual)
 })
 
-// A link loop met while walking a path's dots is ELOOP, for the hides' walk
-// and the kernel's alike.
 it('refuses a dot walk through a link loop as ELOOP', async () => {
   const typed = PathSpec.fromStrPath('/data/lnk/../f', undefined, '/')
-  const visible = () => true
-  expect(hiddenWalk(typed, looping, visible)?.code).toBe('ELOOP')
   const stat = () => Promise.resolve(new FileStat({ name: 'd', type: FileType.DIRECTORY }))
   expect((await dotRefusal(stat, typed, looping))?.code).toBe('ELOOP')
 })

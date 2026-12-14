@@ -12,8 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from weakref import WeakKeyDictionary
-
 from mirage.accessor.base import Accessor
 from mirage.types import FileStat, MountMode, PathSpec
 from mirage.vfs.base import BaseVFS
@@ -120,9 +118,6 @@ class Mounted:
         await self.ws.dispatch("unlink", self.at(path))
 
 
-_MOUNTED: WeakKeyDictionary[Accessor, Mounted] = WeakKeyDictionary()
-
-
 def mounted(
     cls: type[BaseVFS], accessor: Accessor, prefix: str = ""
 ) -> Mounted:
@@ -134,7 +129,7 @@ def mounted(
         accessor (Accessor): the accessor the test built.
         prefix (str): where the mount sits, empty for ``/m``.
     """
-    found = _MOUNTED.get(accessor)
+    found = vars(accessor).get("_test_mount")
     if found is None:
-        found = _MOUNTED[accessor] = Mounted(cls, accessor, prefix)
+        found = vars(accessor)["_test_mount"] = Mounted(cls, accessor, prefix)
     return found

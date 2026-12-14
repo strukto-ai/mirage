@@ -13,12 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type {
+  Client,
   OAuthClientInformationMixed,
   OAuthClientMetadata,
   OAuthClientProvider,
   OAuthTokens,
 } from '@modelcontextprotocol/client'
-import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import type { JsonObject } from '../../types.ts'
 import { asObject, isRecord } from '../../utils/records.ts'
 import { apiRequest, type RetryPolicy } from '../api/client.ts'
@@ -73,27 +73,21 @@ export class MCPNotionTransport implements NotionTransport {
     this.serverUrl = opts.serverUrl ?? 'https://mcp.notion.com/mcp'
   }
 
-  private async ensureConnected(): Promise<Client> {
-    if (this.connectPromise === null) {
-      this.client ??= new Client({ name: 'mirage-notion', version: '0.0.0' })
-      const client = this.client
-      const transport = new StreamableHTTPClientTransport(new URL(this.serverUrl), {
-        authProvider: this.authProvider,
-      })
-      this.connectPromise = (client as unknown as { connect(t: unknown): Promise<void> }).connect(
-        transport,
-      )
-    }
-    await this.connectPromise
-    if (this.client === null) {
-      throw new NotionMCPError('client was not initialized')
-    }
-    return this.client
+  private async connect(): Promise<void> {
+    const { Client, StreamableHTTPClientTransport } = await import('@modelcontextprotocol/client')
+    this.client ??= new Client({ name: 'mirage-notion', version: '0.0.0' })
+    const transport = new StreamableHTTPClientTransport(new URL(this.serverUrl), {
+      authProvider: this.authProvider,
+    })
+    await this.client.connect(transport)
   }
 
   async callTool(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const client = await this.ensureConnected()
-    const callable = client as unknown as {
+    await (this.connectPromise ??= this.connect())
+    if (this.client === null) {
+      throw new NotionMCPError('client was not initialized')
+    }
+    const callable = this.client as unknown as {
       callTool(p: {
         name: string
         arguments: Record<string, unknown>

@@ -191,6 +191,35 @@ async def test_record_store_uses_single_record_methods_when_bulk_is_absent():
 
 
 @pytest.mark.asyncio
+async def test_single_record_load_and_restore_bound_in_flight_requests():
+    entries = {str(i): {"mode": i} for i in range(100)}
+    active = peak = 0
+
+    async def request() -> None:
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0)
+        active -= 1
+
+    class Client(MinimalRecordClient):
+        async def put(self, name, fields):
+            await request()
+            await super().put(name, fields)
+
+        async def get(self, name):
+            await request()
+            return await super().get(name)
+
+    store = RecordNamespaceStore(Client())
+    await store.replace_all(entries)
+    assert 1 < peak <= 16
+    peak = 0
+    assert await store.load() == entries
+    assert 1 < peak <= 16
+
+
+@pytest.mark.asyncio
 async def test_record_store_stops_single_record_writes_after_failure():
     client = MinimalRecordClient()
     store = RecordNamespaceStore(client)

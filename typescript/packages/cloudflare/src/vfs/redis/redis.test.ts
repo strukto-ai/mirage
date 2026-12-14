@@ -117,6 +117,7 @@ describe.skipIf(REDIS_URL === undefined)('cloudflare redis against a live server
       ])
       expect(dec.decode((await vfs.store.getFile('/d/x')) ?? new Uint8Array())).toBe('new')
       expect(dec.decode((await vfs.store.getFile('/d/y')) ?? new Uint8Array())).toBe('made')
+      expect(await vfs.store.sumLengths(['/d/x', '/d/y', '/gone'])).toBe(7)
       expect(await vfs.store.getModified('/d/x')).toBe(await vfs.store.getModified('/d/y'))
       await expect(
         vfs.batchWrite([

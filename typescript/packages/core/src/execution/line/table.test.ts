@@ -38,11 +38,14 @@ describe('LineTable', () => {
     expect(table.get(new LineId('missing'))).toBeNull()
   })
 
-  it('keeps only the newest ended lines', () => {
+  it('keeps the newest ended lines, breaking tied end times by read order', () => {
     const clock = new ManualClock()
     const table = new LineTable(clock)
     const running = line(table, 'running')
-    for (let index = 0; index <= HISTORY_MAX_RECORDS; index += 1) {
+    const first = line(table, 'l0')
+    line(table, 'l1').end(0)
+    first.end(0)
+    for (let index = 2; index <= HISTORY_MAX_RECORDS; index += 1) {
       line(table, `l${String(index)}`).end(0)
       clock.advance(0.001)
     }
@@ -51,6 +54,16 @@ describe('LineTable', () => {
     expect(ids[0]).toBe(running.id.value)
     expect(ids).not.toContain('l0')
     expect(ids.at(-1)).toBe(`l${String(HISTORY_MAX_RECORDS)}`)
+  })
+
+  it('expires a line whose clock is behind the previous completion', () => {
+    const table = new LineTable(new ManualClock(3601))
+    const recent = line(table, 'recent')
+    recent.end(0)
+    const past = new LineHandle(new LineId('past'), 's', 'past', undefined, () => 0)
+    table.start(past)
+    past.end(0)
+    expect(table.lines()).toEqual([recent.record])
   })
 
   it('lets ended lines go after an hour', () => {

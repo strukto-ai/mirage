@@ -115,16 +115,23 @@ async def test_rename_file(accessor):
 
 
 @pytest.mark.asyncio
-async def test_rename_directory(accessor):
-    await rename(
-        accessor,
-        PathSpec(vfs_path="dir", virtual="/dir", directory="/dir"),
-        PathSpec(vfs_path="newdir", virtual="/newdir", directory="/newdir"),
-    )
-    assert await accessor.store.has_dir("/newdir")
-    assert not await accessor.store.has_dir("/dir")
-    assert await accessor.store.has_file("/newdir/child.txt")
-    assert not await accessor.store.has_file("/dir/child.txt")
+async def test_directory_operations_match_literal_names(accessor):
+    store = accessor.store
+    src = PathSpec.from_str_path("/d*")
+    dst = PathSpec.from_str_path("/dir2")
+    await store.add_dir("/d*")
+    await store.set_file("/d*/x", b"x")
+    await rename(accessor, src, dst)
+    assert await store.has_dir("/dir2")
+    assert await store.get_file("/dir2/x") == b"x"
+    assert await store.get_file("/dir/child.txt") == b"child"
+    assert not await store.has_dir("/d*")
+    assert not await store.has_file("/d*/x")
+    await store.add_dir("/d*")
+    await rmdir(accessor, src)
+    await rm_r(accessor, PathSpec.from_str_path("/dir"))
+    assert not await store.has_file("/dir/child.txt")
+    assert await store.get_file("/dir2/x") == b"x"
 
 
 @pytest.mark.asyncio

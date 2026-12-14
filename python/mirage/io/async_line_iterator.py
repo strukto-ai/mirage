@@ -472,15 +472,35 @@ class AsyncLineIterator:
                     self._pos += len(delim)
                     self._trim()
                     return bytes(out), True
-                if self._buf[self._pos] == 0:
-                    self._pos += 1
-                    continue
-                width = char_width(self._buf, self._pos)
-                if room is not None and len(out) + width > room:
+                # Charge the yield budget per small batch. At most one
+                # character starts per byte. Leave possible delimiter
+                # prefixes for the check above, including across pulls.
+                start = self._pos
+                piece = self._buf[start : start + min(128, count - taken)]
+                if delim:
+                    stop = piece.find(delim[:1], 1)
+                    if stop >= 0:
+                        del piece[stop:]
+                chars = len(piece)
+                if not piece.isascii():
+                    at = start
+                    chars = 0
+                    while at < start + len(piece):
+                        if not self._exhausted and at + lead_width(
+                            self._buf[at]
+                        ) > len(self._buf):
+                            break
+                        at += char_width(self._buf, at)
+                        chars += 1
+                    piece = self._buf[start:at]
+                self._pos += len(piece)
+                if 0 in piece:
+                    chars -= piece.count(0)
+                    piece = piece.replace(b"\0", b"")
+                if room is not None and len(out) + len(piece) > room:
                     raise MemoryExhausted()
-                out += self._buf[self._pos : self._pos + width]
-                self._pos += width
-                taken += 1
+                out += piece
+                taken += chars
             self._trim()
             return bytes(out), True
         except BaseException as exc:

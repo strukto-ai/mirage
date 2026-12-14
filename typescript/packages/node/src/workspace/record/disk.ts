@@ -169,28 +169,23 @@ export class DiskRecordClient {
   // The token slot mirrors the S3 client's ETag but stays empty: disk
   // CAS anchors on the lockfile, not on a version token.
   async get(name: string): Promise<[Record<string, unknown> | null, string]> {
-    let body: Buffer
+    let body: string
     try {
-      body = await readFile(this.path(name))
+      body = await readFile(this.path(name), 'utf8')
     } catch (e) {
       if (isMissing(e)) return [null, '']
       throw e
     }
-    return [JSON.parse(body.toString()) as Record<string, unknown>, '']
+    return [JSON.parse(body) as Record<string, unknown>, '']
   }
 
   async getAll(): Promise<Map<string, RecordEntry>> {
-    const records = await boundedMap(
-      await this.listNames(),
-      async (name) => ({ name, entry: await this.get(name) }),
-      RECORD_IO_WORKERS,
-    )
+    const names = await this.listNames()
+    const records = await boundedMap(names, (name) => this.get(name), RECORD_IO_WORKERS)
     const entries = new Map<string, RecordEntry>()
-    for (const {
-      name,
-      entry: [fields, token],
-    } of records) {
-      if (fields !== null) entries.set(name, [fields, token])
+    for (const [i, [fields, token]] of records.entries()) {
+      const name = names[i]
+      if (name !== undefined && fields !== null) entries.set(name, [fields, token])
     }
     return entries
   }
@@ -304,18 +299,21 @@ export class DiskRecordClient {
     lock?: FileHandle,
   ): Promise<boolean> {
     const tmp = `${target}.${String(process.pid)}.${String(tmpCounter++)}.tmp`
-    const fh = await open(tmp, 'w')
+    const fh = await open(tmp, 'wx')
+    let staged = true
     try {
-      await fh.writeFile(JSON.stringify(fields))
-      await fh.sync()
+      try {
+        await fh.writeFile(JSON.stringify(fields))
+        await fh.sync()
+      } finally {
+        await fh.close()
+      }
+      if (lock !== undefined && !(await owns(lock, `${target}.lock`))) return false
+      await rename(tmp, target)
+      staged = false
+      return true
     } finally {
-      await fh.close()
+      if (staged) await unlink(tmp)
     }
-    if (lock !== undefined && !(await owns(lock, `${target}.lock`))) {
-      await unlink(tmp)
-      return false
-    }
-    await rename(tmp, target)
-    return true
   }
 }

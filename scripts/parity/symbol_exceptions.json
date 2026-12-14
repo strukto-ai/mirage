@@ -1,5 +1,5 @@
 {
- "baseline": 699,
+ "baseline": 697,
  "modules": {
   "commands/cli/builtin/ast_grep/engine": {
    "typescript_only": {

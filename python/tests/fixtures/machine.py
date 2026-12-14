@@ -13,7 +13,6 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import shlex
-import weakref
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from typing import Any
@@ -135,13 +134,6 @@ def table_of(*handles: MachineHandle) -> MachineTable:
     return MachineTable({h.name: h for h in handles})
 
 
-# One table per handle, as one workspace holds a handle however many
-# runtimes a test binds to it.
-_TABLES: "weakref.WeakKeyDictionary[MachineHandle, MachineTable]" = (
-    weakref.WeakKeyDictionary()
-)
-
-
 def machine_runtime(handle: MachineHandle) -> RemoteRuntime:
     """A remote runtime on one machine, bound to it as a workspace binds
     its entries, capturing what a fake handle's ``captures`` names.
@@ -150,9 +142,9 @@ def machine_runtime(handle: MachineHandle) -> RemoteRuntime:
         handle (MachineHandle): the machine.
     """
     runtime = RemoteRuntime(handle.name, captures_of(handle))
-    table = _TABLES.get(handle)
+    table = vars(handle).get("_test_machine_table")
     if table is None:
-        table = _TABLES[handle] = MachineTable({handle.name: handle})
+        table = vars(handle)["_test_machine_table"] = table_of(handle)
     runtime.bind_machines(table)
     return runtime
 

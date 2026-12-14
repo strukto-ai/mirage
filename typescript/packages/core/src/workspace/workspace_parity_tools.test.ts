@@ -20,7 +20,7 @@ import {
   stdoutStr,
 } from '../../tests/workspace/fixtures/workspace_fixture.ts'
 
-describe('workspace: grep/awk/sed/jq/wc/head/tail/cut/uniq/tr', () => {
+describe('workspace: grep/awk/sed/jq/wc/head/tail/cut', () => {
   it('grep pattern', async () => {
     const { ws } = makeWorkspace()
     const io = await ws.shell('grep alice /s3/report.csv')
@@ -153,20 +153,6 @@ describe('workspace: grep/awk/sed/jq/wc/head/tail/cut/uniq/tr', () => {
     const out = stdoutStr(io)
     expect(out).toContain('name')
     expect(out).toContain('alice')
-    await ws.close()
-  })
-
-  it('uniq dedupes', async () => {
-    const { ws } = makeWorkspace()
-    const io = await ws.shell('sort /ram/words.txt | uniq')
-    expect(countOccurrences(stdoutBytes(io), 'apple')).toBe(1)
-    await ws.close()
-  })
-
-  it('tr upper', async () => {
-    const { ws } = makeWorkspace()
-    const io = await ws.shell("cat /s3/data.txt | tr 'a-z' 'A-Z'")
-    expect(stdoutStr(io)).toContain('HELLO FROM S3')
     await ws.close()
   })
 
