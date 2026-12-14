@@ -16,7 +16,7 @@ import uuid
 from typing import Any
 
 from mirage.accessor.onenote import OneNoteAccessor, OneNoteConfig
-from tests.fixtures.simworld_server import Run
+from tests.fixtures.simworld_server import FIXTURES, Run
 
 # The routes a notebook read reaches, as the fake declares them.
 NOTEBOOKS = "/me/onenote/notebooks"
@@ -55,10 +55,8 @@ class OneNoteNotebooks:
         Args:
             fixture (str): the fixture's name under integ/fixtures/onenote/.
         """
-        await self.run.call(
-            "POST",
-            "/reset",
-            json={"tenants": [self.token], "fixture": fixture},
+        await self.run.reset(
+            world=FIXTURES / "onenote" / fixture, tenants=[self.token]
         )
 
     def config(self, **fields: Any) -> OneNoteConfig:

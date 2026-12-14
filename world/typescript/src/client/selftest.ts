@@ -12,10 +12,15 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { begin, start } from './process.ts'
+import { Task } from './task.ts'
 
 // What a caller gets from `start`: a sim that answers until its `stop`, and a
-// failure that says why for one that never announced.
+// failure that says why for one that never announced. And what a task gets
+// from `attach`: a run of its own on each sim, loaded with its world.
 
 let checks = 0
 
@@ -71,7 +76,7 @@ async function starts(): Promise<void> {
 }
 
 async function passesItsOptions(): Promise<void> {
-  const sim = await start('trello', undefined, { env: { SIMWORLD_ADVERTISE_HOST: 'localhost' } })
+  const sim = await start('trello', { env: { SIMWORLD_ADVERTISE_HOST: 'localhost' } })
   try {
     check(
       'the sim reads the variables it is given',
@@ -108,7 +113,111 @@ async function failures(): Promise<void> {
   check('a program that is not there fails as the system says', absent.includes('ENOENT'), absent)
 }
 
+// One JSON value a line, as a world's table holds its rows.
+function jsonl(...rows: object[]): string {
+  return rows.map((row) => `${JSON.stringify(row)}\n`).join('')
+}
+
+// A Slack file row, the file it names left to each world.
+const TS = '1767225600.000100'
+const NOTE = {
+  id: 'F1',
+  channelId: 'C1',
+  messageTs: TS,
+  name: 'note.txt',
+  title: 'note',
+  mimetype: 'text/plain',
+  filetype: 'text',
+}
+
+// A Trello world and a Slack world whose file row names a file of its own,
+// and a task file naming both by folders beside it.
+async function worlds(root: string): Promise<string> {
+  await mkdir(join(root, 'trello'))
+  await writeFile(join(root, 'trello', 'workspaces.jsonl'), jsonl({ id: 'w1', name: 'team' }))
+  await mkdir(join(root, 'slack', 'blobs'), { recursive: true })
+  await writeFile(join(root, 'slack', 'blobs', 'note.txt'), 'hello from a world\n')
+  await writeFile(
+    join(root, 'slack', 'channels.jsonl'),
+    jsonl({ id: 'C1', name: 'general', kind: 'channel', created: 1767225600 }),
+  )
+  await writeFile(
+    join(root, 'slack', 'messages.jsonl'),
+    jsonl({ channelId: 'C1', ts: TS, userId: 'U1', text: 'see the note' }),
+  )
+  await writeFile(
+    join(root, 'slack', 'files.jsonl'),
+    jsonl({ ...NOTE, contentPath: 'blobs/note.txt' }),
+  )
+  const task = join(root, 'task.json')
+  const named = { name: 'incident', worlds: { trello: 'trello', slack: { world: 'slack' } } }
+  await writeFile(task, JSON.stringify(named))
+  return task
+}
+
+async function tasks(): Promise<void> {
+  const root = await mkdtemp(join(tmpdir(), 'simworld-task-'))
+  const trello = await start('trello')
+  const slack = await start('slack')
+  try {
+    const task = await Task.read(await worlds(root))
+    const board = await trello.attach(task)
+    check(
+      'a task has a run on a sim, named after it',
+      board.url === `${trello.url}/_run/incident`,
+      board.url,
+    )
+    const rows = await board.rows('workspaces')
+    check('its run holds the world of the folder', rows.length === 1, JSON.stringify(rows))
+    const chat = await slack.attach(task)
+    check('and on another sim, the same name', chat.url === `${slack.url}/_run/incident`, chat.url)
+    const [note] = await chat.rows<{ size: number; blob: string | null }>('files', { id: 'F1' })
+    const bytes = Buffer.from(note?.blob ?? '', 'base64').toString('utf8')
+    check(
+      'a file a row names goes with its world, kept in the row',
+      note?.size === 19 && bytes === 'hello from a world\n',
+      JSON.stringify(note),
+    )
+    await board.replaceRows({ workspaces: [] })
+    await board.reset()
+    check(
+      'a bare reset loads the run with its world again',
+      (await board.rows('workspaces')).length === 1,
+    )
+    const inline = new Task({ trello: { world: { workspaces: [{ id: 'w2', name: 'ops' }] } } })
+    const listed = await (await trello.attach(inline)).rows<{ id: string }>('workspaces')
+    check(
+      'rows written in a task load as its world',
+      listed.map((row) => row.id).join() === 'w2',
+      JSON.stringify(listed),
+    )
+    const empty = await slack.attach(inline)
+    check(
+      'a service the task names no world for gets an empty one',
+      (await empty.rows('channels')).length === 0,
+    )
+    await writeFile(
+      join(root, 'slack', 'files.jsonl'),
+      jsonl({ ...NOTE, contentPath: 'blobs/gone.txt' }),
+    )
+    const missing = await slack
+      .attach(new Task({ slack: join(root, 'slack') }))
+      .then(() => '')
+      .catch((err: unknown) => String(err))
+    check(
+      "a row naming a file its world has not fails the attach as the caller's",
+      missing.includes('-> 400') && missing.includes('blobs/gone.txt, a file its world has not'),
+      missing,
+    )
+  } finally {
+    await trello.stop()
+    await slack.stop()
+    await rm(root, { recursive: true, force: true })
+  }
+}
+
 await starts()
 await passesItsOptions()
 await failures()
+await tasks()
 process.stdout.write(`client selftest: ${String(checks)} checks passed\n`)

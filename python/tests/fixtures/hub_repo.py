@@ -22,7 +22,7 @@ from urllib.parse import unquote
 
 import pytest_asyncio
 
-from tests.fixtures.simworld_server import Run, run_token
+from tests.fixtures.simworld_server import FIXTURES, Run, run_token
 
 TENANT = "hub"
 REPO_ID = "acme/widget"
@@ -311,7 +311,7 @@ async def made_repo(origin: str, kind: str = KIND) -> HubRepo:
         kind (str): ``models``, ``datasets`` or ``spaces``.
     """
     made = HubRepo(origin, kind)
-    await made.run.call("POST", "/reset", json={"tenants": [TENANT]})
+    await made.run.reset(world=FIXTURES / "hf-hub" / "v1", tenants=[TENANT])
     await made.create()
     return made
 

@@ -15,24 +15,33 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { clearTenants } from './clear.ts'
 import { ResetBodyError } from './errors.ts'
-import { DEFAULT_FIXTURE, loadFixture } from './fixture.ts'
+import {
+  DEFAULT_FIXTURE,
+  SCHEMA_PIN,
+  checkPin,
+  filesIn,
+  fixturePath,
+  loadFixture,
+  worldOf,
+} from './fixture.ts'
 import { seedFixture } from './seed.ts'
 import { checkName, DEFAULT_RUN, DEFAULT_TENANT } from './tenant.ts'
 import type { Sim, RunState } from './base.ts'
 import type { RunPool } from './db.ts'
 import type { JsonValue, ResetRequest, ResetResponse, SeedReport } from './types.ts'
 
-const KNOWN = new Set(['run', 'epoch', 'tenants', 'fixture', 'extras'])
+const KNOWN = new Set(['run', 'epoch', 'tenants', 'fixture', 'world', 'extras'])
 
 // One body shape and one response shape, replacing five incompatible ones on
 // the same path. Every field but `run` is optional, and an unknown field
 // is refused rather than ignored: a host that sends `workspace` where the engine
 // wants `tenants` must fail loudly on arrival, not silently reset the wrong
-// thing and then disagree with the other host.
+// thing and then disagree with the other host. A body that names neither a
+// fixture nor a world reseeds `fallback`, what the run was last reset from.
 export function parseResetBody(
   raw: JsonValue,
   fallbackTenants: string[],
-  fallbackFixture: string = DEFAULT_FIXTURE,
+  fallback: Pick<ResetRequest, 'fixture' | 'world'> = { fixture: DEFAULT_FIXTURE },
 ): ResetRequest {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     throw new ResetBodyError('reset body must be a JSON object')
@@ -57,8 +66,15 @@ export function parseResetBody(
     throw new ResetBodyError('/reset tenants must be a list of strings')
   }
   if (tenants.length === 0) throw new ResetBodyError('/reset tenants must not be empty')
-  const fixture = raw.fixture === undefined ? fallbackFixture : raw.fixture
-  if (typeof fixture !== 'string') throw new ResetBodyError('/reset fixture must be a name')
+  if (raw.fixture !== undefined && raw.world !== undefined) {
+    throw new ResetBodyError('/reset names a fixture or carries a world, not both')
+  }
+  if (raw.fixture !== undefined && typeof raw.fixture !== 'string') {
+    throw new ResetBodyError('/reset fixture must be a name')
+  }
+  let seeded = fallback
+  if (typeof raw.fixture === 'string') seeded = { fixture: raw.fixture }
+  else if (raw.world !== undefined) seeded = { world: worldOf(raw.world) }
   const extras = raw.extras
   if (
     extras !== undefined &&
@@ -69,7 +85,7 @@ export function parseResetBody(
   const out: ResetRequest = {
     run: checkName('run', run),
     tenants: tenants.map((s) => checkName('tenant', s)),
-    fixture,
+    ...seeded,
     extras: extras === undefined ? {} : extras,
   }
   if (epoch !== undefined) out.epoch = epoch
@@ -98,8 +114,18 @@ export async function applyReset(
   // 400, and answering one after having already deleted the caller's rows
   // leaves them with neither their data nor the seed they asked for. It did
   // not matter when a reset recreated the whole file, because that file was
-  // gone either way; it matters now that a reset is a delete.
-  const fixture = loadFixture(sim.config.service, req.fixture, fixtureRoot, sim.config.schema)
+  // gone either way; it matters now that a reset is a delete. A world the
+  // body carries was read with the body, so only its pin is left to check.
+  const { service, schema } = sim.config
+  const named = req.fixture ?? DEFAULT_FIXTURE
+  const tables = req.world?.tables ?? loadFixture(service, named, fixtureRoot, schema)
+  if (req.world !== undefined) {
+    checkPin(service, 'the world', req.world.files.get(SCHEMA_PIN)?.toString('utf8'), schema)
+  }
+  // The files beside the tables, read only when a seed runs: a reset that
+  // copies a seeded template reads none of a named world's.
+  const files = (): ReadonlyMap<string, Buffer> =>
+    req.world?.files ?? filesIn(fixturePath(service, named, fixtureRoot))
   const scoped = sim.config.tenantKind !== 'none'
   // A run that does not exist yet can be COPIED into being from a template
   // that is already seeded, which is the difference between a file copy and a
@@ -116,8 +142,9 @@ export async function applyReset(
     onSeeded?: (tenant: string) => void,
   ): Promise<SeedReport[]> => {
     const out: SeedReport[] = []
+    const beside = files()
     for (const tenant of req.tenants) {
-      const rows = seedFixture(sql, fixture, {
+      const rows = seedFixture(sql, tables, {
         tenant,
         tenantKind: sim.config.tenantKind,
         ...(sim.seedRoots === undefined ? {} : { roots: sim.seedRoots }),
@@ -127,7 +154,7 @@ export async function applyReset(
         counts: rows,
         extras: req.extras,
         epoch: req.epoch,
-        fixtureRoot,
+        files: beside,
       })
       out.push({ tenant, rows })
       onSeeded?.(tenant)
@@ -191,11 +218,13 @@ export async function applyReset(
 }
 
 // Everything a seed can depend on, and nothing else. The fixture NAME rather
-// than its content because a fixture file is fixed on disk; the tenants
-// because every seeded row carries the tenant column and afterRows is handed
-// the name; extras because afterRows reads them; the epoch because afterRows
-// is handed that too and a seed that stamps it into a row would otherwise
-// serve the FIRST caller's clock to every later run that shared the template.
+// than its content because a fixture file is fixed on disk, and a carried
+// world's digest, so the same world sent again copies the template the first
+// one left; the tenants because every seeded row carries the tenant column and
+// afterRows is handed the name; extras because afterRows reads them; the epoch
+// because afterRows is handed that too and a seed that stamps it into a row
+// would otherwise serve the FIRST caller's clock to every later run that
+// shared the template.
 //
 // The tenants are NOT sorted. Sorting would let ['b','a'] and ['a','b'] share
 // a template whose cached report is in the first caller's order, so the second
@@ -203,7 +232,8 @@ export async function applyReset(
 // path has both in request order. Two orders are two keys, which costs a
 // second template in a case that does not arise and cannot disagree.
 function templateKey(req: ResetRequest): string {
-  return JSON.stringify([req.fixture, req.tenants, req.extras, req.epoch ?? null])
+  const seed = req.world === undefined ? ['fixture', req.fixture] : ['world', req.world.digest]
+  return JSON.stringify([seed, req.tenants, req.extras, req.epoch ?? null])
 }
 
 // A /reset reached through `/_run/<id>/reset` is about THAT run, so the prefix

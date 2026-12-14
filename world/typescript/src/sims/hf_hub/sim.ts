@@ -12,9 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { readFileSync, readdirSync, statSync } from 'node:fs'
-import { join } from 'node:path'
-import { first, insert, select } from '../../engine/index.ts'
+import { filesUnder, first, insert, select } from '../../engine/index.ts'
 import type { Sim } from '../../engine/index.ts'
 import { startHubArms } from './arms.ts'
 import { config } from './config.ts'
@@ -29,21 +27,10 @@ interface SeededRepo {
   createdAt: string
 }
 
-/** Every file under `dir`, as paths relative to it, sorted. */
-function filesUnder(dir: string, prefix = ''): string[] {
-  const out: string[] = []
-  for (const name of readdirSync(dir).sort()) {
-    const full = join(dir, name)
-    const rel = prefix === '' ? name : `${prefix}/${name}`
-    if (statSync(full).isDirectory()) out.push(...filesUnder(full, rel))
-    else out.push(rel)
-  }
-  return out
-}
-
 // The fixture states repositories, their commits and their refs; the FILE
-// CONTENT a target mounts is the shared directory tree under integ/fixtures/,
-// named by a repo's `sourceDir` and expanded into blob rows here.
+// CONTENT a target mounts is a folder of the world, named by a repo's
+// `sourceDir` and expanded into blob rows here (Mirage's worlds link the
+// corpus under integ/fixtures/ in, so it stays one copy).
 //
 // It used to be pushed over this sim's own commit endpoint by the adapter,
 // writing THROUGH the mount, which a read-only Hub mount refuses and which
@@ -66,7 +53,7 @@ export const hfHubSim: Sim = {
   // corpus under integ/fixtures/files/ is shared with every other target:
   // inlining it would make a second copy that drifts, and the bytes have to
   // be real for `wc -c` and a ranged read to mean anything.
-  afterRows: (sql, tenant, { reset, fixtureRoot }) => {
+  afterRows: (sql, tenant, { reset, files }) => {
     if (!reset) return
     let seq = 0
     for (const repo of select<SeededRepo>(sql, 'HfRepo', 'tenant = ?', tenant)) {
@@ -89,9 +76,8 @@ export const hfHubSim: Sim = {
         head.sha,
       )
       const when = commit?.createdAt ?? repo.createdAt
-      const root = join(fixtureRoot, repo.sourceDir)
-      for (const path of filesUnder(root)) {
-        const content = readFileSync(join(root, path))
+      for (const path of filesUnder(files, repo.sourceDir)) {
+        const content = files.get(`${repo.sourceDir}/${path}`) ?? Buffer.alloc(0)
         insert(sql, 'HfBlob', {
           tenant,
           repo: key,

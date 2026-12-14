@@ -41,7 +41,9 @@ export {
   DEFAULT_FIXTURE,
   SCHEMA_PIN,
   TABLE_SUFFIX,
+  checkFixtureName,
   emptyRoot,
+  filesUnder,
   fixturePath,
   loadFixture,
   schemaBeside,
@@ -117,6 +119,7 @@ export type {
   RouteMatch,
   TenantKind,
   SeedReport,
+  World,
 } from './types.ts'
 export { unrouted, unroutedLine } from './unrouted.ts'
 export { holdsWords, plainWords, stem } from './words.ts'

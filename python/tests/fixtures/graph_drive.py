@@ -20,7 +20,7 @@ from urllib.parse import quote, unquote
 
 import pytest_asyncio
 
-from tests.fixtures.simworld_server import Run
+from tests.fixtures.simworld_server import FIXTURES, Run
 
 # The drive /me/drive names on the fake, and the one SharePoint mounts
 # declare and name.
@@ -69,7 +69,9 @@ class GraphDrive:
 
     async def reset(self) -> None:
         """Start the account afresh, its drive declared."""
-        await self.run.call("POST", "/reset", json={"tenants": [self.token]})
+        await self.run.reset(
+            world=FIXTURES / "onedrive" / "v1", tenants=[self.token]
+        )
         if self.drive != ONEDRIVE:
             await self.run.call("PUT", f"/drives/{quote(self.drive, safe='')}")
 

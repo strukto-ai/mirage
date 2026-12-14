@@ -19,6 +19,7 @@ import { ANNOUNCE_RE } from '../engine/announce.ts'
 import { rstripSlash } from '../engine/slash.ts'
 import { BUILT, CLI, PACKAGE, SRC, TSX } from '../paths.ts'
 import { Run } from './run.ts'
+import type { Task } from './task.ts'
 
 /** The environment variable a sim reads a bearer-token pattern from. */
 export const RUN_TOKEN_ENV = 'SIMWORLD_RUN_TOKEN_PATTERN'
@@ -70,8 +71,12 @@ export function command(
   ]
 }
 
-/** What `start` takes beyond the service and its fixture root. */
-export interface StartOptions extends CommandOptions {
+/** What `start` takes beyond the service. */
+export interface StartOptions {
+  /** The port the sim listens on; 0, the default, picks a free one. */
+  port?: number
+  /** The service's own flags and their values, such as `['--mcp-port', '0']`. */
+  flags?: string[]
   /** Variables added to this process's own for the sim. */
   env?: Record<string, string>
 }
@@ -100,10 +105,12 @@ async function end(child: ChildProcess): Promise<void> {
 /** A sim this process started. */
 export class Sim {
   /**
+   * @param service the service it stands in for, as `simworld list` names it.
    * @param url the sim's origin, as it announced it.
    * @param child the running sim.
    */
   constructor(
+    readonly service: string,
     readonly url: string,
     private readonly child: ChildProcess,
   ) {}
@@ -117,6 +124,20 @@ export class Sim {
    */
   run(headers: Record<string, string>, name?: string): Run {
     return new Run(this.url, headers, name)
+  }
+
+  /**
+   * Give `task` a run of this sim, named after the task, loaded with the
+   * task's world for this sim's service; a service the task names no world
+   * for gets one reset with none, an empty world.
+   *
+   * @param task the task.
+   * @param headers what selects the tenant, as the client under test sends it.
+   */
+  async attach(task: Task, headers: Record<string, string> = {}): Promise<Run> {
+    const run = new Run(this.url, headers, task.name)
+    await run.reset(task.worlds[this.service] ?? {})
+    return run
   }
 
   /** End the sim; one still running 5 s after it is asked is killed. */
@@ -173,7 +194,7 @@ export async function begin(
     }
     child.stdout.removeAllListeners('data')
     child.stdout.resume()
-    return new Sim(origin, child)
+    return new Sim(service, origin, child)
   } catch (err) {
     await end(child)
     throw err
@@ -183,20 +204,16 @@ export async function begin(
 }
 
 /**
- * Start one sim and answer it once it has announced its origin; its `stop`
- * ends it.
+ * Start one sim, empty, and answer it once it has announced its origin; its
+ * `stop` ends it. A world reaches it with a task (`Sim.attach`) or a run's
+ * reset.
  *
  * A sim that exits before it announces fails at once, with its status; one
  * still starting after 20 s fails as slow, not as missing.
  *
  * @param service the service, as `simworld list` names it.
- * @param fixtureRoot the folder the sim reads its fixtures from; with none it
- *   starts on an empty world.
  */
-export function start(
-  service: string,
-  fixtureRoot?: string,
-  options: StartOptions = {},
-): Promise<Sim> {
-  return begin(service, command(service, fixtureRoot, options), options.env)
+export function start(service: string, options: StartOptions = {}): Promise<Sim> {
+  const { env, ...line } = options
+  return begin(service, command(service, undefined, line), env)
 }

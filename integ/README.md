@@ -102,7 +102,11 @@ and runs conformance after.
   it, given its path.
 - `fixtures/`: the seed data cases assume. A fake's world is a folder of JSONL
   tables, `fixtures/<service>/<world>/<table>.jsonl`, in the columns the
-  service's `README.md` under `world/typescript/src/sims/` lists.
+  service's `README.md` under `world/typescript/src/sims/` lists. A file a row
+  names (a repository's tree, a Slack file's bytes, a mail manifest) sits in
+  the world's folder by the path the row states; a tree several worlds or
+  targets share (`github/repo-v1`, `files/v1`, `columnar/v1`, `email/`) is
+  linked in, so the corpus keeps one copy.
 
 The Rust `cat`, `rg_input` and `shuf` streams, the grep, zgrep and rg option
 grammars (`grep.rs`, `rg_options.rs`) and find's expression grammar (`find.rs`,
@@ -291,15 +295,19 @@ REST and MCP share run routing and request scheduling.
 `DELETE /_world/runs/<run>` waits for that run's requests, disconnects its client,
 deletes its SQLite files and forgets its clocks, counters and remembered
 fixture. It is idempotent; a later reset can reuse the name. Other runs are
-unaffected. A bare reset remembers the last successful fixture **for that
-run**; a new or deleted run starts from the process's `--fixture` choice.
+unaffected. A reset names a fixture on the fake's disk or carries the world
+itself, `{"world": {"tables": {...}, "files": {"<path>": "<base64>"}}}`, never
+both; a carried world's rows the fake refuses answer 400. A bare reset
+reseeds the last successful one **for that run**; a new or deleted run starts
+from the process's `--fixture` choice.
 `GET /_world/health` reports `runs` as a count, never run identifiers.
 
 `GET /_world/runs/<run>/snapshot` answers the run's world as one JSON document:
 its SQLite file whole (`db`, base64, taken with `VACUUM INTO` so the latest
 commits are in), each tenant's clock, id counters, armed fault plans and
-whether a reset seeded it, the fixture a bare reset of the run reseeds from,
-and the `service` and `schema` (the digest of the fake's `schema.sql`) that
+whether a reset seeded it, the fixture a bare reset of the run reseeds from
+(or, for a run a carried world seeded, that world as `world`), and the
+`service` and `schema` (the digest of the fake's `schema.sql`) that
 can load it. `POST /_world/runs/<run>/load` with that document makes the run
 that world, replacing it or making it: the next id and timestamp it hands out
 are the ones the snapshotted run would have. A document of another fake or

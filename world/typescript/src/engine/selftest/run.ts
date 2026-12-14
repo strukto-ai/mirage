@@ -19,6 +19,7 @@ import { runRequestTests } from './requests.ts'
 import { runRowsTests } from './rows.ts'
 import { runSnapshotTests } from './snapshot.ts'
 import { runLifecycleTests } from './runs.ts'
+import { runWorldTests } from './worlds.ts'
 import { spawn } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -1233,3 +1234,4 @@ await runClockTests()
 await runRowsTests()
 await runHoldTests()
 await runSnapshotTests()
+await runWorldTests()

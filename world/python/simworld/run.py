@@ -15,6 +15,7 @@
 import asyncio
 import inspect
 import json
+import os
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
@@ -23,6 +24,7 @@ from urllib.parse import parse_qsl
 import aiohttp
 
 from simworld.constants import SETUP_HEADER
+from simworld.world import document_of
 
 
 def run_token(run: str, tenant: str) -> str:
@@ -301,17 +303,23 @@ class Run:
 
     async def reset(
         self,
+        world: str | os.PathLike[str] | Mapping[str, list[Any]] | None = None,
         fixture: str | None = None,
         tenants: list[str] | None = None,
         epoch: str | None = None,
         extras: dict[str, Any] | None = None,
     ) -> Any:
-        """Seed tenants of the run from a named fixture, dropping what they
-        held.
+        """Seed tenants of the run from a world, dropping what they held.
+        With neither ``world`` nor ``fixture``, the run's last world
+        again.
 
         Args:
-            fixture (str | None): the fixture's name; the sim's own if
-                None.
+            world (str | os.PathLike[str] | Mapping[str, list[Any]] | None):
+                the world: the path of its folder, whose files go with
+                it, or each table's rows as a world file spells them. This
+                process reads it, so the sim needs nothing on its own disk.
+            fixture (str | None): a world on the sim's own disk, by name,
+                for a sim started on a fixture root.
             tenants (list[str] | None): the tenants; the service's default
                 if None.
             epoch (str | None): the ISO time their clocks start from.
@@ -324,6 +332,8 @@ class Run:
             "extras": extras,
         }
         body = {k: v for k, v in given.items() if v is not None}
+        if world is not None:
+            body["world"] = await asyncio.to_thread(document_of, world)
         return await self.call("POST", "/reset", json=body)
 
     async def replace_rows(self, rows: dict[str, Any]) -> None:

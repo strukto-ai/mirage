@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { select, update } from '../../engine/index.ts'
+import { SeedError, select, update } from '../../engine/index.ts'
 import type { Sim } from '../../engine/index.ts'
 import { config } from './config.ts'
 import { fileBytes } from './reads.ts'
@@ -35,15 +35,29 @@ export const slackSim: Sim = {
   seedRoots: { channels: 'Channel', dms: 'Channel', files: 'SlackFile', shares: 'SlackShare' },
   // size and timestamp are DERIVED, so the fixture does not state them and
   // cannot go stale: timestamp is the message ts floored, and size is the byte
-  // length of the content, which for a contentPath row lives on disk and would
-  // silently disagree with a number baked into the fixture.
+  // length of the content, which for a contentPath row is a file of the world
+  // and would silently disagree with a number baked into the fixture. That
+  // file's bytes are kept in the row's blob, so the run serves them with no
+  // file to read; a rows call carries no files, so one it writes is refused.
   afterRows: (sql, tenant, written) => {
     for (const f of select<FileRow>(sql, 'SlackFile', 'tenant = ?', tenant)) {
+      let blob = f.blob
+      if (blob === null && f.contentPath !== null && f.contentPath !== '') {
+        blob = written.files.get(f.contentPath) ?? null
+        if (blob === null) {
+          throw new SeedError(
+            written.reset
+              ? `files row ${f.id} names ${f.contentPath}, a file its world has not`
+              : `files row ${f.id} names ${f.contentPath}, and a rows call carries no files: give its bytes as blob`,
+          )
+        }
+      }
       update(
         sql,
         'SlackFile',
         {
-          size: fileBytes(f, written.fixtureRoot).length,
+          ...(blob === f.blob ? {} : { blob }),
+          size: fileBytes({ content: f.content, blob }).length,
           timestamp: Math.floor(Number(f.messageTs)),
         },
         { tenant, id: f.id },

@@ -90,8 +90,9 @@ A world is tables of rows. On disk it is a folder of JSONL files, one file
 per table and one row per line, the layout a Hugging Face dataset uses:
 
 ```
-<fixture root>/slack/v1/channels.jsonl
-<fixture root>/slack/v1/messages.jsonl
+incident/slack/channels.jsonl
+incident/slack/messages.jsonl
+incident/slack/blobs/deck.pdf
 ```
 
 ```json
@@ -112,14 +113,22 @@ and their columns, and is written from its `schema.sql` by
 | Or sits in a list under its parent's row                                   | `{"id":"B1","lists":[{"id":"L1"}]}`        |
 | A column given an object or a list keeps it as JSON text; binary is base64 | `{"reactionsJson":[{"name":"rocket"}]}`    |
 | A `schema.sha256` file may pin the digest the service's README states      | A world pinning another digest is refused  |
+| Any other file in the folder goes with it, named by its path inside it     | `{"contentPath":"blobs/deck.pdf"}`         |
 
-Three ways to give a sim a world:
+GitHub and Hugging Face name a repository's tree this way (`sourceDir`),
+Slack a file's bytes (`contentPath`) and mail its manifest
+(`email/<name>.json`); each reads the file as the world loads and keeps what
+it needs in its rows, so a run reads no file afterwards. A folder the world
+links to is read as if it sat there, so several worlds can share one tree.
 
-| Way              | How                                                                                      |
-| ---------------- | ---------------------------------------------------------------------------------------- |
-| A fixture folder | `<fixture root>/<service>/<name>/`, then `--fixture <name>` or `POST /reset`             |
-| Rows over HTTP   | `PUT /_world/rows` with `{"<table>": [rows]}`: no file, and other tables keep their rows |
-| The vendor's API | Start empty and create things as a client would, with the real SDK pointed at the sim    |
+Four ways to give a sim a world:
+
+| Way              | How                                                                                                 |
+| ---------------- | --------------------------------------------------------------------------------------------------- |
+| A task           | `sim.attach(task)`: the caller reads the world, a folder or rows, and carries it in the run's reset |
+| Rows over HTTP   | `PUT /_world/rows` with `{"<table>": [rows]}`: no files, and other tables keep their rows           |
+| Its own disk     | `--fixture-root <root>` names `<root>/<service>/<name>/`, then `--fixture <name>` or `POST /reset`  |
+| The vendor's API | Start empty and create things as a client would, with the real SDK pointed at the sim               |
 
 ```bash
 pnpm run world serve mem0 --port 5102
@@ -130,7 +139,7 @@ curl -X PUT localhost:5102/_world/rows -H 'content-type: application/json' -d '{
 curl localhost:5102/v1/memories/m1
 ```
 
-The package ships no world: with no `--fixture-root` a sim starts empty.
+The package ships no world: a sim starts empty, and a task brings one.
 Mirage's own worlds are in `integ/fixtures/`, one folder per service, and are
 the nearest examples of each shape. To keep a world built through the API,
 `GET /_world/runs/<run>/snapshot` returns it as one document that
@@ -144,7 +153,7 @@ account field) picks the tenant inside it.
 
 | Route                             | What it does                                         |
 | --------------------------------- | ---------------------------------------------------- |
-| `POST /reset`                     | Seed a run's tenants from a named fixture            |
+| `POST /reset`                     | Seed a run's tenants from a world, carried or named  |
 | `GET /_world/health`              | Liveness and the count of runs                       |
 | `PUT /_world/rows`                | Replace a tenant's rows of the named tables          |
 | `POST /_world/rows`               | Add rows to the named tables                         |
@@ -164,42 +173,61 @@ account field) picks the tenant inside it.
 import simworld
 
 
-async def main(world: dict) -> None:
-    sim = await simworld.start("trello")
-    run = sim.run({"Authorization": "Bearer tenant-a"})
-    await run.replace_rows(world)
-    await run.answer_next("GET", "/boards/:board", 503)
-    await run.close()
-    await sim.stop()
+async def main() -> None:
+    slack = await simworld.start("slack")
+    linear = await simworld.start("linear")
+    task = simworld.Task(
+        {
+            "slack": "incident/slack",
+            "linear": {"world": {"issues": [{"id": "I1", "title": "Login fails"}]}},
+        }
+    )
+    runs = [await slack.attach(task), await linear.attach(task)]
+    await runs[0].answer_next("POST", "/api/chat.postMessage", 503)
+    for run in runs:
+        await run.close()
+    await slack.stop()
+    await linear.stop()
 ```
 
-`start` starts the sim's server and answers it once it listens: `url` is its
-origin, `run` makes a run of it and `stop` ends it. A fixture root as the
-second argument starts it on a world from disk. `serve` is the same sim as a
-`with` block, for a caller with no running loop, such as a pytest fixture.
-A `Run` is one run of it, a world of its own: `replace_rows`,
-`reset` and `run_clock` seed it, `rows`, `add_rows`, `change_rows` and
-`remove_rows` read and edit its rows in place, `call` reaches the vendor's
-routes, and `record_requests`, `answer_next` and `before_next` are for tests.
+`start` starts the sim's server, empty, and answers it once it listens:
+`url` is its origin, `service` its service, `run` makes a run of it and
+`stop` ends it. `serve` is the same sim as a `with` block, for a caller with
+no running loop, such as a pytest fixture.
+
+A `Task` is one unit of work's worlds, by service. A string is a world's
+folder; an object is what a run's reset takes: `world` (a folder, or the
+rows themselves), `tenants`, `epoch` and `extras`. `Task.read` reads one
+from a JSON file, `{"name": ..., "worlds": {...}}`, finding its folders from
+the file's own. `attach` gives the task a run of the sim, named after the
+task on every sim, and loads it with the task's world for that service: one
+request, `POST /_run/<task>/reset` carrying the world, so the sim needs
+nothing on its own disk. A sim the task names no world for gets an empty one.
+
+A `Run` is one run of a sim, a world of its own: `reset` (with `world=`, a
+folder or rows; with nothing, the run's world again), `replace_rows` and
+`run_clock` seed it, `rows`, `add_rows`, `change_rows` and `remove_rows` read
+and edit its rows in place, `call` reaches the vendor's routes, and
+`record_requests`, `answer_next` and `before_next` are for tests.
 `SIMWORLD_HOME` names the `typescript/` folder for a caller outside a
 Mirage checkout.
 
 ## From TypeScript
 
 ```ts
-import { start } from '@struktoai/simworld/client'
+import { Task, start } from '@struktoai/simworld/client'
 
-const sim = await start('trello')
-const run = sim.run({ Authorization: 'Bearer tenant-a' })
-await run.replaceRows(world)
-await run.answerNext('GET', '/boards/:board', 503)
+const slack = await start('slack')
+const task = new Task({ slack: 'incident/slack' })
+const run = await slack.attach(task)
+await run.answerNext('POST', '/api/chat.postMessage', 503)
 await run.close()
-await sim.stop()
+await slack.stop()
 ```
 
-The same call and the same object: `url`, `run` and `stop`, and a `Run` with
-`replaceRows`, `addRows`, `rows`, `changeRows`, `removeRows`, `reset` and
-`runClock`.
+The same calls and the same objects: `url`, `service`, `run`, `attach` and
+`stop`; a `Task` with `Task.read`; and a `Run` with `reset({ world })`,
+`replaceRows`, `addRows`, `rows`, `changeRows`, `removeRows` and `runClock`.
 
 In both languages `command` answers the command line that serves a sim, for
 a caller that runs the process itself. A host inside this checkout can also

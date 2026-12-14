@@ -31,7 +31,10 @@ TSC = ROOT / "typescript" / "node_modules" / "typescript7" / "bin" / "tsc"
 LIMIT_SECONDS = 600
 
 NODE_CHECK = """
-import { start } from '@struktoai/simworld/client'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Task, start } from '@struktoai/simworld/client'
 
 async function serving(service, check) {
   const sim = await start(service)
@@ -46,11 +49,12 @@ for (const service of process.argv.slice(2)) {
   await serving(service, (sim) => fetch(`${sim.url}/_world/health`))
 }
 await serving('trello', async (sim) => {
-  const run = sim.run({})
-  await run.replaceRows({
-    workspaces: [{ id: 'w1', name: 'team' }],
-    boards: [{ id: 'b1', workspaceId: 'w1', name: 'Plan' }],
-  })
+  const world = join(mkdtempSync(join(tmpdir(), 'simworld-check-')), 'trello')
+  mkdirSync(world)
+  writeFileSync(join(world, 'workspaces.jsonl'), '{"id": "w1", "name": "team"}\\n')
+  const plan = '{"id": "b1", "workspaceId": "w1", "name": "Plan"}\\n'
+  writeFileSync(join(world, 'boards.jsonl'), plan)
+  const run = await sim.attach(new Task({ trello: world }))
   await run.changeRows('boards', { id: 'b1' }, { name: 'Roadmap' })
   const board = await run.call('GET', '/boards/b1')
   await run.close()
@@ -59,14 +63,18 @@ await serving('trello', async (sim) => {
 """
 
 TYPES_CHECK = """
-import { Run, command, start } from '@struktoai/simworld/client'
-import type { Sim, StartOptions, Where } from '@struktoai/simworld/client'
+import { Run, Task, command, start } from '@struktoai/simworld/client'
+import type { ResetOptions, Sim, StartOptions, Where } from '@struktoai/simworld/client'
 
 const where: Where = { id: ['b1'], name: 'Plan' }
 const line: [string, string[]] = command('trello')
 const options: StartOptions = { port: 0, env: { SIMWORLD_BIND_HOST: '127.0.0.1' } }
-const starting: Promise<Sim> = start('trello', undefined, options)
+const starting: Promise<Sim> = start('trello', options)
 const made: Promise<Run> = starting.then((sim) => sim.run({}, 'named'))
+const reset: ResetOptions = { world: { boards: [] }, tenants: ['a'] }
+const task = new Task({ trello: 'worlds/trello', linear: reset }, 'named')
+const attached: Promise<Run> = starting.then((sim) => sim.attach(task))
+const read: Promise<Task> = Task.read('task.json')
 const stopped: Promise<void> = starting.then((sim) => sim.stop())
 const url: Promise<string> = starting.then((sim) => sim.url)
 const run = new Run('http://127.0.0.1:9', {})
@@ -74,12 +82,14 @@ const rows: Promise<Record<string, unknown>[]> = run.rows('boards', where)
 const changed: Promise<number> = run.changeRows('boards', where, { name: 'Roadmap' })
 // @ts-expect-error a table is named by text, which only the package's own types say
 void run.rows(7)
-void [line, made, stopped, url, rows, changed]
+void [line, made, stopped, url, rows, changed, attached, read]
 """
 
 PYTHON_CHECK = """
 import asyncio
+import pathlib
 import sys
+import tempfile
 
 import aiohttp
 import simworld
@@ -96,14 +106,13 @@ async def main() -> None:
                     pass
             finally:
                 await sim.stop()
+    world = pathlib.Path(tempfile.mkdtemp()) / "trello"
+    world.mkdir()
+    (world / "workspaces.jsonl").write_text('{"id": "w1", "name": "team"}\\n')
+    plan = '{"id": "b1", "workspaceId": "w1", "name": "Plan"}\\n'
+    (world / "boards.jsonl").write_text(plan)
     with simworld.serve("trello") as sim:
-        run = sim.run({})
-        await run.replace_rows(
-            {
-                "workspaces": [{"id": "w1", "name": "team"}],
-                "boards": [{"id": "b1", "workspaceId": "w1", "name": "Plan"}],
-            }
-        )
+        run = await sim.attach(simworld.Task({"trello": world}))
         await run.change_rows("boards", {"id": "b1"}, {"name": "Roadmap"})
         board = await run.call("GET", "/boards/b1")
         await run.close()

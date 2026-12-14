@@ -31,6 +31,7 @@ from simworld.constants import (
     STOP_SECONDS,
 )
 from simworld.run import Run
+from simworld.task import Task
 
 SERVER = Path(__file__).resolve().parent / "server" / "cli.mjs"
 
@@ -144,11 +145,16 @@ class Sim:
     """A sim this process started.
 
     Args:
+        service (str): the service it stands in for, as ``simworld list``
+            names it.
         url (str): the sim's origin, as it announced it.
         process (subprocess.Popen[str]): the running sim.
     """
 
-    def __init__(self, url: str, process: subprocess.Popen[str]) -> None:
+    def __init__(
+        self, service: str, url: str, process: subprocess.Popen[str]
+    ) -> None:
+        self.service = service
         self.url = url
         self.process = process
 
@@ -163,6 +169,26 @@ class Sim:
         """
         return Run(self.url, headers, name)
 
+    async def attach(
+        self, task: Task, headers: dict[str, str] | None = None
+    ) -> Run:
+        """Give ``task`` a run of this sim, named after the task, loaded
+        with the task's world for this sim's service; a service the task
+        names no world for gets one reset with none, an empty world.
+
+        Args:
+            task (Task): the task.
+            headers (dict[str, str] | None): what selects the tenant, as
+                the client under test sends it; none if None.
+        """
+        run = Run(self.url, headers or {}, task.name)
+        try:
+            await run.reset(**task.worlds.get(self.service, {}))
+        except BaseException:
+            await run.close(drop=False)
+            raise
+        return run
+
     async def stop(self) -> None:
         """End the sim; one still running ``STOP_SECONDS`` after it is
         asked is killed."""
@@ -171,9 +197,7 @@ class Sim:
 
 def begin(
     service: str,
-    fixture_root: str | Path | None,
     port: int,
-    fixture: str | None,
     env: Mapping[str, str] | None,
     flags: Sequence[str],
 ) -> Sim:
@@ -188,16 +212,13 @@ def begin(
 
     Args:
         service (str): the service, as ``simworld list`` names it.
-        fixture_root (str | Path | None): the folder the sim reads its
-            fixtures from; if None it starts on an empty world.
         port (int): the port it listens on; 0 picks a free one.
-        fixture (str | None): the fixture it starts with; ``v1`` if None.
         env (Mapping[str, str] | None): variables added to this
             process's own for the sim.
         flags (Sequence[str]): the service's own flags and their values.
     """
     process = subprocess.Popen(
-        command(service, fixture_root, port, fixture, flags),
+        command(service, None, port, None, flags),
         cwd=program()[1],
         stdout=subprocess.PIPE,
         text=True,
@@ -232,33 +253,28 @@ def begin(
     except BaseException:
         end(process, reader)
         raise
-    return Sim(origin, process)
+    return Sim(service, origin, process)
 
 
 @contextmanager
 def serve(
     service: str,
-    fixture_root: str | Path | None = None,
     port: int = 0,
-    fixture: str | None = None,
     env: Mapping[str, str] | None = None,
     flags: Sequence[str] = (),
 ) -> Iterator[Sim]:
     """Run one sim while the context lasts and yield it, for a caller
-    with no running loop to await :func:`start` on. It fails as
-    :func:`start` does.
+    with no running loop to await :func:`start` on. It starts and fails
+    as :func:`start` does.
 
     Args:
         service (str): the service, as ``simworld list`` names it.
-        fixture_root (str | Path | None): the folder the sim reads its
-            fixtures from; if None it starts on an empty world.
         port (int): the port it listens on; 0 picks a free one.
-        fixture (str | None): the fixture it starts with; ``v1`` if None.
         env (Mapping[str, str] | None): variables added to this
             process's own for the sim.
         flags (Sequence[str]): the service's own flags and their values.
     """
-    sim = begin(service, fixture_root, port, fixture, env, flags)
+    sim = begin(service, port, env, flags)
     try:
         yield sim
     finally:
@@ -284,14 +300,13 @@ def dropped(beginning: asyncio.Future[Sim]) -> None:
 
 async def start(
     service: str,
-    fixture_root: str | Path | None = None,
     port: int = 0,
-    fixture: str | None = None,
     env: Mapping[str, str] | None = None,
     flags: Sequence[str] = (),
 ) -> Sim:
-    """Start one sim and answer it once it has announced its origin;
-    its :meth:`Sim.stop` ends it.
+    """Start one sim, empty, and answer it once it has announced its
+    origin; its :meth:`Sim.stop` ends it. A world reaches it with a task
+    (:meth:`Sim.attach`) or a run's reset.
 
     A sim that exits before it announces fails at once, with its status;
     one still starting after ``START_SECONDS`` fails as slow, not as
@@ -299,16 +314,13 @@ async def start(
 
     Args:
         service (str): the service, as ``simworld list`` names it.
-        fixture_root (str | Path | None): the folder the sim reads its
-            fixtures from; if None it starts on an empty world.
         port (int): the port it listens on; 0 picks a free one.
-        fixture (str | None): the fixture it starts with; ``v1`` if None.
         env (Mapping[str, str] | None): variables added to this
             process's own for the sim.
         flags (Sequence[str]): the service's own flags and their values.
     """
     beginning = asyncio.get_running_loop().run_in_executor(
-        None, begin, service, fixture_root, port, fixture, env, flags
+        None, begin, service, port, env, flags
     )
     try:
         return await asyncio.shield(beginning)

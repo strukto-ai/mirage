@@ -33,7 +33,6 @@ interface Scope {
   sim: Sim
   sql: DatabaseSync
   tenant: string
-  fixtureRoot: string
 }
 
 function quoted(name: string): string {
@@ -41,7 +40,7 @@ function quoted(name: string): string {
 }
 
 function scopeOf(rt: Runtime, run: string, tenant: string): Scope {
-  return { sim: rt.sim, sql: rt.pool.sql(run), tenant, fixtureRoot: rt.fixtureRoot }
+  return { sim: rt.sim, sql: rt.pool.sql(run), tenant }
 }
 
 // SQLite's refusal of a row another row's key already names is the caller's
@@ -76,7 +75,7 @@ async function writing<T>(
       counts: { ...counted(wrote) },
       extras: {},
       epoch: undefined,
-      fixtureRoot: scope.fixtureRoot,
+      files: new Map(),
     })
     scope.sql.exec('COMMIT')
     return wrote
