@@ -311,29 +311,10 @@ impl Program {
                 && options.null_data
                 && non_matching.contains(terminator)
                 && !non_matching.contains(b'\n'),
-            required_terms: required_terms.and_then(|(mut texts, whole_word)| {
-                let mut ignore_case = false;
-                if texts.iter().all(|text| text.is_ascii()) {
-                    let mut folded = Vec::new();
-                    for text in &texts {
-                        let text = text.to_ascii_lowercase();
-                        if !folded.contains(&text) {
-                            folded.push(text);
-                        }
-                    }
-                    if folded.len() < texts.len() {
-                        texts = folded;
-                        ignore_case = true;
-                    }
-                }
-                if texts.len() > 16 {
-                    return None;
-                }
-                Some(SearchHints {
-                    texts,
-                    whole_word,
-                    ignore_case,
-                })
+            required_terms: required_terms.map(|(texts, whole_word, ignore_case)| SearchHints {
+                texts,
+                whole_word,
+                ignore_case,
             }),
         })
     }
@@ -2742,6 +2723,60 @@ mod tests {
     }
 
     #[test]
+    fn caseless_backend_hints_cut_at_s_and_k() {
+        let options = rg_matcher::Options {
+            ignore_case: true,
+            ..Default::default()
+        };
+        let mut actual = Vec::new();
+        for pattern in [
+            "needle",
+            "needles",
+            "needled",
+            "transcript|reconciliation",
+            "kilo",
+            "key",
+            "test",
+        ] {
+            let program =
+                rg_matcher::Program::with_options(&[pattern.to_owned()], options).unwrap();
+            actual.push(program.required_terms.map(|hints| {
+                assert!(!hints.whole_word);
+                (hints.texts, hints.ignore_case)
+            }));
+        }
+        let expected = [
+            vec!["needle"],
+            vec!["needle"],
+            vec!["needled"],
+            vec!["cript", "reconciliation"],
+            vec!["ilo"],
+            vec!["ey"],
+            vec!["te"],
+        ];
+        assert_eq!(
+            actual,
+            expected.map(|texts| Some((texts.into_iter().map(str::to_owned).collect(), true)))
+        );
+    }
+
+    #[test]
+    fn a_cut_caseless_hint_keeps_its_alternatives_whole_words() {
+        let program = rg_matcher::Program::with_options(
+            &["key|x".to_owned()],
+            rg_matcher::Options {
+                ignore_case: true,
+                whole_word: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let hints = program.required_terms.unwrap();
+        assert!(hints.whole_word, "{:?}", hints.texts);
+        assert!(!hints.texts.contains(&"ey".to_owned()), "{:?}", hints.texts);
+    }
+
+    #[test]
     fn caseless_backend_hints_collapse_before_the_query_limit() {
         for (pattern, options, expected) in [
             (
@@ -2811,9 +2846,65 @@ mod tests {
                     whole_word: true,
                     ..Default::default()
                 },
-                None,
+                Some((vec!["ilo"], false)),
             ),
+            (
+                r"(?-u:needles)",
+                rg_matcher::Options {
+                    ignore_case: true,
+                    ..Default::default()
+                },
+                Some((vec!["needles"], false)),
+            ),
+            (
+                "[Tt]est",
+                rg_matcher::Options {
+                    whole_word: true,
+                    ..Default::default()
+                },
+                Some((vec!["test"], true)),
+            ),
+            (
+                "(?i:^alpha[bc].*$)",
+                rg_matcher::Options::default(),
+                Some((vec!["alpha"], false)),
+            ),
+            (
+                "needled[0-9]",
+                rg_matcher::Options {
+                    ignore_case: true,
+                    ..Default::default()
+                },
+                Some((vec!["needled"], false)),
+            ),
+            (
+                "alphafoo|alphabar",
+                rg_matcher::Options {
+                    ignore_case: true,
+                    whole_word: true,
+                    ..Default::default()
+                },
+                Some((vec!["alphafoo", "alphabar"], true)),
+            ),
+            (
+                "f00[0-2][0-5]",
+                rg_matcher::Options {
+                    ignore_case: true,
+                    whole_word: true,
+                    ..Default::default()
+                },
+                Some((vec!["f00"], false)),
+            ),
+            ("(?i:alpha|.*)", rg_matcher::Options::default(), None),
+            ("(?i:alphaΣ)", rg_matcher::Options::default(), None),
+            (r"(?i-u:alpha\xFF)", rg_matcher::Options::default(), None),
             ("[ab]{5}", rg_matcher::Options::default(), None),
+            ("(?i:s{5})", rg_matcher::Options::default(), None),
+            (
+                "(?i:needleds{5})",
+                rg_matcher::Options::default(),
+                Some((vec!["needled"], false)),
+            ),
         ] {
             let program =
                 rg_matcher::Program::with_options(&[pattern.to_owned()], options).unwrap();

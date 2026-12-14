@@ -113,9 +113,10 @@ class SearchRAM(RAMVFS):
 
 
 def _holds(data: bytes, text: str, ignore_case: bool) -> bool:
+    needle = text.encode()
     if ignore_case:
-        return text.lower().encode() in data.lower()
-    return text.encode() in data
+        return needle.lower() in data.lower()
+    return needle in data
 
 
 def _run(
@@ -628,6 +629,49 @@ def test_rg_caseless_literal_words_ask_the_search(line, terms, output):
     expected = "".join(f"/d/caseless.txt:{text}\n" for text in output).encode()
     assert _run(vfs, line) == (expected, b"", 0)
     assert queries == [(term, True, True) for term in terms]
+
+
+@pytest.mark.parametrize(
+    "line, terms, output",
+    [
+        ("rg -il needle /m", ["needle"], "/m/needle.txt\n/m/variants.txt\n"),
+        ("rg -il needles /m", ["needle"], "/m/variants.txt\n"),
+        ("rg -il needled /m", ["needled"], "/m/variants.txt\n"),
+        (
+            "rg -i 'transcript|reconciliation' /m",
+            ["cript", "reconciliation"],
+            "/m/variants.txt:TRANſCRIPT\n/m/variants.txt:ReCoNcIlIaTiOn\n",
+        ),
+        ("rg -il kilo /m", ["ilo"], "/m/variants.txt\n"),
+        (
+            "rg -i '^needles$' /m",
+            ["needle"],
+            "/m/variants.txt:NEEDLEſ\n",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_rg_caseless_hints_cut_at_s_and_k(line, terms, output):
+    vfs = SearchRAM(lines=None)
+    vfs._store.files.update(
+        {
+            "/needle.txt": b"NEEDLE\ntransaction\nrecord\n",
+            "/variants.txt": (
+                "NEEDLEſ\nNEEDLED\npreNEEDLEſsuffix\nTRANſCRIPT\nReCoNcIlIaTiOn\nKILO\n"
+            ).encode(),
+        }
+    )
+    ws = Workspace({"/m": vfs}, cache=CacheConfig())
+    try:
+        result = await ws.shell(line)
+        assert (result.stdout, result.stderr or b"", result.exit_code) == (
+            output.encode(),
+            b"",
+            0,
+        )
+        assert vfs.asked == [(term, False) for term in terms]
+    finally:
+        await ws.close()
 
 
 def test_rg_truncated_literal_prefix_never_requests_a_whole_word():

@@ -228,7 +228,9 @@ async def lines_containing(
             return None
         if not searched:
             return b""
-        op = "ILIKE" if ignore_case else "LIKE"
+        # The C collation folds ASCII letters only, as rg asks: under a
+        # Turkish collation ILIKE never pairs I with i.
+        op = 'COLLATE "C" ILIKE' if ignore_case else "LIKE"
         clauses = []
         for name, how in searched:
             clauses.append(f"{quote_ident(name)}::text {op} $1")
