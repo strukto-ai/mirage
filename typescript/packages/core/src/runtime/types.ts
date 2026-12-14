@@ -21,7 +21,6 @@ import type { StoredValues } from './stored.ts'
  * how one that fails says so. Mirrors Python's `CodeMode`.
  */
 export type CodeMode = 'codex' | 'claude_code'
-export const CODE_MODE: CodeMode = 'codex'
 
 /** One function a program may call: its one arguments object in, its answer out. */
 export type FunctionCall = (given: Readonly<Record<string, JsonValue>>) => Promise<JsonValue>

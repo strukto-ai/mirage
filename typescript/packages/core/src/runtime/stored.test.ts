@@ -45,25 +45,38 @@ describe('StoredValues', () => {
   })
 
   it('counts the bytes JSON.stringify writes, as the python host does', () => {
-    const stored = new StoredValues(9)
+    const stored = new StoredValues(12)
     stored.store('a', [1, 2, 3, 4])
     expect(() => {
       stored.store('a', [1, 2, 3, 4, 5])
-    }).toThrow(new RangeError('store: the stored values would pass 9 bytes'))
+    }).toThrow(new RangeError('store: the stored values would pass 12 bytes'))
     stored.store('a', { k: 1.0 })
     expect(stored.load('a')).toEqual({ k: 1 })
     stored.store('a', '\ud800')
     expect(stored.load('a')).toBe('\ud800')
   })
 
-  it('holds no more than its room', () => {
-    const stored = new StoredValues(12)
+  it('holds its keys and values in no more than its room', () => {
+    const stored = new StoredValues(18)
     stored.store('a', '12345678')
     expect(() => {
       stored.store('b', 'x')
-    }).toThrow(new RangeError('store: the stored values would pass 12 bytes'))
+    }).toThrow(new RangeError('store: the stored values would pass 18 bytes'))
     stored.store('a', '123')
     stored.store('b', '1234')
     expect([stored.load('a'), stored.load('b')]).toEqual(['123', '1234'])
+  })
+
+  it('counts a key as JSON.stringify writes it', () => {
+    const stored = new StoredValues(10)
+    stored.store('kkkkkkk', 0)
+    expect(() => {
+      stored.store('k', 0)
+    }).toThrow(new RangeError('store: the stored values would pass 10 bytes'))
+    stored.store('kkkkkkk', 1)
+    expect(stored.load('kkkkkkk')).toBe(1)
+    const escaped = new StoredValues(9)
+    escaped.store('\ud800', 0)
+    expect(escaped.load('\ud800')).toBe(0)
   })
 })

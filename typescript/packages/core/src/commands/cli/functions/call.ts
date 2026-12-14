@@ -13,7 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { Accessor } from '../../../accessor/base.ts'
-import { compactJsonText } from '../../../core/render/json.ts'
 import { IOResult, type CommandOutput } from '../../../io/types.ts'
 import { shellJoin } from '../../../shell/join.ts'
 import type { JsonValue, PathSpec } from '../../../types.ts'
@@ -28,21 +27,34 @@ const ENCODER = new TextEncoder()
 
 /**
  * The program one call of a file's function runs: the file's text, then the
- * call with the keyword arguments its first word carries as JSON, an
- * `async def` run by `asyncio.run` so CPython runs it as Monty does, what it
- * returned printed. The names the call binds open with underscores enough
- * that the file's text holds none of them, so a helper of the file's own,
- * such as `_json`, stays its own. Mirrors Python's `program`.
+ * call with its keyword arguments written in as a JSON string, an `async def`
+ * run by `asyncio.run` so CPython runs it as Monty does, what it returned
+ * printed. The call reads no name the file can bind but `print` (`scan`
+ * refuses a file that binds it): the names it binds open with underscores
+ * enough that the file's text holds none of them, so a helper of the file's
+ * own, such as `_json`, stays its own, and the arguments are in the program
+ * rather than in `argv`. The template's own names are filled in before the
+ * arguments, so no text an argument holds is read as one. Mirrors Python's
+ * `program`.
  */
-export function program(source: string, one: ScriptFunction): string {
+export function program(
+  source: string,
+  one: ScriptFunction,
+  args: Readonly<Record<string, JsonValue>>,
+): string {
   const names = new Set(
     [...(CALL + CALLED + AWAITED).matchAll(/\{p\}(\w+)/g)].map((found) => found[1] ?? ''),
   )
   let prefix = '_'
   while ([...names].some((name) => source.includes(prefix + name))) prefix += '_'
-  const called = CALLED.replace('{name}', one.name).replaceAll('{p}', prefix)
-  const call = one.awaits ? AWAITED.replace('{called}', called).replaceAll('{p}', prefix) : called
-  return `${source}\n${CALL.replace('{call}', call).replaceAll('{p}', prefix)}`
+  const written = JSON.stringify(JSON.stringify(args))
+  const called = CALLED.replaceAll('{p}', prefix)
+    .replace('{name}', () => one.name)
+    .replace('{arguments}', () => written)
+  const call = one.awaits
+    ? AWAITED.replaceAll('{p}', prefix).replace('{called}', () => called)
+    : called
+  return `${source}\n${CALL.replaceAll('{p}', prefix).replace('{call}', () => call)}`
 }
 
 /**
@@ -80,9 +92,7 @@ export async function callFunction(
     const said = `${name}: needs a session to run in\n`
     return [null, new IOResult({ exitCode: 1, stderr: ENCODER.encode(said) })]
   }
-  const ran = await ctx.shell(
-    shellJoin([INTERPRETER, '-c', program(source, one), compactJsonText(given)]),
-  )
+  const ran = await ctx.shell(shellJoin([INTERPRETER, '-c', program(source, one, given)]))
   return [
     await ran.materializeStdout(),
     new IOResult({ exitCode: ran.exitCode, stderr: await ran.materializeStderr() }),

@@ -15,25 +15,22 @@
 export const NAME = 'functions'
 
 // The command that runs a function's file, and what follows the file's
-// text in the program it runs: the call of one function with the keyword
-// arguments its line carries as JSON, an `async def` run to its end by
+// text in the program it runs: the call of one function with its keyword
+// arguments written in as a JSON string, an `async def` run to its end by
 // `asyncio.run` (a module-level `await` is Monty's alone), and what it
-// returned printed, a string as it is and any other value as JSON. `argv`
-// is Monty's global; another interpreter keeps the words in `sys.argv`.
-// Each name the call binds opens with `{p}`, underscores enough that the
-// file uses none of them, so none replaces one of its own.
+// returned printed, a string as it is and any other value as JSON. The call
+// reads no name the file can bind but `print`, which Monty offers no other
+// way to: each name it binds opens with `{p}`, underscores enough that the
+// file uses none of them, and it tells a string by its JSON's opening quote.
 export const INTERPRETER = 'python3'
 export const CALL = `
-try:
-    {p}words = argv
-except NameError:
-    import sys as {p}sys
-    {p}words = {p}sys.argv
 import asyncio as {p}asyncio
 import json as {p}json
 {p}said = {call}
 if {p}said is not None:
-    print({p}said if isinstance({p}said, str) else {p}json.dumps({p}said))
+    {p}text = {p}json.dumps({p}said)
+    print({p}said if {p}text.startswith('"') else {p}text)
 `
-export const CALLED = '{name}(**{p}json.loads({p}words[1]))'
+export const CALLED = '{name}(**{p}json.loads({arguments}))'
 export const AWAITED = '{p}asyncio.run({called})'
+export const OUTPUT = 'print'

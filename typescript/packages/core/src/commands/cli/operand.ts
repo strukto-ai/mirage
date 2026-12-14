@@ -121,7 +121,8 @@ export function flagObject(
     } catch (error) {
       throw new Error(`${flag.option}: ${(error as Error).message}`)
     }
-    const listed = flag.many && !(flag.bareWhenOne && values.length === 1)
+    const emptied = flag.negation !== null && flags.asBool(flagKwargName(flag.negation))
+    const listed = flag.many && !(flag.bareWhenOne && values.length === 1 && !emptied)
     args[flag.key] = listed ? values : (values[values.length - 1] ?? null)
   }
   return args

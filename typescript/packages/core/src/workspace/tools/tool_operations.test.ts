@@ -14,10 +14,12 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { setCurrentSession } from '../../context/session_context.ts'
+import { MachineHandle } from '../../machine/handle.ts'
 import type { Policy } from '../../policy/base.ts'
 import { ALL_COMMANDS } from '../../policy/builtin/output_cap.ts'
 import { SessionProfile } from '../../policy/profile.ts'
-import type { VfsContext } from '../../policy/types.ts'
+import type { Route, VfsContext } from '../../policy/types.ts'
+import type { OutputFn, RunResult } from '../../runtime/types.ts'
 import { Limit, MountMode } from '../../types.ts'
 import { MontyRuntime } from '../../runtime/python/monty/index.ts'
 import { PyodideRuntime } from '../../runtime/python/pyodide/runtime.ts'
@@ -28,6 +30,32 @@ import { Session, Workspace } from '../workspace/workspace.ts'
 import { MirageToolOperations, TOOL_NAMES } from './tool_operations.ts'
 
 const DEC = new TextDecoder()
+const ENC = new TextEncoder()
+
+class Box extends MachineHandle {
+  static override readonly provider = 'box'
+
+  connect(): Promise<void> {
+    return Promise.resolve()
+  }
+
+  protected override async execArgv(
+    _argv: unknown,
+    _stdin: unknown,
+    _env: unknown,
+    _cwd: unknown,
+    output: OutputFn,
+  ): Promise<RunResult> {
+    await output(ENC.encode(`${this.name}\n`))
+    return { exitCode: 0 }
+  }
+}
+
+class OnBox implements Policy {
+  preExecute(): Route {
+    return { kind: 'route', machine: 'box' }
+  }
+}
 
 // The tools a workspace with no machine offers: every one but
 // code_execute, which needs a sandbox to run a program on.
@@ -607,6 +635,25 @@ describe('code_execute', () => {
       expect(textOf(failed)).toContain('ZeroDivisionError')
       const history = DEC.decode((await own.shell('history')).stdout)
       expect(history).toContain("python3 -c '1 / 0'")
+    } finally {
+      await own.close()
+    }
+  }, 30_000)
+
+  it('keeps a program on its sandbox when a route policy moves the line', async () => {
+    const own = new Workspace(
+      { '/': new RAMVFS() },
+      {
+        mode: MountMode.EXEC,
+        machines: { py: new MontyRuntime(), box: new Box('box', { captures: ['python3'] }) },
+        policies: [new OnBox()],
+      },
+    )
+    try {
+      expect(own.codeMachine('monty')).toBe('py')
+      expect(DEC.decode((await own.shell("python3 -c 'print(1)'")).stdout)).toBe('box\n')
+      const said = await own.tools.codeExecute('monty', "store('k', 1)\nprint('py')")
+      expect([textOf(said), said.isError]).toEqual(['py\n', undefined])
     } finally {
       await own.close()
     }

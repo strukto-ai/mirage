@@ -26,29 +26,35 @@ from mirage.commands.cli.operand import flag_object
 from mirage.commands.cli.types import FlagInput
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.render.json import compact_json_text
+from mirage.core.render.json import ecma_json_text
 from mirage.io.types import IOResult
 from mirage.shell.join import shell_join
-from mirage.types import PathSpec
+from mirage.types import JsonValue, PathSpec
 
 
-def program(source: str, function: ScriptFunction) -> str:
+def program(
+    source: str, function: ScriptFunction, arguments: JsonValue
+) -> str:
     """The program one call of a file's function runs: the file's text,
-    then the call with the keyword arguments its first word carries as
-    JSON, an ``async def`` run by ``asyncio.run`` so CPython runs it as
-    Monty does, what it returned printed. The names the call binds open
-    with underscores enough that the file's text holds none of them, so
-    a helper of the file's own, such as ``_json``, stays its own.
+    then the call with its keyword arguments written in as a JSON string,
+    an ``async def`` run by ``asyncio.run`` so CPython runs it as Monty
+    does, what it returned printed. The call reads no name the file can
+    bind but ``print`` (``scan`` refuses a file that binds it): the names
+    it binds open with underscores enough that the file's text holds none
+    of them, so a helper of the file's own, such as ``_json``, stays its
+    own, and the arguments are in the program rather than in ``argv``.
 
     Args:
         source (str): the file's text.
         function (ScriptFunction): the function to call.
+        arguments (JsonValue): its keyword arguments.
     """
     names = set(re.findall(r"\{p\}(\w+)", CALL + CALLED + AWAITED))
     prefix = "_"
     while any(prefix + name in source for name in names):
         prefix += "_"
-    call = CALLED.format(name=function.name, p=prefix)
+    written = ecma_json_text(ecma_json_text(arguments))
+    call = CALLED.format(name=function.name, p=prefix, arguments=written)
     if function.awaits:
         call = AWAITED.format(called=call, p=prefix)
     return f"{source}\n{CALL.format(call=call, p=prefix)}"
@@ -89,14 +95,7 @@ async def call_function(
         said = f"{name}: needs a session to run in\n"
         return None, IOResult(exit_code=1, stderr=said.encode())
     ran = await ctx.shell(
-        shell_join(
-            [
-                INTERPRETER,
-                "-c",
-                program(source, function),
-                compact_json_text(arguments),
-            ]
-        )
+        shell_join([INTERPRETER, "-c", program(source, function, arguments)])
     )
     return await ran.materialize_stdout(), IOResult(
         exit_code=ran.exit_code, stderr=await ran.materialize_stderr()

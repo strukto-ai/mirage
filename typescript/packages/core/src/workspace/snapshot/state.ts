@@ -39,7 +39,8 @@ import { commandLimitsToJSON, parseCommandLimits } from '../../policy/builtin/ou
 import { profileFromDict, profileToDict, type SessionProfile } from '../../policy/profile.ts'
 import { statedProcesses, type ProcessPermissions } from '../../execution/process/config.ts'
 import { IN_PROCESS } from '../../runtime/constants.ts'
-import { CODE_MODE, type CodeMode, ScriptSource } from '../../runtime/types.ts'
+import { CODE_MODE } from '../../runtime/constants.ts'
+import { type CodeMode, ScriptSource } from '../../runtime/types.ts'
 import {
   configHoldsPointer,
   resolveConfigSecrets,

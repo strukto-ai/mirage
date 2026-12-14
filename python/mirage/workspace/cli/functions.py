@@ -195,6 +195,13 @@ def flag_words(
                 words.append(flag.negation)
             continue
         values = value if flag.many and isinstance(value, list) else [value]
+        if (
+            flag.bare_when_one
+            and flag.negation is not None
+            and isinstance(value, list)
+            and len(value) == 1
+        ):
+            words.append(flag.negation)
         for item in values:
             words += _valued(flag.option, _word(flag.kind, flag.option, item))
     tail: list[str] = []
@@ -584,7 +591,11 @@ def _parsed(text: str) -> JsonValue:
         return text
     try:
         value: JsonValue = json.loads(text, parse_constant=_no_constant)
-    except ValueError:
+    except ValueError as error:
+        logger.debug(
+            "a function answered text that opens like JSON and is not: %s",
+            error,
+        )
         return text
     return value
 

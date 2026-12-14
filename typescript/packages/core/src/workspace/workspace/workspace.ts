@@ -229,7 +229,8 @@ import type { MountSnapshot, WorkspaceStateDict } from '../snapshot/types.ts'
 import { QUIESCE_SECONDS } from '../snapshot/utils.ts'
 import type { WorkspaceStateStore } from '../store/base.ts'
 import { FileVersionTracker } from '../tools/file_version.ts'
-import { INTERPRETERS, MirageToolOperations } from '../tools/tool_operations.ts'
+import { INTERPRETERS } from '../tools/constants.ts'
+import { MirageToolOperations } from '../tools/tool_operations.ts'
 import { resolveControlStores } from './build.ts'
 import { STAGED_LIMIT } from '../../cache/staged/constants.ts'
 import type { StagedLanding } from '../../cache/staged/types.ts'
@@ -1820,6 +1821,14 @@ export class Workspace {
         runtime[CODE_MODE_RUNTIME] === name
       )
     })
+  }
+
+  /**
+   * The machine `code_execute` places a `runtime` program on: the one its
+   * interpreter is bound to. Mirrors Python's `code_machine`.
+   */
+  codeMachine(runtime: CodeRuntime): string {
+    return this.registry.runtimeBindings[INTERPRETERS[runtime]]?.name ?? ''
   }
 
   /** The workspace's `system_time`, as it was written; null for the host's time. */
@@ -3621,6 +3630,11 @@ export class Session {
   /** The sandboxes `code_execute` runs a program on. */
   codeRuntimes(): readonly CodeRuntime[] {
     return this.ws.codeRuntimes()
+  }
+
+  /** The machine `code_execute` places a `runtime` program on. */
+  codeMachine(runtime: CodeRuntime): string {
+    return this.ws.codeMachine(runtime)
   }
 
   /** The file API run as this session. */

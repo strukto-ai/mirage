@@ -14,12 +14,14 @@
 
 import { describe, expect, it } from 'vitest'
 import { FunctionsError } from './errors.ts'
-import { headerColon, scan, schemaOf } from './scan.ts'
+import { scan } from './scan.ts'
 
-const SOURCE = `RATES = {"standard": 5, "express": 15}
+const SOURCE = `from typing import Literal
+
+RATES = {"standard": 5, "express": 15}
 
 
-def quote(weight: float, service: str = "standard") -> dict:
+def quote(weight: float, service: Literal["standard", "express"] = "standard") -> dict:
     """Price a shipment.
 
     A second paragraph.
@@ -74,7 +76,9 @@ describe('scan', () => {
         weight: { type: 'number', description: 'Kilograms.' },
         service: {
           type: 'string',
+          enum: ['standard', 'express'],
           description: 'standard or express, whichever the sender picked.',
+          default: 'standard',
         },
       },
       required: ['weight'],
@@ -85,8 +89,8 @@ describe('scan', () => {
       type: 'object',
       properties: {
         weights: { type: 'array', items: { type: 'number' } },
-        note: { type: 'string' },
-        limit: {},
+        note: { type: 'string', default: 'a=b, (c)' },
+        limit: { anyOf: [{ type: 'integer' }, { type: 'null' }], default: null },
       },
       required: ['weights'],
     })
@@ -95,44 +99,34 @@ describe('scan', () => {
       type: 'object',
       properties: {
         thing: {},
-        flags: { type: 'object' },
-        tags: { type: 'array', items: { type: 'string' } },
+        flags: { type: 'object', additionalProperties: { type: 'boolean' }, default: {} },
+        tags: {
+          anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'null' }],
+          default: null,
+        },
       },
       required: ['thing'],
     })
-    expect(scan(SOURCE)).toHaveLength(3)
-  })
-
-  it.each([
-    ['str', { type: 'string' }],
-    ['int', { type: 'integer' }],
-    ['float', { type: 'number' }],
-    ['bool', { type: 'boolean' }],
-    ['list', { type: 'array' }],
-    ['list[int]', { type: 'array', items: { type: 'integer' } }],
-    ['List[ list[str] ]', { type: 'array', items: { type: 'array', items: { type: 'string' } } }],
-    ['dict', { type: 'object' }],
-    ['Dict[str, int]', { type: 'object' }],
-    ['str | None', { type: 'string' }],
-    ['None | int', { type: 'integer' }],
-    ['Optional[bool]', { type: 'boolean' }],
-    ['int | str', {}],
-    ['Decimal', {}],
-    ['', {}],
-  ])('an annotation states the JSON type it names: %s', (annotation, schema) => {
-    expect(schemaOf(annotation)).toEqual(schema)
   })
 
   it.each([
     ['x = 1\n', 'the file defines no functions'],
     ['def _only():\n    pass\n', 'the file defines no functions'],
+    ["if True:\n    def hidden():\n        '''H.'''\n", 'the file defines no functions'],
     ['def a():\n    """A."""\n\ndef a(x):\n    """A."""\n', "function 'a' is defined twice"],
     ['def a(x, *rest):\n    """A."""\n', "function 'a': takes named arguments only, not *rest"],
-    ['def a(**named):\n    """A."""\n', "function 'a': takes named arguments only, not **named"],
-    ['def a(x\n', "function 'a': its header never closes"],
-    ["def a(x='oops):\n", "function 'a': its header never closes"],
+    [
+      'def a(**named: int):\n    """A."""\n',
+      "function 'a': takes named arguments only, not **named",
+    ],
+    ['def a(x\n', "line 1: '(' was never closed"],
+    ["def a(x='oops):\n", 'line 1: unterminated string literal'],
     [
       'def a(x):\n    return x\n',
+      "function 'a' has no docstring: its first line is the description an agent reads",
+    ],
+    [
+      "def a(x):\n    f'A {x}.'\n",
       "function 'a' has no docstring: its first line is the description an agent reads",
     ],
     ['def a(_x):\n    """A."""\n', "function 'a': parameter '_x' starts with '_'"],
@@ -144,54 +138,86 @@ describe('scan', () => {
       'def a(x):\n    """A.\n\n    Args:\n        y: gone.\n    """\n',
       "function 'a': its docstring describes 'y', which it does not take",
     ],
-  ])('refuses a file no CLI can be made from: %j', (source, reason) => {
-    expect(() => scan(source)).toThrow(FunctionsError)
-    expect(() => scan(source)).toThrow(reason)
+    [
+      'import functools\n\n@functools.cache\ndef a(x):\n    """A."""\n',
+      "function 'a' is decorated, and a decorator can change what it takes",
+    ],
+    [
+      'def a(x):\n    """A \\N{BULLET} point."""\n',
+      "function 'a': its docstring holds a \\N{...} escape, which this reader does not decode; write the character itself",
+    ],
+    [
+      'def print(x):\n    """Print it."""\n',
+      "the file binds 'print' at its top level, which a call prints its answer with",
+    ],
+    [
+      'from rich import print\n\ndef a(x):\n    """A."""\n',
+      "the file binds 'print' at its top level, which a call prints its answer with",
+    ],
+  ])('refuses a file no CLI can be made from (%j)', (source, reason) => {
+    expect(() => scan(source)).toThrow(new FunctionsError(reason))
   })
 
-  it('reads neither a comment in a header nor a def in a string as code', () => {
-    const source = [
-      '"""Tools.',
-      '',
-      'def phantom(x: int):',
-      '"""',
-      '',
-      '',
-      'def lookup(',
-      "    key: str,  # the user's key, (a 'quoted' word",
-      '    phantom: str = "#",',
-      ") -> str:  # it's done",
-      '    """Look a key up."""',
-      '    return key',
-      '',
-      '',
-      'def phantom(x: int) -> int:',
-      '    """The real one."""',
-      '    return x',
-      '',
-    ].join('\n')
+  it('reads a def in a string and a bracket in a comment as no code', () => {
+    const source =
+      '"""Tools.\n' +
+      '\n' +
+      'def phantom(x: int):\n' +
+      '"""\n' +
+      '\n' +
+      '\n' +
+      'def lookup(\n' +
+      "    key: str,  # the user's key, (a 'quoted' word\n" +
+      '    phantom: str = "#",\n' +
+      ") -> str:  # it's done\n" +
+      '    """Look a key up."""\n' +
+      '    return key\n' +
+      '\n' +
+      '\n' +
+      'def phantom(x: int) -> int:\n' +
+      '    """The real one."""\n' +
+      '    return x\n'
     const [lookup, phantom] = scan(source)
     expect(lookup?.inputSchema).toEqual({
       type: 'object',
-      properties: { key: { type: 'string' }, phantom: { type: 'string' } },
+      properties: { key: { type: 'string' }, phantom: { type: 'string', default: '#' } },
       required: ['key'],
     })
     expect([phantom?.name, phantom?.description]).toEqual(['phantom', 'The real one.'])
   })
 
-  it('does not end a header at a colon inside its return annotation', () => {
-    const source = [
-      'from typing import Annotated',
-      '',
-      '',
-      'def f() -> Annotated[str, {"x": 1}]:',
-      '    """F."""',
-      '    return "ok"',
-      '',
-    ].join('\n')
-    const [found] = scan(source)
-    expect([found?.name, found?.description]).toEqual(['f', 'F.'])
-    expect(headerColon('x) -> dict[str, int]: y', 2)).toBe(20)
-    expect(headerColon('x) -> int', 2)).toBe(-1)
+  it('reads a function as Python reads it', () => {
+    const source =
+      'import typing\n' +
+      'from typing import Annotated\n' +
+      '\n' +
+      'def café(n: int) -> int:\n' +
+      '    """Café."""\n' +
+      '    return n\n' +
+      '\n' +
+      'def \\\n' +
+      '  joined(key=lambda a, b: a, mode: typing.Optional[str] = None):\n' +
+      '    "Tab\\there, " "and joined."\n' +
+      '\n' +
+      'def annotated() -> Annotated[str, {"x": 1}]:\n' +
+      '    """Annotated.\n' +
+      '\n' +
+      '    Parameters:\n' +
+      '        None here.\n' +
+      '    """\n'
+    const [cafe, joined, annotated] = scan(source)
+    expect([cafe?.name, cafe?.description]).toEqual(['café', 'Café.'])
+    expect(joined?.description).toBe('Tab     here, and joined.')
+    expect(joined?.inputSchema).toEqual({
+      type: 'object',
+      properties: {
+        key: {},
+        mode: { anyOf: [{ type: 'string' }, { type: 'null' }], default: null },
+      },
+    })
+    expect([annotated?.description, annotated?.inputSchema]).toEqual([
+      'Annotated.',
+      { type: 'object', properties: {} },
+    ])
   })
 })

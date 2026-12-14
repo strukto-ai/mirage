@@ -83,15 +83,34 @@ describe('functionsCli', () => {
   it("runs the file's text, then the function, awaited when async", () => {
     const [quote, cheapest] = functionsCli(SOURCE).functions?.functions ?? []
     if (quote === undefined || cheapest === undefined) throw new Error('no functions')
-    expect(program('X = 1\n', quote).startsWith('X = 1\n\n')).toBe(true)
-    expect(program('', quote)).toContain('_said = quote(**_json.loads(_words[1]))')
-    expect(program('', cheapest)).toContain(
-      '_said = _asyncio.run(cheapest(**_json.loads(_words[1])))',
+    expect(program('X = 1\n', quote, {}).startsWith('X = 1\n\n')).toBe(true)
+    expect(program('', quote, { weight: 2.5 })).toContain(
+      '_said = quote(**_json.loads("{\\"weight\\":2.5}"))',
+    )
+    expect(program('', cheapest, {})).toContain(
+      '_said = _asyncio.run(cheapest(**_json.loads("{}")))',
     )
     const own = 'def _json(x):\n    return x\n__said = 1\n'
-    expect(program(own, cheapest)).toContain(
-      '___said = ___asyncio.run(cheapest(**___json.loads(___words[1])))',
+    expect(program(own, cheapest, {})).toContain(
+      '___said = ___asyncio.run(cheapest(**___json.loads("{}")))',
     )
+  })
+
+  it('reads no name the file binds but print, and keeps what an argument holds', () => {
+    const [quote] = functionsCli(SOURCE).functions?.functions ?? []
+    if (quote === undefined) throw new Error('no functions')
+    const text = program('argv = []\nstr = int\nisinstance = None\n', quote, {})
+    const tail = text.split('isinstance = None\n')[1] ?? ''
+    expect(tail).not.toContain('argv')
+    expect(tail).not.toContain('isinstance')
+    expect(tail).not.toContain('str(')
+    const given = { note: '{p} $& "q" \ud800 é' }
+    const line =
+      program('', quote, given)
+        .split('\n')
+        .find((one) => one.startsWith('_said = ')) ?? ''
+    const literal = line.slice('_said = quote(**_json.loads('.length, -2)
+    expect(JSON.parse(JSON.parse(literal) as string)).toEqual(given)
   })
 
   it('refuses an argument no option can carry', () => {
@@ -125,7 +144,7 @@ describe('functionsCli', () => {
         'Price a shipment.\n\n' +
         'options:\n' +
         '  --weight WEIGHT    Kilograms. (required)\n' +
-        '  --service SERVICE  standard or express.\n' +
+        '  --service SERVICE  standard or express. (default: "standard")\n' +
         '  -h, --help         Show this help and exit\n',
       '',
     ])

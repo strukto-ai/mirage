@@ -23,7 +23,7 @@ from mirage.commands.cli.constants import (
 from mirage.commands.cli.types import FlagInput, FlagKind
 from mirage.commands.spec.constants import flag_kwarg_name
 from mirage.commands.spec.types import Argument, CommandSpec, ValueType
-from mirage.core.render.json import compact_json_text
+from mirage.core.render.json import ecma_json_text
 from mirage.types import JsonValue
 from mirage.utils.naming import slug
 
@@ -55,7 +55,7 @@ def _epilog(
     first, _, rest = description.strip().partition("\n")
     if schema is None:
         return first, rest.strip()
-    text = compact_json_text(schema)
+    text = ecma_json_text(schema)
     label = f"{heading} (schema):"
     if limit is not None and len(text) > limit:
         label = (
@@ -297,7 +297,7 @@ def _flag_help(schema: JsonValue) -> str | None:
         else ""
     )
     if "default" in schema:
-        default = compact_json_text(schema["default"])
+        default = ecma_json_text(schema["default"])
         text = f"{text} (default: {default})".strip()
     return text or None
 

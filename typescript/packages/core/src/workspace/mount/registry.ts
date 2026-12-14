@@ -49,7 +49,8 @@ import type { SessionProcesses } from '../../execution/process/session.ts'
 import type { DiffComputer } from '../../rs/diff_types.ts'
 import type { Runtime } from '../../runtime/base.ts'
 import type { StoredValues } from '../../runtime/stored.ts'
-import { CODE_MODE, type CodeMode, type DispatchFn } from '../../runtime/types.ts'
+import { CODE_MODE } from '../../runtime/constants.ts'
+import type { CodeMode, DispatchFn } from '../../runtime/types.ts'
 import {
   type Ceilings,
   DEFAULT_READ_SPEC,

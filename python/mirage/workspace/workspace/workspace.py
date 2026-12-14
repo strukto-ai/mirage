@@ -155,7 +155,7 @@ from mirage.runtime.binding import (
     capture_binding,
     restricted_mounts_for,
 )
-from mirage.runtime.constants import HOST
+from mirage.runtime.constants import CODE_MODE, HOST
 from mirage.runtime.language import LanguageRuntime
 from mirage.runtime.mixin import CodeModeMixin
 from mirage.runtime.resolver import PrefixResolver
@@ -168,7 +168,6 @@ from mirage.runtime.table import (
     whole_line_runtime,
 )
 from mirage.runtime.types import (
-    CODE_MODE,
     CodeMode,
     CodeRuntime,
     RouteDecision,
@@ -295,11 +294,9 @@ from mirage.workspace.snapshot.state import (
 from mirage.workspace.snapshot.tar_io import Writable
 from mirage.workspace.snapshot.utils import QUIESCE_SECONDS
 from mirage.workspace.store import WorkspaceStateStore
+from mirage.workspace.tools.constants import INTERPRETERS
 from mirage.workspace.tools.file_version import FileVersionTracker
-from mirage.workspace.tools.tool_operations import (
-    INTERPRETERS,
-    MirageToolOperations,
-)
+from mirage.workspace.tools.tool_operations import MirageToolOperations
 from mirage.workspace.workspace.build import resolve_control_stores
 from mirage.workspace.workspace.cache import build_file_cache
 from mirage.workspace.workspace.events import EventManager
@@ -1511,8 +1508,7 @@ class Workspace:
         if isinstance(vfs, MachineVFS):
             if self._program_machine is None:
                 raise ValueError(
-                    f"mount {prefix!r}: a machine mount needs a workspace "
-                    "with machines"
+                    f"mount {prefix!r}: a machine mount needs a workspace with machines"
                 )
             vfs.bind_machines(self.machine_table, self._program_machine)
         entry = self._registry.mount(
@@ -2133,6 +2129,15 @@ class Workspace:
             and isinstance(runtime, CodeModeMixin)
             and type(runtime).name == name
         )
+
+    def code_machine(self, runtime: CodeRuntime) -> str:
+        """The machine ``code_execute`` places a ``runtime`` program on:
+        the one its interpreter is bound to.
+
+        Args:
+            runtime (CodeRuntime): one of ``code_runtimes()``.
+        """
+        return str(self._registry.runtime_bindings[INTERPRETERS[runtime]].name)
 
     @property
     def system_time(self) -> str | None:
@@ -4645,6 +4650,14 @@ class Session:
     def code_runtimes(self) -> tuple[CodeRuntime, ...]:
         """The sandboxes ``code_execute`` runs a program on."""
         return self._ws.code_runtimes()
+
+    def code_machine(self, runtime: CodeRuntime) -> str:
+        """The machine ``code_execute`` places a ``runtime`` program on.
+
+        Args:
+            runtime (CodeRuntime): one of ``code_runtimes()``.
+        """
+        return self._ws.code_machine(runtime)
 
     @property
     def vfs(self) -> Files:

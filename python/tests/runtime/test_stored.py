@@ -50,9 +50,9 @@ def test_a_key_that_is_not_a_string_is_refused_at_any_depth():
 
 
 def test_the_bytes_counted_are_those_json_stringify_writes():
-    stored = StoredValues(room=9)
+    stored = StoredValues(room=12)
     stored.store("a", [1, 2, 3, 4])
-    with pytest.raises(ValueError, match="would pass 9 bytes"):
+    with pytest.raises(ValueError, match="would pass 12 bytes"):
         stored.store("a", [1, 2, 3, 4, 5])
     stored.store("a", {"k": 1.0})
     assert stored.load("a") == {"k": 1}
@@ -60,11 +60,23 @@ def test_the_bytes_counted_are_those_json_stringify_writes():
     assert stored.load("a") == "\ud800"
 
 
-def test_the_values_hold_no_more_than_their_room():
-    stored = StoredValues(room=12)
+def test_the_keys_and_values_hold_no_more_than_their_room():
+    stored = StoredValues(room=18)
     stored.store("a", "12345678")
-    with pytest.raises(ValueError, match="would pass 12 bytes"):
+    with pytest.raises(ValueError, match="would pass 18 bytes"):
         stored.store("b", "x")
     stored.store("a", "123")
     stored.store("b", "1234")
     assert (stored.load("a"), stored.load("b")) == ("123", "1234")
+
+
+def test_a_key_counts_as_json_stringify_writes_it():
+    stored = StoredValues(room=10)
+    stored.store("kkkkkkk", 0)
+    with pytest.raises(ValueError, match="would pass 10 bytes"):
+        stored.store("k", 0)
+    stored.store("kkkkkkk", 1)
+    assert stored.load("kkkkkkk") == 1
+    escaped = StoredValues(room=9)
+    escaped.store("\ud800", 0)
+    assert escaped.load("\ud800") == 0

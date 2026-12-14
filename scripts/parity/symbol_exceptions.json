@@ -2169,6 +2169,44 @@
    "python_only": {
     "_no_constant": "JSON.parse refuses NaN and Infinity itself; Python's json.loads takes them unless parse_constant refuses, so a CLI's text holding one stays text on both hosts."
    }
+  },
+  "commands/cli/functions/docstring": {
+   "typescript_only": {
+    "SPACE": "Python reads a docstring with its own str.strip, str.lstrip, str.split and str.expandtabs. JavaScript's trim strips another set of characters and it has no expandtabs, so TypeScript spells out Python's set and tab stops to clean a docstring as inspect.cleandoc does.",
+    "LEADING": "Python reads a docstring with its own str.strip, str.lstrip, str.split and str.expandtabs. JavaScript's trim strips another set of characters and it has no expandtabs, so TypeScript spells out Python's set and tab stops to clean a docstring as inspect.cleandoc does.",
+    "TRAILING": "Python reads a docstring with its own str.strip, str.lstrip, str.split and str.expandtabs. JavaScript's trim strips another set of characters and it has no expandtabs, so TypeScript spells out Python's set and tab stops to clean a docstring as inspect.cleandoc does.",
+    "RUNS": "Python reads a docstring with its own str.strip, str.lstrip, str.split and str.expandtabs. JavaScript's trim strips another set of characters and it has no expandtabs, so TypeScript spells out Python's set and tab stops to clean a docstring as inspect.cleandoc does.",
+    "lstrip": "Python reads a docstring with its own str.strip, str.lstrip, str.split and str.expandtabs. JavaScript's trim strips another set of characters and it has no expandtabs, so TypeScript spells out Python's set and tab stops to clean a docstring as inspect.cleandoc does.",
+    "strip": "Python reads a docstring with its own str.strip, str.lstrip, str.split and str.expandtabs. JavaScript's trim strips another set of characters and it has no expandtabs, so TypeScript spells out Python's set and tab stops to clean a docstring as inspect.cleandoc does.",
+    "expandTabs": "Python reads a docstring with its own str.strip, str.lstrip, str.split and str.expandtabs. JavaScript's trim strips another set of characters and it has no expandtabs, so TypeScript spells out Python's set and tab stops to clean a docstring as inspect.cleandoc does."
+   }
+  },
+  "commands/cli/functions/tokens": {
+   "typescript_only": {
+    "NAME_START": "Python tells a name's first character with str.isidentifier; TypeScript tests the same Unicode XID_Start property.",
+    "NAME_GOES_ON": "Python tells a name's later characters with str.isidentifier; TypeScript tests the same Unicode XID_Continue property.",
+    "UNPRINTABLE": "Python tells a character it names in an error with str.isprintable; TypeScript tests the same Unicode categories.",
+    "ascii": "Python asks str.isascii whether a name needs NFKC normalizing; JavaScript strings have no such method.",
+    "top": "Python reads the innermost indentation as indents[-1]; TypeScript reads the last element of an array through this helper."
+   }
+  },
+  "commands/cli/functions/syntax": {
+   "typescript_only": {
+    "tokenAt": "Python indexes the token list directly, which always ends in END; TypeScript's checked indexing gives undefined past it, so this reads the token, or END, at an index.",
+    "kindAt": "Python indexes the token list directly, which always ends in END; TypeScript's checked indexing gives undefined past it, so this reads the token, or END, at an index."
+   }
+  },
+  "commands/cli/functions/schema": {
+   "typescript_only": {
+    "Schema": "The type of a JSON schema object, which Python writes inline as dict[str, JsonValue].",
+    "isOther": "Python compares an expression with Other('...') by dataclass equality; TypeScript's object literals compare by identity.",
+    "isSchema": "Python narrows a branch to a schema object with isinstance; TypeScript needs a type guard."
+   }
+  },
+  "commands/cli/functions/types": {
+   "python_only": {
+    "Unstated": "The sentinel for a default that states no JSON value: Python needs one because None is JSON's null, where TypeScript has undefined."
+   }
   }
  }
 }

@@ -202,6 +202,14 @@ describe('flagObject', () => {
     expect(flagObject(inputs, flags, [])).toEqual({ tags: value })
   })
 
+  it('keeps one value after the no spelling a list of one', () => {
+    const inputs = [
+      input('--tags', 'tags', 'str', { many: true, bareWhenOne: true, negation: '--no-tags' }),
+    ]
+    expect(flagObject(inputs, view(['no_tags', true], ['tags', 'a']), [])).toEqual({ tags: ['a'] })
+    expect(flagObject(inputs, view(['tags', 'a']), [])).toEqual({ tags: 'a' })
+  })
+
   it('leaves out what was not typed', () => {
     expect(flagObject(INPUTS, view(), [])).toEqual({})
   })

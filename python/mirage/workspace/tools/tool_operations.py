@@ -34,6 +34,7 @@ from mirage.utils.path import gnu_dirname
 from mirage.workspace.files import Files
 from mirage.workspace.mount.registry import DEV_PREFIX, MountEntry
 from mirage.workspace.session.session import SessionState
+from mirage.workspace.tools.constants import INTERPRETERS
 from mirage.workspace.tools.file_version import FileVersionTracker
 from mirage.workspace.tools.io_text import (
     decode,
@@ -60,9 +61,6 @@ TOOL_NAMES = (
     "glob",
     "code_execute",
 )
-
-# The command ``code_execute`` runs a program through on each sandbox.
-INTERPRETERS: dict[CodeRuntime, str] = {"monty": "python3", "quickjs": "node"}
 
 # The edit tool's fields for one edit, which its list form replaces.
 _ONE_EDIT = frozenset({"path", "old_string", "new_string", "replace_all"})
@@ -91,7 +89,11 @@ class SessionLike(Protocol):
 
     def code_runtimes(self) -> tuple[CodeRuntime, ...]: ...
 
-    async def shell(self, command: str) -> IOResult: ...
+    def code_machine(self, runtime: CodeRuntime) -> str: ...
+
+    async def shell(
+        self, command: str, *, machine: str | None = None
+    ) -> IOResult: ...
 
     async def glob(self, pattern: str) -> list[str]: ...
 
@@ -141,8 +143,7 @@ def batch_result(
     lines = [
         line
         if failure is None
-        else f"Not written: {path} "
-        f"({error_text(failure).removeprefix('Error: ')})"
+        else f"Not written: {path} ({error_text(failure).removeprefix('Error: ')})"
         for line, path, failure in done
     ]
     return ToolResult(
@@ -648,11 +649,13 @@ class MirageToolOperations:
         The program runs as the line an agent would type, ``python3 -c``
         on Monty or ``node`` on QuickJS, so the session's profile, the
         policies, the limits and history treat it as that line, and each
-        function it calls runs as its command's own line. JavaScript
-        answers the way the workspace's code mode does: ``node -p`` under
-        ``claude_code``, whose result is the program's last expression
-        beside what it logged, and a module under ``codex``, which prints
-        with ``text()``.
+        function it calls runs as its command's own line. The line is
+        placed on the sandbox's own machine, so a route policy cannot move
+        it off the sandbox, while a policy that refuses or asks about it
+        still does. JavaScript answers the way the workspace's code mode
+        does: ``node -p`` under ``claude_code``, whose result is the
+        program's last expression beside what it logged, and a module
+        under ``codex``, which prints with ``text()``.
 
         Args:
             runtime (CodeRuntime): the sandbox to run it on, ``monty``
@@ -678,7 +681,10 @@ class MirageToolOperations:
             words = [command, "-m", "-e", code]
         else:
             words = [command, "-p", code]
-        return await self.shell(shell_join(words))
+        machine = self._session.code_machine(runtime)
+        return _io_result(
+            await self._session.shell(shell_join(words), machine=machine)
+        )
 
     @one_call
     async def glob(self, pattern: str, path: str = "/") -> ToolResult:

@@ -22,9 +22,9 @@ class StoredValues:
     """What one session's programs keep for a later program, as Codex's
     code mode keeps them: ``store(key, value)`` puts a copy of a JSON
     value under a string key and ``load(key)`` gives a copy back. The
-    values together hold at most ``room`` bytes of JSON, written as
-    JavaScript's ``JSON.stringify`` writes it, so both hosts count the
-    same bytes.
+    keys and values together hold at most ``room`` bytes of JSON, each
+    written as JavaScript's ``JSON.stringify`` writes it, so both hosts
+    count the same bytes.
 
     Args:
         room (int | None): the bytes the values may hold, the workspace's
@@ -59,7 +59,7 @@ class StoredValues:
                 f"Unable to store {ecma_json_text(key)}. "
                 "Only plain serializable objects can be stored."
             ) from None
-        held = self._held - self._bytes(key) + len(text.encode())
+        held = self._held - self._bytes(key) + _entry_bytes(key, text)
         if self._room is not None and held > self._room:
             raise ValueError(
                 f"store: the stored values would pass {self._room} bytes"
@@ -94,4 +94,8 @@ class StoredValues:
 
     def _bytes(self, key: str) -> int:
         text = self._values.get(key)
-        return 0 if text is None else len(text.encode())
+        return 0 if text is None else _entry_bytes(key, text)
+
+
+def _entry_bytes(key: str, text: str) -> int:
+    return len(ecma_json_text(key).encode()) + len(text.encode())

@@ -19,9 +19,10 @@ const ENC = new TextEncoder()
 /**
  * What one session's programs keep for a later program, as Codex's code mode
  * keeps them: `store(key, value)` puts a copy of a JSON value under a string
- * key and `load(key)` gives a copy back. The values together hold at most
- * `room` bytes of JSON, the workspace's `max_env`; null for no cap. Mirrors
- * Python's `StoredValues`.
+ * key and `load(key)` gives a copy back. The keys and values together hold at
+ * most `room` bytes of JSON, the workspace's `max_env`, each written as
+ * `JSON.stringify` writes it; null for no cap. Mirrors Python's
+ * `StoredValues`.
  */
 export class StoredValues {
   private readonly values = new Map<string, string>()
@@ -47,7 +48,7 @@ export class StoredValues {
         `Unable to store ${JSON.stringify(key)}. Only plain serializable objects can be stored.`,
       )
     }
-    const held = this.held - this.bytes(key) + ENC.encode(text).length
+    const held = this.held - this.bytes(key) + entryBytes(key, text)
     if (this.room !== null && held > this.room) {
       throw new RangeError(`store: the stored values would pass ${String(this.room)} bytes`)
     }
@@ -69,8 +70,13 @@ export class StoredValues {
 
   private bytes(key: string): number {
     const text = this.values.get(key)
-    return text === undefined ? 0 : ENC.encode(text).length
+    return text === undefined ? 0 : entryBytes(key, text)
   }
+}
+
+/** What one entry holds: its key's JSON and its value's, a lone surrogate escaped in either. */
+function entryBytes(key: string, text: string): number {
+  return ENC.encode(JSON.stringify(key)).length + ENC.encode(text).length
 }
 
 // Whether JSON carries the value as it is: no NaN or infinity, which

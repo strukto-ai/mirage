@@ -273,7 +273,7 @@ Price a shipment.
 
 options:
   --weight WEIGHT    Kilograms. (required)
-  --service SERVICE  standard or express.
+  --service SERVICE  standard or express. (default: "standard")
   -h, --help         Show this help and exit
 ```
 
@@ -283,11 +283,15 @@ and `orders cheapest --weights 3 --weights 1.5` prints `cheapest is 7.5`.
 | In the file | Becomes |
 | --- | --- |
 | A `def` or `async def` at the top level | A subcommand, underscores as dashes. A name that starts with `_` is skipped. |
-| A parameter | An option. One without a default is required. |
-| `str`, `int`, `float`, `bool` | The option's type. `list[...]` repeats the option and its `--no-` spelling sends an empty list; `dict` takes JSON. |
-| The docstring | Required. The subcommand's description, and each `Args:` line the help of its option. |
+| A parameter | An option. One without a default is required; a default written as a literal shows in `--help`. |
+| Its annotation | The option's type, the one the MCP Python SDK gives the same parameter. `str`, `int`, `float` and `bool` are typed; `list[...]` repeats the option and its `--no-` spelling sends an empty list; `Literal[...]` takes one of its values; `... \| None` and `Optional[...]` also take `null`; `dict` and any other type take JSON. |
+| The docstring | Required. The subcommand's description, and each entry of its `Args:` section (`Arguments:` and `Parameters:` too) the help of its option. |
 | The return value | What the subcommand prints: a string as it is, anything else as JSON. `None` prints nothing. |
 
+- Mirage reads the file with Python's own grammar and does not run it to
+  read it. A name in an annotation means what the file imports it as, and
+  a name it does not import means the builtin or `typing` name it spells,
+  so `Optional[int]` reads the same with or without the import.
 - The whole file runs on each call, on the machine's `python3`, so it can
   use what that interpreter can: on [Monty](/home/setup/runtime/monty), a
   Python subset with no imports from PyPI.
@@ -302,6 +306,9 @@ and `orders cheapest --weights 3 --weights 1.5` prints `cheapest is 7.5`.
   positional-only parameter and one whose name starts with `_` are refused
   when the workspace is built, and so is an `Args:` line for a parameter
   the function does not take.
+- A decorated function is refused, since a decorator can change what it
+  takes, and so is a file that defines or imports `print` at its top
+  level, which a call prints its answer with.
 - In code, `functions_cli(source)` (`functionsCli`) builds the same CLI
   from the file's text, to pass to `register_cli`.
 

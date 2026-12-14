@@ -115,7 +115,7 @@ An agent runs a program with the `code_execute` tool. Mirage offers it over
 the two sandboxes that hand a program the functions. The host's own Python,
 WASI and Pyodide do not.
 
-<ParamField body="runtime" type="string" required>The sandbox the program runs on: `monty` runs Python, `quickjs` runs JavaScript. One that no machine of the workspace runs is refused.</ParamField>
+<ParamField body="runtime" type="string" required>The sandbox the program runs on: `monty` runs Python, `quickjs` runs JavaScript. One that no machine of the workspace runs is refused. The program stays on that sandbox when a route policy would place the line elsewhere; a policy that denies the line or asks about it still applies.</ParamField>
 <ParamField body="code" type="string" required>The program.</ParamField>
 
 The tool's description names the workspace's runtimes and lists its
@@ -374,9 +374,9 @@ mirage workspace tools code_execute quickjs -w demo < second.js
   stored one as it was, and a tuple comes back as a list. A value JSON
   cannot hold as it is, such as a function, `NaN` or a key that is not a
   string, is refused with a `TypeError`.
-- A session's values hold at most the workspace's `max_env` bytes of JSON,
-  2 MiB by default. Past it `store` raises `ValueError` in Python and throws
-  `RangeError` in JavaScript.
+- A session's keys and values hold at most the workspace's `max_env` bytes
+  of JSON, 2 MiB by default. Past it `store` raises `ValueError` in Python
+  and throws `RangeError` in JavaScript.
 - Each session keeps its own. Closing the session drops them, and a
   snapshot does not keep them.
 

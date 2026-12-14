@@ -12,6 +12,9 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import ast
+import json
+
 import pytest
 
 from mirage import MountMode, Workspace
@@ -88,17 +91,35 @@ def test_each_function_is_a_subcommand_that_keeps_the_files_source():
 
 def test_a_call_runs_the_files_text_then_an_async_function_by_asyncio_run():
     quote, cheapest, _ = functions_cli(SOURCE).functions.functions
-    assert program("X = 1\n", quote).startswith("X = 1\n\n")
-    assert "_said = quote(**_json.loads(_words[1]))" in program("", quote)
-    assert (
-        "_said = _asyncio.run(cheapest(**_json.loads(_words[1])))"
-        in program("", cheapest)
+    assert program("X = 1\n", quote, {}).startswith("X = 1\n\n")
+    assert '_said = quote(**_json.loads("{\\"weight\\":2.5}"))' in program(
+        "", quote, {"weight": 2.5}
+    )
+    assert '_said = _asyncio.run(cheapest(**_json.loads("{}")))' in program(
+        "", cheapest, {}
     )
     own = "def _json(x):\n    return x\n__said = 1\n"
     assert (
-        "___said = ___asyncio.run(cheapest(**___json.loads(___words[1])))"
-        in program(own, cheapest)
+        '___said = ___asyncio.run(cheapest(**___json.loads("{}")))'
+        in program(own, cheapest, {})
     )
+
+
+def test_a_call_reads_no_name_the_file_binds_but_print():
+    quote, _, _ = functions_cli(SOURCE).functions.functions
+    text = program("argv = []\nstr = int\nisinstance = None\n", quote, {})
+    tail = text.split("isinstance = None\n", 1)[1]
+    assert "argv" not in tail
+    assert "isinstance" not in tail
+    assert "str(" not in tail
+    arguments = {"note": '{p} $& "q" \ud800 é'}
+    line = next(
+        one
+        for one in program("", quote, arguments).splitlines()
+        if one.startswith("_said = ")
+    )
+    literal = line.removeprefix("_said = quote(**_json.loads(")[:-2]
+    assert json.loads(ast.literal_eval(literal)) == arguments
 
 
 def test_an_argument_no_option_can_carry_is_refused():
@@ -137,7 +158,7 @@ async def test_a_function_runs_as_its_subcommand_with_generated_help():
         "Price a shipment.\n\n"
         "options:\n"
         "  --weight WEIGHT    Kilograms. (required)\n"
-        "  --service SERVICE  standard or express.\n"
+        '  --service SERVICE  standard or express. (default: "standard")\n'
         "  -h, --help         Show this help and exit\n",
         "",
     )

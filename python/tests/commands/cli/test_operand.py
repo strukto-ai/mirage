@@ -208,6 +208,22 @@ def test_flag_object_sends_one_value_alone_where_the_schema_takes_either(
     assert flag_object(inputs, view, []) == {"tags": value}
 
 
+def test_one_value_after_the_no_spelling_stays_a_list_of_one():
+    inputs = (
+        FlagInput(
+            "--tags",
+            "tags",
+            "str",
+            many=True,
+            bare_when_one=True,
+            negation="--no-tags",
+        ),
+    )
+    view = _view(("no_tags", True), ("tags", "a"))
+    assert flag_object(inputs, view, []) == {"tags": ["a"]}
+    assert flag_object(inputs, _view(("tags", "a")), []) == {"tags": "a"}
+
+
 def test_flag_object_leaves_out_what_was_not_typed():
     assert flag_object(INPUTS, _view(), []) == {}
 

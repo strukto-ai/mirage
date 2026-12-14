@@ -168,6 +168,9 @@ export function flagWords(
       continue
     }
     const values = flag.many && Array.isArray(value) ? value : [value]
+    if (flag.bareWhenOne && flag.negation !== null && Array.isArray(value) && value.length === 1) {
+      words.push(flag.negation)
+    }
     for (const item of values)
       words.push(...valued(flag.option, word(flag.kind, flag.option, item)))
   }

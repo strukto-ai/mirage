@@ -183,7 +183,12 @@ def flag_object(
             values = [_flag_value(flag.kind, word) for word in words]
         except ValueError as error:
             raise ValueError(f"{flag.option}: {error}") from None
-        listed = flag.many and not (flag.bare_when_one and len(values) == 1)
+        emptied = flag.negation is not None and flags.as_bool(
+            flag_kwarg_name(flag.negation)
+        )
+        listed = flag.many and not (
+            flag.bare_when_one and len(values) == 1 and not emptied
+        )
         arguments[flag.key] = values if listed else values[-1]
     return arguments
 

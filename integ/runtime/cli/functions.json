@@ -236,7 +236,7 @@
           "command": "orders quote --help",
           "expect": {
             "exit": 0,
-            "stdout": "usage: orders quote --weight WEIGHT [--service SERVICE] [-h]\n\nPrice a shipment.\n\noptions:\n  --weight WEIGHT    Kilograms. (required)\n  --service SERVICE  standard or express.\n  -h, --help         Show this help and exit\n",
+            "stdout": "usage: orders quote --weight WEIGHT [--service SERVICE] [-h]\n\nPrice a shipment.\n\noptions:\n  --weight WEIGHT    Kilograms. (required)\n  --service SERVICE  standard or express. (default: \"standard\")\n  -h, --help         Show this help and exit\n",
             "stderr": ""
           }
         },
@@ -406,7 +406,7 @@
     },
     {
       "id": "a_call_keeps_an_empty_list_and_a_null",
-      "note": "A list option has a --no- spelling that sends an empty list, and a JSON option takes null, so a call's [] and None reach the function as they were given rather than as an option left out. An argument JSON cannot hold is refused before the call runs.",
+      "note": "A list option has a --no- spelling that sends an empty list, and a JSON option takes null, so a call's [] and None reach the function as they were given rather than as an option left out. A one-item list for a parameter that takes a value or a list stays a list, while one --query on a line sends the value alone. An argument JSON cannot hold is refused before the call runs.",
       "world": {
         "machines": {
           "monty": {
@@ -420,7 +420,7 @@
         },
         "clis": {
           "orders": {
-            "functions": "def tags(labels: list[str]) -> int:\n    \"\"\"Count labels.\"\"\"\n    return len(labels)\n\n\ndef echo(meta: dict | None = None) -> dict:\n    \"\"\"Hand meta back.\"\"\"\n    return {\"meta\": meta}\n",
+            "functions": "def tags(labels: list[str]) -> int:\n    \"\"\"Count labels.\"\"\"\n    return len(labels)\n\n\ndef echo(meta: dict | None = None) -> dict:\n    \"\"\"Hand meta back.\"\"\"\n    return {\"meta\": meta}\n\n\ndef echo_query(query: str | list[str]) -> str | list[str]:\n    \"\"\"Hand a query, or several, back as given.\"\"\"\n    return query\n",
             "machine": "in_process"
           }
         }
@@ -505,6 +505,30 @@
             "stdout": "2\n",
             "stderr": ""
           }
+        },
+        {
+          "command": "python3 -c 'said = await mcp__orders__echo_query(query=[\"login\"])\nprint(said[\"content\"][0][\"text\"])'",
+          "expect": {
+            "exit": 0,
+            "stdout": "[\"login\"]\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -m -e 'const said = await tools.mcp__orders__echo_query({query: [\"login\"]}); text(said.content[0].text)'",
+          "expect": {
+            "exit": 0,
+            "stdout": "[\"login\"]\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "orders echo-query --query=login",
+          "expect": {
+            "exit": 0,
+            "stdout": "login\n",
+            "stderr": ""
+          }
         }
       ]
     },
@@ -547,6 +571,66 @@
           "expect": {
             "exit": 0,
             "stdout": "<c> helper\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "a_functions_file_is_read_as_python_reads_it",
+      "note": "A functions file is read with Python's own grammar: a Literal is a choice, typing.Optional takes null, a string annotation is the type it names, a literal default shows in --help, a lambda default with commas and a header split by a backslash read as Python reads them, and a docstring's escapes, joined strings and Arguments: section are read as Python and Google style read them.",
+      "world": {
+        "machines": {
+          "monty": {
+            "provider": "in_process",
+            "runtime": "monty"
+          }
+        },
+        "clis": {
+          "parcels": {
+            "functions": "import typing\nfrom typing import Literal\n\n\ndef ship(\n    weight: float,\n    service: Literal[\"standard\", \"express\"] = \"standard\",\n    insured: typing.Optional[int] = None,\n    note: \"str\" = \"none\",\n) -> str:\n    \"\"\"Ship a parcel.\n\n    Arguments:\n        weight: Kilograms.\n        service: How fast it goes.\n        insured: Insured value, if any.\n        note: A note for the courier.\n    \"\"\"\n    return f\"{service} {weight} {insured} {note}\"\n\n\ndef \\\n        pick(key=lambda a, b: a, count: int = 2) -> int:\n    \"Pick one,\\ttabbed, \" \"and joined.\"\n    return count\n",
+            "machine": "in_process"
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "parcels ship --help",
+          "expect": {
+            "exit": 0,
+            "stdout": "usage: parcels ship --weight WEIGHT [--service {standard,express}] [--insured INSURED] [--note NOTE] [-h]\n\nShip a parcel.\n\noptions:\n  --weight WEIGHT               Kilograms. (required)\n  --service {standard,express}  How fast it goes. (default: \"standard\")\n  --insured INSURED             Insured value, if any. (default: null)\n  --note NOTE                   A note for the courier. (default: \"none\")\n  -h, --help                    Show this help and exit\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "parcels ship --weight 2 --service express --insured 30",
+          "expect": {
+            "exit": 0,
+            "stdout": "express 2 30 none\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "parcels ship --weight 2 --service slow; echo \"exit $?\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "exit 2\n",
+            "stderr": "parcels ship: invalid argument 'slow' for '--service'\nValid arguments are:\n  - 'standard'\n  - 'express'\nTry 'parcels ship --help' for more information.\n"
+          }
+        },
+        {
+          "command": "parcels pick --help",
+          "expect": {
+            "exit": 0,
+            "stdout": "usage: parcels pick [--key JSON] [--count COUNT] [-h]\n\nPick one,       tabbed, and joined.\n\noptions:\n  --key JSON\n  --count COUNT  (default: 2)\n  -h, --help     Show this help and exit\n\nJSON options (schema):\n{\"--key\":{}}\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'said = await mcp__parcels__pick(count=5)\nprint(said[\"content\"][0][\"text\"])'",
+          "expect": {
+            "exit": 0,
+            "stdout": "5\n",
             "stderr": ""
           }
         }

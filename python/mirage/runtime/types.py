@@ -19,13 +19,13 @@ from typing import Any, Generic, Literal, Protocol, TypeAlias, TypeVar
 from mirage.execution.types import MachineName
 from mirage.io import IOResult, OpReport
 from mirage.io.types import ByteSource
+from mirage.runtime.constants import CODE_MODE
 from mirage.runtime.stored import StoredValues
 from mirage.types import FileStat, JsonValue, PathSpec
 
 # Whose code mode a program's functions answer as: what a call returns
 # and how one that fails says so.
 CodeMode = Literal["codex", "claude_code"]
-CODE_MODE: CodeMode = "codex"
 
 # One function a program may call: its one arguments object in, its
 # answer out.

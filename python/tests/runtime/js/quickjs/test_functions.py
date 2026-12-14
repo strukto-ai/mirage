@@ -157,14 +157,14 @@ async def test_a_stored_value_is_loaded_back_and_a_missing_one_is_none():
 
 @pytest.mark.asyncio
 async def test_a_lone_surrogate_is_stored_and_answered_escaped_as_javascript_does():
-    stored = StoredValues(room=8)
+    stored = StoredValues(room=11)
     assert await _asked('["store", "s", "\\ud800"]', stored) == {}
     loaded = await answer(FUNCTIONS, stored, b'["load", "s"]')
     assert loaded == b'{"value":"\\ud800"}'
     assert await _asked('["store", "s", "\\ud800\\ud800"]', stored) == {
         "error": {
             "name": "RangeError",
-            "message": "store: the stored values would pass 8 bytes",
+            "message": "store: the stored values would pass 11 bytes",
         }
     }
 

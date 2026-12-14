@@ -7,10 +7,12 @@ from mirage.context.session_context import (
     reset_caller,
     set_current_session,
 )
-from mirage.policy import VfsContext
+from mirage.machine.handle import MachineHandle
+from mirage.policy import Route, VfsContext
 from mirage.policy.builtin.output_cap import ALL_COMMANDS
 from mirage.runtime.python.local.runtime import LocalRuntime
 from mirage.runtime.python.monty import MontyRuntime
+from mirage.runtime.types import RunResult
 from mirage.types import Limit, PathSpec
 from mirage.vfs.disk import DiskVFS
 from mirage.workspace.files import Files
@@ -266,8 +268,7 @@ async def test_an_edit_list_with_one_bad_edit_writes_none(ops, workspace):
         [("/one.txt", "alpha", "gamma", False), ("/two.txt", "x", "y", False)]
     )
     assert twice == ToolResult(
-        "Error: edit 2 (/two.txt): string appears 2 times. "
-        "Pass replace_all=true",
+        "Error: edit 2 (/two.txt): string appears 2 times. Pass replace_all=true",
         True,
     )
     gone = await ops.batch_edit(
@@ -819,6 +820,44 @@ async def test_code_execute_runs_a_python_program_as_the_line_an_agent_types():
         await ws.close()
 
 
+class _Box(MachineHandle):
+    provider = "box"
+
+    async def connect(self) -> None:
+        return None
+
+    async def _exec_argv(self, argv, stdin, env, cwd, output, errors):
+        await output(f"{self.name}\n".encode())
+        return RunResult(exit_code=0)
+
+
+class _OnBox(Policy):
+    def pre_execute(self, ctx):
+        return Route(machine="box")
+
+
+@pytest.mark.asyncio
+async def test_a_route_policy_does_not_move_a_program_off_its_sandbox():
+    ws = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines={
+            "py": MontyRuntime(),
+            "box": _Box("box", {"captures": ["python3"]}),
+        },
+        policies=[_OnBox()],
+    )
+    try:
+        assert ws.code_machine("monty") == "py"
+        assert (await ws.shell("python3 -c 'print(1)'")).stdout == b"box\n"
+        said = await ws.tools.code_execute(
+            "monty", "store('k', 1)\nprint('py')"
+        )
+        assert (said.text, said.is_error) == ("py\n", False)
+    finally:
+        await ws.close()
+
+
 @pytest.mark.asyncio
 async def test_a_stored_value_reaches_a_later_program_of_the_same_session():
     ws = Workspace(
@@ -896,8 +935,7 @@ async def test_code_execute_names_a_runtime_its_workspace_does_not_run():
         )
         assert said.is_error
         assert said.text == (
-            "code_execute: runtime 'quickjs' is not one of this "
-            "workspace's: monty\n"
+            "code_execute: runtime 'quickjs' is not one of this workspace's: monty\n"
         )
     finally:
         await ws.close()

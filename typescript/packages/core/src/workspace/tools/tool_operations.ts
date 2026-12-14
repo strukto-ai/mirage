@@ -31,6 +31,7 @@ import type { MountEntry } from '../mount/mount.ts'
 import { DEV_PREFIX } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
 import type { ExecuteResult, SessionExecuteOptions } from '../workspace/types.ts'
+import { INTERPRETERS } from './constants.ts'
 import { FileVersionTracker } from './file_version.ts'
 import { decode, errorText, ioToStr, replaceText } from './io_text.ts'
 import { mediaOf, type WorkspaceMediaRead } from './read_file.ts'
@@ -53,6 +54,7 @@ export interface SessionLike {
   mounts(): readonly MountEntry[]
   readonly codeMode: CodeMode
   codeRuntimes(): readonly CodeRuntime[]
+  codeMachine(runtime: CodeRuntime): string
   shell(command: string, options?: SessionExecuteOptions): Promise<ExecuteResult>
   glob(pattern: string): Promise<string[]>
   loaded(): Promise<void>
@@ -171,12 +173,6 @@ export const TOOL_NAMES = [
   'glob',
   'code_execute',
 ] as const
-
-/** The command `code_execute` runs a program through on each sandbox. */
-export const INTERPRETERS: Readonly<Record<CodeRuntime, string>> = {
-  monty: 'python3',
-  quickjs: 'node',
-}
 
 /**
  * Whether a session may write anywhere: a mount it can see whose mode,
@@ -314,7 +310,9 @@ export class MirageToolOperations {
    * The program runs as the line an agent would type, `python3 -c` on Monty
    * or `node` on QuickJS, so the session's profile, the policies, the limits
    * and history treat it as that line, and each function it calls runs as
-   * its command's own line. JavaScript answers the way the workspace's code
+   * its command's own line. The line is placed on the sandbox's own machine,
+   * so a route policy cannot move it off the sandbox, while a policy that
+   * refuses or asks about it still does. JavaScript answers the way the workspace's code
    * mode does: `node -p` under `claude_code`, whose result is the program's
    * last expression beside what it logged, and a module under `codex`, which
    * prints with `text()`. A runtime the workspace does not run answers as a
@@ -340,7 +338,10 @@ export class MirageToolOperations {
         : this.session.codeMode === 'codex'
           ? [command, '-m', '-e', code]
           : [command, '-p', code]
-    return this.shell(shellJoin(words), signal)
+    const machine = this.session.codeMachine(runtime)
+    return ioResult(
+      await this.session.shell(shellJoin(words), { ...this.lineOptions(signal), machine }),
+    )
   }
 
   /** Read a file as line-numbered text; a relative path is taken under the session's cwd, spelled as given. */

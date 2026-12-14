@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+import logging
 from collections.abc import Mapping, Sequence
 from importlib.resources import files
 
@@ -22,6 +23,8 @@ from mirage.runtime.stored import StoredValues
 from mirage.runtime.types import CodeMode, FunctionCall
 from mirage.runtime.wasm.constants import HOST_FD
 from mirage.types import JsonValue
+
+logger = logging.getLogger(__name__)
 
 # The code mode globals a program gets, the `tools` object it calls its
 # functions on, the mode's output helpers and `store` and `load`, as a
@@ -77,7 +80,10 @@ async def answer(
     """
     try:
         asked = json.loads(request)
-    except ValueError:
+    except ValueError as error:
+        logger.debug(
+            "a program wrote its host a line that is no JSON: %s", error
+        )
         asked = None
     if not isinstance(asked, list) or not asked:
         return _failed("TypeError", "a request is a JSON list")
