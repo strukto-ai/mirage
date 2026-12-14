@@ -61,10 +61,10 @@ export function gitlinkLine(oid: string): Uint8Array {
   return encodeText(`Subproject commit ${oid}\n`)
 }
 
-/** Count a gitlink as the commit line the patch shows. */
+/** Count a gitlink's commit line without the worktree dirtiness marker. */
 async function blobData(repo: Repo, entry: TreeEntry | null): Promise<Uint8Array> {
   if (entry === null) return new Uint8Array(0)
-  if (entry.mode === GITLINK_MODE) return gitlinkLine(entry.oid)
+  if (entry.mode === GITLINK_MODE) return gitlinkLine(entry.oid.replace(/-dirty$/, ''))
   try {
     return await readBlobBytes(repo, entry.oid)
   } catch (err) {

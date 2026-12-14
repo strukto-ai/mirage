@@ -2,7 +2,7 @@ import { INT_VALUE } from '../../../spec/constants.ts'
 import type { FlagView } from '../../../spec/flag_view.ts'
 import { pairRenames, kindOf } from './changes.ts'
 import { combinedLines } from './combined.ts'
-import { TEMPLATE_KINDS, TERMINATED_KINDS, TREE_MODE } from './constants.ts'
+import { GITLINK_MODE, TEMPLATE_KINDS, TERMINATED_KINDS, TREE_MODE, UNMERGED } from './constants.ts'
 import { GitError, DiffFilterError, UsageError } from './errors.ts'
 import { pathspecSelects } from './pathspec.ts'
 import { commitHeader, type CommitDisplay, type CommitFacts, type Decorations } from './format.ts'
@@ -21,7 +21,6 @@ import { compareCodePoints } from '../../../../utils/sort.ts'
 
 const RENAME_SCORE = 50
 const MAX_CONTEXT = 2 ** 31 - 1
-const UNMERGED = 'U'
 const CHANGE_CLASSES = 'ACDMRTUXB'
 // What a combined diff's mode line starts with; `log --graph` prints that line
 // with no graph in front of it.
@@ -460,12 +459,15 @@ export async function renderChanges(
       )
     }
     if (flags.summary) for (const item of summaryLines(row, display, shown)) summaries.push(item)
-    if (flags.patch && flags.unmerged?.has(row.path) === true) {
+    if (!flags.patch) continue
+    const stages = flags.unmerged?.get(row.path)
+    if (stages?.[0] && stages[1]) {
       if (!combined.has(row.path)) {
         combined.add(row.path)
         patches.push(await unmergedPatch(repo, row.path, flags))
       }
-    } else if (flags.patch)
+    } else if (row.status === UNMERGED) patches.push(`* Unmerged path ${row.path}\n`)
+    else
       patches.push(
         await filePatch(
           repo,
@@ -500,6 +502,7 @@ export async function renderChanges(
 function unchanged(row: Change, stat: FileStat): boolean {
   return (
     row.status === 'M' &&
+    row.old?.mode !== GITLINK_MODE &&
     row.old?.mode === row.new?.mode &&
     !(stat.binary || stat.insertions || stat.deletions)
   )

@@ -445,8 +445,18 @@
       }
     },
     {
-      "id": "git_walk_cleanup",
+      "id": "git_walk_dirty_gitlink",
       "seq": 17600144,
+      "command": "(cd /repo/walk && git init -q -b main sub && echo base > sub/file && git -C sub add file && git -C sub -c user.name=A -c user.email=a@example.com commit -qm base && git add sub 2>/dev/null && echo change >> sub/file && git status -s -- sub && git diff --numstat --stat -- sub && git diff -w --quiet -- sub; echo $?; git diff -w --numstat --stat --exit-code -- sub)",
+      "expect": {
+        "exit": 1,
+        "stdout": "Am sub\n0\t0\tsub\n sub | 0\n 1 file changed, 0 insertions(+), 0 deletions(-)\n1\n0\t0\tsub\n sub | 0\n 1 file changed, 0 insertions(+), 0 deletions(-)\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_walk_cleanup",
+      "seq": 17600145,
       "command": "rm -rf /repo/walk",
       "expect": {
         "exit": 0,

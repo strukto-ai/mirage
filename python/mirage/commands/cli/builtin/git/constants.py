@@ -30,6 +30,7 @@ SYMLINK = 0o120000
 # an object this repository holds, so nothing about it is written into
 # the working tree; git only makes sure a directory stands at the name.
 GITLINK = 0o160000
+UNMERGED = "U"
 # A subtree, which git spells 40000 in a tree object and 040000 when it
 # prints one.
 TREE = 0o040000

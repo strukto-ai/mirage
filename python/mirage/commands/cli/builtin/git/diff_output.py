@@ -22,8 +22,10 @@ from dulwich.repo import BaseRepo
 from mirage.commands.cli.builtin.git.changes import pair_renames
 from mirage.commands.cli.builtin.git.combined import combined_lines
 from mirage.commands.cli.builtin.git.constants import (
+    GITLINK,
     TEMPLATE_KINDS,
     TERMINATED_KINDS,
+    UNMERGED,
 )
 from mirage.commands.cli.builtin.git.errors import (
     DiffFilterError,
@@ -81,7 +83,6 @@ CHANGE_CLASSES = "ACDMRTUXB"
 # What a combined diff's mode line starts with; ``log --graph`` prints
 # that line with no graph in front of it.
 COMBINED_MODE = "mode "
-UNMERGED = "U"
 
 
 @dataclass(frozen=True, slots=True)
@@ -638,11 +639,16 @@ def render_changes(
             numbers.append(f"{counts}\t{path}")
         if flags.summary:
             summaries.extend(_summary_lines(row, display, shown))
-        if flags.patch and row.path in flags.unmerged:
+        if not flags.patch:
+            continue
+        stages = flags.unmerged.get(row.path)
+        if stages and stages[0] and stages[1]:
             if row.path not in combined:
                 combined.add(row.path)
                 patches.append(_unmerged_patch(repo, row.path, flags))
-        elif flags.patch:
+        elif row.status == UNMERGED:
+            patches.append(b"* Unmerged path " + row.path + b"\n")
+        else:
             patches.append(
                 file_patch(
                     repo,
@@ -714,6 +720,7 @@ def _mode(entry: tuple[int, bytes] | None) -> int:
 def _unchanged(row: Change, stat: FileStat) -> bool:
     return (
         row.status == "M"
+        and _mode(row.old) != GITLINK
         and _mode(row.old) == _mode(row.new)
         and not (stat.binary or stat.insertions or stat.deletions)
     )

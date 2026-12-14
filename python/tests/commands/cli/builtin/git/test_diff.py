@@ -180,6 +180,34 @@ async def test_diff_files_on_a_conflict_matches_git(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("deleted_here", [False, True])
+@pytest.mark.parametrize("edited", [False, True])
+async def test_modify_delete_conflict_matches_git(
+    git_ws: Workspace, repo_path: Path, deleted_here: bool, edited: bool
+) -> None:
+    await native(repo_path, "checkout -q -b drop HEAD~1")
+    await native(repo_path, "rm -q a.txt")
+    await native(repo_path, "commit -q -m drop")
+    if not deleted_here:
+        await native(repo_path, "checkout -q main")
+    result = await native(
+        repo_path, "merge -q main" if deleted_here else "merge -q drop"
+    )
+    assert result.returncode == 1
+    if edited:
+        (repo_path / "a.txt").write_text(
+            "one changed\nadded \n", encoding="utf-8"
+        )
+    for command in (
+        "diff",
+        "diff-files -p",
+        "diff --check",
+        "diff --check --exit-code",
+    ):
+        await assert_matches_git(git_ws, repo_path, command)
+
+
+@pytest.mark.asyncio
 async def test_combined_whitespace_matches_git(git_ws, repo_path):
     await conflicted(repo_path)
     (repo_path / "a.txt").write_text("one  changed \n", encoding="utf-8")

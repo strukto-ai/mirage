@@ -71,7 +71,7 @@ def gitlink_line(sha: bytes) -> bytes:
 def _blob_data(
     store: BaseObjectStore, entry: tuple[int, bytes] | None
 ) -> bytes:
-    """Count a gitlink as the commit line the patch shows.
+    """Count a gitlink's commit line without the worktree dirtiness marker.
 
     Args:
         store (BaseObjectStore): the object database.
@@ -81,7 +81,7 @@ def _blob_data(
         return b""
     mode, sha = entry
     if mode == GITLINK:
-        return gitlink_line(sha)
+        return gitlink_line(sha.removesuffix(b"-dirty"))
     try:
         obj = store[ObjectID(sha)]
     except KeyError:

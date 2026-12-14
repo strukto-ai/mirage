@@ -211,6 +211,29 @@ describe('a merge stopped on a conflict', () => {
   })
 })
 
+it.each([
+  [false, false],
+  [false, true],
+  [true, false],
+  [true, true],
+])(
+  'matches a modify/delete conflict with local deletion %s and edit %s',
+  async (deletedHere, edited) => {
+    history()
+    native(['checkout', '-q', '-b', 'drop', 'HEAD~1'])
+    native(['rm', '-q', 'a.txt'])
+    native(['commit', '-q', '-m', 'drop'])
+    if (!deletedHere) native(['checkout', '-q', 'main'])
+    expect(native(['merge', '-q', deletedHere ? 'main' : 'drop'])[0]).toBe(1)
+    if (edited) writeFileSync(join(repoPath, 'a.txt'), 'one changed\nadded \n')
+    ws = await mounted()
+    for (const line of ['diff', 'diff-files -p', 'diff --check', 'diff --check --exit-code']) {
+      expect(await run(line)).toEqual(native(line.split(' ')))
+    }
+    await ws.close()
+  },
+)
+
 it('ignores spacing in combined hunks before and after committing a resolution', async () => {
   conflicted()
   writeFileSync(join(repoPath, 'a.txt'), 'one  changed \n')

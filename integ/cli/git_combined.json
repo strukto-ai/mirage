@@ -233,6 +233,17 @@
         "stdout": "",
         "stderr": ""
       }
+    },
+    {
+      "id": "git_combined_modify_delete_checks_only_worktree_edits",
+      "seq": 17200023,
+      "note": "Git update-index --index-info created the v2 index with the base blob at stage 1, ours at stage 2 and no stage 3. Mirage reads conflicted indexes but cannot create them through merge.",
+      "command": "(git init -q -b main /repo/conflicted && cd /repo/conflicted && echo base | git hash-object -w --stdin >/dev/null && printf 'ours \\n' > f && git add f && echo RElSQwAAAAIAAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACBpAAAAAAAAAAAAAAAAN+We5aleeRaGLglFzLRaASy5WpVEAFmAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgaQAAAAAAAAAAAAAAAAIesLeMx4pyaJvsPdCvCDzoR3hWCABZgBUUkVFAAAABgAtMSAwCsxS8kjq8XdMo7NEidvLckQiqr06 | base64 -d > .git/index && git diff && git diff --check; echo clean=$?; printf 'added \\n' >> f; git diff --check; echo edited=$?); rm -rf /repo/conflicted",
+      "expect": {
+        "exit": 0,
+        "stdout": "* Unmerged path f\nclean=0\nf:2: trailing whitespace.\n+added \nedited=2\n",
+        "stderr": ""
+      }
     }
   ]
 }
