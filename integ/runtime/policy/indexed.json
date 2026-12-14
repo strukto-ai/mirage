@@ -1069,6 +1069,24 @@
           }
         },
         {
+          "command": "dir -1R /db/d",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/d:\na.txt\nsub\n\n/db/d/sub:\nb.txt\nc.log\n",
+            "stderr": "",
+            "backend_counts": {"read_tree": 1, "tree_entries": 4, "readdir": 0, "read": 0}
+          }
+        },
+        {
+          "command": "vdir -1R /db/d",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/d:\na.txt\nsub\n\n/db/d/sub:\nb.txt\nc.log\n",
+            "stderr": "",
+            "backend_counts": {"read_tree": 1, "tree_entries": 4, "readdir": 0, "read": 0}
+          }
+        },
+        {
           "command": "ls -1 /db/d",
           "expect": {
             "exit": 0,
@@ -1084,6 +1102,15 @@
             "stdout": "/db/d\na.txt\nsub\nb.txt\n",
             "stderr": "",
             "backend_counts": {"read_tree": 1, "tree_entries": 4, "readdir": 0, "read": 0}
+          }
+        },
+        {
+          "command": "tree -il --noreport /db/d",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/d\na.txt\nsub\nb.txt\nc.log\n",
+            "stderr": "",
+            "backend_counts": {"read_tree": 0, "tree_entries": 0, "readdir": 2, "read": 0}
           }
         },
         {

@@ -15,14 +15,17 @@
 import { expect, it } from 'vitest'
 
 import { stderrStr, stdoutStr } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
+import { Stage, StagedRoom } from '../../cache/staged/stage.ts'
 import { genericReading } from '../../commands/builtin/generic_bind/factory.ts'
 import { SessionProfile } from '../../policy/profile.ts'
-import { setCurrentSession } from '../../context/session_context.ts'
+import { bindCaller, currentCaller, setCurrentSession } from '../../context/session_context.ts'
 import { recordingScope } from '../../observe/context.ts'
+import { FileDescription } from '../../shell/descriptors.ts'
 import {
   FileChangeKind,
   type FileEntry,
   FileEvent,
+  type FileRead,
   FileStat,
   FileType,
   MountMode,
@@ -307,6 +310,202 @@ it('respects the command’s own stream', async () => {
     const result = await ws.shell('grep -ri apple /db')
     expect(stdoutStr(result)).toBe('/db/a:apple rendered\n')
     expect(mount.searches).toBe(0)
+  } finally {
+    await ws.close()
+  }
+})
+
+it('disables pruning and inline reads after invalid index keys', async () => {
+  const mount = new IndexedRAM([
+    hit('/db/a', 'a'),
+    hit('/db/other', '../other'),
+    hit('/db/b', 'b\0'),
+  ])
+  const ws = new Workspace({ '/db': mount })
+  try {
+    await setCurrentSession(new SessionState({ sessionId: 'search' }), async () => {
+      const batch = await search(ws, '/db')
+      expect(batch.paths).toEqual(new Set(['/db/a']))
+      expect(batch.coversTree).toBe(false)
+      expect(batch.candidatesCurrent(PathSpec.fromStrPath('/db/b'))).toBe(false)
+      await expect(batch.read(PathSpec.fromStrPath('/db/a'))).resolves.toBeNull()
+    })
+  } finally {
+    await ws.close()
+  }
+})
+
+it('never serves a link loop or an oversized body', async () => {
+  const a = PathSpec.fromStrPath('/db/a')
+  const mount = new IndexedRAM([
+    hit('/db/loop', 'loop'),
+    { path: PathSpec.fromStrPath('/db/a', 'a'), content: new Uint8Array(1025) },
+    hit('/db/b', 'b'),
+  ])
+  const ws = new Workspace({ '/db': [mount, MountMode.WRITE] })
+  try {
+    await setCurrentSession(new SessionState({ sessionId: 'search' }), async () => {
+      await ws.vfs.symlink('/db/loop', '/db/loop')
+      const batch = await search(ws, '/db')
+      expect(batch.paths).toEqual(new Set(['/db/a', '/db/b']))
+      expect(batch.coversTree).toBe(false)
+      await expect(batch.read(a)).resolves.toBeNull()
+      await expect(batch.stat(a)).resolves.toBeNull()
+      await expect(batch.read(PathSpec.fromStrPath('/db/b'))).resolves.toEqual(encode('apple'))
+    })
+  } finally {
+    await ws.close()
+  }
+})
+
+it('gives pending outputs precedence over indexed bytes', async () => {
+  const keys = ['a', 'b', 'c', 'd']
+  const [a, b, c, d] = keys.map((key) => PathSpec.fromStrPath('/db/' + key)) as [
+    PathSpec,
+    PathSpec,
+    PathSpec,
+    PathSpec,
+  ]
+  const ws = new Workspace({ '/db': new IndexedRAM(keys.map((key) => hit('/db/' + key, key))) })
+  try {
+    await setCurrentSession(new SessionState({ sessionId: 'search' }), async () => {
+      const batch = await search(ws, '/db')
+      expect(batch.coversTree).toBe(true)
+      const stage = new Stage(new StagedRoom(1 << 20))
+      stage.hold(a, '/db/', encode('pending'), null)
+      await bindCaller({ ...currentCaller(), stage }, async () => {
+        expect(batch.coversTree).toBe(false)
+        await expect(batch.read(a)).resolves.toBeNull()
+        await expect(batch.read(b)).resolves.toEqual(encode('apple'))
+      })
+      await bindCaller(
+        {
+          ...currentCaller(),
+          outputFile: b.virtual,
+          streamed: [[new FileDescription(c), () => Promise.reject(new Error('unexpected flush'))]],
+        },
+        async () => {
+          expect(batch.coversTree).toBe(false)
+          await expect(batch.read(b)).resolves.toBeNull()
+          await expect(batch.read(c)).resolves.toBeNull()
+          await expect(batch.read(d)).resolves.toEqual(encode('apple'))
+        },
+      )
+    })
+  } finally {
+    await ws.close()
+  }
+})
+
+class BatchRAM extends RAMVFS {
+  readonly groups: string[][] = []
+
+  override async *readMany(paths: readonly PathSpec[]): AsyncIterable<FileRead> {
+    this.groups.push(paths.map((p) => p.virtual))
+    for (const path of paths) {
+      await Promise.resolve()
+      if (path.vfsPath === 'bad') throw new TypeError('invalid batch')
+      yield { path: PathSpec.fromStrPath(path.virtual, 'wrong'), data: encode('wrong') }
+      yield { path, data: encode('apple') }
+    }
+  }
+}
+
+it('admits only safe names to a batch and rechecks policy', async () => {
+  const mount = new BatchRAM()
+  const ws = new Workspace({ '/db': mount, '/other': new RAMVFS() })
+  const a = PathSpec.fromStrPath('/db/a')
+  const pinned = PathSpec.fromStrPath('/db/pinned')
+  try {
+    await setCurrentSession(new SessionState({ sessionId: 'read' }), async () => {
+      ws.namespace.mountFor('/db').revisions.set(pinned.virtual, 'v1')
+      const offered = await ws.dispatch('read_many', a.virtual, [], {
+        paths: [a, pinned, PathSpec.fromStrPath('/db/d/'), PathSpec.fromStrPath('/other/b')],
+      })
+      if (!(offered instanceof FileBatch)) throw new Error('expected a read batch')
+      expect(offered.paths).toEqual(new Set([a.virtual]))
+      await expect(offered.read(a)).resolves.toEqual(encode('apple'))
+      expect(offered.coversTree).toBe(false)
+      await expect(ws.dispatch('read_many', pinned.virtual)).resolves.toBeNull()
+      ws.policies.add({ postVfs: () => Promise.resolve(null) })
+      await expect(offered.read(a)).resolves.toBeNull()
+      await expect(ws.dispatch('read_many', a.virtual)).resolves.toBeNull()
+      expect(mount.groups).toEqual([[a.virtual]])
+    })
+  } finally {
+    await ws.close()
+  }
+})
+
+it('handles unsupported mounts and surfaces backend bugs', async () => {
+  const ws = new Workspace({ '/db': new BatchRAM(), '/other': new RAMVFS() })
+  try {
+    await expect(ws.dispatch('read_many', '/other/a')).resolves.toBeNull()
+    await expect(
+      ws.dispatch('search_files', '/other/a', [], { texts: ['apple'] }),
+    ).resolves.toBeNull()
+    await expect(ws.dispatch('read_many', '/db/bad')).rejects.toThrow('invalid batch')
+  } finally {
+    await ws.close()
+  }
+})
+
+it('prefers the cached body over new index data', async () => {
+  const mount = new IndexedRAM([hit('/db/a', 'a')])
+  Object.assign(mount, { cachesReads: true })
+  mount.store.files.set('/a', encode('saved'))
+  const ws = new Workspace({ '/db': mount }, { cache: {} })
+  const path = PathSpec.fromStrPath('/db/a')
+  try {
+    await setCurrentSession(new SessionState({ sessionId: 'search' }), async () => {
+      await expect(ws.vfs.read(path.virtual)).resolves.toEqual(encode('saved'))
+      const batch = await search(ws, '/db')
+      expect(batch.coversTree).toBe(false)
+      await expect(batch.read(path)).resolves.toBeNull()
+      await expect(ws.vfs.read(path.virtual)).resolves.toEqual(encode('saved'))
+    })
+  } finally {
+    await ws.close()
+  }
+})
+
+it('disables legacy index misses for a pinned revision', async () => {
+  class LegacyIndex extends RAMVFS {
+    override filesContaining(): Promise<PathSpec[]> {
+      return Promise.resolve([])
+    }
+  }
+  const ws = new Workspace({ '/db': new LegacyIndex() })
+  const candidates = () =>
+    ws.dispatch('files_containing', '/db', ['apple'], {
+      whole_word: false,
+      ignore_case: false,
+    })
+  try {
+    await expect(candidates()).resolves.toEqual([])
+    ws.namespace.mountFor('/db').revisions.set('/db/pinned', 'v1')
+    await expect(candidates()).resolves.toBeNull()
+  } finally {
+    await ws.close()
+  }
+})
+
+it('skips staged files before requesting a batch from the root mount', async () => {
+  const mount = new BatchRAM()
+  const ws = new Workspace({ '/': mount })
+  const a = PathSpec.fromStrPath('/a')
+  const b = PathSpec.fromStrPath('/b')
+  const stage = new Stage(new StagedRoom(1 << 20))
+  stage.hold(a, '/', encode('pending'), null)
+  const session = new SessionState({ sessionId: 'read' })
+  try {
+    await bindCaller({ ...currentCaller(), stage, session }, async () => {
+      const batch = await ws.dispatch('read_many', a.virtual, [], { paths: [b] })
+      if (!(batch instanceof FileBatch)) throw new Error('expected a read batch')
+      expect(mount.groups).toEqual([[b.virtual]])
+      await expect(batch.read(a)).resolves.toBeNull()
+      await expect(batch.read(b)).resolves.toEqual(encode('apple'))
+    })
   } finally {
     await ws.close()
   }

@@ -12,20 +12,29 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 
+from mirage.cache.file.config import CacheConfig
+from mirage.cache.staged.stage import Stage, StagedRoom
 from mirage.commands.builtin.generic_bind.factory import generic_reading
-from mirage.context import reset_caller, set_current_session
+from mirage.context import (
+    bind_caller,
+    current_caller,
+    reset_caller,
+    set_current_session,
+)
 from mirage.observe.context import RecordingScope
 from mirage.policy import Policy, VfsResultContext
+from mirage.shell.descriptors import FileDescription
 from mirage.types import (
     FileChangeKind,
     FileEntry,
     FileEvent,
+    FileRead,
     FileStat,
     FileType,
     HiddenPaths,
@@ -90,7 +99,7 @@ async def search(ws: Workspace, scope: str) -> FileBatch:
 
 
 @pytest.mark.asyncio
-async def test_search_batch_accepts_only_admitted_fresh_entries():
+async def test_search_batch_accepts_only_admitted_fresh_entries() -> None:
     mount = IndexedRAM(
         [
             hit("/scope/a", "scope/a", revision="v1"),
@@ -137,7 +146,7 @@ async def test_search_batch_accepts_only_admitted_fresh_entries():
 
 
 @pytest.mark.asyncio
-async def test_search_batch_filters_scope_owner_and_visibility():
+async def test_search_batch_filters_scope_owner_and_visibility() -> None:
     mount = IndexedRAM(
         [
             hit("/db/scope/other", "scope/a"),
@@ -284,7 +293,7 @@ async def test_search_observes_writes_during_candidate_collection(
 @pytest.mark.asyncio
 async def test_search_leaves_denied_reads_to_the_walk() -> None:
     mount = IndexedRAM([hit("/db/a", "a")])
-    mount._store.files.update({"/a": b"apple\n", "/b": b"other\n"})
+    mount._store.files.set_many([("/a", b"apple\n"), ("/b", b"other\n")])
     ws = Workspace({"/db": mount})
     try:
         session = ws.create_session(
@@ -327,4 +336,239 @@ async def test_search_respects_the_commands_own_stream() -> None:
         assert await result.stdout_str() == "/db/a:apple rendered\n"
         assert mount.searches == 0
     finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_bad_index_keys_disable_pruning_and_inline_reads() -> None:
+    mount = IndexedRAM(
+        [hit("/db/a", "a"), hit("/db/other", "../other"), hit("/db/b", "b\0")]
+    )
+    ws = Workspace({"/db": mount})
+    token = set_current_session(SessionState(session_id="search"))
+    try:
+        batch = await search(ws, "/db")
+        assert batch.paths == {"/db/a"}
+        assert not batch.covers_tree
+        assert not batch.candidates_current(PathSpec.from_str_path("/db/b"))
+        assert await batch.read(PathSpec.from_str_path("/db/a")) is None
+    finally:
+        reset_caller(token)
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_search_never_serves_a_link_loop_or_an_oversized_body() -> None:
+    a = PathSpec.from_str_path("/db/a")
+    mount = IndexedRAM(
+        [
+            hit("/db/loop", "loop"),
+            FileEntry(
+                PathSpec.from_str_path("/db/a", "a"), content=b"a" * 1025
+            ),
+            hit("/db/b", "b"),
+        ]
+    )
+    ws = Workspace({"/db": (mount, MountMode.WRITE)})
+    token = set_current_session(SessionState(session_id="search"))
+    try:
+        await ws.vfs.symlink("/db/loop", "/db/loop")
+        batch = await search(ws, "/db")
+        assert batch.paths == {"/db/a", "/db/b"}
+        assert not batch.covers_tree
+        assert await batch.read(a) is None
+        assert await batch.stat(a) is None
+        assert await batch.read(PathSpec.from_str_path("/db/b")) == b"apple"
+    finally:
+        reset_caller(token)
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_pending_outputs_override_indexed_bytes() -> None:
+    paths = [PathSpec.from_str_path(f"/db/{key}") for key in "abcd"]
+    ws = Workspace(
+        {"/db": IndexedRAM([hit(f"/db/{key}", key) for key in "abcd"])}
+    )
+    token = set_current_session(SessionState(session_id="search"))
+
+    async def flush() -> None:
+        raise AssertionError(f"unexpected flush of {paths[2].virtual}")
+
+    try:
+        batch = await search(ws, "/db")
+        assert batch.covers_tree
+        stage = Stage(StagedRoom(1 << 20))
+        stage.hold(paths[0], "/db/", b"pending", None)
+        staged = bind_caller(current_caller().changed({"stage": stage}))
+        try:
+            assert not batch.covers_tree
+            assert await batch.read(paths[0]) is None
+            assert await batch.read(paths[1]) == b"apple"
+        finally:
+            reset_caller(staged)
+        redirected = bind_caller(
+            current_caller().changed(
+                {
+                    "output_file": paths[1].virtual,
+                    "streamed": ((FileDescription(paths[2]), flush),),
+                }
+            )
+        )
+        try:
+            assert not batch.covers_tree
+            assert await batch.read(paths[1]) is None
+            assert await batch.read(paths[2]) is None
+            assert await batch.read(paths[3]) == b"apple"
+        finally:
+            reset_caller(redirected)
+    finally:
+        reset_caller(token)
+        await ws.close()
+
+
+class BatchRAM(RAMVFS):
+    def __init__(self) -> None:
+        super().__init__()
+        self.groups: list[list[str]] = []
+
+    async def read_many(
+        self, paths: Sequence[PathSpec], **kwargs: Any
+    ) -> AsyncIterator[FileRead]:
+        self.groups.append([p.virtual for p in paths])
+        for path in paths:
+            if path.vfs_path == "bad":
+                raise ValueError("invalid batch")
+            yield FileRead(
+                PathSpec.from_str_path(path.virtual, "wrong"), b"wrong"
+            )
+            yield FileRead(path, b"apple")
+
+
+@pytest.mark.asyncio
+async def test_batch_admits_only_safe_names_and_rechecks_policy() -> None:
+    mount = BatchRAM()
+    ws = Workspace({"/db": mount, "/other": RAMVFS()})
+    token = set_current_session(SessionState(session_id="read"))
+    a = PathSpec.from_str_path("/db/a")
+    pinned = PathSpec.from_str_path("/db/pinned")
+
+    class InspectReads(Policy):
+        async def post_vfs(self, ctx: VfsResultContext) -> None:
+            return None
+
+    try:
+        ws._registry.mount_for("/db").revisions[pinned.virtual] = "v1"
+        offered, _ = await ws.dispatch(
+            "read_many",
+            a,
+            paths=[
+                a,
+                pinned,
+                PathSpec.from_str_path("/db/d/"),
+                PathSpec.from_str_path("/other/b"),
+            ],
+        )
+        assert isinstance(offered, FileBatch)
+        assert offered.paths == {a.virtual}
+        assert await offered.read(a) == b"apple"
+        assert not offered.covers_tree
+        assert (await ws.dispatch("read_many", pinned))[0] is None
+        ws.policies.add(InspectReads())
+        assert await offered.read(a) is None
+        assert (await ws.dispatch("read_many", a))[0] is None
+        assert mount.groups == [[a.virtual]]
+    finally:
+        reset_caller(token)
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_batch_declines_or_raises() -> None:
+    ws = Workspace({"/db": BatchRAM(), "/other": RAMVFS()})
+    try:
+        path = PathSpec.from_str_path("/other/a")
+        assert (await ws.dispatch("read_many", path))[0] is None
+        result, _ = await ws.dispatch("search_files", path, texts=("apple",))
+        assert result is None
+        with pytest.raises(ValueError, match="invalid batch"):
+            await ws.dispatch("read_many", PathSpec.from_str_path("/db/bad"))
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_cached_body_takes_precedence_over_new_index_data() -> None:
+    mount = IndexedRAM([hit("/db/a", "a")])
+    mount.caches_reads = True
+    mount._store.files["/a"] = b"saved"
+    ws = Workspace({"/db": mount}, cache=CacheConfig())
+    token = set_current_session(SessionState(session_id="search"))
+    path = PathSpec.from_str_path("/db/a")
+    try:
+        assert await ws.vfs.read(path) == b"saved"
+        batch = await search(ws, "/db")
+        assert not batch.covers_tree
+        assert await batch.read(path) is None
+        assert await ws.vfs.read(path) == b"saved"
+    finally:
+        reset_caller(token)
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_pinned_revision_disables_legacy_index_misses() -> None:
+    class LegacyIndex(RAMVFS):
+        async def files_containing(
+            self,
+            path: PathSpec,
+            text: str,
+            *,
+            whole_word: bool,
+            ignore_case: bool,
+        ) -> list[PathSpec]:
+            return []
+
+    ws = Workspace({"/db": LegacyIndex()})
+    scope = PathSpec.from_str_path("/db")
+
+    async def candidates() -> list[PathSpec] | None:
+        result, _ = await ws.dispatch(
+            "files_containing",
+            scope,
+            text="apple",
+            whole_word=False,
+            ignore_case=False,
+        )
+        assert result is None or isinstance(result, list)
+        return result
+
+    try:
+        assert await candidates() == []
+        ws._registry.mount_for("/db").revisions["/db/pinned"] = "v1"
+        assert await candidates() is None
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_root_batch_skips_staged_files_before_backend_io() -> None:
+    mount = BatchRAM()
+    ws = Workspace({"/": mount})
+    a = PathSpec.from_str_path("/a")
+    b = PathSpec.from_str_path("/b")
+    stage = Stage(StagedRoom(1 << 20))
+    stage.hold(a, "/", b"pending", None)
+    session = SessionState(session_id="read")
+    token = bind_caller(
+        current_caller().changed({"stage": stage, "session": session})
+    )
+    try:
+        batch, _ = await ws.dispatch("read_many", a, paths=[b])
+        assert isinstance(batch, FileBatch)
+        assert mount.groups == [[b.virtual]]
+        assert await batch.read(a) is None
+        assert await batch.read(b) == b"apple"
+    finally:
+        reset_caller(token)
         await ws.close()

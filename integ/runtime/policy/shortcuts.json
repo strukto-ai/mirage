@@ -1952,6 +1952,33 @@
           }
         },
         {
+          "command": "cksum -a md5 /data/a",
+          "expect": {
+            "exit": 0,
+            "stdout": "MD5 (/data/a) = 900150983cd24fb0d6963f7d28e17f72\n",
+            "stderr": "",
+            "backend_counts": {"checksum": 1, "read": 0}
+          }
+        },
+        {
+          "command": "cksum -a md5 --base64 /data/a",
+          "expect": {
+            "exit": 0,
+            "stdout": "MD5 (/data/a) = kAFQmDzST7DWlj99KOF/cg==\n",
+            "stderr": "",
+            "backend_counts": {"checksum": 0, "read": 1}
+          }
+        },
+        {
+          "command": "cksum -a md5 --raw /data/a | wc -c",
+          "expect": {
+            "exit": 0,
+            "stdout": "16\n",
+            "stderr": "",
+            "backend_counts": {"checksum": 0, "read": 1}
+          }
+        },
+        {
           "command": "cksum -a sha256 /data/a",
           "expect": {
             "exit": 0,
