@@ -7,8 +7,7 @@ icon: list-ol
 
 ## `read_many`
 
-For `head -n 3 a b`, fetch both previews in one request. You can return
-`b` first. Mirage adds the headers and prints the files in command order.
+Return files in any order. Mirage handles ordering and headers.
 
 | Command | Bytes to return for each path |
 | --- | --- |
@@ -16,12 +15,11 @@ For `head -n 3 a b`, fetch both previews in one request. You can return
 | `head -n 3 a b` | First three lines (`first_lines=3`) |
 | `tail -n 5 a b` | Last five lines (`last_lines=5`) |
 
-Yield one `FileRead` per regular file. Use the original `path` and put
-the requested bytes in `data`. Optional `stat` describes the whole file.
+Yield `FileRead(path, data)` for each regular file. Optional `stat`
+describes the whole file, even for previews.
 
 <Accordion title="Python and TypeScript example">
-  Add `read_many` (`readMany`) to your `BaseVFS` subclass. This store returns
-  a map of filenames to bytes and accepts an optional line count.
+  This store returns a map of filenames to bytes.
 
   <Tabs>
     <Tab title="Python" icon="/images/python-logo.svg">
@@ -67,13 +65,10 @@ the requested bytes in `data`. Optional `stat` describes the whole file.
   </Tabs>
 </Accordion>
 
-Omit a path to let Mirage read it normally and report any error. Return
-empty bytes for an empty file. To decline the entire request, return
-`None` (`null` in TypeScript) before starting the stream.
+Omit a path for normal reads and errors. Use empty bytes for an empty
+file. Return `None` (`null`) before streaming to decline the batch.
 
 ## One file
-
-If your service handles one file at a time, pick the method it supports.
 
 | Command | Python | TypeScript |
 | --- | --- | --- |
@@ -82,20 +77,17 @@ If your service handles one file at a time, pick the method it supports.
 | `wc -l` | `line_count(path)` | `lineCount(path)` |
 | `tail -f` | `follow` | `follow` |
 
-For `head` and `tail`, return the requested lines as bytes. Preserve line
-endings and include a final line even if it has no newline. For `wc -l`,
-count only newline bytes. A file containing `a\nb` has two lines for
-`head` and a count of one for `wc -l`.
+Preserve line endings. `head` and `tail` count a final unterminated line.
+`wc -l` counts only newlines, so `a\nb` counts as one.
 
 <Accordion title="Which flags change the read?">
   - `head` and `tail` default to 10 lines. Byte counts (`-c`), NUL delimiters
     (`-z`), `head -n -N` and `tail -n +N` skip line previews.
   - `wc -c` asks for sizes. `wc -l` prefers `line_count`. Standard input
     and `wc --files0-from` skip `read_many`.
-  - `tail -f` on one file asks `follow(path, n, interval)` for the last `n` lines, then each
-    new line in order. With `-n 0`, send only new lines. A polling service
-    checks every `interval` seconds (default 1). If the stream ends,
-    `tail` exits 1.
+  - `follow(path, n, interval)` streams the last `n` lines, then new lines.
+    `-n 0` skips old lines. Poll every `interval` seconds (default 1).
+    If the stream ends, `tail -f` exits 1.
   - `tail -F`, `--follow=name`, `-f -c`, `-f -n +N` and following multiple
     files use polling.
 </Accordion>

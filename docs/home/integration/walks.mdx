@@ -11,8 +11,8 @@ icon: folder-tree
 find /notes -name '*.md'
 ```
 
-Return every file and folder below `/notes`. Mirage applies the name
-filter. If the only file is `guides/start.md`, include its parent too.
+Return every descendant, including folders. Use relative paths as keys
+and `FileStat` as values. Mirage applies `-name`.
 
 | Key | `FileStat.name` | Type |
 | --- | --- | --- |
@@ -20,8 +20,7 @@ filter. If the only file is `guides/start.md`, include its parent too.
 | `guides/start.md` | `start.md` | File |
 
 <Accordion title="Python and TypeScript example">
-  Add `read_tree` (`readTree`) to your `BaseVFS` subclass. This store returns
-  all descendants with their relative paths and metadata.
+  The store returns the full tree below the requested folder.
 
   <Tabs>
     <Tab title="Python" icon="/images/python-logo.svg">
@@ -53,30 +52,22 @@ filter. If the only file is `guides/start.md`, include its parent too.
   </Tabs>
 </Accordion>
 
-Use paths relative to the requested folder as keys and the `FileStat`
-from `stat` as each value. Omit the requested folder itself.
-
-Return an empty mapping for an empty folder. Return `None` (`null` in
-TypeScript) to let Mirage call `readdir` for each folder. If the directory
-cannot be listed, raise the same error as `readdir`.
+An empty mapping means an empty directory. Return `None` (`null`) for
+per-folder listings. Report listing errors just as `readdir` does.
 
 ## Which commands use the tree?
 
-- `du`, `ls -R`, `tree` and recursive searches can reuse the same listing.
-- `find -type`, `-name` and `-size` use the metadata. A depth limit such as
-  `find -maxdepth 1`, `tree -L 1` or `rg --max-depth 1` uses `readdir`.
-- `zip -r` and `tar -c` use the tree to select entries. Mirage applies
-  exclusions such as `zip -x`, stops at nested mounts and reads the selected
-  files to build the archive. Plain `zip` and `tar --no-recursion` skip the tree.
-- `cp -r` within a mount can use the tree when the VFS implements `copy`.
-  A copy across mounts lists each folder.
+- `find`, `du`, `ls -R`, `tree` and recursive searches can share this listing.
+  Depth limits (`find -maxdepth`, `tree -L`, `rg --max-depth`) use `readdir`.
+- `zip -r` and `tar -c` select entries from the tree, stop at nested mounts
+  and read the selected files. Mirage handles `zip -x`. Plain `zip` and
+  `tar --no-recursion` skip the tree.
+- `cp -r` can use the tree within one mount if the VFS implements `copy`.
+  Cross-mount copies list each folder.
 
 <Accordion title="What if the directory is too large?">
-  An override can accept `limit` in Python or `handed.limit` in TypeScript.
-  This is one more than the remaining [walk limit](/home/integration/search#walk_limit),
-  so Mirage can detect overflow. An uncapped walk has no limit.
-
-  If the tree is larger, decline the request. If `readdir` returns only
-  part of a folder, mark its `DirListing` as `partial` so Mirage won't
-  cache it as a complete listing.
+  `limit` (`handed.limit`) is one past the remaining
+  [walk limit](/home/integration/search#walk_limit). Decline if the tree
+  is larger. Mark incomplete `readdir` results as `partial` in `DirListing`
+  so Mirage won't cache them as complete.
 </Accordion>

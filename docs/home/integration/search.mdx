@@ -11,17 +11,14 @@ icon: magnifying-glass
 rg -i 'invoice|receipt' /notes
 ```
 
-Query your index once for **either** word under `/notes`. Return every
-possible match, in any order. Mirage checks each file against the original
-pattern and prints results in traversal order.
+Query `/notes` once for **either** word. Yield a `FileEntry` with the mounted
+`path` of each possible match. Mirage checks and orders the results.
 
-If the index is stale or only returns the top results, return `None`
-(`null` in TypeScript) before streaming. An empty stream means no matches.
+Return `None` (`null`) before streaming if the index is stale or incomplete.
+An empty stream means no matches.
 
 <Accordion title="Python and TypeScript example">
-  This index searches UTF-8 notes by substring, supports Unicode case
-  folding and returns mount-relative keys. Add `search_files` (`searchFiles`)
-  to your `BaseVFS` subclass.
+  This UTF-8 index returns mount-relative keys and supports Unicode case folding.
 
   <Tabs>
     <Tab title="Python" icon="/images/python-logo.svg">
@@ -73,71 +70,62 @@ If the index is stale or only returns the top results, return `None`
     </Tab>
   </Tabs>
 
-  To decline some requests, use a method that returns an async iterator
-  or `None` (`null`). A generator that yields nothing reports zero matches.
+  To support fallback, return an async iterator or `None` (`null`)
+  from `search_files` (`searchFiles`).
 
   For a complete SQLite example, see the [Python](https://github.com/strukto-ai/mirage/blob/main/python/tests/commands/builtin/generic_bind/test_search_files.py)
   and [TypeScript](https://github.com/strukto-ai/mirage/blob/main/typescript/packages/core/src/commands/builtin/generic_bind/search_files.test.ts)
   integration tests.
 </Accordion>
 
-Yield a `FileEntry` with the mounted `path`. Include `stat` or complete
-`content` bytes to save another request. Keep total content within
-`inline_bytes` (`inlineBytes`) and continue sending paths after that.
-If the query fails midstream, raise the error.
+Include `stat` or complete `content` bytes to save a request. After
+`inline_bytes` (`inlineBytes`), keep sending paths. Raise on cursor failure.
 
 <Accordion title="Can my index answer this query?">
-  - `texts` contains literal alternatives. Extra files cost a check.
-    A missing file can hide a match.
-  - With `whole_word` (`wholeWord`, `-w`), a word index or a substring index works.
-    Without it, `invoice` must also find `invoices`.
-  - With `ignore_case` (`ignoreCase`, `-i`), include all Unicode case variants, including
-    `ſ` for `s` and `K` for `k`. Include files that `rg` can decode, such
-    as UTF-16 text with a byte-order mark, or decline.
-  - For queries that need every file, such as `grep -rv` or `rg --stats`,
-    Mirage skips the index. It also scans when it can't extract a safe literal.
+  - Match any literal in `texts`. Extra files are safe. Missing files hide matches.
+  - `whole_word` (`wholeWord`, `-w`) allows a word index. Otherwise `invoice`
+    must also find `invoices`.
+  - `ignore_case` (`ignoreCase`, `-i`) includes Unicode variants such as `ſ`
+    and `K`. Include text `rg` can decode, such as UTF-16 with a byte-order
+    mark, or decline.
+  - Mirage skips the index for `grep -rv`, `rg --stats` and patterns
+    without a safe literal.
 </Accordion>
 
 <Accordion title="Can I skip the directory listing too?">
-  By default Mirage still walks the tree to apply traversal rules. Set
-  `search_covers_tree = True` (`searchCoversTree = true`) only if the
-  index covers every regular file and skipping other paths preserves
-  ordering, ignore rules and access errors.
+  Set `search_covers_tree = True` (`searchCoversTree = true`) only if the
+  index covers every regular file and preserves ordering, ignore rules
+  and access errors. You can supply parent directories with `stat` only.
 
-  Mirage can then skip the listing for a single explicit directory.
-  You can include parent directories with `stat` and no `content`.
-  Filters, policies or nested mounts may still require a walk.
+  Mirage may then skip listing a single explicit directory. Filters,
+  policies or nested mounts can still require a walk.
 </Accordion>
 
 ## Other ways to search
 
 ### `files_containing`
 
-Use `files_containing` (`filesContaining`) when your index accepts one
-literal at a time. Return a list of mounted paths for `grep -r`, `rg` or
-`git grep`. Mirage can ask once per term, with the same word and case flags.
-Use `searchable` to restrict
-the index to the mount-relative globs it covers.
+For one literal at a time, return mounted paths for `grep -r`, `rg` or
+`git grep`. Use `searchable` to limit coverage to specific globs.
 
-See the [Python](/python/vfs/new#search-s3-with-elasticsearch) and
-[TypeScript](/typescript/vfs/new#search-s3-with-elasticsearch) examples for
-an S3 bucket indexed by Elasticsearch.
+See `files_containing` and `filesContaining` with Elasticsearch in
+[Python](/python/vfs/new#search-s3-with-elasticsearch) or
+[TypeScript](/typescript/vfs/new#search-s3-with-elasticsearch).
 
 ### `lines_containing`
 
-For `grep invoice rows.jsonl`, query the rows of one file with
-`lines_containing` (`linesContaining`). Return candidate lines in file
-order as bytes or a stream, preserving line endings. Decline for files
-that may contain NUL bytes. Options such as `-n` or `-C` can require
-a full read to recover line numbers or context.
+For `grep invoice rows.jsonl`, `lines_containing` (`linesContaining`)
+returns or streams candidate lines as bytes. Preserve order and line endings.
+Decline for possible NUL bytes. Line numbers (`-n`) and context (`-C`)
+may require a full read.
 
 ## `walk_limit`
 
-A recursive search counts files it checks. A listing such as `find` also
-counts directories. The default is 1,000, or 5,000 on GitHub and 10,000
-on disk, RAM, OPFS and SQL. Set `0` to block walks or `-1` for no limit.
+Searches count files checked. Listings count directories too.
+The default is 1,000, or 5,000 on GitHub and 10,000 on disk, RAM, OPFS
+and SQL. Set `0` to block walks or `-1` for no limit.
 
-For example, limit `grep` on `/data` to 100 files per directory operand.
+This caps `grep` at 100 files per directory operand.
 
 ```yaml
 mounts:
@@ -147,10 +135,9 @@ mounts:
       grep: {walk_limit: 100}
 ```
 
-Use the command name without flags. `grep` also covers `git grep`.
-Use `"@all"` for all commands. A mount's `"@all"` limit of `-1` also
-disables service indexes that can miss results. See [command limits](/home/limits#command-output)
-for workspace, mount and profile settings.
+Use [command names](/home/limits#command-output) without flags.
+`grep` includes `git grep`. Setting `-1` on a mount's `"@all"` entry also
+bypasses indexes that can miss results.
 
 <Accordion title="What happens at the limit?">
   | Command | Result |
@@ -166,14 +153,12 @@ for workspace, mount and profile settings.
 
 ### `search_limit`
 
-A database can allow indexed searches while refusing full scans. Set
-`walk_limit = 0` and `search_limit = 500` on the VFS (`walkLimit` and
-`searchLimit` in TypeScript). This allows up to 500 `search_files`
-candidates. `grep -rv` and `find` can't walk the directory, but an
-explicitly named file stays readable.
+Set `walk_limit = 0` and `search_limit = 500` (`walkLimit`, `searchLimit`)
+to allow 500 indexed candidates while blocking scans like `grep -rv` and
+`find`. Named files stay readable.
 
-By default, indexed searches share `walk_limit`. Explicit command limits
-override both VFS defaults. On overflow, `grep` and `rg` report the limit,
+Indexed searches inherit `walk_limit` by default. Explicit command limits
+override both settings. On overflow, `grep` and `rg` report the limit,
 keep earlier output and exit 2.
 
 ### `before_full_walk`

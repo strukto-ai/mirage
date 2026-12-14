@@ -7,10 +7,8 @@ icon: fingerprint
 
 ## `checksum`
 
-For `sha256sum /notes/report.pdf`, Mirage calls `checksum(path, "sha256")`.
-Return the lowercase hex digest of the exact bytes `read(path)` would return.
-
-If your store only provides SHA-256, leave other algorithms to Mirage.
+`sha256sum /notes/report.pdf` calls `checksum(path, "sha256")`.
+Return the lowercase hex digest of the bytes `read(path)` provides.
 
 <Tabs>
   <Tab title="Python" icon="/images/python-logo.svg">
@@ -33,10 +31,9 @@ If your store only provides SHA-256, leave other algorithms to Mirage.
   </Tab>
 </Tabs>
 
-Return `None` (`null` in TypeScript) if the digest is missing or the file
-is rendered differently from the stored object. For example, a multipart
-S3 ETag isn't the file's MD5. Mirage reads and hashes the file in these
-cases and when verifying checksums with `-c`.
+Return `None` (`null`) for missing or mismatched digests, such as a
+multipart S3 ETag. Mirage then hashes the file itself. Verification
+with `-c` always reads the file.
 
 ## Algorithm names
 

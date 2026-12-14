@@ -1,12 +1,14 @@
 export const VfsSupport = ({ services }) => {
   const [query, setQuery] = useState("")
   const words = query.trim().toLowerCase().split(/\s+/)
-  const matches = services.filter(({ name, slug, rows }) => {
-    const commands = rows.map(([commands]) => commands).join(" ")
-      .replace("sha*sum", "sha1sum sha224sum sha256sum sha384sum sha512sum")
-    const text = (name + " " + slug + " " + commands).toLowerCase()
-    return words.every(word => text.includes(word))
-  })
+  const matches = services.map(service => {
+    const name = (service.name + " " + service.slug).toLowerCase()
+    const rows = service.rows.filter(([commands]) => {
+      const flags = commands.toLowerCase().replace("sha*sum", "sha1sum sha224sum sha256sum sha384sum sha512sum")
+      return words.every(word => name.includes(word) || flags.includes(word))
+    })
+    return { ...service, rows }
+  }).filter(service => service.rows.length)
   const service = ({ slug, name, logo, rows }) => (
     <section key={slug} className="border-b border-zinc-200 py-5 dark:border-zinc-800">
       <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -59,7 +61,7 @@ export const VfsSupport = ({ services }) => {
         </span>
       </div>
       {matches.length === 0 && (
-        <p className="py-4 text-sm">No matching services. Try a name like Slack or a command like grep.</p>
+        <p className="py-4 text-sm">No matches. Try Slack or grep.</p>
       )}
       {query.trim() ? matches.map(service) : (
         <>
