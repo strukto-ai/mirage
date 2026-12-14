@@ -311,29 +311,10 @@ impl Program {
                 && options.null_data
                 && non_matching.contains(terminator)
                 && !non_matching.contains(b'\n'),
-            required_terms: required_terms.and_then(|(mut texts, whole_word)| {
-                let mut ignore_case = false;
-                if texts.iter().all(|text| text.is_ascii()) {
-                    let mut folded = Vec::new();
-                    for text in &texts {
-                        let text = text.to_ascii_lowercase();
-                        if !folded.contains(&text) {
-                            folded.push(text);
-                        }
-                    }
-                    if folded.len() < texts.len() {
-                        texts = folded;
-                        ignore_case = true;
-                    }
-                }
-                if texts.len() > 16 {
-                    return None;
-                }
-                Some(SearchHints {
-                    texts,
-                    whole_word,
-                    ignore_case,
-                })
+            required_terms: required_terms.map(|(texts, whole_word, ignore_case)| SearchHints {
+                texts,
+                whole_word,
+                ignore_case,
             }),
         })
     }
@@ -2742,6 +2723,40 @@ mod tests {
     }
 
     #[test]
+    fn caseless_backend_hints_keep_complete_alternatives() {
+        let options = rg_matcher::Options {
+            ignore_case: true,
+            ..Default::default()
+        };
+        let mut actual = Vec::new();
+        for pattern in [
+            "needle",
+            "needles",
+            "needled",
+            "transcript|reconciliation",
+            "kilo",
+        ] {
+            let program =
+                rg_matcher::Program::with_options(&[pattern.to_owned()], options).unwrap();
+            actual.push(program.required_terms.map(|hints| {
+                assert!(!hints.whole_word);
+                (hints.texts, hints.ignore_case)
+            }));
+        }
+        let expected = [
+            vec!["needle"],
+            vec!["needles", "needleſ"],
+            vec!["needled"],
+            vec!["transcript", "tranſcript", "reconciliation"],
+            vec!["kilo", "Kilo"],
+        ];
+        assert_eq!(
+            actual,
+            expected.map(|texts| Some((texts.into_iter().map(str::to_owned).collect(), true)))
+        );
+    }
+
+    #[test]
     fn caseless_backend_hints_collapse_before_the_query_limit() {
         for (pattern, options, expected) in [
             (
@@ -2811,9 +2826,31 @@ mod tests {
                     whole_word: true,
                     ..Default::default()
                 },
-                None,
+                Some((vec!["kilo", "Kilo"], false)),
             ),
+            (
+                r"(?-u:needles)",
+                rg_matcher::Options {
+                    ignore_case: true,
+                    ..Default::default()
+                },
+                Some((vec!["needles"], false)),
+            ),
+            (
+                "(?i:^alpha[bc].*$)",
+                rg_matcher::Options::default(),
+                Some((vec!["alphab", "alphac"], false)),
+            ),
+            ("(?i:alpha|.*)", rg_matcher::Options::default(), None),
+            ("(?i:alphaΣ)", rg_matcher::Options::default(), None),
+            (r"(?i-u:alpha\xFF)", rg_matcher::Options::default(), None),
             ("[ab]{5}", rg_matcher::Options::default(), None),
+            ("(?i:s{5})", rg_matcher::Options::default(), None),
+            (
+                "(?i:needleds{5})",
+                rg_matcher::Options::default(),
+                Some((vec!["needled"], false)),
+            ),
         ] {
             let program =
                 rg_matcher::Program::with_options(&[pattern.to_owned()], options).unwrap();

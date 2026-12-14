@@ -9,6 +9,138 @@ use {
 
 use crate::{config::ConfiguredHIR, error::Error};
 
+const LOOKUP_CLASS_LIMIT: usize = 10;
+const LOOKUP_TERM_LIMIT: usize = 16;
+
+/// Prefixes for a backend's literal lookup, with whole-word and ASCII-fold
+/// flags. The lookup HIR is never used to match the regex itself.
+pub(crate) fn lookup_prefixes(hir: &Hir, word: bool) -> Option<(Vec<String>, bool, bool)> {
+    let extract = |hir: &Hir, fold: bool| {
+        let prefixes = hir::literal::Extractor::new()
+            .limit_class(LOOKUP_CLASS_LIMIT)
+            .extract(hir);
+        let literals = prefixes.literals()?;
+        let mut whole_word = word && literals.iter().all(|literal| literal.is_exact());
+        let mut texts: Vec<String> = literals
+            .iter()
+            .map(|literal| {
+                std::str::from_utf8(literal.as_bytes())
+                    .ok()
+                    .map(str::to_owned)
+            })
+            .collect::<Option<_>>()?;
+        let ascii = texts.iter().all(|text| text.is_ascii());
+        if fold && !ascii {
+            // Backends can fold ASCII or Unicode. Ask for both spellings
+            // of the ASCII fold exceptions, as substrings so a backend's
+            // word rules cannot exclude them.
+            if !texts
+                .iter()
+                .all(|text| text.chars().all(|c| c.is_ascii() || matches!(c, 'ſ' | 'K')))
+            {
+                return None;
+            }
+            whole_word = false;
+        }
+        let min_len = if whole_word { 1 } else { 3 };
+        if texts.is_empty() || texts.iter().any(|text| text.len() < min_len) {
+            return None;
+        }
+        let mut ignore_case = fold;
+        if fold || ascii {
+            let mut folded = Vec::new();
+            for text in &texts {
+                let text = text.to_ascii_lowercase();
+                if !folded.contains(&text) {
+                    folded.push(text);
+                }
+            }
+            if fold || folded.len() < texts.len() {
+                texts = folded;
+                ignore_case = true;
+            }
+        }
+        (texts.len() <= LOOKUP_TERM_LIMIT).then_some((texts, whole_word, ignore_case))
+    };
+    fold_lookup_classes(hir)
+        .and_then(|folded| extract(&folded, true))
+        .or_else(|| extract(hir, false))
+}
+
+// Collapse ASCII case choices before the extractor budgets their cross
+// product. Keep every other class member in the lookup expression.
+fn fold_lookup_classes(hir: &Hir) -> Option<Hir> {
+    use hir::{Class, ClassBytes, ClassBytesRange, ClassUnicode, ClassUnicodeRange, HirKind};
+
+    Some(match hir.kind() {
+        HirKind::Class(Class::Unicode(class)) => {
+            let chars = fold_lookup_class(class.iter().flat_map(|r| r.start()..=r.end()))?;
+            Hir::class(Class::Unicode(ClassUnicode::new(
+                chars.into_iter().map(|c| ClassUnicodeRange::new(c, c)),
+            )))
+        }
+        HirKind::Class(Class::Bytes(class)) => {
+            let chars = fold_lookup_class(
+                class
+                    .iter()
+                    .flat_map(|r| r.start()..=r.end())
+                    .map(char::from),
+            )?;
+            Hir::class(Class::Bytes(ClassBytes::new(
+                chars
+                    .into_iter()
+                    .map(|c| ClassBytesRange::new(c as u8, c as u8)),
+            )))
+        }
+        HirKind::Capture(capture) => Hir::capture(hir::Capture {
+            sub: Box::new(fold_lookup_classes(&capture.sub)?),
+            index: capture.index,
+            name: capture.name.clone(),
+        }),
+        HirKind::Repetition(repetition) => {
+            Hir::repetition(repetition.with(fold_lookup_classes(&repetition.sub)?))
+        }
+        HirKind::Concat(children) | HirKind::Alternation(children) => {
+            let mut children_with_folds = children.iter().map(fold_lookup_classes);
+            let (index, first) = children_with_folds
+                .by_ref()
+                .enumerate()
+                .find_map(|(index, folded)| folded.map(|folded| (index, folded)))?;
+            let children = children[..index]
+                .iter()
+                .cloned()
+                .chain([first])
+                .chain(
+                    children[index + 1..]
+                        .iter()
+                        .zip(children_with_folds)
+                        .map(|(original, folded)| folded.unwrap_or_else(|| original.clone())),
+                )
+                .collect();
+            if matches!(hir.kind(), HirKind::Concat(_)) {
+                Hir::concat(children)
+            } else {
+                Hir::alternation(children)
+            }
+        }
+        _ => return None,
+    })
+}
+
+fn fold_lookup_class(chars: impl Iterator<Item = char>) -> Option<Vec<char>> {
+    let mut folded: Vec<char> = chars
+        .take(LOOKUP_CLASS_LIMIT + 1)
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    let count = folded.len();
+    if count > LOOKUP_CLASS_LIMIT {
+        return None;
+    }
+    folded.sort_unstable();
+    folded.dedup();
+    (folded.len() < count).then_some(folded)
+}
+
 /// A type that encapsulates "inner" literal extractiong from a regex.
 ///
 /// It uses a huge pile of heuristics to try to pluck out literals from a regex
