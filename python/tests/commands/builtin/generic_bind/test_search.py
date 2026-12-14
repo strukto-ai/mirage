@@ -635,25 +635,23 @@ def test_rg_caseless_literal_words_ask_the_search(line, terms, output):
     "line, terms, output",
     [
         ("rg -il needle /m", ["needle"], "/m/needle.txt\n/m/variants.txt\n"),
-        ("rg -il needles /m", ["needles", "needleſ"], "/m/variants.txt\n"),
+        ("rg -il needles /m", ["needle"], "/m/variants.txt\n"),
         ("rg -il needled /m", ["needled"], "/m/variants.txt\n"),
         (
             "rg -i 'transcript|reconciliation' /m",
-            ["transcript", "tranſcript", "reconciliation"],
+            ["cript", "reconciliation"],
             "/m/variants.txt:TRANſCRIPT\n/m/variants.txt:ReCoNcIlIaTiOn\n",
         ),
-        ("rg -il kilo /m", ["kilo", "Kilo"], "/m/variants.txt\n"),
+        ("rg -il kilo /m", ["ilo"], "/m/variants.txt\n"),
         (
             "rg -i '^needles$' /m",
-            ["needles", "needleſ"],
+            ["needle"],
             "/m/variants.txt:NEEDLEſ\n",
         ),
     ],
 )
 @pytest.mark.asyncio
-async def test_rg_caseless_hints_keep_complete_alternatives(
-    line, terms, output
-):
+async def test_rg_caseless_hints_cut_at_s_and_k(line, terms, output):
     vfs = SearchRAM(lines=None)
     vfs._store.files.update(
         {

@@ -2723,7 +2723,7 @@ mod tests {
     }
 
     #[test]
-    fn caseless_backend_hints_keep_complete_alternatives() {
+    fn caseless_backend_hints_cut_at_s_and_k() {
         let options = rg_matcher::Options {
             ignore_case: true,
             ..Default::default()
@@ -2735,6 +2735,8 @@ mod tests {
             "needled",
             "transcript|reconciliation",
             "kilo",
+            "key",
+            "test",
         ] {
             let program =
                 rg_matcher::Program::with_options(&[pattern.to_owned()], options).unwrap();
@@ -2745,10 +2747,12 @@ mod tests {
         }
         let expected = [
             vec!["needle"],
-            vec!["needles", "needleſ"],
+            vec!["needle"],
             vec!["needled"],
-            vec!["transcript", "tranſcript", "reconciliation"],
-            vec!["kilo", "Kilo"],
+            vec!["cript", "reconciliation"],
+            vec!["ilo"],
+            vec!["ey"],
+            vec!["te"],
         ];
         assert_eq!(
             actual,
@@ -2826,7 +2830,7 @@ mod tests {
                     whole_word: true,
                     ..Default::default()
                 },
-                Some((vec!["kilo", "Kilo"], false)),
+                Some((vec!["ilo"], false)),
             ),
             (
                 r"(?-u:needles)",
@@ -2834,7 +2838,7 @@ mod tests {
                     ignore_case: true,
                     ..Default::default()
                 },
-                Some((vec!["needles"], false)),
+                Some((vec!["needle"], false)),
             ),
             (
                 "(?i:^alpha[bc].*$)",

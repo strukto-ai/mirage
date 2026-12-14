@@ -516,16 +516,16 @@ it.each<[string, string[], string[]]>([
 
 it.each<[string, string[], string]>([
   ['rg -il needle /m', ['needle'], '/m/needle.txt\n/m/variants.txt\n'],
-  ['rg -il needles /m', ['needles', 'needleſ'], '/m/variants.txt\n'],
+  ['rg -il needles /m', ['needle'], '/m/variants.txt\n'],
   ['rg -il needled /m', ['needled'], '/m/variants.txt\n'],
   [
     "rg -i 'transcript|reconciliation' /m",
-    ['transcript', 'tranſcript', 'reconciliation'],
+    ['cript', 'reconciliation'],
     '/m/variants.txt:TRANſCRIPT\n/m/variants.txt:ReCoNcIlIaTiOn\n',
   ],
-  ['rg -il kilo /m', ['kilo', 'Kilo'], '/m/variants.txt\n'],
-  ["rg -i '^needles$' /m", ['needles', 'needleſ'], '/m/variants.txt:NEEDLEſ\n'],
-])('keeps complete caseless alternatives in %s', async (line, terms, output) => {
+  ['rg -il kilo /m', ['ilo'], '/m/variants.txt\n'],
+  ["rg -i '^needles$' /m", ['needle'], '/m/variants.txt:NEEDLEſ\n'],
+])('cuts caseless hints at s and k in %s', async (line, terms, output) => {
   const vfs = new SearchRAM({ lines: null })
   vfs.store.files.set('/needle.txt', ENC.encode('NEEDLE\ntransaction\nrecord\n'))
   vfs.store.files.set(

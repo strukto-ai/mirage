@@ -30,24 +30,28 @@ pub(crate) fn lookup_prefixes(hir: &Hir, word: bool) -> Option<(Vec<String>, boo
             })
             .collect::<Option<_>>()?;
         let ascii = texts.iter().all(|text| text.is_ascii());
-        if fold && !ascii {
-            // Backends can fold ASCII or Unicode. Ask for both spellings
-            // of the ASCII fold exceptions, as substrings so a backend's
-            // word rules cannot exclude them.
-            if !texts
-                .iter()
-                .all(|text| text.chars().all(|c| c.is_ascii() || matches!(c, 'ſ' | 'K')))
-            {
-                return None;
-            }
-            whole_word = false;
-        }
         let min_len = if whole_word { 1 } else { 3 };
-        if texts.is_empty() || texts.iter().any(|text| text.len() < min_len) {
+        if texts.is_empty() || texts.iter().any(|text| text.len() < min_len) || (fold && !ascii) {
             return None;
         }
         let mut ignore_case = fold;
-        if fold || ascii {
+        if fold {
+            let mut pieces = Vec::new();
+            for text in &texts {
+                let text = text.to_ascii_lowercase();
+                let piece = caseless_lookup_piece(&text);
+                if piece.len() < text.len() {
+                    if piece.len() < 2 {
+                        return None;
+                    }
+                    whole_word = false;
+                }
+                if !pieces.iter().any(|kept| kept == piece) {
+                    pieces.push(piece.to_owned());
+                }
+            }
+            texts = pieces;
+        } else if ascii {
             let mut folded = Vec::new();
             for text in &texts {
                 let text = text.to_ascii_lowercase();
@@ -55,7 +59,7 @@ pub(crate) fn lookup_prefixes(hir: &Hir, word: bool) -> Option<(Vec<String>, boo
                     folded.push(text);
                 }
             }
-            if fold || folded.len() < texts.len() {
+            if folded.len() < texts.len() {
                 texts = folded;
                 ignore_case = true;
             }
@@ -127,10 +131,26 @@ fn fold_lookup_classes(hir: &Hir) -> Option<Hir> {
     })
 }
 
+/// The longest run of a lowercased caseless lookup text without `s` or
+/// `k`. Under Unicode case folding those two also match the long s (U+017F)
+/// and the Kelvin sign (U+212A), which a backend's ASCII case rules do not,
+/// so every spelling of a match holds this run.
+fn caseless_lookup_piece(text: &str) -> &str {
+    text.split(['s', 'k'])
+        .max_by_key(|piece| piece.len())
+        .unwrap_or_default()
+}
+
+// The long s and the Kelvin sign join the `s` and `k` they fold with;
+// `caseless_lookup_piece` then cuts the text at those letters.
 fn fold_lookup_class(chars: impl Iterator<Item = char>) -> Option<Vec<char>> {
     let mut folded: Vec<char> = chars
         .take(LOOKUP_CLASS_LIMIT + 1)
-        .map(|c| c.to_ascii_lowercase())
+        .map(|c| match c {
+            '\u{17F}' => 's',
+            '\u{212A}' => 'k',
+            c => c.to_ascii_lowercase(),
+        })
         .collect();
     let count = folded.len();
     if count > LOOKUP_CLASS_LIMIT {
