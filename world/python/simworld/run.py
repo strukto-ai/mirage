@@ -64,7 +64,7 @@ class Run:
     lists, holds and faults only the requests of the code under test.
 
     Args:
-        origin (str): the sim's origin, as :func:`serve` yields it.
+        origin (str): the sim's origin, a started sim's ``url``.
         headers (dict[str, str]): what selects the tenant, as the client
             under test sends it.
         name (str | None): the run's name, for a token that must carry it

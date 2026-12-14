@@ -31,29 +31,22 @@ TSC = ROOT / "typescript" / "node_modules" / "typescript7" / "bin" / "tsc"
 LIMIT_SECONDS = 600
 
 NODE_CHECK = """
-import { spawn } from 'node:child_process'
-import { Run, command } from '@struktoai/simworld/client'
+import { start } from '@struktoai/simworld/client'
 
 async function serving(service, check) {
-  const [program, args] = command(service)
-  const child = spawn(program, args, { stdio: ['ignore', 'pipe', 'inherit'] })
+  const sim = await start(service)
   try {
-    const said = await new Promise((ok) => child.stdout.once('data', ok))
-    const [line] = String(said).split('\\n')
-    await check(line.slice(line.indexOf('=') + 1))
+    await check(sim)
   } finally {
-    if (child.exitCode === null && child.signalCode === null) {
-      child.kill()
-      await new Promise((gone) => child.once('exit', gone))
-    }
+    await sim.stop()
   }
 }
 
 for (const service of process.argv.slice(2)) {
-  await serving(service, (origin) => fetch(`${origin}/_world/health`))
+  await serving(service, (sim) => fetch(`${sim.url}/_world/health`))
 }
-await serving('trello', async (origin) => {
-  const run = new Run(origin, {})
+await serving('trello', async (sim) => {
+  const run = sim.run({})
   await run.replaceRows({
     workspaces: [{ id: 'w1', name: 'team' }],
     boards: [{ id: 'b1', workspaceId: 'w1', name: 'Plan' }],
@@ -66,17 +59,22 @@ await serving('trello', async (origin) => {
 """
 
 TYPES_CHECK = """
-import { Run, command } from '@struktoai/simworld/client'
-import type { Where } from '@struktoai/simworld/client'
+import { Run, command, start } from '@struktoai/simworld/client'
+import type { Sim, StartOptions, Where } from '@struktoai/simworld/client'
 
 const where: Where = { id: ['b1'], name: 'Plan' }
-const started: [string, string[]] = command('trello')
+const line: [string, string[]] = command('trello')
+const options: StartOptions = { port: 0, env: { SIMWORLD_BIND_HOST: '127.0.0.1' } }
+const starting: Promise<Sim> = start('trello', undefined, options)
+const made: Promise<Run> = starting.then((sim) => sim.run({}, 'named'))
+const stopped: Promise<void> = starting.then((sim) => sim.stop())
+const url: Promise<string> = starting.then((sim) => sim.url)
 const run = new Run('http://127.0.0.1:9', {})
 const rows: Promise<Record<string, unknown>[]> = run.rows('boards', where)
 const changed: Promise<number> = run.changeRows('boards', where, { name: 'Roadmap' })
 // @ts-expect-error a table is named by text, which only the package's own types say
 void run.rows(7)
-void [started, rows, changed]
+void [line, made, stopped, url, rows, changed]
 """
 
 PYTHON_CHECK = """
@@ -92,11 +90,14 @@ async def main() -> None:
     assert process.program() == ([process.node(), str(process.SERVER)], None)
     async with aiohttp.ClientSession() as http:
         for service in sys.argv[1:]:
-            with simworld.serve(service) as origin:
-                async with http.get(f"{origin}/_world/health"):
+            sim = await simworld.start(service)
+            try:
+                async with http.get(f"{sim.url}/_world/health"):
                     pass
-    with simworld.serve("trello") as origin:
-        run = simworld.Run(origin, {})
+            finally:
+                await sim.stop()
+    with simworld.serve("trello") as sim:
+        run = sim.run({})
         await run.replace_rows(
             {
                 "workspaces": [{"id": "w1", "name": "team"}],

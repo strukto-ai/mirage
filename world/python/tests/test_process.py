@@ -12,9 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import json
 import sys
+import threading
 from pathlib import Path
+from typing import Any
 
 import aiohttp
 import pytest
@@ -141,30 +144,79 @@ def test_only_an_announce_line_names_an_origin() -> None:
 async def test_serve_runs_the_sim_while_the_context_lasts(
     worlds: Path,
 ) -> None:
-    with simworld.serve("box", worlds) as origin:
+    with simworld.serve("box", worlds) as sim:
         async with aiohttp.ClientSession() as http:
-            async with http.get(f"{origin}/_world/health") as resp:
+            async with http.get(f"{sim.url}/_world/health") as resp:
                 assert (await resp.json())["service"] == "box"
     async with aiohttp.ClientSession() as http:
         with pytest.raises(aiohttp.ClientConnectionError):
-            await http.get(f"{origin}/_world/health")
+            await http.get(f"{sim.url}/_world/health")
 
 
 @pytest.mark.asyncio
-async def test_start_answers_the_origin_and_stop_ends_the_sim(
+async def test_start_answers_the_sim_and_its_stop_ends_it(
     worlds: Path,
 ) -> None:
-    origin, process = await simworld.start("box", worlds)
+    sim = await simworld.start("box", worlds)
     try:
-        run = simworld.Run(origin, {"Authorization": "Bearer one"})
+        run = sim.run({"Authorization": "Bearer one"}, "named")
         try:
+            assert run.url == f"{sim.url}/_run/named"
             await run.record_requests()
             assert await run.requests() == []
         finally:
             await run.close()
     finally:
-        await simworld.stop(process)
-    assert process.returncode is not None
+        await sim.stop()
+    assert sim.process.returncode is not None
+    await sim.stop()
+
+
+def test_a_sim_started_on_one_loop_stops_on_another() -> None:
+    sim = asyncio.run(simworld.start("trello"))
+    try:
+        assert sim.process.poll() is None
+    finally:
+        asyncio.run(sim.stop())
+    assert sim.process.returncode is not None
+
+
+@pytest.mark.asyncio
+async def test_a_sim_stopped_inside_its_context_ends_once() -> None:
+    with simworld.serve("trello") as sim:
+        await sim.stop()
+        assert sim.process.returncode is not None
+
+
+@pytest.mark.asyncio
+async def test_a_start_cancelled_midway_leaves_no_sim(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    begun: list[simworld.Sim] = []
+    begin = process.begin
+
+    def recording(*args: Any) -> simworld.Sim:
+        begun.append(begin(*args))
+        return begun[0]
+
+    ended: list[int] = []
+    end = process.end
+
+    def ending(*args: Any) -> None:
+        ended.append(threading.get_ident())
+        end(*args)
+
+    monkeypatch.setattr(process, "begin", recording)
+    monkeypatch.setattr(process, "end", ending)
+    starting = asyncio.create_task(simworld.start("trello"))
+    await asyncio.sleep(0)
+    starting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await starting
+    async with asyncio.timeout(process.START_SECONDS):
+        while not begun or begun[0].process.poll() is None:
+            await asyncio.sleep(0.01)
+    assert ended and threading.get_ident() not in ended
 
 
 @pytest.mark.asyncio
@@ -178,8 +230,8 @@ async def test_a_run_fills_an_empty_world_and_resets_it() -> None:
         "updatedAt": "2026-01-01T10:00:00Z",
         "score": 0.9,
     }
-    with simworld.serve("mem0") as origin:
-        run = simworld.Run(origin, {"Authorization": "Token one"})
+    with simworld.serve("mem0") as sim:
+        run = sim.run({"Authorization": "Token one"})
         try:
             await run.replace_rows({"memories": [memory]})
             await run.run_clock("2030-01-01T00:00:00.000Z")
@@ -194,8 +246,8 @@ async def test_a_run_fills_an_empty_world_and_resets_it() -> None:
 
 @pytest.mark.asyncio
 async def test_a_run_reads_adds_changes_and_removes_rows() -> None:
-    with simworld.serve("trello") as origin:
-        run = simworld.Run(origin, {})
+    with simworld.serve("trello") as sim:
+        run = sim.run({})
         try:
             await run.replace_rows(
                 {
@@ -248,9 +300,9 @@ async def test_serve_reads_a_relative_fixture_root_from_the_callers_folder(
     monkeypatch: pytest.MonkeyPatch, worlds: Path
 ) -> None:
     monkeypatch.chdir(worlds.parent)
-    with simworld.serve("box", worlds.name) as origin:
+    with simworld.serve("box", worlds.name) as sim:
         async with aiohttp.ClientSession() as http:
-            async with http.get(f"{origin}/_world/health") as resp:
+            async with http.get(f"{sim.url}/_world/health") as resp:
                 assert (await resp.json())["service"] == "box"
 
 
@@ -263,8 +315,8 @@ async def test_rows_loaded_into_trello_name_each_boards_people() -> None:
         "boards": [{"id": "b1", "workspaceId": "w1", "name": "Roadmap"}],
         "members": [ada, bo],
     }
-    with simworld.serve("trello") as origin:
-        run = simworld.Run(origin, {})
+    with simworld.serve("trello") as sim:
+        run = sim.run({})
         try:
             await run.replace_rows(rows)
             people = await run.call("GET", "/boards/b1/members")
@@ -287,8 +339,8 @@ async def test_rows_loaded_into_linear_take_their_numbers_and_labels() -> None:
             {**issue, "id": "I7", "identifier": "ENG-7", "labelIds": ["L1"]}
         ],
     }
-    with simworld.serve("linear") as origin:
-        run = simworld.Run(origin, {"Authorization": "lin_api_any"})
+    with simworld.serve("linear") as sim:
+        run = sim.run({"Authorization": "lin_api_any"})
         try:
             await run.replace_rows(rows)
             [stored] = await run.rows("issues")
@@ -325,8 +377,8 @@ async def test_rows_loaded_into_discord_hold_a_guilds_people_and_posts() -> (
         {**channel, "id": "211", "name": "general", "position": 0},
         {**channel, "id": "212", "name": "random", "position": 1},
     ]
-    with simworld.serve("discord") as origin:
-        run = simworld.Run(origin, {"Authorization": "Bot any"})
+    with simworld.serve("discord") as sim:
+        run = sim.run({"Authorization": "Bot any"})
         try:
             await run.replace_rows(
                 {
@@ -394,8 +446,8 @@ async def test_a_discord_world_keeps_the_posts_it_states_itself(
     }
     for table, row in tables.items():
         (world / f"{table}.jsonl").write_text(json.dumps(row) + "\n")
-    with simworld.serve("discord", tmp_path) as origin:
-        run = simworld.Run(origin, {"Authorization": "Bot any"})
+    with simworld.serve("discord", tmp_path) as sim:
+        run = sim.run({"Authorization": "Bot any"})
         try:
             await run.reset()
             posts = await run.rows("discordMessages")
@@ -416,8 +468,8 @@ async def test_rows_loaded_into_slack_size_their_files() -> None:
         "channelId": "C1",
         "messageTs": "1762300860.000001",
     }
-    with simworld.serve("slack") as origin:
-        run = simworld.Run(origin, {"Authorization": "Bearer xoxb-team"})
+    with simworld.serve("slack") as sim:
+        run = sim.run({"Authorization": "Bearer xoxb-team"})
         try:
             await run.replace_rows({"files": [plan]})
             [stored] = await run.rows("files")
@@ -445,8 +497,8 @@ async def test_rows_loaded_into_trello_keep_a_person_on_no_board() -> None:
             {"id": "a1", "cardId": "c1", "memberId": "m9", "text": "done"}
         ],
     }
-    with simworld.serve("trello") as origin:
-        run = simworld.Run(origin, {})
+    with simworld.serve("trello") as sim:
+        run = sim.run({})
         try:
             await run.replace_rows(rows)
             for members in ([ada], []):

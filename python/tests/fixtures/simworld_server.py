@@ -45,8 +45,8 @@ def serve(service: str) -> Iterator[str]:
         service,
         FIXTURES,
         env={simworld.RUN_TOKEN_ENV: simworld.RUN_TOKENS},
-    ) as origin:
-        yield origin
+    ) as sim:
+        yield sim.url
 
 
 class LoopThread:

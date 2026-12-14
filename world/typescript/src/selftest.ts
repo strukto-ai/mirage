@@ -17,11 +17,12 @@ import { join } from 'node:path'
 import { SimworldError } from './engine/errors.ts'
 import { SRC, fixtures } from './paths.ts'
 
-// One runner for every selftest: `selftest engine`, `selftest launcher`, or
-// `selftest <service> --fixture-root <dir>`. A selftest asserts as it loads,
-// so running one is importing it; one that exports `selftest` instead is
-// called with the fixture root. The engine's own carries its fixtures; every
-// other one reads the fixture root the command line names (paths.ts).
+// One runner for every selftest: `selftest engine`, `selftest launcher`,
+// `selftest client`, or `selftest <service> --fixture-root <dir>`. A selftest
+// asserts as it loads, so running one is importing it; one that exports
+// `selftest` instead is called with the fixture root. The engine's own carries
+// its fixtures and the client's starts on empty worlds; every other one reads
+// the fixture root the command line names (paths.ts).
 function selftests(): string[] {
   return readdirSync(join(SRC, 'sims'))
     .filter((dir) => existsSync(join(SRC, 'sims', dir, 'selftest.ts')))
@@ -32,6 +33,7 @@ function selftests(): string[] {
 const name = process.argv[2]
 if (name === 'engine') await import('./engine/selftest/run.ts')
 else if (name === 'launcher') await import('./launcher/selftest.ts')
+else if (name === 'client') await import('./client/selftest.ts')
 else if (name !== undefined && selftests().includes(name)) {
   const loaded = (await import(`./sims/${name.replaceAll('-', '_')}/selftest.ts`)) as {
     selftest?: (fixtureRoot: string) => Promise<void>
@@ -39,6 +41,6 @@ else if (name !== undefined && selftests().includes(name)) {
   await loaded.selftest?.(fixtures())
 } else {
   throw new SimworldError(
-    `selftest takes one of: engine, launcher, ${selftests().join(', ')}; got ${String(name)}`,
+    `selftest takes one of: engine, launcher, client, ${selftests().join(', ')}; got ${String(name)}`,
   )
 }

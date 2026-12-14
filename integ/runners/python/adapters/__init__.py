@@ -389,21 +389,19 @@ class DatabricksVolumeService:
     Args:
         run_id (str): this run's id, which scopes the token and the volumes.
         base (str): the fake's origin.
-        process (asyncio.subprocess.Process): the running fake.
+        sim (simworld.Sim): the running fake.
     """
 
-    def __init__(
-        self, run_id: str, base: str, process: asyncio.subprocess.Process
-    ) -> None:
+    def __init__(self, run_id: str, base: str, sim: simworld.Sim) -> None:
         self.run_id = run_id
         self.base = base
-        self.process = process
+        self.sim = sim
         self.token = f"integ-{run_id}"
 
     @classmethod
     async def create(cls, run_id: str) -> "DatabricksVolumeService":
-        base, process = await start_simworld_server("databricks")
-        return cls(run_id, base, process)
+        sim = await start_simworld_server("databricks")
+        return cls(run_id, sim.url, sim)
 
     async def vfs(self, mount: dict) -> DatabricksVolumeVFS:
         volume = f"mirage-integ-{self.run_id}-{mount['volume']}"
@@ -420,14 +418,11 @@ class DatabricksVolumeService:
         return vfs
 
     async def teardown(self) -> None:
-        await stop_simworld_server(self.process)
+        await self.sim.stop()
 
 
-async def start_simworld_server(
-    service: str,
-) -> tuple[str, asyncio.subprocess.Process]:
-    """Start one fake on the integ fixtures and read the endpoint it
-    announces.
+async def start_simworld_server(service: str) -> simworld.Sim:
+    """Start one fake on the integ fixtures; its ``stop`` ends it.
 
     The adapter owns the process rather than reading a URL from the
     environment, which is what keeps a single-target run free of CI setup.
@@ -436,19 +431,10 @@ async def start_simworld_server(
         service (str): the service, as ``simworld list`` names it.
 
     Returns:
-        tuple[str, asyncio.subprocess.Process]: the endpoint and the process.
+        simworld.Sim: the running fake, its origin at ``url``.
     """
     fixtures = Path(__file__).resolve().parents[3] / "fixtures"
     return await simworld.start(service, fixtures)
-
-
-async def stop_simworld_server(process: asyncio.subprocess.Process) -> None:
-    """Terminate a fake started by :func:`start_simworld_server`.
-
-    Args:
-        process (asyncio.subprocess.Process): the running fake.
-    """
-    await simworld.stop(process)
 
 
 def _load_module(path: Path) -> ModuleType:
@@ -1215,11 +1201,9 @@ class OutlookService:
 
 
 class Mem0Service:
-    def __init__(
-        self, endpoint: str, process: asyncio.subprocess.Process
-    ) -> None:
+    def __init__(self, endpoint: str, sim: simworld.Sim) -> None:
         self.endpoint = endpoint
-        self.process = process
+        self.sim = sim
 
     @classmethod
     async def create(cls) -> "Mem0Service":
@@ -1231,8 +1215,8 @@ class Mem0Service:
         Returns:
             Mem0Service: the running fake.
         """
-        endpoint, process = await start_simworld_server("mem0")
-        return cls(endpoint, process)
+        sim = await start_simworld_server("mem0")
+        return cls(sim.url, sim)
 
     def vfs(self, mount: dict) -> Mem0VFS:
         return Mem0VFS(
@@ -1245,7 +1229,7 @@ class Mem0Service:
         )
 
     async def teardown(self) -> None:
-        await stop_simworld_server(self.process)
+        await self.sim.stop()
 
 
 class HttpService:
@@ -1257,21 +1241,19 @@ class HttpService:
     The fake is a TypeScript service, so the interpreter is tsx.
     """
 
-    def __init__(
-        self, endpoint: str, process: asyncio.subprocess.Process
-    ) -> None:
+    def __init__(self, endpoint: str, sim: simworld.Sim) -> None:
         self.endpoint = endpoint
-        self.process = process
+        self.sim = sim
 
     @classmethod
     async def create(cls) -> "HttpService":
-        endpoint, process = await start_simworld_server("http")
-        os.environ["HTTP_ENDPOINT"] = endpoint
-        return cls(endpoint, process)
+        sim = await start_simworld_server("http")
+        os.environ["HTTP_ENDPOINT"] = sim.url
+        return cls(sim.url, sim)
 
     async def teardown(self) -> None:
         os.environ.pop("HTTP_ENDPOINT", None)
-        await stop_simworld_server(self.process)
+        await self.sim.stop()
 
 
 class DropboxService:
@@ -1747,20 +1729,18 @@ class DifyService:
     Args:
         base (str): the fake's origin.
         dataset (str): the dataset id the mounts read.
-        process (asyncio.subprocess.Process): the running fake.
+        sim (simworld.Sim): the running fake.
     """
 
-    def __init__(
-        self, base: str, dataset: str, process: asyncio.subprocess.Process
-    ) -> None:
+    def __init__(self, base: str, dataset: str, sim: simworld.Sim) -> None:
         self.base = base
         self.dataset = dataset
-        self.process = process
+        self.sim = sim
 
     @classmethod
     async def create(cls, target: dict) -> "DifyService":
-        base, process = await start_simworld_server("dify")
-        return cls(base, target.get("dataset", "kb-7f3a"), process)
+        sim = await start_simworld_server("dify")
+        return cls(sim.url, target.get("dataset", "kb-7f3a"), sim)
 
     def vfs(self, mount: dict) -> DifyVFS:
         return DifyVFS(
@@ -1772,7 +1752,7 @@ class DifyService:
         )
 
     async def teardown(self) -> None:
-        await stop_simworld_server(self.process)
+        await self.sim.stop()
 
 
 class TavilyService:
@@ -1784,20 +1764,20 @@ class TavilyService:
 
     Args:
         base (str): the fake's origin.
-        process (asyncio.subprocess.Process): the running fake.
+        sim (simworld.Sim): the running fake.
     """
 
     # The one key the fake accepts (API_KEY in the tavily fake's config.ts).
     API_KEY = "tvly-integ-key"
 
-    def __init__(self, base: str, process: asyncio.subprocess.Process) -> None:
+    def __init__(self, base: str, sim: simworld.Sim) -> None:
         self.base = base
-        self.process = process
+        self.sim = sim
 
     @classmethod
     async def create(cls) -> "TavilyService":
-        base, process = await start_simworld_server("tavily")
-        return cls(base, process)
+        sim = await start_simworld_server("tavily")
+        return cls(sim.url, sim)
 
     def cli_installs(self) -> dict[str, tuple[CLI, dict[str, JsonValue]]]:
         return {
@@ -1808,7 +1788,7 @@ class TavilyService:
         }
 
     async def teardown(self) -> None:
-        await stop_simworld_server(self.process)
+        await self.sim.stop()
 
 
 class HubSpotService:
@@ -1816,17 +1796,17 @@ class HubSpotService:
 
     Args:
         base (str): the fake's origin.
-        process (asyncio.subprocess.Process): the running fake.
+        sim (simworld.Sim): the running fake.
     """
 
-    def __init__(self, base: str, process: asyncio.subprocess.Process) -> None:
+    def __init__(self, base: str, sim: simworld.Sim) -> None:
         self.base = base
-        self.process = process
+        self.sim = sim
 
     @classmethod
     async def create(cls) -> "HubSpotService":
-        base, process = await start_simworld_server("hubspot")
-        return cls(base, process)
+        sim = await start_simworld_server("hubspot")
+        return cls(sim.url, sim)
 
     def cli_installs(self) -> dict[str, tuple[CLI, dict[str, JsonValue]]]:
         # What the fake accepts (the hubspot fake's config.ts).
@@ -1834,7 +1814,7 @@ class HubSpotService:
         return {"hubspot": (cli_spec_for("hubspot"), config)}
 
     async def teardown(self) -> None:
-        await stop_simworld_server(self.process)
+        await self.sim.stop()
 
 
 class TrelloService:

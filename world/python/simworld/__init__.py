@@ -13,17 +13,17 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from simworld.constants import RUN_TOKEN_ENV, RUN_TOKENS
-from simworld.process import command, home, serve, start, stop
+from simworld.process import Sim, command, home, serve, start
 from simworld.run import Run, run_token
 
 __all__ = [
     "RUN_TOKENS",
     "RUN_TOKEN_ENV",
     "Run",
+    "Sim",
     "command",
     "home",
     "run_token",
     "serve",
     "start",
-    "stop",
 ]

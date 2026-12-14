@@ -30,6 +30,7 @@ from simworld.constants import (
     START_SECONDS,
     STOP_SECONDS,
 )
+from simworld.run import Run
 
 SERVER = Path(__file__).resolve().parent / "server" / "cli.mjs"
 
@@ -115,16 +116,68 @@ def origin_of(line: str) -> str | None:
     return match.group(2).rstrip("/") if match else None
 
 
-@contextmanager
-def serve(
+def end(
+    process: subprocess.Popen[str], reader: threading.Thread | None = None
+) -> None:
+    """End a sim's process: ask it, and kill one still running
+    ``STOP_SECONDS`` later.
+
+    Args:
+        process (subprocess.Popen[str]): the sim's process.
+        reader (threading.Thread | None): the thread reading its first
+            line, for a sim that never said one; None once it has.
+    """
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(STOP_SECONDS)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+    if reader is not None:
+        reader.join(STOP_SECONDS)
+    if process.stdout is not None:
+        process.stdout.close()
+
+
+class Sim:
+    """A sim this process started.
+
+    Args:
+        url (str): the sim's origin, as it announced it.
+        process (subprocess.Popen[str]): the running sim.
+    """
+
+    def __init__(self, url: str, process: subprocess.Popen[str]) -> None:
+        self.url = url
+        self.process = process
+
+    def run(self, headers: dict[str, str], name: str | None = None) -> Run:
+        """A run of this sim: a world of its own.
+
+        Args:
+            headers (dict[str, str]): what selects the tenant, as the
+                client under test sends it.
+            name (str | None): the run's name, for a token that must
+                carry it (:func:`run_token`); a fresh one if None.
+        """
+        return Run(self.url, headers, name)
+
+    async def stop(self) -> None:
+        """End the sim; one still running ``STOP_SECONDS`` after it is
+        asked is killed."""
+        await asyncio.to_thread(end, self.process)
+
+
+def begin(
     service: str,
-    fixture_root: str | Path | None = None,
-    port: int = 0,
-    fixture: str | None = None,
-    env: Mapping[str, str] | None = None,
-    flags: Sequence[str] = (),
-) -> Iterator[str]:
-    """Run one sim while the context lasts and yield its origin.
+    fixture_root: str | Path | None,
+    port: int,
+    fixture: str | None,
+    env: Mapping[str, str] | None,
+    flags: Sequence[str],
+) -> Sim:
+    """Start one sim and wait for the origin it announces.
 
     A sim that exits before it announces fails at once, with its status;
     one still starting after ``START_SECONDS`` fails as slow, not as
@@ -176,28 +229,24 @@ def serve(
             raise RuntimeError(
                 f"{service} sim said {line.strip()!r} before its origin"
             )
-        yield origin
-    finally:
-        process.terminate()
-        try:
-            process.wait(STOP_SECONDS)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
-        reader.join(STOP_SECONDS)
-        out.close()
+    except BaseException:
+        end(process, reader)
+        raise
+    return Sim(origin, process)
 
 
-async def start(
+@contextmanager
+def serve(
     service: str,
     fixture_root: str | Path | None = None,
     port: int = 0,
     fixture: str | None = None,
     env: Mapping[str, str] | None = None,
     flags: Sequence[str] = (),
-) -> tuple[str, asyncio.subprocess.Process]:
-    """Start one sim on the running loop and answer its origin and its
-    process; :func:`stop` ends it.
+) -> Iterator[Sim]:
+    """Run one sim while the context lasts and yield it, for a caller
+    with no running loop to await :func:`start` on. It fails as
+    :func:`start` does.
 
     Args:
         service (str): the service, as ``simworld list`` names it.
@@ -209,29 +258,60 @@ async def start(
             process's own for the sim.
         flags (Sequence[str]): the service's own flags and their values.
     """
-    process = await asyncio.create_subprocess_exec(
-        *command(service, fixture_root, port, fixture, flags),
-        cwd=program()[1],
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        env={**os.environ, **(env or {})},
-    )
-    assert process.stdout is not None
-    line = (await process.stdout.readline()).decode().strip()
-    origin = origin_of(line)
-    if origin is None:
-        assert process.stderr is not None
-        detail = (await process.stderr.read()).decode().strip()
-        raise RuntimeError(f"{service} sim failed to start: {line}{detail}")
-    return origin, process
+    sim = begin(service, fixture_root, port, fixture, env, flags)
+    try:
+        yield sim
+    finally:
+        end(sim.process)
 
 
-async def stop(process: asyncio.subprocess.Process) -> None:
-    """End a sim :func:`start` started.
+def dropped(beginning: asyncio.Future[Sim]) -> None:
+    """End a sim nobody waits for: its start was cancelled while it was
+    starting.
+
+    The ending waits on the process, so it runs on a thread of its own
+    and the loop this is called on goes on. The loop's executor cannot
+    take it: a loop that is closing, which is what cancels a start, has
+    shut it.
 
     Args:
-        process (asyncio.subprocess.Process): the running sim.
+        beginning (asyncio.Future[Sim]): the start, now over.
     """
-    if process.returncode is None:
-        process.terminate()
-        await process.wait()
+    if not beginning.cancelled() and beginning.exception() is None:
+        sim = beginning.result()
+        threading.Thread(target=end, args=(sim.process,)).start()
+
+
+async def start(
+    service: str,
+    fixture_root: str | Path | None = None,
+    port: int = 0,
+    fixture: str | None = None,
+    env: Mapping[str, str] | None = None,
+    flags: Sequence[str] = (),
+) -> Sim:
+    """Start one sim and answer it once it has announced its origin;
+    its :meth:`Sim.stop` ends it.
+
+    A sim that exits before it announces fails at once, with its status;
+    one still starting after ``START_SECONDS`` fails as slow, not as
+    missing. A start cancelled meanwhile leaves no sim running.
+
+    Args:
+        service (str): the service, as ``simworld list`` names it.
+        fixture_root (str | Path | None): the folder the sim reads its
+            fixtures from; if None it starts on an empty world.
+        port (int): the port it listens on; 0 picks a free one.
+        fixture (str | None): the fixture it starts with; ``v1`` if None.
+        env (Mapping[str, str] | None): variables added to this
+            process's own for the sim.
+        flags (Sequence[str]): the service's own flags and their values.
+    """
+    beginning = asyncio.get_running_loop().run_in_executor(
+        None, begin, service, fixture_root, port, fixture, env, flags
+    )
+    try:
+        return await asyncio.shield(beginning)
+    except asyncio.CancelledError:
+        beginning.add_done_callback(dropped)
+        raise

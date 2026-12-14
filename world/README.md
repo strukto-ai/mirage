@@ -165,16 +165,19 @@ import simworld
 
 
 async def main(world: dict) -> None:
-    with simworld.serve("trello") as origin:
-        run = simworld.Run(origin, {"Authorization": "Bearer tenant-a"})
-        await run.replace_rows(world)
-        await run.answer_next("GET", "/boards/:board", 503)
-        await run.close()
+    sim = await simworld.start("trello")
+    run = sim.run({"Authorization": "Bearer tenant-a"})
+    await run.replace_rows(world)
+    await run.answer_next("GET", "/boards/:board", 503)
+    await run.close()
+    await sim.stop()
 ```
 
-`serve` runs the sim while the context lasts; `start` and `stop` are its
-async pair, and a fixture root as the second argument starts it on a world
-from disk. `Run` is one run of it, a world of its own: `replace_rows`,
+`start` starts the sim's server and answers it once it listens: `url` is its
+origin, `run` makes a run of it and `stop` ends it. A fixture root as the
+second argument starts it on a world from disk. `serve` is the same sim as a
+`with` block, for a caller with no running loop, such as a pytest fixture.
+A `Run` is one run of it, a world of its own: `replace_rows`,
 `reset` and `run_clock` seed it, `rows`, `add_rows`, `change_rows` and
 `remove_rows` read and edit its rows in place, `call` reaches the vendor's
 routes, and `record_requests`, `answer_next` and `before_next` are for tests.
@@ -184,18 +187,32 @@ Mirage checkout.
 ## From TypeScript
 
 ```ts
+import { start } from '@struktoai/simworld/client'
+
+const sim = await start('trello')
+const run = sim.run({ Authorization: 'Bearer tenant-a' })
+await run.replaceRows(world)
+await run.answerNext('GET', '/boards/:board', 503)
+await run.close()
+await sim.stop()
+```
+
+The same call and the same object: `url`, `run` and `stop`, and a `Run` with
+`replaceRows`, `addRows`, `rows`, `changeRows`, `removeRows`, `reset` and
+`runClock`.
+
+In both languages `command` answers the command line that serves a sim, for
+a caller that runs the process itself. A host inside this checkout can also
+serve a sim from its own process, as Mirage's `integ/` runner does:
+
+```ts
 import { start } from './src/engine/index.ts'
 import { trelloSim } from './src/sims/trello/sim.ts'
 
-const sim = await start(trelloSim, { fixtureRoot: '../../integ/fixtures' })
-console.log(sim.endpoint)
-await sim.close()
+const started = await start(trelloSim, { fixtureRoot: '../../integ/fixtures' })
+console.log(started.endpoint)
+await started.close()
 ```
-
-`start` takes no fixture root for an empty world.
-`@struktoai/simworld/client` exports the same `Run` (`replaceRows`,
-`addRows`, `rows`, `changeRows`, `removeRows`, `reset`, `runClock`) and the
-`command` that serves a sim as a process.
 
 ## Add a service
 
