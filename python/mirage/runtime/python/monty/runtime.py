@@ -25,6 +25,7 @@ from mirage.runtime.config import RuntimeConfig, memory_limit
 from mirage.runtime.constants import REMOTE
 from mirage.runtime.errors import FunctionError
 from mirage.runtime.files import RuntimeFiles
+from mirage.runtime.mixin import CodeModeMixin
 from mirage.runtime.python.base import PythonRuntime
 from mirage.runtime.python.flags import unhonored_notice
 from mirage.runtime.python.monty.config import MontyConfig, remote_url
@@ -68,7 +69,7 @@ async def called(
         raise RuntimeError(str(error)) from error
 
 
-class MontyRuntime(PythonRuntime[MontyExecution]):
+class MontyRuntime(PythonRuntime[MontyExecution], CodeModeMixin):
     """Run Python code on the Monty sandboxed interpreter.
 
     Code executes in Monty's Rust interpreter, inside a pooled worker

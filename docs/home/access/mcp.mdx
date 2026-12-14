@@ -133,8 +133,9 @@ Every tool answers text, with `isError` set when it fails.
 A session sees only the tools its [session profile](/home/policy/explain#which-tools-the-agent-gets)
 allows: `shell` needs a command its `commands` lets run, `ls` and `grep` need
 those commands, and `write` and `edit` need a mount the session may write.
-`code_execute` needs a [machine](/home/setup/machine/overview) that runs
-`python3` or `node`, and a profile that lets that command run. A tool it
+`code_execute` needs `python3` on Monty or `node` on QuickJS, the
+[sandboxes](/home/setup/cli/code-mode#the-code_execute-tool) that hand a
+program the functions, and a profile that lets that command run. A tool it
 does not see answers `not found`.
 
 ### shell
@@ -247,19 +248,22 @@ and return only what matters. The tool's description lists those functions.
 [Code mode](/home/setup/cli/code-mode) covers their names, what a call
 returns and a full example.
 
-<ParamField body="language" type="string" required>`python` or `js`, of the languages the workspace's machines run.</ParamField>
+<ParamField body="language" type="string" required>`python` or `js`, of the languages the workspace's sandboxes run.</ParamField>
 <ParamField body="code" type="string" required>The program.</ParamField>
 
 With the `orders` CLI of that page installed, this program makes three
 calls and answers one line:
 
 ```python
+import json
+
 weights = {"A1": 2.5, "B7": 0.4, "C3": 12}
-quotes = {}
+dear = []
 for order, weight in weights.items():
-    quotes[order] = await orders__quote(weight=weight, service="express")
-dear = [order for order, said in quotes.items() if said["price"] > 30]
-print(len(quotes), "priced;", "over 30:", ", ".join(dear))
+    said = await orders__quote(weight=weight, service="express")
+    if json.loads(said["content"][0]["text"])["price"] > 30:
+        dear.append(order)
+print(len(weights), "priced;", "over 30:", ", ".join(dear))
 ```
 
 ```text

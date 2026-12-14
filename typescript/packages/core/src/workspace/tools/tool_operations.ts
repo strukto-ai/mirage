@@ -253,8 +253,9 @@ export class MirageToolOperations {
    * closes (`closed`), `ls` and `grep` run those commands and need them, and
    * `write` and `edit` need somewhere the session may write. `read` and
    * `glob` are always offered; what they cannot reach answers as the
-   * error it is. `code_execute` needs a language a machine of the workspace
-   * interprets whose command the session may run. A session not loaded yet
+   * error it is. `code_execute` needs a language whose command runs on a
+   * code mode sandbox (`Workspace.languages`: Monty, QuickJS) and that the
+   * session may run. A session not loaded yet
    * (a stored one before its first call) is offered every tool the
    * workspace can run, since its profile is not known here; the policies
    * still judge each call, and `offered` loads it first. Mirrors Python's

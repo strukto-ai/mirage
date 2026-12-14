@@ -20,6 +20,8 @@ they apply to the same line typed in the shell.
 This example needs no account. One Python file defines two functions:
 
 ```python orders.py
+import json
+
 RATES = {"standard": 5, "express": 15}
 
 
@@ -35,12 +37,16 @@ def quote(weight: float, service: str = "standard") -> dict:
 
 async def cheapest(weights: list[float]) -> str:
     """Name the cheapest of several shipments, priced as standard."""
-    priced = [await orders__quote(weight=weight) for weight in weights]
-    return f"cheapest is {min(one['price'] for one in priced)}"
+    prices = []
+    for weight in weights:
+        said = await orders__quote(weight=weight)
+        prices.append(json.loads(said["content"][0]["text"])["price"])
+    return f"cheapest is {min(prices)}"
 ```
 
 The workspace installs the file as the `orders` CLI and declares a
-[machine](/home/setup/machine/overview) that runs Python:
+[machine](/home/setup/machine/overview) that runs Python on
+[Monty](/home/setup/runtime/monty):
 
 ```yaml workspace.yaml
 mounts:
@@ -72,16 +78,20 @@ mirage shell -w demo -c 'orders quote --weight 2.5'
 {"service": "standard", "price": 12.5}
 ```
 
-Each is also a function a program calls. This program prices three orders
-and prints one line:
+Each is also a function a program calls. A call answers as an MCP tool does,
+with the command's output in `content`. This program prices three orders and
+prints one line:
 
 ```python program.py
+import json
+
 weights = {"A1": 2.5, "B7": 0.4, "C3": 12}
-quotes = {}
+dear = []
 for order, weight in weights.items():
-    quotes[order] = await orders__quote(weight=weight, service="express")
-dear = [order for order, said in quotes.items() if said["price"] > 30]
-print(len(quotes), "priced;", "over 30:", ", ".join(dear))
+    said = await orders__quote(weight=weight, service="express")
+    if json.loads(said["content"][0]["text"])["price"] > 30:
+        dear.append(order)
+print(len(weights), "priced;", "over 30:", ", ".join(dear))
 ```
 
 ```bash
@@ -100,10 +110,12 @@ Three commands ran inside the workspace, and one line came back.
 ## The code_execute tool
 
 An agent runs a program with the `code_execute` tool. Mirage offers it over
-[MCP](/home/access/mcp#code_execute), HTTP, RPC and `session.tools` once a
-machine in the workspace runs `python3` or `node`.
+[MCP](/home/access/mcp#code_execute), HTTP, RPC and `session.tools` once
+`python3` runs on Monty or `node` on [QuickJS](/home/setup/runtime/quickjs),
+the two sandboxes that hand a program the functions. The host's own Python,
+WASI and Pyodide do not.
 
-<ParamField body="language" type="string" required>`python` or `js`, of the languages the workspace's machines run.</ParamField>
+<ParamField body="language" type="string" required>`python` or `js`, of the languages the workspace's sandboxes run.</ParamField>
 <ParamField body="code" type="string" required>The program.</ParamField>
 
 The tool's description lists the workspace's functions, so the agent knows
@@ -119,7 +131,7 @@ The shell tool runs the same commands; `COMMAND --help` there gives a command's 
 A `?` marks an optional key. Past 6,000 characters the list ends with a
 count of the functions left out; each one can still be called.
 
-The tool runs the program as one shell line, `python3 -c` or `node -p`, so
+The tool runs the program as one shell line, such as `python3 -c '...'`, so
 it shows in `history` and a profile that denies `python3` takes the language
 away. The functions are there when a line names the interpreter itself:
 
@@ -128,13 +140,12 @@ mirage shell -w demo -c "python3 -c 'print(await orders__quote(weight=1))'"
 ```
 
 ```text
-{'service': 'standard', 'price': 5}
+{'content': [{'type': 'text', 'text': '{"service": "standard", "price": 5}'}], 'isError': False}
 ```
 
 ### In JavaScript
 
-Add a machine that runs [QuickJS](/home/setup/runtime/quickjs) and `js`
-joins the tool's languages:
+Add a machine that runs QuickJS and `js` joins the tool's languages:
 
 ```yaml
 machines:
@@ -145,11 +156,12 @@ machines:
 
 ```javascript program.js
 const weights = { A1: 2.5, B7: 0.4, C3: 12 }
-const quotes = {}
+const dear = []
 for (const [order, weight] of Object.entries(weights)) {
-  quotes[order] = await tools.orders__quote({ weight, service: 'express' })
+  const said = await tools.orders__quote({ weight, service: 'express' })
+  if (JSON.parse(said.content[0].text).price > 30) dear.push(order)
 }
-Object.keys(quotes).filter((order) => quotes[order].price > 30)
+text(dear)
 ```
 
 ```bash
@@ -158,13 +170,13 @@ mirage workspace tools code_execute js -w demo < program.js
 
 ```json
 {
-  "text": "[ 'A1', 'C3' ]\n",
+  "text": "[\"A1\",\"C3\"]\n",
   "is_error": false
 }
 ```
 
-A JavaScript program answers the value of its last expression, so it needs
-no print. Functions are on `tools` and also bare, `orders__quote({ ... })`.
+Functions are on `tools`. `text(value)` prints a string as it is and
+anything else as JSON.
 
 ## What becomes a function
 
@@ -212,10 +224,12 @@ GitHub's public API with no token. With a `monty` machine beside it, one
 program makes three API calls and answers one line:
 
 ```python licenses.py
+import json
+
 names = []
 for key in ("mit", "apache-2.0", "bsd-3-clause"):
     said = await github__licenses_get(license=key)
-    names.append(said["name"])
+    names.append(json.loads(said["content"][0]["text"])["name"])
 print("; ".join(names))
 ```
 
@@ -228,56 +242,22 @@ print("; ".join(names))
 
 ## What a call returns
 
-Claude Code and Codex each hand a program its tools in their own way, and a
+Codex and Claude Code each hand a program its tools in their own way, and a
 model writes the style it knows. The workspace key `code_mode` picks one:
-`claude_code`, the default, or `codex`.
+`codex`, the default, or `claude_code`.
 
 ```yaml workspace.yaml
-code_mode: codex
+code_mode: claude_code
 ```
 
-| | `claude_code` | `codex` |
+| | `codex` | `claude_code` |
 | --- | --- | --- |
-| A call returns | What the command prints, parsed when it is a JSON object or list | `{content: [{type: "text", text}], isError}`, as an MCP tool answers |
-| A command that fails | Raises, with the command's error text | Returns, with `isError: true` |
-| In `js`, functions are | On `tools`, and bare | On `tools` |
-| In `js`, the answer is | The last expression's value; `log(...)` prints more | What `text(value)` prints |
+| A call returns | `{content: [{type: "text", text}], isError}`, as an MCP tool answers | What the command prints, parsed when it is a JSON object or list |
+| A command that fails | Returns, with `isError: true` | Raises, with the command's error text |
+| In `js`, functions are | On `tools` | On `tools`, and bare |
+| In `js`, the answer is | What `text(value)` prints | The last expression's value; `log(...)` prints more |
 
-Under `claude_code` a call is the value itself, and a failure is an
-exception to catch:
-
-<Tabs>
-  <Tab title="Python" icon="/images/python-logo.svg">
-    ```python
-    try:
-        await orders__quote(weight=1, service="air")
-    except RuntimeError as error:
-        print("failed:", str(error).splitlines()[-1])
-    ```
-
-    ```text
-    failed: KeyError: air
-    ```
-  </Tab>
-  <Tab title="JavaScript" icon="js">
-    ```javascript
-    try {
-      await tools.orders__quote({ weight: 1, service: 'air' })
-    } catch (error) {
-      console.log(error.name, error.toolName)
-      console.log(error.message.split('\n').pop())
-    }
-    ```
-
-    ```text
-    Error orders__quote
-    KeyError: air
-    ```
-  </Tab>
-</Tabs>
-
-A failed MCP tool throws an `McpToolError` in JavaScript. Under `codex`
-nothing raises, and the program reads the result:
+Under `codex` nothing raises, and the program reads the result:
 
 ```python
 said = await orders__quote(weight=2.5)
@@ -290,6 +270,46 @@ print(bad["isError"], bad["content"][0]["text"].splitlines()[-1])
 False {"service": "standard", "price": 12.5}
 True KeyError: air
 ```
+
+Under `claude_code` a call is the value itself, and a failure is an
+exception to catch:
+
+<Tabs>
+  <Tab title="Python" icon="/images/python-logo.svg">
+    ```python
+    said = await orders__quote(weight=2.5)
+    print(said["price"])
+    try:
+        await orders__quote(weight=1, service="air")
+    except RuntimeError as error:
+        print("failed:", str(error).splitlines()[-1])
+    ```
+
+    ```text
+    12.5
+    failed: KeyError: air
+    ```
+  </Tab>
+  <Tab title="JavaScript" icon="js">
+    ```javascript
+    try {
+      await tools.orders__quote({ weight: 1, service: 'air' })
+    } catch (error) {
+      log(error.name, error.toolName)
+      log(error.message.split('\n').pop())
+    }
+    (await orders__quote({ weight: 2.5 })).price
+    ```
+
+    ```text
+    Error orders__quote
+    KeyError: air
+    12.5
+    ```
+  </Tab>
+</Tabs>
+
+A failed MCP tool throws an `McpToolError` in JavaScript.
 
 ## In code
 
@@ -305,8 +325,12 @@ the tool in the same process:
     from mirage.runtime.python.monty import MontyRuntime
 
     PROGRAM = """
-    quotes = [await orders__quote(weight=w, service="express") for w in (2.5, 0.4, 12)]
-    print(sum(quote["price"] for quote in quotes))
+    import json
+    total = 0
+    for weight in (2.5, 0.4, 12):
+        said = await orders__quote(weight=weight, service="express")
+        total += json.loads(said["content"][0]["text"])["price"]
+    print(total)
     """
 
     ws = Workspace(
@@ -325,8 +349,12 @@ the tool in the same process:
     import { MountMode, RAMVFS, Workspace, functionsCli } from '@struktoai/mirage-node'
 
     const PROGRAM = `
-    quotes = [await orders__quote(weight=w, service="express") for w in (2.5, 0.4, 12)]
-    print(sum(quote["price"] for quote in quotes))
+    import json
+    total = 0
+    for weight in (2.5, 0.4, 12):
+        said = await orders__quote(weight=weight, service="express")
+        total += json.loads(said["content"][0]["text"])["price"]
+    print(total)
     `
 
     const ws = new Workspace(
@@ -359,7 +387,5 @@ the tool in the same process:
   not run there.
 - The [agent adapters](/home/agents) offer the shell and file tools, not
   `code_execute`.
-- Each interpreter keeps its own limits: [Monty](/home/setup/runtime/monty)
-  is a Python subset, and neither it nor
-  [QuickJS](/home/setup/runtime/quickjs) reaches the network except through
-  a function.
+- Each sandbox keeps its own limits: Monty is a Python subset, and neither
+  it nor QuickJS reaches the network except through a function.

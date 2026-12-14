@@ -157,6 +157,7 @@ from mirage.runtime.binding import (
 )
 from mirage.runtime.constants import HOST
 from mirage.runtime.language import LanguageRuntime
+from mirage.runtime.mixin import CodeModeMixin
 from mirage.runtime.resolver import PrefixResolver
 from mirage.runtime.routing import RouteRule
 from mirage.runtime.table import (
@@ -2113,19 +2114,21 @@ class Workspace:
 
     @property
     def code_mode(self) -> CodeMode:
-        """Whose code mode a program's functions answer as:
-        ``claude_code`` or ``codex``."""
+        """Whose code mode a program's functions answer as: ``codex``
+        or ``claude_code``."""
         return self._registry.code_mode
 
     def languages(self) -> tuple[Language, ...]:
-        """The languages a program may be written in: each one a
-        machine's runtime interprets for its command, ``python3`` or
-        ``node``."""
+        """The languages a program may be written in: each one whose
+        command, ``python3`` or ``node``, runs on a sandbox that hands a
+        program the workspace's functions (``CodeModeMixin``: Monty,
+        QuickJS). The host's own python3 does not count."""
         bound = self._registry.runtime_bindings
         return tuple(
             language
             for language, command in INTERPRETERS.items()
             if isinstance(runtime := bound.get(command), LanguageRuntime)
+            and isinstance(runtime, CodeModeMixin)
             and runtime.language == language
         )
 

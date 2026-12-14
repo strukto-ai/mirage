@@ -30,6 +30,7 @@ from mirage.runtime.js.quickjs.execution import (
 )
 from mirage.runtime.js.quickjs.functions import answer, functions_preamble
 from mirage.runtime.js.quickjs.node import node_preamble
+from mirage.runtime.mixin import CodeModeMixin
 from mirage.runtime.types import (
     CommandRuntime,
     FilesystemOperation,
@@ -55,7 +56,7 @@ _BUILD_HINT = (
 )
 
 
-class QuickJsRuntime(JsRuntime[WasmExecution]):
+class QuickJsRuntime(JsRuntime[WasmExecution], CodeModeMixin):
     """Run JavaScript on a WASI quickjs-ng under wasmtime, in-process.
 
     A modern JS engine (ES2023 syntax, ES modules, `JSON`, regex,

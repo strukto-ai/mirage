@@ -2,8 +2,9 @@
   "cases": [
     {
       "id": "an_installed_cli_is_a_function_in_python",
-      "note": "A script CLI takes its words as typed, under args. The call runs the CLI's own line, so it answers what the line prints and a line that fails raises its error text.",
+      "note": "Under code_mode: claude_code. A script CLI takes its words as typed, under args. The call runs the CLI's own line, so it answers what the line prints and a line that fails raises its error text.",
       "world": {
+        "code_mode": "claude_code",
         "machines": {
           "monty": {
             "provider": "in_process",
@@ -54,8 +55,9 @@
     },
     {
       "id": "an_installed_cli_is_a_function_in_javascript",
-      "note": "On tools, and under Claude Code's mode also as a global of its own name. A failed call throws, and calls made together all answer.",
+      "note": "Under code_mode: claude_code, on tools and also as a global of its own name. A failed call throws, and calls made together all answer.",
       "world": {
+        "code_mode": "claude_code",
         "machines": {
           "monty": {
             "provider": "in_process",
@@ -117,10 +119,9 @@
       ]
     },
     {
-      "id": "codex_mode_answers_an_mcp_result_and_never_raises",
-      "note": "code_mode: codex answers what Codex's code mode does: a result object, for a line that fails too, on tools alone, printed with text().",
+      "id": "a_call_answers_an_mcp_result_and_never_raises_by_default",
+      "note": "The default code mode, codex, answers what Codex's code mode does: a result object, for a line that fails too, on tools alone, printed with text().",
       "world": {
-        "code_mode": "codex",
         "machines": {
           "monty": {
             "provider": "in_process",
@@ -192,10 +193,10 @@
           }
         },
         {
-          "command": "python3 -c 'try:\n    await greet(args=[\"sam\"])\nexcept RuntimeError as failed:\n    print(\"failed:\", failed)'",
+          "command": "python3 -c 'said = await greet(args=[\"sam\"])\nprint(said[\"isError\"], said[\"content\"][0][\"text\"])'",
           "expect": {
             "exit": 0,
-            "stdout": "failed: greet: Permission denied\n",
+            "stdout": "True greet: Permission denied\n",
             "stderr": ""
           }
         }
@@ -217,7 +218,7 @@
         },
         "clis": {
           "orders": {
-            "functions": "RATES = {\"standard\": 5, \"express\": 15}\n\n\ndef quote(weight: float, service: str = \"standard\") -> dict:\n    \"\"\"Price a shipment.\n\n    Args:\n        weight: Kilograms.\n        service: standard or express.\n    \"\"\"\n    return {\"service\": service, \"price\": round(weight * RATES[service], 2)}\n\n\nasync def cheapest(weights: list[float]) -> str:\n    \"\"\"Name the cheapest of several shipments, priced as standard.\"\"\"\n    priced = [await orders__quote(weight=weight) for weight in weights]\n    return f\"cheapest is {min(one['price'] for one in priced)}\"\n\n\ndef note(text: str, loud: bool = False, tags: list[str] | None = None):\n    \"\"\"Write a note to /ram/notes.txt.\"\"\"\n    with open(\"/ram/notes.txt\", \"a\") as out:\n        out.write((text.upper() if loud else text) + \" \" + \",\".join(tags or []) + \"\\n\")\n",
+            "functions": "import json\n\nRATES = {\"standard\": 5, \"express\": 15}\n\n\ndef quote(weight: float, service: str = \"standard\") -> dict:\n    \"\"\"Price a shipment.\n\n    Args:\n        weight: Kilograms.\n        service: standard or express.\n    \"\"\"\n    return {\"service\": service, \"price\": round(weight * RATES[service], 2)}\n\n\nasync def cheapest(weights: list[float]) -> str:\n    \"\"\"Name the cheapest of several shipments, priced as standard.\"\"\"\n    priced = [await orders__quote(weight=weight) for weight in weights]\n    prices = [json.loads(one[\"content\"][0][\"text\"])[\"price\"] for one in priced]\n    return f\"cheapest is {min(prices)}\"\n\n\ndef note(text: str, loud: bool = False, tags: list[str] | None = None):\n    \"\"\"Write a note to /ram/notes.txt.\"\"\"\n    with open(\"/ram/notes.txt\", \"a\") as out:\n        out.write((text.upper() if loud else text) + \" \" + \",\".join(tags or []) + \"\\n\")\n",
             "machine": "in_process"
           }
         }
@@ -272,7 +273,7 @@
           }
         },
         {
-          "command": "python3 -c 'print((await orders__quote(weight=4))[\"price\"])'",
+          "command": "python3 -c 'import json\nsaid = await orders__quote(weight=4)\nprint(json.loads(said[\"content\"][0][\"text\"])[\"price\"])'",
           "expect": {
             "exit": 0,
             "stdout": "20\n",
@@ -280,7 +281,7 @@
           }
         },
         {
-          "command": "node -p '(await tools.orders__quote({weight: 4, service: \"express\"})).price'",
+          "command": "node -m -e 'const said = await tools.orders__quote({weight: 4, service: \"express\"}); text(JSON.parse(said.content[0].text).price)'",
           "expect": {
             "exit": 0,
             "stdout": "60\n",

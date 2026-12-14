@@ -23,8 +23,8 @@ from mirage.types import FileStat, JsonValue, PathSpec
 
 # Whose code mode a program's functions answer as: what a call returns
 # and how one that fails says so.
-CodeMode = Literal["claude_code", "codex"]
-CODE_MODE: CodeMode = "claude_code"
+CodeMode = Literal["codex", "claude_code"]
+CODE_MODE: CodeMode = "codex"
 
 # One function a program may call: its one arguments object in, its
 # answer out.

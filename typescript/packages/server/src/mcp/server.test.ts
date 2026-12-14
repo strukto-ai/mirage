@@ -119,10 +119,13 @@ describe('createMirageMcpServer', () => {
     expect(said).toContain('- orders__quote({weight, service?}): Price a shipment.')
     const result = await client.callTool({
       name: 'code_execute',
-      arguments: { language: 'python', code: "print((await orders__quote(weight=2))['price'])" },
+      arguments: {
+        language: 'python',
+        code: "said = await orders__quote(weight=2)\nprint(said['isError'], said['content'][0]['text'])",
+      },
     })
     expect(result.isError).not.toBe(true)
-    expect(firstText(result.content)).toBe('10\n')
+    expect(firstText(result.content)).toBe('False {"service": "standard", "price": 10}\n')
     await client.close()
     await server.close()
     await workspace.close()

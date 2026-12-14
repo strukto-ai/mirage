@@ -373,16 +373,16 @@ async function ranOn(
 }
 
 describe('a Monty program', () => {
-  it('calls an installed subcommand as a function, as Claude Code answers by default', async () => {
-    expect(await ranOn(undefined, PROGRAM)).toEqual([
+  it('calls an installed subcommand as a function, as Claude Code answers', async () => {
+    expect(await ranOn('claude_code', PROGRAM)).toEqual([
       0,
       'list 2\nacknowledged INC-1 by sam\nacknowledged INC-9 by kim\nfailed: ack: no such incident\n',
       '',
     ])
   }, 30_000)
 
-  it('gets MCP results in codex mode, and no raise', async () => {
-    expect(await ranOn('codex', CODEX)).toEqual([
+  it('gets MCP results by default, and no raise', async () => {
+    expect(await ranOn(undefined, CODEX)).toEqual([
       0,
       'False [{"id": "INC\nTrue ack: no such incident\n',
       '',

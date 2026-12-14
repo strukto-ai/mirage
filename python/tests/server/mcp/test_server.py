@@ -252,11 +252,14 @@ async def test_code_execute_is_offered_once_a_machine_runs_a_language(server):
         "code_execute",
         {
             "language": "python",
-            "code": "print((await orders__quote(weight=2))['price'])",
+            "code": "said = await orders__quote(weight=2)\n"
+            "print(said['isError'], said['content'][0]['text'])",
         },
     )
     assert result.is_error is False
-    assert result.content[0].text == "10\n"
+    assert result.content[0].text == (
+        'False {"service": "standard", "price": 10}\n'
+    )
 
 
 @pytest.mark.asyncio

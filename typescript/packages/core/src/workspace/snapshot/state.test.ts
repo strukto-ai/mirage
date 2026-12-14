@@ -83,7 +83,7 @@ describe('a functions CLI and the code mode', () => {
   it('come back from a snapshot', async () => {
     const source =
       'def quote(weight: float) -> float:\n    """Price a shipment."""\n    return weight * 5\n'
-    const src = new Workspace({ '/': new RAMVFS() }, { codeMode: 'codex' })
+    const src = new Workspace({ '/': new RAMVFS() }, { codeMode: 'claude_code' })
     src.registerCli('orders', functionsCli(source))
     let state: WorkspaceStateDict
     try {
@@ -92,10 +92,10 @@ describe('a functions CLI and the code mode', () => {
       await src.close()
     }
     expect(state.clis?.[0]?.functions).toBe(source)
-    expect(state.code_mode).toBe('codex')
+    expect(state.code_mode).toBe('claude_code')
     const restored = await Workspace.fromState(state)
     try {
-      expect(restored.codeMode).toBe('codex')
+      expect(restored.codeMode).toBe('claude_code')
       const cli = restored.clis().get('orders')?.cli
       expect(cli?.functions?.source).toBe(source)
       expect(cli?.spec.subcommands.map((node) => node.name)).toEqual(['quote'])

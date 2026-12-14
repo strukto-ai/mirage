@@ -209,7 +209,7 @@ interface World {
   session_id?: string
   command_limits?: unknown
   max_memory?: string | number | null
-  code_mode?: 'claude_code' | 'codex'
+  code_mode?: 'codex' | 'claude_code'
   network?: NetworkSetting
   register_runtimes?: Record<string, string>
   machines?: Record<string, Record<string, unknown>>

@@ -20,6 +20,7 @@ import { SessionProfile } from '../../policy/profile.ts'
 import type { VfsContext } from '../../policy/types.ts'
 import { Limit, MountMode } from '../../types.ts'
 import { MontyRuntime } from '../../runtime/python/monty/index.ts'
+import { PyodideRuntime } from '../../runtime/python/pyodide/runtime.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Files } from '../files.ts'
 import { RAMWorkspaceStateStore } from '../store/ram.ts'
@@ -580,6 +581,15 @@ describe('code_execute', () => {
     const session = new Session(own, profile === null ? null : 'agent')
     expect(own.languages()).toEqual(['python'])
     expect(session.tools.names().includes('code_execute')).toBe(offered)
+  })
+
+  it('is not offered where python3 cannot call functions', () => {
+    const own = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new PyodideRuntime()] },
+    )
+    expect(own.languages()).toEqual([])
+    expect(own.tools.names()).not.toContain('code_execute')
   })
 
   it('runs a python program as the line an agent types', async () => {

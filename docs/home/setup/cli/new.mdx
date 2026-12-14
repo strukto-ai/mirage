@@ -240,6 +240,8 @@ clis:
 ```
 
 ```python orders.py
+import json
+
 RATES = {"standard": 5, "express": 15}
 
 
@@ -255,8 +257,11 @@ def quote(weight: float, service: str = "standard") -> dict:
 
 async def cheapest(weights: list[float]) -> str:
     """Name the cheapest of several shipments, priced as standard."""
-    priced = [await orders__quote(weight=weight) for weight in weights]
-    return f"cheapest is {min(one['price'] for one in priced)}"
+    prices = []
+    for weight in weights:
+        said = await orders__quote(weight=weight)
+        prices.append(json.loads(said["content"][0]["text"])["price"])
+    return f"cheapest is {min(prices)}"
 ```
 
 `orders quote --help` prints:

@@ -9,6 +9,7 @@ from mirage.context.session_context import (
 )
 from mirage.policy import VfsContext
 from mirage.policy.builtin.output_cap import ALL_COMMANDS
+from mirage.runtime.python.local.runtime import LocalRuntime
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.types import Limit, PathSpec
 from mirage.vfs.disk import DiskVFS
@@ -785,6 +786,14 @@ def test_code_execute_is_offered_where_a_program_can_run(profile, offered):
     session = Session(ws, "agent" if profile is not None else None)
     assert ws.languages() == ("python",)
     assert ("code_execute" in session.tools.names()) is offered
+
+
+def test_code_execute_is_not_offered_where_python3_cannot_call_functions():
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[LocalRuntime()]
+    )
+    assert ws.languages() == ()
+    assert "code_execute" not in ws.tools.names()
 
 
 @pytest.mark.asyncio

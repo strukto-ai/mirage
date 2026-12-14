@@ -19,8 +19,8 @@ import type { FileStat, JsonValue, PathSpec, SetAttrFields } from '../types.ts'
  * Whose code mode a program's functions answer as: what a call returns and
  * how one that fails says so. Mirrors Python's `CodeMode`.
  */
-export type CodeMode = 'claude_code' | 'codex'
-export const CODE_MODE: CodeMode = 'claude_code'
+export type CodeMode = 'codex' | 'claude_code'
+export const CODE_MODE: CodeMode = 'codex'
 
 /** One function a program may call: its one arguments object in, its answer out. */
 export type FunctionCall = (given: Readonly<Record<string, JsonValue>>) => Promise<JsonValue>

@@ -20,7 +20,9 @@ from mirage.commands.cli.functions.call import program
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.vfs.ram import RAMVFS
 
-SOURCE = '''RATES = {"standard": 5, "express": 15}
+SOURCE = '''import json
+
+RATES = {"standard": 5, "express": 15}
 
 
 def quote(weight: float, service: str = "standard") -> dict:
@@ -36,7 +38,8 @@ def quote(weight: float, service: str = "standard") -> dict:
 async def cheapest(weights: list[float]) -> str:
     """Name the cheapest of several shipments, priced as standard."""
     priced = [await orders__quote(weight=weight) for weight in weights]
-    return f"cheapest is {min(one['price'] for one in priced)}"
+    prices = [json.loads(one["content"][0]["text"])["price"] for one in priced]
+    return f"cheapest is {min(prices)}"
 
 
 def note(text: str, loud: bool = False, tags: list[str] | None = None):
@@ -168,7 +171,12 @@ async def test_a_function_is_called_by_a_program_and_by_another_function():
         ]
     )
     assert chained == (0, "cheapest is 7.5\n", "")
-    assert called == (0, "{'service': 'standard', 'price': 20}\n", "")
+    assert called == (
+        0,
+        "{'content': [{'type': 'text', 'text': "
+        '\'{"service": "standard", "price": 20}\'}], \'isError\': False}\n',
+        "",
+    )
 
 
 @pytest.mark.asyncio

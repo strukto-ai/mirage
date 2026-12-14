@@ -328,7 +328,10 @@ const ANSWERS: Readonly<Record<CodeMode, string>> = {
     'program also returns the value of its last expression.',
   codex:
     "A call returns {content: [{type: 'text', text}], isError}, for a " +
-    'command that fails too. A js program prints with text(value).',
+    'command that fails too; read a JSON answer with ' +
+    "json.loads(result['content'][0]['text']) in python and " +
+    'JSON.parse(result.content[0].text) in js. A js program prints ' +
+    'with text(value).',
 }
 
 /**

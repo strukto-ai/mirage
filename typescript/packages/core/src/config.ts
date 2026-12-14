@@ -290,10 +290,10 @@ function validateConfigKeys(raw: Record<string, unknown>): ReadonlyMap<string, M
   if (
     raw.code_mode !== undefined &&
     raw.code_mode !== null &&
-    raw.code_mode !== 'claude_code' &&
-    raw.code_mode !== 'codex'
+    raw.code_mode !== 'codex' &&
+    raw.code_mode !== 'claude_code'
   ) {
-    throw new Error("code_mode must be 'claude_code' or 'codex'")
+    throw new Error("code_mode must be 'codex' or 'claude_code'")
   }
   // At the sync entry point, as Python's WorkspaceConfig validator is, so the CLI
   // refuses a bad value before it POSTs the document to the daemon.
@@ -738,7 +738,7 @@ export interface WorkspaceConfig {
   network?: NetworkSetting
   /** The workspace's time when it starts; validated by parseSystemTime. */
   systemTime?: string | null
-  /** Whose code mode a program's functions answer as; unset is `claude_code`. */
+  /** Whose code mode a program's functions answer as; unset is `codex`. */
   codeMode?: CodeMode | null
   mounts: Record<string, MountBlock>
   clis?: Record<string, CLIBlock> | null

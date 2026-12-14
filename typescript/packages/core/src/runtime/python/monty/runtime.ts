@@ -26,6 +26,7 @@ import {
   type RuntimeOptions,
 } from '../../config.ts'
 import { RuntimeFiles } from '../../files.ts'
+import { CODE_MODE_RUNTIME, type CodeModeMixin } from '../../mixin.ts'
 import { unhonoredNotice } from '../flags.ts'
 import { remoteUrl, type MontyConfig } from './config.ts'
 import { MontyExecution } from './execution.ts'
@@ -97,7 +98,8 @@ export async function called(call: FunctionCall, ...raw: unknown[]): Promise<Jso
  * on that remote Monty server instead, on a pool of the install's own, and its
  * file and environment calls still come back through the workspace dispatch.
  */
-export class MontyRuntime extends PythonRuntime<MontyExecution> {
+export class MontyRuntime extends PythonRuntime<MontyExecution> implements CodeModeMixin {
+  readonly [CODE_MODE_RUNTIME] = true as const
   static override readonly configFields: ConfigFields = {
     maxMemory: { type: 'string' },
     url: { type: 'string' },

@@ -122,6 +122,7 @@ import {
 } from '../../runtime/table.ts'
 import type { CodeMode, DispatchFn, Language } from '../../runtime/types.ts'
 import { LanguageRuntime } from '../../runtime/language.ts'
+import { isCodeModeRuntime } from '../../runtime/mixin.ts'
 import { SecretSource } from '../../secrets/config.ts'
 import { SecretsError } from '../../secrets/errors.ts'
 import { sourceFor } from '../../secrets/registry.ts'
@@ -1797,21 +1798,26 @@ export class Workspace {
     return this.networkSetting
   }
 
-  /** Whose code mode a program's functions answer as: `claude_code` or `codex`. */
+  /** Whose code mode a program's functions answer as: `codex` or `claude_code`. */
   get codeMode(): CodeMode {
     return this.registry.codeMode
   }
 
   /**
-   * The languages a program may be written in: each one a machine's runtime
-   * interprets for its command, `python3` or `node`. Mirrors Python's
-   * `languages`.
+   * The languages a program may be written in: each one whose command,
+   * `python3` or `node`, runs on a sandbox that hands a program the
+   * workspace's functions (`CodeModeMixin`: Monty, QuickJS). Pyodide and the
+   * host's own python3 do not count. Mirrors Python's `languages`.
    */
   languages(): readonly Language[] {
     const bound = this.registry.runtimeBindings
     return (Object.keys(INTERPRETERS) as Language[]).filter((language) => {
       const runtime = bound[INTERPRETERS[language]]
-      return runtime instanceof LanguageRuntime && runtime.language === language
+      return (
+        runtime instanceof LanguageRuntime &&
+        isCodeModeRuntime(runtime) &&
+        runtime.language === language
+      )
     })
   }
 

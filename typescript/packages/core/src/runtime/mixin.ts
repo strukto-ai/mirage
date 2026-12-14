@@ -99,6 +99,31 @@ export interface ProcessExecutorMixin<E = unknown> {
   ): Promise<RunResult>
 }
 
+/**
+ * The nominal code mode brand (Python's CodeModeMixin inheritance).
+ * Detection is by this marker, never by a flag.
+ */
+export const CODE_MODE_RUNTIME: unique symbol = Symbol.for('mirage.codeModeRuntime')
+
+/**
+ * The code mode capability: a program this runtime runs gets the
+ * workspace's installed commands as functions (`CommandRuntime.functions`),
+ * answered as the workspace's code mode says. Monty and QuickJS carry it;
+ * an interpreter that cannot hand a program the functions, such as Pyodide
+ * or the host's own python3, never does, so `code_execute` is not offered
+ * for a language only such a runtime runs.
+ */
+export interface CodeModeMixin {
+  readonly [CODE_MODE_RUNTIME]: true
+}
+
+/** Whether this runtime hands its programs the workspace's functions. */
+export function isCodeModeRuntime<T extends RuntimeIdentity>(
+  runtime: T,
+): runtime is T & CodeModeMixin {
+  return (runtime as Partial<CodeModeMixin>)[CODE_MODE_RUNTIME] === true
+}
+
 export function isProcessExecutor<T extends RuntimeIdentity>(
   runtime: T,
 ): runtime is T & ProcessExecutorMixin {

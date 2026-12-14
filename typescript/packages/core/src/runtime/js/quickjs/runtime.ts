@@ -17,6 +17,7 @@ import { CommandTimeoutError } from '../../../errors/types.ts'
 import { memoryRoom } from '../../../io/memory.ts'
 import { HomeConfig, resolveHome, type ConfigFields, type RuntimeOptions } from '../../config.ts'
 import { RuntimeFiles } from '../../files.ts'
+import { CODE_MODE_RUNTIME, type CodeModeMixin } from '../../mixin.ts'
 import { CODE_MODE, type OutputFn, type Program, type RunResult } from '../../types.ts'
 import { mergeSignals } from '../../../utils/abort.ts'
 import { concat } from '../../../utils/bytes.ts'
@@ -60,7 +61,8 @@ const DEC = new TextDecoder()
  * config `home` or the MIRAGE_QUICKJS_HOME environment variable, a
  * directory on Node and a URL on a page. Mirrors Python's `QuickJsRuntime`.
  */
-export class QuickJsRuntime extends JsRuntime<WasmExecution> {
+export class QuickJsRuntime extends JsRuntime<WasmExecution> implements CodeModeMixin {
+  readonly [CODE_MODE_RUNTIME] = true as const
   static override readonly configFields: ConfigFields = HomeConfig
   readonly name = 'quickjs'
   // The engine is a WASI guest whose `std.open`/`os.readdir` wait on the

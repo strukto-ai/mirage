@@ -363,7 +363,7 @@ Unavailable in this runtime.
   `.js` and `-e` run as classic scripts, and `-m` forces module mode.
 - `-p <code>` runs the argument and prints the value of its last expression.
   The code may use `await`: `node -p 'await Promise.resolve(2) + 1'` prints
-  `3`.
+  `3`, where Node's own `-p` refuses `await`.
 - Every command installed in the workspace is an async function on `tools`:
   `await tools.gh__pr_list({ state: 'open' })`. See
   [Code mode](/home/setup/cli/code-mode).

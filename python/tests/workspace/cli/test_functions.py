@@ -411,8 +411,8 @@ async def _ran_on(
 
 
 @pytest.mark.asyncio
-async def test_a_monty_program_calls_a_subcommand_as_claude_code_by_default():
-    assert await _ran_on({}, PROGRAM) == (
+async def test_a_monty_program_calls_a_subcommand_as_claude_code_answers():
+    assert await _ran_on({"code_mode": "claude_code"}, PROGRAM) == (
         0,
         "list 2\nacknowledged INC-1 by sam\nacknowledged INC-9 by kim\n"
         "failed: ack: no such incident\n",
@@ -421,8 +421,8 @@ async def test_a_monty_program_calls_a_subcommand_as_claude_code_by_default():
 
 
 @pytest.mark.asyncio
-async def test_a_monty_program_gets_mcp_results_in_codex_mode_and_no_raise():
-    assert await _ran_on({"code_mode": "codex"}, CODEX) == (
+async def test_a_monty_program_gets_mcp_results_by_default_and_no_raise():
+    assert await _ran_on({}, CODEX) == (
         0,
         'False [{"id": "INC\nTrue ack: no such incident\n',
         "",

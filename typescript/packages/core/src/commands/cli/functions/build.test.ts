@@ -21,7 +21,9 @@ import { functionsCli } from './build.ts'
 import { program } from './call.ts'
 import { FunctionsError } from './errors.ts'
 
-const SOURCE = `RATES = {"standard": 5, "express": 15}
+const SOURCE = `import json
+
+RATES = {"standard": 5, "express": 15}
 
 
 def quote(weight: float, service: str = "standard") -> dict:
@@ -37,7 +39,8 @@ def quote(weight: float, service: str = "standard") -> dict:
 async def cheapest(weights: list[float]) -> str:
     """Name the cheapest of several shipments, priced as standard."""
     priced = [await orders__quote(weight=weight) for weight in weights]
-    return f"cheapest is {min(one['price'] for one in priced)}"
+    prices = [json.loads(one["content"][0]["text"])["price"] for one in priced]
+    return f"cheapest is {min(prices)}"
 
 
 def note(text: str, loud: bool = False, tags: list[str] | None = None):
@@ -153,7 +156,11 @@ describe('functionsCli', () => {
       "python3 -c 'print(await orders__quote(weight=4))'",
     ])
     expect(chained).toEqual([0, 'cheapest is 7.5\n', ''])
-    expect(called).toEqual([0, "{'service': 'standard', 'price': 20}\n", ''])
+    expect(called).toEqual([
+      0,
+      "{'content': [{'type': 'text', 'text': '{\"service\": \"standard\", \"price\": 20}'}], 'isError': False}\n",
+      '',
+    ])
   }, 30_000)
 
   it('fails its line with the traceback when the function raises', async () => {

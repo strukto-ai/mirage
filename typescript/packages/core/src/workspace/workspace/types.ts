@@ -233,8 +233,8 @@ export interface WorkspaceOptions {
    */
   clis?: Record<string, [string | CLI, Record<string, unknown> | null]>
   /**
-   * Whose code mode a program's functions answer as: `claude_code`, the
-   * default, or `codex`.
+   * Whose code mode a program's functions answer as: `codex`, the default,
+   * or `claude_code`.
    */
   codeMode?: CodeMode
   /**

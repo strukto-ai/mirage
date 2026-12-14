@@ -8211,14 +8211,14 @@ components:
         code_mode:
           anyOf:
             - enum:
-                - claude_code
                 - codex
+                - claude_code
               type: string
             - type: 'null'
           title: Code Mode
           description: What a command called as a function returns inside `python3` and `node`.
-            `claude_code`, the default, returns what the command prints and raises when it fails;
-            `codex` returns an MCP tool result.
+            `codex`, the default, returns an MCP tool result; `claude_code` returns what the command
+            prints and raises when it fails.
         profiles:
           anyOf:
             - additionalProperties:

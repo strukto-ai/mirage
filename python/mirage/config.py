@@ -821,7 +821,7 @@ class WorkspaceConfig(BaseModel):
     # offset (2026-03-02T09:00:00Z); unset is the host's time.
     system_time: str | None = None
     # Whose code mode a program's functions answer as: what a call
-    # returns and how one that fails says so. Unset = claude_code.
+    # returns and how one that fails says so. Unset = codex.
     code_mode: CodeMode | None = None
     # Installed CLIs, fully separate from mounts: key = installed head
     # word, value names a registered CLI plus its own config.

@@ -1069,6 +1069,12 @@
     "is_key_gone": "Python reads a conditioned request's 404 off the botocore response (status and code) beside is_not_found; TypeScript composes isNotFoundError with isMissingBucket inline in the driver's lostCondition."
    }
   },
+  "runtime/mixin": {
+   "typescript_only": {
+    "CODE_MODE_RUNTIME": "The brand CodeModeMixin's implementers carry, since TypeScript has no multiple inheritance to detect a capability by type; Python's MontyRuntime and QuickJsRuntime inherit CodeModeMixin and isinstance reads it.",
+    "isCodeModeRuntime": "Reads the CODE_MODE_RUNTIME brand; Python asks isinstance(runtime, CodeModeMixin)."
+   }
+  },
   "runtime/binding": {
    "typescript_only": {
     "workspaceBridge": "The TypeScript guest bridge takes fixed op names, string paths and positional payloads because those cross the Pyodide worker's postMessage, where a PathSpec does not survive structured clone, and they carry the xattr ops RuntimeFiles has no method for; one converter maps them onto the workspace dispatch. Python's RuntimeFiles calls DispatchFn in process with keyword arguments, so there is nothing to convert."
