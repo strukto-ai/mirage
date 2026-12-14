@@ -19,12 +19,14 @@ import pytest
 from mirage.accessor.base import NOOPAccessor
 from mirage.commands.cli.mcp.build import build_cli
 from mirage.commands.cli.mcp.types import MCPSource, MCPTool
+from mirage.commands.cli.openapi import build_cli as openapi_cli_of
 from mirage.commands.cli.specs import cli_spec_for, known_cli_names
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.cli.walk import parse_leaf, walk
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.core.openapi.spec import build_source
 from mirage.io import IOResult
 from mirage.io.types import ByteSource
 from mirage.runtime.errors import FunctionError
@@ -40,6 +42,7 @@ from mirage.workspace.cli.functions import (
     installed_functions,
 )
 from mirage.workspace.cli.types import CLIInstall
+from tests.fixtures.openapi_server import SPEC as OPENAPI_SPEC
 
 
 async def acknowledge(
@@ -376,6 +379,56 @@ def test_an_mcp_tool_takes_its_own_arguments_as_options_or_one_json_object():
     assert (
         composed.line({"a": [1, "two"]}) == 'items any-of \'{"a":[1,"two"]}\''
     )
+
+
+def test_an_openapi_operation_is_a_function_named_as_the_operation():
+    functions = functions_of(
+        CLIInstall("items", openapi_cli_of(build_source(OPENAPI_SPEC)))
+    )
+    assert [(one.name, one.words) for one in functions] == [
+        ("mcp__items__list_items", ("items", "list-items")),
+        ("mcp__items__create_item", ("items", "create-item")),
+        ("mcp__items__replace_item", ("items", "replace-item")),
+    ]
+    create = functions[1]
+    assert create.line({"name": "pear", "tags": ["a"]}) == (
+        "items create-item --name=pear --tags=a"
+    )
+
+
+def test_a_one_item_list_stays_a_list_where_a_value_or_a_list_is_taken():
+    either = build_cli(
+        MCPSource(
+            title="Search",
+            tools=(
+                MCPTool(
+                    name="find",
+                    description="Find one query or several.",
+                    input_schema={
+                        "type": "object",
+                        "properties": {
+                            "query": {
+                                "anyOf": [
+                                    {"type": "string"},
+                                    {
+                                        "type": "array",
+                                        "items": {"type": "string"},
+                                    },
+                                ]
+                            }
+                        },
+                    },
+                    annotations={},
+                ),
+            ),
+        )
+    )
+    [find] = functions_of(CLIInstall("search", either))
+    assert find.line({"query": ["a"]}) == "search find --no-query --query=a"
+    assert (
+        find.line({"query": ["a", "b"]}) == "search find --query=a --query=b"
+    )
+    assert find.line({"query": "a"}) == "search find --query=a"
 
 
 def test_the_first_of_two_functions_that_share_a_name_stands():

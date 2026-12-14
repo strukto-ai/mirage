@@ -77,6 +77,12 @@ describe('described', () => {
     },
   )
 
+  it('reads a title on the last line as text', () => {
+    const [description, notes] = described('Do it.\n\nArgs:')
+    expect(description).toBe('Do it.\n\nArgs:')
+    expect(notes.size).toBe(0)
+  })
+
   it('reads a title with no indented block under it as text', () => {
     const [description, notes] = described('Do it.\n\nArgs:\nx: not an entry.')
     expect(description).toBe('Do it.\n\nArgs:\nx: not an entry.')

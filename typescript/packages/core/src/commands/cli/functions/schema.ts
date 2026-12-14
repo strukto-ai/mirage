@@ -150,7 +150,12 @@ function bare(kind: string): Schema {
 
 function tupleSchema(items: readonly Expression[], imports: ReadonlyMap<string, string>): Schema {
   const [first, second] = items
-  if (items.length === 2 && first !== undefined && second !== undefined && isOther(second, ELLIPSIS)) {
+  if (
+    items.length === 2 &&
+    first !== undefined &&
+    second !== undefined &&
+    isOther(second, ELLIPSIS)
+  ) {
     return { type: 'array', items: schemaOf(first, imports) }
   }
   if (items.length === 1 && first !== undefined && isOther(first, EMPTY_TUPLE)) {

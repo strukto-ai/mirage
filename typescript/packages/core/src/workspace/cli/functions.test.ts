@@ -31,8 +31,11 @@ import '../../clis/slack.ts'
 import '../../clis/trello.ts'
 import '../../clis/tvly.ts'
 import { NOOPAccessor } from '../../accessor/base.ts'
+import { SPEC as OPENAPI_SPEC } from '../../../tests/fixtures/openapi_server.ts'
 import { buildCli } from '../../commands/cli/mcp/build.ts'
+import { buildCli as openapiCliOf } from '../../commands/cli/openapi/build.ts'
 import { cliSpecFor, knownCliNames } from '../../commands/cli/specs.ts'
+import { buildSource } from '../../core/openapi/spec.ts'
 import { CLI, CLIHandler } from '../../commands/cli/types.ts'
 import { parseLeaf, walk } from '../../commands/cli/walk.ts'
 import type { CommandFnResult, Context } from '../../commands/config.ts'
@@ -309,6 +312,41 @@ describe('functionsOf', () => {
         `${one.name}: ${one.line(given)}`,
       ).toEqual([])
     }
+  })
+
+  it('names an OpenAPI operation as a function of its own', () => {
+    const functions = functionsOf(installOf('items', openapiCliOf(buildSource(OPENAPI_SPEC))))
+    expect(functions.map((one) => [one.name, one.words])).toEqual([
+      ['mcp__items__list_items', ['items', 'list-items']],
+      ['mcp__items__create_item', ['items', 'create-item']],
+      ['mcp__items__replace_item', ['items', 'replace-item']],
+    ])
+    expect(functions[1]?.line({ name: 'pear', tags: ['a'] })).toBe(
+      'items create-item --name=pear --tags=a',
+    )
+  })
+
+  it('keeps a one-item list a list where a value or a list is taken', () => {
+    const either = buildCli({
+      title: 'Search',
+      tools: [
+        {
+          name: 'find',
+          description: 'Find one query or several.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              query: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] },
+            },
+          },
+          annotations: {},
+        },
+      ],
+    })
+    const [find] = functionsOf(installOf('search', either))
+    expect(find?.line({ query: ['a'] })).toBe('search find --no-query --query=a')
+    expect(find?.line({ query: ['a', 'b'] })).toBe('search find --query=a --query=b')
+    expect(find?.line({ query: 'a' })).toBe('search find --query=a')
   })
 
   it("takes an MCP tool's own arguments, as options or as one JSON object", () => {

@@ -115,6 +115,8 @@ def test_each_header_line_a_def_starts_on_is_kept():
         ("def f(x) pass\n", "line 1: expected ':'"),
         ("def f(x):\nreturn x\n", "line 2: expected an indented block"),
         ("def f(x,,y): pass\n", "line 1: invalid syntax"),
+        ("def f(1): pass\n", "line 1: invalid syntax"),
+        ("def f(**): pass\n", "line 1: invalid syntax"),
     ],
 )
 def test_a_header_python_does_not_take_is_refused(source, reason):
@@ -166,6 +168,8 @@ def _annotation(text: str):
         ("make(1)", Other("make ( 1 )")),
         ("int + 1", Other("int + 1")),
         ("f'{x}'", Other("f'{x}'")),
+        ("(int, str)", Other("( int , str )")),
+        ("*Ts", Other("* Ts")),
     ],
 )
 def test_an_annotation_reads_as_the_expression_it_states(text, expression):

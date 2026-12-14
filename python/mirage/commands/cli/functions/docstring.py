@@ -76,45 +76,55 @@ def described(doc: str) -> tuple[str, dict[str, str]]:
     lines = doc.split("\n")
     first = len(lines)
     notes: dict[str, str] = {}
-    at = 0
-    while at < len(lines):
-        header = HEADER.fullmatch(lines[at].strip())
-        if header is None or not _opens_block(lines, at):
-            at += 1
+    resume = 0
+    for at, line in enumerate(lines):
+        if at < resume:
+            continue
+        header = HEADER.fullmatch(line.strip())
+        below = lines[at + 1 :]
+        if header is None or not _opens_block(below, _indent(line)):
             continue
         first = min(first, at)
-        indent = _indent(lines[at])
-        stop = at + 1
-        while stop < len(lines) and (
-            not lines[stop].strip() or _indent(lines[stop]) > indent
-        ):
-            stop += 1
-        if " ".join(header.group(1).lower().split()) in PARAMETER_SECTIONS:
-            _entries(lines[at + 1 : stop], notes)
-        at = stop
+        end = next(
+            (
+                index
+                for index, one in enumerate(below)
+                if one.strip() and _indent(one) <= _indent(line)
+            ),
+            len(below),
+        )
+        block = below[:end]
+        title = " ".join(header.group(1).lower().split())
+        if title in PARAMETER_SECTIONS:
+            _entries(block, notes)
+        resume = at + 1 + len(block)
     return "\n".join(lines[:first]).strip(), notes
 
 
-def _opens_block(lines: list[str], at: int) -> bool:
-    following = next((line for line in lines[at + 1 :] if line.strip()), None)
-    return following is not None and _indent(following) > _indent(lines[at])
+def _opens_block(below: list[str], depth: int) -> bool:
+    following = next((line for line in below if line.strip()), None)
+    return following is not None and _indent(following) > depth
 
 
 def _entries(block: list[str], notes: dict[str, str]) -> None:
-    lines = [line for line in block if line.strip()]
-    if not lines:
-        return
-    base = _indent(lines[0])
+    base: int | None = None
     current = ""
-    for line in lines:
+    note = ""
+    for line in block:
+        if not line.strip():
+            continue
+        if base is None:
+            base = _indent(line)
         entry = (
             ENTRY.fullmatch(line.strip()) if _indent(line) <= base else None
         )
         if entry is not None:
             current = entry.group(1)
-            notes[current] = entry.group(2).strip()
+            note = entry.group(2).strip()
+            notes[current] = note
         elif current:
-            notes[current] = f"{notes[current]} {line.strip()}".strip()
+            note = f"{note} {line.strip()}".strip()
+            notes[current] = note
 
 
 def _indent(line: str) -> int:

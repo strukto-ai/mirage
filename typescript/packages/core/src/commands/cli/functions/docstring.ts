@@ -43,17 +43,12 @@ export function cleaned(doc: string): string {
   const margins = lines
     .slice(1)
     .filter((line) => lstrip(line) !== '')
-    .map((line) => line.length - lstrip(line).length)
-  lines[0] = lstrip(lines[0] ?? '')
-  if (margins.length > 0) {
-    const margin = Math.min(...margins)
-    for (let index = 1; index < lines.length; index += 1) {
-      lines[index] = (lines[index] ?? '').slice(margin)
-    }
-  }
-  while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
-  while (lines.length > 0 && lines[0] === '') lines.shift()
-  return lines.join('\n')
+    .map(indent)
+  const margin = margins.length > 0 ? Math.min(...margins) : 0
+  const kept = lines.map((line, index) => (index === 0 ? lstrip(line) : line.slice(margin)))
+  while (kept.length > 0 && kept[kept.length - 1] === '') kept.pop()
+  while (kept.length > 0 && kept[0] === '') kept.shift()
+  return kept.join('\n')
 }
 
 /**
@@ -70,47 +65,43 @@ export function described(doc: string): [string, Map<string, string>] {
   const lines = doc.split('\n')
   let first = lines.length
   const notes = new Map<string, string>()
-  let at = 0
-  while (at < lines.length) {
-    const header = HEADER.exec(strip(lines[at] ?? ''))
-    if (header === null || !opensBlock(lines, at)) {
-      at += 1
-      continue
-    }
+  let resume = 0
+  for (const [at, line] of lines.entries()) {
+    if (at < resume) continue
+    const header = HEADER.exec(strip(line))
+    const below = lines.slice(at + 1)
+    if (header === null || !opensBlock(below, indent(line))) continue
     first = Math.min(first, at)
-    const depth = indent(lines[at] ?? '')
-    let stop = at + 1
-    while (
-      stop < lines.length &&
-      (strip(lines[stop] ?? '') === '' || indent(lines[stop] ?? '') > depth)
-    ) {
-      stop += 1
-    }
-    const title = (header[1] ?? '').toLowerCase().split(RUNS).filter(Boolean).join(' ')
-    if (PARAMETER_SECTIONS.has(title)) entries(lines.slice(at + 1, stop), notes)
-    at = stop
+    const end = below.findIndex((one) => strip(one) !== '' && indent(one) <= indent(line))
+    const block = end < 0 ? below : below.slice(0, end)
+    const title = header[0].slice(0, -1).toLowerCase().split(RUNS).filter(Boolean).join(' ')
+    if (PARAMETER_SECTIONS.has(title)) entries(block, notes)
+    resume = at + 1 + block.length
   }
   return [strip(lines.slice(0, first).join('\n')), notes]
 }
 
-function opensBlock(lines: readonly string[], at: number): boolean {
-  const following = lines.slice(at + 1).find((line) => strip(line) !== '')
-  return following !== undefined && indent(following) > indent(lines[at] ?? '')
+function opensBlock(below: readonly string[], depth: number): boolean {
+  const following = below.find((line) => strip(line) !== '')
+  return following !== undefined && indent(following) > depth
 }
 
 function entries(block: readonly string[], notes: Map<string, string>): void {
-  const lines = block.filter((line) => strip(line) !== '')
-  const [head] = lines
-  if (head === undefined) return
-  const base = indent(head)
+  let base: number | undefined
   let current = ''
-  for (const line of lines) {
+  let note = ''
+  for (const line of block) {
+    if (strip(line) === '') continue
+    base ??= indent(line)
     const entry = indent(line) <= base ? ENTRY.exec(strip(line)) : null
     if (entry !== null) {
-      current = entry[1] ?? ''
-      notes.set(current, strip(entry[2] ?? ''))
+      const [, name = '', text = ''] = entry
+      current = name
+      note = strip(text)
+      notes.set(current, note)
     } else if (current !== '') {
-      notes.set(current, strip(`${notes.get(current) ?? ''} ${strip(line)}`))
+      note = strip(`${note} ${strip(line)}`)
+      notes.set(current, note)
     }
   }
 }

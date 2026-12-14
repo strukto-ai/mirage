@@ -176,12 +176,20 @@ describe('schemaOf', () => {
     ['def f(x: bytes): pass\n', {}],
     ["def f(x: 'not valid ('): pass\n", {}],
     ['def f(x: Callable[[int], str]): pass\n', {}],
+    ['def f(x: 1): pass\n', {}],
   ])('reads a name as what the file imports or the name it spells (%j)', (source, schema) => {
     expect(parameterSchema(source)).toEqual(schema)
   })
 })
 
 describe('literalValue', () => {
+  it('reads a dict whose key sits in brackets', () => {
+    const found = tokens('{("k"): (1, [2])}').filter(
+      (one) => one.kind !== TokenKind.NEWLINE && one.kind !== TokenKind.END,
+    )
+    expect(literalValue(found)).toEqual({ k: [1, [2]] })
+  })
+
   it.each([
     'set()',
     'DEFAULT',

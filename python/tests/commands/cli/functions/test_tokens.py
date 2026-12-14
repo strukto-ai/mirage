@@ -79,6 +79,11 @@ def test_a_tab_reaches_the_next_multiple_of_eight_columns():
     assert kinds.count(TokenKind.DEDENT) == 2
 
 
+def test_a_form_feed_in_indentation_starts_the_column_over():
+    kinds = [token.kind for token in tokens("if x:\n\f    y\n")]
+    assert kinds.count(TokenKind.INDENT) == 1
+
+
 def test_a_name_is_normalized_as_python_normalizes_it():
     names = [
         token.text
@@ -103,6 +108,7 @@ def test_a_name_is_normalized_as_python_normalizes_it():
         'rf"\\bmod\\s+({name})\\s*\\{{"',
         'f"\\N{BULLET} {x}"',
         'f"{{literal}} {x}"',
+        "f\"{'a\\nb'}\"",
         "u'x'",
     ],
 )
@@ -143,6 +149,8 @@ def test_a_string_literal_is_one_token_whole(literal):
         ),
         ("x = 1 $ 2\n", "line 1: invalid character '$' (U+0024)"),
         ("x = 1\u00a0+ 2\n", "line 1: invalid non-printable character U+00A0"),
+        ('x = f"{a', "line 1: unterminated f-string literal"),
+        ('x = f"{a:', "line 1: unterminated f-string literal"),
     ],
 )
 def test_a_file_python_cannot_tokenize_is_refused(source, reason):

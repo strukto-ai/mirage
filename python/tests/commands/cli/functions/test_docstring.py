@@ -80,6 +80,12 @@ def test_each_google_title_for_parameters_opens_a_parameter_section(title):
     assert notes == {"x": "The thing."}
 
 
+def test_a_title_on_the_last_line_is_text():
+    description, notes = described("Do it.\n\nArgs:")
+    assert description == "Do it.\n\nArgs:"
+    assert notes == {}
+
+
 def test_a_title_with_no_indented_block_under_it_is_text():
     description, notes = described("Do it.\n\nArgs:\nx: not an entry.")
     assert description == "Do it.\n\nArgs:\nx: not an entry."

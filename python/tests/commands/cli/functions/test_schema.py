@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import typing
+
 import pytest
 from mcp.server.mcpserver.utilities.func_metadata import func_metadata
 
@@ -28,6 +30,16 @@ IMPORTS = (
     "from typing import Annotated, Any, Dict, FrozenSet, Iterable, List, "
     "Literal, Mapping, MutableMapping, Optional, Sequence, Set, Tuple, Union\n"
 )
+
+
+def _fresh_typing() -> None:
+    """Empty ``typing``'s cache of subscripted forms, so a case is built as
+    a fresh interpreter, the functions file's own, builds it. The cache
+    keys ``Optional[int | str]`` by arguments that compare equal to
+    ``Optional[str | int]``'s, so without this the SDK reads the order of
+    whichever spelling an earlier test in the process built first."""
+    for clear in typing._cleanups:
+        clear()
 
 
 @pytest.mark.parametrize(
@@ -109,6 +121,7 @@ def test_a_parameter_s_schema_is_the_one_the_mcp_sdk_publishes(
     tail = "" if default is None else f" = {default}"
     source = f'{IMPORTS}def f(x: {annotation}{tail}):\n    """F."""\n'
     namespace: dict[str, object] = {}
+    _fresh_typing()
     exec(compile(source, "<case>", "exec"), namespace)
     published = func_metadata(namespace["f"]).arg_model.model_json_schema()[
         "properties"
@@ -144,6 +157,7 @@ def test_a_parameter_s_schema_is_the_one_the_mcp_sdk_publishes(
         ("def f(x: bytes): pass\n", {}),
         ("def f(x: 'not valid ('): pass\n", {}),
         ("def f(x: Callable[[int], str]): pass\n", {}),
+        ("def f(x: 1): pass\n", {}),
     ],
 )
 def test_a_name_means_what_the_file_imports_or_the_name_it_spells(
@@ -152,6 +166,15 @@ def test_a_name_means_what_the_file_imports_or_the_name_it_spells(
     module = read_module(source)
     (parameter,) = module.definitions[0].parameters
     assert schema_of(parameter.annotation, module.imports) == schema
+
+
+def test_a_dict_default_whose_key_sits_in_brackets_is_read():
+    found = [
+        token
+        for token in tokens('{("k"): (1, [2])}')
+        if token.kind not in (TokenKind.NEWLINE, TokenKind.END)
+    ]
+    assert literal_value(found) == {"k": [1, [2]]}
 
 
 @pytest.mark.parametrize(

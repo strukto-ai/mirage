@@ -66,6 +66,11 @@ describe('tokens', () => {
     expect(kinds.filter((kind) => kind === TokenKind.DEDENT)).toHaveLength(2)
   })
 
+  it('starts a column over after a form feed in indentation', () => {
+    const kinds = tokens('if x:\n\f    y\n').map((one) => one.kind)
+    expect(kinds.filter((kind) => kind === TokenKind.INDENT)).toHaveLength(1)
+  })
+
   it('normalizes a name as Python normalizes it', () => {
     const names = tokens('ﬁle = café\n𝔘 = 1\n')
       .filter((one) => one.kind === TokenKind.NAME)
@@ -85,6 +90,7 @@ describe('tokens', () => {
     'rf"\\bmod\\s+({name})\\s*\\{{"',
     'f"\\N{BULLET} {x}"',
     'f"{{literal}} {x}"',
+    'f"{\'a\\nb\'}"',
     "u'x'",
   ])('reads a string literal as one token whole (%s)', (literal) => {
     const found = tokens(`value = ${literal}\n`)
@@ -106,6 +112,8 @@ describe('tokens', () => {
     ['x = 1 \\ 2\n', 'line 1: unexpected character after line continuation character'],
     ['x = 1 $ 2\n', "line 1: invalid character '$' (U+0024)"],
     ['x = 1\u00a0+ 2\n', 'line 1: invalid non-printable character U+00A0'],
+    ['x = f"{a', 'line 1: unterminated f-string literal'],
+    ['x = f"{a:', 'line 1: unterminated f-string literal'],
   ])('refuses a file Python cannot tokenize (%j)', (source, reason) => {
     expect(() => tokens(source)).toThrow(new FunctionsError(reason))
   })

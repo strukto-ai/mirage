@@ -96,6 +96,8 @@ describe('readModule', () => {
     ['def f(x) pass\n', "line 1: expected ':'"],
     ['def f(x):\nreturn x\n', 'line 2: expected an indented block'],
     ['def f(x,,y): pass\n', 'line 1: invalid syntax'],
+    ['def f(1): pass\n', 'line 1: invalid syntax'],
+    ['def f(**): pass\n', 'line 1: invalid syntax'],
   ])('refuses a header Python does not take (%j)', (source, reason) => {
     expect(() => readModule(source)).toThrow(new FunctionsError(reason))
   })
@@ -159,6 +161,8 @@ describe('readAnnotation', () => {
     ['make(1)', { kind: 'other', text: 'make ( 1 )' }],
     ['int + 1', { kind: 'other', text: 'int + 1' }],
     ["f'{x}'", { kind: 'other', text: "f'{x}'" }],
+    ['(int, str)', { kind: 'other', text: '( int , str )' }],
+    ['*Ts', { kind: 'other', text: '* Ts' }],
   ])('reads %s as the expression it states', (text, expression) => {
     const found = tokens(text).filter(
       (one) => one.kind !== TokenKind.NEWLINE && one.kind !== TokenKind.END,
