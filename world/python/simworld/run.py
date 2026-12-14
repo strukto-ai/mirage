@@ -433,12 +433,14 @@ class Run:
             if not task.done():
                 task.cancel()
         done = await asyncio.gather(*self.changes, return_exceptions=True)
-        if drop:
-            async with self.http.delete(
-                f"{self.origin}/_world/runs/{self.name}"
-            ) as resp:
-                assert resp.status == 204, await resp.text()
-        await self.http.close()
+        try:
+            if drop:
+                async with self.http.delete(
+                    f"{self.origin}/_world/runs/{self.name}"
+                ) as resp:
+                    assert resp.status == 204, await resp.text()
+        finally:
+            await self.http.close()
         if self.failed:
             raise self.failed[0]
         for result in done:

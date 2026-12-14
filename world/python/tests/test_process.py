@@ -54,7 +54,7 @@ def chat(tmp_path: Path) -> Path:
     """A Slack world whose one file row names a file of the world."""
     world = tmp_path / "chat"
     (world / "blobs").mkdir(parents=True)
-    (world / "blobs" / "note.txt").write_text("hello from a world\n")
+    (world / "blobs" / "note.txt").write_bytes(b"hello from a world\n")
     channel = {"id": "C1", "name": "general", "kind": "channel"}
     write_table(world, "channels", {**channel, "created": 1767225600})
     write_table(world, "files", {**NOTE, "contentPath": "blobs/note.txt"})

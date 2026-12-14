@@ -234,6 +234,26 @@ async function tasks(): Promise<void> {
     )
     await inline.stop()
 
+    const overlapped = new Task({ trello: join(root, 'trello') })
+    const starting = overlapped.start()
+    await overlapped.stop()
+    await starting
+    check(
+      'a stop made while the task starts drops what it loaded',
+      (await runs(trello.url)) === idle,
+    )
+    const twice = new Task({ trello: join(root, 'trello') })
+    const both = await Promise.allSettled([twice.start(), twice.start()])
+    const refused = both.flatMap((each) =>
+      each.status === 'rejected' ? [String(each.reason)] : [],
+    )
+    check(
+      'a task starts once',
+      refused.length === 1 && refused[0]?.includes('is started already') === true,
+      refused.join(' | '),
+    )
+    await twice.stop()
+
     await writeFile(
       join(root, 'slack', 'files.jsonl'),
       jsonl({ ...NOTE, contentPath: 'blobs/gone.txt' }),

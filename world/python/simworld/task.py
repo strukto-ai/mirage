@@ -35,7 +35,9 @@ class Task:
     :meth:`start` loads each world into a run of the task's own on its
     service's sim, starting the sim if this process runs none. The runs
     are named :attr:`name` on every sim, so tasks share the sims and
-    never each other's worlds.
+    never each other's worlds. :meth:`start`, :meth:`reset` and
+    :meth:`stop` take turns: one called while another runs waits for it,
+    so a stop made while the task starts drops what the start loaded.
 
     Args:
         worlds (Mapping[str, World]): each service's world: the path of
@@ -81,6 +83,7 @@ class Task:
         self.tenants = dict(tenants or {})
         self.extras = dict(extras or {})
         self.runs: dict[str, Run] = {}
+        self.lock = asyncio.Lock()
 
     @classmethod
     def read(cls, path: str | os.PathLike[str]) -> "Task":
@@ -160,7 +163,7 @@ class Task:
                 world=self.worlds[service], **self.settings(service)
             )
         except BaseException:
-            await run.close()
+            await asyncio.shield(run.close())
             raise
         return run
 
@@ -168,24 +171,34 @@ class Task:
         """Load each service's world into the task's run on its sim, the
         services at once. A service this process runs no sim for gets
         one, started now, which ends when this process does. A task that
-        fails to start leaves no run behind.
+        fails to start leaves no run behind: every load settles first,
+        then each run that loaded is dropped.
         """
-        if self.runs:
-            raise RuntimeError(f"task {self.name} is started already")
-        loading = [
-            asyncio.ensure_future(self.load(service))
-            for service in self.worlds
-        ]
-        try:
-            self.runs = dict(zip(self.worlds, await asyncio.gather(*loading)))
-        except BaseException:
-            for each in loading:
-                each.cancel()
-            done = await asyncio.gather(*loading, return_exceptions=True)
-            for run in done:
-                if isinstance(run, Run):
-                    await run.close()
-            raise
+        async with self.lock:
+            if self.runs:
+                raise RuntimeError(f"task {self.name} is started already")
+            loading = [
+                asyncio.ensure_future(self.load(service))
+                for service in self.worlds
+            ]
+            try:
+                done = await asyncio.gather(*loading, return_exceptions=True)
+            except BaseException:
+                settled = await asyncio.shield(
+                    asyncio.gather(*loading, return_exceptions=True)
+                )
+                await drop([run for run in settled if isinstance(run, Run)])
+                raise
+            failed = [each for each in done if not isinstance(each, Run)]
+            if failed:
+                await drop(
+                    [run for run in done if isinstance(run, Run)], failed[0]
+                )
+            self.runs = {
+                service: run
+                for service, run in zip(self.worlds, done)
+                if isinstance(run, Run)
+            }
 
     def run(self, service: str) -> Run:
         """The task's run on ``service``'s sim: its ``url`` is where the
@@ -204,21 +217,42 @@ class Task:
     async def reset(self) -> None:
         """Put each service's run back to the task's world. Each sim kept
         the world it was given, so nothing is read again."""
-        if not self.runs:
-            raise RuntimeError(f"task {self.name} is not started")
-        await asyncio.gather(
-            *(
-                run.reset(**self.settings(service))
-                for service, run in self.runs.items()
+        async with self.lock:
+            if not self.runs:
+                raise RuntimeError(f"task {self.name} is not started")
+            await asyncio.gather(
+                *(
+                    run.reset(**self.settings(service))
+                    for service, run in self.runs.items()
+                )
             )
-        )
 
     async def stop(self) -> None:
         """Drop the task's runs. The sims go on serving other tasks."""
-        runs, self.runs = self.runs, {}
-        done = await asyncio.gather(
-            *(run.close() for run in runs.values()), return_exceptions=True
+        async with self.lock:
+            runs, self.runs = self.runs, {}
+            await drop(list(runs.values()))
+
+
+async def drop(runs: list[Run], cause: BaseException | None = None) -> None:
+    """Drop every run in ``runs``, each tried whatever another raised, then
+    raise ``cause``, a task's failure to start, with any drop's failure
+    beside it; with no cause, raise a drop's failure.
+
+    Args:
+        runs (list[Run]): the runs.
+        cause (BaseException | None): what the runs are dropped for.
+    """
+    done = await asyncio.gather(
+        *(run.close() for run in runs), return_exceptions=True
+    )
+    failed = [each for each in done if isinstance(each, BaseException)]
+    if cause is not None and failed:
+        raise BaseExceptionGroup(
+            "a task did not start, and a run it loaded was not dropped",
+            [cause, *failed],
         )
-        for result in done:
-            if isinstance(result, BaseException):
-                raise result
+    if cause is not None:
+        raise cause
+    if failed:
+        raise failed[0]

@@ -81,7 +81,7 @@ def chat(tmp_path: Path) -> Path:
     """A Slack world whose one file row names a file of the world."""
     world = tmp_path / "chat"
     (world / "blobs").mkdir(parents=True)
-    (world / "blobs" / "note.txt").write_text("hello from a world\n")
+    (world / "blobs" / "note.txt").write_bytes(b"hello from a world\n")
     channel = {"id": "C1", "name": "general", "kind": "channel"}
     write_table(world, "channels", {**channel, "created": 1767225600})
     write_table(world, "files", {**NOTE, "contentPath": "blobs/note.txt"})
@@ -240,6 +240,36 @@ async def test_a_stop_drops_the_runs_and_leaves_the_sims(board: Path) -> None:
     assert await runs_on(sim.url) == held - 1
     with pytest.raises(RuntimeError, match="is not started"):
         task.run("trello")
+
+
+@pytest.mark.asyncio
+async def test_a_stop_made_while_the_task_starts_drops_what_it_loaded(
+    board: Path,
+) -> None:
+    sim = await asyncio.to_thread(process.sim_for, "trello")
+    idle = await runs_on(sim.url)
+    task = Task({"trello": board})
+    starting = asyncio.ensure_future(task.start())
+    await asyncio.sleep(0)
+    await task.stop()
+    await starting
+    assert await runs_on(sim.url) == idle
+    with pytest.raises(RuntimeError, match="is not started"):
+        task.run("trello")
+
+
+@pytest.mark.asyncio
+async def test_a_task_starts_once(board: Path) -> None:
+    task = Task({"trello": board})
+    done = await asyncio.gather(
+        task.start(), task.start(), return_exceptions=True
+    )
+    try:
+        refused = [each for each in done if isinstance(each, RuntimeError)]
+        assert len(refused) == 1
+        assert "is started already" in str(refused[0])
+    finally:
+        await task.stop()
 
 
 @pytest.mark.asyncio

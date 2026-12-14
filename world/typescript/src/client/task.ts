@@ -47,11 +47,15 @@ function isObject(v: JsonValue | undefined): v is Record<string, JsonValue> {
  *
  * `start` loads each world into a run of the task's own on its service's sim,
  * starting the sim if this process runs none. The runs are named `name` on
- * every sim, so tasks share the sims and never each other's worlds.
+ * every sim, so tasks share the sims and never each other's worlds. `start`,
+ * `reset` and `stop` take turns: one called while another runs waits for it,
+ * so a stop made while the task starts drops what the start loaded.
  */
 export class Task {
   readonly name: string
   private runs = new Map<string, Run>()
+  // The last call to take its turn, settled or not.
+  private turn: Promise<void> = Promise.resolve()
 
   /**
    * @param worlds each service's world: the path of a folder, whose files go
@@ -144,32 +148,41 @@ export class Task {
     return [service, run]
   }
 
+  // Run `call` once every call made before it has settled.
+  private inTurn(call: () => Promise<void>): Promise<void> {
+    const mine = this.turn.then(call)
+    this.turn = mine.catch(() => undefined)
+    return mine
+  }
+
   /**
    * Load each service's world into the task's run on its sim, the services at
    * once. A service this process runs no sim for gets one, started now, which
    * ends when this process does. A task that fails to start leaves no run
-   * behind.
+   * behind: every load settles first, then each run that loaded is dropped.
    */
-  async start(): Promise<void> {
-    if (this.runs.size > 0) throw new Error(`task ${this.name} is started already`)
-    const done = await Promise.allSettled(
-      Object.entries(this.worlds).map(([service, world]) => this.load(service, world)),
-    )
-    const loaded = done.flatMap((each) => (each.status === 'fulfilled' ? [each.value] : []))
-    const failed = done.find((each) => each.status === 'rejected')
-    if (failed === undefined) {
-      this.runs = new Map(loaded)
-      return
-    }
-    const closing = await Promise.allSettled(loaded.map(([, run]) => run.close()))
-    const unclosed = closing.flatMap((each) => (each.status === 'rejected' ? [each.reason] : []))
-    if (unclosed.length > 0) {
-      throw new AggregateError(
-        [failed.reason, ...unclosed],
-        `task ${this.name} did not start, and a run it loaded was not dropped`,
+  start(): Promise<void> {
+    return this.inTurn(async () => {
+      if (this.runs.size > 0) throw new Error(`task ${this.name} is started already`)
+      const done = await Promise.allSettled(
+        Object.entries(this.worlds).map(([service, world]) => this.load(service, world)),
       )
-    }
-    throw failed.reason
+      const loaded = done.flatMap((each) => (each.status === 'fulfilled' ? [each.value] : []))
+      const failed = done.find((each) => each.status === 'rejected')
+      if (failed === undefined) {
+        this.runs = new Map(loaded)
+        return
+      }
+      const closing = await Promise.allSettled(loaded.map(([, run]) => run.close()))
+      const unclosed = closing.flatMap((each) => (each.status === 'rejected' ? [each.reason] : []))
+      if (unclosed.length > 0) {
+        throw new AggregateError(
+          [failed.reason, ...unclosed],
+          `task ${this.name} did not start, and a run it loaded was not dropped`,
+        )
+      }
+      throw failed.reason
+    })
   }
 
   /**
@@ -191,16 +204,20 @@ export class Task {
    * Put each service's run back to the task's world. Each sim kept the world
    * it was given, so nothing is read again.
    */
-  async reset(): Promise<void> {
-    if (this.runs.size === 0) throw new Error(`task ${this.name} is not started`)
-    await Promise.all([...this.runs].map(([service, run]) => run.reset(this.settings(service))))
+  reset(): Promise<void> {
+    return this.inTurn(async () => {
+      if (this.runs.size === 0) throw new Error(`task ${this.name} is not started`)
+      await Promise.all([...this.runs].map(([service, run]) => run.reset(this.settings(service))))
+    })
   }
 
   /** Drop the task's runs. The sims go on serving other tasks. */
-  async stop(): Promise<void> {
-    const runs = [...this.runs.values()]
-    this.runs = new Map()
-    const done = await Promise.allSettled(runs.map((run) => run.close()))
-    for (const each of done) if (each.status === 'rejected') throw each.reason
+  stop(): Promise<void> {
+    return this.inTurn(async () => {
+      const runs = [...this.runs.values()]
+      this.runs = new Map()
+      const done = await Promise.allSettled(runs.map((run) => run.close()))
+      for (const each of done) if (each.status === 'rejected') throw each.reason
+    })
   }
 }
