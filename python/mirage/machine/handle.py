@@ -15,7 +15,13 @@
 import asyncio
 import logging
 import uuid
-from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
+from collections.abc import (
+    AsyncGenerator,
+    Callable,
+    Coroutine,
+    Mapping,
+    Sequence,
+)
 from importlib import import_module
 from time import monotonic
 from types import ModuleType
@@ -85,6 +91,19 @@ from mirage.machine.idle import MachineIdle
 from mirage.machine.mixin import PipeTransportMixin
 from mirage.machine.mounts import MachineMounts
 from mirage.machine.resources import parse_machine_resources
+from mirage.machine.sync.frame import (
+    SyncFrame,
+    SyncFrameFilter,
+    parse_sync_frame,
+    run_sync_mark,
+)
+from mirage.machine.sync.guest_helper import GuestProtocolError
+from mirage.machine.sync.supervisor import (
+    SupervisedRun,
+    SyncedRun,
+    SyncLaunch,
+    supervisor_argv,
+)
 from mirage.machine.types import MachineMemory, RunStatus, ScanFacts
 from mirage.runtime.binding import WorkspaceBinding, answer_of
 from mirage.runtime.constants import sdk_install_hint
@@ -610,7 +629,45 @@ class MachineHandle:
         if refusal is not None:
             return refusal
         async with self._idle.at_work():
-            return await self._run_here(argv, ctx, binding, output, errors)
+            return (
+                await self._run_here(argv, ctx, binding, output, errors, None)
+            ).result
+
+    async def run_synced(
+        self,
+        argv: tuple[str, ...],
+        ctx: Context,
+        binding: WorkspaceBinding | None,
+        output: OutputFn,
+        errors: OutputFn,
+        launch: SyncLaunch,
+    ) -> SyncedRun:
+        """``run`` as one sync boundary: ``mirage-fuse sync exec`` runs
+        the program between the guest's ``pre`` and ``post``, and the sync
+        frame it writes on the run's stderr comes back with the result
+        instead of reaching ``errors``. The frame is None when none came
+        whole, which the caller takes as a lost frame.
+
+        Args:
+            argv (tuple[str, ...]): the program and its arguments.
+            ctx (Context): the run's stdin, environment and cwd.
+            binding (WorkspaceBinding | None): the workspace the run
+                serves.
+            output (OutputFn): receives stdout as it arrives.
+            errors (OutputFn): receives stderr, less the frame, as it
+                arrives.
+            launch (SyncLaunch): where the guest is, and the host's
+                request.
+        """
+        # The run is the boundary the workspace's sync check waits for, so
+        # only the machine's own rules apply.
+        refusal = await self._mounts_refusal(ctx, binding, errors)
+        if refusal is not None:
+            return SyncedRun(refusal, None, never_started=True)
+        async with self._idle.at_work():
+            return await self._run_here(
+                argv, ctx, binding, output, errors, launch
+            )
 
     async def local_refusal(
         self, ctx: Context, binding: WorkspaceBinding | None, errors: OutputFn
@@ -627,6 +684,12 @@ class MachineHandle:
         """
         if binding is not None and binding.check_machine_sync is not None:
             binding.check_machine_sync()
+        return await self._mounts_refusal(ctx, binding, errors)
+
+    async def _mounts_refusal(
+        self, ctx: Context, binding: WorkspaceBinding | None, errors: OutputFn
+    ) -> RunResult | None:
+        """``local_refusal`` by the machine's mount rules alone."""
         if self._mounts is None:
             return None
         return await self._mounts.local_refusal(
@@ -640,8 +703,10 @@ class MachineHandle:
         binding: WorkspaceBinding | None,
         output: OutputFn,
         errors: OutputFn,
-    ) -> RunResult:
-        """``run``'s body, inside its work.
+        launch: SyncLaunch | None,
+    ) -> SyncedRun:
+        """``run``'s body, inside its work; ``launch`` runs it supervised
+        (``run_synced``).
 
         Args:
             argv (tuple[str, ...]): the program and its arguments.
@@ -650,12 +715,23 @@ class MachineHandle:
                 serves.
             output (OutputFn): receives stdout as it arrives.
             errors (OutputFn): receives stderr as it arrives.
+            launch (SyncLaunch | None): where the guest is, and the host's
+                request, for a supervised run.
         """
         lead, reason, voice = missing_program(argv[0])
         try:
             await self.ensure_connected()
         except MachineUnreachableError as exc:
-            return await self.unreached(argv, exc, errors)
+            return SyncedRun(
+                await self.unreached(argv, exc, errors),
+                None,
+                never_started=True,
+            )
+        if launch is not None and self.joins_streams:
+            raise RuntimeError(
+                f"{self.provider}: a synced run needs its "
+                "stderr apart from its stdout"
+            )
         run = argv
         missing = (f"{lead}: ", reason, voice)
         if self._mounts is not None:
@@ -663,7 +739,7 @@ class MachineHandle:
                 binding, ctx.cwd.virtual, errors
             )
             if refusal is not None:
-                return refusal
+                return SyncedRun(refusal, None, never_started=True)
             run = self._mounts.guarded(argv, missing)
         given = {**self.config.env, **(ctx.env or {})}
         clock = await self._system_time_env(given)
@@ -674,6 +750,18 @@ class MachineHandle:
         nonce = uuid.uuid4().hex
         mark = run_exit_mark(nonce)
         reported: list[RunStatus] = []
+        # A supervised run outlives a caller that lets go, so its
+        # supervisor can still report the run's frame.
+        tail = (
+            None
+            if launch is None
+            else _SupervisedTail(
+                launch.grace_seconds,
+                lambda signum: self.stop(tag, signum, _root(reported)),
+            )
+        )
+        to_output = output if tail is None else tail.guarded(output)
+        to_errors = errors if tail is None else tail.guarded(errors)
 
         def found(report: RunStatus) -> None:
             if reported:
@@ -681,6 +769,8 @@ class MachineHandle:
             reported.append(report)
             if runner is not None and report.started is not None:
                 runner.set_machine_pid(MachinePid(report.pid, report.started))
+            if tail is not None:
+                tail.stop_again()
 
         loop = asyncio.get_running_loop()
         ended: asyncio.Future[int] = loop.create_future()
@@ -694,10 +784,18 @@ class MachineHandle:
             if not drained.done():
                 drained.set_result(code)
 
-        pid_line = PidLineFilter(errors, found, search=True)
+        pid_line = PidLineFilter(to_errors, found, search=True)
         exit_line = ExitLineFilter(pid_line.write, exited, mark)
-        done_line = ExitLineFilter(output, delivered, run_done_mark(nonce))
-        filters: list[ExitLineFilter | PidLineFilter] = [
+        done_line = ExitLineFilter(to_output, delivered, run_done_mark(nonce))
+        # A supervised run's frame comes ahead of its exit line on stderr,
+        # so it is taken out before that line is looked for.
+        frames = (
+            None
+            if launch is None
+            else SyncFrameFilter(exit_line.write, run_sync_mark(nonce))
+        )
+        filters: list[ExitLineFilter | PidLineFilter | SyncFrameFilter] = [
+            *([] if frames is None else [frames]),
             exit_line,
             pid_line,
             done_line,
@@ -712,6 +810,7 @@ class MachineHandle:
         mask = session_umask()
         cgroup = run_cgroup(tag, nonce) if await self._joins_cgroups() else ""
         self._executing += 1
+        umask = None if mask == DEFAULT_UMASK else mask
         execution = asyncio.ensure_future(
             self._exec_argv(
                 run_argv(
@@ -720,31 +819,61 @@ class MachineHandle:
                     run,
                     missing,
                     current_caller().joins_errors,
-                    None if mask == DEFAULT_UMASK else mask,
+                    umask,
                     cgroup,
+                )
+                if launch is None
+                else supervisor_argv(
+                    launch,
+                    SupervisedRun(
+                        nonce,
+                        ctx.cwd.virtual,
+                        tag,
+                        cgroup,
+                        umask,
+                        joined=current_caller().joins_errors,
+                    ),
+                    run,
                 ),
                 ctx.stdin,
                 {**given, **clock},
-                ctx.cwd.virtual,
+                ctx.cwd.virtual if launch is None else "/",
                 watch.watched(sink),
-                watch.watched(exit_line.write),
+                watch.watched(
+                    exit_line.write if frames is None else frames.write
+                ),
             )
         )
+
+        def stop_signal() -> int:
+            if runner is None:
+                return 15
+            signum = (
+                runner.signal
+                if runner.signal is not None
+                else runner.interrupted
+            )
+            return signum or 15
+
+        if tail is not None and launch is not None:
+            tail.follow(launch.abandoned, stop_signal, execution)
+        connection_lost = False
         try:
             done = await self._outcome(execution, ended, drained, watch)
             for line_filter in filters:
                 await line_filter.finish()
         except asyncio.CancelledError:
+            if tail is not None and tail.cut is not None:
+                # The grace ran out before the supervisor reported.
+                await asyncio.shield(
+                    self.stop(tag, tail.signum, _root(reported))
+                )
+                raise tail.cut from None
             execution.cancel()
             await asyncio.gather(execution, return_exceptions=True)
-            signum = None
-            if runner is not None:
-                signum = (
-                    runner.signal
-                    if runner.signal is not None
-                    else runner.interrupted
-                )
-            await asyncio.shield(self.stop(tag, signum or 15, _root(reported)))
+            await asyncio.shield(
+                self.stop(tag, stop_signal(), _root(reported))
+            )
             raise
         except PipeClosed:
             await asyncio.shield(self.stop(tag, PIPE_SIGNAL, _root(reported)))
@@ -753,12 +882,13 @@ class MachineHandle:
             # A provider that connects as it execs (msb) never sent it.
             done = await self.unreached(argv, exc, errors)
         except ConnectionLostError:
+            connection_lost = True
             logger.debug("%s: connection lost", self.machine, exc_info=True)
             if runner is not None:
                 runner.program_signaled(HANGUP_EXIT_CODE - 128)
             for line_filter in filters:
                 await line_filter.finish()
-            await errors(
+            await to_errors(
                 (
                     f"{said_by(argv)} lost the connection to {self.machine}; "
                     "it may still be running there\n"
@@ -767,18 +897,25 @@ class MachineHandle:
             done = RunResult(exit_code=HANGUP_EXIT_CODE)
         finally:
             self._executing -= 1
+            if tail is not None:
+                await tail.ended()
         if done.exit_code == NOT_FOUND_STATUS:
             self._forget_programs(argv)
+        frame = None if frames is None else _sync_frame_of(frames.payload)
+        never_started = not connection_lost and not reported
+        cut = None if tail is None else tail.cut
         if self._mounts is None:
-            return done
+            return SyncedRun(done, frame, never_started, cut)
         if done.exit_code == CANNOT_EXECUTE_STATUS:
             self._mounts.forget()
         # sshfs acknowledged the writes before they landed.
         lost = await self._mounts.land()
         if not lost:
-            return done
-        await errors("".join(f"{line}\n" for line in lost).encode())
-        return RunResult(exit_code=done.exit_code or 1)
+            return SyncedRun(done, frame, never_started, cut)
+        await to_errors("".join(f"{line}\n" for line in lost).encode())
+        return SyncedRun(
+            RunResult(exit_code=done.exit_code or 1), frame, never_started, cut
+        )
 
     async def _outcome(
         self,
@@ -1535,6 +1672,105 @@ class MachineHandle:
         """Pause the machine a closed workspace reached. A provider that
         can pause overrides this, and its next connect resumes the
         machine; a machine already gone counts as paused."""
+
+
+class _SupervisedTail:
+    """What keeps a supervised run going once its caller lets go, by
+    cancelling or a closed pipe: the program is stopped, its output to the
+    caller dropped, and the supervisor's exec cancelled only after
+    ``grace_seconds``, so the supervisor can still report the run's
+    frame."""
+
+    def __init__(
+        self,
+        grace_seconds: float,
+        stop_run: Callable[[int], Coroutine[Any, Any, bool]],
+    ) -> None:
+        # Why the caller let go; None while it waits.
+        self.cut: BaseException | None = None
+        # The signal the program was stopped with.
+        self.signum = 15
+        self._grace_seconds = grace_seconds
+        self._stop_run = stop_run
+        self._execution: asyncio.Future[RunResult] | None = None
+        self._watch: asyncio.Task[None] | None = None
+        self._timer: asyncio.Task[None] | None = None
+        self._stops: set[asyncio.Task[bool]] = set()
+
+    def follow(
+        self,
+        abandoned: asyncio.Event,
+        signum: Callable[[], int],
+        execution: asyncio.Future[RunResult],
+    ) -> None:
+        """Let go once ``abandoned`` is set, stopping the program with the
+        signal ``signum`` gives then; the grace then cancels
+        ``execution``."""
+        self._execution = execution
+
+        async def watch() -> None:
+            await abandoned.wait()
+            self._let_go(asyncio.CancelledError(), signum())
+
+        self._watch = asyncio.ensure_future(watch())
+
+    def guarded(self, write: OutputFn) -> OutputFn:
+        """``write``, dropping output once the caller let go and letting go
+        when its pipe closes."""
+
+        async def guarded(data: bytes) -> None:
+            if self.cut is not None:
+                return
+            try:
+                await write(data)
+            except PipeClosed as exc:
+                self._let_go(exc, PIPE_SIGNAL)
+
+        return guarded
+
+    def stop_again(self) -> None:
+        """Stop the program again once it reports its pid, as a stop
+        before that finds nothing."""
+        if self.cut is not None:
+            self._stop()
+
+    async def ended(self) -> None:
+        """Stop following the caller, once its stops are done."""
+        for task in (self._watch, self._timer):
+            if task is not None:
+                task.cancel()
+        await asyncio.gather(*self._stops, return_exceptions=True)
+
+    def _let_go(self, cut: BaseException, signum: int) -> None:
+        if self.cut is not None:
+            return
+        self.cut = cut
+        self.signum = signum
+        self._stop()
+
+        async def expire() -> None:
+            await asyncio.sleep(self._grace_seconds)
+            if self._execution is not None:
+                self._execution.cancel()
+
+        self._timer = asyncio.ensure_future(expire())
+
+    def _stop(self) -> None:
+        task = asyncio.ensure_future(self._stop_run(self.signum))
+        self._stops.add(task)
+        task.add_done_callback(self._stops.discard)
+
+
+def _sync_frame_of(payload: bytes | None) -> SyncFrame | None:
+    """The run's report in a sync frame's payload, or None for none, or
+    for one the guest could not have written: either is a lost frame."""
+    if payload is None:
+        return None
+    try:
+        return parse_sync_frame(payload)
+    except GuestProtocolError:
+        logger.debug("malformed sync frame", exc_info=True)
+        return None
 
 
 def _parse_pid(text: str) -> RunStatus | None:
