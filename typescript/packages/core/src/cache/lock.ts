@@ -25,7 +25,7 @@ export class KeyLock {
 
   async withLock<T>(
     key: string,
-    fn: (hold: KeyHold) => Promise<T>,
+    fn: (hold: KeyHold) => T | Promise<T>,
     signal?: AbortSignal,
   ): Promise<T> {
     if (hasAborted(signal)) throw makeAbortError(signal)

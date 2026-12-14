@@ -14,7 +14,6 @@
 
 import asyncio
 from collections import OrderedDict
-from collections.abc import Callable
 
 from mirage.cache.file.entry import CacheEntry, Holds
 from mirage.cache.file.invalidation import Invalidation, with_fill_guard
@@ -107,23 +106,18 @@ class RAMFileCacheStore(RAMVFS, FileCacheMixin, KeyLockMixin):
         fingerprint: str | None = None,
         ttl: int | None = None,
     ) -> None:
-        def install() -> CacheEntry:
-            self._drop_entry(key)
-            entry = CacheEntry(
-                size=len(data),
-                cached_at=self._seconds(),
-                fingerprint=token_or_none(fingerprint),
-                ttl=ttl,
-            )
-            self._entries[key] = entry
-            self._store.files[key] = data
-            self._cache_size += entry.size
-            return entry
+        await self._fill(key, data, fingerprint, ttl)
 
-        await self._fill(key, install)
+    async def keep_fingerprints(self, fingerprints: dict[str, str]) -> None:
+        for key, fingerprint in fingerprints.items():
+            await self._fill(key, fingerprint)
 
     async def _fill(
-        self, key: str, install: Callable[[], CacheEntry | None]
+        self,
+        key: str,
+        value: bytes | str,
+        fingerprint: str | None = None,
+        ttl: int | None = None,
     ) -> None:
         # Only a queued install can suspend. Stamp before waiting so an
         # intervening invalidation discards the bytes it read earlier.
@@ -132,11 +126,45 @@ class RAMFileCacheStore(RAMVFS, FileCacheMixin, KeyLockMixin):
                 async with self._key_lock.with_lock(key):
                     if not is_live(key):
                         return
-                    added = install()
+                    added = self._install(key, value, fingerprint, ttl)
         else:
-            added = install()
+            added = self._install(key, value, fingerprint, ttl)
         if added is not None and self._cache_size > self._cache_limit:
             await self._evict(key, added)
+
+    def _install(
+        self,
+        key: str,
+        value: bytes | str,
+        fingerprint: str | None,
+        ttl: int | None,
+    ) -> CacheEntry | None:
+        if isinstance(value, str):
+            return self._set_version(key, value)
+        self._drop_entry(key)
+        entry = CacheEntry(
+            size=len(value),
+            cached_at=self._seconds(),
+            fingerprint=token_or_none(fingerprint),
+            ttl=ttl,
+        )
+        self._entries[key] = entry
+        self._store.files[key] = value
+        self._cache_size += entry.size
+        return entry
+
+    def _set_version(self, key: str, fingerprint: str) -> CacheEntry | None:
+        entry = self._entries.get(key)
+        if (
+            entry is not None
+            and entry.has_bytes
+            and not entry.is_expired(self._seconds())
+        ):
+            if entry.fingerprint == fingerprint:
+                entry.holds = Holds.BYTES_AND_VERSION
+            return None
+        self._drop_entry(key)
+        return self._put_version(key, fingerprint)
 
     async def remove(
         self,
@@ -198,26 +226,6 @@ class RAMFileCacheStore(RAMVFS, FileCacheMixin, KeyLockMixin):
             e.fingerprint if e is not None else None
             for e in map(self._entries.get, keys)
         ]
-
-    async def keep_fingerprints(self, fingerprints: dict[str, str]) -> None:
-        for key, fingerprint in fingerprints.items():
-            await self._set_version(key, fingerprint)
-
-    async def _set_version(self, key: str, fingerprint: str) -> None:
-        def install() -> CacheEntry | None:
-            entry = self._entries.get(key)
-            if (
-                entry is not None
-                and entry.has_bytes
-                and not entry.is_expired(self._seconds())
-            ):
-                if entry.fingerprint == fingerprint:
-                    entry.holds = Holds.BYTES_AND_VERSION
-                return None
-            self._drop_entry(key)
-            return self._put_version(key, fingerprint)
-
-        await self._fill(key, install)
 
     def _put_version(self, key: str, fingerprint: str) -> CacheEntry:
         version = CacheEntry(
