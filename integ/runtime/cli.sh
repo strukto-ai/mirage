@@ -5,7 +5,7 @@
 # workspace create`) and executed with `mirage shell`. This is the
 # yaml -> daemon -> CLI construction path: entry captures, config
 # blocks, the route program, workspace, mount and profile
-# command_limits, the workspace max_memory and network, and the per-line --machine
+# command_limits, the workspace max_memory, code_mode and network, and the per-line --machine
 # argument.
 #
 # Cases whose steps need the SDK surface (add_machine, rename, s3_put,
@@ -203,6 +203,14 @@ write_world_yaml() {
   local cli ext
   while IFS= read -r cli; do
     [ -n "$cli" ] || continue
+    # A functions file is written out the same way, under its own key.
+    if [ "$(jq -r --arg n "$cli" '.clis[$n] | has("functions")' <<<"$world_json")" = "true" ]; then
+      src=$(jq -r --arg n "$cli" '.clis[$n].functions' <<<"$world_json")
+      printf '%s' "$src" > "$work/functions_$cli.py"
+      world_json=$(jq --arg n "$cli" --arg p "$work/functions_$cli.py" \
+        '.clis[$n].functions = $p' <<<"$world_json")
+      continue
+    fi
     src=$(jq -r --arg n "$cli" '.clis[$n].script' <<<"$world_json")
     ext=$([ "$(jq -r --arg n "$cli" '.clis[$n].language // "python"' <<<"$world_json")" = "js" ] && echo js || echo py)
     printf '%s' "$src" > "$work/cli_$cli.$ext"
@@ -218,6 +226,7 @@ write_world_yaml() {
              + (if .limits then {command_limits: .limits} else {} end)))}
       + (if .command_limits then {command_limits: .command_limits} else {} end)
       + (if has("max_memory") then {max_memory: .max_memory} else {} end)
+      + (if has("code_mode") then {code_mode: .code_mode} else {} end)
       + (if has("network") then {network: .network} else {} end)
       + (if .profiles then {profiles: .profiles} else {} end)
       + (if .profile then {profile: .profile} else {} end)

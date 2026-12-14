@@ -146,6 +146,15 @@ export function registerToolCommands(parent: Command): void {
     .argument('<pattern>', 'Pathname pattern such as **/*.py')
     .argument('[path]', 'Directory a relative pattern is matched under', '/')
     .action(globCmd)
+  toolCommand(program, 'code_execute', 'Run a program and read what it prints.')
+    .argument('<language>', 'The language the program is in: python or js')
+    .option('--code <text>', 'The program; stdin when absent')
+    .action(codeExecuteCmd)
+}
+
+async function codeExecuteCmd(language: string, opts: Target & { code?: string }): Promise<void> {
+  const code = opts.code ?? (await buffer(process.stdin)).toString('utf-8')
+  await callTool(opts, 'code_execute', { language, code })
 }
 
 async function shellCmd(command: string, opts: Target): Promise<void> {

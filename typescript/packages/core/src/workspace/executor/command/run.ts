@@ -38,6 +38,7 @@ import type { EntryGate } from '../../../policy/types.ts'
 import { configuredWalkBound, walkBound } from '../../../policy/builtin/output_cap.ts'
 import type { FindExpr } from '../../../rs/find.ts'
 import type { Runtime } from '../../../runtime/base.ts'
+import { boundFunctions } from '../../cli/functions.ts'
 import type { DispatchFn, RouteDecision, ShellFn } from '../../../runtime/types.ts'
 import { WorkspaceRuntime } from '../../../runtime/workspace.ts'
 import { encodeText } from '../../../shell/bytes.ts'
@@ -365,6 +366,16 @@ export async function runOnMount(
           ...(lineRuntime !== undefined
             ? { bound: lineRuntime, settle: () => registry.settle(lineRuntime) }
             : {}),
+          ...(lineRuntime !== undefined && ctx.executeFn !== undefined
+            ? {
+                functions: boundFunctions(
+                  registry.clis.items(),
+                  nestedShell(ctx.executeFn, session, signal),
+                  registry.codeMode,
+                ),
+              }
+            : {}),
+          codeMode: registry.codeMode,
         },
         ...(signal !== undefined ? { signal } : {}),
         ...(ctx.executeFn !== undefined

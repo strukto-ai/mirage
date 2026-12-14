@@ -120,7 +120,8 @@ import {
   wholeLineRuntime,
   type MachineSpec,
 } from '../../runtime/table.ts'
-import type { DispatchFn } from '../../runtime/types.ts'
+import type { CodeMode, DispatchFn, Language } from '../../runtime/types.ts'
+import { LanguageRuntime } from '../../runtime/language.ts'
 import { SecretSource } from '../../secrets/config.ts'
 import { SecretsError } from '../../secrets/errors.ts'
 import { sourceFor } from '../../secrets/registry.ts'
@@ -227,7 +228,7 @@ import type { MountSnapshot, WorkspaceStateDict } from '../snapshot/types.ts'
 import { QUIESCE_SECONDS } from '../snapshot/utils.ts'
 import type { WorkspaceStateStore } from '../store/base.ts'
 import { FileVersionTracker } from '../tools/file_version.ts'
-import { MirageToolOperations } from '../tools/tool_operations.ts'
+import { INTERPRETERS, MirageToolOperations } from '../tools/tool_operations.ts'
 import { resolveControlStores } from './build.ts'
 import { STAGED_LIMIT } from '../../cache/staged/constants.ts'
 import type { StagedLanding } from '../../cache/staged/types.ts'
@@ -453,6 +454,7 @@ export class Workspace {
       onAsk: true,
       policyFunctions: true,
       clis: true,
+      codeMode: true,
       env: true,
       secrets: true,
     }
@@ -607,6 +609,7 @@ export class Workspace {
     // runner as the profile's policy.
     this.registry.policies.add(new PermissionsPolicy(this.sessionManager))
     this.policyFunctions = { ...options.policyFunctions }
+    if (options.codeMode !== undefined) this.registry.codeMode = options.codeMode
     this.scriptPolicy = new ScriptPolicy(
       this.sessionManager,
       // The entry points the runtime world attaches, so a profile policy reads
@@ -1792,6 +1795,24 @@ export class Workspace {
   /** The workspace's `network` setting, as it was written. */
   get network(): NetworkSetting {
     return this.networkSetting
+  }
+
+  /** Whose code mode a program's functions answer as: `claude_code` or `codex`. */
+  get codeMode(): CodeMode {
+    return this.registry.codeMode
+  }
+
+  /**
+   * The languages a program may be written in: each one a machine's runtime
+   * interprets for its command, `python3` or `node`. Mirrors Python's
+   * `languages`.
+   */
+  languages(): readonly Language[] {
+    const bound = this.registry.runtimeBindings
+    return (Object.keys(INTERPRETERS) as Language[]).filter((language) => {
+      const runtime = bound[INTERPRETERS[language]]
+      return runtime instanceof LanguageRuntime && runtime.language === language
+    })
   }
 
   /** The workspace's `system_time`, as it was written; null for the host's time. */
@@ -3303,6 +3324,7 @@ export class Workspace {
       maxBodyBytes: args.maxBodyBytes,
       network: args.network,
       systemTime: args.systemTime,
+      codeMode: args.codeMode,
       ...(args.cache !== null ? { cache: args.cache } : {}),
       ...(args.defaultSessionId !== undefined ? { sessionId: args.defaultSessionId } : {}),
       ...(args.clis !== undefined ? { clis: args.clis } : {}),
@@ -3574,6 +3596,16 @@ export class Session {
   /** The workspace's mounts, which the session's profile narrows. */
   mounts(): readonly MountEntry[] {
     return this.ws.mounts()
+  }
+
+  /** Whose code mode a program's functions answer as. */
+  get codeMode(): CodeMode {
+    return this.ws.codeMode
+  }
+
+  /** The languages a machine of the workspace interprets. */
+  languages(): readonly Language[] {
+    return this.ws.languages()
   }
 
   /** The file API run as this session. */

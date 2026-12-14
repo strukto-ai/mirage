@@ -73,10 +73,17 @@ def _entry_argument(argument: Argument) -> bool:
     )
 
 
-def _entry_node(node: CommandSpec) -> bool:
+def entry_node(node: CommandSpec) -> bool:
+    """Whether one line states the node's whole grammar: a subcommand
+    whose every argument is a plain flag, boolean, repeatable flag or
+    operand, or a group that takes no options over such subcommands.
+
+    Args:
+        node (CommandSpec): the node.
+    """
     if node.subcommands:
         return not node.arguments and all(
-            _entry_node(child) for child in node.subcommands
+            entry_node(child) for child in node.subcommands
         )
     return (
         not node.old_option_style
@@ -96,7 +103,7 @@ def expressible(cli: CLI) -> bool:
     Args:
         cli (CLI): the registered CLI.
     """
-    return not owns_argv(cli) and _entry_node(cli.spec)
+    return not owns_argv(cli) and entry_node(cli.spec)
 
 
 def leaves(

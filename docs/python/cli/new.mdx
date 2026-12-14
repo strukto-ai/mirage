@@ -351,6 +351,27 @@ Monty, WASI and QuickJS read and write workspace files but have no network
 and no extra packages. Use `machine: host` to run the host's own interpreter
 when the script needs more.
 
+## Function files
+
+`functions_cli(source)` builds a CLI from a Python file's text. Each function
+at the file's top level is a subcommand that takes one option per parameter;
+[Function files](/home/setup/cli/new#function-files) lists what the file may
+hold.
+
+```python
+from pathlib import Path
+
+from mirage import functions_cli
+
+ws.register_cli("orders", functions_cli(Path("orders.py").read_text()))
+```
+
+- The functions run on the workspace's `python3`, so the workspace needs a
+  machine that runs Python.
+- A file with no function, a function defined twice or a `*args` parameter
+  raises `FunctionsError`.
+- In YAML the same file is a `functions: ./orders.py` entry under `clis`.
+
 ## Install it
 
 `ws.register_cli(name, cli, config)` installs a typed or script CLI under

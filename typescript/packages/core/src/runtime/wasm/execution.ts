@@ -42,13 +42,21 @@ export interface GuestRun {
   piped: boolean
   /** Seconds the guest's wall clock runs ahead of the host's: the workspace's system_time. */
   offset: number
+  /** The run has a host descriptor (`HOST_FD`), whose lines the host answers. */
+  asks: boolean
   /** The page URL the service worker bridges calls at, where no memory is shared. */
   bridge?: string
 }
 
+/**
+ * Answers one line a guest wrote to its host descriptor (`HOST_FD`), the
+ * guest waiting on its worker for the answer.
+ */
+export type HostAnswer = (request: Uint8Array) => Promise<Uint8Array>
+
 /** One blocking call the guest makes of the host. */
 export interface GuestCall {
-  op: 'view' | 'file' | 'stdin' | 'output' | 'sleep'
+  op: 'view' | 'file' | 'stdin' | 'output' | 'sleep' | 'ask'
   method?: string
   /** The open file a `file` call is on: its core handle. */
   file?: number
@@ -203,6 +211,7 @@ export class GuestHost {
     private readonly errors: OutputFn,
     private readonly halt: AbortSignal,
     private readonly trapPrefix: string,
+    private readonly ask: HostAnswer | null = null,
   ) {
     this.reader = stdin === null ? null : new AsyncLineIterator(stdin)
   }
@@ -245,6 +254,10 @@ export class GuestHost {
           () => false,
           () => true,
         )
+      case 'ask':
+        return this.ask === null
+          ? new Uint8Array()
+          : abortable(this.ask(args[0] as Uint8Array), this.halt)
     }
   }
 
@@ -439,6 +452,7 @@ export class WasmExecution {
     errors: OutputFn,
     stop?: AbortSignal,
     maxMemory: number | null = null,
+    ask: HostAnswer | null = null,
   ): Promise<number> {
     this.checkOpen()
     const refusal =
@@ -456,7 +470,7 @@ export class WasmExecution {
     // ends with it.
     const ended = new AbortController()
     const halt = stop === undefined ? ended.signal : AbortSignal.any([stop, ended.signal])
-    const host = new GuestHost(view, stdin, output, errors, halt, this.trapPrefix)
+    const host = new GuestHost(view, stdin, output, errors, halt, this.trapPrefix, ask)
     const state = { stopped: false }
     let fail = (error: Error): void => {
       throw error
@@ -513,6 +527,7 @@ export class WasmExecution {
         env: env.map(([name, value]) => `${name}=${value}`),
         piped: stdin !== null,
         offset: boundSystemClock() === null ? 0 : systemNow() - Date.now() / 1000,
+        asks: ask !== null,
         ...(port.bridge !== undefined ? { bridge: port.bridge } : {}),
       } satisfies GuestRun)
       return await host.result(await result)

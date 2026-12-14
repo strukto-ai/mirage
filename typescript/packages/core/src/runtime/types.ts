@@ -13,7 +13,17 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { ByteSource, IOResult, OpReport } from '../io/types.ts'
-import type { FileStat, PathSpec, SetAttrFields } from '../types.ts'
+import type { FileStat, JsonValue, PathSpec, SetAttrFields } from '../types.ts'
+
+/**
+ * Whose code mode a program's functions answer as: what a call returns and
+ * how one that fails says so. Mirrors Python's `CodeMode`.
+ */
+export type CodeMode = 'claude_code' | 'codex'
+export const CODE_MODE: CodeMode = 'claude_code'
+
+/** One function a program may call: its one arguments object in, its answer out. */
+export type FunctionCall = (given: Readonly<Record<string, JsonValue>>) => Promise<JsonValue>
 
 /** The runtime metadata shared by routing and capability checks. */
 export interface RuntimeIdentity {
@@ -72,6 +82,13 @@ export interface CommandRuntime {
    * may have written past the dispatcher; absent outside a workspace.
    */
   readonly settle?: () => Promise<void>
+  /**
+   * The functions the code may call by name, each an installed CLI's
+   * subcommand run as its own line in the session; absent for none.
+   */
+  readonly functions?: Readonly<Record<string, FunctionCall>>
+  /** Whose code mode the functions answer as; absent for `CODE_MODE`. */
+  readonly codeMode?: CodeMode
 }
 
 /**

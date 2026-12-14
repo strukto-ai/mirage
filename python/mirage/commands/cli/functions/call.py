@@ -1,0 +1,87 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+from mirage.accessor.base import Accessor
+from mirage.commands.cli.functions.constants import CALL, INTERPRETER
+from mirage.commands.cli.functions.types import ScriptFunction
+from mirage.commands.cli.operand import flag_object
+from mirage.commands.cli.types import FlagInput
+from mirage.commands.config import Context
+from mirage.commands.spec.flag_view import FlagView
+from mirage.core.render.json import compact_json_text
+from mirage.io.types import IOResult
+from mirage.shell.join import shell_join
+from mirage.types import PathSpec
+
+
+def program(source: str, function: ScriptFunction) -> str:
+    """The program one call of a file's function runs: the file's text,
+    then the call with the keyword arguments its first word carries as
+    JSON, what it returned printed.
+
+    Args:
+        source (str): the file's text.
+        function (ScriptFunction): the function to call.
+    """
+    call = f"await {function.name}" if function.awaits else function.name
+    return f"{source}\n{CALL.format(call=call)}"
+
+
+async def call_function(
+    source: str,
+    function: ScriptFunction,
+    inputs: tuple[FlagInput, ...],
+    accessor: Accessor,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
+) -> tuple[bytes | None, IOResult]:
+    """Run one function of a script file with the object its options
+    describe, as a program on the interpreter the session's ``python3``
+    is, so the file reads the workspace and calls its commands as any
+    program there does.
+
+    Args:
+        source (str): the file's text.
+        function (ScriptFunction): the function.
+        inputs (tuple[FlagInput, ...]): the subcommand's options.
+        accessor (Accessor): unused; the file reaches what it needs
+            itself.
+        paths (list[PathSpec]): unused; a function takes no path.
+        texts (list[str]): none; a function takes options.
+        ctx (Context): the command context.
+    """
+    name = function.name.replace("_", "-")
+    try:
+        arguments = flag_object(inputs, FlagView(ctx.flags, ctx.spec), texts)
+    except ValueError as error:
+        return None, IOResult(
+            exit_code=2, stderr=f"{name}: {error}\n".encode()
+        )
+    if ctx.shell is None:
+        said = f"{name}: needs a session to run in\n"
+        return None, IOResult(exit_code=1, stderr=said.encode())
+    ran = await ctx.shell(
+        shell_join(
+            [
+                INTERPRETER,
+                "-c",
+                program(source, function),
+                compact_json_text(arguments),
+            ]
+        )
+    )
+    return await ran.materialize_stdout(), IOResult(
+        exit_code=ran.exit_code, stderr=await ran.materialize_stderr()
+    )

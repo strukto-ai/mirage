@@ -9,6 +9,7 @@ from mirage.context.session_context import (
 )
 from mirage.policy import VfsContext
 from mirage.policy.builtin.output_cap import ALL_COMMANDS
+from mirage.runtime.python.monty import MontyRuntime
 from mirage.types import Limit, PathSpec
 from mirage.vfs.disk import DiskVFS
 from mirage.workspace.files import Files
@@ -18,6 +19,10 @@ from mirage.workspace.tools.tool_operations import (
     ToolResult,
     number_lines,
 )
+
+# The tools a workspace with no machine offers: every one but
+# code_execute, which needs a language to run.
+FILE_TOOLS = TOOL_NAMES[:-1]
 
 
 @pytest.fixture
@@ -650,7 +655,7 @@ async def test_a_stored_session_serves_the_first_call():
 @pytest.mark.parametrize(
     "profile,mode,names",
     [
-        (None, MountMode.WRITE, TOOL_NAMES),
+        (None, MountMode.WRITE, FILE_TOOLS),
         (None, MountMode.READ, ("shell", "read", "ls", "grep", "glob")),
         (
             {"commands": {"*": "deny", "cat": "allow"}},
@@ -675,7 +680,7 @@ async def test_a_stored_session_serves_the_first_call():
         (
             {"mounts": {"/": "read"}, "paths": {"show": {"/out": "rw"}}},
             MountMode.WRITE,
-            TOOL_NAMES,
+            FILE_TOOLS,
         ),
     ],
 )
@@ -753,5 +758,68 @@ async def test_a_tool_call_on_a_staged_mount_lands_as_one_unit():
         edited = await ws.tools.edit("/d/a.txt", "a", "z")
         assert not edited.is_error, edited.text
         assert await ws.vfs.read("/d/a.txt") == b"z"
+    finally:
+        await ws.close()
+
+
+# code_execute runs a program, so it is offered where a machine interprets
+# a language and the profile lets the session run that language's command.
+@pytest.mark.parametrize(
+    "profile,offered",
+    [
+        (None, True),
+        (
+            {"commands": {"python3": {"decision": "deny", "reason": "no"}}},
+            False,
+        ),
+        ({"commands": {"*": "deny"}}, False),
+        ({"commands": {"node": {"decision": "deny", "reason": "no"}}}, True),
+    ],
+)
+def test_code_execute_is_offered_where_a_program_can_run(profile, offered):
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    if profile is not None:
+        ws.create_session("agent", profile=profile)
+    session = Session(ws, "agent" if profile is not None else None)
+    assert ws.languages() == ("python",)
+    assert ("code_execute" in session.tools.names()) is offered
+
+
+@pytest.mark.asyncio
+async def test_code_execute_runs_a_python_program_as_the_line_an_agent_types():
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    try:
+        code = "print('a b', 1 + 1)\nopen('/out.txt', 'w').write(\"x'y\")\n"
+        said = await ws.tools.call(
+            "code_execute", {"language": "python", "code": code}
+        )
+        assert (said.text, said.is_error) == ("a b 2\n", False)
+        assert await ws.vfs.read("/out.txt") == b"x'y"
+        failed = await ws.tools.call(
+            "code_execute", {"language": "python", "code": "1 / 0"}
+        )
+        assert failed.is_error
+        assert "ZeroDivisionError" in failed.text
+        history = await (await ws.shell("history")).stdout_str()
+        assert "python3 -c '1 / 0'" in history
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_code_execute_names_a_language_no_machine_interprets():
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    try:
+        said = await ws.tools.call(
+            "code_execute", {"language": "js", "code": "1"}
+        )
+        assert said.is_error
+        assert said.text == "bash: line 1: node: command not found\n"
     finally:
         await ws.close()

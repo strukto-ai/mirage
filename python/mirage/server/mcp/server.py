@@ -44,7 +44,10 @@ from mirage.server.mcp.progress import McpToolOperations, OutputProgress
 from mirage.server.routers.machines import to_finding
 from mirage.server.vfs_calls import VFS_CALLS, VfsCall, schema_of
 from mirage.types import JsonValue
+from mirage.workspace.cli.functions import installed_functions
 from mirage.workspace.tools.tool_descriptions import (
+    CODE_EXECUTE_DESCRIPTION,
+    CODE_EXECUTE_INPUT,
     EDIT_DESCRIPTION,
     EDIT_INPUT,
     GLOB_DESCRIPTION,
@@ -59,6 +62,7 @@ from mirage.workspace.tools.tool_descriptions import (
     SHELL_INPUT,
     WRITE_DESCRIPTION,
     WRITE_INPUT,
+    code_execute_description,
 )
 from mirage.workspace.tools.tool_operations import (
     MirageToolOperations,
@@ -111,6 +115,11 @@ TOOLS = [
         description=GLOB_DESCRIPTION,
         annotations=READ_ONLY,
         input_schema=GLOB_INPUT,
+    ),
+    Tool(
+        name="code_execute",
+        description=CODE_EXECUTE_DESCRIPTION,
+        input_schema=CODE_EXECUTE_INPUT,
     ),
 ]
 
@@ -243,9 +252,32 @@ class MirageMcpServer:
         """
         return await work
 
+    def _code_execute(self, tool: Tool) -> Tool:
+        """``code_execute`` as this workspace describes it: the languages
+        its machines interpret and the functions its installed CLIs give a
+        program.
+
+        Args:
+            tool (Tool): the tool, with the description every workspace
+                shares.
+        """
+        return tool.model_copy(
+            update={
+                "description": code_execute_description(
+                    installed_functions(self._workspace.clis()),
+                    self._workspace.languages(),
+                    self._workspace.code_mode,
+                )
+            }
+        )
+
     async def _tools(self) -> list[Tool]:
         names = await self._ops.offered()
-        tools = [t for t in TOOLS if t.name in names]
+        tools = [
+            self._code_execute(t) if t.name == "code_execute" else t
+            for t in TOOLS
+            if t.name in names
+        ]
         if not self._all_calls:
             return tools
         return [EXPLAINED_SHELL if t.name == "shell" else t for t in tools] + [

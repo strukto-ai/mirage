@@ -6,7 +6,8 @@ from mcp import Client
 from mcp.shared.exceptions import MCPError
 from mcp.types import INVALID_PARAMS, CallToolResult, Tool
 
-from mirage import RAMVFS, MountMode, Workspace
+from mirage import RAMVFS, MountMode, Workspace, functions_cli
+from mirage.runtime.python.monty import MontyRuntime
 from mirage.server.mcp.server import MirageMcpServer
 from mirage.server.vfs_calls import VFS_CALLS
 
@@ -222,6 +223,52 @@ async def test_a_profile_narrows_the_tool_list():
         with pytest.raises(MCPError) as caught:
             await client.call_tool("write", {"path": "/x", "content": "y"})
     assert caught.value.message == "Tool write not found"
+
+
+ORDERS = """
+def quote(weight: float, service: str = "standard") -> dict:
+    \"\"\"Price a shipment.\"\"\"
+    return {"service": service, "price": weight * 5}
+"""
+
+
+@pytest.mark.asyncio
+async def test_code_execute_is_offered_once_a_machine_runs_a_language(server):
+    assert "code_execute" not in [t.name for t in await list_tools(server)]
+    ws = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines={"py": MontyRuntime()},
+    )
+    ws.register_cli("orders", functions_cli(ORDERS))
+    coding = MirageMcpServer(ws)
+    tools = {t.name: t for t in await list_tools(coding)}
+    assert list(tools)[-1] == "code_execute"
+    said = (tools["code_execute"].description or "").split("\n")
+    assert said[1] == "Languages: python."
+    assert "- orders__quote({weight, service?}): Price a shipment." in said
+    result = await call_tool(
+        coding,
+        "code_execute",
+        {
+            "language": "python",
+            "code": "print((await orders__quote(weight=2))['price'])",
+        },
+    )
+    assert result.is_error is False
+    assert result.content[0].text == "10\n"
+
+
+@pytest.mark.asyncio
+async def test_a_profile_that_denies_the_interpreter_loses_code_execute():
+    ws = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines={"py": MontyRuntime()},
+    )
+    ws.create_session("plain", profile={"commands": {"python3": "deny"}})
+    server = MirageMcpServer(ws, session_id="plain")
+    assert "code_execute" not in [t.name for t in await list_tools(server)]
 
 
 @pytest.mark.asyncio

@@ -25,7 +25,9 @@ from mirage.errors.types import StaleWriteError
 from mirage.io.types import IOResult
 from mirage.policy.decisions import Decisions
 from mirage.policy.match import closed, runs
+from mirage.runtime.types import CodeMode, Language
 from mirage.shell.errors import TooManyMatches
+from mirage.shell.join import shell_join
 from mirage.types import MOUNT_MODE_RANK, MountMode
 from mirage.utils.hidden import path_visible
 from mirage.utils.path import gnu_dirname
@@ -48,7 +50,20 @@ P = ParamSpec("P")
 R = TypeVar("R")
 
 # Every tool, in the order the entry points list them.
-TOOL_NAMES = ("shell", "read", "write", "edit", "ls", "grep", "glob")
+TOOL_NAMES = (
+    "shell",
+    "read",
+    "write",
+    "edit",
+    "ls",
+    "grep",
+    "glob",
+    "code_execute",
+)
+
+# The command that runs a program of each language ``code_execute``
+# takes.
+INTERPRETERS: dict[Language, str] = {"python": "python3", "js": "node"}
 
 # The edit tool's fields for one edit, which its list form replaces.
 _ONE_EDIT = frozenset({"path", "old_string", "new_string", "replace_all"})
@@ -71,6 +86,11 @@ class SessionLike(Protocol):
     def vfs(self) -> Files: ...
 
     def mounts(self) -> list[MountEntry]: ...
+
+    @property
+    def code_mode(self) -> CodeMode: ...
+
+    def languages(self) -> tuple[Language, ...]: ...
 
     async def shell(self, command: str) -> IOResult: ...
 
@@ -280,19 +300,27 @@ class MirageToolOperations:
         top-level tree closes (``closed``), ``ls`` and ``grep`` run those commands and
         need them, and ``write`` and ``edit`` need somewhere the session
         may write. ``read`` and ``glob`` are always offered; what they
-        cannot reach answers as the error it is.
+        cannot reach answers as the error it is. ``code_execute`` needs
+        a language a machine of the workspace interprets whose command
+        the session may run.
 
         A session not loaded yet (a stored one before its first call) is
-        offered every tool, since its profile is not known here; the
-        policies still judge each call, and ``offered`` loads it first.
+        offered every tool the workspace can run, since its profile is not
+        known here; the policies still judge each call, and ``offered``
+        loads it first.
 
         Returns:
             tuple[str, ...]: the tool names, a subset of ``TOOL_NAMES``.
         """
+        languages = self._session.languages()
         try:
             session = self._session.state
         except KeyError:
-            return TOOL_NAMES
+            return tuple(
+                name
+                for name in TOOL_NAMES
+                if name != "code_execute" or languages
+            )
         rules = session.commands
         offered = {
             "shell": not closed(rules),
@@ -301,6 +329,9 @@ class MirageToolOperations:
             "ls": runs("ls", rules),
             "grep": runs("grep", rules),
             "glob": True,
+            "code_execute": any(
+                runs(INTERPRETERS[language], rules) for language in languages
+            ),
         }
         offered["edit"] = offered["write"]
         return tuple(name for name in TOOL_NAMES if offered[name])
@@ -609,6 +640,33 @@ class MirageToolOperations:
         io = await self._session.shell(" ".join(words))
         return ToolResult(io_to_str(io), io.exit_code > 1)
 
+    async def code_execute(self, language: Language, code: str) -> ToolResult:
+        """Run a program in the session and answer what it printed.
+
+        The program runs as the line an agent would type, ``python3 -c``
+        or ``node``, so the session's profile, the policies, the limits
+        and history treat it as that line, and each function it calls
+        runs as its command's own line. JavaScript answers the way the
+        workspace's code mode does: ``node -p`` under ``claude_code``,
+        whose result is the program's last expression beside what it
+        logged, and a module under ``codex``, which prints with
+        ``text()``.
+
+        Args:
+            language (Language): the language the program is in.
+            code (str): the program.
+
+        Returns:
+            ToolResult: what the program printed, or its failure.
+        """
+        if language == "python":
+            words = [INTERPRETERS[language], "-c", code]
+        elif self._session.code_mode == "codex":
+            words = [INTERPRETERS[language], "-m", "-e", code]
+        else:
+            words = [INTERPRETERS[language], "-p", code]
+        return await self.shell(shell_join(words))
+
     @one_call
     async def glob(self, pattern: str, path: str = "/") -> ToolResult:
         """Find files, not directories, whose path matches a pattern.
@@ -655,7 +713,7 @@ class MirageToolOperations:
 
         Args:
             name (str): ``shell``, ``read``, ``write``, ``edit``, ``ls``,
-                ``grep`` or ``glob``.
+                ``grep``, ``glob`` or ``code_execute``.
             arguments (Mapping[str, Any]): the tool's input, already
                 checked against its schema.
 
@@ -742,5 +800,9 @@ class MirageToolOperations:
         if name == "glob":
             return await self.glob(
                 arguments["pattern"], arguments.get("path", "/")
+            )
+        if name == "code_execute":
+            return await self.code_execute(
+                arguments["language"], arguments["code"]
             )
         raise KeyError(name)

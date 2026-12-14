@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import functools
 import json
 from collections.abc import Sequence
 from pathlib import Path
@@ -23,9 +24,14 @@ from mirage.runtime.config import HomeConfig, RuntimeConfig, resolve_home
 from mirage.runtime.constants import sdk_install_hint
 from mirage.runtime.files import RuntimeFiles
 from mirage.runtime.js.base import JsRuntime
-from mirage.runtime.js.quickjs.execution import cwd_preamble
+from mirage.runtime.js.quickjs.execution import (
+    cwd_preamble,
+    printed_source,
+)
+from mirage.runtime.js.quickjs.functions import answer, functions_preamble
 from mirage.runtime.js.quickjs.node import node_preamble
 from mirage.runtime.types import (
+    CommandRuntime,
     FilesystemOperation,
     OutputFn,
     Program,
@@ -178,12 +184,21 @@ class QuickJsRuntime(JsRuntime[WasmExecution]):
         # lines and columns; modules are already strict.
         if ctx.flags.get("module") and source.startswith("#!"):
             source = "//" + source[2:]
-        if not ctx.flags.get("module"):
+        if ctx.flags.get("print"):
+            source = printed_source(source)
+        elif not ctx.flags.get("module"):
             source = (
                 f"std.evalScript({json.dumps(source)}, "
                 "{ backtrace_barrier: true });"
             )
         script = program.script_path.virtual if program.script_path else None
+        placement = ctx.runtime or CommandRuntime()
+        functions = placement.functions
+        if functions:
+            source = (
+                functions_preamble(list(functions), placement.code_mode)
+                + source
+            )
         source = (
             node_preamble(
                 ["node", *([script] if script else []), *program.args],
@@ -203,5 +218,6 @@ class QuickJsRuntime(JsRuntime[WasmExecution]):
             output=output,
             errors=errors,
             max_memory=memory_room(),
+            ask=functools.partial(answer, functions) if functions else None,
         )
         return RunResult(exit_code=exit_code)

@@ -38,6 +38,7 @@ from mirage.runtime.wasm.constants import (
     FT_CHR,
     FT_DIR,
     FT_REG,
+    HOST_FD,
     LOOKUP_SYMLINK_FOLLOW,
     OFLAG_CREAT,
     OFLAG_DIRECTORY,
@@ -76,7 +77,7 @@ from mirage.utils.stat_view import CHAR_MODE
 
 logger = logging.getLogger(__name__)
 
-FdKind = Literal["stdin", "stdout", "stderr", "dir", "file"]
+FdKind = Literal["stdin", "stdout", "stderr", "dir", "file", "host"]
 
 
 def unpack_iovs(raw: bytes, count: int) -> list[tuple[int, int]]:
@@ -282,6 +283,10 @@ class WasiFs:
         output (Callable[[bytes], None]): takes each stdout write as
             the guest makes it, the guest waiting until it is taken.
         errors (Callable[[bytes], None]): the same for stderr.
+        ask (Callable[[bytes], bytes] | None): answers each line the
+            guest writes to ``HOST_FD``, the guest waiting for the
+            answer, which it reads back as one line; None gives it
+            no such descriptor.
     """
 
     def __init__(
@@ -292,11 +297,15 @@ class WasiFs:
         *,
         output: Callable[[bytes], None],
         errors: Callable[[bytes], None],
+        ask: Callable[[bytes], bytes] | None = None,
     ) -> None:
         self._cancelled = cancelled or threading.Event()
         self._fs = fs
         self._output = output
         self._errors = errors
+        self._ask = ask
+        self._asking = b""
+        self._answers = b""
         self.exit_code: int | None = None
         self._memory: "wasmtime.Memory | None" = None
         self._fds: FileTable[FdEntry] = FileTable(first_id=4)
@@ -306,6 +315,29 @@ class WasiFs:
         self._fds.set(1, FdEntry(kind="stdout"))
         self._fds.set(2, FdEntry(kind="stderr"))
         self._fds.set(3, FdEntry(kind="dir", path="/", preopen=True))
+        if ask is not None:
+            self._fds.set(HOST_FD, FdEntry(kind="host", pipe=self._answered))
+
+    def _asked(self, data: bytes) -> None:
+        """Take what the guest wrote to its host descriptor, asking
+        the host each line it completes.
+
+        Args:
+            data (bytes): the bytes of one write.
+        """
+        assert self._ask is not None
+        *lines, self._asking = (self._asking + data).split(b"\n")
+        for line in lines:
+            self._answers += self._ask(line) + b"\n"
+
+    def _answered(self, size: int) -> bytes:
+        """Hand the guest the answers it has not read yet.
+
+        Args:
+            size (int): byte budget.
+        """
+        taken, self._answers = self._answers[:size], self._answers[size:]
+        return taken
 
     def proc_exit(self, caller: "wasmtime.Caller", code: int) -> None:
         self.exit_code = code & 255
@@ -466,7 +498,7 @@ class WasiFs:
             fd (int): the guest fd.
         """
         entry = self._fds.get(fd)
-        if entry is None or entry.kind not in ("file", "stdin"):
+        if entry is None or entry.kind not in ("file", "stdin", "host"):
             return None
         return entry if entry.readable else None
 
@@ -686,6 +718,8 @@ class WasiFs:
                 if entry.file is None or not entry.file.mode.writable:
                     return EBADF
                 entry.file.write(data)
+            elif entry.kind == "host":
+                self._asked(data)
             else:
                 return EINVAL
             total += blen
@@ -721,7 +755,7 @@ class WasiFs:
         whence: int,
         out: int,
     ) -> int:
-        if fd in (0, 1, 2):
+        if fd in (0, 1, 2, HOST_FD):
             return ESPIPE
         entry = self._fds.get(fd)
         if entry is None or entry.kind != "file":
@@ -734,7 +768,7 @@ class WasiFs:
         return OK
 
     def fd_tell(self, caller: "wasmtime.Caller", fd: int, out: int) -> int:
-        if fd in (0, 1, 2):
+        if fd in (0, 1, 2, HOST_FD):
             return ESPIPE
         entry = self._fds.get(fd)
         if entry is None or entry.kind != "file":

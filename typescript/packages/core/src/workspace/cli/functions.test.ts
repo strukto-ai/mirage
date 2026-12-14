@@ -1,0 +1,391 @@
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import { describe, expect, it } from 'vitest'
+import '../../clis/airtable.ts'
+import '../../clis/ast_grep.ts'
+import '../../clis/discord.ts'
+import '../../clis/gh.ts'
+import '../../clis/git.ts'
+import '../../clis/gws.ts'
+import '../../clis/hf.ts'
+import '../../clis/himalaya.ts'
+import '../../clis/hubspot.ts'
+import '../../clis/linear.ts'
+import '../../clis/ntn.ts'
+import '../../clis/office.ts'
+import '../../clis/pdf.ts'
+import '../../clis/search.ts'
+import '../../clis/slack.ts'
+import '../../clis/trello.ts'
+import '../../clis/tvly.ts'
+import { NOOPAccessor } from '../../accessor/base.ts'
+import { buildCli } from '../../commands/cli/mcp/build.ts'
+import { cliSpecFor, knownCliNames } from '../../commands/cli/specs.ts'
+import { CLI, CLIHandler } from '../../commands/cli/types.ts'
+import { parseLeaf, walk } from '../../commands/cli/walk.ts'
+import type { CommandFnResult, Context } from '../../commands/config.ts'
+import { FlagView } from '../../commands/spec/flag_view.ts'
+import { Argument, CommandSpec } from '../../commands/spec/types.ts'
+import { IOResult } from '../../io/types.ts'
+import { FunctionError } from '../../runtime/errors.ts'
+import { MontyRuntime } from '../../runtime/python/monty/index.ts'
+import type { CodeMode, ShellFn } from '../../runtime/types.ts'
+import { type JsonValue, MountMode, type PathSpec } from '../../types.ts'
+import { Activity } from '../../utils/activity.ts'
+import { RAMVFS } from '../../vfs/ram/ram.ts'
+import { Workspace } from '../workspace/workspace.ts'
+import { WORDS_KEY, callFunction, functionsOf, installedFunctions } from './functions.ts'
+import type { CLIInstall } from './types.ts'
+
+const ENC = new TextEncoder()
+const DEC = new TextDecoder()
+
+function acknowledge(
+  _accessor: NOOPAccessor,
+  _paths: PathSpec[],
+  texts: string[],
+  ctx: Context,
+): CommandFnResult {
+  const flags = new FlagView(ctx.flags, ctx.spec)
+  if (texts[0] === 'INC-0')
+    return [null, new IOResult({ exitCode: 1, stderr: ENC.encode('ack: no such incident\n') })]
+  if (flags.asBool('quiet')) return [new Uint8Array(), new IOResult()]
+  const by = flags.asStr('by') ?? ''
+  return [ENC.encode(`acknowledged ${texts[0] ?? ''} by ${by}\n`), new IOResult()]
+}
+
+function listed(): CommandFnResult {
+  return [
+    ENC.encode('[{"id": "INC-1", "open": true}, {"id": "INC-2", "open": false}]\n'),
+    new IOResult(),
+  ]
+}
+
+const PAGER = new CLI({
+  spec: new CommandSpec({
+    name: 'pager',
+    subcommands: [
+      new CommandSpec({
+        name: 'ack',
+        description: 'Acknowledge an incident.',
+        arguments: [
+          new Argument('INCIDENT_ID', { help: 'The incident.' }),
+          new Argument('--by', { required: true, help: 'Who acknowledges.' }),
+          new Argument('--quiet', { action: 'store_true' }),
+          new Argument('--label', { action: 'append' }),
+          new Argument('--retries', { type: 'int' }),
+          new Argument('--page', { action: 'store_true' }),
+          new Argument('--no-page', { action: 'store_true' }),
+        ],
+      }),
+      new CommandSpec({ name: 'list', description: 'List incidents.' }),
+      new CommandSpec({
+        name: 'raw',
+        arguments: [new Argument('-v', { action: 'count' }), new Argument('words', { nargs: '*' })],
+      }),
+    ],
+  }),
+  handlers: {
+    ack: new CLIHandler({ fn: acknowledge, write: true }),
+    list: new CLIHandler({ fn: listed }),
+    raw: new CLIHandler({ fn: listed }),
+  },
+})
+
+function installOf(name: string, cli: CLI): CLIInstall {
+  return { name, cli, config: null, accessor: new NOOPAccessor(), activity: new Activity() }
+}
+
+const ITEMS = buildCli({
+  title: 'Items',
+  tools: [
+    {
+      name: 'add_item',
+      description: 'Add one item.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          count: { type: 'integer' },
+          urgent: { type: 'boolean' },
+          tags: { type: 'array', items: { type: 'string' } },
+          meta: { type: 'object' },
+        },
+        required: ['name'],
+      },
+      annotations: {},
+    },
+    {
+      name: 'any_of',
+      description: 'Takes a composed schema.',
+      inputSchema: { anyOf: [{ type: 'object' }] },
+      annotations: {},
+    },
+  ],
+})
+
+function sample(schema: Readonly<Record<string, JsonValue>>): JsonValue {
+  if (Array.isArray(schema.enum)) return schema.enum[0] ?? 'x'
+  if (schema.type === 'array') return [sample((schema.items ?? {}) as Record<string, JsonValue>)]
+  const samples: Record<string, JsonValue> = { boolean: true, integer: 2, number: 1.5 }
+  return samples[typeof schema.type === 'string' ? schema.type : ''] ?? 'x'
+}
+
+describe('functionsOf', () => {
+  it('names a subcommand after its install and verbs, and an MCP tool as a harness does', () => {
+    expect(functionsOf(installOf('pager-eng', PAGER)).map((one) => one.name)).toEqual([
+      'pager_eng__ack',
+      'pager_eng__list',
+      'pager_eng__raw',
+    ])
+    expect(functionsOf(installOf('items', ITEMS)).map((one) => one.name)).toEqual([
+      'mcp__items__add_item',
+      'mcp__items__any_of',
+    ])
+  })
+
+  it("reads a spec's options and operands as one object's properties", () => {
+    const [ack] = functionsOf(installOf('pager', PAGER))
+    expect(ack?.description).toBe('Acknowledge an incident.')
+    expect(ack?.inputSchema).toEqual({
+      type: 'object',
+      properties: {
+        incident_id: { type: 'string', description: 'The incident.' },
+        by: { type: 'string', description: 'Who acknowledges.' },
+        quiet: { type: 'boolean' },
+        label: { type: 'array', items: { type: 'string' } },
+        retries: { type: 'integer' },
+        page: { type: 'boolean' },
+      },
+      required: ['incident_id', 'by'],
+    })
+  })
+
+  it('spells an object as the line its subcommand takes', () => {
+    const [ack, , raw] = functionsOf(installOf('pager', PAGER))
+    expect(
+      ack?.line({
+        incident_id: '-INC 1',
+        by: "sam's",
+        quiet: true,
+        label: ['a', 'b'],
+        retries: 3,
+        page: false,
+      }),
+    ).toBe(
+      "pager ack --quiet '--by=sam'\\''s' --label=a --label=b --retries=3 --no-page -- '-INC 1'",
+    )
+    expect(ack?.line({ incident_id: 'INC-1', by: 'sam', quiet: false })).toBe(
+      'pager ack --by=sam -- INC-1',
+    )
+    expect(() => ack?.line({ nope: 1 })).toThrow('unknown argument: nope')
+    expect(() => ack?.line({ by: 7, incident_id: 'x' })).not.toThrow()
+    expect(() => ack?.line({ by: {}, incident_id: 'x' })).toThrow('--by: expected a string')
+    expect(raw?.inputSchema.properties).toHaveProperty('args')
+    expect(raw?.line({ args: ['-vv', 'a b'] })).toBe("pager raw -vv 'a b'")
+    expect(() => raw?.line({ args: 'x' })).toThrow('takes args, a list of strings')
+  })
+
+  it('reads an option that spells its boolean out as one boolean property', () => {
+    const drafts = new CLI({
+      spec: new CommandSpec({
+        name: 'pr',
+        arguments: [
+          new Argument(['-d', '--draft'], {
+            nargs: '?',
+            attachedOnly: true,
+            shortValue: false,
+            choices: ['true', 'false'],
+          }),
+          new Argument('--state'),
+        ],
+      }),
+      handlers: { '': new CLIHandler({ fn: listed }) },
+    })
+    const [listing] = functionsOf(installOf('pr', drafts))
+    expect(listing?.inputSchema).toEqual({
+      type: 'object',
+      properties: { draft: { type: 'boolean' }, state: { type: 'string' } },
+    })
+    expect(listing?.line({ draft: false, state: 'open' })).toBe('pr --draft=false --state=open')
+    expect(listing?.line({ draft: true })).toBe('pr --draft=true')
+    expect(() => listing?.line({ draft: 'no' })).toThrow('--draft: expected true or false')
+  })
+
+  it('keeps the words of an option that takes an optional value', () => {
+    const pretty = new CLI({
+      spec: new CommandSpec({
+        name: 'log',
+        arguments: [new Argument('--pretty', { nargs: '?', attachedOnly: true })],
+      }),
+      handlers: { '': new CLIHandler({ fn: listed }) },
+    })
+    const [log] = functionsOf(installOf('log', pretty))
+    expect(log?.line({ args: ['--pretty=oneline'] })).toBe('log --pretty=oneline')
+  })
+
+  it.each(knownCliNames())('spells every property of %s as a line its parser takes', (head) => {
+    const cli = cliSpecFor(head)
+    for (const one of functionsOf(installOf(head, cli))) {
+      const properties = one.inputSchema.properties as Record<string, Record<string, JsonValue>>
+      if (Object.keys(properties).join() === WORDS_KEY) continue
+      const given = Object.fromEntries(
+        Object.entries(properties).map(([key, schema]) => [key, sample(schema)]),
+      )
+      const walked = walk(head, cli.spec, [...one.words.slice(1), ...one.lower(given)])
+      expect(walked.leaf, one.name).not.toBeNull()
+      const parsed = parseLeaf(cli, walked, '/', one.words.join(' '))
+      expect(
+        [
+          ...parsed.optionErrorKinds,
+          ...parsed.missingRequiredOptions,
+          ...parsed.missingRequiredOperands,
+        ],
+        `${one.name}: ${one.line(given)}`,
+      ).toEqual([])
+    }
+  })
+
+  it("takes an MCP tool's own arguments, as options or as one JSON object", () => {
+    const [add, any] = functionsOf(installOf('items', ITEMS))
+    expect(add?.inputSchema).toBe(ITEMS.mcp?.tools[0]?.inputSchema)
+    expect(
+      add?.line({ name: 'pear', count: 2, urgent: false, tags: ['x', 'y'], meta: { a: 1 } }),
+    ).toBe('items add-item --name=pear --count=2 --no-urgent --tags=x --tags=y \'--meta={"a":1}\'')
+    expect(any?.line({ a: [1, 'two'] })).toBe('items any-of \'{"a":[1,"two"]}\'')
+  })
+
+  it('keeps the first of two functions that share a name', () => {
+    const table = installedFunctions(
+      new Map([
+        ['pager', installOf('pager', PAGER)],
+        [
+          'pager__ack',
+          installOf(
+            'pager__ack',
+            new CLI({
+              spec: new CommandSpec({ name: 'x' }),
+              handlers: { '': new CLIHandler({ fn: listed }) },
+            }),
+          ),
+        ],
+      ]),
+    )
+    expect([...table.keys()]).toEqual(['pager__ack', 'pager__list', 'pager__raw'])
+    expect(table.get('pager__ack')?.words).toEqual(['pager', 'ack'])
+  })
+})
+
+describe('callFunction', () => {
+  const [ack] = functionsOf(installOf('pager', PAGER))
+  const shellOf =
+    (exitCode: number, out: string, err: string): ShellFn =>
+    () =>
+      Promise.resolve(new IOResult({ exitCode, stdout: ENC.encode(out), stderr: ENC.encode(err) }))
+
+  it('answers as Claude Code does: the text, JSON read, a failure thrown', async () => {
+    if (ack === undefined) throw new Error('no function')
+    const given = { incident_id: 'INC-1', by: 'sam' }
+    expect(await callFunction(ack, given, shellOf(0, 'done\n', ''), 'claude_code')).toBe('done')
+    expect(await callFunction(ack, given, shellOf(0, '{"a": [1]}\n', ''), 'claude_code')).toEqual({
+      a: [1],
+    })
+    expect(await callFunction(ack, given, shellOf(0, '[oops\n', ''), 'claude_code')).toBe('[oops')
+    expect(await callFunction(ack, given, shellOf(0, '42\n', ''), 'claude_code')).toBe('42')
+    const failed = callFunction(ack, given, shellOf(1, '', 'ack: nope\n'), 'claude_code')
+    await expect(failed).rejects.toThrow(FunctionError)
+    await expect(failed).rejects.toMatchObject({ message: 'ack: nope', tool: 'pager__ack' })
+    await expect(callFunction(ack, { nope: 1 }, shellOf(0, '', ''), 'claude_code')).rejects.toThrow(
+      'pager ack: unknown argument: nope',
+    )
+  })
+
+  it('answers as Codex does: an MCP result, for a failure too', async () => {
+    if (ack === undefined) throw new Error('no function')
+    const given = { incident_id: 'INC-1', by: 'sam' }
+    expect(await callFunction(ack, given, shellOf(0, '{"a": 1}\n', ''), 'codex')).toEqual({
+      content: [{ type: 'text', text: '{"a": 1}' }],
+      isError: false,
+    })
+    expect(await callFunction(ack, given, shellOf(1, 'half', 'ack: nope\n'), 'codex')).toEqual({
+      content: [{ type: 'text', text: 'ack: nope' }],
+      isError: true,
+    })
+    expect(await callFunction(ack, { nope: 1 }, shellOf(0, '', ''), 'codex')).toEqual({
+      content: [{ type: 'text', text: 'pager ack: unknown argument: nope' }],
+      isError: true,
+    })
+  })
+})
+
+const PROGRAM = `
+rows = await pager__list()
+print(type(rows).__name__, len(rows))
+for row in rows:
+    if row["open"]:
+        print(await pager__ack({"incident_id": row["id"], "by": "sam"}))
+print(await pager__ack(incident_id="INC-9", by="kim"))
+try:
+    await pager__ack({"incident_id": "INC-0", "by": "sam"})
+except RuntimeError as failed:
+    print("failed:", failed)
+`
+
+const CODEX = `
+listed = await pager__list()
+print(listed["isError"], listed["content"][0]["text"][:12])
+failed = await pager__ack({"incident_id": "INC-0", "by": "sam"})
+print(failed["isError"], failed["content"][0]["text"])
+`
+
+async function ranOn(
+  mode: CodeMode | undefined,
+  program: string,
+): Promise<[number, string, string]> {
+  const ws = new Workspace(
+    { '/': new RAMVFS() },
+    {
+      mode: MountMode.EXEC,
+      machines: [new MontyRuntime()],
+      ...(mode === undefined ? {} : { codeMode: mode }),
+    },
+  )
+  ws.registerCli('pager', PAGER)
+  try {
+    await ws.shell('cat > /prog.py', { stdin: ENC.encode(program) })
+    const ran = await ws.shell('python3 /prog.py')
+    return [ran.exitCode, DEC.decode(ran.stdout), DEC.decode(ran.stderr)]
+  } finally {
+    await ws.close()
+  }
+}
+
+describe('a Monty program', () => {
+  it('calls an installed subcommand as a function, as Claude Code answers by default', async () => {
+    expect(await ranOn(undefined, PROGRAM)).toEqual([
+      0,
+      'list 2\nacknowledged INC-1 by sam\nacknowledged INC-9 by kim\nfailed: ack: no such incident\n',
+      '',
+    ])
+  }, 30_000)
+
+  it('gets MCP results in codex mode, and no raise', async () => {
+    expect(await ranOn('codex', CODEX)).toEqual([
+      0,
+      'False [{"id": "INC\nTrue ack: no such incident\n',
+      '',
+    ])
+  }, 30_000)
+})

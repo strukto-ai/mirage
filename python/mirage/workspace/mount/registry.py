@@ -60,7 +60,7 @@ from mirage.policy import Decisions, MountRootPolicy, Policies
 from mirage.policy.builtin.output_cap import ALL_COMMANDS
 from mirage.rs.diff_types import DiffComputer
 from mirage.runtime.base import Runtime
-from mirage.runtime.types import DispatchFn
+from mirage.runtime.types import CODE_MODE, CodeMode, DispatchFn
 from mirage.types import (
     DEFAULT_READ_SPEC,
     Ceilings,
@@ -261,6 +261,9 @@ class MountRegistry:
         self.clis = CLIRegistry(
             lambda: [m.vfs.accessor for m in self._mounts], self.clock
         )
+        # Whose code mode a program's functions answer as; the workspace
+        # sets it.
+        self.code_mode: CodeMode = CODE_MODE
         # The workspace-level default a mount overrides, kept so the
         # runtime entry point (`Workspace.add_mount`) has something to resolve
         # an unset policy against.

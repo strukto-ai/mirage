@@ -26,7 +26,7 @@ import type { HandOff } from '../../policy/types.ts'
 import type { Runtime } from '../../runtime/base.ts'
 import type { MachineSpecs } from '../../runtime/table.ts'
 import type { RouteRule } from '../../runtime/routing/index.ts'
-import type { RouteDecision } from '../../runtime/types.ts'
+import type { CodeMode, RouteDecision } from '../../runtime/types.ts'
 import type { EnvEntries, SecretEntries } from '../../secrets/config.ts'
 import type { CallStack } from '../../shell/call_stack.ts'
 import type { JobConsole, Terminal } from '../../shell/console/index.ts'
@@ -232,6 +232,11 @@ export interface WorkspaceOptions {
    * installs through the same fail-loud path as registerCli.
    */
   clis?: Record<string, [string | CLI, Record<string, unknown> | null]>
+  /**
+   * Whose code mode a program's functions answer as: `claude_code`, the
+   * default, or `codex`.
+   */
+  codeMode?: CodeMode
   /**
    * The environment plane: one map, name -> entry. A bare string is
    * the literal short form; a mapping is an env entry, either a

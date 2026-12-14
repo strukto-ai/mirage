@@ -24,6 +24,7 @@ import { constants as osConstants } from 'node:os'
 import { MountCore } from '@struktoai/mirage-core/mount/core'
 import { MirageFS } from '@struktoai/mirage-node/fuse/fs'
 import { classify } from '@struktoai/mirage-core/errors/index'
+import { functionsCli } from '@struktoai/mirage-core/commands/cli/functions/build'
 import { cliSpecFor } from '@struktoai/mirage-core/commands/cli/specs'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -189,7 +190,9 @@ interface MountSpecJson {
 }
 
 interface CliSpecJson {
-  script: string
+  script?: string
+  /** A functions file's text, in place of `script`. */
+  functions?: string
   language?: Language
   machine?: string
   runtime?: string
@@ -206,6 +209,7 @@ interface World {
   session_id?: string
   command_limits?: unknown
   max_memory?: string | number | null
+  code_mode?: 'claude_code' | 'codex'
   network?: NetworkSetting
   register_runtimes?: Record<string, string>
   machines?: Record<string, Record<string, unknown>>
@@ -1013,6 +1017,7 @@ async function buildWorkspace(world: World, runId: string): Promise<Workspace> {
   }
   if (world.session_id !== undefined) options.sessionId = world.session_id
   if (world.max_memory !== undefined) options.maxMemory = world.max_memory
+  if (world.code_mode !== undefined) options.codeMode = world.code_mode
   if (world.network !== undefined) options.network = world.network
   if (world.machines !== undefined) {
     options.machines = Object.fromEntries(
@@ -1047,9 +1052,13 @@ async function buildWorkspace(world: World, runId: string): Promise<Workspace> {
   // entry embeds a policy script here; cli.sh writes them back out to
   // files to drive the yaml path.
   for (const [name, entry] of Object.entries(world.clis ?? {})) {
+    if (entry.functions !== undefined) {
+      ws.registerCli(name, functionsCli(entry.functions))
+      continue
+    }
     const spec = new CLI({
       spec: new CommandSpec({ name }),
-      script: new ScriptSource(entry.script, entry.language ?? 'python'),
+      script: new ScriptSource(entry.script ?? '', entry.language ?? 'python'),
       ...(entry.machine !== undefined ? { machine: entry.machine } : {}),
       ...(entry.runtime !== undefined ? { runtime: entry.runtime } : {}),
     })

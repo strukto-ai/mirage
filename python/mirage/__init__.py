@@ -32,6 +32,7 @@ if TYPE_CHECKING:
         CLIHandler,
         register_cli_spec,
     )
+    from mirage.commands.cli.functions import FunctionsError, functions_cli
     from mirage.commands.cli.mcp import MCPToolsError, mcp_cli
     from mirage.commands.cli.openapi import openapi_cli
     from mirage.commands.config import Context, command
@@ -137,6 +138,7 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
         "CLIHandler",
         "register_cli_spec",
     ),
+    "mirage.commands.cli.functions": ("FunctionsError", "functions_cli"),
     "mirage.commands.cli.mcp": ("MCPToolsError", "mcp_cli"),
     "mirage.commands.cli.openapi": ("openapi_cli",),
     "mirage.core.openapi.errors": ("OpenAPISpecError",),
@@ -261,8 +263,10 @@ __all__ = [
     "CLIHandler",
     "Argument",
     "register_cli_spec",
+    "FunctionsError",
     "MCPToolsError",
     "OpenAPISpecError",
+    "functions_cli",
     "mcp_cli",
     "openapi_cli",
     "command",

@@ -19,6 +19,7 @@ import { ALL_COMMANDS } from '../../policy/builtin/output_cap.ts'
 import { SessionProfile } from '../../policy/profile.ts'
 import type { VfsContext } from '../../policy/types.ts'
 import { Limit, MountMode } from '../../types.ts'
+import { MontyRuntime } from '../../runtime/python/monty/index.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Files } from '../files.ts'
 import { RAMWorkspaceStateStore } from '../store/ram.ts'
@@ -26,6 +27,10 @@ import { Session, Workspace } from '../workspace/workspace.ts'
 import { MirageToolOperations, TOOL_NAMES } from './tool_operations.ts'
 
 const DEC = new TextDecoder()
+
+// The tools a workspace with no machine offers: every one but
+// code_execute, which needs a language to run.
+const FILE_TOOLS = TOOL_NAMES.slice(0, -1)
 
 let ws: Workspace
 let ops: MirageToolOperations
@@ -511,7 +516,7 @@ describe('a session', () => {
 
 describe('the tool list', () => {
   it.each([
-    [null, MountMode.WRITE, TOOL_NAMES],
+    [null, MountMode.WRITE, FILE_TOOLS],
     [null, MountMode.READ, ['shell', 'read', 'ls', 'grep', 'glob']],
     [
       { commands: { '*': 'deny', cat: 'allow' } },
@@ -525,7 +530,7 @@ describe('the tool list', () => {
       ['shell', 'read', 'write', 'edit', 'ls', 'glob'],
     ],
     [{ mounts: { '/': 'read' } }, MountMode.WRITE, ['shell', 'read', 'ls', 'grep', 'glob']],
-    [{ mounts: { '/': 'read' }, paths: { show: { '/out': 'rw' } } }, MountMode.WRITE, TOOL_NAMES],
+    [{ mounts: { '/': 'read' }, paths: { show: { '/out': 'rw' } } }, MountMode.WRITE, FILE_TOOLS],
   ] as const)('follows the profile: %j on %s', (profile, mode, names) => {
     const own = new Workspace({ '/': new RAMVFS() }, { mode })
     if (profile !== null) own.createSession('agent', { profile: SessionProfile(profile) })
@@ -553,6 +558,62 @@ describe('the tool list', () => {
     await expect(
       new Session(own, 'ro').tools.call('write', { path: '/x', content: 'y' }),
     ).rejects.toThrow(/unknown tool: write/)
+  })
+})
+
+// code_execute runs a program, so it is offered where a machine interprets
+// a language and the profile lets the session run that language's command.
+describe('code_execute', () => {
+  const textOf = (result: { content: { text: string }[] }): string => result.content[0]?.text ?? ''
+
+  it.each([
+    [null, true],
+    [{ commands: { python3: { decision: 'deny', reason: 'no' } } }, false],
+    [{ commands: { '*': 'deny' } }, false],
+    [{ commands: { node: { decision: 'deny', reason: 'no' } } }, true],
+  ] as const)('is offered where a program can run: %j', (profile, offered) => {
+    const own = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+    )
+    if (profile !== null) own.createSession('agent', { profile: SessionProfile(profile) })
+    const session = new Session(own, profile === null ? null : 'agent')
+    expect(own.languages()).toEqual(['python'])
+    expect(session.tools.names().includes('code_execute')).toBe(offered)
+  })
+
+  it('runs a python program as the line an agent types', async () => {
+    const own = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+    )
+    try {
+      const code = "print('a b', 1 + 1)\nopen('/out.txt', 'w').write(\"x'y\")\n"
+      const said = await own.tools.call('code_execute', { language: 'python', code })
+      expect([textOf(said), said.isError]).toEqual(['a b 2\n', undefined])
+      expect(DEC.decode(await own.vfs.read('/out.txt'))).toBe("x'y")
+      const failed = await own.tools.call('code_execute', { language: 'python', code: '1 / 0' })
+      expect(failed.isError).toBe(true)
+      expect(textOf(failed)).toContain('ZeroDivisionError')
+      const history = DEC.decode((await own.shell('history')).stdout)
+      expect(history).toContain("python3 -c '1 / 0'")
+    } finally {
+      await own.close()
+    }
+  }, 30_000)
+
+  it('names a language no machine interprets', async () => {
+    const own = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+    )
+    try {
+      const said = await own.tools.call('code_execute', { language: 'js', code: '1' })
+      expect(said.isError).toBe(true)
+      expect(textOf(said)).toBe('bash: line 1: node: command not found\n')
+    } finally {
+      await own.close()
+    }
   })
 })
 

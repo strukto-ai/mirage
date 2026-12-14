@@ -49,6 +49,7 @@ from mirage import (  # noqa: E402
     Workspace,
 )
 from mirage.cache.file.config import CacheConfig  # noqa: E402
+from mirage.commands.cli.functions import functions_cli  # noqa: E402
 from mirage.commands.cli.specs import cli_spec_for  # noqa: E402
 from mirage.commands.cli.types import CLI  # noqa: E402
 from mirage.commands.config import Context  # noqa: E402
@@ -977,14 +978,18 @@ def _install_clis(ws: Workspace, clis: dict[str, Any]) -> None:
 
     Each entry embeds its program instead of naming a file, the same
     way the route policy embeds its program here; cli.sh writes them
-    back out to files to drive the yaml path.
+    back out to files to drive the yaml path. An entry with
+    ``functions`` embeds a functions file the same way.
 
     Args:
         ws (Workspace): the workspace being built.
         clis (dict[str, Any]): head word -> {script, language, machine,
-            runtime, config}.
+            runtime, config}, or {functions, machine}.
     """
     for name, entry in clis.items():
+        if "functions" in entry:
+            ws.register_cli(name, functions_cli(entry["functions"]))
+            continue
         spec = CLI(
             spec=CommandSpec(name=name),
             script=ScriptSource(
@@ -1064,6 +1069,8 @@ async def _build_workspace(world: dict[str, Any], run_id: str) -> Workspace:
         kwargs["profile"] = world["profile"]
     if "max_memory" in world:
         kwargs["max_memory"] = world["max_memory"]
+    if "code_mode" in world:
+        kwargs["code_mode"] = world["code_mode"]
     if "network" in world:
         kwargs["network"] = world["network"]
     ws = Workspace(mounts, mode=MountMode.EXEC, **kwargs)

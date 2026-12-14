@@ -12,8 +12,9 @@ http://127.0.0.1:8765/v1/workspaces/{id}/mcp
 ```
 
 An agent connected to it gets a shell and six file tools over the workspace's
-files. To run another MCP server's tools as commands inside the workspace, see
-[MCP to CLI](/home/setup/cli/mcp).
+files, and [`code_execute`](#code_execute) when the workspace runs Python or
+JavaScript. To run another MCP server's tools as commands inside the
+workspace, see [MCP to CLI](/home/setup/cli/mcp).
 
 ## Connect
 
@@ -127,11 +128,14 @@ Every tool answers text, with `isError` set when it fails.
 | [`ls`](#ls) | List a directory. | yes |
 | [`grep`](#grep) | Search file contents. | yes |
 | [`glob`](#glob) | Find paths by pattern. | yes |
+| [`code_execute`](#code_execute) | Run a Python or JavaScript program that calls the workspace's commands as functions. | |
 
 A session sees only the tools its [session profile](/home/policy/explain#which-tools-the-agent-gets)
 allows: `shell` needs a command its `commands` lets run, `ls` and `grep` need
-those commands, and `write` and `edit` need a mount the session may write. A
-tool it does not see answers `not found`.
+those commands, and `write` and `edit` need a mount the session may write.
+`code_execute` needs a [machine](/home/setup/machine/overview) that runs
+`python3` or `node`, and a profile that lets that command run. A tool it
+does not see answers `not found`.
 
 ### shell
 
@@ -233,6 +237,33 @@ names the limit.
 
 ```text
 /data/a.py
+```
+
+### code_execute
+
+Runs a program and answers what it prints. Inside the program every command
+installed in the workspace is a function, so one call can loop over results
+and return only what matters. The tool's description lists those functions.
+[Code mode](/home/setup/cli/code-mode) covers their names, what a call
+returns and a full example.
+
+<ParamField body="language" type="string" required>`python` or `js`, of the languages the workspace's machines run.</ParamField>
+<ParamField body="code" type="string" required>The program.</ParamField>
+
+With the `orders` CLI of that page installed, this program makes three
+calls and answers one line:
+
+```python
+weights = {"A1": 2.5, "B7": 0.4, "C3": 12}
+quotes = {}
+for order, weight in weights.items():
+    quotes[order] = await orders__quote(weight=weight, service="express")
+dear = [order for order, said in quotes.items() if said["price"] > 30]
+print(len(quotes), "priced;", "over 30:", ", ".join(dear))
+```
+
+```text
+3 priced; over 30: A1, C3
 ```
 
 ## Output progress

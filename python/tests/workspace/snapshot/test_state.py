@@ -37,6 +37,7 @@ from mirage import (
 )
 from mirage.cache.file.config import CacheConfig, RedisCacheConfig
 from mirage.cache.index import IndexConfig, RedisIndexConfig
+from mirage.commands.cli.functions import functions_cli
 from mirage.commands.cli.specs import (
     register_cli_spec,
     unregister_cli_spec,
@@ -232,6 +233,36 @@ async def test_a_modelless_cli_override_refuses_a_pointer():
         await resolve_cli_overrides(
             state, {"plain": (plain, {"token": POINTER})}, None
         )
+
+
+@pytest.mark.asyncio
+async def test_a_functions_cli_and_the_code_mode_come_back_from_a_snapshot():
+    """A functions install has no name to resolve and no file to read
+    again, so its file's text rides in the state and the load rebuilds
+    its subcommands from it; the workspace's code mode rides beside."""
+    source = (
+        "def quote(weight: float) -> float:\n"
+        '    """Price a shipment."""\n'
+        "    return weight * 5\n"
+    )
+    ws = Workspace({"/": RAMVFS()}, code_mode="codex")
+    ws.register_cli("orders", functions_cli(source))
+    try:
+        state = await to_state_dict(ws)
+    finally:
+        await ws.close()
+    (saved,) = state[StateKey.CLIS]
+    assert saved[CLIKey.FUNCTIONS] == source
+    assert state[StateKey.CODE_MODE] == "codex"
+    restored = await Workspace._from_state(state)
+    try:
+        assert restored.code_mode == "codex"
+        cli = restored.clis()["orders"].cli
+        assert cli.functions is not None
+        assert cli.functions.source == source
+        assert [node.name for node in cli.spec.subcommands] == ["quote"]
+    finally:
+        await restored.close()
 
 
 @pytest.mark.asyncio

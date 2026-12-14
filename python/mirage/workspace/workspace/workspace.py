@@ -156,6 +156,7 @@ from mirage.runtime.binding import (
     restricted_mounts_for,
 )
 from mirage.runtime.constants import HOST
+from mirage.runtime.language import LanguageRuntime
 from mirage.runtime.resolver import PrefixResolver
 from mirage.runtime.routing import RouteRule
 from mirage.runtime.table import (
@@ -165,7 +166,13 @@ from mirage.runtime.table import (
     split_machines,
     whole_line_runtime,
 )
-from mirage.runtime.types import RouteDecision, RuntimeIdentity
+from mirage.runtime.types import (
+    CODE_MODE,
+    CodeMode,
+    Language,
+    RouteDecision,
+    RuntimeIdentity,
+)
 from mirage.runtime.workspace import WorkspaceRuntime
 from mirage.secrets.config import EnvVar, SecretSource
 from mirage.secrets.errors import SecretsError
@@ -288,7 +295,10 @@ from mirage.workspace.snapshot.tar_io import Writable
 from mirage.workspace.snapshot.utils import QUIESCE_SECONDS
 from mirage.workspace.store import WorkspaceStateStore
 from mirage.workspace.tools.file_version import FileVersionTracker
-from mirage.workspace.tools.tool_operations import MirageToolOperations
+from mirage.workspace.tools.tool_operations import (
+    INTERPRETERS,
+    MirageToolOperations,
+)
 from mirage.workspace.workspace.build import resolve_control_stores
 from mirage.workspace.workspace.cache import build_file_cache
 from mirage.workspace.workspace.events import EventManager
@@ -427,6 +437,7 @@ class Workspace:
         on_ask: AskHandler | None = None,
         policy_functions: Mapping[str, Callable[..., Any]] | None = None,
         clis: dict[str, tuple[str | CLI, dict[str, Any] | None]] | None = None,
+        code_mode: CodeMode = CODE_MODE,
         env: Mapping[str, str | EnvVar | Mapping[str, Any]] | None = None,
         secrets: Mapping[str, SecretSource | Mapping[str, Any]] | None = None,
         io: IOConfig | Mapping[str, Any] | None = None,
@@ -597,6 +608,7 @@ class Workspace:
             ),
         )
         self._policy_functions = dict(policy_functions or {})
+        self._registry.code_mode = code_mode
         self._script_policy = ScriptPolicy(
             self._session_mgr,
             dispatch=self.dispatch,
@@ -2100,6 +2112,24 @@ class Workspace:
         return self._network
 
     @property
+    def code_mode(self) -> CodeMode:
+        """Whose code mode a program's functions answer as:
+        ``claude_code`` or ``codex``."""
+        return self._registry.code_mode
+
+    def languages(self) -> tuple[Language, ...]:
+        """The languages a program may be written in: each one a
+        machine's runtime interprets for its command, ``python3`` or
+        ``node``."""
+        bound = self._registry.runtime_bindings
+        return tuple(
+            language
+            for language, command in INTERPRETERS.items()
+            if isinstance(runtime := bound.get(command), LanguageRuntime)
+            and runtime.language == language
+        )
+
+    @property
     def system_time(self) -> str | None:
         """The workspace's ``system_time``, as it was written; None for
         the host's time."""
@@ -2759,6 +2789,7 @@ class Workspace:
             system_time=(
                 args.system_time if system_time is None else system_time
             ),
+            code_mode=args.code_mode,
             cache=args.cache,
             mode=MountMode.READ,
             write=args.write_default,
@@ -4594,6 +4625,15 @@ class Session:
     def mounts(self) -> list[MountEntry]:
         """The workspace's mounts, which the session's profile narrows."""
         return self._ws.mounts()
+
+    @property
+    def code_mode(self) -> CodeMode:
+        """Whose code mode a program's functions answer as."""
+        return self._ws.code_mode
+
+    def languages(self) -> tuple[Language, ...]:
+        """The languages a machine of the workspace interprets."""
+        return self._ws.languages()
 
     @property
     def vfs(self) -> Files:

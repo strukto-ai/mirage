@@ -8,7 +8,8 @@ A custom CLI gives an agent your own command: a client for your service, a
 tool over workspace files, or a script. For a typed CLI, Mirage parses each
 line, refuses a bad one and generates `--help` and `man`, with the same parser
 its built-in commands use. A script CLI is a program that reads its own
-arguments.
+arguments. A [functions file](#function-files) is the shortest of the three:
+a Python file whose functions become the subcommands.
 
 ## Write a typed CLI
 
@@ -215,6 +216,83 @@ Monty, WASI and QuickJS read and write workspace files but have no network
 and no extra packages. Pyodide loads packages, and in a browser its worker
 keeps `fetch`; see its [containment](/typescript/runtime/pyodide#containment).
 `machine: host` runs the host's own interpreter when the script needs more.
+
+## Function files
+
+A functions file is a Python file. Each function at its top level becomes a
+subcommand that takes one option per parameter, with `--help` made from the
+docstring. Name the file under `functions` in the workspace config, with a
+machine that runs Python:
+
+```yaml workspace.yaml
+mounts:
+  /:
+    vfs: ram
+    mode: exec
+machines:
+  py:
+    provider: in_process
+    runtime: monty
+clis:
+  orders:
+    functions: ./orders.py
+    machine: in_process
+```
+
+```python orders.py
+RATES = {"standard": 5, "express": 15}
+
+
+def quote(weight: float, service: str = "standard") -> dict:
+    """Price a shipment.
+
+    Args:
+        weight: Kilograms.
+        service: standard or express.
+    """
+    return {"service": service, "price": round(weight * RATES[service], 2)}
+
+
+async def cheapest(weights: list[float]) -> str:
+    """Name the cheapest of several shipments, priced as standard."""
+    priced = [await orders__quote(weight=weight) for weight in weights]
+    return f"cheapest is {min(one['price'] for one in priced)}"
+```
+
+`orders quote --help` prints:
+
+```text
+usage: orders quote --weight WEIGHT [--service SERVICE] [-h]
+
+Price a shipment.
+
+options:
+  --weight WEIGHT    Kilograms. (required)
+  --service SERVICE  standard or express.
+  -h, --help         Show this help and exit
+```
+
+`orders quote --weight 2.5` prints `{"service": "standard", "price": 12.5}`,
+and `orders cheapest --weights 3 --weights 1.5` prints `cheapest is 7.5`.
+
+| In the file | Becomes |
+| --- | --- |
+| A `def` or `async def` at the top level | A subcommand, underscores as dashes. A name that starts with `_` is skipped. |
+| A parameter | An option. One without a default is required. |
+| `str`, `int`, `float`, `bool` | The option's type. `list[...]` repeats the option, and `dict` takes JSON. |
+| The docstring | The subcommand's description, and each `Args:` line the help of its option. |
+| The return value | What the subcommand prints: a string as it is, anything else as JSON. `None` prints nothing. |
+
+- The whole file runs on each call, on the machine's `python3`, so it can
+  use what that interpreter can: on [Monty](/home/setup/runtime/monty), a
+  Python subset with no imports from PyPI.
+- An `async def` can call the workspace's other functions, as `cheapest`
+  calls `orders__quote`. [Code mode](/home/setup/cli/code-mode) explains
+  them.
+- A function takes named parameters only. `*args` and `**kwargs` are
+  refused when the workspace is built.
+- In code, `functions_cli(source)` (`functionsCli`) builds the same CLI
+  from the file's text, to pass to `register_cli`.
 
 ## Install it
 

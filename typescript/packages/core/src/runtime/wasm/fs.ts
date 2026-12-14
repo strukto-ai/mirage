@@ -29,6 +29,7 @@ import {
   FT_CHR,
   FT_DIR,
   FT_REG,
+  HOST_FD,
   LOOKUP_SYMLINK_FOLLOW,
   OFLAG_CREAT,
   OFLAG_DIRECTORY,
@@ -41,12 +42,13 @@ import { EBADF, EINVAL, ELOOP, ENOENT, ENOTDIR, EPIPE, ESPIPE, LINK_REFUSAL, OK 
 import { packDirent } from './list.ts'
 import { filetypeOf, packFdstat, packFilestat, packPrestat } from './stat.ts'
 import { INTERRUPTED_STATUS } from '../../shell/constants.ts'
+import { concat } from '../../utils/bytes.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
 
-type FdKind = 'stdin' | 'stdout' | 'stderr' | 'dir' | 'file'
+type FdKind = 'stdin' | 'stdout' | 'stderr' | 'dir' | 'file' | 'host'
 
 /**
  * One open file the run's view handed out, answered by the host: the
@@ -193,11 +195,17 @@ class FdEntry {
  *   stopped while it waited.
  * @param argv - the guest's argv, its program name first.
  * @param env - its environment as `NAME=value` entries.
+ * @param offset - seconds the guest's wall clock runs ahead of the host's.
+ * @param ask - answers each line the guest writes to `HOST_FD`, the guest
+ *   waiting for the answer, which it reads back as one line; null gives
+ *   it no such descriptor.
  */
 export class WasiFs {
   exitCode: number | null = null
   memory: WebAssembly.Memory | null = null
   private readonly fds = new FileTable<FdEntry>(4)
+  private asking = new Uint8Array()
+  private answers = new Uint8Array()
 
   constructor(
     private readonly fs: GuestView,
@@ -209,11 +217,32 @@ export class WasiFs {
     // Seconds the guest's wall clock runs ahead of the host's: the
     // workspace's system_time.
     private readonly offset = 0,
+    private readonly ask: ((request: Uint8Array) => Uint8Array) | null = null,
   ) {
     this.fds.set(0, new FdEntry('stdin', null, stdin ?? (() => new Uint8Array())))
     this.fds.set(1, new FdEntry('stdout'))
     this.fds.set(2, new FdEntry('stderr'))
     this.fds.set(3, new FdEntry('dir', null, null, '/', true))
+    if (ask !== null)
+      this.fds.set(HOST_FD, new FdEntry('host', null, (size) => this.answered(size)))
+  }
+
+  /** Take what the guest wrote to its host descriptor, asking the host each line it completes. */
+  private asked(data: Uint8Array): void {
+    if (this.ask === null) return
+    let rest = concat([this.asking, data])
+    for (let at = rest.indexOf(10); at >= 0; at = rest.indexOf(10)) {
+      this.answers = concat([this.answers, this.ask(rest.subarray(0, at)), Uint8Array.of(10)])
+      rest = rest.subarray(at + 1)
+    }
+    this.asking = rest
+  }
+
+  /** Hand the guest the answers it has not read yet. */
+  private answered(size: number): Uint8Array {
+    const taken = this.answers.subarray(0, size)
+    this.answers = this.answers.subarray(taken.length)
+    return taken
   }
 
   // -- guest memory -------------------------------------------------------
@@ -281,7 +310,11 @@ export class WasiFs {
   /** The entry under `fd` when it reads: a file's, or stdin. */
   private readableEntry(fd: number): FdEntry | null {
     const entry = this.fds.get(fd)
-    if (entry === undefined || (entry.kind !== 'file' && entry.kind !== 'stdin')) return null
+    if (
+      entry === undefined ||
+      (entry.kind !== 'file' && entry.kind !== 'stdin' && entry.kind !== 'host')
+    )
+      return null
     return entry.readable ? entry : null
   }
 
@@ -569,7 +602,8 @@ export class WasiFs {
       } else if (entry.kind === 'file') {
         if (entry.file?.mode.writable !== true) return EBADF
         entry.file.write(data)
-      } else return EINVAL
+      } else if (entry.kind === 'host') this.asked(data)
+      else return EINVAL
       total += blen
     }
     this.storeU32(nwritten, total)
@@ -590,7 +624,7 @@ export class WasiFs {
   }
 
   fd_seek(fd: number, offset: bigint, whence: number, out: number): number {
-    if (fd === 0 || fd === 1 || fd === 2) return ESPIPE
+    if (fd === 0 || fd === 1 || fd === 2 || fd === HOST_FD) return ESPIPE
     const entry = this.fds.get(fd)
     if (entry?.kind !== 'file' || entry.file === null) return EBADF
     // preview1's WHENCE_* numbering is POSIX's 0/1/2, which seek speaks.
@@ -601,7 +635,7 @@ export class WasiFs {
   }
 
   fd_tell(fd: number, out: number): number {
-    if (fd === 0 || fd === 1 || fd === 2) return ESPIPE
+    if (fd === 0 || fd === 1 || fd === 2 || fd === HOST_FD) return ESPIPE
     const entry = this.fds.get(fd)
     if (entry?.kind !== 'file') return EBADF
     this.storeU64(out, BigInt(entry.position()))

@@ -12,7 +12,7 @@ Workspace  mounts, profiles, policies, the store
 └── Session  one agent: its cwd, env, history and profile
     ├── shell   run a line
     ├── vfs     read and write files
-    └── tools   the seven agent tools
+    └── tools   the agent tools
 ```
 
 ```ts
@@ -468,11 +468,12 @@ session.tools.edit(
 session.tools.ls(path, signal?): Promise<ToolResult>
 session.tools.grep(pattern, path, { ignoreCase?, ... }, signal?)
 session.tools.glob(pattern, path?): Promise<ToolResult>
+session.tools.codeExecute(language, code, signal?): Promise<ToolResult>
 session.tools.call(name, args, signal?): Promise<ToolResult>
 session.tools.names(): readonly string[]
 ```
 
-The seven agent tools, for a model rather than a program: every answer is text, and a failure is `isError`, never a throw. `call` takes a tool's name and its JSON input, the form an agent loop gets from the model. `write` and `edit` refuse a file the session has not read in full, or one that changed since it was read. Every caller of the session shares that record. `names()` is the tools the session's [profile](/home/policy/explain#which-tools-the-agent-gets) leaves it, which MCP, RPC and the agent adapters offer: `shell` needs a command its `commands` lets run, `ls` and `grep` those commands, `write` and `edit` a mount the session may write.
+The agent tools, for a model rather than a program: every answer is text, and a failure is `isError`, never a throw. `call` takes a tool's name and its JSON input, the form an agent loop gets from the model. `write` and `edit` refuse a file the session has not read in full, or one that changed since it was read. Every caller of the session shares that record. `names()` is the tools the session's [profile](/home/policy/explain#which-tools-the-agent-gets) leaves it, which MCP, RPC and the agent adapters offer: `shell` needs a command its `commands` lets run, `ls` and `grep` those commands, `write` and `edit` a mount the session may write.
 
 | Tool | Answers |
 | --- | --- |
@@ -482,6 +483,7 @@ The seven agent tools, for a model rather than a program: every answer is text, 
 | `edit` | Replaces `old_string` once, or everywhere with `replace_all`. |
 | `ls`, `grep` | `ls` and `grep -rn`, as text. |
 | `glob` | The files a pattern matches, one per line. |
+| `code_execute` | What a `python` or `js` program prints. Offered when a machine runs that language; see [Code mode](/home/setup/cli/code-mode). |
 
 <Expandable title="ToolResult">
   <ResponseField name="content" type="{ type: 'text', text: string }[]">The text handed back to the agent.</ResponseField>

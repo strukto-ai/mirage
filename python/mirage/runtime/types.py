@@ -19,7 +19,18 @@ from typing import Any, Generic, Literal, Protocol, TypeAlias, TypeVar
 from mirage.execution.types import MachineName
 from mirage.io import IOResult, OpReport
 from mirage.io.types import ByteSource
-from mirage.types import FileStat, PathSpec
+from mirage.types import FileStat, JsonValue, PathSpec
+
+# Whose code mode a program's functions answer as: what a call returns
+# and how one that fails says so.
+CodeMode = Literal["claude_code", "codex"]
+CODE_MODE: CodeMode = "claude_code"
+
+# One function a program may call: its one arguments object in, its
+# answer out.
+FunctionCall: TypeAlias = Callable[
+    [Mapping[str, JsonValue]], Awaitable[JsonValue]
+]
 
 
 class RuntimeIdentity(Protocol):
@@ -130,12 +141,18 @@ class CommandRuntime:
         settle (Callable[[], Awaitable[None]] | None): what the workspace
             does once the program's run ends, since the program may have
             written past the dispatcher; None outside a workspace.
+        functions (Mapping[str, FunctionCall]): the functions the code
+            may call by name, each an installed CLI's subcommand run as
+            its own line in the session.
+        code_mode (CodeMode): whose code mode the functions answer as.
     """
 
     bound: RuntimeIdentity | None = None
     exec_allowed: bool = True
     exec_path_allowed: Callable[[str], bool] | None = None
     settle: Callable[[], Awaitable[None]] | None = None
+    functions: Mapping[str, FunctionCall] = field(default_factory=dict)
+    code_mode: CodeMode = CODE_MODE
 
 
 class ShellFn(Protocol):

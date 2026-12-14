@@ -24,6 +24,7 @@ from mirage.io.config import IOConfig
 from mirage.io.memory import MAX_BODY_BYTES, MAX_MEMORY
 from mirage.io.network import NetworkSetting
 from mirage.policy.profile import SessionProfile
+from mirage.runtime.types import CODE_MODE, CodeMode
 from mirage.types import Limit, WritePolicy
 from mirage.vfs.secrets import REDACTED_SECRET, has_redacted_secret
 from mirage.workspace.session.constants import MAX_ENV
@@ -59,6 +60,8 @@ class MountArgs:
     network: NetworkSetting = True
     # The workspace's system_time, as written; None for the host's time.
     system_time: str | None = None
+    # Whose code mode a program's functions answer as.
+    code_mode: CodeMode = CODE_MODE
     # The file cache to rebuild in memory; None for none.
     cache: CacheConfig | None = None
 

@@ -66,7 +66,7 @@ function entryArgument(argument: Argument): boolean {
   )
 }
 
-function entryNode(node: CommandSpec): boolean {
+export function entryNode(node: CommandSpec): boolean {
   if (node.subcommands.length > 0)
     return node.arguments.length === 0 && node.subcommands.every(entryNode)
   return (

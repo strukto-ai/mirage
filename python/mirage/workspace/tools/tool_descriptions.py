@@ -12,7 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import Mapping, Sequence
+
+from mirage.runtime.types import CodeMode, Language
 from mirage.types import JsonValue
+from mirage.workspace.cli.functions import CLIFunction
 
 SHELL_DESCRIPTION = (
     "Run a shell command line on the Mirage virtual filesystem, in the "
@@ -64,6 +68,14 @@ GLOB_DESCRIPTION = (
     "Find files on the Mirage virtual filesystem whose path matches a "
     "pattern such as **/*.py, where ** matches any number of directories. "
     "Returns one path per line, sorted."
+)
+
+CODE_EXECUTE_DESCRIPTION = (
+    "Run a program on the Mirage virtual filesystem, in the session's "
+    "working directory, and get back what it prints. Use it to chain "
+    "commands, loop over results, or cut a large result down before it "
+    "comes back. Files open as they do in the shell tool, and nothing "
+    "but files is kept between calls."
 )
 
 SHELL_INPUT: dict[str, JsonValue] = {
@@ -195,6 +207,22 @@ EDIT_INPUT: dict[str, JsonValue] = {
     "required": [],
 }
 
+CODE_EXECUTE_INPUT: dict[str, JsonValue] = {
+    "type": "object",
+    "properties": {
+        "language": {
+            "type": "string",
+            "enum": ["python", "js"],
+            "description": "The language the program is written in.",
+        },
+        "code": {
+            "type": "string",
+            "description": "The program.",
+        },
+    },
+    "required": ["language", "code"],
+}
+
 LS_INPUT: dict[str, JsonValue] = {
     "type": "object",
     "properties": {
@@ -283,6 +311,88 @@ GLOB_INPUT: dict[str, JsonValue] = {
     "required": ["pattern"],
 }
 
+# The characters of a workspace's function list a description shows; past
+# it the list is cut and says how many it left out.
+FUNCTION_LIST_LIMIT = 6000
+
+_ANSWERS: dict[CodeMode, str] = {
+    "claude_code": (
+        "A call returns what the command prints, read as JSON when that is "
+        "an object or a list, and raises when the command fails. A js "
+        "program also returns the value of its last expression."
+    ),
+    "codex": (
+        "A call returns {content: [{type: 'text', text}], isError}, for a "
+        "command that fails too. A js program prints with text(value)."
+    ),
+}
+
+
+def signature(function: CLIFunction) -> str:
+    """A function as one line of a list: its name, the keys of the object
+    it takes, each optional one marked ``?``, and its description's first
+    line.
+
+    Args:
+        function (CLIFunction): the function.
+    """
+    properties = function.input_schema.get("properties")
+    wanted = function.input_schema.get("required")
+    required = wanted if isinstance(wanted, list) else []
+    keys = [
+        key if key in required else f"{key}?"
+        for key in (properties if isinstance(properties, dict) else {})
+    ]
+    first = function.description.strip().partition("\n")[0]
+    said = f"{function.name}({{{', '.join(keys)}}})"
+    return f"{said}: {first}" if first else said
+
+
+def code_execute_description(
+    functions: Mapping[str, CLIFunction],
+    languages: Sequence[Language],
+    mode: CodeMode,
+) -> str:
+    """The ``code_execute`` tool's description for one workspace: what the
+    tool does, the languages its machines interpret, how a program calls
+    an installed command as a function and what the call answers under
+    the workspace's code mode, then each function on a line, cut past
+    ``FUNCTION_LIST_LIMIT`` characters.
+
+    Args:
+        functions (Mapping[str, CLIFunction]): the workspace's functions,
+            by name.
+        languages (Sequence[Language]): the languages a program may be in.
+        mode (CodeMode): whose code mode the functions answer as.
+    """
+    lines = [
+        CODE_EXECUTE_DESCRIPTION,
+        f"Languages: {', '.join(languages)}.",
+    ]
+    if not functions:
+        return "\n".join(lines)
+    lines += [
+        "Each command installed in the workspace is also an async function "
+        "that takes one object and runs that command's own line: "
+        "`await tools.NAME({...})` in js, `await NAME({...})` in python.",
+        _ANSWERS[mode],
+        "Functions:",
+    ]
+    shown = 0
+    for count, function in enumerate(functions.values()):
+        line = f"- {signature(function)}"
+        shown += len(line) + 1
+        if shown > FUNCTION_LIST_LIMIT:
+            lines.append(f"- and {len(functions) - count} more")
+            break
+        lines.append(line)
+    lines.append(
+        "The shell tool runs the same commands; `COMMAND --help` there "
+        "gives a command's arguments in full."
+    )
+    return "\n".join(lines)
+
+
 __all__ = [
     "SHELL_DESCRIPTION",
     "READ_DESCRIPTION",
@@ -291,6 +401,7 @@ __all__ = [
     "LS_DESCRIPTION",
     "GREP_DESCRIPTION",
     "GLOB_DESCRIPTION",
+    "CODE_EXECUTE_DESCRIPTION",
     "SHELL_INPUT",
     "READ_INPUT",
     "WRITE_INPUT",
@@ -298,4 +409,5 @@ __all__ = [
     "LS_INPUT",
     "GREP_INPUT",
     "GLOB_INPUT",
+    "CODE_EXECUTE_INPUT",
 ]

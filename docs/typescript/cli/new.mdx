@@ -401,6 +401,26 @@ Pyodide, Monty and QuickJS read and write workspace files but have no network
 and no Node builtins. Use the Node-only `machine: host` to run the host's own
 interpreter when the script needs more.
 
+## Function files
+
+`functionsCli(source)` builds a CLI from a Python file's text. Each function
+at the file's top level is a subcommand that takes one option per parameter;
+[Function files](/home/setup/cli/new#function-files) lists what the file may
+hold. The file is Python in both SDKs.
+
+```typescript
+import { readFileSync } from 'node:fs'
+import { functionsCli } from '@struktoai/mirage-node'
+
+ws.registerCli('orders', functionsCli(readFileSync('orders.py', 'utf-8')))
+```
+
+- The functions run on the workspace's `python3`, so the workspace needs a
+  machine that runs Python.
+- A file with no function, a function defined twice or a `*args` parameter
+  throws `FunctionsError`.
+- In YAML the same file is a `functions: ./orders.py` entry under `clis`.
+
 ## Install it
 
 `ws.registerCli(name, cli, config)` installs a typed or script CLI under

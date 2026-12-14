@@ -1,0 +1,429 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+from collections.abc import Mapping
+
+import pytest
+
+from mirage.accessor.base import NOOPAccessor
+from mirage.commands.cli.mcp.build import build_cli
+from mirage.commands.cli.mcp.types import MCPSource, MCPTool
+from mirage.commands.cli.specs import cli_spec_for, known_cli_names
+from mirage.commands.cli.types import CLI, CLIHandler
+from mirage.commands.cli.walk import parse_leaf, walk
+from mirage.commands.config import Context
+from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.io import IOResult
+from mirage.io.types import ByteSource
+from mirage.runtime.errors import FunctionError
+from mirage.runtime.python.monty import MontyRuntime
+from mirage.runtime.types import ShellFn
+from mirage.types import JsonValue, MountMode, PathSpec
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
+from mirage.workspace.cli.functions import (
+    WORDS_KEY,
+    call_function,
+    functions_of,
+    installed_functions,
+)
+from mirage.workspace.cli.types import CLIInstall
+
+
+async def acknowledge(
+    accessor: NOOPAccessor,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
+) -> tuple[bytes | None, IOResult]:
+    flags = FlagView(ctx.flags, ctx.spec)
+    if texts[0] == "INC-0":
+        return None, IOResult(exit_code=1, stderr=b"ack: no such incident\n")
+    if flags.as_bool("quiet"):
+        return b"", IOResult()
+    line = f"acknowledged {texts[0]} by {flags.as_str('by')}\n"
+    return line.encode(), IOResult()
+
+
+async def listed(
+    accessor: NOOPAccessor,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
+) -> tuple[bytes, IOResult]:
+    rows = b'[{"id": "INC-1", "open": true}, {"id": "INC-2", "open": false}]\n'
+    return rows, IOResult()
+
+
+PAGER = CLI(
+    spec=CommandSpec(
+        name="pager",
+        subcommands=(
+            CommandSpec(
+                name="ack",
+                description="Acknowledge an incident.",
+                arguments=(
+                    Argument("INCIDENT_ID", help="The incident."),
+                    Argument("--by", required=True, help="Who acknowledges."),
+                    Argument("--quiet", action="store_true"),
+                    Argument("--label", action="append"),
+                    Argument("--retries", type="int"),
+                    Argument("--page", action="store_true"),
+                    Argument("--no-page", action="store_true"),
+                ),
+            ),
+            CommandSpec(name="list", description="List incidents."),
+            CommandSpec(
+                name="raw",
+                arguments=(
+                    Argument("-v", action="count"),
+                    Argument("words", nargs="*"),
+                ),
+            ),
+        ),
+    ),
+    handlers={
+        "ack": CLIHandler(fn=acknowledge, write=True),
+        "list": CLIHandler(fn=listed),
+        "raw": CLIHandler(fn=listed),
+    },
+)
+
+ITEMS = build_cli(
+    MCPSource(
+        title="Items",
+        tools=(
+            MCPTool(
+                name="add_item",
+                description="Add one item.",
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string"},
+                        "count": {"type": "integer"},
+                        "urgent": {"type": "boolean"},
+                        "tags": {"type": "array", "items": {"type": "string"}},
+                        "meta": {"type": "object"},
+                    },
+                    "required": ["name"],
+                },
+                annotations={},
+            ),
+            MCPTool(
+                name="any_of",
+                description="Takes a composed schema.",
+                input_schema={"anyOf": [{"type": "object"}]},
+                annotations={},
+            ),
+        ),
+    )
+)
+
+
+def test_a_name_follows_its_install_and_an_mcp_tool_its_harness_name():
+    assert [f.name for f in functions_of(CLIInstall("pager-eng", PAGER))] == [
+        "pager_eng__ack",
+        "pager_eng__list",
+        "pager_eng__raw",
+    ]
+    assert [f.name for f in functions_of(CLIInstall("items", ITEMS))] == [
+        "mcp__items__add_item",
+        "mcp__items__any_of",
+    ]
+
+
+def test_a_specs_options_and_operands_are_one_objects_properties():
+    ack = functions_of(CLIInstall("pager", PAGER))[0]
+    assert ack.description == "Acknowledge an incident."
+    assert ack.input_schema == {
+        "type": "object",
+        "properties": {
+            "incident_id": {"type": "string", "description": "The incident."},
+            "by": {"type": "string", "description": "Who acknowledges."},
+            "quiet": {"type": "boolean"},
+            "label": {"type": "array", "items": {"type": "string"}},
+            "retries": {"type": "integer"},
+            "page": {"type": "boolean"},
+        },
+        "required": ["incident_id", "by"],
+    }
+
+
+def test_an_object_is_spelled_as_the_line_its_subcommand_takes():
+    ack, _, raw = functions_of(CLIInstall("pager", PAGER))
+    assert (
+        ack.line(
+            {
+                "incident_id": "-INC 1",
+                "by": "sam's",
+                "quiet": True,
+                "label": ["a", "b"],
+                "retries": 3,
+                "page": False,
+            }
+        )
+        == "pager ack --quiet '--by=sam'\"'\"'s' --label=a --label=b "
+        "--retries=3 --no-page -- '-INC 1'"
+    )
+    assert (
+        ack.line({"incident_id": "INC-1", "by": "sam", "quiet": False})
+        == "pager ack --by=sam -- INC-1"
+    )
+    with pytest.raises(ValueError, match="unknown argument: nope"):
+        ack.line({"nope": 1})
+    assert ack.line({"by": 7, "incident_id": "x"}) == "pager ack --by=7 -- x"
+    with pytest.raises(ValueError, match="--by: expected a string"):
+        ack.line({"by": {}, "incident_id": "x"})
+    assert "args" in raw.input_schema["properties"]
+    assert raw.line({"args": ["-vv", "a b"]}) == "pager raw -vv 'a b'"
+    with pytest.raises(ValueError, match="takes args, a list of strings"):
+        raw.line({"args": "x"})
+
+
+def test_an_option_that_spells_its_boolean_out_is_one_boolean_property():
+    drafts = CLI(
+        spec=CommandSpec(
+            name="pr",
+            arguments=(
+                Argument(
+                    "-d",
+                    "--draft",
+                    nargs="?",
+                    attached_only=True,
+                    short_value=False,
+                    choices=("true", "false"),
+                ),
+                Argument("--state"),
+            ),
+        ),
+        handlers={"": CLIHandler(fn=listed)},
+    )
+    (listing,) = functions_of(CLIInstall("pr", drafts))
+    assert listing.input_schema == {
+        "type": "object",
+        "properties": {
+            "draft": {"type": "boolean"},
+            "state": {"type": "string"},
+        },
+    }
+    assert (
+        listing.line({"draft": False, "state": "open"})
+        == "pr --draft=false --state=open"
+    )
+    assert listing.line({"draft": True}) == "pr --draft=true"
+    with pytest.raises(ValueError, match="--draft: expected true or false"):
+        listing.line({"draft": "no"})
+
+
+def test_an_option_that_takes_an_optional_value_keeps_its_words():
+    pretty = CLI(
+        spec=CommandSpec(
+            name="log",
+            arguments=(Argument("--pretty", nargs="?", attached_only=True),),
+        ),
+        handlers={"": CLIHandler(fn=listed)},
+    )
+    (log,) = functions_of(CLIInstall("log", pretty))
+    assert log.line({"args": ["--pretty=oneline"]}) == "log --pretty=oneline"
+
+
+def _sample(schema: Mapping[str, JsonValue]) -> JsonValue:
+    choices = schema.get("enum")
+    if isinstance(choices, list):
+        return choices[0]
+    kind = schema.get("type")
+    if kind == "array":
+        items = schema.get("items")
+        return [_sample(items if isinstance(items, dict) else {})]
+    samples: dict[str, JsonValue] = {
+        "boolean": True,
+        "integer": 2,
+        "number": 1.5,
+    }
+    return samples.get(str(kind), "x")
+
+
+@pytest.mark.parametrize("head", known_cli_names())
+def test_every_property_of_a_bundled_cli_spells_a_line_its_parser_takes(
+    head: str,
+):
+    cli = cli_spec_for(head)
+    for function in functions_of(CLIInstall(head, cli)):
+        properties = function.input_schema.get("properties")
+        assert isinstance(properties, dict)
+        if list(properties) == [WORDS_KEY]:
+            continue
+        given = {
+            key: _sample(schema)
+            for key, schema in properties.items()
+            if isinstance(schema, dict)
+        }
+        walked = walk(
+            head, cli.spec, [*function.words[1:], *function.lower(given)]
+        )
+        assert walked.leaf is not None, function.name
+        parsed = parse_leaf(cli, walked, "/", " ".join(function.words))
+        refused = (
+            parsed.option_error_kinds
+            + parsed.missing_required_options
+            + parsed.missing_required_operands
+        )
+        assert not refused, (function.name, function.line(given))
+
+
+def test_an_mcp_tool_takes_its_own_arguments_as_options_or_one_json_object():
+    add, composed = functions_of(CLIInstall("items", ITEMS))
+    assert ITEMS.mcp is not None
+    assert add.input_schema is ITEMS.mcp.tools[0].input_schema
+    assert (
+        add.line(
+            {
+                "name": "pear",
+                "count": 2,
+                "urgent": False,
+                "tags": ["x", "y"],
+                "meta": {"a": 1},
+            }
+        )
+        == "items add-item --name=pear --count=2 --no-urgent --tags=x "
+        "--tags=y '--meta={\"a\":1}'"
+    )
+    assert (
+        composed.line({"a": [1, "two"]}) == 'items any-of \'{"a":[1,"two"]}\''
+    )
+
+
+def test_the_first_of_two_functions_that_share_a_name_stands():
+    shadow = CLI(
+        spec=CommandSpec(name="x"), handlers={"": CLIHandler(fn=listed)}
+    )
+    table = installed_functions(
+        {
+            "pager": CLIInstall("pager", PAGER),
+            "pager__ack": CLIInstall("pager__ack", shadow),
+        }
+    )
+    assert list(table) == ["pager__ack", "pager__list", "pager__raw"]
+    assert table["pager__ack"].words == ("pager", "ack")
+
+
+def _shell_of(exit_code: int, out: str, err: str) -> ShellFn:
+    async def shell(line: str, stdin: ByteSource | None = None) -> IOResult:
+        return IOResult(
+            exit_code=exit_code, stdout=out.encode(), stderr=err.encode()
+        )
+
+    return shell
+
+
+GIVEN = {"incident_id": "INC-1", "by": "sam"}
+
+
+@pytest.mark.asyncio
+async def test_claude_code_answers_the_text_reads_json_and_raises_a_failure():
+    ack = functions_of(CLIInstall("pager", PAGER))[0]
+    mode = "claude_code"
+    done = _shell_of(0, "done\n", "")
+    assert await call_function(ack, GIVEN, done, mode) == "done"
+    read = _shell_of(0, '{"a": [1]}\n', "")
+    assert await call_function(ack, GIVEN, read, mode) == {"a": [1]}
+    torn = _shell_of(0, "[oops\n", "")
+    assert await call_function(ack, GIVEN, torn, mode) == "[oops"
+    number = _shell_of(0, "42\n", "")
+    assert await call_function(ack, GIVEN, number, mode) == "42"
+    with pytest.raises(FunctionError, match="^ack: nope$") as failed:
+        await call_function(ack, GIVEN, _shell_of(1, "", "ack: nope\n"), mode)
+    assert failed.value.tool == "pager__ack"
+    with pytest.raises(FunctionError, match="pager ack: unknown argument"):
+        await call_function(ack, {"nope": 1}, done, mode)
+
+
+@pytest.mark.asyncio
+async def test_codex_answers_an_mcp_result_for_a_failure_too():
+    ack = functions_of(CLIInstall("pager", PAGER))[0]
+    read = _shell_of(0, '{"a": 1}\n', "")
+    assert await call_function(ack, GIVEN, read, "codex") == {
+        "content": [{"type": "text", "text": '{"a": 1}'}],
+        "isError": False,
+    }
+    failed = _shell_of(1, "half", "ack: nope\n")
+    assert await call_function(ack, GIVEN, failed, "codex") == {
+        "content": [{"type": "text", "text": "ack: nope"}],
+        "isError": True,
+    }
+    assert await call_function(ack, {"nope": 1}, read, "codex") == {
+        "content": [
+            {"type": "text", "text": "pager ack: unknown argument: nope"}
+        ],
+        "isError": True,
+    }
+
+
+PROGRAM = """
+rows = await pager__list()
+print(type(rows).__name__, len(rows))
+for row in rows:
+    if row["open"]:
+        print(await pager__ack({"incident_id": row["id"], "by": "sam"}))
+print(await pager__ack(incident_id="INC-9", by="kim"))
+try:
+    await pager__ack({"incident_id": "INC-0", "by": "sam"})
+except RuntimeError as failed:
+    print("failed:", failed)
+"""
+
+CODEX = """
+listed = await pager__list()
+print(listed["isError"], listed["content"][0]["text"][:12])
+failed = await pager__ack({"incident_id": "INC-0", "by": "sam"})
+print(failed["isError"], failed["content"][0]["text"])
+"""
+
+
+async def _ran_on(
+    options: dict[str, str], program: str
+) -> tuple[int, str, str]:
+    ws = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines=[MontyRuntime()],
+        **options,
+    )
+    ws.register_cli("pager", PAGER)
+    try:
+        await ws.shell("cat > /prog.py", stdin=program.encode())
+        ran = await ws.shell("python3 /prog.py")
+        return ran.exit_code, await ran.stdout_str(), await ran.stderr_str()
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_monty_program_calls_a_subcommand_as_claude_code_by_default():
+    assert await _ran_on({}, PROGRAM) == (
+        0,
+        "list 2\nacknowledged INC-1 by sam\nacknowledged INC-9 by kim\n"
+        "failed: ack: no such incident\n",
+        "",
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_monty_program_gets_mcp_results_in_codex_mode_and_no_raise():
+    assert await _ran_on({"code_mode": "codex"}, CODEX) == (
+        0,
+        'False [{"id": "INC\nTrue ack: no such incident\n',
+        "",
+    )

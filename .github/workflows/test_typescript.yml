@@ -13,6 +13,7 @@ permissions:
       - typescript/**
       - python/mirage/commands/cli/git_*.json
       - python/mirage/runtime/js/quickjs/shim.js
+      - python/mirage/runtime/js/quickjs/functions.js
       # mirage-rs is built into every Python and TypeScript test run.
       - rust/**
       - examples/data/**
@@ -71,6 +72,7 @@ jobs:
               - 'typescript/**'
               - 'python/mirage/commands/cli/git_*.json'
               - 'python/mirage/runtime/js/quickjs/shim.js'
+              - 'python/mirage/runtime/js/quickjs/functions.js'
               - 'rust/**'
               - 'examples/data/**'
               - 'examples/typescript/**'

@@ -22,6 +22,7 @@ import { compareCodePoints } from '../../utils/sort.ts'
 import type { CommandFnResult, Context } from '../config.ts'
 import { argumentDest, compileSpec } from '../spec/compile.ts'
 import type { OpenAPISource } from '../../core/openapi/types.ts'
+import type { FunctionsSource } from './functions/types.ts'
 import type { MCPSource } from './mcp/types.ts'
 import type { Argument } from '../spec/types.ts'
 import { CommandSpec, type CommandSpecInit, type FlagValue, type WordKind } from '../spec/types.ts'
@@ -197,6 +198,8 @@ export class CLI {
   readonly mcp: MCPSource | null
   /** The operations the tree was built from, so a snapshot rebuilds it without the spec. */
   readonly openapi: OpenAPISource | null
+  /** The script file the tree was built from, so a snapshot rebuilds it without the file. */
+  readonly functions: FunctionsSource | null
 
   constructor(init: {
     spec: CommandSpec
@@ -210,6 +213,7 @@ export class CLI {
     runtime?: string | null
     mcp?: MCPSource | null
     openapi?: OpenAPISource | null
+    functions?: FunctionsSource | null
   }) {
     this.spec = init.spec
     this.script = init.script ?? null
@@ -217,6 +221,7 @@ export class CLI {
     this.runtime = init.runtime ?? null
     this.mcp = init.mcp ?? null
     this.openapi = init.openapi ?? null
+    this.functions = init.functions ?? null
     this.vfsOnly = init.vfsOnly ?? false
     this.configModel = init.configModel ?? null
     this.accessor = init.accessor ?? noopAccessor
@@ -263,6 +268,9 @@ function validateCli(cli: CLI): void {
   }
   if (cli.script !== null && cli.openapi !== null) {
     throw new Error(`cli '${name}': an OpenAPI tree takes no script`)
+  }
+  if (cli.script !== null && cli.functions !== null) {
+    throw new Error(`cli '${name}': a functions tree takes no script`)
   }
   if (cli.script !== null) {
     if (cli.spec.subcommands.length > 0) {

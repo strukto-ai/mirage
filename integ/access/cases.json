@@ -24,7 +24,7 @@
   "Cancel a running line": "cancel",
   "Cancel or kill all of a session's or workspace's work": "session_admin",
   "VFS.md, SKILL.md and session profiles": "session_admin",
-  "The seven agent tools": "tool",
+  "The agent tools": "tool",
   "File operations on bytes": "bytes",
   "Explain a line or a VFS call": "explain",
   "Snapshots": "snapshot",
@@ -161,6 +161,20 @@
     {"id": "shell_moves_into_a_directory", "input": {"tool": "shell", "arguments": {"command": "cd /src/deep"}}, "expect": {"text": "", "is_error": false}},
     {"id": "read_resolves_against_the_cwd", "input": {"tool": "read", "arguments": {"path": "dots.txt"}}, "expect": {"text": "     1\ta.b\n     2\taxb\n", "is_error": false}},
     {"id": "write_resolves_against_the_cwd", "input": {"tool": "write", "arguments": {"path": "../rel.txt", "content": "r\n"}}, "expect": {"text": "Written: /src/deep/../rel.txt", "is_error": false}}
+   ]
+  },
+  {
+   "id": "code_execute",
+   "op": "tool",
+   "workspace": {"mounts": {"/": {"vfs": "ram", "mode": "exec"}}, "machines": {"py": {"provider": "in_process", "runtime": "monty"}}},
+   "setup": ["printf '3\\n4\\n' > /numbers.txt"],
+   "cases": [
+    {"id": "runs_a_program", "input": {"tool": "code_execute", "arguments": {"language": "python", "code": "print(1 + 1)"}}, "expect": {"text": "2\n", "is_error": false}},
+    {"id": "reads_a_file", "input": {"tool": "code_execute", "arguments": {"language": "python", "code": "total = 0\nfor line in open('/numbers.txt'):\n    total += int(line)\nprint(total)"}}, "expect": {"text": "7\n", "is_error": false}},
+    {"id": "keeps_a_file_it_writes", "input": {"tool": "code_execute", "arguments": {"language": "python", "code": "open('/kept.txt', 'w').write('kept')"}}, "expect": {"text": "", "is_error": false}},
+    {"id": "shell_sees_that_file", "input": {"tool": "shell", "arguments": {"command": "cat /kept.txt"}}, "expect": {"text": "kept", "is_error": false}},
+    {"id": "reports_a_failure", "input": {"tool": "code_execute", "arguments": {"language": "python", "code": "raise ValueError('no')"}}, "expect": {"text": "Traceback (most recent call last):\n  File \"<python-input-0>\", line 1, in <module>\n    raise ValueError('no')\nValueError: no\n", "is_error": true}},
+    {"id": "refuses_a_language_no_machine_runs", "input": {"tool": "code_execute", "arguments": {"language": "js", "code": "1 + 1"}}, "expect": {"text": "bash: line 1: node: command not found\n", "is_error": true}}
    ]
   },
   {

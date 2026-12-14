@@ -47,16 +47,19 @@ async def _js_command(
     if fl.as_bool("version"):
         return await runtime_version(runtime, ctx.env)
     switches: dict[str, FlagValue] = {}
-    payload = fl.as_str("e")
+    printed = fl.as_str("print")
+    payload = fl.as_str("e") if printed is None else printed
     if payload is not None:
         switches["c"] = payload
     script = script_operand(paths, texts, switches, ctx.cwd)
     refusal = exec_refusal(label, script, placement)
     if refusal is not None:
         return refusal
-    switches["module"] = fl.as_bool("module") or (
-        script is not None and script.virtual.endswith(".mjs")
+    switches["module"] = printed is None and (
+        fl.as_bool("module")
+        or (script is not None and script.virtual.endswith(".mjs"))
     )
+    switches["print"] = printed is not None
     return run_interpreter(runtime, paths, texts, replace(ctx, flags=switches))
 
 

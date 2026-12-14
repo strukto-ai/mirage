@@ -109,6 +109,7 @@ export { Workspace } from './workspace.ts'
 // core to reach them (`@struktoai/mirage-core/<path>` works too).
 export { generic } from '@struktoai/mirage-core/commands/builtin/generic_bind/index'
 export type { Context } from '@struktoai/mirage-core/commands/config'
+export { FunctionsError } from '@struktoai/mirage-core/commands/cli/functions/errors'
 export { MCPToolsError } from '@struktoai/mirage-core/commands/cli/mcp/errors'
 export { OpenAPISpecError } from '@struktoai/mirage-core/core/openapi/errors'
 export { UsageError } from '@struktoai/mirage-core/commands/errors'

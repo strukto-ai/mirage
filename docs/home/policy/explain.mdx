@@ -103,6 +103,8 @@ adapters serve, add one line: `policy denied: <reason>`, or
 
 `session.tools.names()` lists only the tools the session's profile leaves
 it: `shell` needs a command its `commands` lets run, `ls` and `grep` those
-commands, `write` and `edit` a mount the session may write. MCP, RPC and the
-agent adapters offer exactly those, so an agent is never offered a tool every
-call of which would be refused.
+commands, `write` and `edit` a mount the session may write.
+[`code_execute`](/home/setup/cli/code-mode) needs a machine that runs
+`python3` or `node` and a profile that lets that command run. MCP, RPC and
+the agent adapters offer no tool outside that list, so an agent is never
+offered a tool every call of which would be refused.

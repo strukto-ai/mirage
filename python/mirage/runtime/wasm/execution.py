@@ -19,7 +19,7 @@ import logging
 import os
 import tempfile
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +33,10 @@ from mirage.runtime.wasm.view import WasmView
 from mirage.shell.constants import INTERRUPTED_STATUS
 
 logger = logging.getLogger(__name__)
+
+# Answers one line a guest wrote to its host descriptor (``HOST_FD``), the
+# guest waiting on its thread for the answer.
+HostAnswer = Callable[[bytes], Coroutine[Any, Any, bytes]]
 
 
 def epoch_engine() -> "wasmtime.Engine":
@@ -218,6 +222,7 @@ class WasmExecution:
         output: OutputFn,
         errors: OutputFn,
         max_memory: int | None = None,
+        ask: HostAnswer | None = None,
     ) -> int:
         """Run the module once and return its exit status; what it wrote
         went to the sinks, a trap's or a lost landing's message last on
@@ -237,6 +242,11 @@ class WasmExecution:
             errors (OutputFn): the same for stderr.
             max_memory (int | None): the linear memory this run may grow
                 to, in bytes, on top of the engine's own cap.
+            ask (HostAnswer | None):
+                answers each line the guest writes to its host
+                descriptor (``HOST_FD``), the guest waiting on its
+                thread for the answer; None gives it no such
+                descriptor.
         """
         reader = None if stdin is None else AsyncLineIterator(stdin)
         compilation = asyncio.create_task(asyncio.to_thread(self._checkout))
@@ -271,10 +281,9 @@ class WasmExecution:
 
             return emit
 
-        def intake(size: int) -> bytes:
-            assert reader is not None
+        def taken(pending: Coroutine[Any, Any, bytes]) -> bytes:
             future: concurrent.futures.Future[bytes] = (
-                asyncio.run_coroutine_threadsafe(reader.read1(size), loop)
+                asyncio.run_coroutine_threadsafe(pending, loop)
             )
             reading.append(future)
             if canceled.is_set():
@@ -283,6 +292,14 @@ class WasmExecution:
                 return future.result()
             finally:
                 reading.remove(future)
+
+        def intake(size: int) -> bytes:
+            assert reader is not None
+            return taken(reader.read1(size))
+
+        def asked(request: bytes) -> bytes:
+            assert ask is not None
+            return taken(ask(request))
 
         worker = asyncio.create_task(
             asyncio.to_thread(
@@ -297,6 +314,7 @@ class WasmExecution:
                 emitter(output),
                 emitter(errors),
                 max_memory,
+                None if ask is None else asked,
             )
         )
         try:
@@ -346,6 +364,7 @@ class WasmExecution:
         output: Callable[[bytes], None],
         errors: Callable[[bytes], None],
         max_memory: int | None,
+        ask: Callable[[bytes], bytes] | None = None,
     ) -> tuple[int, bytes]:
         caps = [c for c in (self._max_memory, max_memory) if c is not None]
         cap = min(caps) if caps else None
@@ -359,7 +378,9 @@ class WasmExecution:
                 store.set_limits(memory_size=cap)
             if canceled.is_set():
                 return INTERRUPTED_STATUS, b""
-            wasi_fs = WasiFs(fs, stdin, canceled, output=output, errors=errors)
+            wasi_fs = WasiFs(
+                fs, stdin, canceled, output=output, errors=errors, ask=ask
+            )
             install_wasi_fs(linker, store, wasi_fs)
             wasi = wasmtime.WasiConfig()
             wasi.argv = argv

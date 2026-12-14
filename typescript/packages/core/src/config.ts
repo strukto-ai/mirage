@@ -15,6 +15,7 @@
 import type { CacheConfig, RedisCacheConfig } from './cache/file/config.ts'
 import type { IndexConfig, RedisIndexConfig } from './cache/index/config.ts'
 import { SOURCE_CLIS } from './commands/cli/constants.ts'
+import { functionsCli } from './commands/cli/functions/build.ts'
 import { mcpCli } from './commands/cli/mcp/build.ts'
 import { NAME as MCP_CLI } from './commands/cli/mcp/constants.ts'
 import { openapiCli } from './commands/cli/openapi/build.ts'
@@ -57,7 +58,7 @@ import { Runtime } from './runtime/base.ts'
 import type { RuntimeOptions } from './runtime/config.ts'
 import { HOST, IN_PROCESS, REMOTE } from './runtime/constants.ts'
 import { buildEntry } from './runtime/table.ts'
-import { ScriptSource } from './runtime/types.ts'
+import { type CodeMode, ScriptSource } from './runtime/types.ts'
 import { EnvVar, SecretSource, type EnvEntries, type SecretEntries } from './secrets/config.ts'
 import {
   configHoldsPointer,
@@ -119,6 +120,19 @@ export function loadScriptSource(value: string, host: ConfigHost): ScriptSource 
   const path = value.trim()
   const language = path.endsWith('.js') || path.endsWith('.mjs') ? 'js' : 'python'
   return new ScriptSource(host.readScript(path), language, path.endsWith('.mjs'))
+}
+
+/**
+ * Read the Python file a `functions` entry references, as `loadScriptSource`
+ * reads a script's. Mirrors Python's `_load_functions_source`.
+ */
+export function loadFunctionsSource(value: string, host: ConfigHost): string {
+  if (value.includes('\n') || !value.trim().endsWith('.py')) {
+    throw new Error(
+      `a config functions must reference a .py file (e.g. functions: orders.py), got '${value}'`,
+    )
+  }
+  return host.readScript(value.trim())
 }
 
 /**
@@ -272,6 +286,14 @@ function validateConfigKeys(raw: Record<string, unknown>): ReadonlyMap<string, M
   if (raw.system_time !== undefined && raw.system_time !== null) {
     if (typeof raw.system_time !== 'string') throw new Error('system_time must be a string')
     parseSystemTime(raw.system_time)
+  }
+  if (
+    raw.code_mode !== undefined &&
+    raw.code_mode !== null &&
+    raw.code_mode !== 'claude_code' &&
+    raw.code_mode !== 'codex'
+  ) {
+    throw new Error("code_mode must be 'claude_code' or 'codex'")
   }
   // At the sync entry point, as Python's WorkspaceConfig validator is, so the CLI
   // refuses a bad value before it POSTs the document to the daemon.
@@ -666,7 +688,8 @@ export interface StoreBlock {
  * section key is the installed head word. Exactly one handler source:
  * `cli` names a registered spec tree; `script` references a program
  * file whose content is embedded at load (the docker build-context
- * model). `machine`, required, is the machine it runs on: `in_process`,
+ * model); `functions` references a Python file, read the same way, whose
+ * functions are the subcommands. `machine`, required, is the machine it runs on: `in_process`,
  * the only one for a `cli` entry, or for a script also `host`; `runtime`
  * names the runtime that runs a script there, else the first speaking its
  * language. `config` validates through the spec's configModel at
@@ -676,6 +699,7 @@ export interface StoreBlock {
 interface CLIBlock {
   cli?: string
   script?: string
+  functions?: string
   machine: string
   runtime?: string | null
   config?: Record<string, unknown>
@@ -714,6 +738,8 @@ export interface WorkspaceConfig {
   network?: NetworkSetting
   /** The workspace's time when it starts; validated by parseSystemTime. */
   systemTime?: string | null
+  /** Whose code mode a program's functions answer as; unset is `claude_code`. */
+  codeMode?: CodeMode | null
   mounts: Record<string, MountBlock>
   clis?: Record<string, CLIBlock> | null
   /** The machines commands run on, by name, in capture order: a `provider`, what it captures and how to reach it. */
@@ -982,6 +1008,7 @@ export async function configToWorkspaceArgs(
       ...(cfg.maxEnv !== undefined ? { maxEnv: cfg.maxEnv } : {}),
       ...(cfg.network !== undefined ? { network: cfg.network } : {}),
       ...(cfg.systemTime !== undefined ? { systemTime: cfg.systemTime } : {}),
+      ...(cfg.codeMode !== undefined && cfg.codeMode !== null ? { codeMode: cfg.codeMode } : {}),
       io: new IOConfig(cfg.io),
       read: defaultRead,
       write: defaultWrite,
@@ -1069,7 +1096,8 @@ function looksLikeCliSpec(value: unknown): boolean {
  * Resolve one checked `clis:` entry to a registered name or a CLI; null
  * for `cli: mcp` and `cli: openapi`, which name no registered tree: the
  * tree is the server's tools or the spec's operations. A `script` entry becomes a single-node CLI carrying
- * the embedded source. Mirrors Python's `_cli_entry`.
+ * the embedded source, and a `functions` entry the CLI its file's functions
+ * make. Mirrors Python's `_cli_entry`.
  *
  * A `cli` value carrying a colon points at code: `./tool.mjs:TALLY` (a
  * file) or `my-clis:JIRA` (a package specifier). A bare name stays a name
@@ -1103,6 +1131,9 @@ async function cliEntry(
       machine: block.machine as string,
       runtime: (block.runtime as string | null | undefined) ?? null,
     })
+  }
+  if (typeof block.functions === 'string') {
+    return functionsCli(loadFunctionsSource(block.functions, host))
   }
   const ref = block.cli as string
   if (SOURCE_CLIS.has(ref)) return null
@@ -1138,17 +1169,16 @@ async function buildCliEntries(
       throw new Error(`clis entry '${name}' must be a mapping`)
     }
     const unknown = Object.keys(block).filter(
-      (k) => !['cli', 'script', 'machine', 'runtime', 'config'].includes(k),
+      (k) => !['cli', 'script', 'functions', 'machine', 'runtime', 'config'].includes(k),
     )
     if (unknown.length > 0) {
       throw new Error(
         `clis entry '${name}': unknown keys: ${unknown.sort(compareCodePoints).join(', ')}`,
       )
     }
-    const hasCli = typeof block.cli === 'string'
-    const hasScript = typeof block.script === 'string'
-    if (hasCli === hasScript) {
-      throw new Error(`clis entry '${name}' takes exactly one of cli or script`)
+    const given = [block.cli, block.script, block.functions]
+    if (given.filter((value) => typeof value === 'string').length !== 1) {
+      throw new Error(`clis entry '${name}' takes exactly one of cli, script or functions`)
     }
     if (typeof block.machine !== 'string') {
       throw new Error(`clis entry '${name}': machine is required`)

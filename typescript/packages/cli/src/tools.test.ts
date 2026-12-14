@@ -104,12 +104,25 @@ describe('mirage workspace tools', () => {
     ],
     [['glob', '**/*.py'], 'glob', { pattern: '**/*.py', path: '/' }],
     [['glob', '*.md', '/d'], 'glob', { pattern: '*.md', path: '/d' }],
+    [
+      ['code_execute', 'python', '--code', 'print(1)'],
+      'code_execute',
+      { language: 'python', code: 'print(1)' },
+    ],
   ])('%j posts its input to its route', async (args, tool, body) => {
     const { url, calls } = await toolRoute()
     const r = await tools(url, args)
     expect(r.code).toBe(0)
     expect(JSON.parse(r.stdout)).toEqual({ text: 'done', is_error: false })
     expect(calls).toEqual([{ url: `/v1/workspaces/w/tools/${tool}`, body }])
+  })
+
+  it('code_execute reads its program from stdin without --code', async () => {
+    const { url, calls } = await toolRoute()
+    expect((await tools(url, ['code_execute', 'js'], '1 + 1')).code).toBe(0)
+    expect(calls).toEqual([
+      { url: '/v1/workspaces/w/tools/code_execute', body: { language: 'js', code: '1 + 1' } },
+    ])
   })
 
   it('write reads stdin without --content, and a session is a query param', async () => {

@@ -18,6 +18,7 @@ import { MountMode } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import * as z from 'zod'
+import { functionsCli } from '../../commands/cli/functions/build.ts'
 import { registerCliSpec, unregisterCliSpec } from '../../commands/cli/specs.ts'
 import { CLI, CLIHandler } from '../../commands/cli/types.ts'
 import { CommandSpec } from '../../commands/spec/types.ts'
@@ -74,6 +75,35 @@ function register(): void {
     Promise.resolve({ fields: { TOKEN: 't0' } }),
   )
 }
+
+// A functions install has no name to resolve and no file to read again, so
+// its file's text rides in the state and the load rebuilds its subcommands
+// from it; the workspace's code mode rides beside.
+describe('a functions CLI and the code mode', () => {
+  it('come back from a snapshot', async () => {
+    const source =
+      'def quote(weight: float) -> float:\n    """Price a shipment."""\n    return weight * 5\n'
+    const src = new Workspace({ '/': new RAMVFS() }, { codeMode: 'codex' })
+    src.registerCli('orders', functionsCli(source))
+    let state: WorkspaceStateDict
+    try {
+      state = await toStateDict(src)
+    } finally {
+      await src.close()
+    }
+    expect(state.clis?.[0]?.functions).toBe(source)
+    expect(state.code_mode).toBe('codex')
+    const restored = await Workspace.fromState(state)
+    try {
+      expect(restored.codeMode).toBe('codex')
+      const cli = restored.clis().get('orders')?.cli
+      expect(cli?.functions?.source).toBe(source)
+      expect(cli?.spec.subcommands.map((node) => node.name)).toEqual(['quote'])
+    } finally {
+      await restored.close()
+    }
+  })
+})
 
 describe('resolveCliOverrides', () => {
   const pointer = { from: 'fake-cli', ref: 'r', key: 'TOKEN' }

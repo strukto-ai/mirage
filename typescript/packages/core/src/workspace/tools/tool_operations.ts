@@ -18,7 +18,9 @@ import type { Decisions } from '../../policy/decisions.ts'
 import { PolicyDenied } from '../../policy/errors.ts'
 import { MOUNT_MODE_RANK, MountMode } from '../../types.ts'
 import { isEacces, isStaleWrite } from '../../errors/fs.ts'
+import type { CodeMode, Language } from '../../runtime/types.ts'
 import { TooManyMatches } from '../../shell/errors.ts'
+import { shellJoin } from '../../shell/join.ts'
 import { pathVisible } from '../../utils/hidden.ts'
 import { gnuDirname } from '../../utils/path.ts'
 import { singleQuote } from '../../utils/quote.ts'
@@ -49,6 +51,8 @@ export interface SessionLike {
   readonly decisions: Decisions
   readonly vfs: Files
   mounts(): readonly MountEntry[]
+  readonly codeMode: CodeMode
+  languages(): readonly Language[]
   shell(command: string, options?: SessionExecuteOptions): Promise<ExecuteResult>
   glob(pattern: string): Promise<string[]>
   loaded(): Promise<void>
@@ -157,7 +161,19 @@ async function missing(vfs: Files, path: string): Promise<boolean> {
 const DEFAULT_READ_LIMIT = 2000
 
 /** Every tool, in the order the entry points list them. */
-export const TOOL_NAMES = ['shell', 'read', 'write', 'edit', 'ls', 'grep', 'glob'] as const
+export const TOOL_NAMES = [
+  'shell',
+  'read',
+  'write',
+  'edit',
+  'ls',
+  'grep',
+  'glob',
+  'code_execute',
+] as const
+
+/** The command that runs a program of each language `code_execute` takes. */
+export const INTERPRETERS: Readonly<Record<Language, string>> = { python: 'python3', js: 'node' }
 
 /**
  * Whether a session may write anywhere: a mount it can see whose mode,
@@ -237,17 +253,22 @@ export class MirageToolOperations {
    * closes (`closed`), `ls` and `grep` run those commands and need them, and
    * `write` and `edit` need somewhere the session may write. `read` and
    * `glob` are always offered; what they cannot reach answers as the
-   * error it is. A session not loaded yet (a stored one before its first
-   * call) is offered every tool, since its profile is not known here; the
-   * policies still judge each call, and `offered` loads it first. Mirrors
-   * Python's `names`.
+   * error it is. `code_execute` needs a language a machine of the workspace
+   * interprets whose command the session may run. A session not loaded yet
+   * (a stored one before its first call) is offered every tool the
+   * workspace can run, since its profile is not known here; the policies
+   * still judge each call, and `offered` loads it first. Mirrors Python's
+   * `names`.
    */
   names(): readonly string[] {
+    const languages = this.session.languages()
     let session: SessionState
     try {
       session = this.session.state
     } catch (err) {
-      if (err instanceof Error && err.message.startsWith('unknown session:')) return TOOL_NAMES
+      if (err instanceof Error && err.message.startsWith('unknown session:')) {
+        return TOOL_NAMES.filter((name) => name !== 'code_execute' || languages.length > 0)
+      }
       throw err
     }
     const writable = writes(session, this.session.mounts())
@@ -259,6 +280,7 @@ export class MirageToolOperations {
       ls: runs('ls', session.commands),
       grep: runs('grep', session.commands),
       glob: true,
+      code_execute: languages.some((language) => runs(INTERPRETERS[language], session.commands)),
     }
     return TOOL_NAMES.filter((name) => offered[name] === true)
   }
@@ -280,6 +302,31 @@ export class MirageToolOperations {
   /** Run a line in the session's shell; `signal` aborts it, as in-app. */
   async shell(command: string, signal?: AbortSignal): Promise<ToolResult> {
     return ioResult(await this.session.shell(command, this.lineOptions(signal)))
+  }
+
+  /**
+   * Run a program in the session and answer what it printed.
+   *
+   * The program runs as the line an agent would type, `python3 -c` or
+   * `node`, so the session's profile, the policies, the limits and history
+   * treat it as that line, and each function it calls runs as its command's
+   * own line. JavaScript answers the way the workspace's code mode does:
+   * `node -p` under `claude_code`, whose result is the program's last
+   * expression beside what it logged, and a module under `codex`, which
+   * prints with `text()`. Mirrors Python's `code_execute`.
+   *
+   * @param language the language the program is in.
+   * @param code the program.
+   * @param signal aborts the run.
+   */
+  codeExecute(language: Language, code: string, signal?: AbortSignal): Promise<ToolResult> {
+    const words =
+      language === 'python'
+        ? [INTERPRETERS[language], '-c', code]
+        : this.session.codeMode === 'codex'
+          ? [INTERPRETERS[language], '-m', '-e', code]
+          : [INTERPRETERS[language], '-p', code]
+    return this.shell(shellJoin(words), signal)
   }
 
   /** Read a file as line-numbered text; a relative path is taken under the session's cwd, spelled as given. */
@@ -667,6 +714,8 @@ export class MirageToolOperations {
         )
       case 'glob':
         return this.glob(args.pattern as string, (args.path as string | undefined) ?? '/')
+      case 'code_execute':
+        return this.codeExecute(args.language as Language, args.code as string, signal)
       default:
         throw new Error(`unknown tool: ${name}`)
     }

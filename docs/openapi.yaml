@@ -2721,6 +2721,58 @@ paths:
               pattern: '**/*.txt'
               path: /
       x-excluded: true
+  /v1/workspaces/{workspace_id}/tools/code_execute:
+    post:
+      summary: Code execute tool
+      operationId: endpoint_v1_workspaces__workspace_id__tools_code_execute_post
+      parameters:
+        - $ref: '#/components/parameters/workspaceId'
+        - $ref: '#/components/parameters/sessionId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ToolResponse'
+        '400':
+          $ref: '#/components/responses/400'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '429':
+          $ref: '#/components/responses/429'
+      tags:
+        - Tools
+      x-hidden: true
+      x-hosts:
+        - daemon
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                language:
+                  type: string
+                  enum:
+                    - python
+                    - js
+                  description: The language the program is written in.
+                code:
+                  type: string
+                  description: The program.
+              required:
+                - language
+                - code
+            example:
+              language: python
+              code: print(1 + 1)
+      x-excluded: true
   /v1/workspaces/{workspace_id}/vfs/read:
     post:
       summary: Read file
@@ -6689,6 +6741,11 @@ components:
             - type: string
             - type: 'null'
           title: Script
+        functions:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Functions
         machine:
           type: string
           title: Machine
@@ -6708,8 +6765,9 @@ components:
       required:
         - machine
       title: CLIBlock
-      description: Install named commands in the workspace. Set `cli` to a registered CLI type or `script`
-        to a program file. Use `config` for settings and credentials. `machine` is the machine type it
+      description: Install named commands in the workspace. Set `cli` to a registered CLI type, `script`
+        to a program file, or `functions` to a Python file whose functions become the subcommands. Use
+        `config` for settings and credentials. `machine` is the machine type it
         runs on, `in_process` for `cli`; a script can also run on `host`. `runtime` selects the runtime
         that runs a script on `in_process`; when omitted, Mirage uses the first one for the script
         language.
@@ -8150,6 +8208,17 @@ components:
           anyOf:
             - $ref: '#/components/schemas/ProfilePolicy'
             - type: 'null'
+        code_mode:
+          anyOf:
+            - enum:
+                - claude_code
+                - codex
+              type: string
+            - type: 'null'
+          title: Code Mode
+          description: What a command called as a function returns inside `python3` and `node`.
+            `claude_code`, the default, returns what the command prints and raises when it fails;
+            `codex` returns an MCP tool result.
         profiles:
           anyOf:
             - additionalProperties:

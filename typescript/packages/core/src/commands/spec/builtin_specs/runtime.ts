@@ -102,7 +102,7 @@ const JS_SCRIPT = new Argument('path', {
   metavar: '',
   type: 'path',
   nargs: '?',
-  providedBy: ['-e'],
+  providedBy: ['-e', '-p'],
 })
 
 const PYTHON = new CommandSpec({
@@ -123,6 +123,9 @@ const JS = new CommandSpec({
       help: 'Show runtime version information and exit.',
     }),
     new Argument('-e', { help: 'Evaluate the next argument as a script.' }),
+    new Argument(['-p', '--print'], {
+      help: 'Evaluate the next argument as a script and print its result; the script may use await.',
+    }),
     new Argument(['-m', '--module'], {
       action: 'store_true',
       help: 'Run as an ES module (top-level import/export/await); .mjs files select this automatically.',

@@ -1,0 +1,365 @@
+---
+title: "Code Mode: Call CLIs and MCP Tools as Functions"
+sidebarTitle: "Code mode"
+description: "Let an AI agent write one Python or JavaScript program that calls a workspace's CLIs, MCP tools and API operations as functions, and get back only what the program prints."
+icon: terminal
+---
+
+In code mode an agent writes one program in place of many tool calls. Every
+command installed in a workspace is also a function inside `python3` and
+`node`, so a program can loop over results, filter them and hand one
+command's output to the next. Only what the program prints goes back to the
+agent.
+
+A function runs its command's own shell line. [Session profiles](/home/configuration/session),
+[policy](/home/policy/overview) and [limits](/home/limits) apply to a call as
+they apply to the same line typed in the shell.
+
+## Try it
+
+This example needs no account. One Python file defines two functions:
+
+```python orders.py
+RATES = {"standard": 5, "express": 15}
+
+
+def quote(weight: float, service: str = "standard") -> dict:
+    """Price a shipment.
+
+    Args:
+        weight: Kilograms.
+        service: standard or express.
+    """
+    return {"service": service, "price": round(weight * RATES[service], 2)}
+
+
+async def cheapest(weights: list[float]) -> str:
+    """Name the cheapest of several shipments, priced as standard."""
+    priced = [await orders__quote(weight=weight) for weight in weights]
+    return f"cheapest is {min(one['price'] for one in priced)}"
+```
+
+The workspace installs the file as the `orders` CLI and declares a
+[machine](/home/setup/machine/overview) that runs Python:
+
+```yaml workspace.yaml
+mounts:
+  /:
+    vfs: ram
+    mode: exec
+machines:
+  py:
+    provider: in_process
+    runtime: monty
+clis:
+  orders:
+    functions: ./orders.py
+    machine: in_process
+```
+
+```bash
+pip install 'mirage-ai[monty]'
+mirage workspace create workspace.yaml --id demo
+```
+
+Each function is a subcommand:
+
+```bash
+mirage shell -w demo -c 'orders quote --weight 2.5'
+```
+
+```text
+{"service": "standard", "price": 12.5}
+```
+
+Each is also a function a program calls. This program prices three orders
+and prints one line:
+
+```python program.py
+weights = {"A1": 2.5, "B7": 0.4, "C3": 12}
+quotes = {}
+for order, weight in weights.items():
+    quotes[order] = await orders__quote(weight=weight, service="express")
+dear = [order for order, said in quotes.items() if said["price"] > 30]
+print(len(quotes), "priced;", "over 30:", ", ".join(dear))
+```
+
+```bash
+mirage workspace tools code_execute python -w demo < program.py
+```
+
+```json
+{
+  "text": "3 priced; over 30: A1, C3\n",
+  "is_error": false
+}
+```
+
+Three commands ran inside the workspace, and one line came back.
+
+## The code_execute tool
+
+An agent runs a program with the `code_execute` tool. Mirage offers it over
+[MCP](/home/access/mcp#code_execute), HTTP, RPC and `session.tools` once a
+machine in the workspace runs `python3` or `node`.
+
+<ParamField body="language" type="string" required>`python` or `js`, of the languages the workspace's machines run.</ParamField>
+<ParamField body="code" type="string" required>The program.</ParamField>
+
+The tool's description lists the workspace's functions, so the agent knows
+what it can call before it writes a line. For the workspace above it ends:
+
+```text
+Functions:
+- orders__quote({weight, service?}): Price a shipment.
+- orders__cheapest({weights}): Name the cheapest of several shipments, priced as standard.
+The shell tool runs the same commands; `COMMAND --help` there gives a command's arguments in full.
+```
+
+A `?` marks an optional key. Past 6,000 characters the list ends with a
+count of the functions left out; each one can still be called.
+
+The tool runs the program as one shell line, `python3 -c` or `node -p`, so
+it shows in `history` and a profile that denies `python3` takes the language
+away. The functions are there when a line names the interpreter itself:
+
+```bash
+mirage shell -w demo -c "python3 -c 'print(await orders__quote(weight=1))'"
+```
+
+```text
+{'service': 'standard', 'price': 5}
+```
+
+### In JavaScript
+
+Add a machine that runs [QuickJS](/home/setup/runtime/quickjs) and `js`
+joins the tool's languages:
+
+```yaml
+machines:
+  js:
+    provider: in_process
+    runtime: quickjs
+```
+
+```javascript program.js
+const weights = { A1: 2.5, B7: 0.4, C3: 12 }
+const quotes = {}
+for (const [order, weight] of Object.entries(weights)) {
+  quotes[order] = await tools.orders__quote({ weight, service: 'express' })
+}
+Object.keys(quotes).filter((order) => quotes[order].price > 30)
+```
+
+```bash
+mirage workspace tools code_execute js -w demo < program.js
+```
+
+```json
+{
+  "text": "[ 'A1', 'C3' ]\n",
+  "is_error": false
+}
+```
+
+A JavaScript program answers the value of its last expression, so it needs
+no print. Functions are on `tools` and also bare, `orders__quote({ ... })`.
+
+## What becomes a function
+
+Every subcommand of every installed CLI, whatever it was built from:
+
+| Installed from | A subcommand | Its function | Takes |
+| --- | --- | --- | --- |
+| An [MCP server](/home/setup/cli/mcp), as `issues` | `issues search-issues` | `mcp__issues__search_issues` | The tool's arguments |
+| An [OpenAPI spec](/home/setup/cli/openapi), as `github` | `github licenses-get` | `github__licenses_get` | The operation's inputs |
+| A [functions file](/home/setup/cli/new#function-files), as `orders` | `orders quote` | `orders__quote` | The function's parameters |
+| Any other [CLI](/home/setup/clis), such as `gh` | `gh pr list` | `gh__pr_list` | One key per option and operand |
+
+- A name is the installed name, two underscores, then the subcommand's
+  words joined by one: `gh repo deploy-key list` is
+  `gh__repo_deploy_key_list`. A character that is not a letter, a digit or
+  an underscore becomes an underscore.
+- An MCP tool keeps the name coding agents already give it,
+  `mcp__<install>__<tool>`.
+- A CLI with no subcommands, such as `pdftotext`, is one function named
+  after its install.
+- A function takes one object. In Python the keys can also be keyword
+  arguments, as in `orders__quote(weight=2.5)`.
+
+For a hand-written CLI, an option's key is its long name with underscores
+and an operand's is its name in lower case. A boolean option takes `true`
+or `false`, and one that repeats takes a list:
+
+```python
+await gh__pr_list(state="open", draft=False, json="number,title", limit=5)
+```
+
+runs `gh pr list --json=number,title --limit=5 --state=open --draft=false`.
+
+A subcommand whose options one key each cannot state, such as `git log`,
+takes its words as typed, under `args`:
+
+```python
+await git__log(args=["--oneline", "-5"])
+```
+
+### A real API
+
+The [OpenAPI example](/home/setup/cli/openapi) installs two parts of
+GitHub's public API with no token. With a `monty` machine beside it, one
+program makes three API calls and answers one line:
+
+```python licenses.py
+names = []
+for key in ("mit", "apache-2.0", "bsd-3-clause"):
+    said = await github__licenses_get(license=key)
+    names.append(said["name"])
+print("; ".join(names))
+```
+
+```json
+{
+  "text": "MIT License; Apache License 2.0; BSD 3-Clause \"New\" or \"Revised\" License\n",
+  "is_error": false
+}
+```
+
+## What a call returns
+
+Claude Code and Codex each hand a program its tools in their own way, and a
+model writes the style it knows. The workspace key `code_mode` picks one:
+`claude_code`, the default, or `codex`.
+
+```yaml workspace.yaml
+code_mode: codex
+```
+
+| | `claude_code` | `codex` |
+| --- | --- | --- |
+| A call returns | What the command prints, parsed when it is a JSON object or list | `{content: [{type: "text", text}], isError}`, as an MCP tool answers |
+| A command that fails | Raises, with the command's error text | Returns, with `isError: true` |
+| In `js`, functions are | On `tools`, and bare | On `tools` |
+| In `js`, the answer is | The last expression's value; `log(...)` prints more | What `text(value)` prints |
+
+Under `claude_code` a call is the value itself, and a failure is an
+exception to catch:
+
+<Tabs>
+  <Tab title="Python" icon="/images/python-logo.svg">
+    ```python
+    try:
+        await orders__quote(weight=1, service="air")
+    except RuntimeError as error:
+        print("failed:", str(error).splitlines()[-1])
+    ```
+
+    ```text
+    failed: KeyError: air
+    ```
+  </Tab>
+  <Tab title="JavaScript" icon="js">
+    ```javascript
+    try {
+      await tools.orders__quote({ weight: 1, service: 'air' })
+    } catch (error) {
+      console.log(error.name, error.toolName)
+      console.log(error.message.split('\n').pop())
+    }
+    ```
+
+    ```text
+    Error orders__quote
+    KeyError: air
+    ```
+  </Tab>
+</Tabs>
+
+A failed MCP tool throws an `McpToolError` in JavaScript. Under `codex`
+nothing raises, and the program reads the result:
+
+```python
+said = await orders__quote(weight=2.5)
+print(said["isError"], said["content"][0]["text"])
+bad = await orders__quote(weight=2.5, service="air")
+print(bad["isError"], bad["content"][0]["text"].splitlines()[-1])
+```
+
+```text
+False {"service": "standard", "price": 12.5}
+True KeyError: air
+```
+
+## In code
+
+`code_mode` (`codeMode`) is a `Workspace` option, and `session.tools` runs
+the tool in the same process:
+
+<Tabs>
+  <Tab title="Python" icon="/images/python-logo.svg">
+    ```python
+    from pathlib import Path
+
+    from mirage import MountMode, RAMVFS, Workspace, functions_cli
+    from mirage.runtime.python.monty import MontyRuntime
+
+    PROGRAM = """
+    quotes = [await orders__quote(weight=w, service="express") for w in (2.5, 0.4, 12)]
+    print(sum(quote["price"] for quote in quotes))
+    """
+
+    ws = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines={"py": MontyRuntime()},
+    )
+    ws.register_cli("orders", functions_cli(Path("orders.py").read_text()))
+    result = await ws.tools.code_execute("python", PROGRAM)
+    print(result.text, end="")
+    ```
+  </Tab>
+  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
+    ```typescript
+    import { readFileSync } from 'node:fs'
+    import { MountMode, RAMVFS, Workspace, functionsCli } from '@struktoai/mirage-node'
+
+    const PROGRAM = `
+    quotes = [await orders__quote(weight=w, service="express") for w in (2.5, 0.4, 12)]
+    print(sum(quote["price"] for quote in quotes))
+    `
+
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      {
+        mode: MountMode.EXEC,
+        machines: { py: { provider: 'in_process', runtime: 'monty' } },
+      },
+    )
+    ws.registerCli('orders', functionsCli(readFileSync('orders.py', 'utf-8')))
+    const result = await ws.tools.codeExecute('python', PROGRAM)
+    process.stdout.write(result.content[0]?.text ?? '')
+    ```
+  </Tab>
+</Tabs>
+
+```text
+223.5
+```
+
+## Limits
+
+- A `js` program is JavaScript. A TypeScript type annotation is a syntax
+  error.
+- Calls inside one `node` program run one at a time, in the order made.
+  `Promise.all` over several still resolves.
+- A program's variables end with it. Files it writes stay for the next
+  call.
+- On Cloudflare Workers the tool offers `python` only, since QuickJS does
+  not run there.
+- The [agent adapters](/home/agents) offer the shell and file tools, not
+  `code_execute`.
+- Each interpreter keeps its own limits: [Monty](/home/setup/runtime/monty)
+  is a Python subset, and neither it nor
+  [QuickJS](/home/setup/runtime/quickjs) reaches the network except through
+  a function.

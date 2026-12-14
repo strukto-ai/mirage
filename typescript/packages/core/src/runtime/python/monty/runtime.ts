@@ -16,7 +16,9 @@ import type { Context } from '../../../commands/config.ts'
 import { MachineName } from '../../../execution/types.ts'
 import { REMOTE } from '../../constants.ts'
 import { PythonRuntime } from '../base.ts'
-import type { OutputFn, Program, RunResult } from '../../types.ts'
+import { FunctionError } from '../../errors.ts'
+import type { FunctionCall, OutputFn, Program, RunResult } from '../../types.ts'
+import type { JsonValue } from '../../../types.ts'
 import {
   memoryLimit,
   type ConfigField,
@@ -27,6 +29,40 @@ import { RuntimeFiles } from '../../files.ts'
 import { unhonoredNotice } from '../flags.ts'
 import { remoteUrl, type MontyConfig } from './config.ts'
 import { MontyExecution } from './execution.ts'
+
+/**
+ * One function call a program makes, as Python spells it: its arguments as
+ * one dict, as keywords, or both, a keyword winning. Monty hands a dict as
+ * a `Map` and the keywords as one last plain object. A call that fails
+ * throws `RuntimeError`, the builtin Monty hands on with its message.
+ * Mirrors Python's `called`.
+ *
+ * @param call the function.
+ * @param raw at most one dict of arguments, then the keywords.
+ */
+export async function called(call: FunctionCall, ...raw: unknown[]): Promise<JsonValue> {
+  const plain = (value: unknown): unknown =>
+    value instanceof Map
+      ? Object.fromEntries([...value].map(([key, item]) => [String(key), plain(item)]))
+      : Array.isArray(value)
+        ? value.map(plain)
+        : typeof value === 'object' && value !== null
+          ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, plain(item)]))
+          : value
+  const given: Record<string, JsonValue> = {}
+  for (const one of raw) {
+    const read = plain(one)
+    if (typeof read !== 'object' || read === null || Array.isArray(read))
+      throw new TypeError('takes one dict of arguments, or keywords')
+    Object.assign(given, read)
+  }
+  try {
+    return await call(given)
+  } catch (error) {
+    if (!(error instanceof FunctionError)) throw error
+    throw Object.assign(new Error(error.message), { name: 'RuntimeError' })
+  }
+}
 
 /**
  * Run Python code on the Monty sandboxed interpreter (`@pydantic/monty`).
@@ -142,7 +178,15 @@ export class MontyRuntime extends PythonRuntime<MontyExecution> {
     const files = RuntimeFiles.of(ctx, this.binding)
     const live = ctx.signal === undefined ? files : (files?.withSignal(ctx.signal) ?? null)
     return await execution
-      .run(program, ctx, live, output, errors, this.externalLookup)
+      .run(program, ctx, live, output, errors, {
+        ...Object.fromEntries(
+          Object.entries(ctx.runtime?.functions ?? {}).map(([name, call]) => [
+            name,
+            (...raw: unknown[]) => called(call, ...raw),
+          ]),
+        ),
+        ...this.externalLookup,
+      })
       .finally(async () => {
         if (execution !== engine) await execution.close()
       })

@@ -12,6 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { CodeMode, Language } from '../../runtime/types.ts'
+import type { JsonValue } from '../../types.ts'
+import type { CLIFunction } from '../cli/functions.ts'
+
 /**
  * The text a Mirage tool gives the model, shared by the MCP server and every
  * adapter that serves Mirage's tool table.
@@ -288,3 +292,104 @@ export const GLOB_INPUT = {
   },
   required: ['pattern'],
 } as const
+
+/** This one describes `code_execute`, before a workspace's own languages and functions. */
+export const CODE_EXECUTE_DESCRIPTION =
+  "Run a program on the Mirage virtual filesystem, in the session's " +
+  'working directory, and get back what it prints. Use it to chain ' +
+  'commands, loop over results, or cut a large result down before it ' +
+  'comes back. Files open as they do in the shell tool, and nothing ' +
+  'but files is kept between calls.'
+
+export const CODE_EXECUTE_INPUT = {
+  type: 'object',
+  properties: {
+    language: {
+      type: 'string',
+      enum: ['python', 'js'],
+      description: 'The language the program is written in.',
+    },
+    code: {
+      type: 'string',
+      description: 'The program.',
+    },
+  },
+  required: ['language', 'code'],
+} as const
+
+// The characters of a workspace's function list a description shows; past
+// it the list is cut and says how many it left out.
+export const FUNCTION_LIST_LIMIT = 6000
+
+const ANSWERS: Readonly<Record<CodeMode, string>> = {
+  claude_code:
+    'A call returns what the command prints, read as JSON when that is ' +
+    'an object or a list, and raises when the command fails. A js ' +
+    'program also returns the value of its last expression.',
+  codex:
+    "A call returns {content: [{type: 'text', text}], isError}, for a " +
+    'command that fails too. A js program prints with text(value).',
+}
+
+/**
+ * A function as one line of a list: its name, the keys of the object it
+ * takes, each optional one marked `?`, and its description's first line.
+ * Mirrors Python's `signature`.
+ */
+export function signature(one: CLIFunction): string {
+  const properties = one.inputSchema.properties
+  const wanted = one.inputSchema.required
+  const required: readonly JsonValue[] = Array.isArray(wanted) ? wanted : []
+  const keys = Object.keys(
+    typeof properties === 'object' && properties !== null && !Array.isArray(properties)
+      ? properties
+      : {},
+  ).map((key) => (required.includes(key) ? key : `${key}?`))
+  const first = one.description.trim().split('\n', 1)[0] ?? ''
+  const said = `${one.name}({${keys.join(', ')}})`
+  return first === '' ? said : `${said}: ${first}`
+}
+
+/**
+ * The `code_execute` tool's description for one workspace: what the tool
+ * does, the languages its machines interpret, how a program calls an
+ * installed command as a function and what the call answers under the
+ * workspace's code mode, then each function on a line, cut past
+ * `FUNCTION_LIST_LIMIT` characters. Mirrors Python's
+ * `code_execute_description`.
+ *
+ * @param functions the workspace's functions, by name.
+ * @param languages the languages a program may be in.
+ * @param mode whose code mode the functions answer as.
+ */
+export function codeExecuteDescription(
+  functions: ReadonlyMap<string, CLIFunction>,
+  languages: readonly Language[],
+  mode: CodeMode,
+): string {
+  const lines = [CODE_EXECUTE_DESCRIPTION, `Languages: ${languages.join(', ')}.`]
+  if (functions.size === 0) return lines.join('\n')
+  lines.push(
+    'Each command installed in the workspace is also an async function ' +
+      "that takes one object and runs that command's own line: " +
+      '`await tools.NAME({...})` in js, `await NAME({...})` in python.',
+    ANSWERS[mode],
+    'Functions:',
+  )
+  let shown = 0
+  let count = 0
+  for (const one of functions.values()) {
+    const line = `- ${signature(one)}`
+    shown += line.length + 1
+    if (shown > FUNCTION_LIST_LIMIT) {
+      lines.push(`- and ${String(functions.size - count)} more`)
+      break
+    }
+    lines.push(line)
+    count += 1
+  }
+  lines.push(
+    "The shell tool runs the same commands; `COMMAND --help` there gives a command's arguments in full.",
+  )
+  return lines.join('\n')
+}

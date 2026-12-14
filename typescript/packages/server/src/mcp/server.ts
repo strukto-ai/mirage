@@ -26,7 +26,11 @@ import {
   type JsonSchemaType,
   type ToolAnnotations,
 } from '@modelcontextprotocol/server'
+import { installedFunctions } from '@struktoai/mirage-core/workspace/cli/functions'
 import {
+  CODE_EXECUTE_DESCRIPTION,
+  CODE_EXECUTE_INPUT,
+  codeExecuteDescription,
   EDIT_DESCRIPTION,
   EDIT_INPUT,
   GLOB_DESCRIPTION,
@@ -111,6 +115,11 @@ export const TOOLS: readonly {
     description: GLOB_DESCRIPTION,
     annotations: READ_ONLY,
     inputSchema: GLOB_INPUT as JsonSchemaType,
+  },
+  {
+    name: 'code_execute',
+    description: CODE_EXECUTE_DESCRIPTION,
+    inputSchema: CODE_EXECUTE_INPUT as JsonSchemaType,
   },
 ]
 
@@ -204,7 +213,20 @@ export function createMirageMcpServer(
   server.server.registerCapabilities({ tools: { listChanged: true } })
   const listed = async (): Promise<(typeof TOOLS)[number][]> => {
     const names = await operations.offered()
-    const tools = TOOLS.filter((tool) => names.includes(tool.name))
+    // `code_execute` as this workspace describes it: the languages its
+    // machines interpret and the functions its installed CLIs give a program.
+    const tools = TOOLS.filter((tool) => names.includes(tool.name)).map((tool) =>
+      tool.name === 'code_execute'
+        ? {
+            ...tool,
+            description: codeExecuteDescription(
+              installedFunctions(workspace.clis()),
+              workspace.languages(),
+              workspace.codeMode,
+            ),
+          }
+        : tool,
+    )
     if (options.allCalls !== true) return tools
     return [
       ...tools.map((tool) => (tool.name === 'shell' ? EXPLAINED_SHELL : tool)),

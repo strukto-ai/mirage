@@ -1,0 +1,301 @@
+{
+  "cases": [
+    {
+      "id": "an_installed_cli_is_a_function_in_python",
+      "note": "A script CLI takes its words as typed, under args. The call runs the CLI's own line, so it answers what the line prints and a line that fails raises its error text.",
+      "world": {
+        "machines": {
+          "monty": {
+            "provider": "in_process",
+            "runtime": "monty"
+          }
+        },
+        "clis": {
+          "greet": {
+            "script": "if not argv[1:]:\n    raise SystemExit('greet: who?')\nprint('hello', *argv[1:])\n",
+            "machine": "in_process"
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "python3 -c 'print(await greet({\"args\": [\"sam\", \"a b\"]}))'",
+          "expect": {
+            "exit": 0,
+            "stdout": "hello sam a b\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'print(await greet(args=[\"kim\"]))'",
+          "expect": {
+            "exit": 0,
+            "stdout": "hello kim\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'try:\n    await greet()\nexcept RuntimeError as failed:\n    print(\"failed:\", failed)'",
+          "expect": {
+            "exit": 0,
+            "stdout": "failed: greet: who?\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'try:\n    await greet({\"name\": \"sam\"})\nexcept RuntimeError as failed:\n    print(\"failed:\", failed)'",
+          "expect": {
+            "exit": 0,
+            "stdout": "failed: greet: takes args, a list of strings\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "an_installed_cli_is_a_function_in_javascript",
+      "note": "On tools, and under Claude Code's mode also as a global of its own name. A failed call throws, and calls made together all answer.",
+      "world": {
+        "machines": {
+          "monty": {
+            "provider": "in_process",
+            "runtime": "monty"
+          },
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "clis": {
+          "greet": {
+            "script": "if not argv[1:]:\n    raise SystemExit('greet: who?')\nprint('hello', *argv[1:])\n",
+            "machine": "in_process"
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "node -m -e 'console.log(await tools.greet({args: [\"sam\", \"a b\"]}))'",
+          "expect": {
+            "exit": 0,
+            "stdout": "hello sam a b\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -m -e 'console.log(await greet({args: [\"kim\"]}), typeof text, Object.keys(tools))'",
+          "expect": {
+            "exit": 0,
+            "stdout": "hello kim undefined [ 'greet' ]\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -m -e 'try { await tools.greet() } catch (failed) { console.log(failed.name, failed.message, failed.toolName) }'",
+          "expect": {
+            "exit": 0,
+            "stdout": "Error greet: who? greet\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -m -e 'console.log((await Promise.all([\"a\", \"b\", \"c\"].map((name) => tools.greet({args: [name]})))).join(\"|\"))'",
+          "expect": {
+            "exit": 0,
+            "stdout": "hello a|hello b|hello c\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -e 'tools.greet({args: [\"late\"]}).then((said) => console.log(said))'",
+          "expect": {
+            "exit": 0,
+            "stdout": "hello late\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "codex_mode_answers_an_mcp_result_and_never_raises",
+      "note": "code_mode: codex answers what Codex's code mode does: a result object, for a line that fails too, on tools alone, printed with text().",
+      "world": {
+        "code_mode": "codex",
+        "machines": {
+          "monty": {
+            "provider": "in_process",
+            "runtime": "monty"
+          },
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "clis": {
+          "greet": {
+            "script": "if not argv[1:]:\n    raise SystemExit('greet: who?')\nprint('hello', *argv[1:])\n",
+            "machine": "in_process"
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "node -m -e 'text(await tools.greet({args: [\"sam\"]})); text(await tools.greet()); text(typeof greet + \" \" + typeof log)'",
+          "expect": {
+            "exit": 0,
+            "stdout": "{\"content\":[{\"type\":\"text\",\"text\":\"hello sam\"}],\"isError\":false}\n{\"content\":[{\"type\":\"text\",\"text\":\"greet: who?\"}],\"isError\":true}\nundefined undefined\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'said = await greet()\nprint(said[\"isError\"], said[\"content\"][0][\"text\"])'",
+          "expect": {
+            "exit": 0,
+            "stdout": "True greet: who?\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "a_function_obeys_the_profile_its_line_does",
+      "note": "The call is the CLI's own line in the session, so a profile that denies the command denies the function with the same words.",
+      "world": {
+        "machines": {
+          "monty": {
+            "provider": "in_process",
+            "runtime": "monty"
+          }
+        },
+        "clis": {
+          "greet": {
+            "script": "print('hello', *argv[1:])\n",
+            "machine": "in_process"
+          }
+        },
+        "profiles": {
+          "guest": {
+            "commands": {
+              "greet": "deny"
+            }
+          }
+        },
+        "profile": "guest"
+      },
+      "steps": [
+        {
+          "command": "greet sam",
+          "expect": {
+            "exit": 126,
+            "stdout": "",
+            "stderr": "greet: Permission denied\n"
+          }
+        },
+        {
+          "command": "python3 -c 'try:\n    await greet(args=[\"sam\"])\nexcept RuntimeError as failed:\n    print(\"failed:\", failed)'",
+          "expect": {
+            "exit": 0,
+            "stdout": "failed: greet: Permission denied\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "a_files_functions_are_subcommands_and_functions",
+      "note": "A functions file is a Python file: each public function at its top level is a subcommand that takes one option per argument, typed by its annotation and described by its docstring, and a function a program calls. A call runs the file on python3, so the file reads the workspace and calls its commands too.",
+      "world": {
+        "machines": {
+          "monty": {
+            "provider": "in_process",
+            "runtime": "monty"
+          },
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "clis": {
+          "orders": {
+            "functions": "RATES = {\"standard\": 5, \"express\": 15}\n\n\ndef quote(weight: float, service: str = \"standard\") -> dict:\n    \"\"\"Price a shipment.\n\n    Args:\n        weight: Kilograms.\n        service: standard or express.\n    \"\"\"\n    return {\"service\": service, \"price\": round(weight * RATES[service], 2)}\n\n\nasync def cheapest(weights: list[float]) -> str:\n    \"\"\"Name the cheapest of several shipments, priced as standard.\"\"\"\n    priced = [await orders__quote(weight=weight) for weight in weights]\n    return f\"cheapest is {min(one['price'] for one in priced)}\"\n\n\ndef note(text: str, loud: bool = False, tags: list[str] | None = None):\n    \"\"\"Write a note to /ram/notes.txt.\"\"\"\n    with open(\"/ram/notes.txt\", \"a\") as out:\n        out.write((text.upper() if loud else text) + \" \" + \",\".join(tags or []) + \"\\n\")\n",
+            "machine": "in_process"
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "orders --help",
+          "expect": {
+            "exit": 0,
+            "stdout": "usage: orders [-h] {quote,cheapest,note} ...\n\ncommands:\n  quote     Price a shipment.\n  cheapest  Name the cheapest of several shipments, priced as standard.\n  note      Write a note to /ram/notes.txt.\n\noptions:\n  -h, --help  Show this help and exit\n\nEach subcommand takes its arguments as flags; its --help lists them.\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "orders quote --help",
+          "expect": {
+            "exit": 0,
+            "stdout": "usage: orders quote --weight WEIGHT [--service SERVICE] [-h]\n\nPrice a shipment.\n\noptions:\n  --weight WEIGHT    Kilograms. (required)\n  --service SERVICE  standard or express.\n  -h, --help         Show this help and exit\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "orders quote --weight 2.5; orders quote --weight 2 --service express",
+          "expect": {
+            "exit": 0,
+            "stdout": "{\"service\": \"standard\", \"price\": 12.5}\n{\"service\": \"express\", \"price\": 30}\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "orders quote; echo \"exit $?\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "exit 2\n",
+            "stderr": "orders quote: option '--weight' is required\nTry 'orders quote --help' for more information.\n"
+          }
+        },
+        {
+          "command": "orders note --text hi --loud --tags a --tags b && cat /ram/notes.txt",
+          "expect": {
+            "exit": 0,
+            "stdout": "HI a,b\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "orders cheapest --weights 3 --weights 1.5 --weights 2",
+          "expect": {
+            "exit": 0,
+            "stdout": "cheapest is 7.5\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'print((await orders__quote(weight=4))[\"price\"])'",
+          "expect": {
+            "exit": 0,
+            "stdout": "20\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -p '(await tools.orders__quote({weight: 4, service: \"express\"})).price'",
+          "expect": {
+            "exit": 0,
+            "stdout": "60\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "orders quote --weight 1 --service nope 2>&1 | tail -1; echo \"exit ${PIPESTATUS[0]}\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "KeyError: nope\nexit 1\n",
+            "stderr": ""
+          }
+        }
+      ]
+    }
+  ]
+}

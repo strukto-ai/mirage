@@ -18,6 +18,7 @@ import { CacheEntry } from '../../cache/file/entry.ts'
 import type { FileCacheMixin } from '../../cache/file/mixin.ts'
 import { RAMFileCacheStore } from '../../cache/file/ram.ts'
 import { tokenOrNull } from '../../cache/file/utils.ts'
+import { functionsCli } from '../../commands/cli/functions/build.ts'
 import { buildCli as buildMcpCli } from '../../commands/cli/mcp/build.ts'
 import { buildCli as buildOpenapiCli } from '../../commands/cli/openapi/build.ts'
 import type { Location } from '../../core/openapi/types.ts'
@@ -38,7 +39,7 @@ import { commandLimitsToJSON, parseCommandLimits } from '../../policy/builtin/ou
 import { profileFromDict, profileToDict, type SessionProfile } from '../../policy/profile.ts'
 import { statedProcesses, type ProcessPermissions } from '../../execution/process/config.ts'
 import { IN_PROCESS } from '../../runtime/constants.ts'
-import { ScriptSource } from '../../runtime/types.ts'
+import { CODE_MODE, type CodeMode, ScriptSource } from '../../runtime/types.ts'
 import {
   configHoldsPointer,
   resolveConfigSecrets,
@@ -154,6 +155,7 @@ export interface WorkspaceLike {
   readonly workspaceProcesses: Partial<ProcessPermissions> | null
   readonly network: NetworkSetting
   readonly systemTime: string | null
+  readonly codeMode: CodeMode
   adoptDefaultSession(sessionId: string): Promise<void>
   forgetReads(): void
   quiesced<T>(capture: () => Promise<T>): Promise<T>
@@ -296,6 +298,7 @@ export async function toStateDict(ws: WorkspaceLike): Promise<WorkspaceStateDict
     max_body_bytes: ws.registry.bodyLimit,
     network: ws.network,
     system_time: ws.systemTime,
+    code_mode: ws.codeMode,
   }
 }
 
@@ -321,6 +324,7 @@ function cliSpecFromEntry(entry: CLISnapshot): string | CLI {
       flags: source[MCPKey.FLAGS] !== false,
     })
   }
+  if (entry.functions !== undefined) return functionsCli(entry.functions)
   const described = entry.openapi
   if (described !== undefined) {
     return buildOpenapiCli({
@@ -431,6 +435,7 @@ function cliSnapshot(name: string, install: CLIInstall): CLISnapshot {
       [OpenAPIKey.FLAGS]: described.flags !== false,
     }
   }
+  if (install.cli.functions !== null) entry[CLIKey.FUNCTIONS] = install.cli.functions.source
   return entry
 }
 
@@ -725,6 +730,7 @@ export function buildMountArgs(
     maxBodyBytes: state.max_body_bytes ?? MAX_BODY_BYTES,
     network: state.network ?? true,
     systemTime: state.system_time ?? null,
+    codeMode: state.code_mode ?? CODE_MODE,
     cache:
       state.cache.limit > 0
         ? { limit: state.cache.limit, maxDrainBytes: state.cache.max_drain_bytes }

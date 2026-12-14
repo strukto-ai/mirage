@@ -36,6 +36,7 @@ from mirage.cache.file.config import CacheConfig, RedisCacheConfig
 from mirage.cache.index.config import IndexConfig, RedisIndexConfig
 from mirage.commands.cli import mcp, openapi
 from mirage.commands.cli.constants import SOURCE_CLIS
+from mirage.commands.cli.functions.build import functions_cli
 from mirage.commands.cli.mcp.constants import NAME as MCP_CLI
 from mirage.commands.cli.openapi.constants import NAME as OPENAPI_CLI
 from mirage.commands.cli.specs import cli_spec_for
@@ -77,7 +78,7 @@ from mirage.rs.document import validate_document
 from mirage.runtime.base import Runtime
 from mirage.runtime.constants import HOST, IN_PROCESS, REMOTE
 from mirage.runtime.table import build_entry
-from mirage.runtime.types import Language, ScriptSource
+from mirage.runtime.types import CodeMode, Language, ScriptSource
 from mirage.secrets.config import EnvVar, SecretSource
 from mirage.secrets.sources import (
     config_holds_pointer,
@@ -295,7 +296,9 @@ class CLIBlock(BaseModel):
     The section key is the installed head word. Exactly one handler
     source: ``cli`` names a registered spec tree; ``script`` references
     a program file whose content is embedded at load (the docker
-    build-context model). ``machine``, required, is the machine it runs
+    build-context model); ``functions`` references a Python file, read
+    the same way, whose functions are the subcommands. ``machine``,
+    required, is the machine it runs
     on: ``in_process``, the only one for a ``cli`` entry, or for a
     script also ``host``; ``runtime`` names the runtime that runs a
     script there, else the first speaking its language.
@@ -309,14 +312,18 @@ class CLIBlock(BaseModel):
 
     cli: str | None = None
     script: str | None = None
+    functions: str | None = None
     machine: str
     runtime: str | None = None
     config: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _v_handler(self) -> "CLIBlock":
-        if (self.cli is None) == (self.script is None):
-            raise ValueError("a clis entry takes exactly one of cli or script")
+        given = (self.cli, self.script, self.functions)
+        if sum(value is not None for value in given) != 1:
+            raise ValueError(
+                "a clis entry takes exactly one of cli, script or functions"
+            )
         refused = placement_error(
             self.machine, self.runtime, self.script is not None
         )
@@ -459,6 +466,25 @@ def _load_script_source(value: str) -> ScriptSource:
     return ScriptSource(
         path.read_text(), language=language, module=path.suffix == ".mjs"
     )
+
+
+def _load_functions_source(value: str) -> str:
+    """Read the Python file a ``functions`` entry references, as
+    ``_load_script_source`` reads a script's.
+
+    Args:
+        value (str): the yaml ``functions`` value.
+
+    Raises:
+        ValueError: the value is not a path to a ``.py`` file.
+        FileNotFoundError: the referenced file does not exist.
+    """
+    if "\n" in value or not value.strip().endswith(".py"):
+        raise ValueError(
+            "a config functions must reference a .py file "
+            f"(e.g. functions: orders.py), got {value!r}"
+        )
+    return Path(value.strip()).read_text()
 
 
 def _load_program(program: ProfilePolicy) -> ProfilePolicy:
@@ -658,7 +684,8 @@ def _cli_entry(name: str, block: CLIBlock) -> str | CLI:
     loads, so its file runs once. Either is first checked to run on the
     entry's machine. A ``script`` entry becomes a single-node CLI carrying
     the embedded source, so the install is self-contained (the docker
-    build-context model).
+    build-context model), and a ``functions`` entry the CLI its file's
+    functions make.
 
     Args:
         name (str): the section key, the installed head word.
@@ -671,8 +698,10 @@ def _cli_entry(name: str, block: CLIBlock) -> str | CLI:
             machine=block.machine,
             runtime=block.runtime,
         )
+    if block.functions is not None:
+        return functions_cli(_load_functions_source(block.functions))
     if block.cli is None:
-        raise ValueError(f"clis entry {name!r} takes cli or script")
+        raise ValueError(f"clis entry {name!r} takes cli, script or functions")
     resolved = cli_spec_for(block.cli)
     if resolved.machine != block.machine:
         raise ValueError(
@@ -791,6 +820,9 @@ class WorkspaceConfig(BaseModel):
     # The workspace's time when it starts, an ISO 8601 instant with an
     # offset (2026-03-02T09:00:00Z); unset is the host's time.
     system_time: str | None = None
+    # Whose code mode a program's functions answer as: what a call
+    # returns and how one that fails says so. Unset = claude_code.
+    code_mode: CodeMode | None = None
     # Installed CLIs, fully separate from mounts: key = installed head
     # word, value names a registered CLI plus its own config.
     clis: dict[str, CLIBlock] | None = None
@@ -1042,6 +1074,8 @@ class WorkspaceConfig(BaseModel):
             kwargs["network"] = self.network
         if self.system_time is not None:
             kwargs["system_time"] = self.system_time
+        if self.code_mode is not None:
+            kwargs["code_mode"] = self.code_mode
         if self.cache is not None:
             kwargs["cache"] = self.cache.model_copy()
         if self.index is not None:

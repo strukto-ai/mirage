@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, ClassVar
 
@@ -22,6 +23,7 @@ from mirage.concurrency.limiter import settle
 from mirage.execution.types import MachineName
 from mirage.runtime.config import RuntimeConfig, memory_limit
 from mirage.runtime.constants import REMOTE
+from mirage.runtime.errors import FunctionError
 from mirage.runtime.files import RuntimeFiles
 from mirage.runtime.python.base import PythonRuntime
 from mirage.runtime.python.flags import unhonored_notice
@@ -31,11 +33,39 @@ from mirage.runtime.python.monty.fs import MontyFs
 from mirage.runtime.python.monty.loader import load_monty_module
 from mirage.runtime.types import (
     FilesystemOperation,
+    FunctionCall,
     OutputFn,
     Program,
     RunResult,
     RuntimeReach,
 )
+from mirage.types import JsonValue
+
+
+async def called(
+    call: FunctionCall, *given: JsonValue, **named: JsonValue
+) -> JsonValue:
+    """One function call a program makes, as Python spells it: its
+    arguments as one dict, as keywords, or both, a keyword winning. A
+    call that fails raises ``RuntimeError``, the builtin Monty hands on
+    with its message.
+
+    Args:
+        call (FunctionCall): the function.
+        *given (JsonValue): at most one dict of arguments.
+        **named (JsonValue): arguments by name.
+    """
+    if len(given) > 1 or not all(isinstance(one, dict) for one in given):
+        raise TypeError("takes one dict of arguments, or keywords")
+    arguments: dict[str, JsonValue] = {}
+    for one in given:
+        assert isinstance(one, dict)
+        arguments.update(one)
+    arguments.update(named)
+    try:
+        return await call(arguments)
+    except FunctionError as error:
+        raise RuntimeError(str(error)) from error
 
 
 class MontyRuntime(PythonRuntime[MontyExecution]):
@@ -154,6 +184,7 @@ class MontyRuntime(PythonRuntime[MontyExecution]):
         nested = ctx.processes is not None and ctx.processes.depth > 0
         execution = self._execution() if nested else engine
         files = RuntimeFiles.of(ctx, self._binding)
+        functions = ctx.runtime.functions if ctx.runtime is not None else {}
         try:
             return await execution.run(
                 program,
@@ -161,7 +192,13 @@ class MontyRuntime(PythonRuntime[MontyExecution]):
                 MontyFs(files, ctx.env or {}),
                 output,
                 errors,
-                self.external_lookup,
+                {
+                    **{
+                        name: functools.partial(called, call)
+                        for name, call in functions.items()
+                    },
+                    **self.external_lookup,
+                },
             )
         except asyncio.CancelledError:
             if files is not None:

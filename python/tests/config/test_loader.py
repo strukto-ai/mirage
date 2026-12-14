@@ -1316,9 +1316,64 @@ clis:
         cfg.to_workspace_kwargs()
 
 
+def test_clis_functions_file_becomes_the_cli_its_functions_make(tmp_path):
+    source = (
+        "def quote(weight: float) -> float:\n"
+        '    """Price a shipment."""\n'
+        "    return weight * 5\n"
+    )
+    (tmp_path / "orders.py").write_text(source)
+    cfg = load_config(
+        {
+            "mounts": {"/data": {"vfs": "ram"}},
+            "clis": {
+                "orders": {
+                    "functions": str(tmp_path / "orders.py"),
+                    "machine": "in_process",
+                }
+            },
+        }
+    )
+    built, config = cfg.to_workspace_kwargs()["clis"]["orders"]
+    assert isinstance(built, CLI)
+    assert [node.name for node in built.spec.subcommands] == ["quote"]
+    assert built.functions is not None
+    assert built.functions.source == source
+    assert config == {}
+
+
+def test_clis_functions_must_reference_a_python_file(tmp_path):
+    for value in ("orders.js", "def f():\n    pass\n"):
+        cfg = load_config(
+            {
+                "mounts": {"/data": {"vfs": "ram"}},
+                "clis": {
+                    "orders": {"functions": value, "machine": "in_process"}
+                },
+            }
+        )
+        with pytest.raises(ValueError, match="must reference a .py file"):
+            cfg.to_workspace_kwargs()
+    missing = load_config(
+        {
+            "mounts": {"/data": {"vfs": "ram"}},
+            "clis": {
+                "orders": {
+                    "functions": str(tmp_path / "none.py"),
+                    "machine": "in_process",
+                }
+            },
+        }
+    )
+    with pytest.raises(FileNotFoundError):
+        missing.to_workspace_kwargs()
+
+
 def test_clis_entry_takes_exactly_one_of_cli_or_script():
     mounts = {"/data": {"vfs": "ram"}}
-    with pytest.raises(ValueError, match="exactly one of cli or script"):
+    with pytest.raises(
+        ValueError, match="exactly one of cli, script or functions"
+    ):
         load_config(
             {
                 "mounts": mounts,
@@ -1331,7 +1386,9 @@ def test_clis_entry_takes_exactly_one_of_cli_or_script():
                 },
             }
         )
-    with pytest.raises(ValueError, match="exactly one of cli or script"):
+    with pytest.raises(
+        ValueError, match="exactly one of cli, script or functions"
+    ):
         load_config(
             {
                 "mounts": mounts,

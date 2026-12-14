@@ -1240,17 +1240,48 @@ describe('clis section', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  it('a clis entry takes exactly one of cli or script', async () => {
+  it('a functions file becomes the CLI its functions make', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-cfg-'))
+    const source =
+      'def quote(weight: float) -> float:\n    """Price a shipment."""\n    return weight * 5\n'
+    writeFileSync(join(dir, 'orders.py'), source)
+    const cfg = loadWorkspaceConfig({
+      mounts: { '/data': { vfs: 'ram' } },
+      clis: { orders: { functions: join(dir, 'orders.py'), machine: 'in_process' } },
+    })
+    const args = await configToWorkspaceArgs(cfg)
+    const [built, config] = args.options.clis?.orders ?? []
+    expect((built as CLI).spec.subcommands.map((node) => node.name)).toEqual(['quote'])
+    expect((built as CLI).functions?.source).toBe(source)
+    expect(config ?? {}).toEqual({})
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('a functions entry must reference a python file', async () => {
+    for (const value of ['orders.js', 'def f():\n    pass\n']) {
+      const cfg = loadWorkspaceConfig({
+        mounts: { '/data': { vfs: 'ram' } },
+        clis: { orders: { functions: value, machine: 'in_process' } },
+      })
+      await expect(configToWorkspaceArgs(cfg)).rejects.toThrow(/must reference a .py file/)
+    }
+  })
+
+  it('a clis entry takes exactly one of cli, script or functions', async () => {
     const both = loadWorkspaceConfig({
       mounts: { '/data': { vfs: 'ram' } },
       clis: { sl: { cli: 'slack', script: 'pager.py', machine: 'in_process' } },
     })
-    await expect(configToWorkspaceArgs(both)).rejects.toThrow(/exactly one of cli or script/)
+    await expect(configToWorkspaceArgs(both)).rejects.toThrow(
+      /exactly one of cli, script or functions/,
+    )
     const neither = loadWorkspaceConfig({
       mounts: { '/data': { vfs: 'ram' } },
       clis: { sl: { machine: 'in_process', config: { token: 'x' } } },
     })
-    await expect(configToWorkspaceArgs(neither)).rejects.toThrow(/exactly one of cli or script/)
+    await expect(configToWorkspaceArgs(neither)).rejects.toThrow(
+      /exactly one of cli, script or functions/,
+    )
   })
 
   it('a cli entry refuses a cli on another machine', async () => {

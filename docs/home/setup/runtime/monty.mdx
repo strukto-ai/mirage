@@ -492,6 +492,9 @@ These modules read and write workspace files through `open()`.
   its own after that.
 - `raise SystemExit` exits successfully. `raise SystemExit("message")` exits
   with status 1 and prints the message.
+- Every command installed in the workspace is an async function:
+  `await gh__pr_list(state="open")`. See
+  [Code mode](/home/setup/cli/code-mode).
 
 ## Python subset
 

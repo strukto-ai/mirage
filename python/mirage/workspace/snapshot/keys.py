@@ -42,6 +42,7 @@ class StateKey(StrEnum):
     MAX_BODY_BYTES = "max_body_bytes"
     NETWORK = "network"
     SYSTEM_TIME = "system_time"
+    CODE_MODE = "code_mode"
 
 
 class MountKey(StrEnum):
@@ -113,6 +114,7 @@ class CLIKey(StrEnum):
     RUNTIME = "runtime"
     MCP = "mcp"
     OPENAPI = "openapi"
+    FUNCTIONS = "functions"
 
 
 class MCPKey(StrEnum):

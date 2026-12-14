@@ -16,7 +16,7 @@ import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import { MountMode } from '@struktoai/mirage-core/types'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
-import { Workspace } from '@struktoai/mirage-node'
+import { Workspace, functionsCli } from '@struktoai/mirage-node'
 import { stderr, stdout } from 'node:process'
 import { describe, expect, it, vi } from 'vitest'
 import * as ioSerde from '../io_serde.ts'
@@ -26,6 +26,19 @@ import { createMirageMcpServer } from './server.ts'
 function mkWs(): Workspace {
   const ram = new RAMVFS()
   return new Workspace({ '/': ram }, { mode: MountMode.WRITE })
+}
+
+const ORDERS = `
+def quote(weight: float, service: str = "standard") -> dict:
+    """Price a shipment."""
+    return {"service": service, "price": weight * 5}
+`
+
+function mkCodingWs(): Workspace {
+  return new Workspace(
+    { '/': new RAMVFS() },
+    { mode: MountMode.EXEC, machines: { py: { provider: 'in_process', runtime: 'monty' } } },
+  )
 }
 
 function firstText(content: unknown): string {
@@ -75,6 +88,57 @@ describe('createMirageMcpServer', () => {
     await expect(
       client.callTool({ name: 'write', arguments: { path: '/x', content: 'y' } }),
     ).rejects.toThrow(/Tool write not found/)
+    await client.close()
+    await server.close()
+    await workspace.close()
+  })
+
+  it('offers code_execute once a machine runs a language', async () => {
+    const plain = mkWs()
+    const bare = createMirageMcpServer(plain)
+    const first = new Client({ name: 'mirage-test', version: '1.0.0' })
+    const [firstClient, firstServer] = InMemoryTransport.createLinkedPair()
+    await bare.connect(firstServer)
+    await first.connect(firstClient)
+    expect((await first.listTools()).tools.map((tool) => tool.name)).not.toContain('code_execute')
+    await first.close()
+    await bare.close()
+    await plain.close()
+
+    const workspace = mkCodingWs()
+    workspace.registerCli('orders', functionsCli(ORDERS))
+    const server = createMirageMcpServer(workspace)
+    const client = new Client({ name: 'mirage-test', version: '1.0.0' })
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    await server.connect(serverTransport)
+    await client.connect(clientTransport)
+    const tools = (await client.listTools()).tools
+    expect(tools.at(-1)?.name).toBe('code_execute')
+    const said = (tools.at(-1)?.description ?? '').split('\n')
+    expect(said[1]).toBe('Languages: python.')
+    expect(said).toContain('- orders__quote({weight, service?}): Price a shipment.')
+    const result = await client.callTool({
+      name: 'code_execute',
+      arguments: { language: 'python', code: "print((await orders__quote(weight=2))['price'])" },
+    })
+    expect(result.isError).not.toBe(true)
+    expect(firstText(result.content)).toBe('10\n')
+    await client.close()
+    await server.close()
+    await workspace.close()
+  })
+
+  it('takes code_execute from a profile that denies the interpreter', async () => {
+    const workspace = mkCodingWs()
+    workspace.createSession('plain', {
+      profile: SessionProfile({ commands: { python3: 'deny' } }),
+    })
+    const server = createMirageMcpServer(workspace, { sessionId: 'plain' })
+    const client = new Client({ name: 'mirage-test', version: '1.0.0' })
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    await server.connect(serverTransport)
+    await client.connect(clientTransport)
+    expect((await client.listTools()).tools.map((tool) => tool.name)).not.toContain('code_execute')
     await client.close()
     await server.close()
     await workspace.close()

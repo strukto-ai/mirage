@@ -39,6 +39,7 @@ export const StateKey = Object.freeze({
   MAX_BODY_BYTES: 'max_body_bytes',
   NETWORK: 'network',
   SYSTEM_TIME: 'system_time',
+  CODE_MODE: 'code_mode',
 } as const)
 
 export const MountKey = Object.freeze({
@@ -136,6 +137,7 @@ export const CLIKey = Object.freeze({
   RUNTIME: 'runtime',
   MCP: 'mcp',
   OPENAPI: 'openapi',
+  FUNCTIONS: 'functions',
 } as const)
 
 export const ScriptKey = Object.freeze({

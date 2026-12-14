@@ -61,6 +61,7 @@ from mirage.shell.voice import shell_voice
 from mirage.types import Limit, PathSpec
 from mirage.utils.abort import MirageAbortError
 from mirage.view.types import FollowOperands
+from mirage.workspace.cli.functions import bound_functions
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.command.flags import parse_flags
 from mirage.workspace.expand.types import ExecuteFn
@@ -434,6 +435,14 @@ async def run_on_mount(
                         if line_runtime is not None
                         else None
                     ),
+                    functions=(
+                        bound_functions(
+                            registry.clis.items(), shell, registry.code_mode
+                        )
+                        if line_runtime is not None and shell is not None
+                        else {}
+                    ),
+                    code_mode=registry.code_mode,
                 ),
                 shell=shell,
                 argv=argv,

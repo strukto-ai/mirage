@@ -33,6 +33,7 @@ the same document.
 | `clis` | [Virtual CLIs](/home/setup/clis) by command name. See [CLI entries](#cli-entries). |
 | `machines` | The [machines](/home/setup/machine/overview) programs run on. |
 | `route_policy` | Which [machine](/home/policy/route-machine) a line runs on. |
+| `code_mode` | What a command called as a function returns inside `python3` and `node`: `claude_code` by default, or `codex`. See [Code mode](/home/setup/cli/code-mode#what-a-call-returns). |
 | `profiles`, `profile` | [Session profiles](/home/configuration/session) and the default one. |
 | `processes` | Whose processes a session lists and stops, and how many it runs: `128` by default. |
 | `command_limits` | [Output and execution limits](/home/limits#command-output). |
@@ -128,8 +129,8 @@ A clone or a load starts at the `system_time` its source recorded. Its
 
 ## CLI entries
 
-Each `clis` key is the command name. An entry takes `cli` or `script`, and a
-`machine`:
+Each `clis` key is the command name. An entry takes one of `cli`, `script`
+or `functions`, and a `machine`:
 
 ```yaml
 clis:
@@ -151,6 +152,7 @@ machines:
 | --- | --- |
 | `cli` | A registered [CLI](/home/setup/clis). |
 | `script` | A `.py`, `.js` or `.mjs` program, as a custom CLI in [Python](/python/cli/new) or [TypeScript](/typescript/cli/new). |
+| `functions` | A Python file whose functions become the subcommands. See [Function files](/home/setup/cli/new#function-files). |
 | `machine` | Required. `in_process`, or `host` for a script. A script needs a `machines` entry that runs its language. |
 | `runtime` | The runtime for a script on `in_process`, such as `monty`. |
 | `config` | The CLI's fields. A script's `config` takes no credential pointer. |

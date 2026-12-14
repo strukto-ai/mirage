@@ -101,6 +101,7 @@ class _ArgvSpy:
         output,
         errors,
         max_memory=None,
+        ask=None,
     ):
         self.argv = list(argv)
         return 0

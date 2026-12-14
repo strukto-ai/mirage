@@ -17,7 +17,7 @@ import { CommandTimeoutError } from '../../../errors/types.ts'
 import { memoryRoom } from '../../../io/memory.ts'
 import { HomeConfig, resolveHome, type ConfigFields, type RuntimeOptions } from '../../config.ts'
 import { RuntimeFiles } from '../../files.ts'
-import type { OutputFn, Program, RunResult } from '../../types.ts'
+import { CODE_MODE, type OutputFn, type Program, type RunResult } from '../../types.ts'
 import { mergeSignals } from '../../../utils/abort.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { WasmExecution, workerUnavailable } from '../../wasm/execution.ts'
@@ -25,7 +25,8 @@ import { loadWasm } from '../../wasm/loader.ts'
 import { WasmView } from '../../wasm/view.ts'
 import { JsRuntime } from '../base.ts'
 import { QuickJsUnavailableError } from './errors.ts'
-import { cwdPreamble } from './execution.ts'
+import { cwdPreamble, printedSource } from './execution.ts'
+import { answer, functionsPreamble } from './functions.ts'
 import { nodePreamble } from './node.ts'
 
 export const QUICKJS_HOME_ENV = 'MIRAGE_QUICKJS_HOME'
@@ -148,10 +149,15 @@ export class QuickJsRuntime extends JsRuntime<WasmExecution> {
     // controls strict mode and its errors name its own lines and columns;
     // modules are already strict.
     if (module && source.startsWith('#!')) source = `//${source.slice(2)}`
-    if (!module) {
+    if (ctx.flags.print === true) source = printedSource(source)
+    else if (!module) {
       source = `std.evalScript(${JSON.stringify(source)}, { backtrace_barrier: true });`
     }
     const script = program.scriptPath?.virtual ?? null
+    const functions = ctx.runtime?.functions ?? {}
+    const names = Object.keys(functions)
+    if (names.length > 0)
+      source = functionsPreamble(names, ctx.runtime?.codeMode ?? CODE_MODE) + source
     source =
       nodePreamble(['node', ...(script !== null ? [script] : []), ...program.args], script) + source
     if (cwd.virtual !== '/') source = cwdPreamble(cwd) + source
@@ -181,6 +187,7 @@ export class QuickJsRuntime extends JsRuntime<WasmExecution> {
         errors,
         stop,
         memoryRoom(),
+        names.length > 0 ? (request) => answer(functions, request) : null,
       )
       return { exitCode }
     } catch (err) {

@@ -29,6 +29,7 @@ from mirage.cache.file.mixin import FileCacheMixin
 from mirage.cache.file.ram import RAMFileCacheStore
 from mirage.cache.file.utils import token_or_none
 from mirage.commands.cli import mcp, openapi
+from mirage.commands.cli.functions.build import functions_cli
 from mirage.commands.cli.mcp.types import MCPSource, MCPTool
 from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.cli.types import CLI
@@ -77,7 +78,7 @@ from mirage.policy.profile import (
     profile_to_dict,
 )
 from mirage.runtime.constants import IN_PROCESS
-from mirage.runtime.types import Language, ScriptSource
+from mirage.runtime.types import CODE_MODE, CodeMode, Language, ScriptSource
 from mirage.secrets.config import SecretSource
 from mirage.secrets.sources import (
     config_holds_pointer,
@@ -191,6 +192,9 @@ class WorkspaceLike(Protocol):
 
     @property
     def system_time(self) -> str | None: ...
+
+    @property
+    def code_mode(self) -> CodeMode: ...
 
     @property
     def cache(self) -> FileCacheMixin: ...
@@ -320,6 +324,8 @@ def cli_snapshot(name: str, install: CLIInstall) -> dict[str, Any]:
             ],
             OpenAPIKey.FLAGS: described.flags,
         }
+    if install.cli.functions is not None:
+        entry[CLIKey.FUNCTIONS] = install.cli.functions.source
     return entry
 
 
@@ -376,6 +382,9 @@ def cli_spec_from_entry(entry: dict[str, Any]) -> str | CLI:
                 flags=described.get(OpenAPIKey.FLAGS) is not False,
             )
         )
+    functions = entry.get(CLIKey.FUNCTIONS)
+    if isinstance(functions, str):
+        return functions_cli(functions)
     script = entry.get(CLIKey.SCRIPT)
     if not isinstance(script, dict):
         return str(entry[CLIKey.SPEC])
@@ -578,6 +587,7 @@ async def to_state_dict(ws: WorkspaceLike) -> dict[str, Any]:
             ws.network if isinstance(ws.network, bool) else dict(ws.network)
         ),
         StateKey.SYSTEM_TIME: ws.system_time,
+        StateKey.CODE_MODE: ws.code_mode,
     }
 
 
@@ -893,6 +903,7 @@ def build_mount_args(
         max_body_bytes=state.get(StateKey.MAX_BODY_BYTES, MAX_BODY_BYTES),
         network=state.get(StateKey.NETWORK, True),
         system_time=state.get(StateKey.SYSTEM_TIME),
+        code_mode=state.get(StateKey.CODE_MODE, CODE_MODE),
         cache=(
             CacheConfig(
                 limit=saved_cache[CacheKey.LIMIT],

@@ -292,6 +292,26 @@ def glob_cmd(
     )
 
 
+def code_execute_cmd(
+    language: str = typer.Argument(
+        ..., help="The language the program is in: python or js."
+    ),
+    workspace_id: str | None = WORKSPACE,
+    session_id: str | None = SESSION,
+    code: str | None = typer.Option(
+        None, "--code", help="The program; stdin when absent."
+    ),
+) -> None:
+    """Run a program and read what it prints."""
+    text = code if code is not None else sys.stdin.read()
+    call_tool(
+        workspace_id,
+        session_id,
+        "code_execute",
+        {"language": language, "code": text},
+    )
+
+
 def shell_cmd(
     command: str = typer.Argument(..., help="The command line to run."),
     workspace_id: str | None = WORKSPACE,
@@ -308,3 +328,4 @@ app.command("edit")(edit_cmd)
 app.command("ls")(ls_cmd)
 app.command("grep")(grep_cmd)
 app.command("glob")(glob_cmd)
+app.command("code_execute")(code_execute_cmd)

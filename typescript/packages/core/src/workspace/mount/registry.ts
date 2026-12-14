@@ -48,7 +48,7 @@ import { type Decisions, MountRootPolicy, Policies } from '../../policy/index.ts
 import type { SessionProcesses } from '../../execution/process/session.ts'
 import type { DiffComputer } from '../../rs/diff_types.ts'
 import type { Runtime } from '../../runtime/base.ts'
-import type { DispatchFn } from '../../runtime/types.ts'
+import { CODE_MODE, type CodeMode, type DispatchFn } from '../../runtime/types.ts'
 import {
   type Ceilings,
   DEFAULT_READ_SPEC,
@@ -217,6 +217,8 @@ export class MountRegistry {
   // storage was mounted). The registry object is just the vehicle that
   // already reaches every dispatch site, same as the runtime fields.
   readonly clis: CLIRegistry
+  /** Whose code mode a program's functions answer as; the workspace sets it. */
+  codeMode: CodeMode = CODE_MODE
   /** The file changes a machine's kernel may still hold, which a program waits out before it starts there. */
   readonly changes: RecentChanges
   // Whether mounts take the workspace clock as they are placed: false while

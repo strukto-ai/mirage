@@ -18,6 +18,7 @@ import type { ProcessPermissions } from '../../execution/process/config.ts'
 import type { JsonObject, JsonValue, MountMode } from '../../types.ts'
 import type { RAMVFSState } from '../../vfs/ram/ram.ts'
 import type { VFSStateBase } from '../../vfs/types.ts'
+import type { CodeMode } from '../../runtime/types.ts'
 import type { NodeFields } from '../mount/namespace/store.ts'
 import type { RecordFields } from '../record/types.ts'
 import type { VarFields } from '../session/session.ts'
@@ -143,6 +144,8 @@ export interface CLISnapshot {
     }[]
     flags?: boolean
   }
+  /** The text of the file a functions install was built from, so a load rebuilds it without the file. */
+  functions?: string
 }
 
 export interface WorkspaceStateDict {
@@ -211,4 +214,6 @@ export interface WorkspaceStateDict {
   network?: NetworkSetting
   /** The workspace's system_time, as written; null for the host's time. */
   system_time?: string | null
+  /** Whose code mode a program's functions answer as. */
+  code_mode?: CodeMode
 }
