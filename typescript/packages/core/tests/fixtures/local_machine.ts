@@ -17,6 +17,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { constants } from 'node:os'
 import { join } from 'node:path'
 import { materialize, type ByteSource } from '../../src/io/types.ts'
+import { CGROUP_LINE } from '../../src/machine/constants.ts'
 import { MachineHandle } from '../../src/machine/handle.ts'
 import type { OutputFn, RunResult } from '../../src/runtime/types.ts'
 
@@ -37,7 +38,12 @@ export function idleCgroup(base: string): string {
   return cgroup
 }
 
-/** A machine whose runs are subprocesses of this host, with `home` as their HOME. */
+/**
+ * A machine whose runs are subprocesses of this host, with `home` as their
+ * HOME. Its runs join no cgroup on any host: the guest's groups are the
+ * folder `idleCgroup` makes, so the probe of the host's own (`CGROUP_LINE`)
+ * answers that there are none.
+ */
 export class LocalMachine extends MachineHandle {
   static override readonly provider = 'localbox'
   execs = 0
@@ -61,6 +67,9 @@ export class LocalMachine extends MachineHandle {
     signal?: AbortSignal,
   ): Promise<{ exitCode: number; stdout: Uint8Array; stderr: Uint8Array }> {
     this.lines.push(line)
+    if (line === CGROUP_LINE) {
+      return Promise.resolve({ exitCode: 0, stdout: new Uint8Array(), stderr: new Uint8Array() })
+    }
     return super.execLine(line, stdin, env, cwd, signal)
   }
 

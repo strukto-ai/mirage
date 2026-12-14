@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 
 from mirage.io.types import ByteSource, materialize
+from mirage.machine.constants import CGROUP_LINE
 from mirage.machine.handle import MachineHandle
 from mirage.runtime.types import OutputFn, RunAnswer, RunResult
 
@@ -39,7 +40,9 @@ def idle_cgroup(base: Path) -> Path:
 
 class LocalMachine(MachineHandle):
     """A machine whose runs are subprocesses of this host, with ``home``
-    as their HOME."""
+    as their HOME. Its runs join no cgroup on any host: the guest's groups
+    are the folder ``idle_cgroup`` makes, so the probe of the host's own
+    (``CGROUP_LINE``) answers that there are none."""
 
     provider = "localbox"
 
@@ -65,6 +68,8 @@ class LocalMachine(MachineHandle):
         bounded: bool = False,
     ) -> RunAnswer:
         self.lines.append(line)
+        if line == CGROUP_LINE:
+            return RunAnswer(exit_code=0)
         return await super().exec_line(line, stdin, env, cwd, bounded=bounded)
 
     async def _exec_argv(
