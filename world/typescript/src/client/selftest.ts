@@ -17,15 +17,18 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import type { RunSnapshot } from '../engine/types.ts'
 import { PACKAGE, SRC } from '../paths.ts'
 import { begin, simFor, start } from './process.ts'
+import { Run } from './run.ts'
 import { Task } from './task.ts'
 import { documentOf } from './world.ts'
 
 // What a caller gets from `start`: a sim that answers until its `stop`, and a
 // failure that says why for one that never announced. And what a task's
 // `start` does: a run of its own on each service's sim, loaded with its world,
-// on a sim this process runs or one it starts, which ends with this process.
+// on a sim this process runs or one it starts, which ends with this process;
+// and what its snapshot holds, which a load puts back.
 
 let checks = 0
 
@@ -177,6 +180,17 @@ async function startRefusal(task: Task): Promise<string> {
   return ''
 }
 
+// What a task that must fail to load `snapshot` said, '' for one that loaded.
+async function loadRefusal(task: Task, snapshot: Record<string, RunSnapshot>): Promise<string> {
+  try {
+    await task.load(snapshot)
+  } catch (err) {
+    return String(err)
+  }
+  await task.stop()
+  return ''
+}
+
 async function tasks(): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), 'simworld-task-'))
   const trello = await start('trello')
@@ -209,12 +223,123 @@ async function tasks(): Promise<void> {
     await board.replaceRows({ workspaces: [] })
     await task.reset()
     check('a reset puts its world back', (await board.rows('workspaces')).length === 1)
+    const taken = await task.snapshot()
+    check(
+      "a task's snapshot holds each service's run",
+      Object.keys(taken).sort().join() === 'slack,trello' && taken.slack?.service === 'slack',
+      Object.keys(taken).join(),
+    )
+    await board.replaceRows({ workspaces: [] })
+    await task.load(taken)
+    check('a load puts the snapshot back', (await board.rows('workspaces')).length === 1)
+    await board.replaceRows({ workspaces: [] })
+    const given = { ...taken }
+    const reading = task.snapshot()
+    const loading = task.load(given)
+    delete given.trello
+    await reading
+    await loading
+    check(
+      'a load reads its snapshot when it is called, not when its turn comes',
+      (await board.rows('workspaces')).length === 1,
+    )
     await task.stop()
     check(
       'a stop drops its runs and leaves the sims serving',
       (await runs(trello.url)) === idle && (await health(slack.url)) === 'slack',
     )
     const quiet = await runs(slack.url)
+
+    const fork = new Task({ trello: { workspaces: [] }, slack: { channels: [] } }, { name: 'fork' })
+    await fork.load(taken)
+    const forked = fork.run('trello')
+    check(
+      'a task not started starts from a snapshot',
+      (await forked.rows('workspaces')).length === 1 &&
+        fork.run('slack').url === `${slack.url}/_run/fork`,
+      forked.url,
+    )
+    await forked.replaceRows({ workspaces: [] })
+    await fork.reset()
+    check(
+      "and a reset puts back the snapshot's world, not its own",
+      (await forked.rows('workspaces')).length === 1,
+    )
+    await fork.stop()
+    const seededTeam = new Task({ trello: join(root, 'trello') }, { tenants: { trello: ['team'] } })
+    await seededTeam.start()
+    const teamTaken = await seededTeam.snapshot()
+    await seededTeam.stop()
+    const teamFork = new Task({ trello: join(root, 'trello') })
+    await teamFork.load(teamTaken)
+    const team = new Run(
+      teamFork.run('trello').origin,
+      { 'x-simworld-tenant': 'team' },
+      teamFork.name,
+    )
+    await team.replaceRows({ workspaces: [] })
+    await teamFork.reset()
+    check(
+      'a loaded task resets the tenants its snapshot seeded',
+      (await team.rows('workspaces')).length === 1,
+    )
+    await team.close(false)
+    await teamFork.stop()
+    const copied = new Task({ trello: join(root, 'trello') })
+    await copied.start()
+    const changing = structuredClone(teamTaken)
+    const ahead = copied.snapshot()
+    const behind = copied.load(changing)
+    for (const tenant of Object.values(changing.trello?.tenants ?? {})) tenant.seeded = false
+    await ahead
+    await behind
+    const copiedTeam = new Run(
+      copied.run('trello').origin,
+      { 'x-simworld-tenant': 'team' },
+      copied.name,
+    )
+    await copiedTeam.replaceRows({ workspaces: [] })
+    await copied.reset()
+    check(
+      "a load copies each run's snapshot when it is called",
+      (await copiedTeam.rows('workspaces')).length === 1,
+    )
+    await copiedTeam.close(false)
+    await copied.stop()
+    const bare = new Run(trello.url, {}, 'bare')
+    await bare.rows('workspaces')
+    const unseeded = await bare.snapshot()
+    await bare.close()
+    const fallback = new Task({ trello: join(root, 'trello') })
+    await fallback.load({ trello: unseeded })
+    await fallback.run('trello').addRows({ workspaces: [{ id: 'w9', name: 'loose' }] })
+    await fallback.reset()
+    check(
+      "a snapshot that seeded no tenant resets the task's own",
+      Object.values(unseeded.tenants).every((tenant) => !tenant.seeded) &&
+        (await fallback.run('trello').rows('workspaces')).length === 0,
+    )
+    await fallback.stop()
+    const others = await loadRefusal(new Task({ trello: {} }), taken)
+    check(
+      'a snapshot of other services than the task has is refused',
+      others.includes('has worlds for trello; the snapshot is of slack, trello'),
+      others,
+    )
+    const broken = Object.fromEntries(
+      Object.entries(taken).map(([service, run]): [string, RunSnapshot] => [
+        service,
+        service === 'slack' ? { ...run, schema: '0'.repeat(64) } : run,
+      ]),
+    )
+    const unloaded = await loadRefusal(new Task({ trello: {}, slack: {} }), broken)
+    check(
+      'a task that fails to load leaves no run behind',
+      unloaded.includes('a snapshot of another slack schema') &&
+        (await runs(trello.url)) === idle &&
+        (await runs(slack.url)) === quiet,
+      unloaded,
+    )
 
     const one = new Task({ mem0: { memories: [] } })
     const two = new Task({ mem0: { memories: [] } })

@@ -13,10 +13,11 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import copy
 import json
 import os
 import uuid
-from collections.abc import Mapping
+from collections.abc import Awaitable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -35,9 +36,11 @@ class Task:
     :meth:`start` loads each world into a run of the task's own on its
     service's sim, starting the sim if this process runs none. The runs
     are named :attr:`name` on every sim, so tasks share the sims and
-    never each other's worlds. :meth:`start`, :meth:`reset` and
-    :meth:`stop` take turns: one called while another runs waits for it,
-    so a stop made while the task starts drops what the start loaded.
+    never each other's worlds. :meth:`snapshot` takes the runs as one
+    document, which :meth:`load` puts back. The calls that change or
+    read the runs take turns: one called while another runs waits for
+    it, so a stop made while the task starts drops what the start
+    loaded.
 
     Args:
         worlds (Mapping[str, World]): each service's world: the path of
@@ -83,6 +86,7 @@ class Task:
         self.tenants = dict(tenants or {})
         self.extras = dict(extras or {})
         self.runs: dict[str, Run] = {}
+        self.loaded_tenants: dict[str, list[str]] = {}
         self.lock = asyncio.Lock()
 
     @classmethod
@@ -138,34 +142,104 @@ class Task:
         )
 
     def settings(self, service: str) -> dict[str, Any]:
-        """What a reset of ``service``'s run takes beside its world.
+        """What a reset of ``service``'s run takes beside its world: for
+        a run loaded from a snapshot, the tenants the snapshot seeded.
 
         Args:
             service (str): the service.
         """
         return {
             "epoch": self.epoch,
-            "tenants": self.tenants.get(service),
+            "tenants": self.loaded_tenants.get(
+                service, self.tenants.get(service)
+            ),
             "extras": self.extras.get(service),
         }
 
-    async def load(self, service: str) -> Run:
-        """The task's run on ``service``'s sim, loaded with its world; a
-        run that fails to load is dropped.
+    def remember(self, service: str, snapshot: dict[str, Any]) -> None:
+        """Keep the tenants ``snapshot`` seeded as the ones a reset of
+        ``service``'s run seeds, the run having loaded it. A snapshot that
+        seeded none, of a run never given a world, leaves the task's own,
+        as a bare reset of that run would have seeded the service's.
 
         Args:
             service (str): the service.
+            snapshot (dict[str, Any]): the run's snapshot.
+        """
+        seeded = sorted(
+            name
+            for name, tenant in snapshot["tenants"].items()
+            if tenant["seeded"]
+        )
+        if seeded:
+            self.loaded_tenants[service] = seeded
+        else:
+            self.loaded_tenants.pop(service, None)
+
+    async def open_run(
+        self, service: str, snapshot: Mapping[str, dict[str, Any]] | None
+    ) -> Run:
+        """The task's run on ``service``'s sim, loaded with its world, or
+        made the service's run in ``snapshot``; a run that fails to load
+        is dropped, a snapshot holding no run for the service included.
+
+        Args:
+            service (str): the service.
+            snapshot (Mapping[str, dict[str, Any]] | None): each
+                service's run, as :meth:`snapshot` answers them; None
+                loads the service's world.
         """
         sim = await asyncio.to_thread(sim_for, service)
         run = Run(sim.url, {}, self.name)
         try:
-            await run.reset(
-                world=self.worlds[service], **self.settings(service)
-            )
+            if snapshot is None:
+                await run.reset(
+                    world=self.worlds[service], **self.settings(service)
+                )
+            else:
+                await run.load(snapshot[service])
         except BaseException:
             await asyncio.shield(run.close())
             raise
         return run
+
+    async def open(
+        self, snapshot: Mapping[str, dict[str, Any]] | None
+    ) -> None:
+        """Open the task's run on each service's sim, the services at
+        once: each loaded with its world, or made the service's run in
+        ``snapshot``. A service this process runs no sim for gets one,
+        started now, which ends when this process does. A task that fails
+        to open leaves no run behind: every service settles first, then
+        each run that loaded is dropped.
+
+        Args:
+            snapshot (Mapping[str, dict[str, Any]] | None): each
+                service's run, as :meth:`snapshot` answers them; None
+                loads the worlds.
+        """
+        loading = [
+            asyncio.ensure_future(self.open_run(service, snapshot))
+            for service in self.worlds
+        ]
+        try:
+            done = await asyncio.gather(*loading, return_exceptions=True)
+        except BaseException:
+            settled = await asyncio.shield(
+                asyncio.gather(*loading, return_exceptions=True)
+            )
+            await drop([run for run in settled if isinstance(run, Run)])
+            raise
+        failed = [each for each in done if not isinstance(each, Run)]
+        if failed:
+            await drop(
+                [run for run in done if isinstance(run, Run)], failed[0]
+            )
+        self.runs = {
+            service: run
+            for service, run in zip(self.worlds, done)
+            if isinstance(run, Run)
+        }
 
     async def start(self) -> None:
         """Load each service's world into the task's run on its sim, the
@@ -177,28 +251,66 @@ class Task:
         async with self.lock:
             if self.runs:
                 raise RuntimeError(f"task {self.name} is started already")
-            loading = [
-                asyncio.ensure_future(self.load(service))
-                for service in self.worlds
-            ]
-            try:
-                done = await asyncio.gather(*loading, return_exceptions=True)
-            except BaseException:
-                settled = await asyncio.shield(
-                    asyncio.gather(*loading, return_exceptions=True)
+            await self.open(None)
+
+    async def snapshot(self) -> dict[str, dict[str, Any]]:
+        """Each service's run as one document, by service, which
+        :meth:`load` takes back, into this task or another with the same
+        services. A run's snapshot holds its world, so a task loaded from
+        it resets to that world. Every service's snapshot settles before
+        a failure is raised."""
+        async with self.lock:
+            if not self.runs:
+                raise RuntimeError(f"task {self.name} is not started")
+            taken = await settle(run.snapshot() for run in self.runs.values())
+            return dict(zip(self.runs, taken))
+
+    async def load(self, snapshot: Mapping[str, dict[str, Any]]) -> None:
+        """Make each service's run the one ``snapshot`` holds for it. A
+        task not started yet starts from the snapshot as :meth:`start`
+        does from the worlds, starting any sim this process runs none
+        for. A started task's runs are each replaced, every service
+        settling before a failure is raised; a run whose sim refuses its
+        snapshot keeps what it held. A snapshot of other services than
+        the task's is refused before anything changes. The snapshot is
+        copied when the call is made, so a change to it while the load
+        waits its turn changes nothing. A run that loads is reset from
+        then on with the tenants its snapshot seeded, or the task's own if
+        it seeded none, until :meth:`stop`.
+
+        Args:
+            snapshot (Mapping[str, dict[str, Any]]): what :meth:`snapshot`
+                answered, of this task or another with the same services.
+        """
+        taken = {
+            service: copy.deepcopy(one) for service, one in snapshot.items()
+        }
+        if set(taken) != set(self.worlds):
+            raise ValueError(
+                f"task {self.name} has worlds for "
+                f"{', '.join(sorted(self.worlds))}; the snapshot is of "
+                f"{', '.join(sorted(taken)) or 'no service'}"
+            )
+        for service, one in taken.items():
+            if not isinstance(one, dict):
+                raise TypeError(
+                    f"task snapshot {service} must be a dict, not "
+                    f"{type(one).__name__}"
                 )
-                await drop([run for run in settled if isinstance(run, Run)])
-                raise
-            failed = [each for each in done if not isinstance(each, Run)]
-            if failed:
-                await drop(
-                    [run for run in done if isinstance(run, Run)], failed[0]
-                )
-            self.runs = {
-                service: run
-                for service, run in zip(self.worlds, done)
-                if isinstance(run, Run)
-            }
+
+        async def load_one(service: str, run: Run) -> None:
+            await run.load(taken[service])
+            self.remember(service, taken[service])
+
+        async with self.lock:
+            if not self.runs:
+                await self.open(taken)
+                for service, one in taken.items():
+                    self.remember(service, one)
+                return
+            await settle(
+                load_one(service, run) for service, run in self.runs.items()
+            )
 
     def run(self, service: str) -> Run:
         """The task's run on ``service``'s sim: its ``url`` is where the
@@ -215,28 +327,38 @@ class Task:
         return self.runs[service]
 
     async def reset(self) -> None:
-        """Put each service's run back to the task's world. Each sim kept
-        the world it was given, so nothing is read again. Every service's
+        """Put each service's run back to the task's world, or to the
+        world and tenants of the snapshot it loaded. Each sim kept the
+        world it was given, so nothing is read again. Every service's
         reset settles before a failure is raised."""
         async with self.lock:
             if not self.runs:
                 raise RuntimeError(f"task {self.name} is not started")
-            done = await asyncio.gather(
-                *(
-                    run.reset(**self.settings(service))
-                    for service, run in self.runs.items()
-                ),
-                return_exceptions=True,
+            await settle(
+                run.reset(**self.settings(service))
+                for service, run in self.runs.items()
             )
-        for result in done:
-            if isinstance(result, BaseException):
-                raise result
 
     async def stop(self) -> None:
         """Drop the task's runs. The sims go on serving other tasks."""
         async with self.lock:
             runs, self.runs = self.runs, {}
+            self.loaded_tenants = {}
             await drop(list(runs.values()))
+
+
+async def settle[T](calls: Iterable[Awaitable[T]]) -> list[T]:
+    """What each of ``calls`` answers, in order, all run at once; every
+    call settles before the first failure is raised.
+
+    Args:
+        calls (Iterable[Awaitable[T]]): the calls.
+    """
+    done = await asyncio.gather(*calls, return_exceptions=True)
+    for each in done:
+        if isinstance(each, BaseException):
+            raise each
+    return [each for each in done if not isinstance(each, BaseException)]
 
 
 async def drop(runs: list[Run], cause: BaseException | None = None) -> None:

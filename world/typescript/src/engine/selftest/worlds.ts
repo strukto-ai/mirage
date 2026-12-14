@@ -20,8 +20,7 @@ import { SeedError } from '../errors.ts'
 import { SCHEMA_PIN, filesUnder } from '../fixture.ts'
 import { ROWS_PATH } from '../rows.ts'
 import { start } from '../serve.ts'
-import type { RunSnapshot } from '../snapshot.ts'
-import type { JsonValue } from '../types.ts'
+import type { JsonValue, RunSnapshot } from '../types.ts'
 import { FIXTURES, selftestSim } from './sim.ts'
 
 function base64(text: string): string {

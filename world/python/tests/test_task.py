@@ -295,3 +295,220 @@ async def test_a_service_the_task_has_no_world_for_has_no_run(
     task = Task({"trello": board})
     with pytest.raises(KeyError, match="no world for slack"):
         task.run("slack")
+
+
+@pytest.mark.asyncio
+async def test_a_task_loads_its_own_snapshot_back(
+    board: Path, chat: Path
+) -> None:
+    task = Task({"trello": board, "slack": chat})
+    await task.start()
+    try:
+        taken = await task.snapshot()
+        assert {s: run["service"] for s, run in taken.items()} == {
+            "trello": "trello",
+            "slack": "slack",
+        }
+        await task.run("trello").add_rows(
+            {"workspaces": [{"id": "w2", "name": "ops"}]}
+        )
+        await task.run("slack").remove_rows("files")
+        await task.load(taken)
+        listed = await task.run("trello").rows("workspaces")
+        assert [row["id"] for row in listed] == ["w1"]
+        [note] = await task.run("slack").rows("files")
+        assert note["size"] == 19
+    finally:
+        await task.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_load_reads_its_snapshot_when_it_is_called(
+    board: Path, chat: Path
+) -> None:
+    task = Task({"trello": board, "slack": chat})
+    await task.start()
+    try:
+        taken = await task.snapshot()
+        await task.run("trello").remove_rows("workspaces")
+        await task.run("slack").remove_rows("files")
+        reading = asyncio.ensure_future(task.snapshot())
+        await asyncio.sleep(0)
+        given = dict(taken)
+        loading = asyncio.ensure_future(task.load(given))
+        await asyncio.sleep(0)
+        given.pop("trello")
+        await reading
+        await loading
+        [workspace] = await task.run("trello").rows("workspaces")
+        assert workspace["id"] == "w1"
+        [note] = await task.run("slack").rows("files")
+        assert note["size"] == 19
+    finally:
+        await task.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_task_not_started_starts_from_a_snapshot_and_its_world(
+    chat: Path,
+) -> None:
+    task = Task({"slack": chat})
+    await task.start()
+    await task.run("slack").remove_rows("files")
+    taken = await task.snapshot()
+    await task.stop()
+    process.end_all()
+    fork = Task({"slack": {"channels": []}})
+    await fork.load(taken)
+    try:
+        assert process.running("slack") is not None
+        assert await fork.run("slack").rows("files") == []
+        await fork.reset()
+        [note] = await fork.run("slack").rows("files")
+        assert note["size"] == 19
+    finally:
+        await fork.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_loaded_task_resets_the_tenants_its_snapshot_seeded(
+    board: Path,
+) -> None:
+    task = Task({"trello": board}, tenants={"trello": ["team"]})
+    await task.start()
+    taken = await task.snapshot()
+    await task.stop()
+    fork = Task({"trello": board})
+    await fork.load(taken)
+    assert fork.settings("trello")["tenants"] == ["team"]
+    origin = fork.run("trello").origin
+    team = simworld.Run(origin, {"x-simworld-tenant": "team"}, fork.name)
+    try:
+        await team.remove_rows("workspaces")
+        await fork.reset()
+        [workspace] = await team.rows("workspaces")
+        assert workspace["id"] == "w1"
+    finally:
+        await team.close(drop=False)
+        await fork.stop()
+    assert fork.settings("trello")["tenants"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_snapshot_that_seeded_no_tenant_resets_the_tasks_own(
+    board: Path,
+) -> None:
+    sim = await asyncio.to_thread(process.sim_for, "trello")
+    bare = simworld.Run(sim.url, {}, "bare")
+    try:
+        assert await bare.rows("workspaces") == []
+        taken = await bare.snapshot()
+    finally:
+        await bare.close()
+    assert not any(tenant["seeded"] for tenant in taken["tenants"].values())
+    fork = Task({"trello": board})
+    await fork.load({"trello": taken})
+    try:
+        assert fork.settings("trello")["tenants"] is None
+        await fork.run("trello").add_rows(
+            {"workspaces": [{"id": "w9", "name": "loose"}]}
+        )
+        await fork.reset()
+        assert await fork.run("trello").rows("workspaces") == []
+    finally:
+        await fork.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_load_copies_each_runs_snapshot_when_it_is_called(
+    board: Path,
+) -> None:
+    task = Task({"trello": board}, tenants={"trello": ["team"]})
+    await task.start()
+    taken = await task.snapshot()
+    await task.stop()
+    fork = Task({"trello": board})
+    await fork.start()
+    try:
+        reading = asyncio.ensure_future(fork.snapshot())
+        await asyncio.sleep(0)
+        loading = asyncio.ensure_future(fork.load(taken))
+        await asyncio.sleep(0)
+        taken["trello"]["tenants"]["team"]["seeded"] = False
+        await reading
+        await loading
+        assert fork.settings("trello")["tenants"] == ["team"]
+    finally:
+        await fork.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_snapshot_waits_for_the_start_it_was_called_behind(
+    board: Path,
+) -> None:
+    task = Task({"trello": board})
+    starting = asyncio.ensure_future(task.start())
+    await asyncio.sleep(0)
+    try:
+        taken = await task.snapshot()
+        assert list(taken) == ["trello"]
+    finally:
+        await starting
+        await task.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_snapshot_that_is_not_the_tasks_is_refused(
+    board: Path,
+) -> None:
+    task = Task({"trello": board})
+    with pytest.raises(RuntimeError, match="is not started"):
+        await task.snapshot()
+    with pytest.raises(ValueError, match="trello; the snapshot is of slack"):
+        await task.load({"slack": {}})
+    with pytest.raises(ValueError, match="the snapshot is of no service"):
+        await task.load({})
+    with pytest.raises(TypeError, match="snapshot trello must be a dict"):
+        await task.load({"trello": None})  # type: ignore[dict-item]
+    with pytest.raises(RuntimeError, match="is not started"):
+        task.run("trello")
+
+
+@pytest.mark.asyncio
+async def test_a_task_that_fails_to_load_leaves_no_run(
+    board: Path, chat: Path
+) -> None:
+    task = Task({"trello": board, "slack": chat})
+    await task.start()
+    taken = await task.snapshot()
+    await task.stop()
+    services = ("trello", "slack")
+    sims = [await asyncio.to_thread(process.sim_for, s) for s in services]
+    idle = [await runs_on(sim.url) for sim in sims]
+    other = {**taken, "slack": {**taken["slack"], "schema": "0" * 64}}
+    fork = Task(task.worlds)
+    with pytest.raises(AssertionError, match="another slack schema"):
+        await fork.load(other)
+    assert [await runs_on(sim.url) for sim in sims] == idle
+    with pytest.raises(RuntimeError, match="is not started"):
+        fork.run("trello")
+
+
+@pytest.mark.asyncio
+async def test_a_started_task_loads_each_run_its_sim_takes(
+    board: Path, chat: Path
+) -> None:
+    task = Task({"trello": board, "slack": chat})
+    await task.start()
+    try:
+        taken = await task.snapshot()
+        await task.run("trello").remove_rows("workspaces")
+        await task.run("slack").remove_rows("files")
+        other = {**taken, "slack": {**taken["slack"], "schema": "0" * 64}}
+        with pytest.raises(AssertionError, match="another slack schema"):
+            await task.load(other)
+        [workspace] = await task.run("trello").rows("workspaces")
+        assert workspace["id"] == "w1"
+        assert await task.run("slack").rows("files") == []
+    finally:
+        await task.stop()

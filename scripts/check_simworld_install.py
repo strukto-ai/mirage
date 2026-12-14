@@ -56,16 +56,21 @@ writeFileSync(join(world, 'boards.jsonl'), plan)
 const task = new Task({ trello: world })
 await task.start()
 const run = task.run('trello')
+const taken = await task.snapshot()
 await run.changeRows('boards', { id: 'b1' }, { name: 'Roadmap' })
 const board = await run.call('GET', '/boards/b1')
+await task.load(taken)
+const loaded = await run.call('GET', '/boards/b1')
 await task.stop()
 if (board.name !== 'Roadmap') throw new Error(`the board is named ${board.name}`)
+if (loaded.name !== 'Plan') throw new Error(`the loaded board is named ${loaded.name}`)
 """
 
 TYPES_CHECK = """
 import { Run, Task, command, start } from '@struktoai/simworld/client'
 import type {
   ResetOptions,
+  RunSnapshot,
   Sim,
   StartOptions,
   TaskOptions,
@@ -89,9 +94,13 @@ const url: Promise<string> = starting.then((sim) => sim.url)
 const run = new Run('http://127.0.0.1:9', {})
 const rows: Promise<Record<string, unknown>[]> = run.rows('boards', where)
 const changed: Promise<number> = run.changeRows('boards', where, { name: 'Roadmap' })
+const kept: Promise<RunSnapshot> = run.snapshot()
+const put: Promise<void> = kept.then((snapshot) => run.load(snapshot))
+const taken: Promise<Record<string, RunSnapshot>> = task.snapshot()
+const loaded: Promise<void> = taken.then((snapshot) => task.load(snapshot))
 // @ts-expect-error a table is named by text, which only the package's own types say
 void run.rows(7)
-void [line, made, reloaded, stopped, url, rows, changed, begun, own, read]
+void [line, made, reloaded, stopped, url, rows, changed, begun, own, read, put, loaded]
 """
 
 PYTHON_CHECK = """
@@ -123,10 +132,14 @@ async def main() -> None:
     task = simworld.Task({"trello": world})
     await task.start()
     run = task.run("trello")
+    taken = await task.snapshot()
     await run.change_rows("boards", {"id": "b1"}, {"name": "Roadmap"})
     board = await run.call("GET", "/boards/b1")
+    await task.load(taken)
+    loaded = await run.call("GET", "/boards/b1")
     await task.stop()
     assert board["name"] == "Roadmap", board
+    assert loaded["name"] == "Plan", loaded
 
 
 asyncio.run(main())

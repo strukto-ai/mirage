@@ -382,10 +382,10 @@ async def test_a_snapshot_of_a_run_keeps_the_world_it_was_loaded_with(
         other = sim.run({}, "second")
         try:
             await run.reset(world=chat)
-            taken = await run.call("GET", "/_world/runs/first/snapshot")
+            taken = await run.snapshot()
             assert "fixture" not in taken
             assert set(taken["world"]["files"]) == {"blobs/note.txt"}
-            await other.call("POST", "/_world/runs/second/load", json=taken)
+            await other.load(taken)
             await other.remove_rows("files")
             await other.reset()
             [note] = await other.rows("files")
