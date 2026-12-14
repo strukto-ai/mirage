@@ -395,6 +395,54 @@ async def test_a_loaded_task_resets_the_tenants_its_snapshot_seeded(
 
 
 @pytest.mark.asyncio
+async def test_a_snapshot_that_seeded_no_tenant_resets_the_tasks_own(
+    board: Path,
+) -> None:
+    sim = await asyncio.to_thread(process.sim_for, "trello")
+    bare = simworld.Run(sim.url, {}, "bare")
+    try:
+        assert await bare.rows("workspaces") == []
+        taken = await bare.snapshot()
+    finally:
+        await bare.close()
+    assert not any(tenant["seeded"] for tenant in taken["tenants"].values())
+    fork = Task({"trello": board})
+    await fork.load({"trello": taken})
+    try:
+        assert fork.settings("trello")["tenants"] is None
+        await fork.run("trello").add_rows(
+            {"workspaces": [{"id": "w9", "name": "loose"}]}
+        )
+        await fork.reset()
+        assert await fork.run("trello").rows("workspaces") == []
+    finally:
+        await fork.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_load_copies_each_runs_snapshot_when_it_is_called(
+    board: Path,
+) -> None:
+    task = Task({"trello": board}, tenants={"trello": ["team"]})
+    await task.start()
+    taken = await task.snapshot()
+    await task.stop()
+    fork = Task({"trello": board})
+    await fork.start()
+    try:
+        reading = asyncio.ensure_future(fork.snapshot())
+        await asyncio.sleep(0)
+        loading = asyncio.ensure_future(fork.load(taken))
+        await asyncio.sleep(0)
+        taken["trello"]["tenants"]["team"]["seeded"] = False
+        await reading
+        await loading
+        assert fork.settings("trello")["tenants"] == ["team"]
+    finally:
+        await fork.stop()
+
+
+@pytest.mark.asyncio
 async def test_a_snapshot_waits_for_the_start_it_was_called_behind(
     board: Path,
 ) -> None:

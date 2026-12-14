@@ -285,6 +285,41 @@ async function tasks(): Promise<void> {
     )
     await team.close(false)
     await teamFork.stop()
+    const copied = new Task({ trello: join(root, 'trello') })
+    await copied.start()
+    const changing = structuredClone(teamTaken)
+    const ahead = copied.snapshot()
+    const behind = copied.load(changing)
+    for (const tenant of Object.values(changing.trello?.tenants ?? {})) tenant.seeded = false
+    await ahead
+    await behind
+    const copiedTeam = new Run(
+      copied.run('trello').origin,
+      { 'x-simworld-tenant': 'team' },
+      copied.name,
+    )
+    await copiedTeam.replaceRows({ workspaces: [] })
+    await copied.reset()
+    check(
+      "a load copies each run's snapshot when it is called",
+      (await copiedTeam.rows('workspaces')).length === 1,
+    )
+    await copiedTeam.close(false)
+    await copied.stop()
+    const bare = new Run(trello.url, {}, 'bare')
+    await bare.rows('workspaces')
+    const unseeded = await bare.snapshot()
+    await bare.close()
+    const fallback = new Task({ trello: join(root, 'trello') })
+    await fallback.load({ trello: unseeded })
+    await fallback.run('trello').addRows({ workspaces: [{ id: 'w9', name: 'loose' }] })
+    await fallback.reset()
+    check(
+      "a snapshot that seeded no tenant resets the task's own",
+      Object.values(unseeded.tenants).every((tenant) => !tenant.seeded) &&
+        (await fallback.run('trello').rows('workspaces')).length === 0,
+    )
+    await fallback.stop()
     const others = await loadRefusal(new Task({ trello: {} }), taken)
     check(
       'a snapshot of other services than the task has is refused',

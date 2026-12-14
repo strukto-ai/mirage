@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import copy
 import json
 import os
 import uuid
@@ -157,7 +158,9 @@ class Task:
 
     def remember(self, service: str, snapshot: dict[str, Any]) -> None:
         """Keep the tenants ``snapshot`` seeded as the ones a reset of
-        ``service``'s run seeds, the run having loaded it.
+        ``service``'s run seeds, the run having loaded it. A snapshot that
+        seeded none, of a run never given a world, leaves the task's own,
+        as a bare reset of that run would have seeded the service's.
 
         Args:
             service (str): the service.
@@ -269,17 +272,19 @@ class Task:
         for. A started task's runs are each replaced, every service
         settling before a failure is raised; a run whose sim refuses its
         snapshot keeps what it held. A snapshot of other services than
-        the task's is refused before anything changes. The services are
-        read when the call is made, so a change to ``snapshot`` while the
-        load waits its turn changes nothing. A run that loads is reset
-        from then on with the tenants its snapshot seeded, until
-        :meth:`stop`.
+        the task's is refused before anything changes. The snapshot is
+        copied when the call is made, so a change to it while the load
+        waits its turn changes nothing. A run that loads is reset from
+        then on with the tenants its snapshot seeded, or the task's own if
+        it seeded none, until :meth:`stop`.
 
         Args:
             snapshot (Mapping[str, dict[str, Any]]): what :meth:`snapshot`
                 answered, of this task or another with the same services.
         """
-        taken = dict(snapshot)
+        taken = {
+            service: copy.deepcopy(one) for service, one in snapshot.items()
+        }
         if set(taken) != set(self.worlds):
             raise ValueError(
                 f"task {self.name} has worlds for "

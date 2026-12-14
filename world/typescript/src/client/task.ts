@@ -148,7 +148,9 @@ export class Task {
   }
 
   // Keep the tenants `snapshot` seeded as the ones a reset of `service`'s run
-  // seeds, the run having loaded it.
+  // seeds, the run having loaded it. A snapshot that seeded none, of a run
+  // never given a world, leaves the task's own, as a bare reset of that run
+  // would have seeded the service's.
   private remember(service: string, snapshot: RunSnapshot): void {
     const seeded = Object.entries(snapshot.tenants)
       .flatMap(([name, tenant]) => (tenant.seeded ? [name] : []))
@@ -256,16 +258,19 @@ export class Task {
    * starting any sim this process runs none for. A started task's runs are
    * each replaced, every service settling before a failure is thrown; a run
    * whose sim refuses its snapshot keeps what it held. A snapshot of other
-   * services than the task's is refused before anything changes. The services
-   * are read when the call is made, so a change to `snapshot` while the load
-   * waits its turn changes nothing. A run that loads is reset from then on
-   * with the tenants its snapshot seeded, until `stop`.
+   * services than the task's is refused before anything changes. The snapshot
+   * is copied when the call is made, so a change to it while the load waits
+   * its turn changes nothing. A run that loads is reset from then on with the
+   * tenants its snapshot seeded, or the task's own if it seeded none, until
+   * `stop`.
    *
    * @param snapshot what `snapshot` answered, of this task or another with the
    *   same services.
    */
   async load(snapshot: Record<string, RunSnapshot>): Promise<void> {
-    const taken = new Map(Object.entries(snapshot))
+    const taken = new Map(
+      Object.entries(snapshot).map(([service, one]) => [service, structuredClone(one)]),
+    )
     const own = Object.keys(this.worlds).sort()
     const theirs = [...taken.keys()].sort()
     if (own.length !== theirs.length || own.some((service, i) => service !== theirs[i])) {
