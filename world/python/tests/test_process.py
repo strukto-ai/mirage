@@ -14,16 +14,36 @@
 
 import asyncio
 import json
+import socket
+import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import aiohttp
 import pytest
 import simworld
 from simworld import process
 from simworld.process import origin_of
+
+OWNER = """
+import asyncio
+
+import simworld
+
+
+async def main() -> None:
+    task = simworld.Task({"trello": {}})
+    await task.start()
+    print(task.run("trello").origin, flush=True)
+    await asyncio.sleep(600)
+
+
+asyncio.run(main())
+"""
 
 NOTE = {
     "id": "F1",
@@ -621,3 +641,36 @@ def test_a_sim_that_cannot_start_fails_with_its_status() -> None:
     with pytest.raises(RuntimeError, match="before it announced"):
         with simworld.serve("no-such-service"):
             pass
+
+
+def answers(origin: str) -> bool:
+    """Whether a server still listens at ``origin``.
+
+    Args:
+        origin (str): the server's origin.
+    """
+    at = urlsplit(origin)
+    try:
+        socket.create_connection((at.hostname, at.port), timeout=1).close()
+    except OSError:
+        return False
+    return True
+
+
+def test_a_sim_ends_when_the_process_that_started_it_is_killed() -> None:
+    owner = subprocess.Popen(
+        [sys.executable, "-c", OWNER], stdout=subprocess.PIPE, text=True
+    )
+    try:
+        assert owner.stdout is not None
+        origin = owner.stdout.readline().strip()
+    finally:
+        owner.kill()
+        owner.wait()
+        if owner.stdout is not None:
+            owner.stdout.close()
+    assert origin.startswith("http://"), origin
+    deadline = time.monotonic() + process.START_SECONDS
+    while answers(origin) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert not answers(origin), f"the sim at {origin} outlived its owner"

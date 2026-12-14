@@ -86,7 +86,7 @@ export { counted, readSchema, tablesOf } from './schema.ts'
 export type { Column, Link, Table } from './schema.ts'
 export { SEQ_FIELD, seedFixture } from './seed.ts'
 export type { SeedOptions } from './seed.ts'
-export { serve, start } from './serve.ts'
+export { serve, start, stopWithStdin } from './serve.ts'
 export type { StartOptions } from './serve.ts'
 export {
   BYTES,

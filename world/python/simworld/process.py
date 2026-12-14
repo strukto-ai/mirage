@@ -30,6 +30,7 @@ from simworld.constants import (
     NODE_ENV,
     START_SECONDS,
     STOP_SECONDS,
+    STOP_WITH_STDIN_ENV,
 )
 from simworld.run import Run
 
@@ -140,6 +141,8 @@ def end(
             process.wait()
     if reader is not None:
         reader.join(STOP_SECONDS)
+    if process.stdin is not None:
+        process.stdin.close()
     if process.stdout is not None:
         process.stdout.close()
 
@@ -247,7 +250,9 @@ def begin(
 
     A sim that exits before it announces fails at once, with its status;
     one still starting after ``START_SECONDS`` fails as slow, not as
-    missing.
+    missing. This process holds the sim's standard input, and the sim
+    stops when it closes, which the system does however this process
+    ends, a SIGKILL included.
     The wait is a thread that reads the line: Windows has no selector
     that waits on a pipe, and ``select()`` refuses a descriptor numbered
     1024 or more, which a caller holding thousands of them reaches.
@@ -262,9 +267,10 @@ def begin(
     process = subprocess.Popen(
         command(service, None, port, None, flags),
         cwd=program()[1],
+        stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
-        env={**os.environ, **(env or {})},
+        env={**os.environ, **(env or {}), STOP_WITH_STDIN_ENV: "1"},
     )
     assert process.stdout is not None
     out = process.stdout

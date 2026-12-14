@@ -12,9 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { PACKAGE, SRC } from '../paths.ts'
 import { begin, simFor, start } from './process.ts'
 import { Task } from './task.ts'
 import { documentOf } from './world.ts'
@@ -295,9 +298,60 @@ async function readsEveryName(): Promise<void> {
   }
 }
 
+// Whether a server still answers at `origin`.
+async function answers(origin: string): Promise<boolean> {
+  try {
+    await fetch(`${origin}/_world/health`)
+    return true
+  } catch {
+    return false
+  }
+}
+
+// A sim ends with the process that started it, however that process ends: it
+// holds the sim's standard input, which the system closes even on a SIGKILL.
+async function endsWithItsOwner(): Promise<void> {
+  const dir = await mkdtemp(join(tmpdir(), 'simworld-owner-'))
+  try {
+    const script = join(dir, 'owner.mts')
+    await writeFile(
+      script,
+      [
+        `import { Task } from ${JSON.stringify(join(SRC, 'client', 'task.ts'))}`,
+        'const task = new Task({ trello: {} })',
+        'await task.start()',
+        "process.stdout.write(`${task.run('trello').origin}\\n`)",
+        'setInterval(() => {}, 1000)',
+      ].join('\n'),
+    )
+    const owner = spawn(process.execPath, ['--import', 'tsx', script], {
+      cwd: PACKAGE,
+      stdio: ['ignore', 'pipe', 'inherit'],
+    })
+    const origin = await new Promise<string>((ok, bad) => {
+      let said = ''
+      owner.stdout.setEncoding('utf8')
+      owner.stdout.on('data', (chunk: string) => {
+        said += chunk
+        if (said.includes('\n')) ok(said.slice(0, said.indexOf('\n')))
+      })
+      owner.once('exit', () => {
+        bad(new Error(`the owner exited before it said its sim's origin: ${said}`))
+      })
+    })
+    owner.kill('SIGKILL')
+    const deadline = Date.now() + 20_000
+    while ((await answers(origin)) && Date.now() < deadline) await delay(100)
+    check('a sim ends when the process that started it is killed', !(await answers(origin)), origin)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
 await starts()
 await passesItsOptions()
 await failures()
 await readsEveryName()
 await tasks()
+await endsWithItsOwner()
 process.stdout.write(`client selftest: ${String(checks)} checks passed\n`)

@@ -201,14 +201,17 @@ own disk. A service this process runs no sim for gets one then, which later
 tasks share and which ends when the process exits. `run(service)` is the
 task's run on that sim, and its `url` is where the service's client points.
 `reset` puts every world back, and `stop` drops the task's runs and leaves
-the sims serving other tasks.
+the sims serving other tasks. A task's `start`, `reset` and `stop` take
+turns, so one called while another runs waits for it.
 
 A sim is one server, and knows nothing of tasks. `start` starts one, empty,
 and answers it once it listens: `url` is its origin, `service` its service,
 `run` makes a run of it and `stop` ends it. A task runs on a sim started
 this way, so start one to choose its port or flags. `serve` is the same sim
 as a `with` block, for a caller with no running loop, such as a pytest
-fixture.
+fixture. A sim a client starts never outlives the process that started it,
+however that process ends: the client holds the sim's standard input, and
+`SIMWORLD_STOP_WITH_STDIN=1` makes `serve` stop once that input closes.
 
 A `Run` is one run of a sim, a world of its own: `reset` (with `world=`, a
 folder or rows; with nothing, the run's world again), `replace_rows` and

@@ -25,6 +25,8 @@ import { Run } from './run.ts'
 export const RUN_TOKEN_ENV = 'SIMWORLD_RUN_TOKEN_PATTERN'
 /** A bearer token that names its run and tenant (`runToken`). */
 export const RUN_TOKENS = '^run:(?<run>[^:]+):(?<tenant>[^:]+)$'
+// What tells a sim to stop once its standard input closes (`stopWithStdin`).
+const STOP_WITH_STDIN_ENV = 'SIMWORLD_STOP_WITH_STDIN'
 // The seconds a sim has to announce its origin, and to end once it is asked.
 const START_SECONDS = 20
 const STOP_SECONDS = 5
@@ -213,10 +215,12 @@ export async function begin(
   seconds = START_SECONDS,
   holds = true,
 ): Promise<Sim> {
+  // This process holds the sim's standard input, and the sim stops when it
+  // closes, which the system does however this process ends.
   const child = spawn(program, args, {
     cwd: BUILT ? undefined : PACKAGE,
-    env: { ...process.env, ...env },
-    stdio: ['ignore', 'pipe', 'inherit'],
+    env: { ...process.env, ...env, [STOP_WITH_STDIN_ENV]: '1' },
+    stdio: ['pipe', 'pipe', 'inherit'],
   })
   let limit: NodeJS.Timeout | undefined
   try {
@@ -249,6 +253,7 @@ export async function begin(
     child.stdout.resume()
     if (!holds) {
       child.unref()
+      ;(child.stdin as Socket).unref()
       ;(child.stdout as Socket).unref()
     }
     const sim = new Sim(service, origin, child)

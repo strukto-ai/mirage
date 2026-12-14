@@ -136,13 +136,11 @@ export async function applyReset(
   // the key below. An existing run still clears and reseeds, since replacing
   // its file would destroy the tenants this reset did not name.
   const fresh = !pool.has(req.run)
-  // `onSeeded` is how the caller marks progress, and the template build passes
-  // none: it seeds a THROWAWAY database, so marking this run's tenants there
-  // would claim a world that the copy has not made yet.
+  // Seeds no run state: the template build seeds a THROWAWAY database, so the
+  // caller marks the run's tenants once the seed has landed in the run.
   const seedInto = async (
     sql: DatabaseSync,
     beside: ReadonlyMap<string, Buffer>,
-    onSeeded?: (tenant: string) => void,
   ): Promise<SeedReport[]> => {
     const out: SeedReport[] = []
     for (const tenant of req.tenants) {
@@ -159,7 +157,6 @@ export async function applyReset(
         files: beside,
       })
       out.push({ tenant, rows })
-      onSeeded?.(tenant)
     }
     return out
   }
@@ -191,14 +188,25 @@ export async function applyReset(
   const beside = files()
   const sql = scoped ? pool.sql(req.run) : await pool.recreate(req.run)
   try {
-    if (scoped) clearTenants(sql, req.tenants)
+    // The clear, the seed and the sim's own step on it are one transaction,
+    // so a world the seed or the sim refuses leaves the run's rows as they
+    // were, and its tenants' clocks and marks with them: those change only
+    // once the seed has landed. The seed's own transaction joins this one.
+    if (scoped) sql.exec('BEGIN')
+    let seeded: SeedReport[]
+    try {
+      if (scoped) clearTenants(sql, req.tenants)
+      seeded = await seedInto(sql, beside)
+      if (scoped) sql.exec('COMMIT')
+    } catch (err: unknown) {
+      if (sql.isTransaction) sql.exec('ROLLBACK')
+      throw err
+    }
     const st = state(req.run)
-    for (const tenant of req.tenants) st.reset(tenant, req.epoch)
-    // Marked per tenant as each one finishes, not after the loop: a later
-    // tenant throwing must not unmark the ones already seeded.
-    const seeded = await seedInto(sql, beside, (tenant) => {
+    for (const tenant of req.tenants) {
+      st.reset(tenant, req.epoch)
       st.markSeeded(tenant)
-    })
+    }
     return {
       ok: true,
       run: req.run,
@@ -208,9 +216,10 @@ export async function applyReset(
       seeded,
     }
   } finally {
-    // In a `finally`, because a reseed that throws has ALREADY cleared the
-    // rows, and after the seed rather than beside the clear, because a read
-    // does not join this queue and could cache the half-cleared world.
+    // In a `finally`, because a reseed that throws may have changed what a
+    // sim caches (a recreated file has no rollback), and after the seed rather
+    // than beside the clear, because a read does not join this queue and could
+    // cache the half-cleared world.
     // Reported rather than propagated: a throw here would replace the seed's
     // own exception on its way to the 500 envelope.
     try {

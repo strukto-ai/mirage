@@ -202,12 +202,16 @@ export class Task {
 
   /**
    * Put each service's run back to the task's world. Each sim kept the world
-   * it was given, so nothing is read again.
+   * it was given, so nothing is read again. Every service's reset settles
+   * before a failure is thrown.
    */
   reset(): Promise<void> {
     return this.inTurn(async () => {
       if (this.runs.size === 0) throw new Error(`task ${this.name} is not started`)
-      await Promise.all([...this.runs].map(([service, run]) => run.reset(this.settings(service))))
+      const done = await Promise.allSettled(
+        [...this.runs].map(([service, run]) => run.reset(this.settings(service))),
+      )
+      for (const each of done) if (each.status === 'rejected') throw each.reason
     })
   }
 

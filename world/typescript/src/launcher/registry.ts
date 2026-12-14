@@ -24,6 +24,7 @@ import {
   parsePort,
   serve,
   start,
+  stopWithStdin,
 } from '../engine/index.ts'
 import type { Announce, Sim, JsonValue } from '../engine/index.ts'
 import { SimworldError } from '../engine/errors.ts'
@@ -152,13 +153,17 @@ const REGISTRY: Record<string, () => Promise<Service>> = {
           extras: {},
         })
         for (const a of started.announces) emit(a)
+        let ending = false
         const bye = (): void => {
+          if (ending) return
+          ending = true
           void started.close().then(() => {
             process.exit(0)
           })
         }
         process.on('SIGINT', bye)
         process.on('SIGTERM', bye)
+        stopWithStdin(bye)
       },
     }
   },

@@ -216,16 +216,21 @@ class Task:
 
     async def reset(self) -> None:
         """Put each service's run back to the task's world. Each sim kept
-        the world it was given, so nothing is read again."""
+        the world it was given, so nothing is read again. Every service's
+        reset settles before a failure is raised."""
         async with self.lock:
             if not self.runs:
                 raise RuntimeError(f"task {self.name} is not started")
-            await asyncio.gather(
+            done = await asyncio.gather(
                 *(
                     run.reset(**self.settings(service))
                     for service, run in self.runs.items()
-                )
+                ),
+                return_exceptions=True,
             )
+        for result in done:
+            if isinstance(result, BaseException):
+                raise result
 
     async def stop(self) -> None:
         """Drop the task's runs. The sims go on serving other tasks."""

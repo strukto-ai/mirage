@@ -66,6 +66,7 @@ export async function runWorldTests(): Promise<void> {
         seen.push(
           Object.fromEntries([...written.files].map(([path, bytes]) => [path, bytes.toString()])),
         )
+        if (written.files.has('refuse.txt')) throw new SeedError('a world holding refuse.txt')
       },
     },
     { fixtureRoot: root },
@@ -149,6 +150,16 @@ export async function runWorldTests(): Promise<void> {
     const looping = await reset('a', { fixture: 'looped' })
     assert.equal(looping.status, 400, 'a named world whose files cannot be read is refused')
     assert.deepEqual(await titles('a'), ['fig'], 'before the run loses the rows it held')
+    const unseeded = await reset('a', {
+      world: { tables: { boards: [{ id: 'brd_1', name: 'Roadmap' }], cards: [{ id: 'crd_x' }] } },
+    })
+    assert.equal(unseeded.status, 400, 'a world the seed refuses is refused')
+    assert.deepEqual(await titles('a'), ['fig'], 'and the run keeps the rows it held')
+    const unwanted = await reset('a', { world: world('kiwi', { 'refuse.txt': base64('no') }) })
+    assert.equal(unwanted.status, 400, 'a world the sim refuses after its rows are in is refused')
+    assert.deepEqual(await titles('a'), ['fig'], 'and its rows are taken back')
+    const titled = await fetch(`${endpoint}/_run/a/boards/brd_1/cards`)
+    assert.equal(titled.status, 200, 'and the run still serves its tenant')
     process.stdout.write('  ok   a reset carrying its world, and its files\n')
   } finally {
     await started.close()
