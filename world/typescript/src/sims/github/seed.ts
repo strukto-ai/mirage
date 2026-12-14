@@ -44,8 +44,10 @@ async function loadTree(
   await addBranch(db, tenant, repo.fullName, branch)
   let seq = 0
   let subs = 0
-  for (const rel of filesUnder(files, repo.sourceDir).sort()) {
-    const data = files.get(`${repo.sourceDir}/${rel}`) ?? Buffer.alloc(0)
+  const tree = [...filesUnder(files, repo.sourceDir)].sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  )
+  for (const [rel, data] of tree) {
     if (rel === SUBMODULES) {
       const lines = data.toString('utf8').split('\n')
       for (const line of lines) {

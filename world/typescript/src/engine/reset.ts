@@ -123,7 +123,9 @@ export async function applyReset(
     checkPin(service, 'the world', req.world.files.get(SCHEMA_PIN)?.toString('utf8'), schema)
   }
   // The files beside the tables, read only when a seed runs: a reset that
-  // copies a seeded template reads none of a named world's.
+  // copies a seeded template reads none of a named world's. A reset of an
+  // existing run reads them before it deletes anything, as it reads the
+  // tables.
   const files = (): ReadonlyMap<string, Buffer> =>
     req.world?.files ?? filesIn(fixturePath(service, named, fixtureRoot))
   const scoped = sim.config.tenantKind !== 'none'
@@ -139,10 +141,10 @@ export async function applyReset(
   // would claim a world that the copy has not made yet.
   const seedInto = async (
     sql: DatabaseSync,
+    beside: ReadonlyMap<string, Buffer>,
     onSeeded?: (tenant: string) => void,
   ): Promise<SeedReport[]> => {
     const out: SeedReport[] = []
-    const beside = files()
     for (const tenant of req.tenants) {
       const rows = seedFixture(sql, tables, {
         tenant,
@@ -162,7 +164,9 @@ export async function applyReset(
     return out
   }
   if (scoped && fresh) {
-    const { sql, rows } = await pool.sqlFromSeeded(req.run, templateKey(req), seedInto)
+    const { sql, rows } = await pool.sqlFromSeeded(req.run, templateKey(req), (template) =>
+      seedInto(template, files()),
+    )
     const st = state(req.run)
     // Marked right after the copy, because the copy IS the seed here. Reached
     // only once sqlFromSeeded has resolved, so a template build that threw
@@ -184,6 +188,7 @@ export async function applyReset(
       seeded: rows,
     }
   }
+  const beside = files()
   const sql = scoped ? pool.sql(req.run) : await pool.recreate(req.run)
   try {
     if (scoped) clearTenants(sql, req.tenants)
@@ -191,7 +196,7 @@ export async function applyReset(
     for (const tenant of req.tenants) st.reset(tenant, req.epoch)
     // Marked per tenant as each one finishes, not after the loop: a later
     // tenant throwing must not unmark the ones already seeded.
-    const seeded = await seedInto(sql, (tenant) => {
+    const seeded = await seedInto(sql, beside, (tenant) => {
       st.markSeeded(tenant)
     })
     return {

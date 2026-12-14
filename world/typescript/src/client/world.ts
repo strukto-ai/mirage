@@ -38,10 +38,11 @@ async function tableRows(path: string): Promise<JsonValue[]> {
 // The world in the folder `dir`: its top-level `.jsonl` files are its tables,
 // and every other file in it goes beside them by its path inside the folder.
 // A folder a link names is read as if it sat there; a link back into a folder
-// being read is refused.
+// being read is refused. Built from entries, so a table or file named
+// `__proto__` is a key like any other rather than the object's prototype.
 async function readWorld(dir: string): Promise<WorldDocument> {
-  const tables: Record<string, JsonValue[]> = {}
-  const files: Record<string, string> = {}
+  const tables: [string, JsonValue[]][] = []
+  const files: [string, string][] = []
   const walk = async (folder: string, prefix: string, above: string[]): Promise<void> => {
     const real = await realpath(folder)
     if (above.includes(real)) throw new Error(`world folder ${folder} links back into ${real}`)
@@ -50,12 +51,12 @@ async function readWorld(dir: string): Promise<WorldDocument> {
       const inside = prefix === '' ? name : `${prefix}/${name}`
       if ((await stat(path)).isDirectory()) await walk(path, inside, [...above, real])
       else if (prefix === '' && name.endsWith(TABLE_SUFFIX)) {
-        tables[name.slice(0, -TABLE_SUFFIX.length)] = await tableRows(path)
-      } else files[inside] = (await readFile(path)).toString('base64')
+        tables.push([name.slice(0, -TABLE_SUFFIX.length), await tableRows(path)])
+      } else files.push([inside, (await readFile(path)).toString('base64')])
     }
   }
   await walk(dir, '', [])
-  return { tables, files }
+  return { tables: Object.fromEntries(tables), files: Object.fromEntries(files) }
 }
 
 /**

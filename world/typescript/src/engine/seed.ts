@@ -51,7 +51,7 @@ export function rootTable(
   key: string,
   roots: Record<string, string>,
 ): Table {
-  const override = roots[key]
+  const override = Object.hasOwn(roots, key) ? roots[key] : undefined
   if (override !== undefined) {
     const named = tables.find((t) => t.name === override)
     if (named === undefined) throw new SeedError(`no table ${override} in schema`)

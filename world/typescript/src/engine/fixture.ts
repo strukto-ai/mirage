@@ -168,19 +168,21 @@ function bySegments(a: string, b: string): number {
 }
 
 /**
- * The files under the folder `dir` of a world, as paths relative to it, each
- * folder's entries in name order. A world with no file there is refused, so a
- * row naming a folder that is not in its world fails the seed rather than
- * loading nothing.
+ * The files under the folder `dir` of a world, by their paths relative to it,
+ * each folder's entries in name order. A caller takes the bytes from here
+ * rather than joining `dir` to a path again, so a `dir` written with a
+ * trailing slash names the same files. A world with no file there is refused,
+ * so a row naming a folder that is not in its world fails the seed rather
+ * than loading nothing.
  */
-export function filesUnder(files: ReadonlyMap<string, Buffer>, dir: string): string[] {
+export function filesUnder(files: ReadonlyMap<string, Buffer>, dir: string): Map<string, Buffer> {
   const prefix = `${dir.replace(/\/+$/, '')}/`
-  const under = [...files.keys()]
-    .filter((path) => path.startsWith(prefix))
-    .map((path) => path.slice(prefix.length))
-    .sort(bySegments)
+  const under = [...files]
+    .filter(([path]) => path.startsWith(prefix))
+    .map(([path, bytes]): [string, Buffer] => [path.slice(prefix.length), bytes])
+    .sort(([a], [b]) => bySegments(a, b))
   if (under.length === 0) throw new SeedError(`the world has no folder ${dir}`)
-  return under
+  return new Map(under)
 }
 
 function isObject(v: JsonValue | undefined): v is Record<string, JsonValue> {
@@ -209,11 +211,13 @@ export function worldOf(raw: JsonValue | undefined): World {
     throw new FixtureError(`a world has tables and files, not ${unknown.sort().join(', ')}`)
   }
   if (!isObject(raw.tables)) throw new FixtureError('a world tables must be a JSON object')
-  const tables: Record<string, JsonValue[]> = {}
-  for (const [table, rows] of Object.entries(raw.tables)) {
+  // From entries rather than by assignment, so a table named `__proto__`
+  // reaches the seed as a table it does not know instead of vanishing.
+  const listed = Object.entries(raw.tables)
+  for (const [table, rows] of listed) {
     if (!Array.isArray(rows)) throw new FixtureError(`a world table ${table} must be a list`)
-    tables[table] = rows
   }
+  const tables = Object.fromEntries(listed) as Record<string, JsonValue[]>
   const given = raw.files ?? {}
   if (!isObject(given)) throw new FixtureError('a world files must be a JSON object')
   const files = new Map<string, Buffer>()
@@ -229,9 +233,8 @@ export function worldOf(raw: JsonValue | undefined): World {
 
 // The document `worldOf` takes, for a world kept to be carried again.
 export function documentOf(world: World): JsonValue {
-  const files: Record<string, JsonValue> = {}
-  for (const [path, bytes] of world.files) files[path] = bytes.toString('base64')
-  return { tables: world.tables, files }
+  const files = [...world.files].map(([path, bytes]) => [path, bytes.toString('base64')])
+  return { tables: world.tables, files: Object.fromEntries(files) as Record<string, JsonValue> }
 }
 
 // A world written as `loadFixture` reads it: a file per table, a row a line.

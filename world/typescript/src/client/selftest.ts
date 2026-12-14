@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { begin, start } from './process.ts'
 import { Task } from './task.ts'
+import { documentOf } from './world.ts'
 
 // What a caller gets from `start`: a sim that answers until its `stop`, and a
 // failure that says why for one that never announced. And what a task gets
@@ -216,8 +217,28 @@ async function tasks(): Promise<void> {
   }
 }
 
+// A file named `__proto__` is one of the world's files like any other, kept
+// as a key of its own rather than taken for the object's prototype.
+async function readsEveryName(): Promise<void> {
+  const root = await mkdtemp(join(tmpdir(), 'simworld-names-'))
+  try {
+    await writeFile(join(root, '__proto__'), 'kept')
+    await writeFile(join(root, 'workspaces.jsonl'), jsonl({ id: 'w1', name: 'team' }))
+    const { files } = await documentOf(root)
+    check(
+      'a file named __proto__ goes with its world',
+      Object.keys(files).join() === '__proto__' &&
+        Object.getOwnPropertyDescriptor(files, '__proto__')?.value === 'a2VwdA==',
+      JSON.stringify(files),
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}
+
 await starts()
 await passesItsOptions()
 await failures()
+await readsEveryName()
 await tasks()
 process.stdout.write(`client selftest: ${String(checks)} checks passed\n`)

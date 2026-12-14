@@ -29,7 +29,7 @@ def table_rows(path: Path) -> list[Any]:
         path (Path): the table's file.
     """
     rows: list[Any] = []
-    for at, line in enumerate(path.read_text().split("\n"), 1):
+    for at, line in enumerate(path.read_text(encoding="utf-8").split("\n"), 1):
         if not line.strip():
             continue
         try:

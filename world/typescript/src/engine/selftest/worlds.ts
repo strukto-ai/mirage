@@ -38,8 +38,13 @@ export async function runWorldTests(): Promise<void> {
     ['top/a/b', Buffer.alloc(0)],
     ['other.txt', Buffer.alloc(0)],
   ])
-  assert.deepEqual(filesUnder(under, 'top'), ['a/b', 'a.txt', 'tree/z'], 'a folder before a name')
-  assert.deepEqual(filesUnder(under, 'top/tree/'), ['z'])
+  assert.deepEqual(
+    [...filesUnder(under, 'top').keys()],
+    ['a/b', 'a.txt', 'tree/z'],
+    'a folder before a name',
+  )
+  const slashed = filesUnder(new Map([['top/tree/z', Buffer.from('zed')]]), 'top/tree/')
+  assert.deepEqual([...slashed], [['z', Buffer.from('zed')]], 'a trailing slash keeps the bytes')
   assert.throws(() => filesUnder(under, 'gone'), SeedError, 'a folder its world has not')
 
   const root = mkdtempSync(join(tmpdir(), 'simworld-worlds-'))
@@ -48,6 +53,11 @@ export async function runWorldTests(): Promise<void> {
   writeFileSync(join(root, 'corpus', 'deep', 'note.txt'), 'linked')
   symlinkSync('../../corpus', join(root, 'selftest', 'v1', 'shared'))
   writeFileSync(join(root, 'selftest', 'v1', 'readme.md'), 'beside')
+  const looped = join(root, 'selftest', 'looped')
+  mkdirSync(looped)
+  writeFileSync(join(looped, 'boards.jsonl'), '{"id": "brd_1", "name": "Roadmap"}\n')
+  writeFileSync(join(looped, 'cards.jsonl'), '{"id": "crd_9", "boardId": "brd_1", "title": "x"}\n')
+  symlinkSync('.', join(looped, 'again'))
   const seen: Record<string, string>[] = []
   const started = await start(
     {
@@ -131,6 +141,14 @@ export async function runWorldTests(): Promise<void> {
       { world: { tables: { cards: [{ id: 'crd_x', title: 'no board' }] } } },
       'leaves out boardId',
     )
+    await refused(
+      { world: JSON.parse('{"tables": {"__proto__": []}}') as JsonValue },
+      'fixture key __proto__ names no table',
+    )
+
+    const looping = await reset('a', { fixture: 'looped' })
+    assert.equal(looping.status, 400, 'a named world whose files cannot be read is refused')
+    assert.deepEqual(await titles('a'), ['fig'], 'before the run loses the rows it held')
     process.stdout.write('  ok   a reset carrying its world, and its files\n')
   } finally {
     await started.close()

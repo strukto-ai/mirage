@@ -76,8 +76,7 @@ export const hfHubSim: Sim = {
         head.sha,
       )
       const when = commit?.createdAt ?? repo.createdAt
-      for (const path of filesUnder(files, repo.sourceDir)) {
-        const content = files.get(`${repo.sourceDir}/${path}`) ?? Buffer.alloc(0)
+      for (const [path, content] of filesUnder(files, repo.sourceDir)) {
         insert(sql, 'HfBlob', {
           tenant,
           repo: key,
