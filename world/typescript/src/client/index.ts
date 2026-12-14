@@ -14,7 +14,7 @@
 
 export type { JsonValue } from '../engine/types.ts'
 export { PACKAGE } from '../paths.ts'
-export { RUN_TOKENS, RUN_TOKEN_ENV, command } from './process.ts'
-export type { CommandOptions } from './process.ts'
+export { RUN_TOKENS, RUN_TOKEN_ENV, Sim, command, start } from './process.ts'
+export type { CommandOptions, StartOptions } from './process.ts'
 export { Run, runToken } from './run.ts'
 export type { Where } from './run.ts'

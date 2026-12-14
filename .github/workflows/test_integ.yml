@@ -2949,6 +2949,14 @@ jobs:
         working-directory: world/typescript
         run: pnpm run selftest launcher --fixture-root ../../integ/fixtures --config ../../integ/ci/fakes.json
 
+      # The client's `start` is how a TypeScript caller runs a fake as a
+      # process. Mirage's own tests start theirs another way (one detached
+      # fake shared by every test file), so nothing else reaches what it says
+      # for a fake that exits, says nothing or says something else first.
+      - name: Assert the client's start (a fake that answers, stops, never announces)
+        working-directory: world/typescript
+        run: pnpm run selftest client
+
       # Every "verified by integ" claim rests on the runner failing when it
       # tests nothing, so assert the gates themselves in this required job.
       # Setup installs both the Python venv and the prebuilt TypeScript dist

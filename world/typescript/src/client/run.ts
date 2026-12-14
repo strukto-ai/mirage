@@ -67,7 +67,7 @@ export class Run {
   private readonly stop = new AbortController()
 
   /**
-   * @param origin the sim's origin, as `serve` answers it.
+   * @param origin the sim's origin, a started sim's `url`.
    * @param headers what selects the tenant, as the client under test sends it.
    * @param name the run's name, for a token that must carry it (`runToken`);
    *   a fresh one when left out.
