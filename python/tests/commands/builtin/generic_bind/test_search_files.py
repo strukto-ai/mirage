@@ -212,24 +212,20 @@ class IndexedSQLiteVFS(SQLiteVFS):
                         remaining -= size
                     else:
                         content = None
-                    info: FileStat | None = _file_stat(key, size)
-                    if key == "a":
-                        if self.metadata == "unknown":
-                            info = _file_stat(key, None)
-                        elif self.metadata in ("opaque", "opaque_revision"):
-                            info.extra["id"] = b"document-a"
-                            if self.metadata == "opaque_revision":
-                                info = replace(info, revision="v1")
-                        elif self.metadata == "omitted":
-                            info = None
-                        elif (
-                            self.metadata == "partial" and content is not None
-                        ):
-                            content = content[:2]
+                    metadata = self.metadata if key == "a" else "known"
+                    info = _file_stat(
+                        key, None if metadata == "unknown" else size
+                    )
+                    if metadata in ("opaque", "opaque_revision"):
+                        info.extra["id"] = b"document-a"
+                        if metadata == "opaque_revision":
+                            info = replace(info, revision="v1")
+                    if metadata == "partial" and content is not None:
+                        content = content[:2]
                     self.yielded.append(key)
                     yield FileEntry(
                         path=mounted_path(scope, f"/{key}"),
-                        stat=info,
+                        stat=None if metadata == "omitted" else info,
                         content=content,
                     )
         finally:
@@ -368,18 +364,30 @@ async def test_decline_falls_back_to_legacy_but_empty_results_do_not() -> None:
     )
     [(_, terms, _, _)] = db.searches
     assert terms == ("transcript", "reconciliation")
-    assert db.legacy == ["tran", "reco"]
+    assert db.legacy == ["cript", "reconciliation"]
     assert db.selects.count(FIXTURE["rankSql"]) == len(db.legacy)
-
-    folded = IndexedSQLiteVFS(decline=True)
-    command = "rg -il needles /db"
-    assert await _shell(folded, command) == ("/db/other\n", "", 0)
-    assert not folded.legacy and "other" in folded.reads
 
     empty = IndexedSQLiteVFS()
     assert await _shell(empty, "grep -rin absent /db") == ("", "", 1)
     assert empty.selects == [FIXTURE["rankSql"]]
     assert not empty.legacy and not empty.listings and not empty.reads
+
+
+@pytest.mark.parametrize(
+    "term, hint, reads",
+    [
+        ("needles", "needle", ["other"]),
+        ("kit", "it", ["a", "child/b", "other"]),
+    ],
+)
+async def test_declined_search_keeps_unicode_matches(
+    term: str, hint: str, reads: list[str]
+) -> None:
+    db = IndexedSQLiteVFS(decline=True)
+    assert await _shell(db, f"rg -il {term} /db") == ("/db/other\n", "", 0)
+    assert db.searches == [("/db", (term,), True, False)]
+    assert db.legacy == [hint]
+    assert db.reads == reads
 
 
 async def test_search_bounds_candidate_metadata_across_scopes() -> None:

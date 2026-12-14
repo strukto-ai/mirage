@@ -353,18 +353,24 @@ describe('grouped search through Workspace.shell', () => {
     expect(db.searches).toHaveLength(1)
     const terms = db.searches[0]?.[1] ?? []
     expect(terms).toEqual(['transcript', 'reconciliation'])
-    expect(db.legacy).toEqual(['tran', 'reco'])
+    expect(db.legacy).toEqual(['cript', 'reconciliation'])
     expect(db.selects.filter((sql) => sql === FIXTURE.rankSql)).toHaveLength(db.legacy.length)
-
-    const folded = new IndexedSQLiteVFS({ decline: true })
-    expect(await shell(folded, 'rg -il needles /db')).toEqual(['/db/other\n', '', 0])
-    expect(folded.legacy).toEqual([])
-    expect(folded.reads).toContain('other')
 
     const empty = new IndexedSQLiteVFS()
     expect(await shell(empty, 'grep -rin absent /db')).toEqual(['', '', 1])
     expect(empty.selects).toEqual([FIXTURE.rankSql])
     expect([empty.legacy, empty.listings, empty.reads]).toEqual([[], [], []])
+  })
+
+  it.each([
+    { term: 'needles', hint: 'needle', reads: ['other'] },
+    { term: 'kit', hint: 'it', reads: ['a', 'child/b', 'other'] },
+  ])('keeps Unicode matches when grouped search declines $term', async ({ term, hint, reads }) => {
+    const db = new IndexedSQLiteVFS({ decline: true })
+    expect(await shell(db, `rg -il ${term} /db`)).toEqual(['/db/other\n', '', 0])
+    expect(db.searches).toEqual([['/db', [term], true, false]])
+    expect(db.legacy).toEqual([hint])
+    expect(db.reads).toEqual(reads)
   })
 
   it('closes a failed cursor without publishing or retrying hits', async () => {
