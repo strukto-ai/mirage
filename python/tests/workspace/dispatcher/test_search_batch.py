@@ -161,6 +161,22 @@ async def test_search_batch_filters_scope_owner_and_visibility():
 
 
 @pytest.mark.asyncio
+async def test_search_stops_pruning_when_visibility_changes() -> None:
+    ws = Workspace({"/db": IndexedRAM([hit("/db/a", "a")])})
+    session = SessionState(session_id="search")
+    token = set_current_session(session)
+    try:
+        batch = await search(ws, "/db")
+        assert batch.covers_tree
+        session.visibility = Visibility(paths=HiddenPaths(paths=("/db/a",)))
+        assert not batch.covers_tree
+        assert await batch.read(PathSpec.from_str_path("/db/a")) is None
+    finally:
+        reset_caller(token)
+        await ws.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("command", ["rg", "grep -r"])
 async def test_search_observes_writes_during_candidate_collection(
     command: str,

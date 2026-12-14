@@ -798,6 +798,7 @@ async def search_inputs(
         return SearchInputs(files, read, listing=pruned)
 
     drops_mark = isinstance(f, RgFlags) and f.encoding != "none"
+    needs_size = isinstance(f, RgFlags) and f.max_filesize is not None
     named = {p.virtual for p in paths} - {p.virtual for p in dirs}
     missed_scopes = [d for d in dirs if d.virtual not in batches]
     misses = (
@@ -835,7 +836,10 @@ async def search_inputs(
         if batch is None or path.virtual not in batch.paths:
             return None
         await budget.run()
-        return await batch.stat(path)
+        row = await batch.stat(path)
+        if needs_size and row is not None and row.size is None:
+            return None
+        return row
 
     async def narrowed(path: PathSpec) -> ByteSource | None:
         if _linked(links, path.virtual):

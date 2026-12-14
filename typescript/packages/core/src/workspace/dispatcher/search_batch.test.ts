@@ -144,6 +144,22 @@ it('filters grouped candidate names through scope, mount ownership and visibilit
   }
 })
 
+it('stops pruning when visibility changes after candidate collection', async () => {
+  const ws = new Workspace({ '/db': new IndexedRAM([hit('/db/a', 'a')]) })
+  const session = new SessionState({ sessionId: 'search' })
+  try {
+    await setCurrentSession(session, async () => {
+      const batch = await search(ws, '/db')
+      expect(batch.coversTree).toBe(true)
+      session.visibility = { ...session.visibility, paths: { paths: ['/db/a'] } }
+      expect(batch.coversTree).toBe(false)
+      await expect(batch.read(PathSpec.fromStrPath('/db/a'))).resolves.toBeNull()
+    })
+  } finally {
+    await ws.close()
+  }
+})
+
 it.each(['rg', 'grep -r'])('%s observes writes during candidate collection', async (command) => {
   const mount = new IndexedRAM([hit('/db/a', 'a', 'apple OLD\n')])
   mount.store.files.set('/a', encode('apple OLD\n'))

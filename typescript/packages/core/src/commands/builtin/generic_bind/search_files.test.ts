@@ -320,6 +320,18 @@ describe('grouped search through Workspace.shell', () => {
     },
   )
 
+  it.each([1024, 0])(
+    'checks unknown candidate sizes for --max-filesize with inline cap %s',
+    async (inlineCap) => {
+      const command = 'rg --max-filesize 10 transcript /db'
+      const db = new IndexedSQLiteVFS({ metadata: 'unknown', inlineCap })
+      expect(await shell(db, command)).toEqual(await shell(new SQLiteVFS(), command))
+      expect(db.stats).toContain('a')
+      expect(db.stats).not.toContain('child/b')
+      expect([db.reads, db.listings]).toEqual([[], []])
+    },
+  )
+
   it('reads contents over the inline budget individually', async () => {
     const inlineCap = new TextEncoder().encode(FIXTURE.documents['child/b']).byteLength
     const db = new IndexedSQLiteVFS({ inlineCap })

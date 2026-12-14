@@ -1748,7 +1748,7 @@ export class Dispatcher {
       call.typed.virtual === scope &&
       this.namespace.registry.descendantMounts(scope).length === 0 &&
       this.namespace.linkStatsBelow(scope).length === 0 &&
-      !hiddenUnder(call.vis, scope) &&
+      !hiddenUnder(sessionVisibility(this.access), scope) &&
       !this.searchRedirected(scope, currentCaller()) &&
       candidatesCurrent()
 

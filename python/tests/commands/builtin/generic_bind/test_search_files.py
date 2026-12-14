@@ -342,6 +342,17 @@ async def test_incomplete_candidate_rows_preserve_the_result(
         assert "a" in db.stats
 
 
+@pytest.mark.parametrize("inline_cap", [1024, 0])
+async def test_rg_checks_unknown_candidate_sizes_for_max_filesize(
+    inline_cap: int,
+) -> None:
+    command = "rg --max-filesize 10 transcript /db"
+    db = IndexedSQLiteVFS(metadata="unknown", inline_cap=inline_cap)
+    assert await _shell(db, command) == await _shell(SQLiteVFS(), command)
+    assert "a" in db.stats and "child/b" not in db.stats
+    assert not db.reads and not db.listings
+
+
 async def test_contents_over_the_inline_budget_are_read_individually() -> None:
     cap = len(FIXTURE["documents"]["child/b"].encode())
     db = IndexedSQLiteVFS(inline_cap=cap)

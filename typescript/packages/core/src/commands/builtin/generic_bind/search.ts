@@ -669,12 +669,14 @@ export async function searchInputs(
   const batchFor = (path: PathSpec): SearchBatch | undefined =>
     scopesByDepth.find(([prefix]) => path.virtual.startsWith(prefix))?.[1]
 
+  const needsSize = rg !== null && rg.maxFilesize !== null
   const retainedStat = async (path: PathSpec): Promise<FileStat | null> => {
     const batch = batchFor(path)
     if (!batch?.paths.has(path.virtual)) return null
     const suspension = budget.run()
     if (suspension !== undefined) await suspension
-    return batch.stat(path)
+    const row = await batch.stat(path)
+    return needsSize && row?.size === null ? null : row
   }
 
   const narrowed = async (path: PathSpec): Promise<ByteSource | null> => {
