@@ -2,6 +2,7 @@
 title: Search with grep and rg
 sidebarTitle: Search
 description: Use your index to narrow the files Mirage reads.
+mode: wide
 icon: magnifying-glass
 ---
 
@@ -17,65 +18,124 @@ Query `/notes` once for **either** word. Yield a `FileEntry` with the mounted
 Return `None` (`null`) before streaming if the index is stale or incomplete.
 An empty stream means no matches.
 
-<Accordion title="Python and TypeScript example">
-  This UTF-8 index returns mount-relative keys and supports Unicode case folding.
+<Accordion title="Run a SQLite search">
+  SQLite FTS5 indexes three ASCII notes. Short or non-ASCII terms fall back
+  to normal reads. Run `python search.py` or `node search.ts` (Node 24).
 
   <Tabs>
     <Tab title="Python" icon="/images/python-logo.svg">
-      ```python
-      from mirage import FileEntry
-      from mirage.utils.key_prefix import (
-          mounted_path,
-      )
+      ```python search.py
+      import asyncio
+      import sqlite3
+      from contextlib import closing
 
-      async def search_files(
-          self, scope, *, texts,
-          whole_word, ignore_case, inline_bytes
-      ):
-          keys = self.index.contains_any(
-              scope.vfs_path,
-              texts, ignore_case,
-          )
-          async for key in keys:
-              path = mounted_path(
-                  scope, "/" + key
+      from mirage import FileEntry, PathSpec, RAMVFS, Workspace
+
+
+      class Notes(RAMVFS):
+          def __init__(self, db):
+              super().__init__()
+              self.db = db
+
+          def search_files(
+              self, scope, *, texts, whole_word, ignore_case, inline_bytes
+          ):
+              unsupported = any(len(t) < 3 or not t.isascii() for t in texts)
+              if scope.vfs_path or unsupported:
+                  return None
+              terms = ['"' + t.replace('"', '""') + '"' for t in texts]
+              return self.hits(scope, " OR ".join(terms))
+
+          async def hits(self, scope, query):
+              print("FTS5:", query)
+              sql = "SELECT name FROM notes WHERE notes MATCH ?"
+              for (name,) in self.db.execute(sql, (query,)):
+                  path = PathSpec.from_str_path(scope.child(name), name)
+                  yield FileEntry(path)
+
+
+      async def main():
+          with closing(sqlite3.connect(":memory:")) as db:
+              db.execute(
+                  "CREATE VIRTUAL TABLE notes USING fts5("
+                  "name UNINDEXED, body, tokenize='trigram')"
               )
-              yield FileEntry(path)
+              notes = Notes(db)
+              files = {"a": "Invoice", "b": "Receipt", "c": "Draft"}
+              for name, body in files.items():
+                  db.execute("INSERT INTO notes VALUES (?, ?)", (name, body))
+                  path = PathSpec.from_str_path("/" + name)
+                  await notes.write(path, body.encode())
+
+              ws = Workspace({"/notes": notes})
+              try:
+                  result = await ws.shell("rg -i 'invoice|receipt' /notes")
+                  print(await result.stdout_str(), end="")
+              finally:
+                  await ws.close()
+
+
+      asyncio.run(main())
       ```
     </Tab>
     <Tab title="TypeScript" icon="/images/typescript-logo.svg">
-      ```typescript
-      override async *searchFiles(
-        scope: PathSpec,
-        opts: {
-          texts: readonly string[]
-          wholeWord: boolean
-          ignoreCase: boolean
-          inlineBytes: number
-        },
-      ): AsyncIterable<FileEntry> {
-        const keys = this.index.containsAny(
-          scope.vfsPath,
-          opts.texts, opts.ignoreCase,
-        )
-        for await (const key of keys) {
-          const path = mountedPath(
-            scope, '/' + key
+      ```typescript search.ts
+      import { DatabaseSync } from 'node:sqlite'
+      import { PathSpec, RAMVFS, Workspace } from '@struktoai/mirage-node'
+
+      class Notes extends RAMVFS {
+        readonly db = new DatabaseSync(':memory:')
+
+        override searchFiles(
+          scope: PathSpec,
+          { texts }: Parameters<RAMVFS['searchFiles']>[1],
+        ) {
+          const unsupported = texts.some(
+            t => t.length < 3 || /[^\x00-\x7f]/.test(t)
           )
-          yield { path }
+          if (scope.vfsPath || unsupported) return null
+          const terms = texts.map(t => '"' + t.replaceAll('"', '""') + '"')
+          return this.hits(scope, terms.join(' OR '))
+        }
+
+        async *hits(scope: PathSpec, query: string) {
+          console.log('FTS5:', query)
+          const sql = 'SELECT name FROM notes WHERE notes MATCH ?'
+          for (const { name } of this.db.prepare(sql).iterate(query)) {
+            if (typeof name !== 'string') throw new Error('Invalid name')
+            yield { path: PathSpec.fromStrPath(scope.child(name), name) }
+          }
         }
       }
+
+      const notes = new Notes()
+      notes.db.exec("CREATE VIRTUAL TABLE notes USING fts5(" +
+        "name UNINDEXED, body, tokenize='trigram')")
+      const insert = notes.db.prepare('INSERT INTO notes VALUES (?, ?)')
+      const files = { a: 'Invoice', b: 'Receipt', c: 'Draft' }
+      for (const [name, body] of Object.entries(files)) {
+        insert.run(name, body)
+        const path = PathSpec.fromStrPath('/' + name)
+        await notes.write(path, new TextEncoder().encode(body))
+      }
+
+      const ws = new Workspace({ '/notes': notes })
+      try {
+        const result = await ws.shell("rg -i 'invoice|receipt' /notes")
+        process.stdout.write(result.stdoutText)
+      } finally {
+        await ws.close()
+        notes.db.close()
+      }
       ```
-      Import `mountedPath` from `@struktoai/mirage-core/utils/key_prefix`.
     </Tab>
   </Tabs>
 
-  To support fallback, return an async iterator or `None` (`null`)
-  from `search_files` (`searchFiles`).
-
-  For a complete SQLite example, see the [Python](https://github.com/strukto-ai/mirage/blob/main/python/tests/commands/builtin/generic_bind/test_search_files.py)
-  and [TypeScript](https://github.com/strukto-ai/mirage/blob/main/typescript/packages/core/src/commands/builtin/generic_bind/search_files.test.ts)
-  integration tests.
+  ```text Output
+  FTS5: "invoice" OR "receipt"
+  /notes/a:Invoice
+  /notes/b:Receipt
+  ```
 </Accordion>
 
 Include `stat` or complete `content` bytes to save a request. After

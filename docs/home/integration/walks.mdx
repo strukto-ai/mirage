@@ -2,6 +2,7 @@
 title: List a directory tree
 sidebarTitle: Directory walks
 description: Use a recursive listing to avoid a separate request for every folder.
+mode: wide
 icon: folder-tree
 ---
 
@@ -19,37 +20,75 @@ and `FileStat` as values. Mirage applies `-name`.
 | `guides` | `guides` | Directory |
 | `guides/start.md` | `start.md` | File |
 
-<Accordion title="Python and TypeScript example">
-  The store returns the full tree below the requested folder.
+<Accordion title="Run the example">
+  RAM already implements `read_tree`. This subclass shows what `find` receives before it filters by name.
 
   <Tabs>
     <Tab title="Python" icon="/images/python-logo.svg">
-      ```python
-      async def read_tree(self, path):
-          rows = await self.store.list_tree(
-              path.vfs_path
-          )
-          return {
-              row.relative_path: row.stat
-              for row in rows
-          }
+      ```python walks.py
+      import asyncio
+
+      from mirage import PathSpec, RAMVFS, Workspace
+
+
+      class Notes(RAMVFS):
+          async def read_tree(self, path, limit=None):
+              entries = await super().read_tree(path, limit=limit)
+              if entries is not None:
+                  print("Tree:", ", ".join(sorted(entries)))
+              return entries
+
+
+      async def main():
+          notes = Notes()
+          await notes.mkdir(PathSpec.from_str_path("/guides"))
+          path = PathSpec.from_str_path("/guides/start.md")
+          await notes.write(path, b"Hello")
+          ws = Workspace({"/notes": notes})
+          try:
+              result = await ws.shell("find /notes -name '*.md'")
+              print(await result.stdout_str(), end="")
+          finally:
+              await ws.close()
+
+
+      asyncio.run(main())
       ```
     </Tab>
     <Tab title="TypeScript" icon="/images/typescript-logo.svg">
-      ```typescript
-      override async readTree(path: PathSpec) {
-        const rows = await this.store.listTree(
-          path.vfsPath
-        )
-        return new Map<string, FileStat>(
-          rows.map(row => [
-            row.relativePath, row.stat
-          ])
-        )
+      ```typescript walks.ts
+      import { PathSpec, RAMVFS, Workspace } from '@struktoai/mirage-node'
+
+      class Notes extends RAMVFS {
+        override async readTree(
+          path: PathSpec,
+          options?: Parameters<RAMVFS['readTree']>[1],
+        ) {
+          const entries = await super.readTree(path, options)
+          if (entries) console.log('Tree:', [...entries.keys()].sort().join(', '))
+          return entries
+        }
+      }
+
+      const notes = new Notes()
+      await notes.mkdir(PathSpec.fromStrPath('/guides'))
+      const path = PathSpec.fromStrPath('/guides/start.md')
+      await notes.write(path, new TextEncoder().encode('Hello'))
+      const ws = new Workspace({ '/notes': notes })
+      try {
+        const result = await ws.shell("find /notes -name '*.md'")
+        process.stdout.write(result.stdoutText)
+      } finally {
+        await ws.close()
       }
       ```
     </Tab>
   </Tabs>
+
+  ```text Output
+  Tree: guides, guides/start.md
+  /notes/guides/start.md
+  ```
 </Accordion>
 
 An empty mapping means an empty directory. Return `None` (`null`) for

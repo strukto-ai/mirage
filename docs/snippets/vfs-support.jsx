@@ -3,9 +3,21 @@ export const VfsSupport = ({ services }) => {
   const words = query.trim().toLowerCase().split(/\s+/)
   const matches = services.map(service => {
     const name = (service.name + " " + service.slug).toLowerCase()
-    const rows = service.rows.filter(([commands]) => {
-      const flags = commands.toLowerCase().replace("sha*sum", "sha1sum sha224sum sha256sum sha384sum sha512sum")
-      return words.every(word => name.includes(word) || flags.includes(word))
+    const groups = [...(service.rows ?? [])]
+    if (service.walk) {
+      groups.push(
+        [["find", "du", "ls -R", "tree"], service.walk],
+        [["zip -r", "tar -c"], "Selects files from the listing, then reads their contents."],
+      )
+    }
+    const rows = groups.flatMap(([commands, detail]) => {
+      const labels = commands.filter(command => {
+        const text = command === "sha*sum"
+          ? "sha*sum sha1sum sha224sum sha256sum sha384sum sha512sum"
+          : command.toLowerCase()
+        return words.every(word => name.includes(word) || text.includes(word))
+      })
+      return labels.length ? [{ labels, detail }] : []
     })
     return { ...service, rows }
   }).filter(service => service.rows.length)
@@ -23,15 +35,13 @@ export const VfsSupport = ({ services }) => {
           </a>
         ))}
       </div>
-      <dl className="space-y-2">
-        {rows.map(([commands, detail]) => (
-          <div key={commands} className="vfs-command">
-            <dt className="font-mono text-xs leading-5">
-              {commands.split(", ").map((command, index) => (
-                <span key={command}>{index > 0 && ", "}<span className="whitespace-nowrap">{command}</span></span>
-              ))}
-            </dt>
-            <dd className="text-sm leading-5 text-zinc-600 dark:text-zinc-300">{detail}</dd>
+      <dl className="divide-y divide-zinc-100 dark:divide-zinc-800">
+        {rows.map(({ labels, detail }) => (
+          <div key={labels[0]} className="vfs-command" style={{ "--rows": labels.length + 1 }}>
+            {labels.map(label => (
+              <dt key={label} className="font-mono text-xs leading-5 whitespace-nowrap">{label}</dt>
+            ))}
+            <dd className="border-l border-zinc-200 pl-4 text-sm leading-5 text-zinc-600 dark:border-zinc-700 dark:text-zinc-300">{detail}</dd>
           </div>
         ))}
       </dl>
@@ -41,11 +51,25 @@ export const VfsSupport = ({ services }) => {
   return (
     <div className="not-prose my-4">
       <style>{`
-        .vfs-command { display: grid; grid-template-columns: min(32%, 13rem) 1fr; gap: 1rem; }
+        .vfs-command {
+          display: grid;
+          grid-template-columns: 6.5rem 1fr;
+          align-items: center;
+          gap: .375rem 1rem;
+          padding: .625rem 0;
+        }
+        .vfs-command dt { grid-column: 1; }
+        .vfs-command dd {
+          grid-column: 2;
+          grid-row: 1 / var(--rows);
+          align-self: stretch;
+          display: flex;
+          align-items: center;
+        }
         .vfs-more[open] summary span:first-child,
         .vfs-more:not([open]) summary span:last-child { display: none; }
         @media (max-width: 640px) {
-          .vfs-command { grid-template-columns: 1fr; gap: .15rem; }
+          .vfs-command { grid-template-columns: 5.5rem 1fr; gap: .25rem .75rem; }
         }
       `}</style>
       <div className="flex items-center gap-2 rounded-lg border border-zinc-300 px-3 dark:border-zinc-700 focus-within:ring-1">

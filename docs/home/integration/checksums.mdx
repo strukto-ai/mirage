@@ -2,34 +2,93 @@
 title: Reuse a stored checksum
 sidebarTitle: Checksums
 description: Read a digest from metadata without downloading the file.
+mode: wide
 icon: fingerprint
 ---
 
 ## `checksum`
 
-`sha256sum /notes/report.pdf` calls `checksum(path, "sha256")`.
+`sha256sum /notes/a.txt` calls `checksum(path, "sha256")`.
 Return the lowercase hex digest of the bytes `read(path)` provides.
 
-<Tabs>
-  <Tab title="Python" icon="/images/python-logo.svg">
-    ```python
-    async def checksum(self, path, algorithm):
-        if algorithm != "sha256":
-            return None
-        return await self.store.sha256(path.vfs_path)
-    ```
-  </Tab>
-  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
-    ```typescript
-    override async checksum(
-      path: PathSpec, algorithm: string,
-    ) {
-      if (algorithm !== 'sha256') return null
-      return this.store.sha256(path.vfsPath)
-    }
-    ```
-  </Tab>
-</Tabs>
+<Accordion title="Run the example">
+  This example stores the hash when it creates the file. Refresh it on writes.
+
+  <Tabs>
+    <Tab title="Python" icon="/images/python-logo.svg">
+      ```python checksums.py
+      import asyncio
+      from hashlib import sha256
+
+      from mirage import PathSpec, RAMVFS, Workspace
+
+
+      class Notes(RAMVFS):
+          def __init__(self):
+              super().__init__()
+              self.hashes = {}
+
+          async def checksum(self, path, algorithm):
+              if algorithm == "sha256" and path.vfs_path in self.hashes:
+                  print("Using stored SHA-256")
+                  return self.hashes[path.vfs_path]
+              return None
+
+
+      async def main():
+          notes = Notes()
+          path = PathSpec.from_str_path("/a.txt")
+          data = b"abc"
+          await notes.write(path, data)
+          notes.hashes[path.vfs_path] = sha256(data).hexdigest()
+          ws = Workspace({"/notes": notes})
+          try:
+              result = await ws.shell("sha256sum /notes/a.txt")
+              print(await result.stdout_str(), end="")
+          finally:
+              await ws.close()
+
+
+      asyncio.run(main())
+      ```
+    </Tab>
+    <Tab title="TypeScript" icon="/images/typescript-logo.svg">
+      ```typescript checksums.ts
+      import { createHash } from 'node:crypto'
+      import { PathSpec, RAMVFS, Workspace } from '@struktoai/mirage-node'
+
+      class Notes extends RAMVFS {
+        readonly hashes = new Map<string, string>()
+
+        override async checksum(path: PathSpec, algorithm: string) {
+          const digest = this.hashes.get(path.vfsPath)
+          if (algorithm !== 'sha256' || !digest) return null
+          console.log('Using stored SHA-256')
+          return digest
+        }
+      }
+
+      const notes = new Notes()
+      const path = PathSpec.fromStrPath('/a.txt')
+      const data = new TextEncoder().encode('abc')
+      await notes.write(path, data)
+      notes.hashes.set(path.vfsPath, createHash('sha256').update(data).digest('hex'))
+      const ws = new Workspace({ '/notes': notes })
+      try {
+        const result = await ws.shell("sha256sum /notes/a.txt")
+        process.stdout.write(result.stdoutText)
+      } finally {
+        await ws.close()
+      }
+      ```
+    </Tab>
+  </Tabs>
+
+  ```text Output
+  Using stored SHA-256
+  ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  /notes/a.txt
+  ```
+</Accordion>
 
 Return `None` (`null`) for missing or mismatched digests, such as a
 multipart S3 ETag. Mirage then hashes the file itself. Verification

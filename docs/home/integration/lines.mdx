@@ -2,6 +2,7 @@
 title: Read files and lines
 sidebarTitle: Files and lines
 description: Fetch files together or read just the lines you need.
+mode: wide
 icon: list-ol
 ---
 
@@ -18,51 +19,96 @@ Return files in any order. Mirage handles ordering and headers.
 Yield `FileRead(path, data)` for each regular file. Optional `stat`
 describes the whole file, even for previews.
 
-<Accordion title="Python and TypeScript example">
-  This store returns a map of filenames to bytes.
+<Accordion title="Run the example">
+  This RAM mount serves two UTF-8 notes in one batch.
 
   <Tabs>
     <Tab title="Python" icon="/images/python-logo.svg">
-      ```python
-      from mirage import FileRead
+      ```python lines.py
+      import asyncio
+      from io import BytesIO
 
-      async def read_many(
-          self, paths, *,
-          first_lines=None, last_lines=None
-      ):
-          rows = await self.store.get_many(
-              [p.vfs_path for p in paths],
-              first=first_lines,
-              last=last_lines,
-          )
-          for path in paths:
-              data = rows.get(path.vfs_path)
-              if data is not None:
+      from mirage import FileRead, PathSpec, RAMVFS, Workspace
+
+
+      class Notes(RAMVFS):
+          async def read_many(self, paths, *, first_lines=None, last_lines=None):
+              print("Batch of", len(paths))
+              for path in paths:
+                  data = self.accessor.store.files.get(path.mount_path)
+                  if data is None:
+                      continue
+                  if first_lines is not None:
+                      data = b"".join(BytesIO(data).readlines()[:first_lines])
+                  elif last_lines is not None:
+                      data = b"".join(BytesIO(data).readlines()[-last_lines:])
                   yield FileRead(path, data)
+
+
+      async def main():
+          notes = Notes()
+          await notes.write(PathSpec.from_str_path("/a"), b"One\nTwo\n")
+          await notes.write(PathSpec.from_str_path("/b"), b"Three\nFour\n")
+          ws = Workspace({"/notes": notes})
+          try:
+              result = await ws.shell("head -q -n 1 /notes/a /notes/b")
+              print(await result.stdout_str(), end="")
+          finally:
+              await ws.close()
+
+
+      asyncio.run(main())
       ```
     </Tab>
     <Tab title="TypeScript" icon="/images/typescript-logo.svg">
-      ```typescript
-      override async *readMany(
-        paths: readonly PathSpec[],
-        opts: {
-          firstLines?: number
-          lastLines?: number
-        },
-      ): AsyncIterable<FileRead> {
-        const rows = await this.store.getMany(
-          paths.map(p => p.vfsPath), opts
-        )
-        for (const path of paths) {
-          const data = rows.get(path.vfsPath)
-          if (data !== undefined) {
-            yield { path, data }
+      ```typescript lines.ts
+      import {
+        type FileRead, PathSpec, RAMVFS, Workspace,
+      } from '@struktoai/mirage-node'
+
+      class Notes extends RAMVFS {
+        override async *readMany(
+          paths: readonly PathSpec[],
+          { firstLines, lastLines }: { firstLines?: number; lastLines?: number },
+        ): AsyncIterable<FileRead> {
+          console.log('Batch of', paths.length)
+          for (const path of paths) {
+            const data = this.store.files.get(path.mountPath)
+            if (!data) continue
+            if (firstLines === undefined && lastLines === undefined) {
+              yield { path, data }
+              continue
+            }
+            const lines = new TextDecoder('utf-8', { ignoreBOM: true })
+              .decode(data).split(/(?<=\n)/)
+            const part = lastLines === undefined
+              ? lines.slice(0, firstLines)
+              : lines.slice(-lastLines)
+            yield { path, data: new TextEncoder().encode(part.join('')) }
           }
         }
+      }
+
+      const notes = new Notes()
+      const encode = new TextEncoder()
+      await notes.write(PathSpec.fromStrPath('/a'), encode.encode('One\nTwo\n'))
+      await notes.write(PathSpec.fromStrPath('/b'), encode.encode('Three\nFour\n'))
+      const ws = new Workspace({ '/notes': notes })
+      try {
+        const result = await ws.shell("head -q -n 1 /notes/a /notes/b")
+        process.stdout.write(result.stdoutText)
+      } finally {
+        await ws.close()
       }
       ```
     </Tab>
   </Tabs>
+
+  ```text Output
+  Batch of 2
+  One
+  Three
+  ```
 </Accordion>
 
 Omit a path for normal reads and errors. Use empty bytes for an empty

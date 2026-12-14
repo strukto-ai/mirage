@@ -1,7 +1,7 @@
 ---
 title: Command support by service
 sidebarTitle: Overview
-description: Unlisted commands use ordinary file reads and listings.
+description: If a service can’t handle a command or flag, Mirage falls back to directory listings and file reads.
 mode: wide
 icon: plug
 ---
@@ -10,190 +10,147 @@ import { VfsSupport } from "/snippets/vfs-support.jsx"
 
 <VfsSupport
   services={[
-    { name: "Google Drive", slug: "gdrive", logo: "/images/gdrive-logo.svg", rows: [
-      ["grep -rw, rg -w", "Whole words. Can miss recent edits, Office files, PDFs, archives, long files and Google document fields."],
-      ["find, du, ls -R, tree, zip -r, tar -c", "Batches folders by depth."],
-      ["md5sum, sha1sum, sha256sum", "Stored hashes only. Docs, Sheets and Slides require a read."],
+    { name: "Google Drive", slug: "gdrive", logo: "/images/gdrive-logo.svg", walk: "Batches folders by depth.", rows: [
+      [["grep -rw", "rg -w"], "Whole words. Can miss recent edits, Office files, PDFs, archives, long files and Google document fields."],
+      [["md5sum", "sha1sum", "sha256sum"], "Stored hashes only. Docs, Sheets and Slides require a read."],
     ] },
-    { name: "Amazon S3", slug: "s3", logo: "/images/s3-logo.svg", rows: [
-      ["find, du, ls -R, tree, zip -r, tar -c", "One recursive listing."],
-      ["md5sum", "Single-part ETags only, unencrypted or with SSE-S3."],
+    { name: "Amazon S3", slug: "s3", logo: "/images/s3-logo.svg", walk: "One recursive listing.", rows: [
+      [["md5sum"], "Single-part ETags only, unencrypted or with SSE-S3."],
     ] },
     { name: "PostgreSQL", slug: "postgres", logo: "/images/postgres-logo.svg", rows: [
-      ["grep, rg", "Filters rows.jsonl with LIKE or ILIKE."],
-      ["head, tail, wc -l", "Uses SQL to fetch or count rows."],
-      ["tail -f", "Polls for new rows on tables with a primary key."],
+      [["grep", "rg"], "Filters rows.jsonl with LIKE or ILIKE."],
+      [["head", "tail", "wc -l"], "Uses SQL to fetch or count rows."],
+      [["tail -f"], "Polls for new rows on tables with a primary key."],
     ] },
     { name: "Slack", slug: "slack", logo: "/images/slack-logo.svg", rows: [
-      ["grep -rw, rg -w", "User token required. Channel and DM searches can miss recent messages, bot names and link previews."],
-      ["tail -f", "Streams new messages."],
+      [["grep -rw", "rg -w"], "User token required. Channel and DM searches can miss recent messages, bot names and link previews."],
+      [["tail -f"], "Streams new messages."],
     ] },
-    { name: "GitHub", slug: "github", logo: "/images/github-logo.svg", rows: [
-      ["grep -rw, rg -w", "Requires credentials, the default branch and a full listing of over 100 files. Up to 100 hits. Recent pushes may lag."],
-      ["find, du, ls -R, tree, zip -r, tar -c", "One recursive tree listing."],
+    { name: "GitHub", slug: "github", logo: "/images/github-logo.svg", walk: "One recursive tree listing.", rows: [
+      [["grep -rw", "rg -w"], "Requires credentials, the default branch and a full listing of over 100 files. Up to 100 hits. Recent pushes may lag."],
     ] },
     { name: "Airtable", slug: "airtable", logo: "/images/airtable-logo.svg", rows: [
-      ["grep, rg", "Filters records.jsonl and views. Computed fields may need a full read."],
-      ["head -n", "Fetches the first records only."],
+      [["grep", "rg"], "Filters records.jsonl and views. Computed fields may need a full read."],
+      [["head -n"], "Fetches the first records only."],
     ] },
-    { name: "Alibaba OSS", slug: "aliyun", logo: "/images/aliyun-logo.svg", rows: [
-      ["find, du, ls -R, tree, zip -r, tar -c", "One recursive listing."],
-    ] },
-    { name: "Backblaze B2", slug: "backblaze", logo: "/images/backblaze-logo.svg", rows: [
-      ["find, du, ls -R, tree, zip -r, tar -c", "One recursive listing."],
-    ] },
+    { name: "Alibaba OSS", slug: "aliyun", logo: "/images/aliyun-logo.svg", walk: "One recursive listing." },
+    { name: "Backblaze B2", slug: "backblaze", logo: "/images/backblaze-logo.svg", walk: "One recursive listing." },
     { name: "Box", slug: "box", logo: "/images/box-logo.svg", rows: [
-      ["grep -rw, rg -w", "Folder search can miss recent edits, Office files, PDFs, archives and text in large files."],
-      ["sha1sum", "Stored SHA-1."],
+      [["grep -rw", "rg -w"], "Folder search can miss recent edits, Office files, PDFs, archives and text in large files."],
+      [["sha1sum"], "Stored SHA-1."],
     ] },
-    { name: "Ceph", slug: "ceph", logo: "/images/ceph-logo.svg", rows: [
-      ["find, du, ls -R, tree, zip -r, tar -c", "One recursive listing."],
-      ["md5sum", "Single-part ETags only, unencrypted or with SSE-S3."],
+    { name: "Ceph", slug: "ceph", logo: "/images/ceph-logo.svg", walk: "One recursive listing.", rows: [
+      [["md5sum"], "Single-part ETags only, unencrypted or with SSE-S3."],
     ] },
     { name: "Chroma", slug: "chroma", logo: "/images/chroma-logo.svg", rows: [
-      ["grep -r, rg", "Substring search. With -i, reads every page."],
+      [["grep -r", "rg"], "Substring search. With -i, reads every page."],
     ] },
-    { name: "Cloudflare R2", slug: "r2", logo: "/images/cloudflare-logo.svg", rows: [
-      ["find, du, ls -R, tree, zip -r, tar -c", "One recursive listing."],
-      ["md5sum", "Single-part ETags only, unencrypted or with SSE-S3."],
+    { name: "Cloudflare R2", slug: "r2", logo: "/images/cloudflare-logo.svg", walk: "One recursive listing.", rows: [
+      [["md5sum"], "Single-part ETags only, unencrypted or with SSE-S3."],
     ] },
-    { name: "DigitalOcean Spaces", slug: "digitalocean", logo: "/images/digitalocean-logo.svg", rows: [
-      ["find, du, ls -R, tree, zip -r, tar -c", "One recursive listing."],
-      ["md5sum", "Single-part ETags only, unencrypted or with SSE-S3."],
+    { name: "DigitalOcean Spaces", slug: "digitalocean", logo: "/images/digitalocean-logo.svg", walk: "One recursive listing.", rows: [
+      [["md5sum"], "Single-part ETags only, unencrypted or with SSE-S3."],
     ] },
     { name: "Discord", slug: "discord", logo: "/images/discord-logo.svg", rows: [
-      ["tail -f", "Streams new messages."],
+      [["tail -f"], "Streams new messages."],
     ] },
-    { name: "Dropbox", slug: "dropbox", logo: "/images/dropbox-logo.svg", rows: [
-      ["grep -rw, rg -w", "Content search requires Professional, Essentials or Business. Other plans search names only. Recent edits and extracted text may be missing."],
-      ["find, du, ls -R, tree, zip -r, tar -c", "One recursive listing."],
+    { name: "Dropbox", slug: "dropbox", logo: "/images/dropbox-logo.svg", walk: "One recursive listing.", rows: [
+      [["grep -rw", "rg -w"], "Content search requires Professional, Essentials or Business. Other plans search names only. Recent edits and extracted text may be missing."],
     ] },
     { name: "Email (IMAP)", slug: "email", rows: [
-      ["grep -r, rg", "ASCII letters and spaces. Word-only indexes miss substrings. Attachments are read separately."],
+      [["grep -r", "rg"], "ASCII letters and spaces. Word-only indexes miss substrings. Attachments are read separately."],
     ] },
     { name: "Gmail", slug: "gmail", logo: "/images/gmail-logo.svg", rows: [
-      ["grep -r, rg", "Filters ASCII message text. Labels and attachments require reads."],
+      [["grep -r", "rg"], "Filters ASCII message text. Labels and attachments require reads."],
     ] },
     { name: "Google Calendar", slug: "gcal", logo: "/images/gcal-logo.svg", rows: [
-      ["grep -rw, rg -w", "Searches events. Reads calendar.json separately."],
+      [["grep -rw", "rg -w"], "Searches events. Reads calendar.json separately."],
     ] },
-    { name: "Google Cloud Storage (GCS)", slug: "gcs", logo: "/images/gcs-logo.svg", rows: [
-      ["find, du, ls -R, tree, zip -r, tar -c", "One recursive listing."],
-      ["md5sum", "Single-part ETags only, unencrypted or with SSE-S3."],
+    { name: "Google Cloud Storage (GCS)", slug: "gcs", logo: "/images/gcs-logo.svg", walk: "One recursive listing.", rows: [
+      [["md5sum"], "Single-part ETags only, unencrypted or with SSE-S3."],
     ] },
     { name: "Google Docs", slug: "gdocs", logo: "/images/gdocs-logo.svg", rows: [
-      ["grep -rw, rg -w", "Can miss recent edits, links, fonts, tab titles, IDs and words split by styling."],
+      [["grep -rw", "rg -w"], "Can miss recent edits, links, fonts, tab titles, IDs and words split by styling."],
     ] },
     { name: "Google Sheets", slug: "gsheets", logo: "/images/gsheets-logo.svg", rows: [
-      ["grep -rw, rg -w", "Can miss recent edits, formulas, sheet titles, links and time zones."],
+      [["grep -rw", "rg -w"], "Can miss recent edits, formulas, sheet titles, links and time zones."],
     ] },
     { name: "Google Slides", slug: "gslides", logo: "/images/gslides-logo.svg", rows: [
-      ["grep -rw, rg -w", "Can miss recent edits, links, fonts, IDs and words split by styling."],
+      [["grep -rw", "rg -w"], "Can miss recent edits, links, fonts, IDs and words split by styling."],
     ] },
-    { name: "GridFS", slug: "gridfs", logo: "/images/mongodb-logo.svg", rows: [
-      ["find, du, ls -R, tree, zip -r, tar -c", "One fs.files query."],
-    ] },
-    { name: "Hugging Face Buckets", slug: "hf_buckets", logo: "/images/huggingface-logo.svg", rows: [
-      ["find, du, ls -R, tree, zip -r, tar -c", "One recursive listing."],
-    ] },
+    { name: "GridFS", slug: "gridfs", logo: "/images/mongodb-logo.svg", walk: "One fs.files query." },
+    { name: "Hugging Face Buckets", slug: "hf_buckets", logo: "/images/huggingface-logo.svg", walk: "One recursive listing." },
     { name: "Hugging Face Datasets", slug: "hf_datasets", logo: "/images/huggingface-logo.svg", rows: [
-      ["sha256sum", "Git LFS files only."],
+      [["sha256sum"], "Git LFS files only."],
     ] },
     { name: "Hugging Face Models", slug: "hf_models", logo: "/images/huggingface-logo.svg", rows: [
-      ["sha256sum", "Git LFS files only."],
+      [["sha256sum"], "Git LFS files only."],
     ] },
     { name: "Hugging Face Spaces", slug: "hf_spaces", logo: "/images/huggingface-logo.svg", rows: [
-      ["sha256sum", "Git LFS files only."],
+      [["sha256sum"], "Git LFS files only."],
     ] },
     { name: "LanceDB", slug: "lancedb", logo: "/images/lancedb-logo.svg", rows: [
-      ["grep -r, rg", "Uses LIKE on strings. Column names and complex fields may need full reads."],
+      [["grep -r", "rg"], "Uses LIKE on strings. Column names and complex fields may need full reads."],
     ] },
     { name: "Linear", slug: "linear", logo: "/images/linear-logo.svg", rows: [
-      ["grep -rw, rg -w", "Searches issues. Recent edits may lag. Always reads comments."],
-      ["grep -r, rg", "ASCII in members, projects, cycles and documents up to 8 KiB."],
+      [["grep -rw", "rg -w"], "Searches issues. Recent edits may lag. Always reads comments."],
+      [["grep -r", "rg"], "ASCII in members, projects, cycles and documents up to 8 KiB."],
     ] },
-    { name: "Machine Files", slug: "machine", rows: [
-      ["grep -r, rg", "Selects files on the machine."],
-      ["head, tail, wc -l", "Reads lines on the machine."],
-      ["md5sum, sha*sum", "Hashes on the machine."],
-      ["find, du, ls -R, tree, zip -r, tar -c", "Lists paths on the machine."],
+    { name: "Machine Files", slug: "machine", walk: "Lists paths on the machine.", rows: [
+      [["grep -r", "rg"], "Selects files on the machine."],
+      [["head", "tail", "wc -l"], "Reads lines on the machine."],
+      [["md5sum", "sha*sum"], "Hashes on the machine."],
     ] },
-    { name: "MinIO", slug: "minio", logo: "/images/minio-logo.svg", rows: [
-      ["find, du, ls -R, tree, zip -r, tar -c", "One recursive listing."],
-      ["md5sum", "Single-part ETags only, unencrypted or with SSE-S3."],
+    { name: "MinIO", slug: "minio", logo: "/images/minio-logo.svg", walk: "One recursive listing.", rows: [
+      [["md5sum"], "Single-part ETags only, unencrypted or with SSE-S3."],
     ] },
     { name: "MongoDB", slug: "mongodb", logo: "/images/mongodb-logo.svg", rows: [
-      ["grep, rg", "Filters documents.jsonl on the server."],
-      ["tail -n, wc -l", "Fetches the last documents by _id or counts them."],
-      ["tail -f", "Streams inserts."],
+      [["grep", "rg"], "Filters documents.jsonl on the server."],
+      [["tail -n", "wc -l"], "Fetches the last documents by _id or counts them."],
+      [["tail -f"], "Streams inserts."],
     ] },
-    { name: "Nextcloud", slug: "nextcloud", logo: "/images/nextcloud-logo.svg", rows: [
-      ["find, du, ls -R, tree, zip -r, tar -c", "One recursive listing."],
-      ["md5sum, sha1sum, sha256sum", "Only when the uploader supplied the digest."],
+    { name: "Nextcloud", slug: "nextcloud", logo: "/images/nextcloud-logo.svg", walk: "One recursive listing.", rows: [
+      [["md5sum", "sha1sum", "sha256sum"], "Only when the uploader supplied the digest."],
     ] },
     { name: "Notion", slug: "notion", logo: "/images/notion-logo.svg", rows: [
-      ["head -n", "Renders the first rows only."],
+      [["head -n"], "Renders the first rows only."],
     ] },
-    { name: "OCI Object Storage", slug: "oci", logo: "/images/oracle-logo.svg", rows: [
-      ["find, du, ls -R, tree, zip -r, tar -c", "One recursive listing."],
-    ] },
-    { name: "OneDrive", slug: "onedrive", rows: [
-      ["grep -rw, rg -w", "Graph search can miss recent edits, Office files, PDFs, archives and text in large files."],
-      ["find, du, ls -R, tree, zip -r, tar -c", "One recursive listing."],
+    { name: "OCI Object Storage", slug: "oci", logo: "/images/oracle-logo.svg", walk: "One recursive listing." },
+    { name: "OneDrive", slug: "onedrive", walk: "One recursive listing.", rows: [
+      [["grep -rw", "rg -w"], "Graph search can miss recent edits, Office files, PDFs, archives and text in large files."],
     ] },
     { name: "Outlook", slug: "outlook", logo: "/images/outlook-logo.svg", rows: [
-      ["grep -r, rg", "Filters ASCII message text. Reads attachments separately."],
+      [["grep -r", "rg"], "Filters ASCII message text. Reads attachments separately."],
     ] },
     { name: "Qdrant", slug: "qdrant", logo: "/images/qdrant-logo.svg", rows: [
-      ["grep -r, rg", "ASCII in JSON and text files up to 8 KiB. Reads blobs and larger files."],
+      [["grep -r", "rg"], "ASCII in JSON and text files up to 8 KiB. Reads blobs and larger files."],
     ] },
-    { name: "QingStor", slug: "qingstor", rows: [
-      ["find, du, ls -R, tree, zip -r, tar -c", "One recursive listing."],
+    { name: "QingStor", slug: "qingstor", walk: "One recursive listing." },
+    { name: "RAM", slug: "ram", walk: "One key scan." },
+    { name: "Redis", slug: "redis", logo: "/images/redis-logo.svg", walk: "One key scan." },
+    { name: "Scaleway", slug: "scaleway", logo: "/images/scaleway-logo.svg", walk: "One recursive listing." },
+    { name: "SeaweedFS", slug: "seaweedfs", logo: "/images/seaweedfs-logo.svg", walk: "One recursive listing." },
+    { name: "SharePoint", slug: "sharepoint", walk: "One recursive listing.", rows: [
+      [["grep -rw", "rg -w"], "One library per search. Can miss recent edits, Office files, PDFs, archives and text in large files."],
     ] },
-    { name: "RAM", slug: "ram", rows: [
-      ["find, du, ls -R, tree, zip -r, tar -c", "One key scan."],
+    { name: "SQL (including SQLite)", slug: "sql", logo: "/images/sqlite-logo.svg", walk: "One query per subtree.", rows: [
+      [["grep -r", "rg"], "SQLite only. Printable ASCII, up to 512 candidates."],
     ] },
-    { name: "Redis", slug: "redis", logo: "/images/redis-logo.svg", rows: [
-      ["find, du, ls -R, tree, zip -r, tar -c", "One key scan."],
+    { name: "SSH", slug: "ssh", logo: "/images/ssh-logo.svg", walk: "Runs find on the server.", rows: [
+      [["grep -r", "rg"], "Remote grep. SFTP-only accounts and unsupported flags require reads."],
+      [["wc -l", "tail -f"], "Runs on the server."],
+      [["md5sum", "sha*sum"], "Requires the matching hash tool on the server."],
     ] },
-    { name: "Scaleway", slug: "scaleway", logo: "/images/scaleway-logo.svg", rows: [
-      ["find, du, ls -R, tree, zip -r, tar -c", "One recursive listing."],
-    ] },
-    { name: "SeaweedFS", slug: "seaweedfs", logo: "/images/seaweedfs-logo.svg", rows: [
-      ["find, du, ls -R, tree, zip -r, tar -c", "One recursive listing."],
-    ] },
-    { name: "SharePoint", slug: "sharepoint", rows: [
-      ["grep -rw, rg -w", "One library per search. Can miss recent edits, Office files, PDFs, archives and text in large files."],
-      ["find, du, ls -R, tree, zip -r, tar -c", "One recursive listing."],
-    ] },
-    { name: "SQL (including SQLite)", slug: "sql", logo: "/images/sqlite-logo.svg", rows: [
-      ["find, du, ls -R, tree, zip -r, tar -c", "One query per subtree."],
-      ["grep -r, rg", "SQLite only. Printable ASCII, up to 512 candidates."],
-    ] },
-    { name: "SSH", slug: "ssh", logo: "/images/ssh-logo.svg", rows: [
-      ["grep -r, rg", "Remote grep. SFTP-only accounts and unsupported flags require reads."],
-      ["wc -l, tail -f", "Runs on the server."],
-      ["md5sum, sha*sum", "Requires the matching hash tool on the server."],
-      ["find, du, ls -R, tree, zip -r, tar -c", "Runs find on the server."],
-    ] },
-    { name: "Supabase Storage", slug: "supabase", logo: "/images/supabase-logo.svg", rows: [
-      ["find, du, ls -R, tree, zip -r, tar -c", "One recursive listing."],
-    ] },
-    { name: "Tencent COS", slug: "tencent", logo: "/images/tencent-logo.svg", rows: [
-      ["find, du, ls -R, tree, zip -r, tar -c", "One recursive listing."],
-    ] },
+    { name: "Supabase Storage", slug: "supabase", logo: "/images/supabase-logo.svg", walk: "One recursive listing." },
+    { name: "Tencent COS", slug: "tencent", logo: "/images/tencent-logo.svg", walk: "One recursive listing." },
     { name: "Trello", slug: "trello", logo: "/images/trello-logo.svg", rows: [
-      ["grep -rw, rg -w", "Searches cards. Recent edits may lag. Always reads comments and board files."],
+      [["grep -rw", "rg -w"], "Searches cards. Recent edits may lag. Always reads comments and board files."],
     ] },
-    { name: "Wasabi", slug: "wasabi", logo: "/images/wasabi-logo.svg", rows: [
-      ["find, du, ls -R, tree, zip -r, tar -c", "One recursive listing."],
-      ["md5sum", "Single-part ETags only, unencrypted or with SSE-S3."],
+    { name: "Wasabi", slug: "wasabi", logo: "/images/wasabi-logo.svg", walk: "One recursive listing.", rows: [
+      [["md5sum"], "Single-part ETags only, unencrypted or with SSE-S3."],
     ] },
   ]}
 />
-
-Archives use the listing to [select files](/home/integration/walks#which-commands-use-the-tree).
-Mirage still reads their contents.
 
 To bypass a delayed index, set [`walk_limit`](/home/integration/search#walk_limit)
 to `-1` on `"@all"`. This also removes the walk limit.
