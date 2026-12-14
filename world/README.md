@@ -210,8 +210,9 @@ the world it was loaded with. `load` puts one back, into this task or another
 with the same services, and a task not started yet starts from it, starting
 any sim it needs. A snapshot of other services is refused before anything
 changes. Since each run's snapshot carries its world, `reset` on a loaded
-task puts back the world the snapshot was taken from. A task's calls take
-turns, so one called while another runs waits for it.
+task puts back the world the snapshot was taken from, for the tenants the
+snapshot seeded. A task's calls take turns, so one called while another
+runs waits for it.
 
 A sim is one server, and knows nothing of tasks. `start` starts one, empty,
 and answers it once it listens: `url` is its origin, `service` its service,

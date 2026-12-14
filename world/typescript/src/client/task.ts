@@ -63,6 +63,9 @@ async function settle<T>(calls: Promise<T>[]): Promise<T[]> {
 export class Task {
   readonly name: string
   private runs = new Map<string, Run>()
+  // By service, the tenants the snapshot its run loaded seeded, which a reset
+  // seeds in place of the task's own.
+  private loadedTenants = new Map<string, string[]>()
   // The last call to take its turn, settled or not.
   private turn: Promise<void> = Promise.resolve()
 
@@ -131,16 +134,27 @@ export class Task {
     })
   }
 
-  // What a reset of `service`'s run takes beside its world.
+  // What a reset of `service`'s run takes beside its world: for a run loaded
+  // from a snapshot, the tenants the snapshot seeded.
   private settings(service: string): ResetOptions {
     const { epoch, tenants, extras } = this.options
-    const named = tenants?.[service]
+    const named = this.loadedTenants.get(service) ?? tenants?.[service]
     const own = extras?.[service]
     return {
       ...(epoch === undefined ? {} : { epoch }),
       ...(named === undefined ? {} : { tenants: named }),
       ...(own === undefined ? {} : { extras: own }),
     }
+  }
+
+  // Keep the tenants `snapshot` seeded as the ones a reset of `service`'s run
+  // seeds, the run having loaded it.
+  private remember(service: string, snapshot: RunSnapshot): void {
+    const seeded = Object.entries(snapshot.tenants)
+      .flatMap(([name, tenant]) => (tenant.seeded ? [name] : []))
+      .sort()
+    if (seeded.length > 0) this.loadedTenants.set(service, seeded)
+    else this.loadedTenants.delete(service)
   }
 
   // The task's run on `service`'s sim, loaded with `world`, or made the
@@ -244,7 +258,8 @@ export class Task {
    * whose sim refuses its snapshot keeps what it held. A snapshot of other
    * services than the task's is refused before anything changes. The services
    * are read when the call is made, so a change to `snapshot` while the load
-   * waits its turn changes nothing.
+   * waits its turn changes nothing. A run that loads is reset from then on
+   * with the tenants its snapshot seeded, until `stop`.
    *
    * @param snapshot what `snapshot` answered, of this task or another with the
    *   same services.
@@ -266,9 +281,15 @@ export class Task {
     await this.inTurn(async () => {
       if (this.runs.size === 0) {
         await this.open(taken)
+        for (const [service, one] of taken) this.remember(service, one)
         return
       }
-      await settle([...taken].map(([service, one]) => this.run(service).load(one)))
+      await settle(
+        [...taken].map(async ([service, one]) => {
+          await this.run(service).load(one)
+          this.remember(service, one)
+        }),
+      )
     })
   }
 
@@ -288,9 +309,10 @@ export class Task {
   }
 
   /**
-   * Put each service's run back to the task's world. Each sim kept the world
-   * it was given, so nothing is read again. Every service's reset settles
-   * before a failure is thrown.
+   * Put each service's run back to the task's world, or to the world and
+   * tenants of the snapshot it loaded. Each sim kept the world it was given, so
+   * nothing is read again. Every service's reset settles before a failure is
+   * thrown.
    */
   reset(): Promise<void> {
     return this.inTurn(async () => {
@@ -304,6 +326,7 @@ export class Task {
     return this.inTurn(async () => {
       const runs = [...this.runs.values()]
       this.runs = new Map()
+      this.loadedTenants = new Map()
       await settle(runs.map((run) => run.close()))
     })
   }

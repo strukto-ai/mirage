@@ -371,6 +371,30 @@ async def test_a_task_not_started_starts_from_a_snapshot_and_its_world(
 
 
 @pytest.mark.asyncio
+async def test_a_loaded_task_resets_the_tenants_its_snapshot_seeded(
+    board: Path,
+) -> None:
+    task = Task({"trello": board}, tenants={"trello": ["team"]})
+    await task.start()
+    taken = await task.snapshot()
+    await task.stop()
+    fork = Task({"trello": board})
+    await fork.load(taken)
+    assert fork.settings("trello")["tenants"] == ["team"]
+    origin = fork.run("trello").origin
+    team = simworld.Run(origin, {"x-simworld-tenant": "team"}, fork.name)
+    try:
+        await team.remove_rows("workspaces")
+        await fork.reset()
+        [workspace] = await team.rows("workspaces")
+        assert workspace["id"] == "w1"
+    finally:
+        await team.close(drop=False)
+        await fork.stop()
+    assert fork.settings("trello")["tenants"] is None
+
+
+@pytest.mark.asyncio
 async def test_a_snapshot_waits_for_the_start_it_was_called_behind(
     board: Path,
 ) -> None:

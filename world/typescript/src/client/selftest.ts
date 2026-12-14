@@ -20,6 +20,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { RunSnapshot } from '../engine/types.ts'
 import { PACKAGE, SRC } from '../paths.ts'
 import { begin, simFor, start } from './process.ts'
+import { Run } from './run.ts'
 import { Task } from './task.ts'
 import { documentOf } from './world.ts'
 
@@ -265,6 +266,25 @@ async function tasks(): Promise<void> {
       (await forked.rows('workspaces')).length === 1,
     )
     await fork.stop()
+    const seededTeam = new Task({ trello: join(root, 'trello') }, { tenants: { trello: ['team'] } })
+    await seededTeam.start()
+    const teamTaken = await seededTeam.snapshot()
+    await seededTeam.stop()
+    const teamFork = new Task({ trello: join(root, 'trello') })
+    await teamFork.load(teamTaken)
+    const team = new Run(
+      teamFork.run('trello').origin,
+      { 'x-simworld-tenant': 'team' },
+      teamFork.name,
+    )
+    await team.replaceRows({ workspaces: [] })
+    await teamFork.reset()
+    check(
+      'a loaded task resets the tenants its snapshot seeded',
+      (await team.rows('workspaces')).length === 1,
+    )
+    await team.close(false)
+    await teamFork.stop()
     const others = await loadRefusal(new Task({ trello: {} }), taken)
     check(
       'a snapshot of other services than the task has is refused',

@@ -85,6 +85,7 @@ class Task:
         self.tenants = dict(tenants or {})
         self.extras = dict(extras or {})
         self.runs: dict[str, Run] = {}
+        self.loaded_tenants: dict[str, list[str]] = {}
         self.lock = asyncio.Lock()
 
     @classmethod
@@ -140,16 +141,37 @@ class Task:
         )
 
     def settings(self, service: str) -> dict[str, Any]:
-        """What a reset of ``service``'s run takes beside its world.
+        """What a reset of ``service``'s run takes beside its world: for
+        a run loaded from a snapshot, the tenants the snapshot seeded.
 
         Args:
             service (str): the service.
         """
         return {
             "epoch": self.epoch,
-            "tenants": self.tenants.get(service),
+            "tenants": self.loaded_tenants.get(
+                service, self.tenants.get(service)
+            ),
             "extras": self.extras.get(service),
         }
+
+    def remember(self, service: str, snapshot: dict[str, Any]) -> None:
+        """Keep the tenants ``snapshot`` seeded as the ones a reset of
+        ``service``'s run seeds, the run having loaded it.
+
+        Args:
+            service (str): the service.
+            snapshot (dict[str, Any]): the run's snapshot.
+        """
+        seeded = sorted(
+            name
+            for name, tenant in snapshot["tenants"].items()
+            if tenant["seeded"]
+        )
+        if seeded:
+            self.loaded_tenants[service] = seeded
+        else:
+            self.loaded_tenants.pop(service, None)
 
     async def open_run(
         self, service: str, snapshot: Mapping[str, dict[str, Any]] | None
@@ -249,7 +271,9 @@ class Task:
         snapshot keeps what it held. A snapshot of other services than
         the task's is refused before anything changes. The services are
         read when the call is made, so a change to ``snapshot`` while the
-        load waits its turn changes nothing.
+        load waits its turn changes nothing. A run that loads is reset
+        from then on with the tenants its snapshot seeded, until
+        :meth:`stop`.
 
         Args:
             snapshot (Mapping[str, dict[str, Any]]): what :meth:`snapshot`
@@ -268,12 +292,19 @@ class Task:
                     f"task snapshot {service} must be a dict, not "
                     f"{type(one).__name__}"
                 )
+
+        async def load_one(service: str, run: Run) -> None:
+            await run.load(taken[service])
+            self.remember(service, taken[service])
+
         async with self.lock:
             if not self.runs:
                 await self.open(taken)
+                for service, one in taken.items():
+                    self.remember(service, one)
                 return
             await settle(
-                run.load(taken[service]) for service, run in self.runs.items()
+                load_one(service, run) for service, run in self.runs.items()
             )
 
     def run(self, service: str) -> Run:
@@ -291,8 +322,9 @@ class Task:
         return self.runs[service]
 
     async def reset(self) -> None:
-        """Put each service's run back to the task's world. Each sim kept
-        the world it was given, so nothing is read again. Every service's
+        """Put each service's run back to the task's world, or to the
+        world and tenants of the snapshot it loaded. Each sim kept the
+        world it was given, so nothing is read again. Every service's
         reset settles before a failure is raised."""
         async with self.lock:
             if not self.runs:
@@ -306,6 +338,7 @@ class Task:
         """Drop the task's runs. The sims go on serving other tasks."""
         async with self.lock:
             runs, self.runs = self.runs, {}
+            self.loaded_tenants = {}
             await drop(list(runs.values()))
 
 
