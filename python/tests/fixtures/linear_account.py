@@ -20,7 +20,7 @@ import pytest_asyncio
 
 from mirage.accessor.linear import LinearAccessor
 from mirage.core.linear.config import LinearConfig
-from tests.fixtures.simworld_server import Run
+from tests.fixtures.simworld_server import FIXTURES, Run
 
 KEY = "lin_api_unit"
 FIXTURE = "unit"
@@ -62,7 +62,7 @@ class LinearAccount:
         Args:
             fixture (str): the fixture under integ/fixtures/linear/.
         """
-        await self.run.call("POST", "/reset", json={"fixture": fixture})
+        await self.run.reset(world=FIXTURES / "linear" / fixture)
         await self.run.record_requests()
 
     def fields(self, **overrides: Any) -> dict[str, Any]:

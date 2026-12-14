@@ -38,7 +38,7 @@ export const githubSim: Sim = {
   // stateable in a fixture, so that happens here, along with registering the
   // workflow files each repository holds.
   afterRows: async (sql, tenant, written) => {
-    if (written.reset) await seedRepos(sql, tenant, written.counts, written.fixtureRoot)
+    if (written.reset) await seedRepos(sql, tenant, written.counts, written.files)
   },
   afterReset: (sql, tenants) => {
     forgetKept(sql, tenants)

@@ -24,7 +24,7 @@ from mirage.accessor.discord import DiscordAccessor
 from mirage.core.discord.history import DISCORD_EPOCH, snowflake_at
 from mirage.core.time_range import TimeRange
 from mirage.vfs.discord.config import DiscordConfig
-from tests.fixtures.simworld_server import Run
+from tests.fixtures.simworld_server import FIXTURES, Run
 
 TOKEN = "unit-bot-token"
 FIXTURE = "unit"
@@ -98,7 +98,7 @@ class DiscordGuild:
         Args:
             fixture (str): the fixture under integ/fixtures/discord/.
         """
-        await self.run.call("POST", "/reset", json={"fixture": fixture})
+        await self.run.reset(world=FIXTURES / "discord" / fixture)
         await self.run.record_requests()
 
     def fields(self, **overrides: Any) -> dict[str, Any]:

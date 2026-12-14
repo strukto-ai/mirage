@@ -1,0 +1,263 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import asyncio
+import json
+import os
+import uuid
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+from simworld.process import sim_for
+from simworld.run import Run
+
+TASK_KEYS = ("name", "worlds", "epoch", "tenants", "extras")
+
+World = str | os.PathLike[str] | Mapping[str, list[Any]]
+
+
+class Task:
+    """One unit of work: the services it uses, each with the world it
+    starts from.
+
+    :meth:`start` loads each world into a run of the task's own on its
+    service's sim, starting the sim if this process runs none. The runs
+    are named :attr:`name` on every sim, so tasks share the sims and
+    never each other's worlds. :meth:`start`, :meth:`reset` and
+    :meth:`stop` take turns: one called while another runs waits for it,
+    so a stop made while the task starts drops what the start loaded.
+
+    Args:
+        worlds (Mapping[str, World]): each service's world: the path of
+            a folder, whose files go with it, or each table's rows as a
+            world file spells them.
+        name (str | None): the name of the task's runs; a fresh one if
+            None.
+        epoch (str | None): the ISO time every service's clock starts
+            from; each sim's own if None.
+        tenants (Mapping[str, list[str]] | None): by service, the
+            tenants its world is loaded into; the service's default for
+            one left out.
+        extras (Mapping[str, dict[str, Any]] | None): by service, the
+            service's own settings.
+    """
+
+    def __init__(
+        self,
+        worlds: Mapping[str, World],
+        name: str | None = None,
+        epoch: str | None = None,
+        tenants: Mapping[str, list[str]] | None = None,
+        extras: Mapping[str, dict[str, Any]] | None = None,
+    ) -> None:
+        if not worlds:
+            raise ValueError("a task needs a world for at least one service")
+        for service, world in worlds.items():
+            if not isinstance(world, (str, os.PathLike, Mapping)):
+                raise TypeError(
+                    f"task world {service} must be a folder or rows, not "
+                    f"{type(world).__name__}"
+                )
+        for label, given in (("tenants", tenants), ("extras", extras)):
+            stray = sorted(set(given or {}) - set(worlds))
+            if stray:
+                raise ValueError(
+                    f"task {label} names {', '.join(stray)}, which it has "
+                    "no world for"
+                )
+        self.worlds = dict(worlds)
+        self.name = name if name is not None else uuid.uuid4().hex
+        self.epoch = epoch
+        self.tenants = dict(tenants or {})
+        self.extras = dict(extras or {})
+        self.runs: dict[str, Run] = {}
+        self.lock = asyncio.Lock()
+
+    @classmethod
+    def read(cls, path: str | os.PathLike[str]) -> "Task":
+        """The task a JSON file states: ``worlds``, and optionally
+        ``name``, ``epoch``, ``tenants`` and ``extras``, as the
+        constructor takes them. A folder it names is found from the
+        file's own folder.
+
+        Args:
+            path (str | os.PathLike[str]): the file.
+        """
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        if not isinstance(raw, dict) or not isinstance(
+            raw.get("worlds"), dict
+        ):
+            raise ValueError(f"task file {path} must be an object with worlds")
+        unknown = sorted(set(raw) - set(TASK_KEYS))
+        if unknown:
+            raise ValueError(
+                f"task file {path} takes {', '.join(TASK_KEYS)}, not "
+                f"{', '.join(unknown)}"
+            )
+        for key, kind in (
+            ("name", str),
+            ("epoch", str),
+            ("tenants", dict),
+            ("extras", dict),
+        ):
+            if raw.get(key) is not None and not isinstance(raw[key], kind):
+                raise ValueError(
+                    f"task file {path} {key} must be "
+                    f"{'a string' if kind is str else 'an object'}"
+                )
+        here = Path(path).resolve().parent
+        worlds: dict[str, World] = {}
+        for service, world in raw["worlds"].items():
+            if isinstance(world, str):
+                worlds[service] = str(here / world)
+            elif isinstance(world, dict):
+                worlds[service] = world
+            else:
+                raise ValueError(
+                    f"task file {path} world {service} must be a folder or "
+                    "rows"
+                )
+        return cls(
+            worlds,
+            raw.get("name"),
+            raw.get("epoch"),
+            raw.get("tenants"),
+            raw.get("extras"),
+        )
+
+    def settings(self, service: str) -> dict[str, Any]:
+        """What a reset of ``service``'s run takes beside its world.
+
+        Args:
+            service (str): the service.
+        """
+        return {
+            "epoch": self.epoch,
+            "tenants": self.tenants.get(service),
+            "extras": self.extras.get(service),
+        }
+
+    async def load(self, service: str) -> Run:
+        """The task's run on ``service``'s sim, loaded with its world; a
+        run that fails to load is dropped.
+
+        Args:
+            service (str): the service.
+        """
+        sim = await asyncio.to_thread(sim_for, service)
+        run = Run(sim.url, {}, self.name)
+        try:
+            await run.reset(
+                world=self.worlds[service], **self.settings(service)
+            )
+        except BaseException:
+            await asyncio.shield(run.close())
+            raise
+        return run
+
+    async def start(self) -> None:
+        """Load each service's world into the task's run on its sim, the
+        services at once. A service this process runs no sim for gets
+        one, started now, which ends when this process does. A task that
+        fails to start leaves no run behind: every load settles first,
+        then each run that loaded is dropped.
+        """
+        async with self.lock:
+            if self.runs:
+                raise RuntimeError(f"task {self.name} is started already")
+            loading = [
+                asyncio.ensure_future(self.load(service))
+                for service in self.worlds
+            ]
+            try:
+                done = await asyncio.gather(*loading, return_exceptions=True)
+            except BaseException:
+                settled = await asyncio.shield(
+                    asyncio.gather(*loading, return_exceptions=True)
+                )
+                await drop([run for run in settled if isinstance(run, Run)])
+                raise
+            failed = [each for each in done if not isinstance(each, Run)]
+            if failed:
+                await drop(
+                    [run for run in done if isinstance(run, Run)], failed[0]
+                )
+            self.runs = {
+                service: run
+                for service, run in zip(self.worlds, done)
+                if isinstance(run, Run)
+            }
+
+    def run(self, service: str) -> Run:
+        """The task's run on ``service``'s sim: its ``url`` is where the
+        service's client points, and its calls set up and check the
+        world there.
+
+        Args:
+            service (str): the service.
+        """
+        if service not in self.worlds:
+            raise KeyError(f"task {self.name} has no world for {service}")
+        if service not in self.runs:
+            raise RuntimeError(f"task {self.name} is not started")
+        return self.runs[service]
+
+    async def reset(self) -> None:
+        """Put each service's run back to the task's world. Each sim kept
+        the world it was given, so nothing is read again. Every service's
+        reset settles before a failure is raised."""
+        async with self.lock:
+            if not self.runs:
+                raise RuntimeError(f"task {self.name} is not started")
+            done = await asyncio.gather(
+                *(
+                    run.reset(**self.settings(service))
+                    for service, run in self.runs.items()
+                ),
+                return_exceptions=True,
+            )
+        for result in done:
+            if isinstance(result, BaseException):
+                raise result
+
+    async def stop(self) -> None:
+        """Drop the task's runs. The sims go on serving other tasks."""
+        async with self.lock:
+            runs, self.runs = self.runs, {}
+            await drop(list(runs.values()))
+
+
+async def drop(runs: list[Run], cause: BaseException | None = None) -> None:
+    """Drop every run in ``runs``, each tried whatever another raised, then
+    raise ``cause``, a task's failure to start, with any drop's failure
+    beside it; with no cause, raise a drop's failure.
+
+    Args:
+        runs (list[Run]): the runs.
+        cause (BaseException | None): what the runs are dropped for.
+    """
+    done = await asyncio.gather(
+        *(run.close() for run in runs), return_exceptions=True
+    )
+    failed = [each for each in done if isinstance(each, BaseException)]
+    if cause is not None and failed:
+        raise BaseExceptionGroup(
+            "a task did not start, and a run it loaded was not dropped",
+            [cause, *failed],
+        )
+    if cause is not None:
+        raise cause
+    if failed:
+        raise failed[0]

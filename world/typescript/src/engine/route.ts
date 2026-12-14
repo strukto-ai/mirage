@@ -28,9 +28,6 @@ export interface Ctx extends RouteMatch {
   minter: Minter
   headers: Headers
   url: URL
-  // The fixture root this server was started with, for a handler that
-  // serves a file a fixture row names by path.
-  fixtureRoot: string
   json: () => JsonValue
 }
 

@@ -29,7 +29,7 @@ from mirage.core.google.config import GoogleConfig
 from mirage.core.google.drive import FOLDER_MIME
 from mirage.utils.clock import Clock
 from mirage.vfs.gmail.config import GmailConfig
-from tests.fixtures.simworld_server import Run
+from tests.fixtures.simworld_server import FIXTURES, Run
 
 TOKEN = "gws-integ-token"
 FILE_MIME = "application/octet-stream"
@@ -366,10 +366,9 @@ class GoogleAccount:
             **extras (Any): further states no request makes, as
                 ``calendars``.
         """
-        body: dict[str, Any] = {"extras": extras}
-        if epoch is not None:
-            body["epoch"] = epoch
-        await self.run.call("POST", "/reset", json=body)
+        await self.run.reset(
+            world=FIXTURES / "gws" / "v1", epoch=epoch, extras=extras
+        )
 
     async def calendars(self, *entries: dict[str, Any]) -> None:
         """Give the account the calendars ``entries`` name, each with its

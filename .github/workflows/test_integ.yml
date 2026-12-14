@@ -2971,7 +2971,7 @@ jobs:
       # process. Mirage's own tests start theirs another way (one detached
       # fake shared by every test file), so nothing else reaches what it says
       # for a fake that exits, says nothing or says something else first.
-      - name: Assert the client's start (a fake that answers, stops, never announces)
+      - name: Assert the client's start and attach (a fake that answers, stops, never announces, takes a task's world)
         working-directory: world/typescript
         run: pnpm run selftest client
 

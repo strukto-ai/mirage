@@ -41,7 +41,9 @@ export {
   DEFAULT_FIXTURE,
   SCHEMA_PIN,
   TABLE_SUFFIX,
+  checkFixtureName,
   emptyRoot,
+  filesUnder,
   fixturePath,
   loadFixture,
   schemaBeside,
@@ -84,7 +86,7 @@ export { counted, readSchema, tablesOf } from './schema.ts'
 export type { Column, Link, Table } from './schema.ts'
 export { SEQ_FIELD, seedFixture } from './seed.ts'
 export type { SeedOptions } from './seed.ts'
-export { serve, start } from './serve.ts'
+export { serve, start, stopWithStdin } from './serve.ts'
 export type { StartOptions } from './serve.ts'
 export {
   BYTES,
@@ -117,6 +119,7 @@ export type {
   RouteMatch,
   TenantKind,
   SeedReport,
+  World,
 } from './types.ts'
 export { unrouted, unroutedLine } from './unrouted.ts'
 export { holdsWords, plainWords, stem } from './words.ts'

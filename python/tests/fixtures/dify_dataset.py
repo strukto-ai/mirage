@@ -19,7 +19,7 @@ import pytest_asyncio
 
 from mirage.accessor.dify import DifyAccessor
 from mirage.vfs.dify.config import DifyConfig
-from tests.fixtures.simworld_server import Run
+from tests.fixtures.simworld_server import FIXTURES, Run
 
 KEY = "unit-key"
 DATASET = "dataset-1"
@@ -80,7 +80,7 @@ class DifyDataset:
         Args:
             fixture (str): the fixture under integ/fixtures/dify/.
         """
-        await self.run.call("POST", "/reset", json={"fixture": fixture})
+        await self.run.reset(world=FIXTURES / "dify" / fixture)
         await self.run.record_requests()
 
     def fields(self, **overrides: Any) -> dict[str, Any]:

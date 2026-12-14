@@ -24,7 +24,7 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "v1.json"
-BLOBS = HERE / "blobs"
+BLOBS = HERE / "v1" / "blobs"
 
 SEED = 1337
 WINDOW_START = dt.date(2025, 11, 3)

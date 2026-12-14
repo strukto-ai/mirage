@@ -26,8 +26,8 @@ CREATE TABLE "HfRepo" (
   -- Spaces only; the Hub requires it for one and rejects it for the others.
   "sdk" TEXT,
   "createdAt" TEXT NOT NULL,
-  -- A directory under integ/fixtures/, expanded into HfBlob rows by the
-  -- sim's afterSeed. The repo content has to arrive server-side because
+  -- A folder of the world, by its path inside it, expanded into HfBlob rows
+  -- by the sim's afterRows. The repo content has to arrive server-side because
   -- the mount is read-only: it used to be written THROUGH the mount by the
   -- harness, which a read-only mount refuses, and which was only ever
   -- possible because the mount had a write surface it should not have had.

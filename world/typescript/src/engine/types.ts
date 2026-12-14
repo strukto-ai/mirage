@@ -24,11 +24,22 @@ export type TenantKind = 'none' | 'pk-column' | 'root-entity'
 
 export type MintSharing = 'global' | 'per-kind'
 
+// A world a request carries: its tables, the files beside them by their path
+// inside it, and the digest its seeded copy is kept under.
+export interface World {
+  tables: Record<string, JsonValue[]>
+  files: ReadonlyMap<string, Buffer>
+  digest: string
+}
+
+// Exactly one of `fixture`, a world on this server's disk by name, and
+// `world`, the world itself, is set.
 export interface ResetRequest {
   run: string
   epoch?: string
   tenants: string[]
-  fixture: string
+  fixture?: string
+  world?: World
   extras: Record<string, JsonValue>
 }
 

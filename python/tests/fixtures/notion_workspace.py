@@ -19,7 +19,7 @@ import pytest_asyncio
 
 from mirage.accessor.notion import NotionAccessor
 from mirage.core.notion.config import NotionConfig
-from tests.fixtures.simworld_server import Run
+from tests.fixtures.simworld_server import FIXTURES, Run
 
 TOKEN = "ntn_unit"
 FIXTURE = "unit"
@@ -70,8 +70,8 @@ class NotionWorkspace:
         Args:
             fixture (str): the fixture under integ/fixtures/notion/.
         """
-        await self.run.call(
-            "POST", "/reset", json={"fixture": fixture, "tenants": [TOKEN]}
+        await self.run.reset(
+            world=FIXTURES / "notion" / fixture, tenants=[TOKEN]
         )
         await self.run.record_requests()
 

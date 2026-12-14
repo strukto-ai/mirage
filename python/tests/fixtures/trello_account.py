@@ -19,7 +19,7 @@ import pytest_asyncio
 
 from mirage.accessor.trello import TrelloAccessor
 from mirage.core.trello.config import TrelloConfig
-from tests.fixtures.simworld_server import Run
+from tests.fixtures.simworld_server import FIXTURES, Run
 
 KEY = "unit-key"
 TOKEN = "unit-token"
@@ -76,7 +76,7 @@ class TrelloAccount:
         Args:
             fixture (str): the fixture under integ/fixtures/trello/.
         """
-        await self.run.call("POST", "/reset", json={"fixture": fixture})
+        await self.run.reset(world=FIXTURES / "trello" / fixture)
         await self.run.record_requests()
 
     def fields(self, **overrides: Any) -> dict[str, Any]:

@@ -192,7 +192,7 @@ export function dataReadme(sim: Described): string {
     'A world is a folder of JSONL files, one file per table and one row per line:',
     '',
     '```',
-    `<fixture root>/${service}/<world>/<table>${TABLE_SUFFIX}`,
+    `<world>/<table>${TABLE_SUFFIX}`,
     '```',
     '',
     ...rules.map((rule) => `- ${rule}`),

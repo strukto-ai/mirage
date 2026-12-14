@@ -16,7 +16,7 @@ import uuid
 from typing import Any
 
 from mirage.accessor.outlook import OutlookAccessor, OutlookConfig
-from tests.fixtures.simworld_server import Run
+from tests.fixtures.simworld_server import FIXTURES, Run
 
 # The routes a mailbox read reaches, as the fake declares them.
 FOLDERS = "/me/mailFolders"
@@ -51,10 +51,8 @@ class OutlookMailbox:
         Args:
             fixture (str): the fixture's name under integ/fixtures/outlook/.
         """
-        await self.run.call(
-            "POST",
-            "/reset",
-            json={"tenants": [self.token], "fixture": fixture},
+        await self.run.reset(
+            world=FIXTURES / "outlook" / fixture, tenants=[self.token]
         )
 
     def config(self, **fields: Any) -> OutlookConfig:

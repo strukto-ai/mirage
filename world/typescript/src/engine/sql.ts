@@ -211,8 +211,13 @@ export function remove(
   )
 }
 
-/** Run `body` as one transaction on `db`, rolled back when it throws. */
+/**
+ * Run `body` as one transaction on `db`, rolled back when it throws. Inside a
+ * transaction already open, `body` is part of that one, which commits or rolls
+ * back as a whole.
+ */
 export function transaction<T>(db: DatabaseSync, body: () => T): T {
+  if (db.isTransaction) return body()
   db.exec('BEGIN')
   try {
     const out = body()

@@ -19,12 +19,15 @@ import type { ClockState } from './clock.ts'
 import { FaultError, FixtureError, SnapshotError, TenantError } from './errors.ts'
 import { parseFaultBody } from './fault.ts'
 import type { FaultPlan } from './fault.ts'
-import { fixturePath } from './fixture.ts'
+import { documentOf, fixturePath, worldOf } from './fixture.ts'
 import { checkName } from './tenant.ts'
-import type { JsonValue } from './types.ts'
+import type { JsonValue, ResetRequest } from './types.ts'
 
 const SQLITE = Buffer.from('SQLite format 3\0', 'latin1')
+// A snapshot names the fixture a bare reset of the run reseeds from, or
+// carries the world it does.
 const FIELDS = ['db', 'fixture', 'schema', 'service', 'tenants']
+const WORLD_FIELDS = ['db', 'schema', 'service', 'tenants', 'world']
 const TENANT_FIELDS = ['clock', 'counters', 'faults', 'seeded']
 
 // One tenant of a run's snapshot: whether a reset seeded it, its clock, its
@@ -40,14 +43,16 @@ export type TenantSnapshot = {
 
 // A run's world, as GET /_world/runs/<run>/snapshot answers it and POST
 // /_world/runs/<run>/load takes it back: the run's SQLite file whole (base64),
-// the state each tenant keeps beside it, and the fixture a bare /reset of the
-// run would reseed from. `service` and `schema` (the digest of the sim's
-// schema.sql) name what can load it, so a snapshot of another sim, or of
-// this one before its schema changed, is refused rather than served wrong.
+// the state each tenant keeps beside it, and what a bare /reset of the run
+// would reseed from: a fixture's name, or the world a reset carried. `service`
+// and `schema` (the digest of the sim's schema.sql) name what can load it, so
+// a snapshot of another sim, or of this one before its schema changed, is
+// refused rather than served wrong.
 export type RunSnapshot = {
   service: string
   schema: string
-  fixture: string
+  fixture?: string
+  world?: JsonValue
   tenants: Record<string, TenantSnapshot>
   db: string
 }
@@ -61,7 +66,7 @@ export interface LoadedTenant {
 }
 
 export interface LoadedSnapshot {
-  fixture: string
+  seed: Pick<ResetRequest, 'fixture' | 'world'>
   tenants: Map<string, LoadedTenant>
   db: Buffer
 }
@@ -69,7 +74,7 @@ export interface LoadedSnapshot {
 export function snapshotOf(
   service: string,
   schema: string,
-  fixture: string,
+  seed: Pick<ResetRequest, 'fixture' | 'world'>,
   state: RunState,
   db: Buffer,
 ): RunSnapshot {
@@ -88,7 +93,9 @@ export function snapshotOf(
       faults: st.faults.snapshot(),
     }
   }
-  return { service, schema, fixture, tenants, db: db.toString('base64') }
+  const from =
+    seed.world === undefined ? { fixture: seed.fixture ?? '' } : { world: documentOf(seed.world) }
+  return { service, schema, ...from, tenants, db: db.toString('base64') }
 }
 
 function isObject(v: JsonValue | undefined): v is Record<string, JsonValue> {
@@ -182,25 +189,32 @@ export function parseSnapshot(
   fixtureRoot: string,
   declares: (method: string, route: string) => boolean,
 ): LoadedSnapshot {
-  const s = exactly(raw, FIELDS, 'a snapshot')
+  const carries = isObject(raw) && 'world' in raw
+  const s = exactly(raw, carries ? WORLD_FIELDS : FIELDS, 'a snapshot')
   if (s.service !== service) {
     throw new SnapshotError(`a snapshot of the ${String(s.service)} sim, not ${service}`)
   }
   if (s.schema !== schema) {
     throw new SnapshotError(`a snapshot of another ${service} schema`)
   }
-  // Checked now as /reset checks a name, and found under this sim's
-  // fixtures, since a bare reset of the loaded run reseeds from it.
-  if (typeof s.fixture !== 'string') throw new SnapshotError('a snapshot fixture must be a name')
-  let fixture: string
+  // Checked now as /reset checks a name or a world, and a named one found
+  // under this sim's fixtures, since a bare reset of the loaded run reseeds
+  // from it.
+  let seed: Pick<ResetRequest, 'fixture' | 'world'>
   try {
-    fixture = fixturePath(service, s.fixture, fixtureRoot)
+    if (carries) {
+      seed = { world: worldOf(s.world) }
+    } else {
+      if (typeof s.fixture !== 'string')
+        throw new SnapshotError('a snapshot fixture must be a name')
+      if (!existsSync(fixturePath(service, s.fixture, fixtureRoot))) {
+        throw new SnapshotError(`a snapshot fixture this sim has not: ${service}/${s.fixture}`)
+      }
+      seed = { fixture: s.fixture }
+    }
   } catch (err: unknown) {
     if (err instanceof FixtureError) throw new SnapshotError(`a snapshot ${err.message}`)
     throw err
-  }
-  if (!existsSync(fixture)) {
-    throw new SnapshotError(`a snapshot fixture this sim has not: ${service}/${s.fixture}`)
   }
   if (typeof s.db !== 'string') throw new SnapshotError('a snapshot db must be base64')
   const db = Buffer.from(s.db, 'base64')
@@ -218,7 +232,7 @@ export function parseSnapshot(
     }
     tenants.set(name, tenantOf(raw, `tenant ${name}`, declares))
   }
-  return { fixture: s.fixture, tenants, db }
+  return { seed, tenants, db }
 }
 
 // A loaded run's state: each tenant's clock, counters and plans as the

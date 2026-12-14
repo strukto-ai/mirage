@@ -21,7 +21,7 @@ import pytest_asyncio
 
 from mirage.accessor.databricks_volume import DatabricksVolumeAccessor
 from mirage.vfs.databricks_volume import DatabricksVolumeConfig
-from tests.fixtures.simworld_server import Run, run_token
+from tests.fixtures.simworld_server import FIXTURES, Run, run_token
 
 ROOT = "/Volumes/main/default/agent_files/root"
 FILES = "/api/2.0/fs/files/*tail"
@@ -191,8 +191,8 @@ async def volume(databricks_origin: str) -> AsyncIterator[DatabricksVolume]:
     """
     made = DatabricksVolume(databricks_origin)
     # A fixed epoch, so a test's times are the same on every run.
-    await made.run.call(
-        "POST", "/reset", json={"epoch": EPOCH, "tenants": [TENANT]}
+    await made.run.reset(
+        world=FIXTURES / "databricks" / "v1", epoch=EPOCH, tenants=[TENANT]
     )
     yield made
     await made.run.close()
