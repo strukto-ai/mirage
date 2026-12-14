@@ -146,6 +146,13 @@ describe('mirage in workerd', () => {
     expect(script?.stdout).toBe('10\n')
   })
 
+  it('lands a binary write from python3 where the program seeks', async () => {
+    const [wrote] = await run([
+      'python3 -c \'f = open("/data/b", "wb"); f.write(b"hello"); f.seek(1); f.write(b"E"); f.close(); print(open("/data/b", "rb").read())\'',
+    ])
+    expect(wrote).toEqual({ exit: 0, stdout: "b'hEllo'\n", stderr: '' })
+  })
+
   it("stops a runaway python3 loop with monty's own time limit", async () => {
     const [loop, next] = await run(["python3 -c 'while True: pass'", "python3 -c 'print(1 + 1)'"])
     expect(loop?.exit).toBe(1)

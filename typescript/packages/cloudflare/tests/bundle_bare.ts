@@ -12,12 +12,23 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { RAMVFS, Workspace } from '../src/index.ts'
+import { MountMode, RAMVFS, Workspace } from '../src/index.ts'
 
 export default {
-  async fetch(): Promise<Response> {
-    const ws = new Workspace({ '/': new RAMVFS() })
-    const result = await ws.shell('echo ok')
-    return new Response(result.stdoutText)
+  async fetch(request: Request): Promise<Response> {
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: { py: { provider: 'in_process', runtime: 'monty' } } },
+    )
+    try {
+      const result = await ws.shell((await request.text()) || 'echo ok')
+      return Response.json({
+        exit: result.exitCode,
+        stdout: result.stdoutText,
+        stderr: result.stderrText,
+      })
+    } finally {
+      await ws.close()
+    }
   },
 }

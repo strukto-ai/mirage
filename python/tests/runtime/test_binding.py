@@ -244,11 +244,11 @@ async def test_context_keeps_namespace_live_and_matches_native_projection():
         )
         mount = MountCore(ws.vfs)
         # Call the sync adapter on a worker to keep its serving loop free.
-        guest = await asyncio.to_thread(vfs.read, "/data/link")
+        guest = await asyncio.to_thread(vfs.wait, vfs.read("/data/link"))
         native = await mount.read("/data/link", 100, 0, None)
         assert guest == native == b"shared\n"
         assert (
-            await asyncio.to_thread(vfs.stat, "/data/a")
+            await asyncio.to_thread(vfs.wait, vfs.stat("/data/a"))
         ).mode & 0o777 == 0o600
 
 
@@ -399,10 +399,10 @@ class SessionSpyDispatch:
 
 
 def vfs_read_on_a_bare_thread(vfs):
-    # Monty's tokio workers and wasmtime's run thread carry no Python
-    # context, so a bare Thread models them: the op arrives with an
-    # empty context and only what the context captured can scope it.
-    worker = threading.Thread(target=vfs.read, args=("/data/f.txt",))
+    # wasmtime's run thread carries no Python context, so a bare Thread
+    # models it: the op arrives with an empty context and only what
+    # the context captured can scope it.
+    worker = threading.Thread(target=lambda: vfs.wait(vfs.read("/data/f.txt")))
     worker.start()
     return asyncio.to_thread(worker.join)
 
@@ -571,17 +571,17 @@ async def test_a_cancelled_run_still_lands_what_its_guest_wrote():
         owner = asyncio.create_task(run())
         files = await ready
         fh = await asyncio.to_thread(
-            files.open, "/data/out.txt", parse_mode("w")
+            files.wait, files.open("/data/out.txt", parse_mode("w"))
         )
-        await asyncio.to_thread(files.pwrite, fh, 0, b"kept")
+        await asyncio.to_thread(files.wait, files.pwrite(fh, 0, b"kept"))
         owner.cancel()
         with pytest.raises(asyncio.CancelledError):
             await owner
         await files.abort()
         with pytest.raises(asyncio.CancelledError):
             await asyncio.to_thread(
-                files.open, "/data/late.txt", parse_mode("w")
+                files.wait, files.open("/data/late.txt", parse_mode("w"))
             )
-        await asyncio.to_thread(files.close, fh)
+        await asyncio.to_thread(files.wait, files.close(fh))
         assert await ws.vfs.read("/data/out.txt") == b"kept"
         assert not await ws.vfs.exists("/data/late.txt")

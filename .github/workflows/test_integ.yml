@@ -706,14 +706,14 @@ jobs:
         uses: actions/cache@v6
         with:
           path: /tmp/quickjs
-          key: quickjs-wasi-v0.16.2
+          key: quickjs-wasi-v0.18.0
       - name: Download the lifecycle policy engine
         if: steps.lifecycle-quickjs-cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p /tmp/quickjs
-          gh release download v0.16.2 -R quickjs-ng/quickjs \
+          gh release download v0.18.0 -R quickjs-ng/quickjs \
             -p qjs-wasi.wasm -O /tmp/quickjs/qjs-wasi.wasm
       - uses: ./.github/actions/setup-node-pnpm
         with:
@@ -1019,7 +1019,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: /tmp/quickjs
-          key: quickjs-wasi-v0.16.2
+          key: quickjs-wasi-v0.18.0
 
       - name: Download the lifecycle policy engine
         if: steps.lifecycle-quickjs-cache.outputs.cache-hit != 'true'
@@ -1027,7 +1027,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p /tmp/quickjs
-          gh release download v0.16.2 -R quickjs-ng/quickjs \
+          gh release download v0.18.0 -R quickjs-ng/quickjs \
             -p qjs-wasi.wasm -O /tmp/quickjs/qjs-wasi.wasm
 
       - name: Run workspace lifecycle JSON scenarios (Node and browser wrappers)
@@ -2028,7 +2028,7 @@ jobs:
       S3_ENDPOINT: http://localhost:9000
       AWS_ACCESS_KEY_ID: minio
       AWS_SECRET_ACCESS_KEY: minio123
-      QUICKJS_BUILD: v0.16.2
+      QUICKJS_BUILD: v0.18.0
       WASI_BUILD: python-3.14.7-wasi_sdk-24
       MIRAGE_QUICKJS_HOME: /tmp/quickjs
       MIRAGE_WASI_HOME: /tmp/cpython-wasi

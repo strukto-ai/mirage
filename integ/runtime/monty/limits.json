@@ -62,6 +62,37 @@
           }
         }
       ]
+    },
+    {
+      "id": "prints_no_reader_has_taken_count_against_max_memory",
+      "note": "Monty does not wait for a reader, so what a program has printed and its reader has not taken is held for it and counts against max_memory, as any object a command builds does. Past that the program ends as one out of memory does, and a reader that keeps up takes more than the room.",
+      "world": {
+        "machines": {
+          "monty": {
+            "provider": "in_process",
+            "runtime": "monty"
+          }
+        },
+        "max_memory": "8MB"
+      },
+      "steps": [
+        {
+          "command": "python3 -c 'for i in range(400): print(\"x\" * 100000)' | sleep 1; echo \"${PIPESTATUS[0]}\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "1\n",
+            "stderr": "MemoryError: memory exhausted\n"
+          }
+        },
+        {
+          "command": "python3 -c 'for i in range(40): print(\"x\" * 100000)' | wc -c",
+          "expect": {
+            "exit": 0,
+            "stdout": "4000040\n",
+            "stderr": ""
+          }
+        }
+      ]
     }
   ]
 }

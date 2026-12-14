@@ -560,6 +560,27 @@ describe('MontyRuntime', () => {
     expect(writes).toEqual([])
   }, 30_000)
 
+  it('a binary write at the end carries the delta as an append', async () => {
+    // Monty hands a binary write its position, and a mount with an append
+    // op and no positioned write reads and rewrites the whole file for
+    // one (python's test_monty_binary_write_at_the_end_sends_only_the_new_bytes).
+    const { dispatch, appends, writes, files } = makeBridge({})
+    const result = await run(
+      make(dispatch),
+      "with open('/s3/out.bin', 'wb') as f:\n" +
+        "    for part in [b'a', b'b', b'c']:\n" +
+        '        f.write(part)',
+    )
+    expect(result.exitCode).toBe(0)
+    expect(text(files.get('/s3/out.bin') ?? new Uint8Array())).toBe('abc')
+    expect(appends.map(([p, b]) => [p, text(b)])).toEqual([
+      ['/s3/out.bin', 'a'],
+      ['/s3/out.bin', 'b'],
+      ['/s3/out.bin', 'c'],
+    ])
+    expect(writes).toEqual([])
+  }, 30_000)
+
   it('append falls back to whole-file writes when the mount has no append op', async () => {
     const { dispatch, appends, writes, files } = makeBridge(
       { '/s3/log.txt': new TextEncoder().encode('a') },
@@ -707,6 +728,81 @@ describe('Workspace with the monty runtime', () => {
       await ws.close()
     }
   })
+
+  // Monty hands a binary write its position: the bytes land there.
+  // Mirrors Python's test_a_binary_write_lands_where_the_program_seeks.
+  it('lands a binary write where the program seeks', async () => {
+    const ws = new Workspace(
+      { '/data': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [buildRuntime('monty')] },
+    )
+    const code = [
+      'f = open("/data/f", "wb")',
+      'f.write(b"hello")',
+      'f.seek(1)',
+      'print(f.write(b"E"))',
+      'f.close()',
+      'print(open("/data/f", "rb").read())',
+    ].join('\n')
+    try {
+      const io = await ws.shell(`python3 -c '${code}'`)
+      expect(new TextDecoder().decode(io.stdout)).toBe("1\nb'hEllo'\n")
+      expect(io.exitCode).toBe(0)
+    } finally {
+      await ws.close()
+    }
+  }, 30_000)
+
+  // An empty write lands nowhere, so it is not refused for starting past
+  // the end. Mirrors Python's test_an_empty_write_past_the_end_writes_nothing.
+  it('writes nothing for an empty write past the end', async () => {
+    const ws = new Workspace(
+      { '/data': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [buildRuntime('monty')] },
+    )
+    const code = [
+      'f = open("/data/f", "wb")',
+      'f.write(b"ab")',
+      'f.seek(5)',
+      'print(f.write(b""))',
+      'f.close()',
+      'print(open("/data/f", "rb").read())',
+    ].join('\n')
+    try {
+      const io = await ws.shell(`python3 -c '${code}'`)
+      expect(new TextDecoder().decode(io.stdout)).toBe("0\nb'ab'\n")
+      expect(io.exitCode).toBe(0)
+    } finally {
+      await ws.close()
+    }
+  }, 30_000)
+
+  // Monty opens `w+b`, the one update mode it has: a read sees what the
+  // handle wrote, and a write after a seek lands in place. Mirrors
+  // Python's test_a_binary_update_handle_reads_what_it_wrote.
+  it('reads back what a binary update handle wrote', async () => {
+    const ws = new Workspace(
+      { '/data': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [buildRuntime('monty')] },
+    )
+    const code = [
+      'f = open("/data/f", "w+b")',
+      'f.write(b"abc")',
+      'f.seek(0)',
+      'print(f.read())',
+      'f.seek(1)',
+      'print(f.write(b"Z"))',
+      'f.close()',
+      'print(open("/data/f", "rb").read())',
+    ].join('\n')
+    try {
+      const io = await ws.shell(`python3 -c '${code}'`)
+      expect(new TextDecoder().decode(io.stdout)).toBe("b'abc'\n1\nb'aZc'\n")
+      expect(io.exitCode).toBe(0)
+    } finally {
+      await ws.close()
+    }
+  }, 30_000)
 })
 
 describe('monty unavailable', () => {

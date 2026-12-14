@@ -52,7 +52,6 @@ import '@struktoai/mirage-core/machine/cloudflare_container/handle'
 import '@struktoai/mirage-core/mount/fsproto'
 import '@struktoai/mirage-core/mount/sftp'
 import type { ServerHost } from '@struktoai/mirage-server/routes'
-import './monty.ts'
 import { buildVfs, knownVfsNames } from './vfs/registry.ts'
 
 // What a config naming an engine the node and browser hosts register is told on a Worker.

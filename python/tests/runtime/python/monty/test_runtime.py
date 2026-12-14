@@ -304,6 +304,82 @@ async def test_a_bound_run_takes_the_callers_cwd_not_the_sessions():
         await ws.close()
 
 
+# Monty hands a binary write its position: the bytes land there.
+@pytest.mark.asyncio
+async def test_a_binary_write_lands_where_the_program_seeks():
+    ws = Workspace(
+        {"/data": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines=[MontyRuntime()],
+    )
+    code = (
+        'f = open("/data/f", "wb")\n'
+        'f.write(b"hello")\n'
+        "f.seek(1)\n"
+        'print(f.write(b"E"))\n'
+        "f.close()\n"
+        'print(open("/data/f", "rb").read())'
+    )
+    try:
+        io = await ws.shell(f"python3 -c '{code}'")
+        assert (io.exit_code, await io.stdout_str()) == (0, "1\nb'hEllo'\n")
+    finally:
+        await ws.close()
+
+
+# An empty write lands nowhere, so it is not refused for starting past
+# the end.
+@pytest.mark.asyncio
+async def test_an_empty_write_past_the_end_writes_nothing():
+    ws = Workspace(
+        {"/data": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines=[MontyRuntime()],
+    )
+    code = (
+        'f = open("/data/f", "wb")\n'
+        'f.write(b"ab")\n'
+        "f.seek(5)\n"
+        'print(f.write(b""))\n'
+        "f.close()\n"
+        'print(open("/data/f", "rb").read())'
+    )
+    try:
+        io = await ws.shell(f"python3 -c '{code}'")
+        assert (io.exit_code, await io.stdout_str()) == (0, "0\nb'ab'\n")
+    finally:
+        await ws.close()
+
+
+# Monty opens `w+b`, the one update mode it has: a read sees what the
+# handle wrote, and a write after a seek lands in place.
+@pytest.mark.asyncio
+async def test_a_binary_update_handle_reads_what_it_wrote():
+    ws = Workspace(
+        {"/data": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines=[MontyRuntime()],
+    )
+    code = (
+        'f = open("/data/f", "w+b")\n'
+        'f.write(b"abc")\n'
+        "f.seek(0)\n"
+        "print(f.read())\n"
+        "f.seek(1)\n"
+        'print(f.write(b"Z"))\n'
+        "f.close()\n"
+        'print(open("/data/f", "rb").read())'
+    )
+    try:
+        io = await ws.shell(f"python3 -c '{code}'")
+        assert (io.exit_code, await io.stdout_str()) == (
+            0,
+            "b'abc'\n1\nb'aZc'\n",
+        )
+    finally:
+        await ws.close()
+
+
 def test_upstream_entry_points_this_runtime_binds_to():
     """Guard the pydantic-monty API surface run() uses.
 

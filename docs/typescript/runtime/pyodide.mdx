@@ -186,10 +186,8 @@ listed in `packages` and trusted `bootstrap_code` run during initialization,
 before the seal.
 
 An `init_module` opts into host access (`reach: process`), so its worker is
-left unsealed. Node releases without `module.registerHooks`, including Node
-20 and Node 22 before 22.15, also run unsealed; use them only for trusted
-code. Standalone SDK execution without a workspace can run on the main
-thread and is trusted-only. Workspace-backed execution requires a worker.
+left unsealed. Standalone SDK execution without a workspace can run on the
+main thread and is trusted-only. Workspace-backed execution requires a worker.
 
 Browser workers are left unsealed: JavaScript can still use `fetch` and
 module loading, subject to the page's Content Security Policy. Each command

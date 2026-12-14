@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import asyncio
 import errno as host_errno
 import os
 import time
@@ -84,9 +83,6 @@ class FakeVFS(RuntimeFiles):
             for path in self.links
             if path.startswith(base) and "/" not in path[len(base) :]
         }
-
-    def _wait(self, pending):
-        return asyncio.run(pending)
 
     async def _call(self, name, path, **kwargs):
         self.calls.append((name, path, kwargs))

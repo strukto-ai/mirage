@@ -7,7 +7,8 @@ keywords: ["Mirage Cloudflare", "@struktoai/mirage-cloudflare", "Cloudflare Work
 
 `@struktoai/mirage-cloudflare` runs a workspace inside a Worker: the shell and
 its commands, plus `python3` on [Monty](/typescript/runtime/monty) when the
-workspace declares a Monty machine. Nothing else needs to start.
+Worker imports Monty and the workspace declares a Monty machine. Nothing else
+needs to start.
 
 ## Install
 
@@ -37,6 +38,7 @@ compatibility_flags = ["nodejs_compat", "no_handle_cross_request_promise_resolut
 
 ```ts src/worker.ts
 import { MountMode, RAMVFS, Workspace } from '@struktoai/mirage-cloudflare'
+import '@struktoai/mirage-cloudflare/monty'
 
 export default {
   async fetch(request: Request): Promise<Response> {
@@ -68,6 +70,9 @@ curl -s localhost:8787 -d '{"command": "seq 1 100 | sort -rn | head -3"}'
 {"exit":0,"stdout":"100\n99\n98\n"}
 ```
 
+- Monty is more than 20 MiB of WebAssembly, so it is its own import. A Worker
+  that leaves `@struktoai/mirage-cloudflare/monty` out carries none of it, and
+  `python3` there fails with a line naming the import.
 - `python3` stops after the line's time limit (exit 124) or 30 seconds, so a
   runaway loop cannot block the Worker.
 - `node` is refused: QuickJS would block the Worker until Cloudflare's CPU
@@ -85,6 +90,7 @@ over the workspaces the isolate holds:
 
 ```ts src/worker.ts
 import { createApp } from '@struktoai/mirage-cloudflare'
+import '@struktoai/mirage-cloudflare/monty'
 
 export default createApp({ maxWorkspaces: 8 })
 ```
@@ -170,17 +176,14 @@ Worker's `env` bindings in your code and pass them into the source's config.
   </Accordion>
   <Accordion title="1Password">
     1Password's SDK core is about 13 MiB of WebAssembly, so it is its own
-    import. Install the SDK version the package is built against, alias its
-    core to the package's build, and minify to stay under Cloudflare's 64 MiB
-    limit:
+    import. Install the SDK version the package is built against and alias
+    its core to the package's build:
 
     ```bash
     npm install @1password/sdk@0.5.0
     ```
 
     ```toml wrangler.toml
-    minify = true
-
     [alias]
     "cpu-features" = "@struktoai/mirage-cloudflare/cpu_features"
     "@1password/sdk-core" = "@struktoai/mirage-cloudflare/onepassword_core"
@@ -209,6 +212,14 @@ an engine, and `officecli` its schema reference; they weigh the most:
 ```ts src/worker.ts
 import '@struktoai/mirage-cloudflare/clis/slack'
 import '@struktoai/mirage-cloudflare/clis/gh'
+```
+
+Monty, the `1password` source and the four engines together pass 64 MiB,
+minified or not, so a Worker leaves at least one of them out. Monty beside
+every CLI fits once `minify = true` shrinks the script:
+
+```toml wrangler.toml
+minify = true
 ```
 
 ## Limits

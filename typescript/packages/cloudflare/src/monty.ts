@@ -80,4 +80,7 @@ const MONTY: MontyModuleLike = {
   },
 }
 
+// Monty in a Worker, provided on import. Its own module because it
+// carries monty's WebAssembly, more than 20 MiB, which a Worker that
+// runs no Python shouldn't carry.
 provideMontyModule(() => Promise.resolve(MONTY))

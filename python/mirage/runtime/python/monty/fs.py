@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import time as _time
+from dataclasses import replace
 from datetime import date, datetime, tzinfo
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
@@ -75,12 +76,11 @@ class MontyFs(AbstractOS):
     once) and nothing else, and each write after it ships only its own
     bytes.
 
-    The callbacks are synchronous, so the file API's hop parks the
-    tokio worker for the whole I/O wait. That caps concurrent
-    I/O-waiting runs at Monty's worker pool size, which is the core
-    count by default; TOKIO_WORKER_THREADS raises it, and parked
-    workers cost stack pages, not CPU (measured: 100 concurrent 1s-I/O
-    runs finish in ~2s at 64 workers versus ~8s at 14).
+    Monty calls its handler on the loop and awaits a coroutine answer,
+    so each file call is a coroutine there, as the TypeScript twin's
+    is, and the clock and environment calls answer at once. Monty runs
+    that coroutine in a task of its own and leaves it running when the
+    run is cancelled, so the file API's ``abort`` is what stops it.
 
     Args:
         files (RuntimeFiles | None): the execution's file API, built with
@@ -96,8 +96,7 @@ class MontyFs(AbstractOS):
         self._environ = dict(environ)
         self._files = files
         # The workspace's system clock the run starts on, None for the
-        # engine's own: the engine calls back from its own threads, which
-        # the line's binding does not reach.
+        # engine's own.
         self.clock = bound_system_clock()
         # Whether the engine's own clock, UTC at the host's time, would
         # answer wrong: a session's TZ or a workspace's system_time.
@@ -158,24 +157,24 @@ class MontyFs(AbstractOS):
             raise guest_error(FsCondition.ENOENT, str(path))
         return self._files
 
-    def _row(self, path: PurePosixPath) -> VFSStat | None:
+    async def _row(self, path: PurePosixPath) -> VFSStat | None:
         if self._files is None:
             return None
         with as_guest_error(str(path)):
-            return self._files.view_stat(str(path))
+            return await self._files.view_stat(str(path))
 
-    def path_exists(self, path: PurePosixPath) -> bool:
-        return self._row(path) is not None
+    async def path_exists(self, path: PurePosixPath) -> bool:
+        return await self._row(path) is not None
 
-    def path_is_file(self, path: PurePosixPath) -> bool:
-        row = self._row(path)
+    async def path_is_file(self, path: PurePosixPath) -> bool:
+        row = await self._row(path)
         return row is not None and is_regular_row(row)
 
-    def path_is_dir(self, path: PurePosixPath) -> bool:
-        row = self._row(path)
+    async def path_is_dir(self, path: PurePosixPath) -> bool:
+        row = await self._row(path)
         return row is not None and is_dir_row(row)
 
-    def path_is_symlink(self, path: PurePosixPath) -> bool:
+    async def path_is_symlink(self, path: PurePosixPath) -> bool:
         """Whether the name plane holds a symlink at `path`, via readlink.
 
         Creation stays out of reach, because the engine has no symlink
@@ -188,31 +187,31 @@ class MontyFs(AbstractOS):
             return False
         with as_guest_error(str(path)):
             try:
-                self._files.readlink(str(path))
+                await self._files.readlink(str(path))
             except Exception as caught:
                 if classify(caught) not in NOT_A_LINK:
                     raise
                 return False
         return True
 
-    def path_stat(self, path: PurePosixPath) -> Any:
+    async def path_stat(self, path: PurePosixPath) -> Any:
         """The path's stat: the mount's own row, so a chmod shows.
 
         Args:
             path (PurePosixPath): the guest path to stat.
         """
-        row = self._row(path)
+        row = await self._row(path)
         if row is None:
             raise guest_error(FsCondition.ENOENT, str(path))
         return stat_result(row)
 
-    def path_iterdir(self, path: PurePosixPath) -> list[PurePosixPath]:
+    async def path_iterdir(self, path: PurePosixPath) -> list[PurePosixPath]:
         files = self._structure(path)
         with as_guest_error(str(path)):
-            entries = files.readdir(str(path), classify=False)
+            entries = await files.readdir(str(path), classify=False)
         return child_paths(path, [entry.path for entry in entries])
 
-    def path_scan(
+    async def path_scan(
         self,
         path: PurePosixPath,
         *,
@@ -238,7 +237,7 @@ class MontyFs(AbstractOS):
             follow_symlinks (bool): descend into linked directories.
         """
         files = self._structure(path)
-        root = self._row(path)
+        root = await self._row(path)
         if root is None:
             raise guest_error(FsCondition.ENOENT, str(path))
         tree = [
@@ -246,7 +245,7 @@ class MontyFs(AbstractOS):
                 "",
                 is_dir_row(root),
                 is_regular_row(root),
-                self.path_is_symlink(path),
+                await self.path_is_symlink(path),
             )
         ]
         if max_depth is None and follow_symlinks:
@@ -258,7 +257,7 @@ class MontyFs(AbstractOS):
                 continue
             try:
                 with as_guest_error(str(directory)):
-                    rows = files.readdir(str(directory))
+                    rows = await files.readdir(str(directory))
             except OSError as exc:
                 if depth == 0:
                     raise
@@ -267,7 +266,9 @@ class MontyFs(AbstractOS):
             for row in rows:
                 name = entry_name(row.path)
                 entry = f"{relative}/{name}" if relative else name
-                is_dir, is_file = self._kind(files, directory / name, row)
+                is_dir, is_file = await self._kind(
+                    files, directory / name, row
+                )
                 tree.append((entry, is_dir, is_file, row.is_link))
                 if len(tree) > SCAN_MAX_ENTRIES:
                     raise RuntimeError(
@@ -277,7 +278,7 @@ class MontyFs(AbstractOS):
                     pending.append((directory / name, entry, depth + 1))
         return tree
 
-    def _kind(
+    async def _kind(
         self, files: RuntimeFiles, path: PurePosixPath, row: VFSEntry
     ) -> tuple[bool, bool]:
         """Whether a listed entry is a directory and whether a regular file.
@@ -299,7 +300,7 @@ class MontyFs(AbstractOS):
         if not row.is_link and listed and files.serves(str(path)):
             return is_dir_row(row), is_regular_row(row)
         try:
-            reached = self._row(path)
+            reached = await self._row(path)
         except OSError as exc:
             logger.debug("monty scan: %s did not stat: %s", path, exc)
             return False, False
@@ -307,7 +308,9 @@ class MontyFs(AbstractOS):
             return False, False
         return is_dir_row(reached), is_regular_row(reached)
 
-    def path_open(self, path: PurePosixPath, mode: str) -> MontyFileHandle:
+    async def path_open(
+        self, path: PurePosixPath, mode: str
+    ) -> MontyFileHandle:
         # Built first: a malformed mode must raise before any effect
         # lands on the mount.
         file_handle: type[MontyFileHandle] = (
@@ -317,56 +320,60 @@ class MontyFs(AbstractOS):
         files = self._files_for(path)
         parsed = parse_mode(mode)
         with as_guest_error(str(path)):
-            fh = files.open(str(path), parsed)
+            fh = await files.open(str(path), parsed)
             try:
-                size = files.fstat(fh).size if parsed.append else 0
+                size = (await files.fstat(fh)).size if parsed.append else 0
             finally:
-                files.close(fh)
+                await files.close(fh)
         if parsed.append:
             return file_handle(str(path), mode, position=size)
         return handle
 
-    def path_read_text(self, path: PurePosixPath | MontyFileHandle) -> str:
-        return self.path_read_bytes(path).decode()
+    async def path_read_text(
+        self, path: PurePosixPath | MontyFileHandle
+    ) -> str:
+        return (await self.path_read_bytes(path)).decode()
 
-    def path_read_bytes(self, path: PurePosixPath | MontyFileHandle) -> bytes:
+    async def path_read_bytes(
+        self, path: PurePosixPath | MontyFileHandle
+    ) -> bytes:
         # Monty reads a file whole, read(1) included, so one past the
         # workspace's memory room is refused before it is fetched.
         target = path_from_arg(path)
         files = self._files_for(target)
         try:
-            row = self._row(target)
+            row = await self._row(target)
         except OSError as exc:
             logger.debug("monty read: %s did not stat: %s", target, exc)
             row = None
         with as_guest_error(str(target)):
             check_memory(row.size if row is not None else 0)
-            data = files.read(str(target))
+            data = await files.read(str(target))
             check_memory(len(data))
         return data
 
-    def path_write_text(
+    async def path_write_text(
         self, path: PurePosixPath | MontyFileHandle, data: str
     ) -> int:
-        self.path_write_bytes(path, data.encode())
+        await self.path_write_bytes(path, data.encode())
         return len(data)
 
-    def path_write_bytes(
+    async def path_write_bytes(
         self, path: PurePosixPath | MontyFileHandle, data: bytes
     ) -> int:
         target = path_from_arg(path)
         files = self._files_for(target)
         with as_guest_error(str(target)):
-            files.write(str(target), bytes(data))
+            await files.write(str(target), bytes(data))
         return len(data)
 
-    def path_append_text(
+    async def path_append_text(
         self, path: PurePosixPath | MontyFileHandle, data: str
     ) -> int:
-        self.path_append_bytes(path, data.encode())
+        await self.path_append_bytes(path, data.encode())
         return len(data)
 
-    def path_append_bytes(
+    async def path_append_bytes(
         self, path: PurePosixPath | MontyFileHandle, data: bytes
     ) -> int:
         """Send only the appended bytes; monty hands an append nothing else.
@@ -383,10 +390,47 @@ class MontyFs(AbstractOS):
         target = path_from_arg(path)
         files = self._files_for(target)
         with as_guest_error(str(target)):
-            files.append(str(target), bytes(data))
+            await files.append(str(target), bytes(data))
         return len(data)
 
-    def path_mkdir(
+    async def path_write_bytes_at(
+        self, path: PurePosixPath | MontyFileHandle, offset: int, data: bytes
+    ) -> int:
+        """Write only these bytes, where monty says they go.
+
+        Monty hands a binary write its position and nothing else, and
+        resending the file for each turns a write loop quadratic. So
+        does a positioned write on a mount with no op for one, which
+        reads and rewrites the file: bytes that start at the end go as
+        an append, which more mounts carry as these bytes alone. Bytes
+        that start past the end are refused, as the engine asks, or one
+        byte at a huge offset would grow the file by the whole offset;
+        an empty write lands nowhere, so it is never refused for where
+        it starts.
+
+        Args:
+            path (PurePosixPath | MontyFileHandle): the file.
+            offset (int): where the bytes go.
+            data (bytes): the bytes to write there.
+        """
+        target = path_from_arg(path)
+        files = self._files_for(target)
+        mode = replace(parse_mode("wb"), truncate=False, create=False)
+        with as_guest_error(str(target)):
+            fh = await files.open(str(target), mode)
+            try:
+                size = (await files.fstat(fh)).size
+                if data and offset < size:
+                    await files.pwrite(fh, offset, bytes(data))
+            finally:
+                await files.close(fh)
+            if data and offset == size:
+                await files.append(str(target), bytes(data))
+        if data and offset > size:
+            raise ValueError("write offset is past the end of the file")
+        return len(data)
+
+    async def path_mkdir(
         self, path: PurePosixPath, parents: bool, exist_ok: bool
     ) -> None:
         """Create a directory, keeping pathlib's flags.
@@ -402,7 +446,7 @@ class MontyFs(AbstractOS):
             parents (bool): create missing ancestors too.
             exist_ok (bool): stay quiet when it already exists.
         """
-        row = self._row(path)
+        row = await self._row(path)
         if row is not None and not is_dir_row(row):
             raise guest_error(FsCondition.EEXIST, str(path))
         if row is not None:
@@ -411,19 +455,21 @@ class MontyFs(AbstractOS):
             raise guest_error(FsCondition.EEXIST, str(path))
         files = self._files_for(path)
         with as_guest_error(str(path)):
-            files.mkdir(str(path), parents=parents)
+            await files.mkdir(str(path), parents=parents)
 
-    def path_rmdir(self, path: PurePosixPath) -> None:
+    async def path_rmdir(self, path: PurePosixPath) -> None:
         files = self._files_for(path)
         with as_guest_error(str(path)):
-            files.rmdir(str(path))
+            await files.rmdir(str(path))
 
-    def path_unlink(self, path: PurePosixPath) -> None:
+    async def path_unlink(self, path: PurePosixPath) -> None:
         files = self._files_for(path)
         with as_guest_error(str(path)):
-            files.unlink(str(path))
+            await files.unlink(str(path))
 
-    def path_rename(self, path: PurePosixPath, target: PurePosixPath) -> None:
+    async def path_rename(
+        self, path: PurePosixPath, target: PurePosixPath
+    ) -> None:
         """Rename within one mount; across mounts it is EXDEV.
 
         The dispatcher picks the mount from the source alone, so the
@@ -438,4 +484,4 @@ class MontyFs(AbstractOS):
         """
         files = self._files_for(path)
         with as_guest_error(str(path), str(target)):
-            files.rename(str(path), str(target))
+            await files.rename(str(path), str(target))

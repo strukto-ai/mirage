@@ -111,7 +111,8 @@ class Descriptor:
     (``RuntimeFiles.open``), so every entry point judges, lands and keeps
     an open file one way. A stream and a descriptor over one open share
     this, and with it the position, as POSIX shares an open file
-    description.
+    description. It is held by a guest that cannot await, so each call
+    waits for the loop (``RuntimeFiles.wait``).
 
     Args:
         files (RuntimeFiles): the adapter whose core the handle is on.
@@ -142,7 +143,7 @@ class Descriptor:
     @property
     def size(self) -> int:
         """The file's length as the handle holds it, its writes counted."""
-        return self.files.fstat(self.fh).size
+        return self.files.wait(self.files.fstat(self.fh)).size
 
     def pread(self, offset: int, size: int) -> bytes:
         """Read at an explicit offset without moving the position.
@@ -153,7 +154,7 @@ class Descriptor:
         """
         if size <= 0:
             return b""
-        return self.files.pread(self.fh, offset, size)
+        return self.files.wait(self.files.pread(self.fh, offset, size))
 
     def read(self, size: int | None = None) -> bytes:
         """Read from the position, advancing it by what was read.
@@ -181,7 +182,7 @@ class Descriptor:
             data (bytes): the payload.
         """
         if data:
-            self.files.pwrite(self.fh, offset, data)
+            self.files.wait(self.files.pwrite(self.fh, offset, data))
 
     def write(self, data: bytes) -> None:
         """Write at the position, advancing it; an appending handle first
@@ -225,15 +226,15 @@ class Descriptor:
         Args:
             size (int): the new length.
         """
-        self.files.ftruncate(self.fh, size)
+        self.files.wait(self.files.ftruncate(self.fh, size))
 
     def land(self) -> None:
         """Land what it wrote, as fsync(2) does."""
-        self.files.fsync(self.fh)
+        self.files.wait(self.files.fsync(self.fh))
 
     def close(self) -> None:
         """Land what it wrote and let the core's handle go."""
-        self.files.close(self.fh)
+        self.files.wait(self.files.close(self.fh))
 
 
 class RuntimeFiles:
@@ -249,14 +250,15 @@ class RuntimeFiles:
     inherit the engine's own AbstractOS and a wasm encoder is a table of
     preview1 host functions.
 
-    The surface is sync on purpose: it serves code that cannot await,
-    and each call blocks its caller until the op is done. A guest's call
-    arrives on a worker thread (wasm) or the binding's own thread
-    (monty) and hops to the workspace loop running elsewhere; the hop
-    carries no contextvars, so a guest's file adapter is built from a binding
+    Each op is a coroutine on the workspace loop, as the TypeScript
+    twin's is. A guest that can await calls it there (monty answers its
+    host calls with coroutines). One that cannot (a wasm host function,
+    the host interpreter's patched ``os``) calls from a thread of its
+    own and blocks on ``wait`` until the op is done; that hop carries
+    no contextvars, so a guest's file adapter is built from a binding
     (``of``), whose dispatch replays the launch context (the session,
     the op recorder) around each op. A ``with ws:`` block calls from
-    the only thread there is, so its file adapter drives the block's idle loop
+    the only thread there is, so ``wait`` drives the block's idle loop
     in the caller's own context, a session bound inside the block
     included. Either way the op runs as a shell command's would, and an
     OSError leaves numbered as a syscall's (``numbered``).
@@ -439,20 +441,41 @@ class RuntimeFiles:
                     "guest operation failed during abort", exc_info=result
                 )
 
-    def _wait(self, pending: Coroutine[Any, Any, T], lands: bool = False) -> T:
-        # A landing is the run's end's own, so an abort neither refuses
-        # nor cancels it: the run waits for its guest, which waits for it.
-        call = pending if lands else self._tracked(pending)
+    async def _hop(
+        self, pending: Coroutine[Any, Any, T], lands: bool = False
+    ) -> T:
+        """One call on the dispatcher or the core: an abort stops it and
+        refuses the next, and its OSError leaves numbered as a
+        syscall's.
+
+        Args:
+            pending (Coroutine[Any, Any, T]): the call.
+            lands (bool): the call lands writes the guest already made.
+                A landing is the run's end's own, so an abort neither
+                refuses nor cancels it: the run waits for its guest,
+                which waits for it.
+        """
         try:
-            return run_async_from_sync(call, self._loop)
+            return await (pending if lands else self._tracked(pending))
         except OSError as exc:
             renumbered = numbered(exc)
             if renumbered is exc:
                 raise
             raise renumbered from exc
+
+    def wait(self, pending: Coroutine[Any, Any, T]) -> T:
+        """Block until an op of this adapter's is done on the loop: the
+        one way in for a guest that cannot await, which calls from a
+        thread of its own.
+
+        Args:
+            pending (Coroutine[Any, Any, T]): the op, not yet started.
+        """
+        try:
+            return run_async_from_sync(pending, self._loop)
         except RuntimeError:
-            # A refused call (a closed loop, a collection) closes only
-            # the wrapper it was handed; the op inside never started.
+            # A refused call (a closed loop, a collection) never
+            # started the op it was handed.
             pending.close()
             raise
 
@@ -516,16 +539,16 @@ class RuntimeFiles:
         )
         soon(loop, run_landing(call(core)))
 
-    def call(self, name: str, path: str, /, **kwargs: Any) -> Any:
+    async def call(self, name: str, path: str, /, **kwargs: Any) -> Any:
         """Run one workspace function and return its result.
 
         Args:
             name (str): the function's name (read, write, stat, ...).
             path (str): guest-absolute virtual path.
         """
-        return self._wait(self._call(name, path, **kwargs))
+        return await self._hop(self._call(name, path, **kwargs))
 
-    def _on_core(
+    async def _on_core(
         self, op: Callable[[MountCore], Awaitable[T]], lands: bool = False
     ) -> T:
         """Run one op on the run's open-file core, as the run's caller.
@@ -565,7 +588,7 @@ class RuntimeFiles:
             finally:
                 live.remove(owner)
 
-        return self._wait(run(), lands)
+        return await self._hop(run(), lands)
 
     def path_of(self, fh: int) -> str:
         """The path the core's handle ``fh`` is on now; EBADF for any
@@ -579,7 +602,9 @@ class RuntimeFiles:
             raise ebadf(str(fh))
         return held.path
 
-    def open(self, path: str, mode: OpenMode, perm: int | None = None) -> int:
+    async def open(
+        self, path: str, mode: OpenMode, perm: int | None = None
+    ) -> int:
         """Open a file, the open's effect landing before any byte moves
         (``MountCore.open``), and answer the core's handle for it.
 
@@ -589,9 +614,9 @@ class RuntimeFiles:
             perm (int | None): the mode bits a create gives the file;
                 None takes the mount's default.
         """
-        return self._on_core(lambda core: core.open(path, mode, perm))
+        return await self._on_core(lambda core: core.open(path, mode, perm))
 
-    def pread(self, fh: int, offset: int, size: int) -> bytes:
+    async def pread(self, fh: int, offset: int, size: int) -> bytes:
         """Read through an open handle: what it holds, judged as a read
         of its path now, with what it wrote and has not landed laid over.
 
@@ -601,9 +626,11 @@ class RuntimeFiles:
             size (int): how many bytes, at most.
         """
         path = self.path_of(fh)
-        return self._on_core(lambda core: core.read(path, size, offset, fh))
+        return await self._on_core(
+            lambda core: core.read(path, size, offset, fh)
+        )
 
-    def pwrite(self, fh: int, offset: int, data: bytes) -> None:
+    async def pwrite(self, fh: int, offset: int, data: bytes) -> None:
         """Write through an open handle, which keeps the bytes until a
         close or a sync lands them; one that appends writes at its end.
 
@@ -613,15 +640,15 @@ class RuntimeFiles:
             data (bytes): the payload.
         """
         path = self.path_of(fh)
-        self._on_core(lambda core: core.write(path, data, offset, fh))
+        await self._on_core(lambda core: core.write(path, data, offset, fh))
 
-    def fstat(self, fh: int) -> VFSStat:
+    async def fstat(self, fh: int) -> VFSStat:
         """The row an open handle stats by, the size it holds counted.
 
         Args:
             fh (int): the core's handle.
         """
-        return stat_row(self._on_core(lambda core: core.fstat(fh)))
+        return stat_row(await self._on_core(lambda core: core.fstat(fh)))
 
     def unlinked(self, fh: int) -> bool:
         """Whether the name an open handle's file had went, so the file
@@ -633,32 +660,32 @@ class RuntimeFiles:
         held = None if self._core is None else self._core.handles.get(fh)
         return held is not None and held.detached is not None
 
-    def ftruncate(self, fh: int, length: int) -> None:
+    async def ftruncate(self, fh: int, length: int) -> None:
         """Set the length of the file an open handle is on.
 
         Args:
             fh (int): the core's handle.
             length (int): the new length.
         """
-        self._on_core(lambda core: core.ftruncate(fh, length))
+        await self._on_core(lambda core: core.ftruncate(fh, length))
 
-    def fsync(self, fh: int) -> None:
+    async def fsync(self, fh: int) -> None:
         """Land what an open handle wrote, as fsync(2) does.
 
         Args:
             fh (int): the core's handle.
         """
         path = self.path_of(fh)
-        self._on_core(lambda core: core.flush(path, fh), lands=True)
+        await self._on_core(lambda core: core.flush(path, fh), lands=True)
 
-    def close(self, fh: int) -> None:
+    async def close(self, fh: int) -> None:
         """Land what an open handle wrote and let it go; a landing that
         fails still lets it go, and is raised.
 
         Args:
             fh (int): the core's handle.
         """
-        self._on_core(lambda core: core.release(fh), lands=True)
+        await self._on_core(lambda core: core.release(fh), lands=True)
 
     def prefixes(self) -> list[str]:
         """The workspace mount prefixes, longest first, slash-normalized.
@@ -717,7 +744,7 @@ class RuntimeFiles:
             directory = directory.rstrip("/") + "/" + name
         return False
 
-    def read(
+    async def read(
         self,
         path: str,
         *,
@@ -742,16 +769,16 @@ class RuntimeFiles:
             kwargs.update(offset=offset, size=size)
         if direct:
             kwargs["direct"] = True
-        data = self.call("read", path, **kwargs)
+        data = await self.call("read", path, **kwargs)
         if isinstance(data, str):
             return data.encode()
         return bytes(data)
 
-    def write(self, path: str, data: bytes) -> None:
-        self.call("write", path, data=data)
-        self._restat(path)
+    async def write(self, path: str, data: bytes) -> None:
+        await self.call("write", path, data=data)
+        await self._restat(path)
 
-    def stat(self, path: str, *, nofollow: bool = False) -> VFSStat:
+    async def stat(self, path: str, *, nofollow: bool = False) -> VFSStat:
         """One path's metadata, projected for a guest encoder.
 
         The projection lives here rather than in each surface so both
@@ -769,12 +796,12 @@ class RuntimeFiles:
                 and gates that read exactly as it gates ``readlink``.
         """
         if self._core is None:
-            row = stat_row(self.call("stat", path, nofollow=nofollow))
+            row = stat_row(await self.call("stat", path, nofollow=nofollow))
         else:
             # Through the core, so what the files open there wrote and
             # have not landed counts, as write(2) is seen at once.
             row = stat_row(
-                self._on_core(lambda core: core.stat(path, not nofollow))
+                await self._on_core(lambda core: core.stat(path, not nofollow))
             )
         # One file is one inode whichever spelling reached it, so a copy
         # through a link onto the file itself is told apart (samefile).
@@ -782,7 +809,7 @@ class RuntimeFiles:
             row, name=self.walked(path, follow=not nofollow)
         )
 
-    def stat_or_none(
+    async def stat_or_none(
         self, path: str, *, nofollow: bool = False
     ) -> VFSStat | None:
         """The path's row, or None when the mount says it is not there.
@@ -795,11 +822,11 @@ class RuntimeFiles:
             nofollow (bool): report a trailing symlink itself.
         """
         try:
-            return self.stat(path, nofollow=nofollow)
+            return await self.stat(path, nofollow=nofollow)
         except FileNotFoundError:
             return None
 
-    def view_stat(self, path: str) -> VFSStat | None:
+    async def view_stat(self, path: str) -> VFSStat | None:
         """`path`'s row as a runtime may see it, or None.
 
         Structure is open and content is not. A path in the view
@@ -814,17 +841,17 @@ class RuntimeFiles:
         Args:
             path (str): guest-absolute virtual path.
         """
-        row = self.stat_or_none(path)
+        row = await self.stat_or_none(path)
         if self.serves(path):
             if row is not None:
                 return row
         elif row is not None and not row.is_dir:
             return None
-        if self.listing_or_none(path) is None:
+        if await self.listing_or_none(path) is None:
             return None
         return VFSStat(size=0, is_dir=True, mode=DIR_MODE)
 
-    def listing_or_none(self, path: str) -> list[VFSEntry] | None:
+    async def listing_or_none(self, path: str) -> list[VFSEntry] | None:
         """The directory's unclassified rows, or None when it is not one.
 
         The question a guest asks of a path with no row of its own, a
@@ -835,18 +862,19 @@ class RuntimeFiles:
             path (str): guest-absolute virtual path.
         """
         try:
-            return self.readdir(path, classify=False)
+            return await self.readdir(path, classify=False)
         except ABSENT_PATH:
             return None
 
-    def readdir(self, path: str, *, classify: bool = True) -> list[VFSEntry]:
+    async def readdir(
+        self, path: str, *, classify: bool = True
+    ) -> list[VFSEntry]:
         """List a directory as resolved entries (the TS entry point's shape).
 
         A backend that slash-marks directories skips the stat; every
         other entry is classified by its own stat, which is RAM when
         the readdir filled the index and a backend request when the
-        mount keeps none. The whole listing is one hop to the loop,
-        where the stats run together, at most
+        mount keeps none. The stats run together, at most
         ``LISTING_ENTRY_CONCURRENCY`` requests at once across everything
         this adapter serves.
 
@@ -882,7 +910,7 @@ class RuntimeFiles:
                 every row comes back unclassified, one request for the
                 listing and none per entry, as a POSIX readdir costs.
         """
-        return self._wait(self._list(path, classify))
+        return await self._hop(self._list(path, classify))
 
     async def _list(self, path: str, classify: bool) -> list[VFSEntry]:
         listing = await self._call("readdir", path)
@@ -951,15 +979,15 @@ class RuntimeFiles:
             gid=st.gid,
         )
 
-    def truncate(self, path: str, length: int = 0) -> None:
+    async def truncate(self, path: str, length: int = 0) -> None:
         if length < 0:
             raise einval(path)
         if self._core is None:
-            self.call("truncate", path, length=length)
+            await self.call("truncate", path, length=length)
             return
-        self._on_core(lambda core: core.truncate(path, length))
+        await self._on_core(lambda core: core.truncate(path, length))
 
-    def unlink(self, path: str) -> None:
+    async def unlink(self, path: str) -> None:
         """Remove the entry at ``path``; a file open on it keeps what it
         held, as POSIX keeps an open file on its inode.
 
@@ -967,17 +995,17 @@ class RuntimeFiles:
             path (str): guest-absolute virtual path.
         """
         if self._core is None:
-            self.call("unlink", path)
+            await self.call("unlink", path)
             return
-        self._on_core(lambda core: core.unlink(path))
+        await self._on_core(lambda core: core.unlink(path))
 
-    def mkdir(self, path: str, *, parents: bool = False) -> None:
-        self.call("mkdir", path, parents=parents)
+    async def mkdir(self, path: str, *, parents: bool = False) -> None:
+        await self.call("mkdir", path, parents=parents)
 
-    def rmdir(self, path: str) -> None:
-        self.call("rmdir", path)
+    async def rmdir(self, path: str) -> None:
+        await self.call("rmdir", path)
 
-    def rename(self, src: str, dst: str) -> None:
+    async def rename(self, src: str, dst: str) -> None:
         """Rename within one mount.
 
         Args:
@@ -990,11 +1018,13 @@ class RuntimeFiles:
         if self.mount_of(src) != self.mount_of(dst):
             raise exdev(src)
         if self._core is None:
-            self.call("rename", src, dst=PathSpec.from_str_path(dst, cwd="/"))
+            await self.call(
+                "rename", src, dst=PathSpec.from_str_path(dst, cwd="/")
+            )
             return
-        self._on_core(lambda core: core.rename(src, dst))
+        await self._on_core(lambda core: core.rename(src, dst))
 
-    def symlink(self, path: str, target: str) -> None:
+    async def symlink(self, path: str, target: str) -> None:
         """Create a namespace symlink at `path` pointing at `target`.
 
         A link is namespace state, so no backend stores one and the
@@ -1007,9 +1037,9 @@ class RuntimeFiles:
             path (str): guest-absolute path of the link to create.
             target (str): link target, stored as typed.
         """
-        self.call("symlink", path, target=target)
+        await self.call("symlink", path, target=target)
 
-    def readlink(self, path: str) -> str:
+    async def readlink(self, path: str) -> str:
         """The target of the symlink at `path`.
 
         Args:
@@ -1022,9 +1052,9 @@ class RuntimeFiles:
             OSError: EINVAL when `path` is not a link, which is what the
                 node table answers and what POSIX readlink says.
         """
-        return str(self.call("readlink", path))
+        return str(await self.call("readlink", path))
 
-    def setattr(
+    async def setattr(
         self,
         path: str,
         *,
@@ -1057,8 +1087,8 @@ class RuntimeFiles:
         if self._core is not None and (atime is not None or mtime is not None):
             # A file still open there lands its writes first, or they
             # would stamp over the times.
-            self._on_core(lambda core: core.land(path, not nofollow))
-        self.call(
+            await self._on_core(lambda core: core.land(path, not nofollow))
+        await self.call(
             "setattr",
             path,
             mode=mode,
@@ -1068,9 +1098,9 @@ class RuntimeFiles:
             mtime=mtime,
             nofollow=nofollow,
         )
-        self._restat(path, not nofollow)
+        await self._restat(path, not nofollow)
 
-    def _restat(self, path: str, follow: bool = True) -> None:
+    async def _restat(self, path: str, follow: bool = True) -> None:
         """Have the files open on ``path`` stat it afresh after a change
         by path that went past the core.
 
@@ -1079,9 +1109,9 @@ class RuntimeFiles:
             follow (bool): the change followed a link at ``path``.
         """
         if self._core is not None:
-            self._on_core(lambda core: core.restat(path, follow))
+            await self._on_core(lambda core: core.restat(path, follow))
 
-    def append(self, path: str, data: bytes) -> None:
+    async def append(self, path: str, data: bytes) -> None:
         """Extend `path` by `data`, falling back to a whole-file write.
 
         `append` is optional per backend (S3 registers `write` and
@@ -1101,9 +1131,9 @@ class RuntimeFiles:
             path (str): guest-absolute virtual path.
             data (bytes): only the newly appended bytes.
         """
-        if not self._append_delta(path, data):
-            self._wait(self._append_by_rewrite(path, data))
-        self._restat(path)
+        if not await self._append_delta(path, data):
+            await self._hop(self._append_by_rewrite(path, data))
+        await self._restat(path)
 
     async def _append_by_rewrite(self, path: str, data: bytes) -> None:
         """``append``'s whole-file write, the stored bytes read fresh.
@@ -1126,12 +1156,12 @@ class RuntimeFiles:
 
         await append_through_spool(read, write, data)
 
-    def _append_delta(self, path: str, data: bytes) -> bool:
+    async def _append_delta(self, path: str, data: bytes) -> bool:
         mount = self.mount_of(path) or path
         if mount in self._no_append:
             return False
         try:
-            self.call("append", path, data=data)
+            await self.call("append", path, data=data)
         except OperationNotSupportedError:
             self._no_append.add(mount)
             return False

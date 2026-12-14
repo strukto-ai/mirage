@@ -17,6 +17,8 @@ import threading
 
 import pytest
 
+from mirage.io.errors import MemoryExhausted
+from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.runtime.python.monty import execution as monty_execution
 from mirage.runtime.python.monty.execution import (
     CompileError,
@@ -163,8 +165,9 @@ async def test_close_survives_a_pool_that_fails_while_it_waits(monkeypatch):
     await closing
 
 
-# A sink that has not taken a print yet holds the program back, as a
-# full pipe would: the program asks nothing more of the host until then.
+# Monty calls back without waiting, so a sink that has not taken a print
+# does not hold the program back: its prints are handed on in order, and
+# the run ends once the sink has taken the last.
 class _Asking(MontyFs):
     def __init__(self) -> None:
         super().__init__(None, {})
@@ -180,7 +183,7 @@ async def _no_errors(data: bytes) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_sink_that_waits_holds_the_program_back():
+async def test_a_sink_that_waits_takes_the_prints_in_order():
     execution = MontyExecution()
     fs = _Asking()
     taken: list[bytes] = []
@@ -195,14 +198,13 @@ async def test_a_sink_that_waits_holds_the_program_back():
         run = asyncio.ensure_future(
             execution.run(Program(code=code), None, fs, output, _no_errors)
         )
-        while not taken:
+        while fs.asked != ["X"]:
             await asyncio.sleep(0.01)
-        await asyncio.sleep(0.3)
-        assert fs.asked == []
+        assert taken == [b"1\n"]
+        assert not run.done()
         gate.set()
         result = await asyncio.wait_for(run, 30)
         assert result.exit_code == 0
-        assert fs.asked == ["X"]
         assert b"".join(taken) == b"1\n2\n"
     finally:
         await execution.close()
@@ -239,6 +241,142 @@ async def test_a_cancelled_run_cancels_the_write_its_sink_holds():
         with pytest.raises(asyncio.CancelledError):
             await run
         assert cancelled.is_set()
+    finally:
+        await execution.close()
+
+
+# A stop reaches the write a sink holds however many are queued behind
+# it, drops those, and lets the sink's own cleanup run to its end.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("queued", [1, 2, 50_000])
+async def test_a_stop_cancels_the_held_write_whatever_is_queued(queued):
+    entered = asyncio.Event()
+    taken: list[bytes] = []
+    cancelled: list[bytes] = []
+
+    async def output(data: bytes) -> None:
+        taken.append(data)
+        entered.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            await asyncio.sleep(0)
+            cancelled.append(data)
+            raise
+
+    prints = monty_execution._Prints(output, _no_errors)
+    prints("stdout", "held\n")
+    await entered.wait()
+    for n in range(queued):
+        prints("stdout", f"{n}\n")
+        if n == 0:
+            await asyncio.sleep(0)
+    await asyncio.wait_for(prints.stop(), 30)
+    prints("stdout", "late\n")
+    await asyncio.sleep(0)
+    assert taken == cancelled == [b"held\n"]
+
+
+@pytest.mark.asyncio
+async def test_a_write_that_fails_drops_the_rest_and_end_reports_it():
+    taken: list[bytes] = []
+
+    async def output(data: bytes) -> None:
+        taken.append(data)
+        raise BrokenPipeError("gone")
+
+    prints = monty_execution._Prints(output, _no_errors)
+    prints("stdout", "1\n")
+    prints("stdout", "2\n")
+    with pytest.raises(BrokenPipeError):
+        await prints.end()
+    prints("stdout", "3\n")
+    await prints.stop()
+    assert taken == [b"1\n"]
+
+
+# A reader that falls behind holds nothing back, so the prints it has
+# not taken count against the workspace's memory room: the write that
+# passes it raises and the rest are dropped, the held one included.
+@pytest.mark.asyncio
+async def test_a_write_past_the_memory_room_raises_and_drops_the_rest():
+    entered = asyncio.Event()
+    taken: list[bytes] = []
+
+    async def output(data: bytes) -> None:
+        taken.append(data)
+        entered.set()
+        await asyncio.Event().wait()
+
+    async def fill() -> monty_execution._Prints:
+        prints = monty_execution._Prints(output, _no_errors)
+        prints("stdout", "a" * 40)
+        await entered.wait()
+        prints("stdout", "b" * 60)
+        assert prints.exhausted is None
+        with pytest.raises(MemoryExhausted):
+            prints("stdout", "c")
+        return prints
+
+    prints = await run_with_memory(MemoryBudget(100, lambda: 0), fill())
+    assert isinstance(prints.exhausted, MemoryExhausted)
+    prints("stdout", "late")
+    await asyncio.wait_for(prints.stop(), 30)
+    assert taken == [b"a" * 40]
+
+
+# What a sink has taken no longer counts: a reader that keeps up prints
+# many times the room.
+@pytest.mark.asyncio
+async def test_prints_a_sink_has_taken_leave_the_memory_room():
+    taken = 0
+
+    async def output(data: bytes) -> None:
+        nonlocal taken
+        taken += len(data)
+
+    async def fill() -> None:
+        prints = monty_execution._Prints(output, _no_errors)
+        for _ in range(50):
+            prints("stdout", "x" * 80)
+            await asyncio.sleep(0)
+        await prints.end()
+        assert prints.exhausted is None
+
+    await run_with_memory(MemoryBudget(100, lambda: 0), fill())
+    assert taken == 4000
+
+
+# The run itself ends as a program out of memory does: its worker is
+# stopped, so a program that never ends does, and the write its sink
+# still holds is not waited for.
+@pytest.mark.asyncio
+async def test_a_run_printing_past_the_memory_room_ends_out_of_memory():
+    execution = MontyExecution()
+    taken: list[bytes] = []
+    said: list[bytes] = []
+
+    async def output(data: bytes) -> None:
+        taken.append(data)
+        await asyncio.Event().wait()
+
+    async def errors(data: bytes) -> None:
+        said.append(data)
+
+    code = 'while True:\n    print("x" * 100000)\n'
+    try:
+        result = await asyncio.wait_for(
+            run_with_memory(
+                MemoryBudget(8 << 20, lambda: 0),
+                execution.run(
+                    Program(code=code), None, MontyFs(None, {}), output, errors
+                ),
+            ),
+            30,
+        )
+        assert result.exit_code == 1
+        assert b"".join(said) == b"MemoryError: memory exhausted\n"
+        assert len(taken) == 1
     finally:
         await execution.close()
 

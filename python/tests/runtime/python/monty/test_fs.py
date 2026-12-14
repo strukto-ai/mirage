@@ -14,12 +14,13 @@
 
 import asyncio
 import errno
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 import pytest
 
 import mirage.runtime.python.monty.fs as monty_fs
-from mirage import RAMVFS, MountMode, Workspace
+from mirage import RAMVFS, DiskVFS, MountMode, Workspace
 from mirage.commands.config import Context
 from mirage.errors.types import OperationNotSupportedError
 from mirage.io.errors import MemoryExhausted
@@ -295,6 +296,60 @@ def test_monty_append_falls_back_when_the_mount_has_no_append_op():
     assert dispatch.files["/s3/log.txt"] == b"abc"
     # One probe per mount, not one per append.
     assert [p for p, _ in dispatch.writes] == ["/s3/log.txt", "/s3/log.txt"]
+
+
+def test_monty_binary_write_at_the_end_sends_only_the_new_bytes():
+    """A binary write that starts at the end is an append to the mount.
+
+    Monty hands a binary write its position, and a mount with an append
+    op and no positioned write reads and rewrites the whole file for one,
+    so a write loop sent that way is quadratic against the backend.
+    """
+    dispatch = FakeDispatch({})
+    runtime = MontyRuntime()
+    runtime.bind(WorkspaceBinding(dispatch, PrefixResolver(lambda: [])))
+    result = asyncio.run(
+        _run(
+            runtime,
+            "with open('/s3/out.bin', 'wb') as f:\n"
+            "    for part in [b'a', b'b', b'c']:\n"
+            "        f.write(part)",
+        )
+    )
+    assert result.exit_code == 0, result.stderr
+    assert dispatch.files["/s3/out.bin"] == b"abc"
+    assert dispatch.appends == [
+        ("/s3/out.bin", b"a"),
+        ("/s3/out.bin", b"b"),
+        ("/s3/out.bin", b"c"),
+    ]
+    assert dispatch.writes == []
+
+
+@pytest.mark.asyncio
+async def test_monty_file_call_holds_no_thread_the_mounts_io_needs(tmp_path):
+    """A file call is awaited on the loop and holds no thread.
+
+    A disk mount reads on the loop's default executor, so a call that
+    blocked a thread of that executor while it waited would hold the one
+    thread the read needs.
+    """
+    asyncio.get_running_loop().set_default_executor(
+        ThreadPoolExecutor(max_workers=1)
+    )
+    (tmp_path / "f").write_text("hello")
+    ws = Workspace(
+        {"/d": DiskVFS(root=str(tmp_path))},
+        mode=MountMode.EXEC,
+        machines=[MontyRuntime()],
+    )
+    try:
+        said = await asyncio.wait_for(
+            ws.shell("python3 -c 'print(open(\"/d/f\").read())'"), 30
+        )
+        assert (said.exit_code, said.stdout) == (0, b"hello\n")
+    finally:
+        await ws.close()
 
 
 @pytest.mark.parametrize(
