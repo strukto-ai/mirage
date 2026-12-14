@@ -1278,6 +1278,21 @@ def word_text(word: "str | PathSpec") -> str:
     return word
 
 
+@dataclass(frozen=True, slots=True)
+class FileEntry:
+    """A candidate returned by a mount's search.
+
+    Args:
+        path (PathSpec): mounted path of a regular file under the scope.
+        stat (FileStat | None): metadata as the file's stat would return it.
+        content (bytes | None): complete stored bytes, including empty files.
+    """
+
+    path: PathSpec
+    stat: FileStat | None = None
+    content: bytes | None = None
+
+
 class FileChangeKind(StrEnum):
     """Kind of an externally observed file change.
 

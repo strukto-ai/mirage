@@ -127,6 +127,7 @@ BUILT_INS = {
     "create": (Effect.WRITE, Target.FILE, True),
     "dir_copy": (Effect.COPY, Target.DIR, False, True),
     "files_containing": (Effect.READ, Target.DIR, False, True),
+    "search_files": (Effect.READ, Target.DIR, False, True),
     "first_lines": (Effect.READ, Target.FILE, False),
     "follow": (Effect.READ, Target.FILE, False),
     "last_lines": (Effect.READ, Target.FILE, False),

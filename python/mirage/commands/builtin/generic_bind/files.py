@@ -70,6 +70,7 @@ from mirage.utils.hidden import move_reveals
 from mirage.utils.path import CycleError
 from mirage.view.types import MountView, SessionAccess
 from mirage.workspace.dispatcher.read_batch import READ_AHEAD_BYTES, ReadBatch
+from mirage.workspace.dispatcher.search_batch import SearchBatch
 
 logger = logging.getLogger(__name__)
 
@@ -130,6 +131,8 @@ class CommandFiles:
         files_containing (Callable): the files under a path that may
             contain ``text``; None when the search cannot answer for
             every file.
+        search_files (Callable): grouped candidates for a directory, or
+            None when the mount declines.
         lines_containing (Callable): the lines of a path that may contain
             ``text``; None when the search cannot answer for this file.
         resolve_glob (ResolveGlobFn): expand glob operands, a typed word
@@ -168,6 +171,7 @@ class CommandFiles:
     ]
     read_tree: ReadTree
     files_containing: Callable[..., Awaitable[list[PathSpec] | None]]
+    search_files: Callable[..., Awaitable[SearchBatch | None]]
     lines_containing: Callable[..., Awaitable[ByteSource | None]]
     resolve_glob: ResolveGlobFn
     answers: Callable[[str], bool]
@@ -1119,6 +1123,7 @@ def command_files(
     dispatch = ahead.dispatch
     crossing = crosses_mounts(ctx)
     reading = None if crossing else _READINGS.get()
+    search_answered = False
     # What the mount can do is the serving mount's to say: an option can
     # route the command to it with no operand there (`shuf -i 1-1
     # -o /ram/out` typed on another mount).
@@ -1175,7 +1180,10 @@ def command_files(
                 own = replaced(ctx, path)
                 if own is not None:
                     return own
-            return _dispatched_stream(dispatch, path)
+            # Prefetching a listing here would read files the search ruled out.
+            return _dispatched_stream(
+                vfs.dispatch if search_answered else dispatch, path
+            )
 
         raw_stat = stat_at
         raw_readdir = readdir_at
@@ -1319,9 +1327,34 @@ def command_files(
             ),
         )
 
+    async def search_files(
+        path: PathSpec,
+        *,
+        texts: tuple[str, ...],
+        whole_word: bool,
+        ignore_case: bool,
+        inline_bytes: int,
+        prune: bool,
+    ) -> SearchBatch | None:
+        nonlocal search_answered
+        batch = cast(
+            SearchBatch | None,
+            await call(
+                "search_files",
+                path,
+                texts=texts,
+                whole_word=whole_word,
+                ignore_case=ignore_case,
+                inline_bytes=inline_bytes,
+                prune=prune,
+            ),
+        )
+        search_answered |= batch is not None
+        return batch
+
     def answers(name: str) -> bool:
         if (
-            name == "read_range"
+            name in {"read_range", "search_files"}
             and reading is not None
             and reading.stream is not None
         ):
@@ -1369,6 +1402,7 @@ def command_files(
             crossing,
         ),
         files_containing=files_containing,
+        search_files=search_files,
         lines_containing=lines_containing,
         resolve_glob=make_resolve_glob(
             raw_readdir,

@@ -58,6 +58,7 @@ import {
   type Action,
   type CommandContext,
   type ExecuteResultContext,
+  type FileEntry,
   type MountSpec,
   type VfsContext,
   type VfsResultContext,
@@ -781,6 +782,26 @@ class ShortcutRAMVFS extends RAMVFS {
 
   override checksum(path: PathSpec, algorithm: string): Promise<string> {
     return Promise.resolve(createHash(algorithm).update(this.body('checksum', path)).digest('hex'))
+  }
+
+  override searchFiles(
+    scope: PathSpec,
+    options: Record<string, unknown>,
+  ): Promise<AsyncIterable<FileEntry> | null> {
+    if (!Array.isArray(options.texts) || options.texts.length < 2) return Promise.resolve(null)
+    this.asked.push('search_files')
+    return Promise.resolve(this.candidates(scope, Number(options.inlineBytes)))
+  }
+
+  private async *candidates(scope: PathSpec, remaining: number): AsyncIterable<FileEntry> {
+    const prefix = rstripSlash(scope.mountPath) + '/'
+    for (const [key, content] of this.store.files) {
+      if (!key.startsWith(prefix)) continue
+      const path = mountedPath(scope, key)
+      const inline = content.byteLength <= remaining
+      if (inline) remaining -= content.byteLength
+      yield Promise.resolve(inline ? { path, content } : { path })
+    }
   }
 
   override filesContaining(

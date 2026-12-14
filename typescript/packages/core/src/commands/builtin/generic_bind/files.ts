@@ -28,6 +28,7 @@ import { rstripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import type { MountView, SessionAccess } from '../../../view/types.ts'
 import { READ_AHEAD_BYTES, ReadBatch } from '../../../workspace/dispatcher/read_batch.ts'
+import type { SearchBatch } from '../../../workspace/dispatcher/search_batch.ts'
 import type { Context } from '../../config.ts'
 import { chunks } from '../../../io/cooperative.ts'
 import {
@@ -122,6 +123,17 @@ export interface CommandFiles {
     text: string,
     opts: { wholeWord: boolean; ignoreCase: boolean; prune?: boolean },
   ) => Promise<PathSpec[] | null>
+  /** Grouped candidates for a directory, or null when the mount declines. */
+  readonly searchFiles: (
+    path: PathSpec,
+    options: {
+      texts: readonly string[]
+      whole_word: boolean
+      ignore_case: boolean
+      inline_bytes: number
+      prune: boolean
+    },
+  ) => Promise<SearchBatch | null>
   /** The lines of `path` that may contain `text`; null when the search cannot answer for this file. */
   readonly linesContaining: (
     path: PathSpec,
@@ -924,6 +936,7 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
   const dispatch = ahead.dispatch
   const crossing = crossesMounts(ctx)
   const reading = crossing ? undefined : READINGS.get(ctx)
+  let searchAnswered = false
   const signal = reading === undefined ? undefined : ctx.signal
   // What the mount can do is the serving mount's to say: an option can route
   // the command to it with no operand there (`shuf -i 1-1 -o /ram/out` typed
@@ -973,10 +986,9 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
         ...(limit === undefined ? {} : { limit }),
       })) as string[]
     const stream = reading?.stream ?? null
-    rawStream =
-      stream === null
-        ? (path) => dispatchedStream(dispatch, path)
-        : (path) => stream(ctx, path) ?? dispatchedStream(dispatch, path)
+    // Prefetching a listing here would read files the search ruled out.
+    rawStream = (path) =>
+      stream?.(ctx, path) ?? dispatchedStream(searchAnswered ? vfs.dispatch : dispatch, path)
   }
   const read = (
     path: PathSpec,
@@ -1098,6 +1110,13 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
       (await call('lines_containing', path, [text], {
         ignore_case: opts.ignoreCase,
       })) as ByteSource | null,
+    searchFiles: guard(
+      async (path: PathSpec, options: Parameters<CommandFiles['searchFiles']>[1]) => {
+        const batch = (await call('search_files', path, [], options)) as SearchBatch | null
+        searchAnswered ||= batch !== null
+        return batch
+      },
+    ),
     resolveGlob: makeResolveGlob(
       readdir,
       mounts?.walkLimit?.(anchor) ?? -1,
@@ -1110,7 +1129,7 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
       },
     ),
     answers: (name: string) =>
-      name === 'read_range' && reading?.stream != null
+      (name === 'read_range' || name === 'search_files') && reading?.stream != null
         ? false
         : crossing
           ? CROSSING_CALLS.has(name) || name === 'read_tree'

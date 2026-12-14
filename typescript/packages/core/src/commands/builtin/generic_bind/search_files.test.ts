@@ -1,0 +1,363 @@
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import { readFileSync } from 'node:fs'
+import { DatabaseSync, type StatementSync } from 'node:sqlite'
+import { describe, expect, it } from 'vitest'
+import { enoent } from '../../../errors/fs.ts'
+import { type FileEntry, FileStat, FileType, type PathSpec } from '../../../types.ts'
+import { mountedPath, normalize } from '../../../utils/key_prefix.ts'
+import { BaseVFS } from '../../../vfs/base.ts'
+import type { Handed } from '../../../vfs/types.ts'
+import { Workspace } from '../../../workspace/workspace/workspace.ts'
+
+interface Fixture {
+  documents: Record<'a' | 'child/b' | 'other', string>
+  unrelated: number
+  setupSql: string[]
+  indexSql: string
+  rankSql: string
+  cases: Record<'rg' | 'grep' | 'grepAlternatives' | 'column' | 'word', string>
+}
+
+const FIXTURE = JSON.parse(
+  readFileSync(
+    new URL('../../../../../../../integ/fixtures/search/sqlite-bm25.json', import.meta.url),
+    'utf8',
+  ),
+) as Fixture
+const CASES = FIXTURE.cases
+const DIRECTORIES = new Map([
+  ['', new FileStat({ name: '/', type: FileType.DIRECTORY })],
+  ['child', new FileStat({ name: 'child', type: FileType.DIRECTORY })],
+])
+
+function fileStat(key: string, size: number | null): FileStat {
+  return new FileStat({ name: key.slice(key.lastIndexOf('/') + 1), type: FileType.FILE, size })
+}
+
+function ftsQuery(texts: readonly string[]): string {
+  return texts.map((text) => `"${text.replaceAll('"', '""')}"`).join(' OR ')
+}
+
+interface Options {
+  wide?: boolean
+  ignore?: boolean
+  decline?: boolean
+  fail?: boolean
+  inlineCap?: number
+  metadata?: 'known' | 'unknown' | 'omitted' | 'partial'
+}
+
+class SQLiteVFS extends BaseVFS {
+  override walkLimit = -1
+  readonly db = new DatabaseSync(':memory:')
+  readonly selects: string[] = []
+  readonly stats: string[] = []
+  readonly listings: string[] = []
+  readonly reads: string[] = []
+
+  constructor({ wide, ignore }: Options = {}) {
+    super({ name: 'documents' })
+    for (const sql of FIXTURE.setupSql) this.db.exec(sql)
+    const insert = this.db.prepare('INSERT INTO documents VALUES (?, ?)')
+    for (const [key, body] of Object.entries(FIXTURE.documents)) insert.run(key, body)
+    if (wide === true) {
+      for (let i = 0; i < FIXTURE.unrelated; i++) {
+        insert.run(`unrelated-${String(i)}`, 'meeting minutes\n')
+      }
+    }
+    if (ignore === true) insert.run('.rgignore', 'child/\n')
+    this.db.exec(FIXTURE.indexSql)
+  }
+
+  select(sql: string): StatementSync {
+    this.selects.push(sql)
+    return this.db.prepare(sql)
+  }
+
+  override stat(path: PathSpec): Promise<FileStat> {
+    const key = path.vfsPath
+    this.stats.push(key)
+    const dir = DIRECTORIES.get(key)
+    if (dir !== undefined) return Promise.resolve(dir)
+    const row = this.select(
+      'SELECT length(CAST(body AS BLOB)) AS size FROM documents WHERE path = ?',
+    ).get(key) as { size: number } | undefined
+    return row === undefined
+      ? Promise.reject(enoent(path))
+      : Promise.resolve(fileStat(key, row.size))
+  }
+
+  override readdir(path: PathSpec): Promise<FileStat[]> {
+    const key = path.vfsPath
+    this.listings.push(key)
+    if (!DIRECTORIES.has(key)) return Promise.reject(enoent(path))
+    const rows = this.select(
+      'SELECT path, length(CAST(body AS BLOB)) AS size FROM documents ' +
+        "WHERE instr(path, ?1) = 1 AND instr(substr(path, length(?1) + 1), '/') = 0",
+    ).all(normalize(key)) as { path: string; size: number }[]
+    const files = rows.map((row) => fileStat(row.path, row.size))
+    const child = DIRECTORIES.get('child')
+    if (key === '' && child !== undefined) files.push(child)
+    return Promise.resolve(files.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)))
+  }
+
+  override read(
+    path: PathSpec,
+    _handed?: Handed,
+    offset = 0,
+    size: number | null = null,
+  ): Promise<Uint8Array> {
+    const key = path.vfsPath
+    this.reads.push(key)
+    const row = this.select('SELECT CAST(body AS BLOB) AS body FROM documents WHERE path = ?').get(
+      key,
+    ) as { body: Uint8Array } | undefined
+    if (row === undefined) return Promise.reject(enoent(path))
+    return Promise.resolve(row.body.slice(offset, size === null ? undefined : offset + size))
+  }
+}
+
+interface SearchRow {
+  path: string
+  size: number
+  content: Uint8Array | null
+}
+
+class IndexedSQLiteVFS extends SQLiteVFS {
+  override readonly searchCoversTree: boolean
+  readonly searches: [string, readonly string[], boolean, boolean][] = []
+  readonly legacy: string[] = []
+  readonly yielded: string[] = []
+  activeCursors = 0
+
+  constructor(readonly options: Options = {}) {
+    super(options)
+    this.searchCoversTree = options.ignore !== true
+  }
+
+  override searchFiles(
+    scope: PathSpec,
+    options: Record<string, unknown>,
+  ): Promise<AsyncIterable<FileEntry> | null> {
+    const { texts, ignoreCase, wholeWord, inlineBytes } = options as {
+      texts: readonly string[]
+      ignoreCase: boolean
+      wholeWord: boolean
+      inlineBytes: number
+    }
+    this.searches.push([scope.virtual, texts, ignoreCase, wholeWord])
+    if (this.options.decline === true || texts.some((text) => text.length < 3)) {
+      return Promise.resolve(null)
+    }
+    const remaining = Math.min(inlineBytes, this.options.inlineCap ?? inlineBytes)
+    return Promise.resolve(this.candidates(scope, texts, remaining))
+  }
+
+  private async *candidates(
+    scope: PathSpec,
+    texts: readonly string[],
+    remaining: number,
+  ): AsyncIterable<FileEntry> {
+    this.activeCursors += 1
+    try {
+      const rows = this.select(FIXTURE.rankSql).iterate(
+        remaining,
+        ftsQuery(texts),
+        normalize(scope.vfsPath),
+      ) as Iterable<SearchRow>
+      let first = true
+      for (const { path, size, content } of rows) {
+        if (this.options.fail === true && !first) throw new Error('search cursor failed')
+        first = false
+        let data: Uint8Array | undefined
+        if (content !== null && size <= remaining) {
+          remaining -= size
+          data = content
+        }
+        let stat: FileStat | undefined = fileStat(path, size)
+        if (path === 'a') {
+          if (this.options.metadata === 'unknown') stat = fileStat(path, null)
+          if (this.options.metadata === 'omitted') stat = undefined
+          if (this.options.metadata === 'partial') data = data?.slice(0, 2)
+        }
+        this.yielded.push(path)
+        yield Promise.resolve({
+          path: mountedPath(scope, `/${path}`),
+          ...(stat === undefined ? {} : { stat }),
+          ...(data === undefined ? {} : { content: data }),
+        })
+      }
+    } finally {
+      this.activeCursors -= 1
+    }
+  }
+
+  override filesContaining(path: PathSpec, text: string): Promise<PathSpec[] | null> {
+    this.legacy.push(text)
+    if (text.length < 3) return Promise.resolve(null)
+    const rows = this.select(FIXTURE.rankSql).all(0, ftsQuery([text]), normalize(path.vfsPath)) as {
+      path: string
+    }[]
+    return Promise.resolve(rows.map((row) => mountedPath(path, `/${row.path}`)))
+  }
+}
+
+async function shell(vfs: SQLiteVFS, command: string): Promise<[string, string, number]> {
+  const workspace = new Workspace({ '/db': vfs })
+  try {
+    const result = await workspace.shell(command)
+    const decoder = new TextDecoder()
+    return [decoder.decode(result.stdout), decoder.decode(result.stderr), result.exitCode]
+  } finally {
+    await workspace.close()
+    vfs.db.close()
+  }
+}
+
+describe('grouped search through Workspace.shell', () => {
+  it.each(Object.entries(CASES))('%s matches the shell with one SELECT', async (name, command) => {
+    const db = new IndexedSQLiteVFS({ wide: true })
+    const ordinary = new SQLiteVFS({ wide: true })
+    const result = await shell(db, command)
+    expect(result).toEqual(await shell(ordinary, command))
+    const [stdout, stderr, code] = result
+    expect([stderr, code]).toEqual(['', 0])
+    const paths = stdout
+      .trimEnd()
+      .split('\n')
+      .map((line) => line.split(':', 1)[0])
+    expect(new Set(paths)).toEqual(
+      new Set(name === 'column' ? ['/db/child/b'] : ['/db/a', '/db/child/b']),
+    )
+    expect(db.searches).toHaveLength(1)
+    const [scope, terms, ignoreCase, wholeWord] = db.searches[0] ?? []
+    expect([scope, ignoreCase, wholeWord]).toEqual([
+      '/db',
+      name !== 'column',
+      name === 'column' || name === 'word',
+    ])
+    expect(terms).toHaveLength(name === 'rg' || name === 'grepAlternatives' ? 2 : 1)
+    expect(db.selects).toEqual([FIXTURE.rankSql])
+    expect([db.listings, db.reads, db.legacy]).toEqual([[], [], []])
+    expect(db.stats.filter((key) => !DIRECTORIES.has(key))).toEqual([])
+    expect(db.activeCursors).toBe(0)
+    if (name === 'rg') {
+      expect(db.yielded).toEqual(['child/b', 'a'])
+      expect(stdout.startsWith('/db/a:')).toBe(true)
+      expect(ordinary.reads).toHaveLength(Object.keys(FIXTURE.documents).length + FIXTURE.unrelated)
+    }
+  })
+
+  it.each([
+    'grep -rc transcript /db',
+    'grep -rL transcript /db',
+    'grep -rv transcript /db',
+    'rg --files-without-match transcript /db',
+  ])('keeps files without matches when needed for %s', async (command) => {
+    const db = new IndexedSQLiteVFS()
+    const result = await shell(db, command)
+    expect(result).toEqual(await shell(new SQLiteVFS(), command))
+    expect(result[0]).toContain('/db/other')
+    expect(db.listings.length).toBeGreaterThan(0)
+  })
+
+  it('falls back to legacy on a decline and trusts an empty result', async () => {
+    const db = new IndexedSQLiteVFS({ decline: true })
+    expect(await shell(db, CASES.rg)).toEqual(await shell(new SQLiteVFS(), CASES.rg))
+    expect(db.searches).toHaveLength(1)
+    const terms = db.searches[0]?.[1] ?? []
+    expect(db.legacy).toEqual(terms)
+    expect(db.selects.filter((sql) => sql === FIXTURE.rankSql)).toHaveLength(terms.length)
+
+    const empty = new IndexedSQLiteVFS()
+    expect(await shell(empty, 'grep -rin absent /db')).toEqual(['', '', 1])
+    expect(empty.selects).toEqual([FIXTURE.rankSql])
+    expect([empty.legacy, empty.listings, empty.reads]).toEqual([[], [], []])
+  })
+
+  it('closes a failed cursor without publishing or retrying hits', async () => {
+    const db = new IndexedSQLiteVFS({ fail: true })
+    const [stdout, stderr, code] = await shell(db, CASES.rg)
+    expect(stdout).toBe('')
+    expect(stderr).toContain('search cursor failed')
+    expect(code).not.toBe(0)
+    expect(db.yielded).toEqual(['child/b'])
+    expect(db.activeCursors).toBe(0)
+    expect(db.selects).toEqual([FIXTURE.rankSql])
+    expect([db.legacy, db.listings, db.reads]).toEqual([[], [], []])
+  })
+
+  it('respects ignore files when the index has no tree coverage', async () => {
+    const db = new IndexedSQLiteVFS({ ignore: true })
+    const result = await shell(db, CASES.rg)
+    expect(result).toEqual(await shell(new SQLiteVFS({ ignore: true }), CASES.rg))
+    expect(result[0].startsWith('/db/a:')).toBe(true)
+    expect(result[0]).not.toContain('/db/child/b:')
+    expect(db.listings.length).toBeGreaterThan(0)
+  })
+
+  it.each(['unknown', 'omitted', 'partial'] as const)(
+    'preserves the result with %s candidate metadata or content',
+    async (metadata) => {
+      const db = new IndexedSQLiteVFS({ metadata })
+      expect(await shell(db, CASES.grep)).toEqual(await shell(new SQLiteVFS(), CASES.grep))
+      expect(db.selects.filter((sql) => sql === FIXTURE.rankSql)).toHaveLength(1)
+      if (metadata === 'partial') expect(db.reads).toEqual(['a'])
+      if (metadata === 'omitted') expect(db.stats).toContain('a')
+    },
+  )
+
+  it('reads contents over the inline budget individually', async () => {
+    const inlineCap = new TextEncoder().encode(FIXTURE.documents['child/b']).byteLength
+    const db = new IndexedSQLiteVFS({ inlineCap })
+    expect(await shell(db, CASES.rg)).toEqual(await shell(new SQLiteVFS(), CASES.rg))
+    expect(db.yielded).toEqual(['child/b', 'a'])
+    expect(db.reads).toEqual(['a'])
+    expect(db.listings).toEqual([])
+  })
+
+  it.each([
+    ['grep', true],
+    ['grep', false],
+    ['rg', true],
+    ['rg', false],
+  ] as const)('charges %s candidate reads once with inline content %s', async (name, inline) => {
+    const indexed = new IndexedSQLiteVFS(inline ? {} : { inlineCap: 0 })
+    const ordinary = new SQLiteVFS()
+    indexed.walkLimit = ordinary.walkLimit = 1
+    const result = await shell(indexed, CASES[name])
+    expect(result).toEqual(await shell(ordinary, CASES[name]))
+    expect(result[1]).toContain('walk_limit')
+    expect(result[0]).not.toContain('/db/child/b:')
+    expect(indexed.reads).toEqual(inline ? [] : ['a'])
+    expect(indexed.selects.filter((sql) => sql === FIXTURE.rankSql)).toHaveLength(1)
+    expect(indexed.listings).toEqual([])
+  })
+
+  it.each(['/db/child', '/db/child /db'])(
+    'keeps hits within each operand in %s',
+    async (operands) => {
+      const command = `grep -rin transcript ${operands}`
+      const db = new IndexedSQLiteVFS()
+      const result = await shell(db, command)
+      expect(result).toEqual(await shell(new SQLiteVFS(), command))
+      if (operands === '/db/child') {
+        expect(result).toEqual(['/db/child/b:1:reconciliation and transcript complete\n', '', 0])
+        expect(db.yielded).toEqual(['child/b'])
+      }
+    },
+  )
+})

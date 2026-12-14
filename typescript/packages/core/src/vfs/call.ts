@@ -28,6 +28,7 @@ const DISPATCH_NAMES: ReadonlyMap<string, string> = new Map([
   ['lineCount', 'line_count'],
   ['readTree', 'read_tree'],
   ['filesContaining', 'files_containing'],
+  ['searchFiles', 'search_files'],
   ['linesContaining', 'lines_containing'],
   ['beforeFullWalk', 'before_full_walk'],
 ])

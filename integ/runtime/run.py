@@ -39,11 +39,13 @@ import tempfile  # noqa: E402
 import traceback  # noqa: E402
 import uuid  # noqa: E402
 import weakref  # noqa: E402
+from collections.abc import AsyncIterator  # noqa: E402
 from typing import Any, TextIO  # noqa: E402
 from urllib.parse import quote  # noqa: E402
 
 from mirage import (  # noqa: E402
     EXTERNAL_COMMANDS,
+    FileEntry,
     MountMode,
     ProcessExecutorMixin,
     Workspace,
@@ -797,6 +799,24 @@ class ShortcutRAMVFS(RAMVFS):
 
     async def checksum(self, path: PathSpec, algorithm: str) -> str:
         return hashlib.new(algorithm, self._body("checksum", path)).hexdigest()
+
+    async def search_files(
+        self, scope: PathSpec, **kwargs: Any
+    ) -> AsyncIterator[FileEntry] | None:
+        if len(kwargs["texts"]) < 2:
+            return None
+        self.asked.append("search_files")
+        return self._candidates(scope, kwargs["inline_bytes"])
+
+    async def _candidates(
+        self, scope: PathSpec, remaining: int
+    ) -> AsyncIterator[FileEntry]:
+        prefix = scope.mount_path.rstrip("/") + "/"
+        for key, body in self._store.files.items():
+            if key.startswith(prefix):
+                content = body if len(body) <= remaining else None
+                remaining -= len(content or b"")
+                yield FileEntry(mounted_path(scope, key), content=content)
 
     async def files_containing(
         self, path: PathSpec, text: str, *, whole_word: bool, ignore_case: bool

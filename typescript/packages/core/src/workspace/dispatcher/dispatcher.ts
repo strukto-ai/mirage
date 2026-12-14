@@ -112,6 +112,8 @@ import {
   record,
   recordIndex,
   recordingScope,
+  revisionFor,
+  setMountContext,
   startOp,
 } from '../../observe/context.ts'
 import type { LostPaths, OpRecord, Recorder } from '../../observe/record.ts'
@@ -133,6 +135,7 @@ import {
   CapacityState,
   DEFAULT_READ_TTL,
   FileChangeKind,
+  type FileEntry,
   FileStat,
   FileType,
   LINK_TARGET_KEY,
@@ -195,6 +198,7 @@ import {
   XATTR_OPS,
 } from './constants.ts'
 import { type HeldFile, READ_AHEAD_BYTES, ReadBatch } from './read_batch.ts'
+import { SearchBatch } from './search_batch.ts'
 import { sees } from './reader.ts'
 import { LentPayload, memoryAnswered, primed, served, withMemory } from './stream.ts'
 import { getLogger } from '../../utils/log.ts'
@@ -1396,7 +1400,9 @@ export class Dispatcher {
       return [batch, new IOResult()]
     }
     const prune = name === 'files_containing' && kwargs?.prune === true
-    if (prune) {
+    const grouped = name === 'search_files'
+    const searchPrune = grouped && kwargs?.prune === true
+    if (prune || (grouped && kwargs !== undefined && 'prune' in kwargs)) {
       kwargs = { ...kwargs }
       delete kwargs.prune
     }
@@ -1504,6 +1510,16 @@ export class Dispatcher {
     // A cross-mount search cannot check a current index miss against per-file pins.
     if (name === 'files_containing' && !caller?.mount && owner?.revisions.size)
       return [null, new IOResult()]
+    if (
+      grouped &&
+      (owner === null ||
+        owner.retiring ||
+        caller === undefined ||
+        !owner.vfs.supports(name) ||
+        keepsVersions(owner.write) ||
+        this.explaining() !== null)
+    )
+      return [null, new IOResult()]
     // A pruned walk cannot stop at an omitted entry to check its access,
     // consult a cached or pinned body, or cross into another filesystem.
     if (
@@ -1573,7 +1589,8 @@ export class Dispatcher {
       if (across === null) await this.refuseCrossMount(call, owner)
       if (await this.declines(call)) {
         if (across !== null) throw exdev(call.path)
-        if (name === 'search' || name === 'files_containing') return [null, new IOResult()]
+        if (name === 'search' || name === 'files_containing' || grouped)
+          return [null, new IOResult()]
         throw walkDeclined(owner.vfs.name, name, call.path)
       }
       const mark = declared(owner.vfs.constructor, name) ?? CALLS.get(name) ?? null
@@ -1643,9 +1660,186 @@ export class Dispatcher {
     }
     const cached = await this.serveCached(call, mount, boundary, mark)
     if (cached !== null) return [seenHeld(stage, call, unfollowed(call, cached)), new IOResult()]
+    if (grouped)
+      return [
+        await this.searchBatch(call, mount, searchPrune, () =>
+          this.perform(name, call, mount, vfs, scope, mode, boundary, mark),
+        ),
+        new IOResult(),
+      ]
     const result = await this.perform(name, call, mount, vfs, scope, mode, boundary, mark)
     if (prune && result === null) throw walkDeclined(vfs.name, name, call.path)
     return [seenHeld(stage, call, unfollowed(call, result)), new IOResult()]
+  }
+
+  /** Capture freshness before running the mount's grouped search. */
+  private async searchBatch(
+    call: Call,
+    mount: MountEntry,
+    prune: boolean,
+    collect: () => Promise<unknown>,
+  ): Promise<SearchBatch | null> {
+    const scope = call.path.virtual
+    const prefix = rstripSlash(mount.prefix)
+    const changes = this.namespace.registry.changes
+    const count = changes.count
+    const links = this.namespace.symlinkTargets()
+    const searcher = (call.caller ?? currentCaller()).session
+    const result = (await collect()) as FileEntry[] | null
+    if (result === null || this.namespace.tryMountFor(scope) !== mount) return null
+
+    const held = new Map<string, FileEntry | null>()
+    let complete = true
+    for (const entry of result) {
+      const key = entry.path.vfsPath
+      if (
+        key.includes('\0') ||
+        key.split('/').some((part) => part === '' || part === '.' || part === '..')
+      ) {
+        complete = false
+        continue
+      }
+      const virtual = prefix + '/' + key
+      if (
+        !underPath(virtual, scope) ||
+        this.namespace.tryMountFor(virtual) !== mount ||
+        !sees(call.vis, this.namespace, virtual) ||
+        !this.searchStoredPath(virtual)
+      )
+        continue
+      // A duplicate or inconsistently named hit is only a candidate.
+      const consistent = entry.path.virtual === virtual || entry.path.virtual === '/' + key
+      held.set(virtual, !held.has(virtual) && consistent ? entry : null)
+    }
+
+    const candidatesCurrent = (path?: PathSpec): boolean => {
+      const virtual = path?.virtual ?? scope
+      const caller = currentCaller()
+      const stage = caller.stage
+      const storeKey = `${String(this.storeId(mount.vfs))}:${mountKey(virtual, prefix)}`
+      return (
+        complete &&
+        caller.session === searcher &&
+        underPath(virtual, scope) &&
+        this.namespace.tryMountFor(virtual) === mount &&
+        !mount.retiring &&
+        this.namespace.symlinkTargets() === links &&
+        !changes.reachedSince(count, [virtual]) &&
+        (stage?.open !== true || stage.under(virtual).length === 0) &&
+        (path === undefined ||
+          (sees(sessionVisibility(this.access), this.namespace, virtual) &&
+            this.searchStoredPath(virtual) &&
+            !mount.revisions.has(virtual) &&
+            revisionFor(virtual) === null &&
+            !mount.holdsLivePipe(virtual, this.access) &&
+            !this.state.writers.held(storeKey) &&
+            !this.searchRedirected(virtual, caller)))
+      )
+    }
+
+    const canPrune = (): boolean =>
+      prune &&
+      mount.vfs.searchCoversTree &&
+      mount.vfs.searchable === null &&
+      !mount.cachesReads &&
+      mount.revisions.size === 0 &&
+      (currentCaller().revisions?.map?.size ?? 0) === 0 &&
+      !mount.holdsLivePipe(scope, this.access) &&
+      call.typed.virtual === scope &&
+      this.namespace.registry.descendantMounts(scope).length === 0 &&
+      this.namespace.linkStatsBelow(scope).length === 0 &&
+      !hiddenUnder(call.vis, scope) &&
+      !this.searchRedirected(scope, currentCaller()) &&
+      candidatesCurrent()
+
+    const read = async (path: PathSpec): Promise<Uint8Array | null> => {
+      const entry = held.get(path.virtual)
+      if (entry?.content === undefined) return null
+      const answer = await this.searchHit('read', path, entry, mount, candidatesCurrent)
+      return answer instanceof Uint8Array ? answer : null
+    }
+
+    const stat = async (path: PathSpec): Promise<FileStat | null> => {
+      const entry = held.get(path.virtual)
+      if (entry?.stat === undefined) return null
+      const answer = await this.searchHit('stat', path, entry, mount, candidatesCurrent)
+      return answer instanceof FileStat ? answer : null
+    }
+
+    return new SearchBatch(new Set(held.keys()), candidatesCurrent, read, stat, canPrune)
+  }
+
+  /** Whether a search hit names the backend path its read reaches. */
+  private searchStoredPath(virtual: string): boolean {
+    try {
+      return this.namespace.follow(virtual) === virtual
+    } catch (error) {
+      if (!(error instanceof CycleError)) throw error
+      logger.debug?.(`search candidate ${virtual} reaches a link loop: ${String(error)}`)
+      return false
+    }
+  }
+
+  /** Whether an output descriptor can replace a search answer. */
+  private searchRedirected(virtual: string, caller: Caller): boolean {
+    const outputs = caller.streamed.map(([file]) => this.followed(file.where.virtual))
+    if (caller.outputFile !== null) outputs.push(this.followed(caller.outputFile))
+    return outputs.some((output) => underPath(output, virtual))
+  }
+
+  /** Use the search's value through the ordinary per-file boundary. */
+  private async searchHit(
+    name: 'read' | 'stat',
+    path: PathSpec,
+    entry: FileEntry,
+    mount: MountEntry,
+    current: (path?: PathSpec) => boolean,
+  ): Promise<unknown> {
+    if (!current(path)) return null
+    const caller = currentCaller()
+    const paused = whilePaused(caller)
+    if (paused !== null) await paused
+    await this.prepare()
+    const call = await this.walk(
+      name,
+      path,
+      undefined,
+      name === 'read' ? { filetype: null } : undefined,
+      name === 'read' ? caller.ruleGate : null,
+      undefined,
+      undefined,
+      this.readCaller(),
+    )
+    if (
+      call.path.virtual !== path.virtual ||
+      !current(path) ||
+      (name === 'read' && !mount.vfs.supports('read')) ||
+      (name === 'stat' && (names(call, caller) || probed(call, mount) !== null))
+    )
+      return null
+
+    const answer = name === 'stat' ? entry.stat : entry.content
+    if (answer === undefined) return null
+
+    const result = await this.judgeHeld(
+      call,
+      answer,
+      (followed) => followed.virtual === path.virtual && current(path),
+      async (held) => {
+        if (held instanceof Uint8Array) return (await this.held(call, mount)) ? null : held
+        const row = await this.statRow(call, mount, await sized(mount, call.path, held))
+        return row instanceof FileStat ? row : null
+      },
+    )
+    if (result !== null && answer instanceof Uint8Array) {
+      await setMountContext(() => {
+        record(name, call.path.virtual, mount.vfs.name, answer.byteLength, startOp(), {
+          fingerprint: entry.stat?.fingerprint ?? null,
+        })
+        return Promise.resolve()
+      }, mount.mountId)
+    }
+    return result
   }
 
   /** Make the call on the backend and settle what it changed. */
@@ -2710,7 +2904,9 @@ export class Dispatcher {
     // scoped to these paths; only a coded hook is left to ask.
     return (
       (await this.policies.wantsFor('preVfs', this.sessionId(), call.ruleGate !== null)) ||
-      ((call.name === 'dir_copy' || call.name === 'files_containing') &&
+      ((call.name === 'dir_copy' ||
+        call.name === 'files_containing' ||
+        call.name === 'search_files') &&
         (await this.policies.wantsFor('postVfs', this.sessionId())))
     )
   }
@@ -2886,8 +3082,14 @@ export class Dispatcher {
    * through, and nothing is fetched. The bytes were recorded when they were
    * fetched, so this is not. Mirrors Python's Dispatcher._judge_held.
    */
-  private async judgeHeld(call: Call, held: Uint8Array | FileStat): Promise<unknown> {
+  private async judgeHeld(
+    call: Call,
+    held: Uint8Array | FileStat,
+    current?: (path: PathSpec) => boolean,
+    prepare?: (held: Uint8Array | FileStat) => Promise<Uint8Array | FileStat | null>,
+  ): Promise<unknown> {
     this.follow(call)
+    if (current !== undefined && !current(call.path)) return null
     const owner = this.namespace.tryMountFor(call.path.virtual)
     const mark =
       (owner === null ? undefined : declared(owner.vfs.constructor, call.name)) ??
@@ -2895,8 +3097,10 @@ export class Dispatcher {
     if (mark === undefined) throw new Error(`missing ${call.name} call definition`)
     const boundary = this.boundary(owner)
     await this.admit(call, boundary, mark)
-    memoryAnswered(call.report, held instanceof Uint8Array ? held.byteLength : 0)
-    return boundary.complete(mark, call.path, call.write, held, call.issuer)
+    const answer = prepare === undefined ? held : await prepare(held)
+    if (answer === null || (current !== undefined && !current(call.path))) return null
+    memoryAnswered(call.report, answer instanceof Uint8Array ? answer.byteLength : 0)
+    return boundary.complete(mark, call.path, call.write, answer, call.issuer)
   }
 
   /**
@@ -3509,6 +3713,7 @@ export class Dispatcher {
     // table, a filter it ignores), so every hit is checked.
     if (
       HIDE_FILTERED_OPS.has(call.name) &&
+      call.name !== 'search_files' &&
       result !== null &&
       result !== undefined &&
       (call.name !== 'read_tree' || hiddenUnder(call.vis, call.path.virtual))

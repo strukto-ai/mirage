@@ -28,6 +28,7 @@ from mirage.types import (
     CapacityResult,
     CapacityState,
     DirListing,
+    FileEntry,
     FileStat,
     ListingVersion,
     PathSpec,
@@ -200,7 +201,10 @@ class BaseVFS:
     # file whatever the answer, as a full scan would.
     searchable: tuple[str, ...] | None = None
     # Search covers every ordinary file, including files in nested directories.
-    # Omitted entries have no per-file access failures.
+    # Omitted entries have no per-file access failures. With search_files
+    # this also promises that skipping other entries preserves traversal
+    # order and diagnostics, with no ignore files or repository markers
+    # that could change which files rg searches.
     search_covers_tree: bool = False
 
     # ``files_containing`` answers only a whole-word search (grep -w,
@@ -304,14 +308,14 @@ class BaseVFS:
         A function the base declares is supported once a subclass or the
         instance itself replaces it; one only a subclass declares (a
         custom ``@vfs_call``) is supported because it exists, and
-        ``files_containing`` is not under ``search_needs_walk_limit`` with
-        no walk limit.
+        candidate searches that require a walk limit are unavailable
+        on an unlimited mount.
 
         Args:
             name (str): the function name.
         """
         unlimited = self.search_needs_walk_limit and self.walk_limit < 0
-        if name == "files_containing" and unlimited:
+        if unlimited and name in {"files_containing", "search_files"}:
             return False
         own = getattr(self, name, None)
         fn = getattr(own, "__func__", own)
@@ -793,6 +797,27 @@ class BaseVFS:
                 mount, with its whole content; no path twice.
         """
         raise enotsup(self.name, "write", files[0][0] if files else "")
+
+    @vfs_call(effect=Effect.READ, target=Target.DIR, subtree=True)
+    async def search_files(
+        self, scope: PathSpec, **kwargs: Any
+    ) -> AsyncIterator[FileEntry] | None:
+        """Stream all possible hits for grep or rg in any order.
+
+        Return None before streaming to decline. An empty stream means
+        no candidates. Include every possible match even when the byte
+        allowance runs out. Extra candidates are checked by the command.
+        Raise on failure instead of silently truncating the stream.
+
+        Args:
+            scope (PathSpec): directory on this mount. Name each file
+                with ``mounted_path(scope, "/" + key)``.
+            **kwargs (Any): ``texts`` (tuple[str, ...]) gives alternative
+                literals. ``whole_word`` and ``ignore_case`` (bool) describe
+                the match. ``inline_bytes`` (int) bounds the sum of all
+                complete file bodies returned. Omit content to save space.
+        """
+        return None
 
     @vfs_call(effect=Effect.READ, target=Target.DIR, subtree=True)
     async def files_containing(

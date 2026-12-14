@@ -76,6 +76,7 @@ import type { ByteSpool } from '../../io/spool.ts'
 import { MEMORY_LIMIT } from '../../io/spool.ts'
 import { closeQuietly, OutputStream, rechunk } from '../../io/stream.ts'
 import { type ByteSource, IOResult, materialize } from '../../io/types.ts'
+import { YieldBudget } from '../../io/yield_budget.ts'
 import type { MountSyncConfig } from '../../machine/sync/types.ts'
 import {
   activeRecords,
@@ -90,6 +91,7 @@ import type { DirListing } from '../../types.ts'
 import {
   DEFAULT_READ_SPEC,
   FileChangeKind,
+  type FileEntry,
   FileStat,
   FileType,
   Limit,
@@ -110,6 +112,7 @@ import { getExtension } from '../../utils/filetype.ts'
 import { pathVisible } from '../../utils/hidden.ts'
 import { type IdSource, SystemIdSource } from '../../utils/ids.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
+import { normalizeFields } from '../../utils/normalize.ts'
 import { norm } from '../../utils/path.ts'
 import { isUnsatisfiableRange, sliceWindow } from '../../utils/ranges.ts'
 import { rstripSlash } from '../../utils/slash.ts'
@@ -151,6 +154,40 @@ import { getLogger } from '../../utils/log.ts'
 const logger = getLogger('mirage.workspace.mount.mount')
 
 type CmdKey = string
+
+/** Drain and close under the mount's caller. The backend may reuse its byte buffers. */
+async function collectCandidates(
+  stream: AsyncIterable<FileEntry>,
+  allowance: number,
+): Promise<FileEntry[]> {
+  const hits: FileEntry[] = []
+  const budget = new YieldBudget(callerSignal())
+  let left = allowance
+  const cursor = stream[Symbol.asyncIterator]()
+  try {
+    for (;;) {
+      await budget.run()
+      const next = await cursor.next()
+      if (next.done) break
+      const { path, stat, content } = next.value
+      if (
+        stat !== undefined &&
+        (stat.type !== FileType.FILE ||
+          (content !== undefined && stat.size !== null && stat.size !== content.byteLength))
+      ) {
+        hits.push({ path })
+      } else if (content === undefined || left <= 0 || content.byteLength > left) {
+        hits.push(stat === undefined ? { path } : { path, stat })
+      } else {
+        hits.push({ ...next.value, content: new Uint8Array(content) })
+        left -= content.byteLength
+      }
+    }
+  } finally {
+    await closeQuietly(cursor)
+  }
+  return hits
+}
 
 /**
  * One way to answer an op on a mount: the scope keyed below the mount, the
@@ -217,6 +254,7 @@ function handedOf(kw: OpKwargs): Handed | undefined {
  * TypeScript function having no keyword parameters. Mirrors Python's `_taken`.
  */
 function taken(name: string, kwargs: OpKwargs): void {
+  if (name === 'search_files') return
   const keywords: Readonly<Record<string, readonly string[]>> = {
     readdir: ['limit'],
     read_tree: ['limit'],
@@ -1123,6 +1161,15 @@ export class MountEntry {
         return [(scope, _args, kw) => vfs.readTree(scope, handedOf(kw))]
       case 'search':
         return [(scope, args, kw) => vfs.search(scope, args[0] as SearchQuery, handedOf(kw))]
+      case 'search_files':
+        return [
+          (scope, _args, kw) =>
+            vfs.searchFiles(
+              scope,
+              normalizeFields(kw, { drop: ['handed', 'filetype', 'index'] }),
+              handedOf(kw),
+            ),
+        ]
       case 'files_containing':
         return [
           (scope, args, kw) =>
@@ -1835,9 +1882,18 @@ export class MountEntry {
             ? await index.refillToken()
             : null
         const generation = this.cacheManager?.generation
+        if (name === 'search_files') {
+          const requested = Number(kwargs.inline_bytes ?? 0)
+          kwargs.inline_bytes = Number.isSafeInteger(requested)
+            ? Math.max(0, Math.min(requested, memoryRoom() ?? requested))
+            : 0
+        }
         const result = await this.run(name, call, scope, args, kwargs, index, found)
         found = null
         if (result === null || result === undefined) continue
+        if (name === 'search_files') {
+          return collectCandidates(result as AsyncIterable<FileEntry>, Number(kwargs.inline_bytes))
+        }
         const kept = this.lists ? await this.kept(name, scope, index, result, refill) : result
         if (name === 'stat') {
           if (kept instanceof FileStat && this.wants('stat').length === 0) {

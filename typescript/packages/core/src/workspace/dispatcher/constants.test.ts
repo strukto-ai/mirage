@@ -63,11 +63,24 @@ describe('dispatcher op sets', () => {
     expect(sorted(STAMP_WRITE_OPS)).toEqual([...writes, 'mkdir'].sort())
     expect(sorted(COPY_OPS)).toEqual(['copy', 'dir_copy'])
     expect(sorted(DESTINATION_OPS)).toEqual(['copy', 'dir_copy', 'rename'])
-    const subtree = ['dir_copy', 'files_containing', 'read_tree', 'rename', 'rm_r', 'search']
+    const subtree = [
+      'dir_copy',
+      'files_containing',
+      'read_tree',
+      'rename',
+      'rm_r',
+      'search',
+      'search_files',
+    ]
     expect(sorted(SUBTREE_OPS)).toEqual(subtree)
     expect(sorted(NATIVE_WALK_OPS)).toEqual(
       [...subtree.filter((name) => name !== 'rename'), 'copy'].sort(),
     )
-    expect(sorted(HIDE_FILTERED_OPS)).toEqual(['files_containing', 'read_tree', 'search'])
+    expect(sorted(HIDE_FILTERED_OPS)).toEqual([
+      'files_containing',
+      'read_tree',
+      'search',
+      'search_files',
+    ])
   })
 })

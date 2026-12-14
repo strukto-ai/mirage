@@ -1,0 +1,207 @@
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import { expect, it } from 'vitest'
+
+import { stderrStr, stdoutStr } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
+import { genericReading } from '../../commands/builtin/generic_bind/factory.ts'
+import { SessionProfile } from '../../policy/profile.ts'
+import { setCurrentSession } from '../../context/session_context.ts'
+import { recordingScope } from '../../observe/context.ts'
+import { type FileEntry, FileStat, FileType, MountMode, PathSpec } from '../../types.ts'
+import { RAMVFS } from '../../vfs/ram/ram.ts'
+import { SessionState } from '../session/session.ts'
+import { Workspace } from '../workspace/workspace.ts'
+import { SearchBatch } from './search_batch.ts'
+
+class IndexedRAM extends RAMVFS {
+  override readonly searchCoversTree = true
+
+  constructor(private readonly hits: FileEntry[]) {
+    super()
+  }
+
+  beforeYield?: () => Promise<void>
+  searches = 0
+
+  override searchFiles(): Promise<AsyncIterable<FileEntry> | null> {
+    this.searches++
+    return Promise.resolve(this.candidates())
+  }
+
+  private async *candidates(): AsyncIterable<FileEntry> {
+    await this.beforeYield?.()
+    for (const entry of this.hits) yield entry
+  }
+}
+
+const encode = (data: string): Uint8Array => new TextEncoder().encode(data)
+
+function hit(virtual: string, key: string, data = 'apple'): FileEntry {
+  const content = encode(data)
+  return {
+    path: PathSpec.fromStrPath(virtual, key),
+    stat: new FileStat({
+      name: key.split('/').at(-1) ?? '',
+      type: FileType.FILE,
+      size: content.byteLength,
+    }),
+    content,
+  }
+}
+
+async function search(ws: Workspace, scope: string): Promise<SearchBatch> {
+  const batch = await ws.dispatch('search_files', scope, [], {
+    texts: ['apple'],
+    inline_bytes: 1024,
+    prune: true,
+  })
+  if (!(batch instanceof SearchBatch)) throw new Error('expected a search batch')
+  return batch
+}
+
+it('accepts only admitted fresh entries from a grouped search', async () => {
+  const mount = new IndexedRAM([
+    hit('/scope/a', 'scope/a'),
+    hit('/db/scope/b', 'scope/b'),
+    hit('/db/scope/c', 'scope/c'),
+  ])
+  const ws = new Workspace({ '/db': [mount, MountMode.WRITE] })
+  const session = new SessionState({ sessionId: 'search' })
+  try {
+    await setCurrentSession(session, async () => {
+      await ws.vfs.mkdir('/db/scope')
+      await ws.vfs.write('/db/scope/a', encode('apple'))
+      const [, records] = await recordingScope(async () => {
+        const batch = await search(ws, '/db/scope')
+        expect(batch.coversTree).toBe(true)
+        const [a, b, c] = (['a', 'b', 'c'] as const).map((key) =>
+          PathSpec.fromStrPath(`/db/scope/${key}`),
+        ) as [PathSpec, PathSpec, PathSpec]
+        expect(batch.paths.has(a.virtual)).toBe(true)
+        await expect(batch.read(a)).resolves.toEqual(encode('apple'))
+        const stat = await batch.stat(a)
+        expect(stat?.size).toBe(5)
+        expect(stat?.dev).toBe((await ws.vfs.stat(a.virtual)).dev)
+        await ws.vfs.write(b.virtual, encode('apple NEW'))
+        expect(batch.coversTree).toBe(false)
+        expect(batch.candidatesCurrent(b)).toBe(false)
+        expect(batch.candidatesCurrent(c)).toBe(true)
+        await expect(batch.read(b)).resolves.toBeNull()
+        await expect(batch.stat(b)).resolves.toBeNull()
+        await expect(batch.read(c)).resolves.toEqual(encode('apple'))
+      })
+      const reads = records.filter((record) => record.op === 'read')
+      expect(reads.map((record) => [record.path, record.bytes])).toEqual([
+        ['/db/scope/a', 5],
+        ['/db/scope/c', 5],
+      ])
+      expect(reads.every((record) => record.mountId !== null)).toBe(true)
+    })
+  } finally {
+    await ws.close()
+  }
+})
+
+it('filters grouped candidate names through scope, mount ownership and visibility', async () => {
+  const mount = new IndexedRAM([
+    hit('/db/scope/other', 'scope/a'),
+    hit('/db/scope/b', 'scope/b'),
+    hit('/db/scope/b', 'scope/b', 'banana'),
+    hit('/db/scope/secret', 'scope/secret'),
+    hit('/db/scope/child/a', 'scope/child/a'),
+    hit('/db/outside', 'outside'),
+  ])
+  const ws = new Workspace({ '/db': mount, '/db/scope/child': new RAMVFS() })
+  const session = new SessionState({
+    sessionId: 'search',
+    visibility: { paths: { paths: ['/db/scope/secret'] } },
+  })
+  try {
+    await setCurrentSession(session, async () => {
+      const batch = await search(ws, '/db/scope')
+      expect(batch.coversTree).toBe(false)
+      expect(batch.paths).toEqual(new Set(['/db/scope/a', '/db/scope/b']))
+      for (const virtual of batch.paths) {
+        const path = PathSpec.fromStrPath(virtual)
+        await expect(batch.read(path)).resolves.toBeNull()
+        await expect(batch.stat(path)).resolves.toBeNull()
+      }
+    })
+  } finally {
+    await ws.close()
+  }
+})
+
+it.each(['rg', 'grep -r'])('%s observes writes during candidate collection', async (command) => {
+  const mount = new IndexedRAM([hit('/db/a', 'a', 'apple OLD\n')])
+  mount.store.files.set('/a', encode('apple OLD\n'))
+  const ws = new Workspace({ '/db': [mount, MountMode.WRITE] })
+  mount.beforeYield = async () => {
+    await ws.vfs.write('/db/a', encode('apple NEW\n'))
+    await ws.vfs.write('/db/b', encode('apple added\n'))
+  }
+  try {
+    const result = await ws.shell(`${command} -i apple /db`)
+    expect(mount.searches).toBe(1)
+    expect(stdoutStr(result)).toBe('/db/a:apple NEW\n/db/b:apple added\n')
+    expect(result.exitCode).toBe(0)
+  } finally {
+    await ws.close()
+  }
+})
+
+it('leaves denied reads to the walk', async () => {
+  const mount = new IndexedRAM([hit('/db/a', 'a')])
+  mount.store.files.set('/a', encode('apple\n'))
+  mount.store.files.set('/b', encode('other\n'))
+  const ws = new Workspace({ '/db': mount })
+  try {
+    ws.createSession('limited', {
+      profile: SessionProfile({
+        commands: { '*': { decision: 'deny', reason: 'sealed', paths: ['/db/b'] } },
+      }),
+    })
+    const result = await ws.shell('rg -i apple /db', { sessionId: 'limited' })
+    expect(stdoutStr(result)).toBe('/db/a:apple\n')
+    expect(stderrStr(result)).toContain('Permission denied')
+    expect(result.exitCode).toBe(2)
+    expect(mount.searches).toBe(0)
+  } finally {
+    await ws.close()
+  }
+})
+
+async function* alternateStream(): AsyncIterable<Uint8Array> {
+  yield Promise.resolve(encode('apple rendered\n'))
+}
+
+class AlternateRAM extends IndexedRAM {
+  override commands() {
+    return [genericReading('grep', { vfs: this.name, stream: alternateStream })]
+  }
+}
+
+it('respects the command’s own stream', async () => {
+  const mount = new AlternateRAM([])
+  mount.store.files.set('/a', encode('raw'))
+  const ws = new Workspace({ '/db': mount })
+  try {
+    const result = await ws.shell('grep -ri apple /db')
+    expect(stdoutStr(result)).toBe('/db/a:apple rendered\n')
+    expect(mount.searches).toBe(0)
+  } finally {
+    await ws.close()
+  }
+})

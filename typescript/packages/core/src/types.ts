@@ -1302,3 +1302,12 @@ export interface ReadRange {
   offset?: number
   size?: number
 }
+
+/** A candidate file under the search scope. Mirrors Python's FileEntry. */
+export interface FileEntry {
+  readonly path: PathSpec
+  /** Metadata as the file's stat would return it. */
+  readonly stat?: FileStat
+  /** Complete stored bytes, including empty files. */
+  readonly content?: Uint8Array
+}

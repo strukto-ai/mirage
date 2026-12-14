@@ -119,6 +119,7 @@ from mirage.io.memory import check_memory, memory_room
 from mirage.io.spool import MEMORY_LIMIT, ByteSpool
 from mirage.io.stream import OutputStream, close_quietly, rechunk
 from mirage.io.types import ByteSource, IOResult, materialize
+from mirage.io.yield_budget import YieldBudget
 from mirage.machine.sync.types import MountSyncConfig
 from mirage.machine.sync.upper import MachineChanges
 from mirage.observe.context import (
@@ -135,6 +136,7 @@ from mirage.shell.voice import shell_voice
 from mirage.types import (
     DEFAULT_READ_SPEC,
     FileChangeKind,
+    FileEntry,
     FileStat,
     FileType,
     Limit,
@@ -199,6 +201,38 @@ from mirage.workspace.mount.write_policy import (
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
+
+
+async def _collect_candidates(
+    stream: AsyncIterator[FileEntry], allowance: int
+) -> list[FileEntry]:
+    """Consume the cursor while the mount and its caller are still bound.
+
+    Args:
+        stream (AsyncIterator[FileEntry]): the backend's search result.
+        allowance (int): maximum bytes to retain across all candidates.
+    """
+    hits: list[FileEntry] = []
+    budget = YieldBudget()
+    left = allowance
+    try:
+        async for entry in stream:
+            await budget.run()
+            stat, data = entry.stat, entry.content
+            if stat is not None and (
+                stat.type is not FileType.FILE
+                or (data is not None and stat.size not in (None, len(data)))
+            ):
+                hits.append(FileEntry(path=entry.path))
+            elif data is not None and (left <= 0 or len(data) > left):
+                hits.append(FileEntry(path=entry.path, stat=stat))
+            else:
+                hits.append(entry)
+                if data is not None:
+                    left -= len(data)
+    finally:
+        await close_quietly(stream)
+    return hits
 
 
 def _wrap_mount_streams(
@@ -305,7 +339,10 @@ def _taken(
     names = _parameters(target)
     listing = name in ("readdir", "read_tree")
     if names is None:
-        named = "limit" in inspect.signature(target).parameters
+        parameters = inspect.signature(target).parameters
+        if name == "search_files" and "index" not in parameters:
+            return {k: v for k, v in kwargs.items() if k != "index"}
+        named = "limit" in parameters
         return {
             k: v
             for k, v in kwargs.items()
@@ -3014,6 +3051,15 @@ class MountEntry:
                                 if self.cache_manager is None
                                 else self.cache_manager.generation
                             )
+                            if name == "search_files":
+                                requested = kwargs.get("inline_bytes", 0)
+                                room = memory_room()
+                                kwargs["inline_bytes"] = max(
+                                    0,
+                                    requested
+                                    if room is None
+                                    else min(requested, room),
+                                )
                             result = await self._run(
                                 name,
                                 fn,
@@ -3025,6 +3071,10 @@ class MountEntry:
                             handed = None
                             if result is None:
                                 continue
+                            if name == "search_files":
+                                return await _collect_candidates(
+                                    result, kwargs["inline_bytes"]
+                                )
                             if self._lists:
                                 result = await self._kept(
                                     name, scope, index, result, refill

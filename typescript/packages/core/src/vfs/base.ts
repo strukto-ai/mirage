@@ -24,6 +24,7 @@ import type { ByteSource } from '../io/types.ts'
 import type {
   CapacityResult,
   DirListing,
+  FileEntry,
   FileStat,
   PathSpec,
   SearchQuery,
@@ -272,7 +273,12 @@ export class BaseVFS<A extends Accessor = Accessor> {
    */
   readonly searchable: readonly string[] | null = null
 
-  /** The search covers every ordinary file and omitted entries have no per-file access failures. */
+  /**
+   * Search covers every file and omitted entries have no access failures.
+   * With searchFiles, skipping other entries must also preserve traversal
+   * order and diagnostics. No ignore files or repository markers may alter
+   * which files rg searches.
+   */
   readonly searchCoversTree: boolean = false
   /**
    * `filesContaining` answers only a whole-word search (grep -w, rg -w);
@@ -334,12 +340,12 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * Whether this VFS defines the function `name`. A function the base
    * declares is supported once a subclass or the instance itself replaces
    * it; one only a subclass declares (a custom `@vfsCall`) is supported
-   * because it exists, and `files_containing` is not under
-   * `searchNeedsWalkLimit` with no walk limit.
+   * because it exists. Candidate searches that require a walk limit are
+   * unavailable on an unlimited mount.
    */
   supports(name: string): boolean {
     const unlimited = this.searchNeedsWalkLimit && this.walkLimit < 0
-    if (name === 'files_containing' && unlimited) return false
+    if (unlimited && (name === 'files_containing' || name === 'search_files')) return false
     const method = methodName(name)
     const own: unknown = (this as unknown as Record<string, unknown>)[method]
     return (
@@ -732,6 +738,26 @@ export class BaseVFS<A extends Accessor = Accessor> {
    */
   batchWrite(files: readonly (readonly [PathSpec, Uint8Array])[]): Promise<void> {
     return Promise.reject(enotsup(this.name, 'write', files[0]?.[0] ?? ''))
+  }
+
+  /**
+   * Stream all possible hits for grep or rg in any order. Return null to
+   * decline before streaming. An empty stream means no candidates. Include
+   * every possible match, even when the byte allowance runs out. Extra
+   * candidates are checked by the command. Throw on failure.
+   *
+   * @param scope directory on this mount. Use mountedPath(scope, '/' + key).
+   * @param options `texts` (readonly string[]) gives alternative literals.
+   *   `wholeWord` and `ignoreCase` (boolean) describe the match. `inlineBytes`
+   *   (number) bounds the sum of all complete file bodies returned.
+   */
+  @vfsCall({ effect: Effect.READ, target: Target.DIR, subtree: true })
+  searchFiles(
+    _scope: PathSpec,
+    _options: Record<string, unknown>,
+    _handed?: Handed,
+  ): Promise<AsyncIterable<FileEntry> | null> {
+    return Promise.resolve(null)
   }
 
   /**

@@ -70,7 +70,7 @@ export {
   VFSName,
   WritePolicy,
 } from './types.ts'
-export type { ReadSpec, SearchQuery } from './types.ts'
+export type { FileEntry, ReadSpec, SearchQuery } from './types.ts'
 export { configureLogging } from './utils/log.ts'
 export type { LogSink } from './utils/log.ts'
 export { snakeToCamel } from './utils/normalize.ts'

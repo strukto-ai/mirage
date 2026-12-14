@@ -1361,6 +1361,72 @@
       ]
     },
     {
+      "id": "grouped_search_rechecks_candidates",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/data": {
+            "vfs": "shortcuts",
+            "files": {
+              "secret.txt": "TOPSECRET plans\nsecond\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -rE 'TOPSECRET|public' /data",
+          "expect": {
+            "exit": 0,
+            "stdout": "/data/secret.txt:TOPSECRET plans\n",
+            "stderr": "",
+            "native_calls": [
+              "search_files"
+            ],
+            "backend_reads": {
+              "/data/secret.txt": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "grouped_search_defers_to_read_policy",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/data": {
+            "vfs": "shortcuts",
+            "files": {
+              "secret.txt": "TOPSECRET plans\nsecond\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "add_policies": [
+            {
+              "name": "redact_reads",
+              "marker": "TOPSECRET"
+            }
+          ]
+        },
+        {
+          "command": "grep -rE 'TOPSECRET|public' /data",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr_contains": "Permission denied",
+            "native_calls": [],
+            "backend_reads": {
+              "/data/secret.txt": 1
+            }
+          }
+        }
+      ]
+    },
+    {
       "id": "grep_recursive_uses_native_shortcut_without_hooks",
       "world": {
         "track_reads": true,

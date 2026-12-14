@@ -1,0 +1,383 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import json
+import sqlite3
+from collections.abc import AsyncIterator
+from contextlib import closing
+from pathlib import Path
+from typing import Literal
+
+import pytest
+
+from mirage.errors.fs import enoent
+from mirage.types import FileEntry, FileStat, FileType, PathSpec
+from mirage.utils.key_prefix import mounted_path, normalize
+from mirage.vfs.base import BaseVFS
+from mirage.workspace import Workspace
+
+pytestmark = pytest.mark.asyncio
+
+FIXTURE = json.loads(
+    (
+        Path(__file__).resolve().parents[5]
+        / "integ/fixtures/search/sqlite-bm25.json"
+    ).read_text()
+)
+CASES = FIXTURE["cases"]
+DIRECTORIES = {
+    "": FileStat(name="/", type=FileType.DIRECTORY),
+    "child": FileStat(name="child", type=FileType.DIRECTORY),
+}
+
+
+def _file_stat(key: str, size: int | None) -> FileStat:
+    return FileStat(name=key.rsplit("/", 1)[-1], type=FileType.FILE, size=size)
+
+
+def _fts_query(texts: tuple[str, ...]) -> str:
+    return " OR ".join('"' + text.replace('"', '""') + '"' for text in texts)
+
+
+class SQLiteVFS(BaseVFS):
+    name = "documents"
+    walk_limit = -1
+
+    def __init__(self, *, wide: bool = False, ignore: bool = False) -> None:
+        super().__init__()
+        self.db = sqlite3.connect(":memory:")
+        documents = dict(FIXTURE["documents"])
+        if wide:
+            documents.update(
+                (f"unrelated-{i}", "meeting minutes\n")
+                for i in range(FIXTURE["unrelated"])
+            )
+        if ignore:
+            documents[".rgignore"] = "child/\n"
+        for sql in FIXTURE["setupSql"]:
+            self.db.execute(sql)
+        self.db.executemany(
+            "INSERT INTO documents VALUES (?, ?)", documents.items()
+        )
+        self.db.execute(FIXTURE["indexSql"])
+        self.selects: list[str] = []
+        self.stats: list[str] = []
+        self.listings: list[str] = []
+        self.reads: list[str] = []
+
+    def select(self, sql: str, *args: str | int) -> sqlite3.Cursor:
+        self.selects.append(sql)
+        return self.db.execute(sql, args)
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        key = path.vfs_path
+        self.stats.append(key)
+        if key in DIRECTORIES:
+            return DIRECTORIES[key]
+        with closing(
+            self.select(
+                "SELECT length(CAST(body AS BLOB)) FROM documents WHERE path = ?",
+                key,
+            )
+        ) as cursor:
+            row = cursor.fetchone()
+        if row is None:
+            raise enoent(path)
+        return _file_stat(key, row[0])
+
+    async def readdir(self, path: PathSpec) -> list[FileStat]:
+        key = path.vfs_path
+        self.listings.append(key)
+        if key not in DIRECTORIES:
+            raise enoent(path)
+        entries = [DIRECTORIES["child"]] if not key else []
+        with closing(
+            self.select(
+                "SELECT path, length(CAST(body AS BLOB)) FROM documents "
+                "WHERE instr(path, ?1) = 1 "
+                "AND instr(substr(path, length(?1) + 1), '/') = 0",
+                normalize(key),
+            )
+        ) as cursor:
+            entries.extend(_file_stat(k, size) for k, size in cursor)
+        return sorted(entries, key=lambda entry: entry.name)
+
+    async def read(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> bytes:
+        key = path.vfs_path
+        self.reads.append(key)
+        with closing(
+            self.select(
+                "SELECT CAST(body AS BLOB) FROM documents WHERE path = ?", key
+            )
+        ) as cursor:
+            row = cursor.fetchone()
+        if row is None:
+            raise enoent(path)
+        data: bytes = row[0]
+        return data[offset:] if size is None else data[offset : offset + size]
+
+
+class IndexedSQLiteVFS(SQLiteVFS):
+    def __init__(
+        self,
+        *,
+        wide: bool = False,
+        ignore: bool = False,
+        decline: bool = False,
+        fail: bool = False,
+        inline_cap: int | None = None,
+        metadata: Literal["known", "unknown", "omitted", "partial"] = "known",
+    ) -> None:
+        super().__init__(wide=wide, ignore=ignore)
+        self.search_covers_tree = not ignore
+        self.decline = decline
+        self.fail = fail
+        self.inline_cap = inline_cap
+        self.metadata = metadata
+        self.searches: list[tuple[str, tuple[str, ...], bool, bool]] = []
+        self.legacy: list[str] = []
+        self.yielded: list[str] = []
+        self.active_cursors = 0
+
+    async def search_files(
+        self,
+        scope: PathSpec,
+        *,
+        texts: tuple[str, ...],
+        ignore_case: bool,
+        whole_word: bool,
+        inline_bytes: int,
+    ) -> AsyncIterator[FileEntry] | None:
+        self.searches.append((scope.virtual, texts, ignore_case, whole_word))
+        if self.decline or any(len(text) < 3 for text in texts):
+            return None
+        remaining = (
+            inline_bytes
+            if self.inline_cap is None
+            else min(inline_bytes, self.inline_cap)
+        )
+        return self._candidates(scope, texts, remaining)
+
+    async def _candidates(
+        self, scope: PathSpec, texts: tuple[str, ...], remaining: int
+    ) -> AsyncIterator[FileEntry]:
+        self.active_cursors += 1
+        try:
+            with closing(
+                self.select(
+                    FIXTURE["rankSql"],
+                    remaining,
+                    _fts_query(texts),
+                    normalize(scope.vfs_path),
+                )
+            ) as cursor:
+                for at, (key, size, content) in enumerate(cursor):
+                    if self.fail and at == 1:
+                        raise OSError("search cursor failed")
+                    if content is not None and size <= remaining:
+                        remaining -= size
+                    else:
+                        content = None
+                    info: FileStat | None = _file_stat(key, size)
+                    if key == "a":
+                        if self.metadata == "unknown":
+                            info = _file_stat(key, None)
+                        elif self.metadata == "omitted":
+                            info = None
+                        elif (
+                            self.metadata == "partial" and content is not None
+                        ):
+                            content = content[:2]
+                    self.yielded.append(key)
+                    yield FileEntry(
+                        path=mounted_path(scope, f"/{key}"),
+                        stat=info,
+                        content=content,
+                    )
+        finally:
+            self.active_cursors -= 1
+
+    async def files_containing(
+        self, path: PathSpec, text: str, *, whole_word: bool, ignore_case: bool
+    ) -> list[PathSpec] | None:
+        self.legacy.append(text)
+        if len(text) < 3:
+            return None
+        with closing(
+            self.select(
+                FIXTURE["rankSql"],
+                0,
+                _fts_query((text,)),
+                normalize(path.vfs_path),
+            )
+        ) as cursor:
+            return [mounted_path(path, f"/{key}") for key, _, _ in cursor]
+
+
+async def _shell(vfs: SQLiteVFS, command: str) -> tuple[str, str, int]:
+    with closing(vfs.db):
+        workspace = Workspace({"/db": vfs})
+        try:
+            result = await workspace.shell(command)
+            return (
+                await result.stdout_str(),
+                await result.stderr_str(),
+                result.exit_code,
+            )
+        finally:
+            await workspace.close()
+
+
+@pytest.mark.parametrize("name", list(CASES))
+async def test_grouped_search_matches_the_shell_with_one_select(
+    name: str,
+) -> None:
+    command = CASES[name]
+    db = IndexedSQLiteVFS(wide=True)
+    ordinary = SQLiteVFS(wide=True)
+    stdout, stderr, code = await _shell(db, command)
+    assert (stdout, stderr, code) == await _shell(ordinary, command)
+    assert code == 0 and not stderr
+    expected_paths = (
+        {"/db/child/b"} if name == "column" else {"/db/a", "/db/child/b"}
+    )
+    assert {
+        line.split(":", 1)[0] for line in stdout.splitlines()
+    } == expected_paths
+    [(scope, terms, ignore_case, whole_word)] = db.searches
+    assert scope == "/db" and ignore_case == (name != "column")
+    assert whole_word == (name in {"column", "word"})
+    assert len(terms) == (2 if name in {"rg", "grepAlternatives"} else 1)
+    assert db.selects == [FIXTURE["rankSql"]]
+    assert not db.listings and not db.reads and not db.legacy
+    assert set(db.stats) <= DIRECTORIES.keys()
+    assert db.active_cursors == 0
+    if name == "rg":
+        assert db.yielded == ["child/b", "a"]
+        assert stdout.startswith("/db/a:")
+        assert (
+            len(ordinary.reads)
+            == len(FIXTURE["documents"]) + FIXTURE["unrelated"]
+        )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "grep -rc transcript /db",
+        "grep -rL transcript /db",
+        "grep -rv transcript /db",
+        "rg --files-without-match transcript /db",
+    ],
+)
+async def test_search_keeps_files_without_matches_when_needed(
+    command: str,
+) -> None:
+    db = IndexedSQLiteVFS()
+    result = await _shell(db, command)
+    assert result == await _shell(SQLiteVFS(), command)
+    assert "/db/other" in result[0]
+    assert db.listings
+
+
+async def test_decline_falls_back_to_legacy_but_empty_results_do_not() -> None:
+    db = IndexedSQLiteVFS(decline=True)
+    assert await _shell(db, CASES["rg"]) == await _shell(
+        SQLiteVFS(), CASES["rg"]
+    )
+    [(_, terms, _, _)] = db.searches
+    assert db.legacy == list(terms)
+    assert db.selects.count(FIXTURE["rankSql"]) == len(terms)
+
+    empty = IndexedSQLiteVFS()
+    assert await _shell(empty, "grep -rin absent /db") == ("", "", 1)
+    assert empty.selects == [FIXTURE["rankSql"]]
+    assert not empty.legacy and not empty.listings and not empty.reads
+
+
+async def test_a_failed_cursor_does_not_publish_or_retry_hits() -> None:
+    db = IndexedSQLiteVFS(fail=True)
+    stdout, stderr, code = await _shell(db, CASES["rg"])
+    assert not stdout and code != 0 and "search cursor failed" in stderr
+    assert db.yielded == ["child/b"] and db.active_cursors == 0
+    assert db.selects == [FIXTURE["rankSql"]]
+    assert not db.legacy and not db.listings and not db.reads
+
+
+async def test_rg_respects_ignore_files_when_the_index_has_no_tree_coverage() -> (
+    None
+):
+    db = IndexedSQLiteVFS(ignore=True)
+    result = await _shell(db, CASES["rg"])
+    assert result == await _shell(SQLiteVFS(ignore=True), CASES["rg"])
+    assert result[0].startswith("/db/a:") and "/db/child/b:" not in result[0]
+    assert db.listings
+
+
+@pytest.mark.parametrize("metadata", ["unknown", "omitted", "partial"])
+async def test_incomplete_candidate_rows_preserve_the_result(
+    metadata: Literal["unknown", "omitted", "partial"],
+) -> None:
+    db = IndexedSQLiteVFS(metadata=metadata)
+    assert await _shell(db, CASES["grep"]) == await _shell(
+        SQLiteVFS(), CASES["grep"]
+    )
+    assert db.selects.count(FIXTURE["rankSql"]) == 1
+    if metadata == "partial":
+        assert db.reads == ["a"]
+    if metadata == "omitted":
+        assert "a" in db.stats
+
+
+async def test_contents_over_the_inline_budget_are_read_individually() -> None:
+    cap = len(FIXTURE["documents"]["child/b"].encode())
+    db = IndexedSQLiteVFS(inline_cap=cap)
+    assert await _shell(db, CASES["rg"]) == await _shell(
+        SQLiteVFS(), CASES["rg"]
+    )
+    assert db.yielded == ["child/b", "a"] and db.reads == ["a"]
+    assert not db.listings
+
+
+@pytest.mark.parametrize("name", ["grep", "rg"])
+@pytest.mark.parametrize("inline", [True, False])
+async def test_candidate_reads_charge_the_walk_limit_once(
+    name: str, inline: bool
+) -> None:
+    indexed = IndexedSQLiteVFS(inline_cap=None if inline else 0)
+    ordinary = SQLiteVFS()
+    indexed.walk_limit = ordinary.walk_limit = 1
+    result = await _shell(indexed, CASES[name])
+    assert result == await _shell(ordinary, CASES[name])
+    assert "walk_limit" in result[1] and "/db/child/b:" not in result[0]
+    assert indexed.reads == ([] if inline else ["a"])
+    assert indexed.selects.count(FIXTURE["rankSql"]) == 1
+    assert not indexed.listings
+
+
+@pytest.mark.parametrize("operands", ["/db/child", "/db/child /db"])
+async def test_search_hits_stay_within_each_operand(operands: str) -> None:
+    command = f"grep -rin transcript {operands}"
+    db = IndexedSQLiteVFS()
+    result = await _shell(db, command)
+    assert result == await _shell(SQLiteVFS(), command)
+    if operands == "/db/child":
+        assert result == (
+            "/db/child/b:1:reconciliation and transcript complete\n",
+            "",
+            0,
+        )
+        assert db.yielded == ["child/b"]
