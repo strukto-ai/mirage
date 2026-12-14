@@ -185,8 +185,7 @@ async function collectCandidates(
         entry = { ...next.value, content: new Uint8Array(content) }
         left -= content.byteLength
       }
-      memory.retain(entry)
-      hits.push(entry)
+      hits.push(memory.retain(entry))
     }
   } finally {
     await closeQuietly(cursor)

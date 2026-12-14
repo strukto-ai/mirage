@@ -1685,6 +1685,7 @@ export class Dispatcher {
     const count = changes.count
     const links = this.namespace.symlinkTargets()
     const searcher = (call.caller ?? currentCaller()).session
+    const policyGeneration = this.policies.generation
     const result = (await collect()) as FileEntry[] | null
     if (result === null || this.namespace.tryMountFor(scope) !== mount) return null
 
@@ -1714,8 +1715,12 @@ export class Dispatcher {
 
     const candidatesCurrent = (path?: PathSpec): boolean => {
       const virtual = path?.virtual ?? scope
-      // Only complete tree coverage rules out read errors on omitted files.
-      if (!held.has(virtual) && !mount.vfs.searchCoversTree) return false
+      // Hits go through live admission. Omissions skip it.
+      if (
+        (path === undefined || !held.has(virtual)) &&
+        (!mount.vfs.searchCoversTree || this.policies.generation !== policyGeneration)
+      )
+        return false
       const caller = currentCaller()
       const stage = caller.stage
       const storeKey = `${String(this.storeId(mount.vfs))}:${mountKey(virtual, prefix)}`
@@ -1841,6 +1846,7 @@ export class Dispatcher {
       await setMountContext(() => {
         record(name, call.path.virtual, mount.vfs.name, answer.byteLength, startOp(), {
           fingerprint: entry.stat?.fingerprint ?? null,
+          revision: entry.stat?.revision ?? null,
         })
         return Promise.resolve()
       }, mount.mountId)

@@ -16,6 +16,7 @@ import json
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
@@ -142,7 +143,14 @@ class IndexedSQLiteVFS(SQLiteVFS):
         decline: bool = False,
         fail: bool = False,
         inline_cap: int | None = None,
-        metadata: Literal["known", "unknown", "omitted", "partial"] = "known",
+        metadata: Literal[
+            "known",
+            "unknown",
+            "omitted",
+            "partial",
+            "opaque",
+            "opaque_revision",
+        ] = "known",
     ) -> None:
         super().__init__(wide=wide, ignore=ignore)
         self.search_covers_tree = not ignore
@@ -198,6 +206,10 @@ class IndexedSQLiteVFS(SQLiteVFS):
                     if key == "a":
                         if self.metadata == "unknown":
                             info = _file_stat(key, None)
+                        elif self.metadata in ("opaque", "opaque_revision"):
+                            info.extra["id"] = b"document-a"
+                            if self.metadata == "opaque_revision":
+                                info = replace(info, revision="v1")
                         elif self.metadata == "omitted":
                             info = None
                         elif (
@@ -363,19 +375,24 @@ async def test_search_preserves_read_errors_without_tree_coverage(
     assert db.searches and "a" not in db.reads
 
 
-@pytest.mark.parametrize("metadata", ["unknown", "omitted", "partial"])
+@pytest.mark.parametrize(
+    "metadata", ["unknown", "omitted", "partial", "opaque", "opaque_revision"]
+)
 async def test_incomplete_candidate_rows_preserve_the_result(
-    metadata: Literal["unknown", "omitted", "partial"],
+    metadata: Literal[
+        "unknown", "omitted", "partial", "opaque", "opaque_revision"
+    ],
 ) -> None:
     db = IndexedSQLiteVFS(metadata=metadata)
     assert await _shell(db, CASES["grep"]) == await _shell(
         SQLiteVFS(), CASES["grep"]
     )
     assert db.selects.count(FIXTURE["rankSql"]) == 1
-    if metadata == "partial":
+    if metadata in ("partial", "opaque_revision"):
         assert db.reads == ["a"]
-    if metadata == "omitted":
+    if metadata in ("omitted", "opaque"):
         assert "a" in db.stats
+        assert not db.reads
 
 
 @pytest.mark.parametrize("inline_cap", [1024, 0])

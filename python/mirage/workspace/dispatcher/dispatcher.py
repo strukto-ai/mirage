@@ -2147,6 +2147,8 @@ class Dispatcher:
         changes = self._namespace.registry.changes
         count = changes.count
         links = self._namespace.symlink_targets()
+        policies = self._namespace.registry.policies
+        policy_generation = policies.generation
         result = await collect()
         if result is None or self._namespace.try_mount_for(scope) is not mount:
             return None
@@ -2179,9 +2181,12 @@ class Dispatcher:
 
         def candidates_current(path: PathSpec | None = None) -> bool:
             virtual = scope if path is None else path.virtual
-            # Only complete tree coverage promises that an omitted file
-            # cannot produce a read error.
-            if virtual not in held and not mount.vfs.search_covers_tree:
+            # Hits go through live admission. Omissions skip it, so their
+            # original permission to skip a read must still hold.
+            if (path is None or virtual not in held) and (
+                not mount.vfs.search_covers_tree
+                or policies.generation != policy_generation
+            ):
                 return False
             caller = current_caller()
             stage = caller.stage
@@ -2340,6 +2345,7 @@ class Dispatcher:
                         fingerprint=entry.stat.fingerprint
                         if entry.stat
                         else None,
+                        revision=entry.stat.revision if entry.stat else None,
                     )
                 finally:
                     reset_caller(recording)

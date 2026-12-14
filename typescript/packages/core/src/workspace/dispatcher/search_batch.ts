@@ -13,20 +13,39 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { rowJson } from '../../cache/index/config.ts'
-import { checkMemory } from '../../io/memory.ts'
+import { checkMemory, memoryBudget } from '../../io/memory.ts'
 import type { FileEntry, FileStat, PathSpec } from '../../types.ts'
+import { getLogger } from '../../utils/log.ts'
 import { byteLength } from '../../utils/sanitize.ts'
+
+const logger = getLogger('mirage.workspace.dispatcher.search_batch')
 
 /** Retained candidate payload across all scopes of one command. */
 export class SearchBudget {
   private held = 0
 
   /** Charge the path, index wire row and any retained bytes. */
-  retain(entry: FileEntry): void {
+  retain(entry: FileEntry): FileEntry {
+    if (memoryBudget() === null) return entry
     this.held += byteLength(entry.path.virtual) + byteLength(entry.path.vfsPath)
-    if (entry.stat !== undefined) this.held += byteLength(rowJson(entry.stat))
-    this.held += entry.content?.byteLength ?? 0
+    let kept = entry
+    if (entry.stat !== undefined) {
+      try {
+        this.held += byteLength(rowJson(entry.stat))
+      } catch (error) {
+        if (!(error instanceof TypeError || error instanceof RangeError)) throw error
+        logger.debug?.(`Using ordinary stat for opaque search metadata: ${String(error)}`)
+        // A versioned read needs its original stamp for replay.
+        const stamped = entry.stat.revision !== null || entry.stat.fingerprint !== null
+        kept =
+          stamped || entry.content === undefined
+            ? { path: entry.path }
+            : { path: entry.path, content: entry.content }
+      }
+    }
+    this.held += kept.content?.byteLength ?? 0
     checkMemory(this.held)
+    return kept
   }
 }
 

@@ -62,11 +62,16 @@ class IndexedRAM(RAMVFS):
             yield entry
 
 
-def hit(virtual: str, key: str, data: bytes = b"apple") -> FileEntry:
+def hit(
+    virtual: str, key: str, data: bytes = b"apple", revision: str | None = None
+) -> FileEntry:
     return FileEntry(
         PathSpec.from_str_path(virtual, vfs_path=key),
         FileStat(
-            name=key.rsplit("/", 1)[-1], type=FileType.FILE, size=len(data)
+            name=key.rsplit("/", 1)[-1],
+            type=FileType.FILE,
+            size=len(data),
+            revision=revision,
         ),
         data,
     )
@@ -88,7 +93,7 @@ async def search(ws: Workspace, scope: str) -> SearchBatch:
 async def test_search_batch_accepts_only_admitted_fresh_entries():
     mount = IndexedRAM(
         [
-            hit("/scope/a", "scope/a"),
+            hit("/scope/a", "scope/a", revision="v1"),
             hit("/db/scope/b", "scope/b"),
             hit("/db/scope/c", "scope/c"),
         ]
@@ -125,6 +130,7 @@ async def test_search_batch_accepts_only_admitted_fresh_entries():
             (c.virtual, 5),
         ]
         assert all(rec.mount_id for rec in reads)
+        assert [rec.revision for rec in reads] == ["v1", None]
     finally:
         reset_caller(token)
         await ws.close()
@@ -230,7 +236,10 @@ async def test_search_discards_a_hit_changed_during_post_vfs() -> None:
     token = set_current_session(SessionState(session_id="search"))
     try:
         batch = await search(ws, "/db")
+        missed = PathSpec.from_str_path("/db/b")
+        assert batch.covers_tree and batch.candidates_current(missed)
         ws.policies.add(ChangeOnRead())
+        assert not batch.covers_tree and not batch.candidates_current(missed)
         assert await batch.read(path) is None
         assert mount._store.files["/a"] == b"changed"
     finally:

@@ -12,13 +12,16 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from mirage.cache.index.config import row_json
-from mirage.io.memory import check_memory
+from mirage.io.memory import check_memory, memory_budget
 from mirage.types import FileEntry, FileStat, PathSpec
 from mirage.utils.sanitize import byte_length
+
+logger = logging.getLogger(__name__)
 
 
 class SearchBudget:
@@ -27,20 +30,36 @@ class SearchBudget:
     def __init__(self) -> None:
         self._held = 0
 
-    def retain(self, entry: FileEntry) -> None:
+    def retain(self, entry: FileEntry) -> FileEntry:
         """Charge the path, index wire row and any retained bytes.
 
         Args:
             entry (FileEntry): candidate after the inline limit is applied.
         """
+        if memory_budget() is None:
+            return entry
         self._held += byte_length(entry.path.virtual) + byte_length(
             entry.path.vfs_path
         )
         if entry.stat is not None:
-            self._held += byte_length(row_json(entry.stat))
+            try:
+                self._held += byte_length(row_json(entry.stat))
+            except (TypeError, ValueError, RecursionError) as exc:
+                logger.debug(
+                    "Using ordinary stat for opaque search metadata: %s", exc
+                )
+                # A versioned read needs its original stamp for replay.
+                stamped = (
+                    entry.stat.revision is not None
+                    or entry.stat.fingerprint is not None
+                )
+                entry = FileEntry(
+                    entry.path, content=None if stamped else entry.content
+                )
         if entry.content is not None:
             self._held += len(entry.content)
         check_memory(self._held)
+        return entry
 
 
 @dataclass(frozen=True, slots=True)

@@ -832,6 +832,7 @@ class Policies:
         self._root = root
         self._placement: Policy | None = None
         self._wanted: frozenset[str] = frozenset()
+        self._generation = 0
         self._orders: dict[tuple[str, bool, bool], tuple[int, ...]] = {}
         self._rescan()
         self._mode = MountModePolicy()
@@ -978,7 +979,13 @@ class Policies:
                 return True
         return False
 
+    @property
+    def generation(self) -> int:
+        """Identifies the current set of registered policies."""
+        return self._generation
+
     def _rescan(self) -> None:
+        self._generation += 1
         wanted = set()
         self._orders = {}
         policies = [

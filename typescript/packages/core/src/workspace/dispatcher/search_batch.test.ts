@@ -56,7 +56,12 @@ class IndexedRAM extends RAMVFS {
 
 const encode = (data: string): Uint8Array => new TextEncoder().encode(data)
 
-function hit(virtual: string, key: string, data = 'apple'): FileEntry {
+function hit(
+  virtual: string,
+  key: string,
+  data = 'apple',
+  revision: string | null = null,
+): FileEntry {
   const content = encode(data)
   return {
     path: PathSpec.fromStrPath(virtual, key),
@@ -64,6 +69,7 @@ function hit(virtual: string, key: string, data = 'apple'): FileEntry {
       name: key.split('/').at(-1) ?? '',
       type: FileType.FILE,
       size: content.byteLength,
+      revision,
     }),
     content,
   }
@@ -81,7 +87,7 @@ async function search(ws: Workspace, scope: string): Promise<SearchBatch> {
 
 it('accepts only admitted fresh entries from a grouped search', async () => {
   const mount = new IndexedRAM([
-    hit('/scope/a', 'scope/a'),
+    hit('/scope/a', 'scope/a', 'apple', 'v1'),
     hit('/db/scope/b', 'scope/b'),
     hit('/db/scope/c', 'scope/c'),
   ])
@@ -116,6 +122,7 @@ it('accepts only admitted fresh entries from a grouped search', async () => {
         ['/db/scope/c', 5],
       ])
       expect(reads.every((record) => record.mountId !== null)).toBe(true)
+      expect(reads.map((record) => record.revision)).toEqual(['v1', null])
     })
   } finally {
     await ws.close()
@@ -206,6 +213,8 @@ it('discards a hit changed during postVfs', async () => {
   try {
     await setCurrentSession(new SessionState({ sessionId: 'search' }), async () => {
       const batch = await search(ws, '/db')
+      const missed = PathSpec.fromStrPath('/db/b')
+      expect(batch.coversTree && batch.candidatesCurrent(missed)).toBe(true)
       ws.policies.add({
         async postVfs(ctx) {
           if (ctx.call.name === 'read') {
@@ -217,6 +226,8 @@ it('discards a hit changed during postVfs', async () => {
           return null
         },
       })
+      expect(batch.coversTree).toBe(false)
+      expect(batch.candidatesCurrent(missed)).toBe(false)
       await expect(batch.read(PathSpec.fromStrPath('/db/a'))).resolves.toBeNull()
       expect(mount.store.files.get('/a')).toEqual(encode('changed'))
     })

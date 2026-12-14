@@ -57,7 +57,7 @@ interface Options {
   decline?: boolean
   fail?: boolean
   inlineCap?: number
-  metadata?: 'known' | 'unknown' | 'omitted' | 'partial'
+  metadata?: 'known' | 'unknown' | 'omitted' | 'partial' | 'opaque' | 'opaque_revision'
 }
 
 class SQLiteVFS extends BaseVFS {
@@ -192,6 +192,9 @@ class IndexedSQLiteVFS extends SQLiteVFS {
         let stat: FileStat | undefined = fileStat(path, size)
         if (path === 'a') {
           if (this.options.metadata === 'unknown') stat = fileStat(path, null)
+          if (this.options.metadata === 'opaque') stat = stat.with({ extra: { id: 42n } })
+          if (this.options.metadata === 'opaque_revision')
+            stat = stat.with({ extra: { id: 42n }, revision: 'v1' })
           if (this.options.metadata === 'omitted') stat = undefined
           if (this.options.metadata === 'partial') data = data?.slice(0, 2)
         }
@@ -348,14 +351,17 @@ describe('grouped search through Workspace.shell', () => {
     },
   )
 
-  it.each(['unknown', 'omitted', 'partial'] as const)(
+  it.each(['unknown', 'omitted', 'partial', 'opaque', 'opaque_revision'] as const)(
     'preserves the result with %s candidate metadata or content',
     async (metadata) => {
       const db = new IndexedSQLiteVFS({ metadata })
       expect(await shell(db, CASES.grep)).toEqual(await shell(new SQLiteVFS(), CASES.grep))
       expect(db.selects.filter((sql) => sql === FIXTURE.rankSql)).toHaveLength(1)
-      if (metadata === 'partial') expect(db.reads).toEqual(['a'])
-      if (metadata === 'omitted') expect(db.stats).toContain('a')
+      if (metadata === 'partial' || metadata === 'opaque_revision') expect(db.reads).toEqual(['a'])
+      if (metadata === 'omitted' || metadata === 'opaque') {
+        expect(db.stats).toContain('a')
+        expect(db.reads).toEqual([])
+      }
     },
   )
 

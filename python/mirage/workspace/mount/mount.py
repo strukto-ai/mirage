@@ -230,8 +230,7 @@ async def _collect_candidates(
                 entry = FileEntry(path=entry.path, stat=stat)
             elif data is not None:
                 left -= len(data)
-            memory.retain(entry)
-            hits.append(entry)
+            hits.append(memory.retain(entry))
     finally:
         await close_quietly(stream)
     return hits
