@@ -39,6 +39,7 @@ import tempfile  # noqa: E402
 import traceback  # noqa: E402
 import uuid  # noqa: E402
 import weakref  # noqa: E402
+from collections import Counter  # noqa: E402
 from collections.abc import AsyncIterator, Sequence  # noqa: E402
 from typing import Any, TextIO  # noqa: E402
 from urllib.parse import quote  # noqa: E402
@@ -807,8 +808,11 @@ class ShortcutRAMVFS(RAMVFS):
     async def line_count(self, path: PathSpec) -> int:
         return self._body("line_count", path).count(b"\n")
 
-    async def checksum(self, path: PathSpec, algorithm: str) -> str:
-        return hashlib.new(algorithm, self._body("checksum", path)).hexdigest()
+    async def checksum(self, path: PathSpec, algorithm: str) -> str | None:
+        data = self._body("checksum", path)
+        if algorithm.startswith("blake2b-"):
+            return None
+        return hashlib.new(algorithm, data).hexdigest()
 
     async def files_containing(
         self, path: PathSpec, text: str, *, whole_word: bool, ignore_case: bool
@@ -850,11 +854,12 @@ class IndexedRAMVFS(RAMVFS):
         super().__init__()
         self.walk_limit = spec.get("walk_limit", self.walk_limit)
         self.search_limit = spec.get("search_limit")
+        self.inline_cap: int | None = spec.get("inline_cap")
         self.asked: list[str] = []
+        self.results: Counter[str] = Counter()
 
     async def stat(self, path: PathSpec) -> FileStat:
-        if path.mount_path in self._store.files:
-            self.asked.append(f"stat {path.virtual}")
+        self.asked.append(f"stat {path.virtual}")
         return await super().stat(path)
 
     async def readdir(self, path: PathSpec) -> list[FileStat]:
@@ -865,7 +870,14 @@ class IndexedRAMVFS(RAMVFS):
         self, path: PathSpec, limit: int | None = None
     ) -> dict[str, FileStat] | None:
         self.asked.append(f"read_tree {path.virtual}")
-        return await super().read_tree(path, limit)
+        tree = await super().read_tree(path, limit)
+        if tree is not None:
+            self.results["tree_entries"] += len(tree)
+        return tree
+
+    async def copy(self, src: PathSpec, dst: PathSpec) -> None:
+        self.asked.append(f"copy {src.virtual} {dst.virtual}")
+        await super().copy(src, dst)
 
     async def read_many(
         self,
@@ -889,7 +901,9 @@ class IndexedRAMVFS(RAMVFS):
                 data = b"".join(data.splitlines(keepends=True)[:first_lines])
             if last_lines is not None:
                 data = b"".join(data.splitlines(keepends=True)[-last_lines:])
-            yield FileRead(path, data, await super().stat(path))
+            stat = await super().stat(path)
+            self.results["batch_files"] += 1
+            yield FileRead(path, data, stat)
 
     def search_files(
         self,
@@ -908,6 +922,8 @@ class IndexedRAMVFS(RAMVFS):
         if any(len(text) < 3 for text in texts):
             return None
         terms = tuple(t.casefold() if ignore_case else t for t in texts)
+        if self.inline_cap is not None:
+            inline_bytes = min(inline_bytes, self.inline_cap)
         return self._candidates(scope, terms, ignore_case, inline_bytes)
 
     async def _candidates(
@@ -928,15 +944,16 @@ class IndexedRAMVFS(RAMVFS):
                 path = mounted_path(scope, key)
                 content = data if len(data) <= remaining else None
                 remaining -= len(content or b"")
-                yield FileEntry(path, await super().stat(path), content)
+                stat = await super().stat(path)
+                self.results["search_hits"] += 1
+                yield FileEntry(path, stat, content)
 
 
-def _native_calls(ws: Workspace) -> list[str]:
+def _native_logs(ws: Workspace) -> list[list[str]]:
     return [
-        name
+        entry.vfs.asked
         for entry in ws.mounts()
         if isinstance(entry.vfs, (ShortcutRAMVFS, IndexedRAMVFS))
-        for name in entry.vfs.asked
     ]
 
 
@@ -1130,6 +1147,21 @@ def _backend_reads(ws: Workspace) -> list[str]:
         for entry in ws.mounts()
         for path in BACKEND_READS.get(entry.vfs, ())
     ]
+
+
+def _backend_counts(ws: Workspace) -> Counter[str]:
+    counts: Counter[str] = Counter()
+    for entry in ws.mounts():
+        vfs = entry.vfs
+        if vfs in BACKEND_READS:
+            counts["read"] += len(BACKEND_READS[vfs])
+        if isinstance(vfs, (ShortcutRAMVFS, IndexedRAMVFS)):
+            counts.update(call.partition(" ")[0] for call in vfs.asked)
+        if isinstance(vfs, IndexedRAMVFS):
+            counts.update(vfs.results)
+    if "read" not in counts:
+        raise ValueError("backend_counts requires world.track_reads")
+    return counts
 
 
 async def _build_workspace(world: dict[str, Any], run_id: str) -> Workspace:
@@ -1571,15 +1603,28 @@ async def _run_step(
                 ),
             }
         before = _backend_reads(ws)
-        native_before = len(_native_calls(ws))
+        native_before = [(log, len(log)) for log in _native_logs(ws)]
+        counts = step.get("expect", {}).get("backend_counts")
+        if counts:
+            start = _backend_counts(ws)
         problems = await _perform_step(
             ws, case_id, label, step, session_id, handles
         )
     finally:
         stuck.cancel()
+    if counts:
+        end = _backend_counts(ws)
+        for name, want in counts.items():
+            got = end[name] - start[name]
+            if got != want:
+                problems.append(
+                    f"{case_id} {label}: backend {name}: expected {want}, got {got}"
+                )
     native_expected = step.get("expect", {}).get("native_calls")
     if native_expected is not None:
-        actual = _native_calls(ws)[native_before:]
+        actual = [
+            call for log, offset in native_before for call in log[offset:]
+        ]
         if actual != native_expected:
             problems.append(
                 f"{case_id} {label}: native calls {actual!r}, "

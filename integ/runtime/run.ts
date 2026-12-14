@@ -128,6 +128,7 @@ interface Expect {
   ops_absent?: string[]
   ops_count?: Record<string, number>
   backend_reads?: Record<string, number>
+  backend_counts?: Record<string, number>
   native_calls?: string[]
   value?: unknown
   // An expect keyed by language, as `program` is: each language's own
@@ -194,6 +195,7 @@ interface MountSpecJson {
   search_covers_tree?: boolean
   walk_limit?: number
   search_limit?: number
+  inline_cap?: number
   generated_files?: number
   cache_reads?: boolean
   // Names, spelled as `files` spells them, whose stat and read fail the
@@ -792,8 +794,11 @@ class ShortcutRAMVFS extends RAMVFS {
     return Promise.resolve([...this.body('line_count', path)].filter((b) => b === 10).length)
   }
 
-  override checksum(path: PathSpec, algorithm: string): Promise<string> {
-    return Promise.resolve(createHash(algorithm).update(this.body('checksum', path)).digest('hex'))
+  override checksum(path: PathSpec, algorithm: string): Promise<string | null> {
+    const data = this.body('checksum', path)
+    if (algorithm.startsWith('blake2b-')) return Promise.resolve(null)
+    const name = algorithm === 'blake2b' ? 'blake2b512' : algorithm
+    return Promise.resolve(createHash(name).update(data).digest('hex'))
   }
 
   override filesContaining(
@@ -841,16 +846,19 @@ class ShortcutRAMVFS extends RAMVFS {
 class IndexedRAMVFS extends RAMVFS {
   override readonly searchCoversTree = true
   override readonly searchLimit: number | null
+  private readonly inlineCap: number
   readonly asked: string[] = []
+  readonly results = { search_hits: 0, batch_files: 0, tree_entries: 0 }
 
   constructor(spec: MountSpecJson) {
     super()
     this.walkLimit = spec.walk_limit ?? this.walkLimit
     this.searchLimit = spec.search_limit ?? null
+    this.inlineCap = spec.inline_cap ?? Infinity
   }
 
   override stat(path: PathSpec): Promise<FileStat> {
-    if (this.store.files.has(path.mountPath)) this.asked.push(`stat ${path.virtual}`)
+    this.asked.push(`stat ${path.virtual}`)
     return super.stat(path)
   }
 
@@ -859,9 +867,16 @@ class IndexedRAMVFS extends RAMVFS {
     return super.readdir(path)
   }
 
-  override readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
+  override async readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
     this.asked.push(`read_tree ${path.virtual}`)
-    return super.readTree(path, handed)
+    const tree = await super.readTree(path, handed)
+    this.results.tree_entries += tree?.size ?? 0
+    return tree
+  }
+
+  override copy(src: PathSpec, dst: PathSpec, signal?: AbortSignal): Promise<void> {
+    this.asked.push(`copy ${src.virtual} ${dst.virtual}`)
+    return super.copy(src, dst, signal)
   }
 
   override async *readMany(
@@ -882,7 +897,9 @@ class IndexedRAMVFS extends RAMVFS {
           (lastLines === undefined ? lines.slice(0, firstLines) : lines.slice(-lastLines)).join(''),
         )
       }
-      yield { path, data, stat: await super.stat(path) }
+      const stat = await super.stat(path)
+      this.results.batch_files += 1
+      yield { path, data, stat }
     }
   }
 
@@ -898,7 +915,7 @@ class IndexedRAMVFS extends RAMVFS {
     const terms = texts.map(
       (text) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), ignoreCase ? 'iu' : 'u'),
     )
-    return this.candidates(scope, terms, inlineBytes)
+    return this.candidates(scope, terms, Math.min(inlineBytes, this.inlineCap))
   }
 
   private async *candidates(
@@ -915,18 +932,17 @@ class IndexedRAMVFS extends RAMVFS {
       const stat = await super.stat(path)
       const inline = data.byteLength <= remaining
       if (inline) remaining -= data.byteLength
+      this.results.search_hits += 1
       yield inline ? { path, stat, content: data } : { path, stat }
     }
   }
 }
 
-function nativeCalls(ws: Workspace): string[] {
+function nativeLogs(ws: Workspace): string[][] {
   return ws
     .mounts()
-    .flatMap((entry) =>
-      entry.vfs instanceof ShortcutRAMVFS || entry.vfs instanceof IndexedRAMVFS
-        ? entry.vfs.asked
-        : [],
+    .flatMap(({ vfs }) =>
+      vfs instanceof ShortcutRAMVFS || vfs instanceof IndexedRAMVFS ? [vfs.asked] : [],
     )
 }
 
@@ -1106,6 +1122,25 @@ function trackReads(vfs: BaseVFS): void {
 
 function backendReads(ws: Workspace): string[] {
   return ws.mounts().flatMap((entry) => BACKEND_READS.get(entry.vfs) ?? [])
+}
+
+function backendCounts(ws: Workspace): Map<string, number> {
+  const counts = new Map<string, number>()
+  function add(name: string, n: number) {
+    counts.set(name, (counts.get(name) ?? 0) + n)
+  }
+  for (const { vfs } of ws.mounts()) {
+    const reads = BACKEND_READS.get(vfs)
+    if (reads) add('read', reads.length)
+    if (vfs instanceof ShortcutRAMVFS || vfs instanceof IndexedRAMVFS) {
+      for (const call of vfs.asked) add(call.split(' ', 1)[0] ?? call, 1)
+    }
+    if (vfs instanceof IndexedRAMVFS) {
+      for (const [name, n] of Object.entries(vfs.results)) add(name, n)
+    }
+  }
+  if (!counts.has('read')) throw new Error('backend_counts requires world.track_reads')
+  return counts
 }
 
 async function buildWorkspace(world: World, runId: string): Promise<Workspace> {
@@ -1510,7 +1545,8 @@ async function runStep(
   stuck.unref()
   let step: Step
   let before: string[]
-  let nativeBefore: number
+  let nativeBefore: { log: string[]; offset: number }[]
+  let start: Map<string, number> | undefined
   let problems: string[]
   try {
     step =
@@ -1518,14 +1554,23 @@ async function runStep(
         ? { ...given, expect: await bashAnswer(given.command, given.stdin) }
         : given
     before = backendReads(ws)
-    nativeBefore = nativeCalls(ws).length
+    nativeBefore = nativeLogs(ws).map((log) => ({ log, offset: log.length }))
+    if (step.expect?.backend_counts) start = backendCounts(ws)
     problems = await performStep(ws, caseId, label, step, sessionId, handles)
   } finally {
     clearTimeout(stuck)
     ended.abort()
   }
+  if (start && step.expect?.backend_counts) {
+    const end = backendCounts(ws)
+    for (const [name, want] of Object.entries(step.expect.backend_counts)) {
+      const got = (end.get(name) ?? 0) - (start.get(name) ?? 0)
+      if (got !== want)
+        problems.push(`${caseId} ${label}: backend ${name}: expected ${want}, got ${got}`)
+    }
+  }
   if (step.expect?.native_calls !== undefined) {
-    const actual = nativeCalls(ws).slice(nativeBefore)
+    const actual = nativeBefore.flatMap(({ log, offset }) => log.slice(offset))
     if (JSON.stringify(actual) !== JSON.stringify(step.expect.native_calls))
       problems.push(
         `${caseId} ${label}: native calls ${JSON.stringify(actual)}, expected ${JSON.stringify(step.expect.native_calls)}`,

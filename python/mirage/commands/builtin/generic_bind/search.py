@@ -89,10 +89,10 @@ logger = logging.getLogger(__name__)
 def grep_terms(
     f: GrepFlags, fl: FlagView, texts: list[str], utf8: bool
 ) -> SearchTerms | None:
-    """What a grep line asks the mount's search; None when it must read
-    every file: -v, -f, or no plain text of three characters every match
-    holds (under -i, a word with a non-ASCII letter, or with i, k or s
-    when case folds by Unicode, counts as none).
+    """Return grep's candidate terms when they cover every possible match.
+
+    Pending -f paths prevent pruning. Once loaded, the patterns join -e
+    and an empty path list preserves the zero-pattern case.
 
     Args:
         f (GrepFlags): the line's grep flags, parsed.
@@ -106,7 +106,7 @@ def grep_terms(
     pattern = pattern_arg(texts, fl)
     if f.invert:
         return None
-    if pattern is None or fl.raw("file"):
+    if pattern is None or fl.as_paths("file"):
         return None
     matcher = compile_pattern(
         byte_view(pattern, utf8),
@@ -150,7 +150,7 @@ def rg_terms(
     every file: -v or --passthru, a listing of files that do not match
     (--files-without-match, -c or --count-matches with --include-zero,
     without -q; --stats, --json), -L, -z, --pre, -E naming an encoding,
-    -f, or no plain text every match holds.
+    unresolved -f, or no plain text every match holds.
 
     Args:
         f (RgFlags): the line's rg flags, parsed.
@@ -175,7 +175,7 @@ def rg_terms(
         return None, None
     if f.search_zip or f.pre is not None or f.encoding not in ("auto", "none"):
         return None, None
-    if pattern is None or fl.raw("file"):
+    if pattern is None or fl.as_paths("file"):
         return None, None
     compiled = compiled_terms(open_rg(pattern, False, f))
     hints = compiled.terms
@@ -789,7 +789,7 @@ async def search_inputs(
         logger.debug("%s search left to the scan: %s", name, exc)
         return SearchInputs(files, read)
     grep_tree = (
-        grep is not None and _prune_grep(grep) and fl.raw("file") is None
+        grep is not None and _prune_grep(grep) and not fl.as_paths("file")
     )
     fixed_tree = (
         legacy

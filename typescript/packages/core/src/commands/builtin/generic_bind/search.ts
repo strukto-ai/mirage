@@ -69,12 +69,10 @@ import { getLogger } from '../../../utils/log.ts'
 const logger = getLogger('mirage.commands.builtin.generic_bind.search')
 
 /**
- * What a grep line asks the mount's search; null when it must read every
- * file: -v, -f, or no plain text of three characters every match holds (under
- * -i, a word with a non-ASCII letter, or with i, k or s when case folds by
- * Unicode, counts as none). `f` is the line's flags, parsed. Throws the
- * refusal grep itself would print for a bad pattern. Mirrors Python's
- * `grep_terms`.
+ * Return grep's candidate terms when they cover every possible match.
+ * Pending -f paths prevent pruning. Once loaded, the patterns join -e
+ * and an empty path list preserves the zero-pattern case.
+ * Throws the refusal grep itself would print for a bad pattern.
  */
 export function grepTerms(
   f: GrepFlags,
@@ -84,7 +82,7 @@ export function grepTerms(
 ): SearchTerms | null {
   const pattern = patternArg(texts, fl)
   if (f.invert) return null
-  if (pattern === null || fl.raw('file') !== undefined) return null
+  if (pattern === null || fl.asPaths('file').length > 0) return null
   const matcher = compilePattern(
     byteView(pattern, utf8),
     f.ignoreCase,
@@ -123,7 +121,7 @@ export function grepTerms(
  * The grouped and legacy queries for rg. Both are null when it must read every file:
  * -v or --passthru, a listing of files that do not match
  * (--files-without-match, -c or --count-matches with --include-zero, without
- * -q; --stats, --json), -L, -z, --pre, -E naming an encoding, -f, or no plain
+ * -q; --stats, --json), -L, -z, --pre, -E naming an encoding, unresolved -f, or no plain
  * text every match holds. `f` is the line's flags, parsed. Throws the refusal
  * rg itself would print for a bad pattern. Mirrors Python's `rg_terms`.
  */
@@ -147,7 +145,7 @@ export async function rgTerms(
   ) {
     return [null, null]
   }
-  if (pattern === null || fl.raw('file') !== undefined) return [null, null]
+  if (pattern === null || fl.asPaths('file').length > 0) return [null, null]
   const program = await openRg(pattern, false, f)
   let compiled: Compiled
   try {
@@ -672,7 +670,7 @@ export async function searchInputs(
     logger.debug?.(`${name} search left to the scan: ${err.message}`)
     return new SearchInputs(files, stream)
   }
-  const grepTree = grep !== null && pruneGrep(grep) && fl.raw('file') === undefined
+  const grepTree = grep !== null && pruneGrep(grep) && fl.asPaths('file').length === 0
   const fixedTree = legacy && grepTree && grep !== null && grep.fixedString && !grep.ignoreCase
   const only = paths.length === 1 ? paths[0] : undefined
   const indexOnly =
