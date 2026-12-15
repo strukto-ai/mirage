@@ -149,6 +149,33 @@ export function conversionOf(
   return value
 }
 
+/** Flatten nested alternatives without losing their Python annotations. */
+function* unionMembers(
+  items: readonly Expression[],
+  imports: ReadonlyMap<string, string>,
+): Generator<Expression> {
+  for (const item of items) {
+    const member =
+      item.kind === 'constant' && typeof item.value === 'string' ? forward(item.value) : item
+    if (member.kind === 'union') {
+      yield* unionMembers(member.members, imports)
+      continue
+    }
+    if (member.kind === 'subscript' && member.items.length > 0) {
+      const kind = KINDS.get(qualified(member.value, imports))
+      if (kind === 'union' || kind === 'optional') {
+        yield* unionMembers(member.items, imports)
+        continue
+      }
+      if (kind === 'annotated') {
+        yield* unionMembers(member.items.slice(0, 1), imports)
+        continue
+      }
+    }
+    yield member
+  }
+}
+
 /** Prefer the decoded JSON value if accepted, then declaration order. */
 function unionConversion(
   items: readonly Expression[],
@@ -157,10 +184,12 @@ function unionConversion(
   depth: number,
 ): string {
   const casts = new Map<string, string>()
-  for (const member of items) {
-    const shape = schemaOf(member, imports).type
+  for (const member of unionMembers(items, imports)) {
+    const schema = schemaOf(member, imports)
+    if (Object.keys(schema).length === 0) return value
+    const shape = schema.type
     if (shape === 'null') continue
-    const key = typeof shape === 'string' ? shape : 'any'
+    const key = typeof shape === 'string' ? shape : 'enum'
     const cast = conversionOf(member, imports, value, depth)
     if (!casts.has(key) || cast === value) casts.set(key, cast)
   }

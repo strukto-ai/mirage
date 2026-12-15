@@ -14,7 +14,7 @@
 
 import json
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 
 from mirage.commands.cli.functions.errors import FunctionsError
 from mirage.commands.cli.functions.syntax import (
@@ -185,6 +185,27 @@ def conversion_of(
     return value
 
 
+def _union_members(
+    items: tuple[Expression, ...], imports: Mapping[str, str]
+) -> Iterator[Expression]:
+    """Flatten nested alternatives without losing their Python annotations."""
+    for member in items:
+        if isinstance(member, Constant) and isinstance(member.value, str):
+            member = _forward(member.value)
+        if isinstance(member, Union):
+            yield from _union_members(member.members, imports)
+            continue
+        if isinstance(member, Subscript) and member.items:
+            kind = KINDS.get(_qualified(member.value, imports))
+            if kind in ("union", "optional"):
+                yield from _union_members(member.items, imports)
+                continue
+            if kind == "annotated":
+                yield from _union_members(member.items[:1], imports)
+                continue
+        yield member
+
+
 def _union_conversion(
     items: tuple[Expression, ...],
     imports: Mapping[str, str],
@@ -193,11 +214,14 @@ def _union_conversion(
 ) -> str:
     """Prefer the decoded JSON value if accepted, then declaration order."""
     casts: dict[str, str] = {}
-    for member in items:
-        shape = schema_of(member, imports).get("type")
+    for member in _union_members(items, imports):
+        schema = schema_of(member, imports)
+        if not schema:
+            return value
+        shape = schema.get("type")
         if shape == "null":
             continue
-        key = shape if isinstance(shape, str) else "any"
+        key = shape if isinstance(shape, str) else "enum"
         cast = conversion_of(member, imports, value, depth)
         if key not in casts or cast == value:
             casts[key] = cast

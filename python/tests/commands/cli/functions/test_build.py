@@ -216,7 +216,8 @@ async def test_a_function_is_called_by_a_program_and_by_another_function():
 async def test_a_function_gets_the_python_collections_its_signature_declares(
     runtime,
 ):
-    source = '''from typing import Annotated, FrozenSet as Frozen
+    source = '''from typing import Annotated, Any, Literal, Optional, Union
+from typing import FrozenSet as Frozen
 
 _args = "kept"
 
@@ -237,6 +238,23 @@ def nested(data: "dict[str, list[tuple[set[int], Frozen[str]] | None]]"):
 def choose(items: set[str] | list[str], value: Annotated[str | set[str], "tag"]):
     """Keep lists when the signature accepts either."""
     return [items, sorted(value) if isinstance(value, set) else value]
+
+
+def keep(value: set[int] | Any, other: Union[Optional["Any"], tuple[int, ...]]):
+    """Keep decoded lists when a union accepts any value."""
+    return [value, isinstance(other, list), other]
+
+
+def distinct(value: set[int] | Literal["empty", 0]):
+    """A mixed literal accepts scalars only."""
+    return sorted(value.difference({0}))
+
+
+def unpack(value: Union[set[int], Annotated[list[int] | dict[str, set[int]], "data"]]):
+    """Preserve lists and restore sets inside dictionaries."""
+    if isinstance(value, dict):
+        return sorted(value["items"].difference({0}))
+    return value
 '''
     ws = Workspace({"/": RAMVFS()}, mode=MountMode.EXEC, machines=[runtime()])
     ws.register_cli("labels", functions_cli(source))
@@ -260,6 +278,13 @@ def choose(items: set[str] | list[str], value: Annotated[str | set[str], "tag"])
                 [["a", "a"], ["b"]],
             ),
             ("""labels choose --items '[]' --value word""", [[], "word"]),
+            (
+                """labels keep --value '[[1]]' --other '[2,2]'""",
+                [[[1]], True, [2, 2]],
+            ),
+            ("""labels distinct --value '[1,0,1]'""", [1]),
+            ("""labels unpack --value '[1,1]'""", [1, 1]),
+            ("""labels unpack --value '{"items":[1,0,1]}'""", [1]),
         ]:
             ran = await ws.shell(line)
             assert (ran.exit_code, await ran.stderr_str()) == (0, "")

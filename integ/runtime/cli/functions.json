@@ -541,6 +541,42 @@
       ]
     },
     {
+      "id": "a_function_preserves_lists_accepted_by_any",
+      "note": "An Any alternative accepts a nested list unchanged in the shell and Code Mode.",
+      "world": {
+        "machines": {
+          "monty": {
+            "provider": "in_process",
+            "runtime": "monty"
+          }
+        },
+        "clis": {
+          "parcels": {
+            "functions": "from typing import Any\n\ndef echo(value: set[int] | Any):\n    \"\"\"Return the supplied data.\"\"\"\n    return value\n",
+            "machine": "in_process"
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "parcels echo --value '[[1]]'",
+          "expect": {
+            "exit": 0,
+            "stdout": "[[1]]\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'reply = await mcp__parcels__echo(value=[[1]])\nprint(reply[\"content\"][0][\"text\"])'",
+          "expect": {
+            "exit": 0,
+            "stdout": "[[1]]\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
       "id": "a_call_keeps_an_empty_list_and_a_null",
       "note": "A list option has a --no- spelling that sends an empty list, and a JSON option takes null, so a call's [] and None reach the function as they were given rather than as an option left out. A one-item list for a parameter that takes a value or a list stays a list, while one --query on a line sends the value alone. An argument JSON cannot hold is refused before the call runs.",
       "world": {
