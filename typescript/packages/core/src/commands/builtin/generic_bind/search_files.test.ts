@@ -363,6 +363,32 @@ describe('grouped search through Workspace.shell', () => {
   })
 
   it.each([
+    ['grep -rc signed /db/child /db/a', '/db/child/b:0\n/db/a:1\n'],
+    ['rg signed /db/a /db/child', '/db/a:Transcript signed\n'],
+  ])('falls back to legacy without walk budget: %s', async (command, stdout) => {
+    const db = new IndexedSQLiteVFS({ decline: true })
+    db.walkLimit = 0
+    db.searchLimit = 4
+    expect(await shell(db, command)).toEqual([stdout, '', 0])
+    expect(db.legacy).toEqual(['signed'])
+    expect(db.reads).toEqual(['a'])
+  })
+
+  it('refuses the directory without listing when both indexes decline', async () => {
+    const db = new IndexedSQLiteVFS({ decline: true })
+    db.walkLimit = 0
+    db.searchLimit = 4
+    expect(await shell(db, 'rg -il kit /db/child /db/other')).toEqual([
+      '/db/other\n',
+      'rg: /db/child: stopped after 0 files (walk_limit); narrow the path\n',
+      2,
+    ])
+    expect(db.legacy).toEqual(['it'])
+    expect(db.listings).toEqual([])
+    expect(db.reads).toEqual(['other'])
+  })
+
+  it.each([
     { term: 'needles', hint: 'needle', reads: ['other'] },
     { term: 'kit', hint: 'it', reads: ['a', 'child/b', 'other'] },
   ])('keeps Unicode matches when grouped search declines $term', async ({ term, hint, reads }) => {

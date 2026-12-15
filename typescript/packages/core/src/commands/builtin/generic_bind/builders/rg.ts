@@ -32,6 +32,7 @@ const rg: CommandFn = async (_accessor, paths, texts, ctx) => {
     readdir,
     search.read,
     search.walk(files.answers('read_tree')),
+    search.refusedOperands,
   )
 }
 

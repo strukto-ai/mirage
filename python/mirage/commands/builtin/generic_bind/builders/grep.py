@@ -49,6 +49,7 @@ async def grep(
         stat=stat,
         read=search.read,
         stdin=ctx.stdin,
+        refused_operands=search.refused_operands,
     )
 
 

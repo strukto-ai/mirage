@@ -374,6 +374,37 @@ async def test_decline_falls_back_to_legacy_but_empty_results_do_not() -> None:
 
 
 @pytest.mark.parametrize(
+    "command, stdout",
+    [
+        ("grep -rc signed /db/child /db/a", "/db/child/b:0\n/db/a:1\n"),
+        ("rg signed /db/a /db/child", "/db/a:Transcript signed\n"),
+    ],
+)
+async def test_decline_falls_back_to_legacy_without_walk_budget(
+    command: str, stdout: str
+) -> None:
+    db = IndexedSQLiteVFS(decline=True)
+    db.walk_limit = 0
+    db.search_limit = 4
+    assert await _shell(db, command) == (stdout, "", 0)
+    assert db.legacy == ["signed"]
+    assert db.reads == ["a"]
+
+
+async def test_both_indexes_decline_without_walk_budget() -> None:
+    db = IndexedSQLiteVFS(decline=True)
+    db.walk_limit = 0
+    db.search_limit = 4
+    assert await _shell(db, "rg -il kit /db/child /db/other") == (
+        "/db/other\n",
+        "rg: /db/child: stopped after 0 files (walk_limit); narrow the path\n",
+        2,
+    )
+    assert db.legacy == ["it"]
+    assert not db.listings and db.reads == ["other"]
+
+
+@pytest.mark.parametrize(
     "term, hint, reads",
     [
         ("needles", "needle", ["other"]),

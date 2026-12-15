@@ -43,6 +43,7 @@ async def rg(
         read=search.read,
         stdin=ctx.stdin,
         unbounded=search.walk(files.answers("read_tree")),
+        refused_operands=search.refused_operands,
     )
 
 

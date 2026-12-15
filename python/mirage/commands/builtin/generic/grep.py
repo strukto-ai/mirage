@@ -334,6 +334,7 @@ async def grep_generic(
     stat: Callable[..., Awaitable[FileStat]],
     read: PolymorphicReadFn,
     stdin: ByteSource | None = None,
+    refused_operands: frozenset[str] = frozenset(),
 ) -> tuple[ByteSource | None, IOResult]:
     operand_stream = stdin_stream(read, stdin)
     fl = FlagView(ctx.flags, spec=SPECS["grep"])
@@ -464,11 +465,11 @@ async def grep_generic(
                         note(f"{loop} directory loop\n".encode())
                     return
                 chain = (*chain, here)
-            entries = (
-                await rd(p.virtual)
-                if info.type == FileType.DIRECTORY and f.recursive
-                else []
-            )
+            entries: list[str] = []
+            if info.type == FileType.DIRECTORY and f.recursive:
+                if not walked and p.virtual in refused_operands:
+                    raise WalkLimitError(p, 0)
+                entries = await rd(p.virtual)
         except WALK_ERRORS as exc:
             warn(f"grep: {p.raw_path}: {_reason(exc)}")
             return

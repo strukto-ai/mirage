@@ -393,8 +393,19 @@ function searchScope(scope: PathSpec, links: LinkView | undefined): boolean {
   )
 }
 
-/** Choose directory roots whose listings belong to just one scope. */
-function prunableScopes(
+/** Find operands with walking disabled and a configured search limit. */
+function indexOnlyOperands(paths: readonly PathSpec[], mounts: MountView | undefined): Set<string> {
+  const roots = new Set<string>()
+  if (mounts?.walkLimit === undefined || mounts.searchLimit === undefined) return roots
+  for (const path of paths) {
+    if (mounts.walkLimit(path.virtual) === 0 && mounts.searchLimit(path.virtual) != null)
+      roots.add(path.virtual)
+  }
+  return roots
+}
+
+/** Choose explicit, unambiguous roots that do not overlap other operands. */
+function independentScopes(
   dirs: readonly PathSpec[],
   links: LinkView | undefined,
   rg: boolean,
@@ -617,6 +628,7 @@ class SearchInputs {
     readonly read: ReadStreamFn,
     private readonly retainedStat?: (path: PathSpec) => Promise<FileStat | null>,
     private readonly listing?: (path: PathSpec) => string[] | null,
+    readonly refusedOperands: ReadonlySet<string> = new Set(),
   ) {}
 
   walk(whole: boolean, subtreeLimit?: number): [WalkCall<string[]>, WalkCall<FileStat>] {
@@ -699,20 +711,16 @@ export async function searchInputs(
   }
   const grepTree = grep !== null && pruneGrep(grep) && fl.asPaths('file').length === 0
   const fixedTree = legacy && grepTree && grep !== null && grep.fixedString && !grep.ignoreCase
-  const only = paths.length === 1 ? paths[0] : undefined
-  const indexOnly =
-    grouped &&
-    walked &&
-    only !== undefined &&
-    mounts?.searchLimit?.(only.virtual) != null &&
-    mounts.walkLimit?.(only.virtual) === 0
-  if (terms === null && !fixedTree && !indexOnly) return new SearchInputs(files, stream)
-  const dirs = walked && (grouped || narrows) ? await directories(files, paths) : []
+  const indexOnly = grouped && walked ? indexOnlyOperands(paths, mounts) : new Set<string>()
+  if (terms === null && !fixedTree && indexOnly.size === 0) return new SearchInputs(files, stream)
+  // Without a query the operand walk can classify directories itself.
+  const probeDirs = terms !== null || fixedTree || paths.length === 1
+  const dirs = probeDirs && walked && (grouped || narrows) ? await directories(files, paths) : []
   const root = paths.length === 1 ? dirs[0] : undefined
   const redirected = currentCaller().outputFile !== null
   const pruneScopes =
     !redirected && (grep === null || grepTree)
-      ? prunableScopes(dirs, links, grep === null)
+      ? independentScopes(dirs, links, grep === null)
       : new Set<string>()
   const batches =
     grouped && terms !== null
@@ -730,12 +738,39 @@ export async function searchInputs(
       ? await legacyTree(files, root, grep, fl, texts, terms, links)
       : null
 
-  if (indexOnly && root !== undefined && treeBatch === undefined && legacyListing === null)
+  if (
+    root !== undefined &&
+    indexOnly.has(root.virtual) &&
+    treeBatch === undefined &&
+    legacyListing === null
+  )
     throw new UsageError(`${name}: ${new WalkLimitError(root, 0).message}`)
 
-  const budget = new YieldBudget(files.signal)
-  const dirNames = new Set(dirs.map((p) => p.virtual))
+  const dirNames = new Set(dirs.map((dir) => dir.virtual))
   const named = new Set(paths.map((p) => p.virtual).filter((v) => !dirNames.has(v)))
+  const missedScopes = dirs.filter((d) => !batches.has(d.virtual))
+  const misses =
+    legacyListing === null && narrows && fallback !== null
+      ? await ruledOut(files, ctx, missedScopes, named, fallback)
+      : null
+
+  const refusedOperands = new Set<string>()
+  if (
+    indexOnly.size > 0 &&
+    legacyListing === null &&
+    misses === null &&
+    grep?.maxCount !== 0 &&
+    rg?.maxCount !== 0 &&
+    rg?.maxDepth !== 0
+  ) {
+    // A named file can also be visited under a directory operand.
+    const independent = independentScopes(paths, links, grep === null)
+    for (const scope of indexOnly) {
+      if (independent.has(scope) && !batches.has(scope)) refusedOperands.add(scope)
+    }
+  }
+
+  const budget = new YieldBudget(files.signal)
   const treeBatches = new Map(
     [...batches].filter(([scope, batch]) => pruneScopes.has(scope) && batch.coversTree),
   )
@@ -761,14 +796,12 @@ export async function searchInputs(
   }
   const pruned = legacyListing !== null || treeBatches.size > 0 ? listing : undefined
   if (terms === null || legacyListing !== null)
-    return new SearchInputs(files, stream, undefined, pruned)
+    return new SearchInputs(files, stream, undefined, pruned, refusedOperands)
 
   const asked = terms
   const dropsMark = rg !== null && rg.encoding !== 'none'
-  const missedScopes = dirs.filter((d) => !batches.has(d.virtual))
-  const misses =
-    narrows && fallback !== null ? await ruledOut(files, ctx, missedScopes, named, fallback) : null
-  if (batches.size === 0 && misses === null && !lines) return new SearchInputs(files, stream)
+  if (batches.size === 0 && misses === null && !lines)
+    return new SearchInputs(files, stream, undefined, undefined, refusedOperands)
 
   const covered = mounts?.searchable(dirs[0]?.virtual ?? first.virtual) ?? null
   const home = mountRoot(ctx)
@@ -820,5 +853,6 @@ export async function searchInputs(
     candidateReads(stream, narrowed),
     batches.size === 0 ? undefined : retainedStat,
     pruned,
+    refusedOperands,
   )
 }
