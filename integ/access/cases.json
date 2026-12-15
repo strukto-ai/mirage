@@ -18,6 +18,7 @@
  },
  "matrix": {
   "Create, list, delete workspaces": "workspace",
+  "Register tools": "workspace",
   "Create, list, delete sessions": "session_admin",
   "Run a line": "shell",
   "Send stdin to a line": "stdin",
@@ -278,6 +279,9 @@
     {"id": "gets_its_internals", "accesses": ["http", "cli"], "input": {"step": "internals", "id": "w1"}, "expect": {"text": "cache_bytes cache_entries"}},
     {"id": "clones", "input": {"step": "clone", "id": "w1", "to": "w2"}, "expect": {"text": "w2"}},
     {"id": "the_clone_has_the_file", "input": {"step": "shell", "id": "w2", "command": "cat /f"}, "expect": {"text": "one\n", "is_error": false}},
+    {"id": "before_registration", "input": {"step": "shell", "id": "w1", "command": "command -v repo >/dev/null || echo absent"}, "expect": {"text": "absent\n", "is_error": false}},
+    {"id": "registers_tools", "input": {"step": "register_tools", "id": "w1", "tools": {"versioning": {"source": {"cli": "git"}, "expose": {"cli": "repo"}}}}, "expect": {"text": "registered"}},
+    {"id": "uses_the_new_alias", "input": {"step": "shell", "id": "w1", "command": "repo --help >/dev/null && echo ready"}, "expect": {"text": "ready\n", "is_error": false}},
     {"id": "starts_a_background_job", "input": {"step": "shell", "id": "w2", "command": "sleep 30 &"}, "expect": {"text": "", "is_error": false}},
     {"id": "cancels_its_lines", "input": {"step": "cancel_lines", "id": "w2"}, "expect": {"text": "0"}},
     {"id": "kills_its_jobs", "input": {"step": "kill_jobs", "id": "w2"}, "expect": {"text": "1"}},

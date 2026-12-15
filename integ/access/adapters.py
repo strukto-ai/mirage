@@ -806,6 +806,11 @@ class HttpSteps:
             json={"profile": profile},
         )
 
+    async def register_tools(self, wid: str, tools: dict[str, Any]) -> None:
+        await self._ok(
+            "POST", f"/v1/workspaces/{wid}/tools", json={"tools": tools}
+        )
+
     async def set_profile(
         self, wid: str, name: str, profile: dict[str, Any]
     ) -> None:
@@ -1072,6 +1077,11 @@ class CliSteps:
             "workspace", "session", "update", "-w", wid, "-s", session, *chosen
         )
 
+    async def register_tools(self, wid: str, tools: dict[str, Any]) -> None:
+        path = self.scratch / "tools.json"
+        path.write_text(json.dumps({"tools": tools}))
+        await self._json("workspace", "register-tools", str(path), "-w", wid)
+
     async def set_profile(
         self, wid: str, name: str, profile: dict[str, Any]
     ) -> None:
@@ -1261,6 +1271,9 @@ class InAppSteps:
     ) -> None:
         self.workspaces[wid].set_profile(name, profile)
 
+    async def register_tools(self, wid: str, tools: dict[str, Any]) -> None:
+        await self.workspaces[wid].register_tools(tools)
+
     async def stop_workspace(self, wid: str) -> None:
         await self.workspaces.pop(wid).close()
 
@@ -1434,6 +1447,9 @@ async def run_steps(
                     wid, step["session"], step.get("profile")
                 )
                 answer = {"text": step["session"]}
+            elif kind == "register_tools":
+                await steps.register_tools(wid, step["tools"])
+                answer = {"text": "registered"}
             elif kind == "set_profile":
                 await steps.set_profile(wid, step["name"], step["profile"])
                 answer = {"text": step["name"]}
