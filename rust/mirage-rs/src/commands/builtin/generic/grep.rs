@@ -428,7 +428,11 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         None
     };
     let legacy = words.or_else(|| SearchHints::substrings(compiled.needles?, config.ignore_case));
-    let search = SearchMetadata::for_index(compiled.grouped, legacy, config.can_use_word_index());
+    // For literal grep patterns the existing query already covers the full
+    // terms when available. Only ask a grouped index for the additional
+    // Unicode folds that a legacy index cannot answer.
+    let grouped = compiled.grouped.filter(|_| legacy.is_none());
+    let search = SearchMetadata::for_index(grouped, legacy, config.can_use_word_index());
     let mut stderr = Vec::new();
     for warning in compiled.warnings {
         stderr.extend_from_slice(b"grep: warning: ");
@@ -1201,6 +1205,29 @@ mod tests {
         assert_eq!(
             (out.as_str(), err.as_str(), status),
             ("ſigned\nKit\n", "", 0)
+        );
+    }
+
+    #[test]
+    fn caseless_alternatives_share_one_lookup_term() {
+        let mut config = json!({
+            "patterns": ["ALPHA|alpha"], "syntax": "extended",
+            "utf8": true, "ignore_case": true, "lookup": "grouped",
+        });
+        assert_eq!(
+            metadata(config.clone()),
+            json!({
+                "grouped": null,
+                "legacy": {"texts": ["alpha"], "whole_word": false, "ignore_case": true}
+            })
+        );
+        config["patterns"] = json!(["KIT|kit"]);
+        assert_eq!(
+            metadata(config),
+            json!({
+                "grouped": {"texts": ["kit"], "whole_word": false, "ignore_case": true},
+                "legacy": null
+            })
         );
     }
 

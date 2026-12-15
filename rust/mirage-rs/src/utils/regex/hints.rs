@@ -5,9 +5,9 @@ use serde::Serialize;
 use super::class::word_char;
 use super::parse::{Ast, Unit};
 
-/// Whole literal matches of grep's selection expression. The grouped index
-/// promises the same Unicode simple folds used by grep's UTF-8 literals.
-pub(super) fn grep_literals(asts: &[Ast], word: bool) -> Option<SearchHints> {
+/// Whole literals for caseless UTF-8 grep. Fold ASCII as posix::required
+/// does before deduplication. The grouped index covers Unicode simple folds.
+pub(super) fn caseless_grep_literals(asts: &[Ast], word: bool) -> Option<SearchHints> {
     let texts = asts
         .iter()
         .flat_map(|ast| match ast {
@@ -22,7 +22,7 @@ pub(super) fn grep_literals(asts: &[Ast], word: bool) -> Option<SearchHints> {
             units
                 .iter()
                 .map(|unit| match unit {
-                    Ast::Unit(Unit::Char(c)) => Some(*c),
+                    Ast::Unit(Unit::Char(c)) => Some(c.to_ascii_lowercase()),
                     _ => None,
                 })
                 .collect::<Option<String>>()

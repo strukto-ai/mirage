@@ -419,7 +419,7 @@ impl Regex {
             .then(|| posix::needles(&select_asts, options.ignore_case, options.utf8))
             .flatten();
         let grouped = if lookup == Lookup::Grouped && options.ignore_case && options.utf8 {
-            hints::grep_literals(&selects, options.word || options.line)
+            hints::caseless_grep_literals(&selects, options.word || options.line)
         } else {
             None
         };
