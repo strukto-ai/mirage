@@ -20,6 +20,7 @@ from mirage.commands.builtin.grep_pattern import (
     pattern_warnings,
     resolve_pattern,
 )
+from mirage.commands.builtin.grep_pushdown import SearchBinding, compiled_hints
 from mirage.commands.builtin.grep_scan import exit_code_for
 from mirage.commands.builtin.grep_select import (
     WalkFilters,
@@ -334,9 +335,13 @@ async def grep_generic(
     stat: Callable[..., Awaitable[FileStat]],
     read: PolymorphicReadFn,
     stdin: ByteSource | None = None,
-    refused_operands: frozenset[str] = frozenset(),
+    binding: SearchBinding | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
-    operand_stream = stdin_stream(read, stdin)
+    # Pattern files use the ordinary reader. Rebind only file reads after
+    # compilation so every '-' keeps the same stdin cursor.
+    operand_stream = stdin_stream(
+        read if binding is None else lambda path: read(path), stdin
+    )
     fl = FlagView(ctx.flags, spec=SPECS["grep"])
     # GNU refuses a bad option value in its option loop, before it looks
     # for a pattern.
@@ -347,10 +352,33 @@ async def grep_generic(
     if never_match:
         f = replace(f, fixed_string=False)
     utf8 = utf8_locale(ctx.env)
-    # mirage-rs compiles the list once for every input.
-    stream, warning = open_grep(
-        stream_config(f, None if never_match else pattern, utf8)
+    indexed = (
+        binding is not None
+        and binding.indexed
+        and not f.invert
+        and not never_match
+        and not fl.as_paths("file")
     )
+    stream, warning = open_grep(
+        stream_config(
+            f, None if never_match else pattern, utf8, search_hints=indexed
+        )
+    )
+    refused_operands: frozenset[str] = frozenset()
+    if binding is not None:
+        try:
+            inputs = await binding.inputs(
+                f,
+                compiled_hints(stream) if indexed else None,
+                pattern
+                if indexed and f.fixed_string and not f.ignore_case
+                else None,
+            )
+        except BaseException:
+            stream.close()
+            raise
+        read, readdir, stat = inputs.read, inputs.readdir, inputs.stat
+        refused_operands = inputs.refused_operands
     if fl.as_bool("unix_byte_offsets"):
         warning = UNIX_BYTE_OFFSETS + warning
 

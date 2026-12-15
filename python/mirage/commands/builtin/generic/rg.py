@@ -15,6 +15,7 @@ from functools import partial
 from typing import TypedDict, cast
 
 from mirage.commands.builtin.grep_pattern import resolve_pattern
+from mirage.commands.builtin.grep_pushdown import SearchBinding, compiled_hints
 from mirage.commands.builtin.grep_scan import exit_code_for
 from mirage.commands.builtin.rg_filetypes import (
     FileTypes,
@@ -79,7 +80,7 @@ from mirage.errors.constants import FS_ERRORS, WALK_ERRORS
 from mirage.errors.fs import walk_refusal
 from mirage.errors.types import WalkLimitError
 from mirage.io.errors import PipeClosed
-from mirage.io.stream import close_quietly, yield_bytes
+from mirage.io.stream import OutputStream, close_quietly, yield_bytes
 from mirage.io.types import (
     ByteSource,
     ClosedPipe,
@@ -88,6 +89,7 @@ from mirage.io.types import (
     materialize,
 )
 from mirage.rs.scan import scanned
+from mirage.rs.stream import close_stream
 from mirage.runtime.types import DispatchFn, ShellFn
 from mirage.shell.bytes import decode_text, encode_text, text_view
 from mirage.shell.constants import NOT_FOUND_STATUS
@@ -665,6 +667,24 @@ def sort_haystacks(found: list[Haystack], f: RgFlags) -> list[Haystack]:
     return unknown + ordered if f.sort_reverse else ordered + unknown
 
 
+def can_use_index(f: RgFlags) -> bool:
+    """Only prune when the output needs no non-matches or scan totals
+    and the index sees the same content as the matcher.
+    """
+    if f.invert or f.passthru:
+        return False
+    if not f.quiet and (
+        f.files_without_match
+        or (f.include_zero and (f.count_only or f.count_matches))
+    ):
+        return False
+    if f.stats or f.json or f.follow:
+        return False
+    return (
+        not f.search_zip and f.pre is None and f.encoding in ("auto", "none")
+    )
+
+
 async def rg_generic(
     paths: list[PathSpec],
     texts: Sequence[str],
@@ -674,12 +694,7 @@ async def rg_generic(
     stat: Callable[..., Awaitable[FileStat]],
     read: PolymorphicReadFn,
     stdin: ByteSource | None = None,
-    unbounded: tuple[
-        Callable[..., Awaitable[list[str]]],
-        Callable[..., Awaitable[FileStat]],
-    ]
-    | None = None,
-    refused_operands: frozenset[str] = frozenset(),
+    binding: SearchBinding | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Run ripgrep-style fallback search over backend paths or stdin.
 
@@ -704,11 +719,8 @@ async def rg_generic(
         read (PolymorphicReadFn): the file reader.
         stdin (ByteSource | None): the invocation's input, which a ``-``
             operand reads, as does a line with no operand at all.
-        unbounded (tuple[Callable, Callable] | None): the walk to take
-            when no ``--max-depth`` bounds it (one the mount answers
-            whole), else ``readdir`` and ``stat``.
-        refused_operands (frozenset[str]): operands to refuse only if they
-            resolve to directories requiring a scan.
+        binding (SearchBinding | None): select file readers once the
+            command's pattern and flags are known.
 
     Returns:
         tuple[ByteSource | None, IOResult]: Output stream and exit metadata.
@@ -720,11 +732,15 @@ async def rg_generic(
     # Every `-` operand reads stdin through one cursor, as grep's do. With
     # no operand typed, the implicit one below is stdin's sole reader, so a
     # search that stops early closes the input.
-    operand_stream = stdin_stream(read, stdin, sole=not paths)
+    # Pattern files use the ordinary reader. Rebind only file reads after
+    # compilation so every '-' keeps the same stdin cursor.
+    operand_stream = stdin_stream(
+        read if binding is None else lambda path: read(path),
+        stdin,
+        sole=not paths,
+    )
     fl = FlagView(ctx.flags, spec=SPECS["rg"])
     f = parse_flags(fl)
-    if unbounded is not None and f.max_depth is None:
-        readdir, stat = unbounded
     if (listing := rg_type_listing(f)) is not None:
         return listing
     types = FileTypes(f.type_changes, f.type_selections)
@@ -742,96 +758,127 @@ async def rg_generic(
         )
         pat = open_rg(pattern, never_match, f)
 
-    if not paths:
-        # A line that names no path searches a piped stdin as an
-        # implicit `-` operand, so -l, -H, -c and context answer as they
-        # do for a typed one (ripgrep's Paths::from_low_args, 14.1.1).
-        if stdin is None:
-            raise UsageError(RG_NO_PATTERN)
-        paths = [STDIN_OPERAND]
+    try:
+        refused_operands: frozenset[str] = frozenset()
+        if binding is not None:
+            hints = (
+                compiled_hints(pat.stream)
+                if pat is not None
+                and binding.indexed
+                and can_use_index(f)
+                and not fl.as_paths("file")
+                else None
+            )
+            inputs = await binding.inputs(f, hints, None)
+            read, readdir, stat = inputs.read, inputs.readdir, inputs.stat
+            refused_operands = inputs.refused_operands
+        if not paths:
+            # A line that names no path searches a piped stdin as an
+            # implicit `-` operand, so -l, -H, -c and context answer as they
+            # do for a typed one (ripgrep's Paths::from_low_args, 14.1.1).
+            if stdin is None:
+                raise UsageError(RG_NO_PATTERN)
+            paths = [STDIN_OPERAND]
 
-    mounts = mounts_of(ctx)
+        mounts = mounts_of(ctx)
 
-    # Named operands use the dispatcher's listing errors. Only the walk
-    # wrapper can answer empty for a separately searched mount.
-    async def operand_readdir(path: str) -> list[str]:
-        return await readdir(to_pathspec(path))
+        # Named operands use the dispatcher's listing errors. Only the walk
+        # wrapper can answer empty for a separately searched mount.
+        async def operand_readdir(path: str) -> list[str]:
+            return await readdir(to_pathspec(path))
 
-    rd = mount_parent_readdir(operand_readdir, mounts, mount_root(ctx))
-    st = mount_parent_stat(lambda path: stat(to_pathspec(path)), mounts)
+        rd = mount_parent_readdir(operand_readdir, mounts, mount_root(ctx))
+        st = mount_parent_stat(lambda path: stat(to_pathspec(path)), mounts)
 
-    if (
-        pat is not None
-        and len(paths) == 1
-        and not (f.stats or f.json or f.search_zip or f.pre)
-    ):
-        single = await _search_single(
-            paths[0], pat, f, st, operand_readdir, operand_stream
+        if (
+            pat is not None
+            and len(paths) == 1
+            and not (f.stats or f.json or f.search_zip or f.pre)
+        ):
+            single = await _search_single(
+                paths[0], pat, f, st, operand_readdir, operand_stream
+            )
+            if single is not None:
+                return _owned(pat, await _noted(single, notes, f))
+
+        warnings: list[str] = []
+        cwd = ctx.cwd.virtual
+        # ripgrep's "nothing searched" speaks for the whole walk, so it waits
+        # while a fan-out searches the mounts below the cwd in runs of its own.
+        # A typed '' shares the synthetic operand's spelling; the walk's
+        # verdict is what tells them apart.
+        implicit = any(
+            is_implicit_cwd(p)
+            and (
+                f.one_file_system
+                or not (mounts is not None and mounts.descendants(p.virtual))
+            )
+            for p in paths
         )
-        if single is not None:
-            return await _noted(single, notes, f)
-
-    warnings: list[str] = []
-    cwd = ctx.cwd.virtual
-    # ripgrep's "nothing searched" speaks for the whole walk, so it waits
-    # while a fan-out searches the mounts below the cwd in runs of its own.
-    # A typed '' shares the synthetic operand's spelling; the walk's
-    # verdict is what tells them apart.
-    implicit = any(
-        is_implicit_cwd(p)
-        and (
-            f.one_file_system
-            or not (mounts is not None and mounts.descendants(p.virtual))
+        # A mount below the operand shadows whatever the backend holds there;
+        # the fan-out that would search the mount itself is off too.
+        boundary = mounts if f.one_file_system else None
+        stopped: set[str] = set()
+        found = haystacks(
+            paths,
+            rd,
+            st,
+            cwd,
+            walk,
+            f,
+            warnings,
+            boundary,
+            link_resolver(ctx),
+            stopped,
+            ignore_reader(ctx.vfs, ctx.scope_root),
+            notes,
+            operand_readdir=operand_readdir,
+            refused_operands=refused_operands,
         )
-        for p in paths
-    )
-    # A mount below the operand shadows whatever the backend holds there;
-    # the fan-out that would search the mount itself is off too.
-    boundary = mounts if f.one_file_system else None
-    stopped: set[str] = set()
-    found = haystacks(
-        paths,
-        rd,
-        st,
-        cwd,
-        walk,
-        f,
-        warnings,
-        boundary,
-        link_resolver(ctx),
-        stopped,
-        ignore_reader(ctx.vfs, ctx.scope_root),
-        notes,
-        operand_readdir=operand_readdir,
-        refused_operands=refused_operands,
-    )
-    if f.sort not in (None, "none") and not (
-        f.sort == "path" and not f.sort_reverse
-    ):
-        listed = [h async for h in found]
-        found = _replay(sort_haystacks(listed, f))
-    io = IOResult(closed_stdout=ClosedPipe())
-    out = (
-        _list_files(found, f, warnings, io, notes)
-        if pat is None
-        else _written(
-            _search_all(
-                found,
-                paths,
-                pat,
-                f,
-                operand_stream,
-                warnings,
-                implicit,
-                cwd,
-                io,
-                stopped,
-                ctx.shell,
-                notes,
+        if f.sort not in (None, "none") and not (
+            f.sort == "path" and not f.sort_reverse
+        ):
+            listed = [h async for h in found]
+            found = _replay(sort_haystacks(listed, f))
+        io = IOResult(closed_stdout=ClosedPipe())
+        out = (
+            _list_files(found, f, warnings, io, notes)
+            if pat is None
+            else _written(
+                _search_all(
+                    found,
+                    paths,
+                    pat,
+                    f,
+                    operand_stream,
+                    warnings,
+                    implicit,
+                    cwd,
+                    io,
+                    stopped,
+                    ctx.shell,
+                    notes,
+                )
             )
         )
-    )
-    return out, io
+        return _owned(pat, (out, io))
+    except BaseException:
+        if pat is not None:
+            pat.stream.close()
+        raise
+
+
+def _owned(
+    pat: RgProgram | None, result: tuple[ByteSource | None, IOResult]
+) -> tuple[ByteSource | None, IOResult]:
+    """Transfer the program to the output, including an unstarted stream."""
+    if pat is None:
+        return result
+    output, io = result
+    if output is None or isinstance(output, bytes):
+        pat.stream.close()
+        return result
+    return OutputStream(output, partial(close_stream, pat.stream)), io
 
 
 async def _noted(

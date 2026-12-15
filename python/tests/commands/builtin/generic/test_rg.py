@@ -13,6 +13,7 @@ from mirage.commands.builtin.rg_search import RgFlags
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.io.stream import OutputStream
 from mirage.rs.stream import OpenStream
 from mirage.types import (
     MountMode,
@@ -2354,3 +2355,30 @@ async def test_rg_refusals_answer_as_gnu_does(
         ) == (stdout, stderr, status)
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/a", "/"])
+async def test_unstarted_output_releases_the_search_engine(monkeypatch, path):
+    opened = []
+    initialize = OpenStream.__init__
+
+    def track(stream, kind, config):
+        initialize(stream, kind, config)
+        if kind == "rg":
+            opened.append(stream)
+
+    monkeypatch.setattr(OpenStream, "__init__", track)
+    readdir, stat, _, read = _make_backend({"/a": b"needle\n"})
+    output, _ = await rg_generic(
+        [_spec(path)],
+        ["needle"],
+        Context(),
+        readdir=readdir,
+        stat=stat,
+        read=read,
+    )
+    assert isinstance(output, OutputStream)
+    assert len(opened) == 1 and opened[0].live
+    await output.aclose()
+    assert not opened[0].live

@@ -15,6 +15,9 @@
 import * as z from 'zod'
 
 import type { OpenStream } from '../../rs/stream.ts'
+import type { ReaddirFn, ReadStreamFn, StatFn } from '../../types.ts'
+import type { GrepFlags } from './grep_binary.ts'
+import type { RgFlags } from './rg_search.ts'
 
 const SearchHints = z.object({
   texts: z.array(z.string()),
@@ -25,6 +28,23 @@ const HINTS = z.object({ grouped: SearchHints.nullable(), legacy: SearchHints.nu
 const DEC = new TextDecoder()
 export type SearchHints = z.infer<typeof SearchHints>
 export type CompiledHints = z.infer<typeof HINTS>
+
+export interface SearchInputs {
+  readonly read: ReadStreamFn
+  readonly readdir: ReaddirFn
+  readonly stat: StatFn
+  readonly refusedOperands: ReadonlySet<string>
+}
+
+/** Select readers from the compiled query without sharing its stream. */
+export interface SearchBinding {
+  readonly indexed: boolean
+  readonly inputs: (
+    flags: GrepFlags | RgFlags,
+    hints: CompiledHints | null,
+    fixedPattern: string | null,
+  ) => Promise<SearchInputs>
+}
 
 /** Read the command's candidate hints before its first file begins. */
 export function compiledHints(stream: OpenStream): CompiledHints {

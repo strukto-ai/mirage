@@ -28,12 +28,7 @@ pub(super) fn grep_literals(asts: &[Ast], word: bool) -> Option<SearchHints> {
                 .collect::<Option<String>>()
         })
         .collect::<Option<Vec<_>>>()?;
-    let whole_word = word
-        && texts.iter().all(|text| {
-            text.chars().next().is_some_and(word_char)
-                && text.chars().next_back().is_some_and(word_char)
-        });
-    SearchHints::literals(texts.iter().map(String::as_str), whole_word, true)
+    SearchHints::literals(texts.iter().map(String::as_str), word, true)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -50,7 +45,14 @@ pub(crate) struct SearchMetadata {
 }
 
 impl SearchMetadata {
-    pub(crate) fn new(grouped: Option<SearchHints>, legacy: Option<SearchHints>) -> Self {
+    pub(crate) fn for_index(
+        grouped: Option<SearchHints>,
+        legacy: Option<SearchHints>,
+        unicode_words: bool,
+    ) -> Self {
+        let normalize = |hint: SearchHints| hint.for_index(unicode_words);
+        let grouped = grouped.and_then(normalize);
+        let legacy = legacy.and_then(normalize);
         Self {
             grouped: grouped.filter(|hints| Some(hints) != legacy.as_ref()),
             legacy,
@@ -59,6 +61,23 @@ impl SearchMetadata {
 }
 
 impl SearchHints {
+    // A byte boundary can split a Unicode word. And -w checks the characters
+    // outside the match, so it accepts "foo-" in "foo--" where a word index
+    // may not. Only request whole words when both boundaries are safe.
+    fn for_index(mut self, unicode_words: bool) -> Option<Self> {
+        if self.whole_word {
+            self.whole_word = unicode_words
+                && self.texts.iter().all(|text| {
+                    text.chars().next().is_some_and(word_char)
+                        && text.chars().next_back().is_some_and(word_char)
+                });
+            if !self.whole_word && self.texts.iter().any(|text| text.len() < 3) {
+                return None;
+            }
+        }
+        Some(self)
+    }
+
     pub(crate) fn literals<'a>(
         texts: impl IntoIterator<Item = &'a str>,
         whole_word: bool,

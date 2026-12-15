@@ -3089,11 +3089,7 @@ impl Rg {
         } else {
             None
         };
-        let word_mode = |mut hints: SearchHints| {
-            hints.whole_word &= unicode_word;
-            hints
-        };
-        SearchMetadata::new(grouped.map(word_mode), legacy.map(word_mode))
+        SearchMetadata::for_index(grouped, legacy, unicode_word)
     }
 
     fn search_busy(&self) -> bool {
@@ -3686,6 +3682,22 @@ mod tests {
     fn rg_does_not_send_multiline_literals_to_a_line_index() {
         let hints = metadata(json!({"pattern": r"ada here\nnothing", "multiline": true}));
         assert_eq!(hints, json!({"grouped": null, "legacy": null}));
+    }
+
+    #[test]
+    fn rg_keeps_word_lookups_safe_for_both_indexes() {
+        for engine in ["default", "pcre2"] {
+            let hints = metadata(json!({"pattern":"foo-", "whole_word":true, "engine":engine}));
+            for query in ["grouped", "legacy"] {
+                assert_ne!(hints[query]["whole_word"], true);
+            }
+            assert_eq!(
+                metadata(
+                    json!({"pattern":"Go", "whole_word":true, "unicode":false, "engine":engine})
+                ),
+                json!({"grouped":null, "legacy":null})
+            );
+        }
     }
 
     #[test]

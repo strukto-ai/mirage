@@ -23,6 +23,7 @@ from typing import Literal
 import pytest
 
 from mirage.errors.fs import enoent
+from mirage.rs.stream import OpenStream
 from mirage.types import FileEntry, FileStat, FileType, Limit, PathSpec
 from mirage.utils.key_prefix import mounted_path, normalize
 from mirage.vfs.base import BaseVFS
@@ -260,6 +261,27 @@ async def _shell(vfs: SQLiteVFS, command: str) -> tuple[str, str, int]:
             )
         finally:
             await workspace.close()
+
+
+@pytest.mark.parametrize("name", ["grep", "rg"])
+@pytest.mark.parametrize("fail", [False, True])
+async def test_index_lookup_and_matching_share_one_engine(
+    name: str, fail: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened: list[OpenStream] = []
+    initialize = OpenStream.__init__
+
+    def track(stream, kind, config):
+        initialize(stream, kind, config)
+        if kind == name:
+            opened.append(stream)
+
+    monkeypatch.setattr(OpenStream, "__init__", track)
+    db = IndexedSQLiteVFS(fail=fail)
+    _, _, code = await _shell(db, CASES[name])
+    assert (code != 0) == fail
+    assert len(db.searches) == 1
+    assert len(opened) == 1 and not opened[0].live
 
 
 @pytest.mark.parametrize("name", list(CASES))

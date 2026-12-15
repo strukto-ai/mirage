@@ -425,7 +425,7 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         None
     };
     let legacy = words.or_else(|| SearchHints::substrings(compiled.needles?, config.ignore_case));
-    let search = SearchMetadata::new(compiled.grouped, legacy);
+    let search = SearchMetadata::for_index(compiled.grouped, legacy, config.utf8 || config.line);
     let mut stderr = Vec::new();
     for warning in compiled.warnings {
         stderr.extend_from_slice(b"grep: warning: ");
@@ -1142,7 +1142,7 @@ impl Stream for Grep {
     /// Before the first input, the compiled hints. During a search,
     /// `positioned` is the byte past -m's last selected line if reached.
     fn metadata(&self, out: &mut Vec<u8>) {
-        if self.input.is_none() {
+        if self.config.search_hints && self.input.is_none() {
             serde_json::to_writer(out, &self.search).expect("grep hints serialize");
             return;
         }
@@ -1193,12 +1193,28 @@ mod tests {
         }
         let (out, err, status) = grep(
             r#"{"patterns":["signed|kit"],"syntax":"extended","utf8":true,"ignore_case":true}"#,
-            &["ſigned\nKit\n".as_bytes()],
+            &["ſigned\nKit\nkıt\n".as_bytes()],
         );
         assert_eq!(
             (out.as_str(), err.as_str(), status),
             ("ſigned\nKit\n", "", 0)
         );
+    }
+
+    #[test]
+    fn grep_never_asks_a_word_index_for_a_byte_or_punctuation_boundary() {
+        for (text, utf8, whole) in [
+            ("NEEDLE", false, false),
+            ("foo!", true, false),
+            ("alpha", true, true),
+        ] {
+            let hints = metadata(json!({
+                "patterns":[text], "syntax":"fixed", "word":true,
+                "ignore_case":true, "utf8":utf8, "search_hints":true,
+            }));
+            assert_eq!(hints["legacy"]["whole_word"], whole, "{text}");
+            assert_eq!(hints["grouped"], Value::Null);
+        }
     }
 
     #[test]
@@ -1210,10 +1226,7 @@ mod tests {
             "ignore_case": true,
             "word": true,
         });
-        assert_eq!(
-            metadata(config.clone()),
-            json!({"grouped": null, "legacy": null})
-        );
+        assert_eq!(metadata(config.clone()), json!({"positioned": null}));
         config["search_hints"] = json!(true);
         assert_eq!(
             metadata(config.clone()),

@@ -12,11 +12,15 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from pydantic import TypeAdapter
 
+from mirage.commands.builtin.grep_binary import GrepFlags
+from mirage.commands.builtin.rg_search import RgFlags
 from mirage.rs.stream import OpenStream
+from mirage.types import ReaddirFn, ReadStreamFn, StatFn
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,6 +36,25 @@ class CompiledHints:
 
     grouped: SearchHints | None
     legacy: SearchHints | None
+
+
+@dataclass(frozen=True, slots=True)
+class SearchInputs:
+    read: ReadStreamFn
+    readdir: ReaddirFn
+    stat: StatFn
+    refused_operands: frozenset[str]
+
+
+@dataclass(frozen=True, slots=True)
+class SearchBinding:
+    """Select readers from the compiled query without sharing its stream."""
+
+    indexed: bool
+    inputs: Callable[
+        [GrepFlags | RgFlags, CompiledHints | None, str | None],
+        Awaitable[SearchInputs],
+    ]
 
 
 HINTS = TypeAdapter(CompiledHints)

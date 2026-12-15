@@ -35,6 +35,7 @@ import type { FlagValue } from '../../spec/types.ts'
 import { decodeText, encodeText, textView } from '../../../shell/bytes.ts'
 import { scanned } from '../../../rs/scan.ts'
 import { resolvePattern } from '../grep_pattern.ts'
+import { compiledHints, type SearchBinding } from '../grep_pushdown.ts'
 import { exitCodeFor } from '../grep_scan.ts'
 import { FileTypes, typeListing, type TypeChange, type TypeSelection } from '../rg_filetypes.ts'
 import {
@@ -513,12 +514,25 @@ export function rgTypeListing(f: RgFlags): CommandFnResult | null {
   return [formatRecords(typeListing(types.definitions)), new IOResult()]
 }
 
+/** Only prune when the output needs no non-matches or scan totals
+ * and the index sees the same content as the matcher. */
+function canUseIndex(f: RgFlags): boolean {
+  if (f.invert || f.passthru) return false
+  if (!f.quiet && (f.filesWithoutMatch || (f.includeZero && (f.countOnly || f.countMatches))))
+    return false
+  if (f.stats === true || f.json === true || f.follow) return false
+  return (
+    f.searchZip !== true &&
+    (f.pre ?? null) === null &&
+    ['auto', 'none'].includes(f.encoding ?? 'auto')
+  )
+}
+
 /**
  * Run ripgrep-style search over backend paths or stdin. Interprets the flags
  * itself (Python `rg` parity), so backend wrappers only wire paths, texts,
  * the bag, and backend I/O. An empty `paths` searches stdin as an implicit
- * `-`. `unbounded` is the walk to take when no `--max-depth` bounds it (one
- * the mount answers whole), else `readdir` and `stat`.
+ * `-`. The optional binding selects readers after compilation.
  */
 export async function rgGeneric(
   paths: PathSpec[],
@@ -527,8 +541,7 @@ export async function rgGeneric(
   stat: StatFn,
   readdir: ReaddirFn,
   stream: ReadStreamFn,
-  unbounded?: [ReaddirFn, StatFn],
-  refusedOperands: ReadonlySet<string> = new Set(),
+  binding?: SearchBinding,
 ): Promise<CommandFnResult> {
   // ripgrep reads stdin through Rust's stdio, which takes a descriptor no
   // read can use (`<&-`, `0<&1`) for one at its end.
@@ -536,10 +549,10 @@ export async function rgGeneric(
   // Every `-` operand reads stdin through one cursor, as grep's do. With no
   // operand typed, the implicit one below is stdin's sole reader, so a search
   // that stops early closes the input.
-  stream = stdinStream(stream, stdin, paths.length === 0)
+  let read = stream
+  stream = stdinStream((path) => read(path), stdin, paths.length === 0)
   const fl = new FlagView(ctx.flags, specOf('rg'))
   const f = parseFlags(fl)
-  if (unbounded !== undefined && f.maxDepth === null) [readdir, stat] = unbounded
   const listing = rgTypeListing(f)
   if (listing !== null) return listing
   const types = new FileTypes(f.typeChanges, f.typeSelections)
@@ -555,6 +568,18 @@ export async function rgGeneric(
     pat = await openRg(resolution.pattern, resolution.neverMatch, f)
   }
   try {
+    let refusedOperands: ReadonlySet<string> = new Set()
+    if (binding !== undefined) {
+      const hints =
+        pat !== null && binding.indexed && canUseIndex(f) && fl.asPaths('file').length === 0
+          ? compiledHints(pat.stream)
+          : null
+      const inputs = await binding.inputs(f, hints, null)
+      read = inputs.read
+      readdir = inputs.readdir
+      stat = inputs.stat
+      refusedOperands = inputs.refusedOperands
+    }
     // A line that names no path searches a piped stdin as an implicit `-`
     // operand, so -l, -H, -c and context answer as they do for a typed one
     // (ripgrep's Paths::from_low_args, 14.1.1).

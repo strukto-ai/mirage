@@ -27,7 +27,7 @@ it('rejects an incomplete query if any alternative is too short', () => {
 
 describe('legacy hints', () => {
   it.each<[string, string, boolean, boolean, [string[], boolean] | null]>([
-    ['ada\nbob', '', true, false, [['ada', 'bob'], true]],
+    ['ada\nbob', 'u', true, false, [['ada', 'bob'], true]],
     ['conn.*refused', '', false, false, [['refused'], false]],
     ['Conn.*TOMORROW', 'iu', false, true, [['tomorrow'], false]],
     ['Conn.*REFUSED', 'iu', false, true, null],
@@ -35,12 +35,12 @@ describe('legacy hints', () => {
     ['café', 'iu', true, true, null],
     ['ada', 'iu', true, true, [['ada'], true]],
     ['sun', 'iu', true, true, null],
-    ['sun', 'i', true, true, [['sun'], true]],
+    ['sun', 'i', true, true, [['sun'], false]],
     ['tie', 'iu', true, true, null],
     ['TIE', 'iu', true, true, null],
     ['ada\ntie', 'iu', true, true, null],
-    ['tie', '', true, false, [['tie'], true]],
-    ['tie', 'i', true, true, [['tie'], true]],
+    ['tie', 'u', true, false, [['tie'], true]],
+    ['tie', 'i', true, true, [['tie'], false]],
   ])('asks %j (flags %j)', async (pattern, flags, w, i, expected) => {
     const view = new FlagView(
       { extended_regexp: true, word_regexp: w, ignore_case: i },

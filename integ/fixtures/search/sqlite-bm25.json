@@ -24,6 +24,6 @@
     "grep": "grep -rin transcript /db",
     "grepAlternatives": "grep -rinE 'transcript|reconciliation' /db",
     "column": "rg -s -w --column transcript /db",
-    "word": "grep -rinw transcript /db"
+    "word": "LC_ALL=C.UTF-8 grep -rinw transcript /db"
   }
 }

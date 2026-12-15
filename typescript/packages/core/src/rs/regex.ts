@@ -323,7 +323,6 @@ export function posixRegex(
 export class LineRegex {
   readonly warnings: readonly string[]
   readonly needles: string[] | null
-  /** Letters fold by Unicode, so `ſ` matches `s` and the Kelvin sign `k`. */
   private readonly streams: StreamPool
 
   constructor(
