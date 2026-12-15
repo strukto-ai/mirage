@@ -13,6 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
+import { CHUNK_SIZE } from '../io/cooperative.ts'
+import { MEMORY_LIMIT, setSpoolFactory } from '../io/spool.ts'
 import { StreamFlight } from './flight.ts'
 
 const enc = (text: string): Uint8Array => new TextEncoder().encode(text)
@@ -80,32 +82,63 @@ async function drain(stream: AsyncIterableIterator<Uint8Array>): Promise<string>
 
 describe('StreamFlight', () => {
   it('replays what is buffered to a late reader and keeps the file', async () => {
-    const source = new Source(['a', 'b'])
-    const { flight: shared, kept, left } = flight(source)
+    const block = 'a'.repeat(CHUNK_SIZE)
+    const source = new Source(['', block, 'b'])
+    const { flight: shared, kept, left } = flight(source, CHUNK_SIZE + 1)
     const first = shared.reader()
     source.open(0)
-    expect(dec((await first.next()).value as Uint8Array)).toBe('a')
-    const late = drain(shared.reader())
+    expect(await first.next()).toEqual({ done: false, value: enc('') })
     source.open(1)
+    expect(dec((await first.next()).value as Uint8Array)).toBe(block)
+    const late = drain(shared.reader())
+    source.open(2)
     expect(dec((await first.next()).value as Uint8Array)).toBe('b')
     expect(await drain(first)).toBe('')
-    expect(await late).toBe('ab')
-    expect(kept).toEqual(['ab'])
+    expect(await late).toBe(block + 'b')
+    expect(kept).toEqual([block + 'b'])
     expect(left.length).toBeGreaterThan(0)
     expect(shared.joinable).toBe(false)
   })
 
-  it('past the budget takes no reader and keeps nothing', async () => {
-    const chunks = ['aa', 'bb', 'cc', 'dd', 'ee', 'ff', 'gg', 'hh']
+  it('spills a paused reader past the budget and releases its storage on exhaustion', async () => {
+    const chunks = Array.from('abcdefgh', (c) => c.repeat(MEMORY_LIMIT / 2 + 1))
     const source = new Source(chunks)
-    const { flight: shared, kept, left } = flight(source, 3)
+    const { flight: shared, kept, left } = flight(source, MEMORY_LIMIT)
     const fast = shared.reader()
     const slow = shared.reader()
     chunks.forEach((_, index) => {
       source.open(index)
     })
-    expect(await drain(fast)).toBe(chunks.join(''))
-    expect(await drain(slow)).toBe(chunks.join(''))
+    let opened = 0
+    let closed = 0
+    setSpoolFactory(() => {
+      opened++
+      const data = new Uint8Array(chunks.join('').length)
+      let length = 0
+      return Promise.resolve({
+        write(offset, bytes) {
+          data.set(bytes, offset)
+          length = offset + bytes.length
+          return Promise.resolve()
+        },
+        read: (offset, size) =>
+          Promise.resolve(data.slice(offset, Math.min(length, offset + size))),
+        close() {
+          closed++
+          return Promise.resolve()
+        },
+      })
+    })
+    try {
+      expect(await drain(fast)).toBe(chunks.join(''))
+      expect(opened).toBeGreaterThan(0)
+      expect(opened).toBeLessThanOrEqual(2)
+      expect(closed).toBe(0)
+      expect(await drain(slow)).toBe(chunks.join(''))
+      expect(closed).toBe(opened)
+    } finally {
+      setSpoolFactory(null)
+    }
     expect(kept).toEqual([])
     expect(left.length).toBeGreaterThan(0)
     expect(shared.joinable).toBe(false)

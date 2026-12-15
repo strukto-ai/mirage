@@ -132,6 +132,13 @@ export class ByteSpool {
       this.memory = []
       this.pendingSize = 0
     }
+    if (this.store !== null && this.pendingSize === 0 && data.length >= this.bufferSize) {
+      // A full batch can go straight to scratch without staging and joining blocks.
+      await this.store.write(this.stored, data)
+      this.stored += data.length
+      this.size += data.length
+      return
+    }
     let offset = 0
     while (offset < data.length) {
       const tail = this.memory.at(-1)

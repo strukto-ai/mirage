@@ -17,7 +17,10 @@ import logging
 import weakref
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
+from io import BytesIO
 
+from mirage.io.cooperative import CHUNK_SIZE
+from mirage.io.spool import MEMORY_LIMIT, ByteSpool
 from mirage.io.stream import close_quietly
 from mirage.observe.record import OpRecord
 
@@ -68,7 +71,8 @@ class StreamFlight:
     the buffered chunks, then follows. The source runs while any reader
     is attached; the last to leave before the end closes it, keeping
     nothing. At the end the bytes are kept, then the readers see the end.
-    Past the budget the flight takes no new reader and keeps nothing.
+    Past the budget the flight takes no new reader. Only the unread
+    bytes of existing readers are spooled, in two rotating segments.
     Mirrors TypeScript's ``StreamFlight``.
 
     Args:
@@ -98,9 +102,9 @@ class StreamFlight:
         self._budget = budget
         self._keep = keep
         self._leave = leave
-        self._chunks: list[bytes] = []
-        self._base = 0
-        self._freed = 0
+        self._prefix = BytesIO()
+        self._last = b""
+        self._replay: list[tuple[int, ByteSpool]] = []
         self._size = 0
         self._over = False
         self._done = False
@@ -121,51 +125,65 @@ class StreamFlight:
         )
 
     def reader(self) -> AsyncIterator[bytes]:
-        """A reader from the first byte, attached until it is closed.
-
-        A reader dropped before its first pull never reaches its
-        ``finally``, so its collection detaches it.
-        """
+        """Attach at byte zero, even before the first pull."""
         me = self._readers
         self._readers += 1
-        self._at[me] = self._base
-        stream = self._read(me)
-        weakref.finalize(stream, self._detach, me)
-        return stream
+        self._at[me] = 0
+        return _Reader(self, me)
 
-    async def _read(self, me: int) -> AsyncIterator[bytes]:
-        try:
-            while True:
-                at = self._at[me]
-                if at < self._base + len(self._chunks):
-                    self._at[me] = at + 1
-                    chunk = self._chunks[at - self._base]
-                    self._trim()
-                    yield chunk
-                    continue
-                if self._error is not None:
-                    raise self._error
-                if self._done:
-                    return
-                moved = self._moved
-                self._wanted.set()
-                await moved.wait()
-        finally:
-            self._detach(me)
-            if not self._at:
-                await asyncio.wait([self._pump])
+    async def _next(self, me: int) -> bytes:
+        while me in self._at:
+            at = self._at[me]
+            if at < self._size:
+                start = self._size - len(self._last)
+                if at == start:
+                    chunk = self._last
+                elif not self._replay:
+                    end = min(start, at + CHUNK_SIZE)
+                    chunk = bytes(self._prefix.getbuffer()[at:end])
+                else:
+                    base, spool = self._replay[-1]
+                    if at < base:
+                        base, spool = self._replay[0]
+                    chunk = await spool.read(
+                        at - base, min(start - at, CHUNK_SIZE)
+                    )
+                    if me not in self._at:
+                        break
+                    if self._at[me] != at:
+                        continue
+                    if not chunk:
+                        raise OSError("short read from shared stream spool")
+                self._at[me] = at + len(chunk)
+                return chunk
+            if self._error is not None:
+                raise self._error
+            if self._done:
+                break
+            moved = self._moved
+            self._wanted.set()
+            await moved.wait()
+            if (
+                at == self._size
+                and not self._done
+                and self._error is None
+                and me in self._at
+            ):
+                return b""
+        raise StopAsyncIteration
 
     def _detach(self, me: int) -> None:
-        if self._at.pop(me, None) is None:
-            return
-        self._trim()
-        if self._at or self._done or self._error is not None:
+        del self._at[me]
+        if self._at:
             return
         self._closed = True
-        self._leave()
         self._wanted.set()
-        if self._pulling:
-            self._pump.cancel()
+        if not self._done and self._error is None:
+            self._leave()
+            if self._pulling:
+                self._pump.cancel()
+        self._prefix.close()
+        self._last = b""
 
     async def _run(self) -> None:
         try:
@@ -180,11 +198,14 @@ class StreamFlight:
                     break
                 finally:
                     self._pulling = False
+                if chunk and not self._closed:
+                    await self._add(chunk)
+                if self._closed:
+                    return
                 self._wanted.clear()
-                self._add(chunk)
                 self._notify()
             if not (self._over or self._closed):
-                await self._keep(b"".join(self._chunks))
+                await self._keep(self._prefix.getvalue())
             self._done = True
         except BaseException as exc:
             if not self._closed:
@@ -200,29 +221,94 @@ class StreamFlight:
             self._notify()
             await close_quietly(self._source)
 
-    def _add(self, chunk: bytes) -> None:
-        self._chunks.append(chunk)
-        self._size += len(chunk)
-        if not self._over and self._size > self._budget:
-            # shortcut: past the budget the chunks between the slowest and
-            # the fastest reader stay buffered; detach laggards to their
-            # own fetch if a stalled reader of a large file shows up.
-            self._over = True
-            self._leave()
-        self._trim()
+            if self._replay:
+                try:
+                    self._wanted.clear()
+                    if self._at and not self._pump.cancelling():
+                        await self._wanted.wait()
+                finally:
+                    while self._replay:
+                        await self._release()
 
-    def _trim(self) -> None:
-        if not self._over or not self._at:
+    async def _release(self) -> None:
+        _, spool = self._replay.pop(0)
+        try:
+            await spool.close()
+        except Exception as exc:
+            logger.debug("shared stream spool close failed: %s", exc)
+
+    async def _add(self, chunk: bytes) -> None:
+        # Live readers take the source chunk directly. Only a reader behind
+        # it needs replay, or the cache while the whole file still fits.
+        end = self._size + len(chunk)
+        if end <= self._budget:
+            self._prefix.write(chunk)
+        else:
+            if not self._over:
+                self._over = True
+                self._leave()
+            low = min(self._at.values())
+            if self._replay or low < self._size:
+                await self._save(low)
+            self._prefix.close()
+        if not self._closed:
+            self._last = chunk
+            self._size = end
+
+    async def _save(self, low: int) -> None:
+        # Keep at most two segments. Once all readers have passed the older
+        # one we can retire it, even if they never quite catch the leader.
+        while self._replay:
+            base, spool = self._replay[0]
+            if base + spool.size > low or (
+                low < self._size and spool.size < MEMORY_LIMIT
+            ):
+                break
+            await self._release()
+        if low == self._size or self._closed:
             return
-        low = min(self._at.values()) - self._base
-        for at in range(self._freed, low):
-            self._chunks[at] = b""
-        self._freed = max(self._freed, low)
-        if self._freed * 2 > len(self._chunks):
-            del self._chunks[: self._freed]
-            self._base += self._freed
-            self._freed = 0
+        if not self._replay:
+            spool = ByteSpool()
+            self._replay.append((low, spool))
+            prior = (
+                self._last if self._prefix.closed else self._prefix.getvalue()
+            )
+            await spool.append(prior[low - self._size :])
+        else:
+            if (
+                len(self._replay) == 1
+                and self._replay[0][1].size >= MEMORY_LIMIT
+            ):
+                self._replay.append(
+                    (self._size - len(self._last), ByteSpool())
+                )
+            await self._replay[-1][1].append(self._last)
 
     def _notify(self) -> None:
         moved, self._moved = self._moved, asyncio.Event()
         moved.set()
+
+
+class _Reader(AsyncIterator[bytes]):
+    """Detach on close, exhaustion or collection, including before a pull."""
+
+    def __init__(self, flight: StreamFlight, me: int) -> None:
+        self._flight: StreamFlight | None = flight
+        self._me = me
+        self._detach = weakref.finalize(self, flight._detach, me)
+
+    async def __anext__(self) -> bytes:
+        if self._flight is None:
+            raise StopAsyncIteration
+        try:
+            return await self._flight._next(self._me)
+        except BaseException:
+            await self.aclose()
+            raise
+
+    async def aclose(self) -> None:
+        flight, self._flight = self._flight, None
+        if flight is not None:
+            self._detach()
+            if not flight._at:
+                await asyncio.wait([flight._pump])

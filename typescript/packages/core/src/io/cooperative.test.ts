@@ -3,6 +3,8 @@ import { PathSpec } from '../types.ts'
 import { describe, expect, it } from 'vitest'
 import { AsyncLineIterator } from './async_line_iterator.ts'
 import { chunks } from './cooperative.ts'
+import { materialize } from './types.ts'
+import { Workspace } from '../workspace/workspace/workspace.ts'
 import { CommandTimeoutError } from '../errors/types.ts'
 import { wcGeneric } from '../commands/builtin/generic/wc.ts'
 
@@ -79,7 +81,6 @@ it('preserves UTF-8 and words across bounded chunks', async () => {
   )
   if (result === null) throw new Error('wc returned no result')
   const [out] = result
-  const { materialize } = await import('./types.ts')
   const values = new TextDecoder()
     .decode(await materialize(out))
     .trim()
@@ -101,17 +102,20 @@ it('preserves a long line and its unterminated tail', async () => {
 it.each(['mapfile values', 'read -N 131072 value'])(
   'aborts %s while consuming ready stdin and closes the producer',
   async (command) => {
-    const { Workspace } = await import('../workspace/workspace/workspace.ts')
     const ws = new Workspace({})
     const controller = new AbortController()
+    const reason = command === 'mapfile values' ? new Error('caller stopped the run') : undefined
     let closed = false
     let timer: ReturnType<typeof setTimeout> | undefined
     async function* source(): AsyncIterable<Uint8Array> {
       try {
         timer = setTimeout(() => {
-          controller.abort()
+          controller.abort(reason)
         }, 0)
-        yield ENC.encode('line\n'.repeat(200_000))
+        // Enough ready pulls to reach the cooperative yield even on a host
+        // that can read 128 KiB faster than the timer interval.
+        const part = ENC.encode('line\n')
+        for (let i = 0; i < 32_768; i++) yield part
       } finally {
         closed = true
       }
@@ -119,7 +123,9 @@ it.each(['mapfile values', 'read -N 131072 value'])(
     try {
       await expect(
         ws.shell(command, { stdin: source(), signal: controller.signal }),
-      ).rejects.toMatchObject({ name: 'AbortError' })
+      ).rejects.toMatchObject(
+        reason === undefined ? { name: 'AbortError' } : { name: 'AbortError', cause: reason },
+      )
       // Polled rather than read once, because the producer is allowed to
       // close on a later turn than the abort that rejected above:
       // `chunks` fires the source's `return()` without
@@ -160,7 +166,6 @@ it('uses the current read signal when reusing buffered stdin', async () => {
 })
 
 it.each(['timeout', 'read failure'])('records %s while finalizing a shell reader', async (kind) => {
-  const { Workspace } = await import('../workspace/workspace/workspace.ts')
   const ws = new Workspace({})
   async function* source() {
     yield ENC.encode('partial\n')
@@ -175,30 +180,6 @@ it.each(['timeout', 'read failure'])('records %s while finalizing a shell reader
     const results = (await ws.observer.events()).filter((e) => e.type === 'result')
     expect(results[0]?.exit_code).toBe(code)
   } finally {
-    await ws.close()
-  }
-})
-
-it('preserves a caller-supplied abort reason and records cancellation', async () => {
-  const { Workspace } = await import('../workspace/workspace/workspace.ts')
-  const ws = new Workspace({})
-  const controller = new AbortController()
-  const reason = new Error('caller stopped the run')
-  let timer: ReturnType<typeof setTimeout> | undefined
-  async function* source() {
-    timer = setTimeout(() => {
-      controller.abort(reason)
-    }, 0)
-    yield ENC.encode('line\n'.repeat(200_000))
-  }
-  try {
-    await expect(
-      ws.shell('mapfile values', { stdin: source(), signal: controller.signal }),
-    ).rejects.toMatchObject({ name: 'AbortError', cause: reason })
-    const results = (await ws.observer.events()).filter((e) => e.type === 'result')
-    expect(results[0]?.exit_code).toBe(130)
-  } finally {
-    clearTimeout(timer)
     await ws.close()
   }
 })
@@ -253,7 +234,6 @@ describe('chunks under a stalled source', () => {
 })
 
 it('answers a timeout signal with an AbortError that carries the timeout', async () => {
-  const { Workspace } = await import('../workspace/workspace/workspace.ts')
   const ws = new Workspace({})
   async function* source() {
     for (let i = 0; i < 50; i++) {

@@ -15,7 +15,7 @@ it('batches spilled writes at the requested buffer size', async () => {
   setSpoolFactory(() =>
     Promise.resolve({
       write: (at, part) => {
-        writes.push([at, part.slice()])
+        writes.push([at, part])
         stored = placed(stored, at, part)
         return Promise.resolve()
       },
@@ -32,6 +32,10 @@ it('batches spilled writes at the requested buffer size', async () => {
     await spool.append(new TextEncoder().encode('ij'))
     expect(await spool.read(0, 10)).toEqual(new TextEncoder().encode('abcdefghij'))
     expect(writes.at(-1)).toEqual([8, new TextEncoder().encode('ij')])
+    const batch = new TextEncoder().encode('klmnopqr')
+    await spool.append(batch)
+    expect(writes.at(-1)?.[1]).toBe(batch)
+    expect(new TextDecoder().decode(await spool.read(8, 10))).toBe('ijklmnopqr')
   } finally {
     await spool.close()
   }

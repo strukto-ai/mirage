@@ -106,10 +106,30 @@ class ByteSpool:
             await run_blocking(open_file)
             self._stored = len(self._memory)
             self._memory.clear()
+        if (
+            self._file is not None
+            and not self._memory
+            and len(data) >= self.buffer_size
+        ):
+            await run_blocking(self._append_direct, data)
+            return
         self._memory.extend(data)
         self.size += len(data)
         if self._file is not None and len(self._memory) >= self.buffer_size:
             await self._flush()
+
+    def _append_direct(self, data: bytes) -> None:
+        """Write a full batch without copying it into the pending buffer.
+
+        The worker advances both counts under the caller's lock so a
+        cancellation that waits for it also observes the completed write.
+
+        Args:
+            data (bytes): a batch at least as large as the buffer.
+        """
+        self._write(data, self._stored)
+        self._stored += len(data)
+        self.size += len(data)
 
     async def _flush(self) -> None:
         if self._memory:

@@ -115,9 +115,12 @@ async def test_a_read_whose_flush_failed_writes_the_bytes_again_in_place(
 
 
 @pytest.mark.asyncio
-async def test_a_cancelled_append_leaves_the_spool_usable(monkeypatch):
+@pytest.mark.parametrize("pending", [b"", b"abc"])
+async def test_a_cancelled_append_leaves_the_spool_usable(
+    monkeypatch, pending
+):
     async with ByteSpool(0) as spool:
-        await spool.append(b"abc")
+        await spool.append(pending)
         entered, release = threading.Event(), threading.Event()
         write = spool._write
 
@@ -138,7 +141,7 @@ async def test_a_cancelled_append_leaves_the_spool_usable(monkeypatch):
             await asyncio.wait_for(task, 5)
         await spool.append(b"xyz")
         assert await materialize(spool.stream()) == (
-            b"abc" + bytes(IO_BUFFER_SIZE) + b"xyz"
+            pending + bytes(IO_BUFFER_SIZE) + b"xyz"
         )
 
 
