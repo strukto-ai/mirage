@@ -18,7 +18,14 @@ import base64
 import pytest
 
 from mirage.accessor.email import EmailAccessor
+from mirage.accessor.imap import IMAPClient
 from mirage.core.email.config import EmailConfig
+
+
+async def _wait_for_disconnect(client: IMAPClient) -> None:
+    async with asyncio.timeout(5):
+        while client.alive:
+            await asyncio.sleep(0.01)
 
 
 @pytest.mark.asyncio
@@ -58,7 +65,7 @@ async def test_a_reset_connection_is_dropped_and_the_next_access_reconnects():
     )
     try:
         first = await accessor.get_imap()
-        await asyncio.sleep(0.1)
+        await _wait_for_disconnect(first)
         second = await accessor.get_imap()
         assert second is not first
         assert opened == 2
@@ -100,8 +107,8 @@ async def test_an_access_token_signs_in_with_xoauth2_at_each_connection():
         )
     )
     try:
-        await accessor.get_imap()
-        await asyncio.sleep(0.1)
+        first = await accessor.get_imap()
+        await _wait_for_disconnect(first)
         await accessor.get_imap()
         assert sent == [
             b"user=u@example.com\x01auth=Bearer first\x01\x01",
