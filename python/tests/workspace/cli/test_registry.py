@@ -22,6 +22,7 @@ from mirage.accessor.base import Accessor, NOOPAccessor
 from mirage.commands.cli.builtin.discord import DISCORD
 from mirage.commands.cli.builtin.gws import GWS, google_api_accessor
 from mirage.commands.cli.builtin.slack import SLACK
+from mirage.commands.cli.mcp.types import MCPSource
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec.types import CommandSpec
 from mirage.core.google.config import GoogleConfig
@@ -70,6 +71,21 @@ def test_install_and_get_and_items():
     assert reg.get("prog") is install
     assert reg.get("other") is None
     assert reg.items() == {"prog": install}
+
+
+def test_invalid_mcp_config_keeps_credentials_out_of_errors() -> None:
+    reg = CLIRegistry()
+    source = MCPSource("Orders", ())
+    with pytest.raises(ValueError, match="MCP server 'orders'"):
+        reg.install_mcp("orders", source, None)
+    config = {
+        "url": "https://example.com/mcp",
+        "auth": {"type": "bearer", "token": "private-value\n"},
+    }
+    with pytest.raises(ValueError, match="MCP server 'orders': auth") as exc:
+        reg.install_mcp("orders", source, config)
+    assert "private-value" not in str(exc.value)
+    assert reg.registrations() == {}
 
 
 def test_visibility_flags_require_booleans_before_install():

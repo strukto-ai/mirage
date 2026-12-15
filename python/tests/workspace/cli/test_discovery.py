@@ -73,6 +73,16 @@ def test_search_uses_nested_argument_docs_and_returns_entries() -> None:
         }
 
 
+def test_search_indexes_keys_in_recursive_and_boolean_schemas() -> None:
+    schema: dict[str, JsonValue] = {"type": "object"}
+    schema["properties"] = {"package": schema, "freight": True}
+    quote = _order("quote", schema)
+    functions = {quote.name: quote}
+    hit = search(functions, {"query": "freight"})
+    assert hit == {"tools": catalog(functions)[:-1]}
+    assert "freight?: unknown;" in declaration(quote)
+
+
 def test_exact_name_does_not_return_siblings_from_the_same_server() -> None:
     quote = _order("quote")
     cancel = _order("cancel")

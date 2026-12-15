@@ -451,6 +451,104 @@ exit()
     30_000,
   )
 
+  it('unwraps native structured results, JSON text and errors in Claude Code mode', async () => {
+    const mcp = await servedMcp([
+      ...TOOLS,
+      { name: 'echo_structured', inputSchema: { type: 'object' } },
+    ])
+    const ws = new Workspace(
+      {},
+      {
+        mode: MountMode.EXEC,
+        machines: [new MontyRuntime()],
+        codeMode: 'claude_code',
+      },
+    )
+    try {
+      await ws.registerMcp('fruit', bearerConfig(mcp))
+      expect(await ws.tools.mcp.get('echo_structured')?.execute({ count: 2 })).toMatchObject({
+        content: [{ text: '{"count":2}' }],
+        mcp: { structuredContent: { count: 2 } },
+      })
+      const result = await ws.tools.codeExecute(
+        'monty',
+        `
+print((await echo_structured(count=2))["count"])
+print((await echo_args(item="pear"))["item"])
+try:
+    await fail_always()
+except RuntimeError as error:
+    print("failed:", error)
+`,
+      )
+      expect(result.content[0]?.text).toBe('2\npear\nfailed: boom\n')
+    } finally {
+      await ws.close()
+      await mcp.close()
+    }
+  })
+
+  it('applies native policy gates to both requests and replies', async () => {
+    const mcp = await servedMcp()
+    const ws = new Workspace(
+      {},
+      {
+        policies: [
+          {
+            preExecute(ctx) {
+              const tool = ctx.commands[0]?.program?.at(-1)
+              if (tool === 'add_item') return { kind: 'ask', reason: 'approve write' }
+              if (tool === 'echo_args') return { kind: 'deny', reason: 'no echo' }
+              return null
+            },
+            postCommand(ctx) {
+              return ctx.stderr === 'boom' ? { kind: 'deny', reason: 'private error' } : null
+            },
+            postExecute(ctx) {
+              return DEC.decode(ctx.output).includes('apple')
+                ? { kind: 'deny', reason: 'private data' }
+                : null
+            },
+          },
+        ],
+      },
+    )
+    try {
+      await ws.registerMcp('fruit', bearerConfig(mcp))
+      const tools = ws.tools.mcp
+      for (const name of ['add_item', 'echo_args', 'fail_always', 'list_items']) {
+        const args = name === 'add_item' ? { name: 'pear' } : {}
+        expect(await tools.get(name)?.execute(args)).toMatchObject({
+          isError: true,
+          content: [{ text: `${name}: Permission denied` }],
+        })
+      }
+      expect(mcp.started).toEqual(['fail_always', 'list_items'])
+    } finally {
+      await ws.close()
+      await mcp.close()
+    }
+  })
+
+  it('keeps a native tool usable after a transport failure', async () => {
+    const mcp = await servedMcp()
+    const ws = new Workspace({})
+    try {
+      await ws.registerMcp('fruit', bearerConfig(mcp))
+      const tool = ws.tools.mcp.get('list_items')
+      mcp.down = true
+      expect(await tool?.execute({})).toMatchObject({
+        isError: true,
+        content: [{ text: 'list_items: MCP call failed' }],
+      })
+      mcp.down = false
+      expect((await tool?.execute({}))?.content[0]?.text).toBe('apple\nbanana')
+    } finally {
+      await ws.close()
+      await mcp.close()
+    }
+  })
+
   it('applies the CLI argument rules before native and Code Mode calls', async () => {
     const mcp = await servedMcp([
       {

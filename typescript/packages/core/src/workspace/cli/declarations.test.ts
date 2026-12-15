@@ -133,6 +133,10 @@ describe('declaration', () => {
   it('bounds unknown, oversized and recursive schemas', () => {
     const invalid: Record<string, JsonValue>[] = [
       { enum: [{ name: 'x' }] },
+      { const: Number.POSITIVE_INFINITY },
+      { enum: Array.from({ length: 1000 }, (_, n) => n) },
+      { type: Array.from({ length: 1000 }, () => 'string') },
+      { properties: { ['x'.repeat(20_000)]: { type: 'string' } } },
       { const: 'x'.repeat(20_000) },
       { type: 'object', properties: { very_long: { description: '猫'.repeat(6000) } } },
       {

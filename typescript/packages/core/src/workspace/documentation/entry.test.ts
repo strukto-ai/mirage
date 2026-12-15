@@ -149,6 +149,30 @@ describe('entryOf', () => {
     expect(entry).not.toContain('\n  --sorts')
   })
 
+  it('keeps JSON option usage when the schema is incomplete or not a mapping', () => {
+    for (const body of ['{', '[]']) {
+      const spec = new CommandSpec({
+        name: 'query',
+        arguments: [new Argument('--filter', { metavar: 'JSON' })],
+        epilog: 'JSON options (schema):\n' + body,
+      })
+      expect(entryOf(['tool', 'query'], spec)).toBe('tool query [--filter json]')
+    }
+  })
+
+  it('keeps a path option and a default alongside the authored flag note', () => {
+    const spec = new CommandSpec({
+      name: 'save',
+      arguments: [
+        new Argument('--output', { type: 'path', required: true }),
+        new Argument('--sync', { action: 'store_true', help: 'Flush to disk (default: true)' }),
+      ],
+    })
+    expect(entryOf(['tool', 'save'], spec)).toBe(
+      'tool save --output path [--sync]\n  --sync: Flush to disk (default: true).',
+    )
+  })
+
   it('names a positional with an empty metavar after itself', () => {
     const spec = new CommandSpec({
       name: 'get',
@@ -246,6 +270,11 @@ describe('noteOf', () => {
 })
 
 describe('keysOf', () => {
+  it('does not advertise one set of keys for a list of alternative shapes', () => {
+    const items = { oneOf: [{ properties: { id: {} } }, { properties: { name: {} } }] }
+    expect(keysOf({ type: 'array', items })).toBeNull()
+  })
+
   it('reads objects, arrays and enums', () => {
     expect(keysOf({ type: 'object' })).toBe('any JSON object')
     expect(keysOf({ type: 'array', items: { type: 'object' } })).toBe('[any JSON object]')

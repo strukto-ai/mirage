@@ -146,6 +146,10 @@ def test_cli_schema_and_quoted_names() -> None:
 def test_unknown_and_oversized_schemas() -> None:
     invalid: list[dict[str, JsonValue]] = [
         {"enum": [{"name": "x"}]},
+        {"const": float("inf")},
+        {"enum": list(range(1000))},
+        {"type": ["string"] * 1000},
+        {"properties": {"x" * 20_000: {"type": "string"}}},
         {"const": "x" * 20_000},
         {
             "type": "object",

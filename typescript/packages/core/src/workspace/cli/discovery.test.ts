@@ -60,6 +60,17 @@ it('searches nested argument docs and returns catalog entries', () => {
   }
 })
 
+it('indexes keys in recursive and boolean schemas', () => {
+  const schema: Record<string, JsonValue> = { type: 'object' }
+  schema.properties = { package: schema, freight: true }
+  const quote = order('quote', schema)
+  const functions = new Map([[quote.name, quote]])
+  expect(search(functions, { query: 'freight' })).toEqual({
+    tools: catalog(functions).slice(0, -1),
+  })
+  expect(declaration(quote)).toContain('freight?: unknown;')
+})
+
 it('resolves an exact name without returning siblings from the same server', () => {
   const quote = order('quote')
   const cancel = order('cancel')

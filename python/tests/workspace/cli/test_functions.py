@@ -35,6 +35,14 @@ from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.core.openapi.spec import build_source
 from mirage.io import IOResult
 from mirage.io.types import ByteSource
+from mirage.policy.base import Policy
+from mirage.policy.types import (
+    Ask,
+    CommandResultContext,
+    Deny,
+    ExecuteResultContext,
+    RouteContext,
+)
 from mirage.runtime.errors import FunctionError
 from mirage.runtime.js.quickjs import QUICKJS_HOME_ENV, QuickJsRuntime
 from mirage.runtime.python.monty import MontyRuntime
@@ -549,6 +557,90 @@ exit()
                 "quickjs", "text(load('items'))"
             )
             assert loaded.text == "apple\nbanana\n"
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_native_results_in_claude_code_mode() -> None:
+    echo = types.Tool(name="echo_structured", input_schema={"type": "object"})
+    async with served_mcp([*TOOLS, echo]) as mcp:
+        ws = Workspace(
+            {},
+            mode=MountMode.EXEC,
+            machines=[MontyRuntime()],
+            code_mode="claude_code",
+        )
+        try:
+            await ws.register_mcp("fruit", mcp.bearer_config())
+            direct = await ws.tools.mcp["echo_structured"].execute(
+                {"count": 2}
+            )
+            assert direct.text == '{"count":2}'
+            assert direct.mcp is not None
+            assert direct.mcp["structuredContent"] == {"count": 2}
+            result = await ws.tools.code_execute(
+                "monty",
+                """
+print((await echo_structured(count=2))["count"])
+print((await echo_args(item="pear"))["item"])
+try:
+    await fail_always()
+except RuntimeError as error:
+    print("failed:", error)
+""",
+            )
+            assert result.text == "2\npear\nfailed: boom\n"
+        finally:
+            await ws.close()
+
+
+class NativePolicy(Policy):
+    async def pre_execute(self, ctx: RouteContext) -> Ask | Deny | None:
+        tool = ctx.commands[0].program[-1]
+        if tool == "add_item":
+            return Ask("approve write")
+        if tool == "echo_args":
+            return Deny("no echo")
+        return None
+
+    async def post_command(self, ctx: CommandResultContext) -> Deny | None:
+        return Deny("private error") if ctx.stderr == "boom" else None
+
+    async def post_execute(self, ctx: ExecuteResultContext) -> Deny | None:
+        return Deny("private data") if b"apple" in ctx.output else None
+
+
+@pytest.mark.asyncio
+async def test_native_policy_gates_requests_and_replies() -> None:
+    async with served_mcp() as mcp:
+        ws = Workspace({}, policies=[NativePolicy()])
+        try:
+            await ws.register_mcp("fruit", mcp.bearer_config())
+            tools = ws.tools.mcp
+            for name in ("add_item", "echo_args", "fail_always", "list_items"):
+                args = {"name": "pear"} if name == "add_item" else {}
+                result = await tools[name].execute(args)
+                assert result.is_error
+                assert result.text == f"{name}: Permission denied"
+            assert mcp.started == ["fail_always", "list_items"]
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_native_transport_failure_keeps_the_tool_usable() -> None:
+    async with served_mcp() as mcp:
+        ws = Workspace({})
+        try:
+            await ws.register_mcp("fruit", mcp.bearer_config())
+            tool = ws.tools.mcp["list_items"]
+            mcp.down = True
+            result = await tool.execute({})
+            assert result.is_error
+            assert result.text == "list_items: MCP call failed"
+            mcp.down = False
+            assert (await tool.execute({})).text == "apple\nbanana"
         finally:
             await ws.close()
 

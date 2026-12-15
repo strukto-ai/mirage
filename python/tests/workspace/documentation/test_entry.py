@@ -159,6 +159,35 @@ def test_a_schema_cut_short_gives_no_keys():
     assert "\n  --sorts" not in entry_of(("notion", "query"), spec)
 
 
+def test_json_option_usage_survives_incomplete_or_non_mapping_schemas():
+    for body in ("{", "[]"):
+        spec = CommandSpec(
+            name="query",
+            arguments=(Argument("--filter", metavar="JSON"),),
+            epilog="JSON options (schema):\n" + body,
+        )
+        assert (
+            entry_of(("tool", "query"), spec) == "tool query [--filter json]"
+        )
+
+
+def test_a_path_option_and_default_keep_the_authored_flag_note():
+    spec = CommandSpec(
+        name="save",
+        arguments=(
+            Argument("--output", type="path", required=True),
+            Argument(
+                "--sync",
+                action="store_true",
+                help="Flush to disk (default: true)",
+            ),
+        ),
+    )
+    assert entry_of(("tool", "save"), spec) == (
+        "tool save --output path [--sync]\n  --sync: Flush to disk (default: true)."
+    )
+
+
 def test_a_note_keeps_link_text_and_cuts_at_a_word():
     long = "Word " * 30
     assert note_of(
@@ -254,6 +283,13 @@ def test_an_argument_default_shows_as_the_help_page_shows_it():
 
 def test_a_note_that_only_restates_its_flag_is_dropped():
     assert note_of("The database ID.", frozenset({"database"})) is None
+
+
+def test_a_list_of_alternative_shapes_has_no_single_set_of_keys():
+    items = {
+        "oneOf": [{"properties": {"id": {}}}, {"properties": {"name": {}}}]
+    }
+    assert keys_of({"type": "array", "items": items}) is None
 
 
 def test_keys_of_reads_objects_arrays_and_enums():

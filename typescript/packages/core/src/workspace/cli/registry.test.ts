@@ -88,6 +88,20 @@ describe('CLIRegistry', () => {
     expect([...reg.items().keys()]).toEqual(['prog'])
   })
 
+  it('keeps credentials out of errors when rejecting an MCP config', () => {
+    const reg = new CLIRegistry()
+    const source = { title: 'Orders', tools: [] }
+    expect(() => reg.installMcp('orders', source, null)).toThrow("MCP server 'orders'")
+    const config = {
+      url: 'https://example.com/mcp',
+      auth: { type: 'bearer', token: 'private-value\n' },
+    }
+    expect(() => reg.installMcp('orders', source, config)).toThrow(
+      /^MCP server 'orders': auth\.token: custom$/,
+    )
+    expect(reg.registrations().size).toBe(0)
+  })
+
   it('requires boolean visibility flags before installation', () => {
     const reg = new CLIRegistry()
     expect(() => reg.install('prog', tree(), null, true, 'false' as never)).toThrow(
