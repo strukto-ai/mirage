@@ -2589,28 +2589,27 @@ mod tests {
         assert!(search.matches().is_empty());
     }
 
+    fn substring_terms(pattern: &str, fold: bool) -> Vec<String> {
+        let options = rg_matcher::Options {
+            ignore_case: fold,
+            ..Default::default()
+        };
+        let program = rg_matcher::Program::with_options(&[pattern.to_owned()], options).unwrap();
+        let hints = program.required_terms.unwrap();
+        assert!(!hints.whole_word);
+        assert_eq!(hints.ignore_case, fold);
+        hints.texts
+    }
+
     #[test]
     fn backend_lookup_uses_only_a_literal_required_in_every_branch() {
-        fn terms(pattern: &str, fold: bool) -> Vec<String> {
-            let options = rg_matcher::Options {
-                ignore_case: fold,
-                ..Default::default()
-            };
-            let program =
-                rg_matcher::Program::with_options(&[pattern.to_owned()], options).unwrap();
-            let hints = program.required_terms.unwrap();
-            assert!(!hints.whole_word);
-            assert_eq!(hints.ignore_case, fold);
-            hints.texts
-        }
-
         let required = "broad.*waterfall|waterfall.*ridge|name[ -_]waterfall";
         for fold in [false, true] {
-            assert_eq!(terms(required, fold), ["waterfall"]);
+            assert_eq!(substring_terms(required, fold), ["waterfall"]);
             for tail in ["(waterfall)?", "(waterfall|brook)", "(waterfall){0}"] {
                 let pattern = format!("broad.*waterfall|waterfall.*ridge|name[ -_]{tail}");
                 assert!(
-                    terms(&pattern, fold)
+                    substring_terms(&pattern, fold)
                         .iter()
                         .any(|t| "name brook".contains(t))
                 );
@@ -2618,7 +2617,7 @@ mod tests {
         }
         // The Unicode case fold of Kelvin sign also matches an ASCII k.
         let kelvin = "broad.*booklet|booklet.*ridge|name[ -_]booklet";
-        let hints = terms(kelvin, true);
+        let hints = substring_terms(kelvin, true);
         assert!(hints.iter().any(|t| "name booKlet".contains(t)));
     }
 

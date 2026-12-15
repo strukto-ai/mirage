@@ -3682,6 +3682,12 @@ mod tests {
     fn rg_does_not_send_multiline_literals_to_a_line_index() {
         let hints = metadata(json!({"pattern": r"ada here\nnothing", "multiline": true}));
         assert_eq!(hints, json!({"grouped": null, "legacy": null}));
+
+        let hints = metadata(json!({
+            "pattern": r"alpha.*water\nfall|bravo.*water\nfall",
+            "multiline": true
+        }));
+        assert_eq!(hints["legacy"]["texts"], json!(["alpha", "bravo"]));
     }
 
     #[test]
