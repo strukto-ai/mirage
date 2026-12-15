@@ -286,12 +286,13 @@ async function classify(
   if (old === want.oid) return [row('=', '[up to date]', remote, shown), null]
   // Outside heads and tags, git reports a new ref if either end
   // doesn't peel to a commit. Only two commits need an ancestry check.
-  if (
-    old === undefined ||
-    (!local.startsWith(BRANCH_PREFIX) &&
-      !local.startsWith(TAG_PREFIX) &&
-      ((await peelToCommit(repo, old)) === null || (await peelToCommit(repo, want.oid)) === null))
-  ) {
+  let base = old
+  let tip: string | undefined = want.oid
+  if (old !== undefined && !local.startsWith(BRANCH_PREFIX) && !local.startsWith(TAG_PREFIX)) {
+    base = (await peelToCommit(repo, old))?.oid
+    tip = (await peelToCommit(repo, want.oid))?.oid
+  }
+  if (base === undefined || tip === undefined) {
     if (local.startsWith(TAG_PREFIX))
       return [row('*', '[new tag]', remote, shown, '', true), 'storing tag']
     const kind = want.remote.startsWith(BRANCH_PREFIX) ? '[new branch]' : '[new ref]'
@@ -299,8 +300,8 @@ async function classify(
   }
   if (local.startsWith(TAG_PREFIX) && !want.force)
     return [row('!', '[rejected]', remote, shown, 'would clobber existing tag', true), null]
-  const ends = [old.slice(0, repo.abbrev), want.oid.slice(0, repo.abbrev)]
-  if (await isAncestor(repo, old, want.oid))
+  const ends = [base.slice(0, repo.abbrev), want.oid.slice(0, repo.abbrev)]
+  if (await isAncestor(repo, base, tip))
     return [row(' ', ends.join('..'), remote, shown, '', true), 'fast-forward']
   if (want.force)
     return [row('+', ends.join('...'), remote, shown, 'forced update', true), 'forced-update']
@@ -313,12 +314,19 @@ export async function updateRefs(
   wants: readonly ReturnType<typeof wanted>[],
   reason: string,
   logged: boolean,
+  blocked: ReadonlyMap<ReturnType<typeof wanted>, ReturnType<typeof row>>,
 ): Promise<[ReturnType<typeof row>[], boolean]> {
   const local = await resolvedRefs(repo)
   const rows: ReturnType<typeof row>[] = []
   let rejected = false
   const now = Math.floor(systemNow())
   for (const want of wants) {
+    const failure = blocked.get(want)
+    if (failure !== undefined) {
+      rows.push(failure)
+      rejected = true
+      continue
+    }
     if (want.local === null) {
       const kind = want.remote.startsWith(TAG_PREFIX)
         ? 'tag'
@@ -575,15 +583,22 @@ export async function fetch(
     ctx.ids ?? SYSTEM_IDS,
     depth === null ? null : transportDepth(depth),
   )
-  // A non-commit reaches FETCH_HEAD but cannot update a branch. Other
-  // updates in the same fetch still run (git 2.54).
+  // FETCH_HEAD can merge a tag that peels to a commit. A branch can
+  // only store a commit directly, even when the update is forced.
   const blocked = new Map<ReturnType<typeof wanted>, ReturnType<typeof row>>()
   let errors = notes
-  for (const want of wants) {
-    if (want.remote.toLowerCase() !== want.oid) continue
+  for (const want of taken) {
+    if (
+      want.remote.toLowerCase() !== want.oid &&
+      (!want.merge || want.remote === 'HEAD' || want.remote.startsWith(BRANCH_PREFIX))
+    )
+      continue
     const type = await objectType(fetched, want.oid)
     if (type === null) throw new GitError(`remote error: upload-pack: not our ref ${want.oid}`)
-    if (want.local?.startsWith(BRANCH_PREFIX) && type !== 'commit') {
+    if (type === 'commit') continue
+    if (want.merge && (type !== 'tag' || (await peelToCommit(fetched, want.oid)) === null))
+      want.merge = false
+    if (want.local?.startsWith(BRANCH_PREFIX)) {
       errors += `error: cannot update ref '${want.local}': trying to write non-commit object ${want.oid} to branch '${want.local}'\n`
       blocked.set(
         want,
@@ -600,19 +615,12 @@ export async function fetch(
   }
   const pruned = fl.asBool('prune') && !typed.length ? await prune(fetched, adv, configured) : []
   const reason = ['fetch', ...leafArgs(ctx.argv ?? [], 'fetch')].join(' ')
-  const updates = blocked.size ? taken.filter((want) => !blocked.has(want)) : taken
-  const [rows, rejected] = await updateRefs(fetched, updates, reason, !bare)
-  for (const [want, failure] of blocked) {
-    rows.push(failure)
-    updates.push({ ...want, merge: false })
-  }
-  await writeFile(repo.vfs, location.gitdir.join(FETCH_HEAD), ENC.encode(fetchHead(url, updates)))
+  taken.sort((a, b) => Number(b.merge) - Number(a.merge))
+  const [rows, rejected] = await updateRefs(fetched, taken, reason, !bare, blocked)
+  await writeFile(repo.vfs, location.gitdir.join(FETCH_HEAD), ENC.encode(fetchHead(url, taken)))
   const shown = [...pruned, ...rows.filter((line) => line.code !== '=' || fl.asBool('verbose'))]
   const err = errors + (fl.asBool('quiet') ? '' : summaryLines(url, shown, fetched.abbrev))
-  return [
-    null,
-    new IOResult({ exitCode: rejected || blocked.size ? 1 : 0, stderr: ENC.encode(err) }),
-  ]
+  return [null, new IOResult({ exitCode: rejected ? 1 : 0, stderr: ENC.encode(err) })]
 }
 
 /**

@@ -461,6 +461,34 @@
         "stdout": "one\ntwo\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "git_fetch_fast_forwards_annotated_tags_at_custom_ref",
+      "seq": 568114,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "(cd /repo && export GIT_COMMITTER_NAME=A GIT_COMMITTER_EMAIL=a@example.com && head=$(git rev-parse HEAD) && git tag -a -m older older HEAD~1 && git tag -a -m newer newer HEAD && old=$(git rev-parse older) && new=$(git rev-parse newer) && git init -q -b scratch c && cd c && git fetch -q --no-tags file:///repo $old:refs/custom/item && git fetch -q --no-tags file:///repo $new:refs/custom/item && test \"$(git rev-parse refs/custom/item)\" = \"$new\" && git cat-file -t refs/custom/item && test \"$(git rev-parse refs/custom/item^{commit})\" = \"$head\"; status=$?; cd /repo && git tag -d older newer >/dev/null && rm -rf c; exit $status)",
+      "expect": {
+        "exit": 0,
+        "stdout": "tag\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_fetch_head_excludes_blob_and_tree_from_merge",
+      "seq": 568115,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "(cd /repo && blob=$(git rev-parse HEAD:numbers.txt) && tree=$(git rev-parse HEAD^{tree}) && head=$(git rev-parse HEAD) && git init -q -b scratch c && cd c && git fetch -q --no-tags file:///repo $blob $head $tree:refs/custom/tree && sed \"s/$head/HEAD/g; s/$blob/BLOB/g; s/$tree/TREE/g\" .git/FETCH_HEAD && git cat-file -t refs/custom/tree; status=$?; cd /repo && rm -rf c; exit $status)",
+      "expect": {
+        "exit": 0,
+        "stdout": "HEAD\t\t'HEAD' of file:///repo\nBLOB\tnot-for-merge\t'BLOB' of file:///repo\nTREE\tnot-for-merge\t'TREE' of file:///repo\ntree\n",
+        "stderr": ""
+      }
     }
   ]
 }

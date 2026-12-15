@@ -17,7 +17,7 @@ import re
 from dataclasses import dataclass, replace
 
 from dulwich.config import ConfigFile
-from dulwich.objects import Commit, ObjectID
+from dulwich.objects import Commit, ObjectID, Tag
 from dulwich.refs import Ref
 from dulwich.repo import BaseRepo
 
@@ -401,13 +401,14 @@ def _classify(
         return Row("=", "[up to date]", remote, shown), None
     # Outside heads and tags, git reports a new ref if either end
     # doesn't peel to a commit. Only two commits need an ancestry check.
-    if old is None or (
-        not local.startswith((BRANCH_PREFIX, TAG_PREFIX))
-        and (
-            peel_to_commit(repo, old) is None
-            or peel_to_commit(repo, new) is None
-        )
-    ):
+    base = old
+    tip: bytes | None = new
+    if old is not None and not local.startswith((BRANCH_PREFIX, TAG_PREFIX)):
+        previous = peel_to_commit(repo, old)
+        incoming = peel_to_commit(repo, new)
+        base = previous.id if previous is not None else None
+        tip = incoming.id if incoming is not None else None
+    if base is None or tip is None:
         if local.startswith(TAG_PREFIX):
             return Row(
                 "*", "[new tag]", remote, shown, counted=True
@@ -427,8 +428,8 @@ def _classify(
             "would clobber existing tag",
             True,
         ), None
-    ends = (old.decode()[:width], want.oid[:width])
-    if _is_ancestor(repo, old, new):
+    ends = (base.decode()[:width], want.oid[:width])
+    if _is_ancestor(repo, base, tip):
         return Row(
             " ", "..".join(ends), remote, shown, counted=True
         ), "fast-forward"
@@ -448,6 +449,7 @@ async def update_refs(
     wanted: list[Wanted],
     reason: str,
     logged: bool,
+    blocked: dict[Wanted, Row],
 ) -> tuple[list[Row], bool]:
     """Move each local ref, returning the summary rows and any rejection.
 
@@ -459,12 +461,17 @@ async def update_refs(
         reason (str): the reflog prefix, ``fetch`` plus its arguments.
         logged (bool): ``core.logAllRefUpdates``, which a bare
             repository leaves off.
+        blocked (dict[Wanted, Row]): refused branch updates.
     """
     local = repo.refs.as_dict()
     rows = []
     rejected = False
     now = int(system_now())
     for want in wanted:
+        if want in blocked:
+            rows.append(blocked[want])
+            rejected = True
+            continue
         if want.local is None:
             kind = (
                 "tag"
@@ -785,11 +792,15 @@ async def fetch(
         ctx.ids,
         None if depth is None else transport_depth(depth),
     )
-    # A non-commit reaches FETCH_HEAD but cannot update a branch. Other
-    # updates in the same fetch still run (git 2.54).
+    # FETCH_HEAD can merge a tag that peels to a commit. A branch can
+    # only store a commit directly, even when the update is forced.
     blocked: dict[Wanted, Row] = {}
-    for want in wanted:
-        if want.remote.lower() != want.oid:
+    for index, want in enumerate(taken):
+        if want.remote.lower() != want.oid and (
+            not want.merge
+            or want.remote == "HEAD"
+            or want.remote.startswith(BRANCH_PREFIX)
+        ):
             continue
         try:
             obj = await asyncio.to_thread(
@@ -799,11 +810,16 @@ async def fetch(
             raise GitError(
                 f"remote error: upload-pack: not our ref {want.oid}"
             ) from exc
-        if (
-            want.local
-            and want.local.startswith(BRANCH_PREFIX)
-            and not isinstance(obj, Commit)
+        if isinstance(obj, Commit):
+            continue
+        if want.merge and (
+            not isinstance(obj, Tag)
+            or await asyncio.to_thread(peel_to_commit, repo, obj.object[1])
+            is None
         ):
+            want = replace(want, merge=False)
+            taken[index] = want
+        if want.local and want.local.startswith(BRANCH_PREFIX):
             notes += (
                 f"error: cannot update ref '{want.local}': trying to write "
                 f"non-commit object {want.oid} to branch '{want.local}'\n"
@@ -820,15 +836,10 @@ async def fetch(
     if fl.as_bool("prune") and not typed:
         pruned = await _prune(vfs, repo, location, adv, configured)
     reason = " ".join(("fetch", *leaf_args(ctx.argv, "fetch")))
-    if blocked:
-        taken = [want for want in taken if want not in blocked]
+    taken.sort(key=lambda item: not item.merge)
     rows, rejected = await update_refs(
-        vfs, repo, location, taken, reason, not bare
+        vfs, repo, location, taken, reason, not bare, blocked
     )
-    if blocked:
-        rejected = True
-        rows.extend(blocked.values())
-        taken.extend(replace(want, merge=False) for want in blocked)
     await write_file(
         vfs, location.gitdir.join(FETCH_HEAD), fetch_head(url, taken)
     )
