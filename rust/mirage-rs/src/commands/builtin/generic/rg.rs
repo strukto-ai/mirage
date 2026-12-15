@@ -3089,6 +3089,7 @@ impl Rg {
         } else {
             None
         };
+        let grouped = grouped.or_else(|| self.program.grouped_terms.clone());
         SearchMetadata::for_index(grouped, legacy, unicode_word)
     }
 
@@ -3742,6 +3743,76 @@ mod tests {
         assert_eq!(
             metadata(json!({"pattern": "NEEDLE", "never_match": true})),
             json!({"grouped": null, "legacy": null})
+        );
+    }
+
+    #[test]
+    fn rg_grouped_hints_keep_complete_fragment_sets() {
+        for (pattern, texts) in [
+            ("no.show", vec!["show"]),
+            ("no.show|needle", vec!["show", "needle"]),
+            ("(no.)?show", vec!["show"]),
+            ("no.show|needle.xy", vec!["show", "needle"]),
+            ("x.reconciliation.y.zed", vec!["reconciliation"]),
+            ("no.東京", vec!["東京"]),
+        ] {
+            let hints = metadata(json!({"pattern": pattern}));
+            assert_eq!(
+                hints,
+                json!({
+                    "grouped": {"texts": texts, "ignore_case": false, "whole_word": false},
+                    "legacy": null
+                }),
+                "{pattern}"
+            );
+        }
+        assert_eq!(
+            metadata(json!({"pattern": "no.show|needle", "whole_word": true})),
+            json!({
+                "grouped": {"texts": ["show", "needle"], "ignore_case": false, "whole_word": false},
+                "legacy": null
+            })
+        );
+        assert_eq!(
+            metadata(json!({"pattern": "no.show|needle", "ignore_case": true})),
+            json!({
+                "grouped": {"texts": ["how", "needle"], "ignore_case": true, "whole_word": false},
+                "legacy": null
+            })
+        );
+        assert_eq!(
+            metadata(json!({"pattern": "prefix.muchlongersuffix"})),
+            json!({
+                "grouped": null,
+                "legacy": {"texts": ["prefix"], "ignore_case": false, "whole_word": false}
+            })
+        );
+    }
+
+    #[test]
+    fn rg_grouped_hints_decline_incomplete_or_unusable_fragment_sets() {
+        for config in [
+            json!({"pattern": "a*|needle"}),
+            json!({"pattern": "no.show|"}),
+            json!({"pattern": "needle|no"}),
+            json!({"pattern": "no.show|.*"}),
+            json!({"pattern": r"no.show|ab.(?-u:ÿ)"}),
+            json!({"pattern": "no.show|needle.xy", "multiline": true}),
+            json!({"pattern": "no.show|needle.xy", "null_data": true}),
+        ] {
+            assert_eq!(
+                metadata(config.clone()),
+                json!({"grouped": null, "legacy": null}),
+                "{config}"
+            );
+        }
+        assert_eq!(
+            metadata(json!({"pattern": "no.show|needle", "multiline": true}))["grouped"],
+            json!({"texts": ["show", "needle"], "ignore_case": false, "whole_word": false})
+        );
+        assert_eq!(
+            metadata(json!({"pattern": "no.show|needle", "engine": "pcre2"}))["grouped"],
+            Value::Null
         );
     }
 

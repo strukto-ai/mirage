@@ -173,6 +173,7 @@ pub(crate) struct Program {
     cr_selects: bool,
     record_context: bool,
     pub(crate) required_terms: Option<SearchHints>,
+    pub(crate) grouped_terms: Option<SearchHints>,
 }
 
 impl Program {
@@ -189,6 +190,7 @@ impl Program {
                 pcre: None,
                 pcre_groups: 0,
                 required_terms: None,
+                grouped_terms: None,
                 multiline: false,
                 cr_selects: false,
                 record_context: false,
@@ -237,6 +239,7 @@ impl Program {
             reverse,
             non_matching_bytes: non_matching,
             lookup_terms: required_terms,
+            grouped_lookup_terms: grouped_terms,
             literal_filters: filters,
         } = builder.build_nfa(patterns, captures).map_err(|err| {
             let mut message = err.to_string();
@@ -284,6 +287,11 @@ impl Program {
             && !looks.contains(Look::Start)
             && !looks.contains(Look::End)
             && !checks_candidates;
+        let search_hints = |(texts, whole_word, ignore_case)| SearchHints {
+            texts,
+            whole_word,
+            ignore_case,
+        };
         Ok(Self {
             nfa,
             automata,
@@ -304,11 +312,8 @@ impl Program {
                 && options.null_data
                 && non_matching.contains(terminator)
                 && !non_matching.contains(b'\n'),
-            required_terms: required_terms.map(|(texts, whole_word, ignore_case)| SearchHints {
-                texts,
-                whole_word,
-                ignore_case,
-            }),
+            required_terms: required_terms.map(search_hints),
+            grouped_terms: grouped_terms.map(search_hints),
         })
     }
 
@@ -388,6 +393,7 @@ impl Program {
             cr_selects: false,
             record_context,
             required_terms,
+            grouped_terms: None,
         })
     }
 

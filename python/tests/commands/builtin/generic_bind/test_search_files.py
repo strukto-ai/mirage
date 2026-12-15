@@ -388,6 +388,51 @@ async def test_grouped_rg_uses_complete_literals(
     assert not db.legacy and not db.listings and not db.reads
 
 
+def _seed_regex_documents(vfs: SQLiteVFS) -> None:
+    documents = FIXTURE["regexDocuments"]
+    vfs.db.executemany(
+        "INSERT INTO documents VALUES (?, ?)", documents.items()
+    )
+    vfs.db.execute(FIXTURE["indexSql"])
+
+
+@pytest.mark.parametrize(
+    "command,texts,ignore_case,stdout,code,reads", FIXTURE["regexCases"]
+)
+async def test_grouped_regex_fragments_match_the_same_scan(
+    command: str,
+    texts: list[str] | None,
+    ignore_case: bool,
+    stdout: str,
+    code: int,
+    reads: list[str],
+) -> None:
+    indexed = IndexedSQLiteVFS()
+    ordinary = SQLiteVFS()
+    _seed_regex_documents(indexed)
+    _seed_regex_documents(ordinary)
+    result = await _shell(indexed, command)
+    assert result == await _shell(ordinary, command)
+    assert result == (stdout, "", code)
+    assert not indexed.legacy
+    if texts is None:
+        assert not indexed.searches and indexed.listings
+    else:
+        assert indexed.searches == [("/db", tuple(texts), ignore_case, False)]
+        assert indexed.selects.count(FIXTURE["rankSql"]) == 1
+        assert not indexed.listings
+        assert indexed.reads == reads
+
+
+async def test_grouped_regex_fragments_skip_legacy_on_decline() -> None:
+    db = IndexedSQLiteVFS(decline=True)
+    _seed_regex_documents(db)
+    command, texts, _, stdout, code, _ = FIXTURE["regexCases"][0]
+    assert await _shell(db, command) == (stdout, "", code)
+    assert db.searches == [("/db", tuple(texts), False, False)]
+    assert not db.legacy and db.listings and db.reads
+
+
 @pytest.mark.parametrize("pattern", ["NEEDLE", "(NEEDLE)"])
 async def test_rg_ascii_word_boundary_uses_substrings(pattern: str) -> None:
     db = IndexedSQLiteVFS()
