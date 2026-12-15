@@ -302,6 +302,82 @@ describe('session tools', () => {
     }
   })
 
+  it('bounds both the native MCP envelope and its displayed lines', async () => {
+    const server = await servedMcp()
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      {
+        commandLimits: { market: new Limit({ maxBytes: 16 }) },
+      },
+    )
+    try {
+      await ws.registerMcp('fruit', bearerConfig(server), { cli: 'market' })
+      const capped = {
+        isError: true,
+        content: [{ text: 'list_items: MCP result exceeds output limit' }],
+      }
+      expect(await ws.tools.mcp.get('list_items')?.execute({})).toMatchObject(capped)
+      const agent = await ws.session('agent', {
+        profile: SessionProfile({ command_limits: { '@all': { max_bytes: null, max_lines: 1 } } }),
+      })
+      expect(await agent.tools.mcp.get('list_items')?.execute({})).toMatchObject(capped)
+      const added = await agent.tools.mcp.get('add_item')?.execute({ name: 'pear' })
+      expect(added?.isError).not.toBe(true)
+      expect(added?.content[0]?.text).toBe('added pear')
+    } finally {
+      await ws.close()
+      await server.close()
+    }
+  })
+
+  it('enforces the session line deadline on a native MCP call', async () => {
+    const server = await servedMcp()
+    const ws = new Workspace({ '/': new RAMVFS() })
+    try {
+      await ws.registerMcp('fruit', bearerConfig(server))
+      const agent = await ws.session('agent', {
+        profile: SessionProfile({ command_limits: { '@line': { timeout_seconds: 0.2 } } }),
+      })
+      const reply = await agent.tools.mcp.get('wait_forever')?.execute({})
+      expect(reply?.isError).toBe(true)
+      expect(reply?.content[0]?.text).toBe('line: timed out after 0.2s')
+      expect(await ws.cancel()).toBe(0)
+      expect((await agent.tools.mcp.get('list_items')?.execute({}))?.content[0]?.text).toBe(
+        'apple\nbanana',
+      )
+    } finally {
+      await ws.close()
+      await server.close()
+    }
+  })
+
+  it.each(['cancel', 'close'])('stops a native MCP call on session %s', async (action) => {
+    const server = await servedMcp()
+    const ws = new Workspace({ '/': new RAMVFS() })
+    const controller = new AbortController()
+    try {
+      await ws.registerMcp('fruit', bearerConfig(server))
+      const agent = await ws.session('agent')
+      const call = agent.tools.mcp.get('wait_forever')?.execute({}, controller.signal)
+      const aborted = expect(call).rejects.toMatchObject({ name: 'AbortError' })
+      await vi.waitFor(() => {
+        expect(server.started).toEqual(['wait_forever'])
+      })
+      expect(await ws.cancel(ws.defaultSessionId)).toBe(0)
+      if (action === 'close') await ws.closeSession('agent')
+      else expect(await ws.cancel('agent')).toBe(1)
+      await aborted
+      await vi.waitFor(() => {
+        expect(server.cancelled).toEqual(['wait_forever'])
+      })
+      expect(await ws.cancel()).toBe(0)
+    } finally {
+      controller.abort()
+      await ws.close()
+      await server.close()
+    }
+  })
+
   it('checks existing profiles before installing a native MCP server', async () => {
     const server = await servedMcp()
     const ws = new Workspace(

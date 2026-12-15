@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import copy
 import functools
 import json
 import logging
@@ -20,7 +21,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from typing import Literal
 
-from mirage.commands.builtin.utils.limit import guard_output
+from mirage.commands.builtin.utils.limit import guard_output, run_with_timeout
 from mirage.commands.cli import mcp
 from mirage.commands.cli.mcp.types import MCPTool
 from mirage.commands.cli.source import flag_leaf, takes_flags
@@ -29,8 +30,14 @@ from mirage.commands.cli.walk import owns_argv
 from mirage.commands.spec.compile import argument_dest
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.core.render.json import compact_json_text
+from mirage.errors.types import CommandTimeoutError
 from mirage.io.gateway import run_with_egress
 from mirage.io.types import IOResult
+from mirage.policy.builtin.output_cap import (
+    LINE_NAME,
+    line_timeout,
+    resolve_limit,
+)
 from mirage.policy.decisions import op_question
 from mirage.policy.policies import post_command_gate, post_execute_gate
 from mirage.policy.types import (
@@ -44,11 +51,12 @@ from mirage.policy.types import (
 from mirage.runtime.errors import FunctionError
 from mirage.runtime.types import CodeMode, FunctionCall, ShellFn
 from mirage.shell.join import shell_join
-from mirage.types import JsonValue, Producer
+from mirage.types import JsonValue, Limit, Producer, under_ceiling
 from mirage.workspace.cli.discovery import catalog, search
 from mirage.workspace.cli.types import CLIInstall, MCPInstall
 from mirage.workspace.documentation.entry import entry_node, leaves
 from mirage.workspace.documentation.render import allowed
+from mirage.workspace.executor.command.reading import context_words, read_line
 from mirage.workspace.mount.registry import MountRegistry
 from mirage.workspace.node.admission import resolved
 from mirage.workspace.session.session import SessionState
@@ -825,13 +833,60 @@ def _failure(message: str) -> dict[str, JsonValue]:
     return {"content": [{"type": "text", "text": message}], "isError": True}
 
 
+def _mcp_words(
+    function: CLIFunction, arguments: Mapping[str, JsonValue]
+) -> list[str]:
+    """Read declared arguments as the CLI would, keeping native-only
+    properties together as a JSON operand.
+
+    Args:
+        function (CLIFunction): the original MCP tool and its CLI mapping.
+        arguments (Mapping[str, JsonValue]): the native MCP arguments.
+    """
+    if function.lower is json_words:
+        return json_words(arguments)
+    properties = function.input_schema.get("properties")
+    keys = properties if isinstance(properties, dict) else {}
+    options = {k: v for k, v in arguments.items() if k in keys}
+    extra = {k: v for k, v in arguments.items() if k not in keys}
+    return function.lower(options) + (json_words(extra) if extra else [])
+
+
+async def direct_mcp(
+    registry: MountRegistry,
+    session: SessionState,
+    function: CLIFunction,
+    arguments: Mapping[str, JsonValue],
+) -> dict[str, JsonValue]:
+    """Apply the line deadline to a direct call. A program already has one.
+
+    Args:
+        registry (MountRegistry): workspace registrations and limits.
+        session (SessionState): the caller.
+        function (CLIFunction): tool from the visible catalog.
+        arguments (Mapping[str, JsonValue]): native MCP arguments.
+    """
+    seconds = under_ceiling(
+        line_timeout(registry.command_limits, session.command_limits),
+        registry.ceilings.max_line_seconds,
+    )
+    try:
+        return await run_with_timeout(
+            call_mcp(registry, session, function, arguments),
+            seconds,
+            LINE_NAME,
+        )
+    except CommandTimeoutError as error:
+        return _failure(str(error))
+
+
 async def call_mcp(
     registry: MountRegistry,
     session: SessionState,
     function: CLIFunction,
     arguments: Mapping[str, JsonValue],
 ) -> dict[str, JsonValue]:
-    """Call the original tool without parsing its arguments as CLI options.
+    """Check the CLI's policy facts and send the original MCP arguments.
 
     Args:
         registry (MountRegistry): workspace registrations and policies.
@@ -866,18 +921,34 @@ async def call_mcp(
             None,
             None,
         )
-        tokens = (*function.words, compact_json_text(dict(arguments)))
+        try:
+            payload = copy.deepcopy(dict(arguments))
+            tokens = (*function.words, *_mcp_words(function, payload))
+        except (TypeError, ValueError) as error:
+            logger.debug("Invalid MCP arguments: %s", type(error).__name__)
+            return _failure(f"{function.name}: invalid MCP arguments")
+        argv = tokens[1:]
+        reading = None
+        if isinstance(install, CLIInstall):
+            reading = read_line(registry, name, argv, argv, session.cwd)
+            if reading.read is None or reading.program != function.words:
+                return denied
         line = shell_join(tokens)
         ctx = CommandContext(
             command=name,
             paths=(),
-            argv=tokens[1:],
+            argv=argv,
             cwd=session.cwd,
             line=line,
             session_id=sid,
             tokens=tokens,
             program=function.words,
-            read=CommandRead(function.words, operands=tokens[-1:]),
+            words=context_words(name, reading, ()) if reading else (),
+            read=(
+                reading.read
+                if reading
+                else CommandRead(function.words, operands=tokens[-1:])
+            ),
             write=tool.annotations.get("readOnlyHint") is not True,
             session=view,
             vfs=vfs,
@@ -904,7 +975,7 @@ async def call_mcp(
             answer = await run_with_egress(
                 registry.network_of(session.network),
                 policies,
-                accessor.call_tool(tool.name, dict(arguments)),
+                accessor.call_tool(tool.name, payload),
                 sid,
             )
         except Exception as error:
@@ -931,7 +1002,7 @@ async def call_mcp(
         ):
             return denied
         data = compact_json_text(result).encode()
-        refused, limit = await post_execute_gate(
+        refused, policy_limit = await post_execute_gate(
             policies,
             ExecuteResultContext(
                 **{f.name: getattr(route, f.name) for f in fields(route)},
@@ -945,12 +1016,26 @@ async def call_mcp(
         )
         if refused is not None:
             return denied
+        configured = resolve_limit(
+            name,
+            workspace_limits=registry.command_limits,
+            profile_limits=session.command_limits,
+        )
+        limit = Limit.aggr((configured, policy_limit))
         if limit is not None:
-            capped, _, _ = await guard_output(data, None, code, limit)
-            if capped != data:
+            # JSON escapes newlines. Bound the wire bytes and the displayed lines
+            # separately, refusing a partial MCP envelope.
+            if limit.max_bytes is not None and len(data) > limit.max_bytes:
                 return _failure(
                     f"{function.name}: MCP result exceeds output limit"
                 )
+            if limit.max_lines is not None:
+                text = mcp_text(result).encode()
+                capped, _, _ = await guard_output(text, None, code, limit)
+                if capped != text:
+                    return _failure(
+                        f"{function.name}: MCP result exceeds output limit"
+                    )
         return result
     finally:
         release()

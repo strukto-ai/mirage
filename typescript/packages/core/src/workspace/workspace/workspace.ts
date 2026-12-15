@@ -178,7 +178,7 @@ import type { OpKwargs, SessionView } from '../../view/types.ts'
 import { runWithLineAbort } from '../abort.ts'
 import {
   type CLIFunction,
-  callMcp,
+  directMcp,
   installedFunctions,
   visibleFunctions,
 } from '../cli/functions.ts'
@@ -2961,7 +2961,18 @@ export class Workspace {
     return execution.collect()
   }
 
-  private async runShell(command: string, options: ExecuteOptions): Promise<ExecuteResult> {
+  private runShell(command: string, options: ExecuteOptions): Promise<ExecuteResult> {
+    return this.runTopLevel(options.sessionId, options.signal, (signal) =>
+      this.executeInternal(command, { ...options, signal }),
+    )
+  }
+
+  /** @internal Admit and track a shell line or a direct MCP call until it settles. */
+  async runTopLevel<T>(
+    sessionId: string | undefined,
+    cancel: AbortSignal | undefined,
+    run: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
     // The top-level entry point, so it shuts as soon as a close starts. A line that
     // got in after `jobTable.killAll()` could submit a background job that
     // teardown then never stops, and mounts would close under it. The
@@ -2977,15 +2988,12 @@ export class Workspace {
     const ended = new Promise<void>((resolve) => {
       settle = resolve
     })
-    this.lineStops.set(stop, { sessionId: options.sessionId, ended })
-    const signal =
-      options.signal === undefined ? stop.signal : AbortSignal.any([options.signal, stop.signal])
+    this.lineStops.set(stop, { sessionId, ended })
+    const signal = cancel === undefined ? stop.signal : AbortSignal.any([cancel, stop.signal])
     try {
       while (this.capturing) await abortable(this.admitting, signal)
       this.admitted.add(stop)
-      return await bindCaller({ ...currentCaller(), stop }, () =>
-        this.executeInternal(command, { ...options, signal }),
-      )
+      return await bindCaller({ ...currentCaller(), stop }, () => run(signal))
     } finally {
       this.lineStops.delete(stop)
       this.admitted.delete(stop)
@@ -3703,7 +3711,9 @@ export class Session {
     args: Readonly<Record<string, JsonValue>>,
     signal?: AbortSignal,
   ): Promise<Record<string, JsonValue>> {
-    return callMcp(this.ws.registry, this.state, fn, args, signal)
+    return this.ws.runTopLevel(this.sessionId, signal, (stop) =>
+      directMcp(this.ws.registry, this.state, fn, args, stop),
+    )
   }
 
   /** The functions this session can discover, as in SKILL.md. */

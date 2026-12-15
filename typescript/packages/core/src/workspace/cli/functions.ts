@@ -14,6 +14,8 @@
 
 import { MCPAccessor } from '../../accessor/mcp.ts'
 import { guardOutput } from '../../commands/builtin/utils/limit.ts'
+import { CommandTimeoutError } from '../../errors/types.ts'
+import { LINE_NAME, lineTimeout, resolveLimit } from '../../policy/builtin/output_cap.ts'
 import { runWithEgress } from '../../io/gateway.ts'
 import { opQuestion } from '../../policy/decisions.ts'
 import { postCommandGate, postExecuteGate } from '../../policy/policies.ts'
@@ -31,11 +33,13 @@ import { type IOResult, materialize } from '../../io/types.ts'
 import { FunctionError } from '../../runtime/errors.ts'
 import type { CodeMode, FunctionCall, ShellFn } from '../../runtime/types.ts'
 import { shellJoin } from '../../shell/join.ts'
-import type { JsonValue } from '../../types.ts'
+import { type JsonValue, Limit, underCeiling } from '../../types.ts'
+import { atDeadline, hasAborted, makeAbortError, runCancellable } from '../../utils/abort.ts'
 import { getLogger } from '../../utils/log.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { entryNode, leaves } from '../documentation/entry.ts'
 import { allowed } from '../documentation/render.ts'
+import { contextWords, readLine } from '../executor/command/reading.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
 import { TOOL_NAMES } from '../tools/constants.ts'
@@ -706,8 +710,58 @@ function failure(message: string): Record<string, JsonValue> {
   return { content: [{ type: 'text', text: message }], isError: true }
 }
 
-/** Call the original tool without parsing its arguments as CLI options. */
-export async function callMcp(
+/** Read declared arguments as the CLI would, keeping native-only
+ * properties together as a JSON operand. */
+function mcpWords(fn: CLIFunction, args: Readonly<Record<string, JsonValue>>): string[] {
+  if (fn.lower === jsonWords) return jsonWords(args)
+  const properties = fn.inputSchema.properties
+  const keys =
+    properties && typeof properties === 'object' && !Array.isArray(properties) ? properties : {}
+  const entries = Object.entries(args)
+  const options = Object.fromEntries(entries.filter(([key]) => Object.hasOwn(keys, key)))
+  const extra = entries.filter(([key]) => !Object.hasOwn(keys, key))
+  const words = fn.lower(options)
+  if (extra.length) words.push(compactJsonText(Object.fromEntries(extra)))
+  return words
+}
+
+/** Apply the line deadline to a direct call. A program already has one. */
+export async function directMcp(
+  registry: MountRegistry,
+  session: SessionState,
+  fn: CLIFunction,
+  args: Readonly<Record<string, JsonValue>>,
+  cancel: AbortSignal,
+): Promise<Record<string, JsonValue>> {
+  if (cancel.aborted) throw makeAbortError(cancel)
+  const seconds = underCeiling(
+    lineTimeout(registry.commandLimits, session.commandLimits),
+    registry.ceilings.maxLineSeconds,
+  )
+  const expiry = new AbortController()
+  const signal = AbortSignal.any([cancel, expiry.signal])
+  const disarm =
+    seconds === null
+      ? undefined
+      : atDeadline(seconds, () => {
+          expiry.abort()
+        })
+  try {
+    const result = await runCancellable(callMcp(registry, session, fn, args, signal), signal)
+    if (signal.aborted) throw makeAbortError(signal)
+    return result
+  } catch (error) {
+    if (hasAborted(cancel)) throw makeAbortError(cancel)
+    if (expiry.signal.aborted && seconds !== null)
+      return failure(new CommandTimeoutError(LINE_NAME, seconds).message)
+    throw error
+  } finally {
+    disarm?.()
+  }
+}
+
+/** Check the CLI's policy facts and send the original MCP arguments. */
+async function callMcp(
   registry: MountRegistry,
   session: SessionState,
   fn: CLIFunction,
@@ -729,18 +783,36 @@ export async function callMcp(
     const { policies } = registry
     const { sessionId } = session
     const views = policies.views?.(sessionId, session)
-    const tokens = [...fn.words, compactJsonText({ ...args })]
+    let payload: Record<string, JsonValue>
+    let tokens: string[]
+    try {
+      payload = structuredClone(args)
+      tokens = [...fn.words, ...mcpWords(fn, payload)]
+    } catch (error) {
+      logger.debug?.('Invalid MCP arguments', error instanceof Error ? error.name : 'Error')
+      return failure(`${fn.name}: invalid MCP arguments`)
+    }
+    const argv = tokens.slice(1)
+    const reading = 'cli' in install ? readLine(registry, name, argv, argv, session.cwd) : null
+    if (
+      reading &&
+      (!reading.read ||
+        reading.program.length !== fn.words.length ||
+        reading.program.some((word, i) => word !== fn.words[i]))
+    )
+      return denied
     const line = shellJoin(tokens)
     const ctx: CommandContext = {
       command: name,
       paths: [],
-      argv: tokens.slice(1),
+      argv,
       cwd: session.cwd,
       line,
       sessionId,
       tokens,
       program: fn.words,
-      read: { path: fn.words, flags: [], operands: tokens.slice(-1) },
+      words: reading ? contextWords(name, reading, []) : [],
+      read: reading?.read ?? { path: fn.words, flags: [], operands: tokens.slice(-1) },
       write: tool.annotations.readOnlyHint !== true,
       ...views,
     }
@@ -755,7 +827,7 @@ export async function callMcp(
       result = (await runWithEgress(
         registry.networkOf(session.network),
         policies,
-        () => accessor.callTool(tool.name, { ...args }, signal),
+        () => accessor.callTool(tool.name, payload, signal),
         sessionId,
       )) as Record<string, JsonValue>
     } catch (error) {
@@ -770,7 +842,7 @@ export async function callMcp(
     if (await postCommandGate(policies, { ...ctx, exitCode, stderr, records: [] }, null, signal))
       return denied
     const output = new TextEncoder().encode(compactJsonText(result))
-    const [refused, limit] = await postExecuteGate(
+    const [refused, policyLimit] = await postExecuteGate(
       policies,
       {
         ...route,
@@ -787,10 +859,26 @@ export async function callMcp(
       signal,
     )
     if (refused) return denied
+    const configured = resolveLimit(
+      name,
+      [],
+      null,
+      null,
+      registry.commandLimits,
+      session.commandLimits,
+    )
+    const limit = Limit.aggr([configured, policyLimit])
     if (limit) {
-      const [capped] = await guardOutput(output, null, exitCode, limit)
-      if (!(capped instanceof Uint8Array) || capped.length !== output.length)
+      // JSON escapes newlines. Bound the wire bytes and the displayed lines
+      // separately, refusing a partial MCP envelope.
+      if (limit.maxBytes !== null && output.length > limit.maxBytes)
         return failure(`${fn.name}: MCP result exceeds output limit`)
+      if (limit.maxLines !== null) {
+        const text = new TextEncoder().encode(mcpText(result))
+        const [capped] = await guardOutput(text, null, exitCode, limit)
+        if (!(capped instanceof Uint8Array) || capped.length !== text.length)
+          return failure(`${fn.name}: MCP result exceeds output limit`)
+      }
     }
     return result
   } finally {

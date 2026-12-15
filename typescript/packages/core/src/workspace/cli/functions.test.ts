@@ -451,6 +451,57 @@ exit()
     30_000,
   )
 
+  it('applies the CLI argument rules before native and Code Mode calls', async () => {
+    const mcp = await servedMcp([
+      {
+        name: 'echo_args',
+        inputSchema: {
+          type: 'object',
+          properties: { itemId: { type: 'string' }, confirm: { type: 'boolean' } },
+        },
+      },
+    ])
+    const ws = new Workspace({}, { mode: MountMode.EXEC, machines: [new MontyRuntime()] })
+    try {
+      await ws.registerMcp('fruit', bearerConfig(mcp), { cli: 'market' })
+      const session = await ws.session('restricted', {
+        profile: SessionProfile({
+          commands: {
+            market: {
+              'echo-args': {
+                '--item-id': { values: { protected: 'deny' } },
+                '--no-confirm': 'deny',
+              },
+            },
+          },
+        }),
+      })
+      const denied = await session.shell('market echo-args --item-id=protected')
+      expect(denied.exitCode).not.toBe(0)
+      const direct = session.tools.mcp.get('echo_args')
+      if (!direct) throw new Error('missing echo_args')
+      const blocked = await direct.execute({ itemId: 'protected', extra: 1 })
+      expect(blocked.isError).toBe(true)
+      expect(blocked.content[0]?.text).toContain('Permission denied')
+      const malformed = await direct.execute({ itemId: { x: 'protected' } })
+      expect(malformed.isError).toBe(true)
+      expect(malformed.content[0]?.text).toContain('invalid MCP arguments')
+      const result = await session.tools.codeExecute(
+        'monty',
+        'print((await echo_args(itemId="protected"))["isError"])\n' +
+          'print((await echo_args(confirm=False))["isError"])',
+      )
+      expect(result.content[0]?.text).toBe('True\nTrue\n')
+      expect(mcp.started).toEqual([])
+      const allowed = await direct.execute({ itemId: 'other', extra: 1 })
+      expect(JSON.parse(allowed.content[0]?.text ?? '')).toEqual({ itemId: 'other', extra: 1 })
+      expect(mcp.started).toEqual(['echo_args'])
+    } finally {
+      await ws.close()
+      await mcp.close()
+    }
+  }, 30_000)
+
   it('keeps a denied native server out of search and rejects direct program calls', async () => {
     const mcp = await servedMcp()
     const ws = new Workspace(

@@ -24,6 +24,7 @@ from collections.abc import (
     AsyncIterator,
     Awaitable,
     Callable,
+    Coroutine,
     Iterable,
     Mapping,
     Sequence,
@@ -228,7 +229,7 @@ from mirage.vfs.s3.config import S3Config
 from mirage.view.types import SessionView
 from mirage.workspace.cli.functions import (
     CLIFunction,
-    call_mcp,
+    direct_mcp,
     installed_functions,
     visible_functions,
 )
@@ -3981,6 +3982,32 @@ class Workspace:
             finally:
                 self._admitting.set()
 
+    async def _run_top_level(
+        self,
+        session_id: str | None,
+        cancel: asyncio.Event | None,
+        run: Callable[[], Coroutine[Any, Any, T]],
+    ) -> T:
+        """Admit and track a shell line or a direct MCP call until it settles.
+
+        Args:
+            session_id (str | None): session to cancel with this call.
+            cancel (asyncio.Event | None): external cancellation event.
+            run (Callable): start the operation once admitted.
+        """
+        stop = asyncio.Event()
+        ended = asyncio.Event()
+        self._lines[stop] = (session_id, ended)
+        token = bind_caller(current_caller().changed({"stop": stop}))
+        try:
+            await self._admit_line(stop, cancel)
+            return await run_cancellable(run(), cancel, stop)
+        finally:
+            del self._lines[stop]
+            self._admitted.discard(stop)
+            ended.set()
+            reset_caller(token)
+
     async def _admit_line(
         self, stop: asyncio.Event, cancel: asyncio.Event | None
     ) -> None:
@@ -4639,13 +4666,6 @@ class Workspace:
         # grants) also answers the workspace's own stop, set by
         # ``cancel``.
         frame = LineFrame()
-        stop: asyncio.Event | None = None
-        ended = asyncio.Event()
-        token = None
-        if handed is None:
-            stop = asyncio.Event()
-            self._lines[stop] = (session_id, ended)
-            token = bind_caller(current_caller().changed({"stop": stop}))
 
         async def line() -> IOResult:
             # A session handed in is bound for the line's own task, so
@@ -4698,9 +4718,9 @@ class Workspace:
                     reset_caller(bound)
 
         try:
-            if stop is not None:
-                await self._admit_line(stop, cancel)
-            result = await run_cancellable(line(), cancel, stop)
+            if handed is None:
+                return await self._run_top_level(session_id, cancel, line)
+            return await run_cancellable(line(), cancel)
         except (MirageAbortError, asyncio.CancelledError):
             # An abandoned invocation is the caller's outcome, not the
             # shell's, whether it arrived on the event or as a cancel
@@ -4712,13 +4732,6 @@ class Workspace:
                     frame.session, frame.status_before, frame.writer
                 )
             raise
-        finally:
-            if stop is not None and token is not None:
-                del self._lines[stop]
-                self._admitted.discard(stop)
-                ended.set()
-                reset_caller(token)
-        return result
 
 
 class Session:
@@ -4770,8 +4783,14 @@ class Session:
     async def _call_mcp(
         self, function: CLIFunction, arguments: Mapping[str, JsonValue]
     ) -> dict[str, JsonValue]:
-        return await call_mcp(
-            self._ws.registry, self.state, function, arguments
+        if self._ws._shutting_down:
+            raise RuntimeError("Workspace is closed")
+        return await self._ws._run_top_level(
+            self.session_id,
+            None,
+            partial(
+                direct_mcp, self._ws.registry, self.state, function, arguments
+            ),
         )
 
     def cli_functions(

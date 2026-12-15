@@ -554,6 +554,61 @@ exit()
 
 
 @pytest.mark.asyncio
+async def test_native_calls_obey_cli_argument_rules() -> None:
+    echo = types.Tool(
+        name="echo_args",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "itemId": {"type": "string"},
+                "confirm": {"type": "boolean"},
+            },
+        },
+    )
+    async with served_mcp([echo]) as mcp:
+        ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+        try:
+            await ws.register_mcp("fruit", mcp.bearer_config(), cli="market")
+            session = await ws.session(
+                "restricted",
+                profile={
+                    "commands": {
+                        "market": {
+                            "echo-args": {
+                                "--item-id": {"values": {"protected": "deny"}},
+                                "--no-confirm": "deny",
+                            }
+                        }
+                    }
+                },
+            )
+            denied = await session.shell(
+                "market echo-args --item-id=protected"
+            )
+            assert denied.exit_code != 0
+            direct = session.tools.mcp["echo_args"]
+            blocked = await direct.execute({"itemId": "protected", "extra": 1})
+            assert blocked.is_error and "Permission denied" in blocked.text
+            malformed = await direct.execute({"itemId": {"x": "protected"}})
+            assert (
+                malformed.is_error
+                and "invalid MCP arguments" in malformed.text
+            )
+            result = await session.tools.code_execute(
+                "monty",
+                'print((await echo_args(itemId="protected"))["isError"])\n'
+                'print((await echo_args(confirm=False))["isError"])',
+            )
+            assert result.text == "True\nTrue\n"
+            assert mcp.started == []
+            allowed = await direct.execute({"itemId": "other", "extra": 1})
+            assert json.loads(allowed.text) == {"itemId": "other", "extra": 1}
+            assert mcp.started == ["echo_args"]
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_a_denied_native_server_cannot_be_searched_or_called() -> None:
     async with served_mcp() as mcp:
         ws = Workspace(

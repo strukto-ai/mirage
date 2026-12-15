@@ -359,6 +359,95 @@ async def test_native_mcp_profiles_limit_individual_tools():
 
 
 @pytest.mark.asyncio
+async def test_native_mcp_limits_cover_the_envelope_and_text() -> None:
+    async with served_mcp() as server:
+        ws = Workspace(
+            {"/": RAMVFS()},
+            command_limits={"market": Limit(max_bytes=16)},
+        )
+        try:
+            await ws.register_mcp(
+                "fruit", server.bearer_config(), cli="market"
+            )
+            reply = await ws.tools.mcp["list_items"].execute({})
+            assert reply.is_error
+            assert reply.text == "list_items: MCP result exceeds output limit"
+            agent = await ws.session(
+                "agent",
+                profile={
+                    "command_limits": {
+                        "@all": Limit(max_bytes=None, max_lines=1)
+                    }
+                },
+            )
+            reply = await agent.tools.mcp["list_items"].execute({})
+            assert reply.is_error
+            assert reply.text == "list_items: MCP result exceeds output limit"
+            added = await agent.tools.mcp["add_item"].execute({"name": "pear"})
+            assert not added.is_error
+            assert added.text == "added pear"
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_native_mcp_has_a_line_deadline() -> None:
+    async with served_mcp() as server:
+        ws = Workspace({"/": RAMVFS()})
+        try:
+            await ws.register_mcp("fruit", server.bearer_config())
+            agent = await ws.session(
+                "agent",
+                profile={
+                    "command_limits": {"@line": Limit(timeout_seconds=0.2)}
+                },
+            )
+            async with asyncio.timeout(5):
+                reply = await agent.tools.mcp["wait_forever"].execute({})
+                assert reply.is_error
+                assert reply.text == "line: timed out after 0.2s"
+                assert await ws.cancel() == 0
+                assert not (
+                    await agent.tools.mcp["list_items"].execute({})
+                ).is_error
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("close", [True, False])
+async def test_stop_native_mcp_with_its_session(close: bool) -> None:
+    async with served_mcp() as server:
+        ws = Workspace({"/": RAMVFS()})
+        call = None
+        try:
+            await ws.register_mcp("fruit", server.bearer_config())
+            agent = await ws.session("agent")
+            call = asyncio.create_task(
+                agent.tools.mcp["wait_forever"].execute({})
+            )
+            async with asyncio.timeout(5):
+                while not server.started:
+                    await asyncio.sleep(0)
+                assert await ws.cancel(ws.default_session_id) == 0
+                if close:
+                    await ws.close_session("agent")
+                else:
+                    assert await ws.cancel("agent") == 1
+                with pytest.raises(MirageAbortError):
+                    await call
+                while not server.cancelled:
+                    await asyncio.sleep(0)
+                assert server.cancelled == ["wait_forever"]
+                assert await ws.cancel() == 0
+        finally:
+            if call is not None and not call.done():
+                call.cancel()
+                await asyncio.gather(call, return_exceptions=True)
+            await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_native_mcp_checks_existing_profiles_before_install():
     async with served_mcp() as server:
         ws = Workspace(
