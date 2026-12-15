@@ -428,11 +428,7 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         None
     };
     let legacy = words.or_else(|| SearchHints::substrings(compiled.needles?, config.ignore_case));
-    // For literal grep patterns the existing query already covers the full
-    // terms when available. Only ask a grouped index for the additional
-    // Unicode folds that a legacy index cannot answer.
-    let grouped = compiled.grouped.filter(|_| legacy.is_none());
-    let search = SearchMetadata::for_index(grouped, legacy, config.can_use_word_index());
+    let search = SearchMetadata::for_index(compiled.grouped, legacy, config.can_use_word_index());
     let mut stderr = Vec::new();
     for warning in compiled.warnings {
         stderr.extend_from_slice(b"grep: warning: ");
@@ -1184,7 +1180,7 @@ mod tests {
             ("fixed", json!(["signed|kit"])),
         ] {
             let config = json!({
-                "patterns": ["signed|kit", "signed|kit"],
+                "patterns": ["SIGNED|KIT", "signed|kit"],
                 "syntax": syntax,
                 "utf8": true,
                 "ignore_case": true,
@@ -1214,21 +1210,20 @@ mod tests {
             "patterns": ["ALPHA|alpha"], "syntax": "extended",
             "utf8": true, "ignore_case": true, "lookup": "grouped",
         });
+        let substring = json!({"texts": ["alpha"], "whole_word": false, "ignore_case": true});
+        let word = json!({"texts": ["alpha"], "whole_word": true, "ignore_case": true});
         assert_eq!(
             metadata(config.clone()),
-            json!({
-                "grouped": null,
-                "legacy": {"texts": ["alpha"], "whole_word": false, "ignore_case": true}
-            })
+            json!({"grouped":null, "legacy":substring})
         );
-        config["patterns"] = json!(["KIT|kit"]);
+        config["word"] = json!(true);
         assert_eq!(
-            metadata(config),
-            json!({
-                "grouped": {"texts": ["kit"], "whole_word": false, "ignore_case": true},
-                "legacy": null
-            })
+            metadata(config.clone()),
+            json!({"grouped":word, "legacy":substring})
         );
+        config["patterns"] = json!(["ALPHA", "alpha"]);
+        config["syntax"] = json!("fixed");
+        assert_eq!(metadata(config), json!({"grouped":null, "legacy":word}));
     }
 
     #[test]
@@ -1280,7 +1275,7 @@ mod tests {
             metadata(config.clone()),
             json!({
                 "grouped": null,
-                "legacy": {"texts": ["Go"], "whole_word": true, "ignore_case": true}
+                "legacy": {"texts": ["go"], "whole_word": true, "ignore_case": true}
             })
         );
         config["syntax"] = json!("perl");

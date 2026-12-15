@@ -445,6 +445,16 @@
           }
         },
         {
+          "command": "LC_ALL=C.UTF-8 grep -rilwF -e NEEDLE -e needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/c\n",
+            "stderr": "",
+            "native_calls": ["stat /db", "search_files /db -iw needle"],
+            "backend_counts": {"search_files": 1, "search_hits": 1, "read": 0}
+          }
+        },
+        {
           "command": "rg -PSl kit /db",
           "expect": {
             "exit": 0,

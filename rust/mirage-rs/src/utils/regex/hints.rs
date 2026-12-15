@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use serde::Serialize;
@@ -5,8 +6,8 @@ use serde::Serialize;
 use super::class::word_char;
 use super::parse::{Ast, Unit};
 
-/// Whole literals for caseless UTF-8 grep. Fold ASCII as posix::required
-/// does before deduplication. The grouped index covers Unicode simple folds.
+/// Whole literals for caseless UTF-8 grep. The grouped index covers Unicode
+/// simple folds.
 pub(super) fn caseless_grep_literals(asts: &[Ast], word: bool) -> Option<SearchHints> {
     let texts = asts
         .iter()
@@ -22,7 +23,7 @@ pub(super) fn caseless_grep_literals(asts: &[Ast], word: bool) -> Option<SearchH
             units
                 .iter()
                 .map(|unit| match unit {
-                    Ast::Unit(Unit::Char(c)) => Some(c.to_ascii_lowercase()),
+                    Ast::Unit(Unit::Char(c)) => Some(*c),
                     _ => None,
                 })
                 .collect::<Option<String>>()
@@ -89,8 +90,15 @@ impl SearchHints {
             if text.len() < min_len || text.contains('\n') {
                 return None;
             }
-            if seen.insert(text) {
-                literals.push(text.to_owned());
+            // Match posix::required before deduplicating. Full Unicode
+            // lowercasing can change the set of simple case matches.
+            let term = if ignore_case && text.bytes().any(|b| b.is_ascii_uppercase()) {
+                Cow::Owned(text.to_ascii_lowercase())
+            } else {
+                Cow::Borrowed(text)
+            };
+            if seen.insert(term.clone()) {
+                literals.push(term.into_owned());
             }
         }
         (!literals.is_empty()).then_some(Self {
@@ -118,10 +126,7 @@ impl SearchHints {
                 (fixed || verbatim_regex(word))
                     && (!ignore_case
                         || (word.is_ascii()
-                            && !(unicode
-                                && word.bytes().any(|b| {
-                                    matches!(b.to_ascii_lowercase(), b'i' | b'k' | b's')
-                                }))))
+                            && !(unicode && word.bytes().any(|b| matches!(b, b'i' | b'k' | b's')))))
             })
             .then_some(words)
     }
