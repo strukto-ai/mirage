@@ -651,6 +651,225 @@
       ]
     },
     {
+      "id": "indexed_search_refuses_unindexed_directory_operands_without_listing",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "walk_limit": 0,
+            "search_limit": 4,
+            "decline_search": "/db/scan",
+            "files": {"one/a": "needle\n", "empty/b": "noise\n", "scan/c": "needle\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "rg ne /db/one /db/scan",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "rg: /db/one: stopped after 0 files (walk_limit); narrow the path\nrg: /db/scan: stopped after 0 files (walk_limit); narrow the path\n",
+            "backend_counts": {"search_files": 0, "read_tree": 0, "readdir": 0, "read": 0}
+          }
+        },
+        {
+          "command": "grep -rv --exclude='*' needle /db/scan /db/one",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "grep: /db/scan: stopped after 0 files (walk_limit); narrow the path\ngrep: /db/one: stopped after 0 files (walk_limit); narrow the path\n",
+            "backend_counts": {"search_files": 0, "read_tree": 0, "readdir": 0, "read": 0}
+          }
+        },
+        {
+          "command": "rg needle /db/one /db/scan",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/one/a:needle\n",
+            "stderr": "rg: /db/scan: stopped after 0 files (walk_limit); narrow the path\n",
+            "native_calls": [
+              "stat /db/one",
+              "stat /db/scan",
+              "search_files /db/one needle",
+              "search_files /db/scan needle",
+              "readdir /db"
+            ],
+            "backend_counts": {"search_hits": 1, "read": 0}
+          }
+        },
+        {
+          "command": "rg needle /db/scan /db/one",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/one/a:needle\n",
+            "stderr": "rg: /db/scan: stopped after 0 files (walk_limit); narrow the path\n",
+            "backend_counts": {"search_files": 2, "read_tree": 0, "read": 0}
+          }
+        },
+        {
+          "command": "grep -r needle /db/one /db/scan",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/one/a:needle\n",
+            "stderr": "grep: /db/scan: stopped after 0 files (walk_limit); narrow the path\n",
+            "backend_counts": {"search_files": 2, "read_tree": 0, "read": 0}
+          }
+        },
+        {
+          "command": "grep -r needle /db/scan /db/one",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/one/a:needle\n",
+            "stderr": "grep: /db/scan: stopped after 0 files (walk_limit); narrow the path\n",
+            "backend_counts": {"search_files": 2, "read_tree": 0, "read": 0}
+          }
+        },
+        {
+          "command": "rg -q needle /db/one /db/scan",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": "",
+            "backend_counts": {"read_tree": 0, "read": 0}
+          }
+        },
+        {
+          "command": "grep -rq needle /db/scan /db/one",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": "grep: /db/scan: stopped after 0 files (walk_limit); narrow the path\n",
+            "backend_counts": {"read_tree": 0, "read": 0}
+          }
+        },
+        {
+          "command": "rg ne /db/one/a /db/scan",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/one/a:needle\n",
+            "stderr": "rg: /db/scan: stopped after 0 files (walk_limit); narrow the path\n",
+            "backend_counts": {"read_tree": 0, "read": 1}
+          }
+        },
+        {
+          "command": "grep -r needle /db/empty /db/one",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/one/a:needle\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 2, "read_tree": 0, "read": 0}
+          }
+        },
+        {
+          "command": "grep -rc needle /db/empty /db/one",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/empty/b:0\n/db/one/a:1\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 2, "read_tree": 2, "read": 0}
+          }
+        },
+        {
+          "command": "rg needle /db/scan /db/scan/c",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/scan/c:needle\n/db/scan/c:needle\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "grep -r needle /db/scan/c /db/scan",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/scan/c:needle\n/db/scan/c:needle\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "rg --no-messages needle /db/scan /db/one",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/one/a:needle\n",
+            "stderr": "",
+            "backend_counts": {"read_tree": 0, "read": 0}
+          }
+        },
+        {
+          "command": "rg needle /db/scan /db/scan",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "rg: /db/scan: stopped after 0 files (walk_limit); narrow the path\n",
+            "backend_counts": {"search_files": 1, "read_tree": 0, "read": 0}
+          }
+        },
+        {
+          "command": "grep -r needle /db/scan /db/scan",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "grep: /db/scan: stopped after 0 files (walk_limit); narrow the path\ngrep: /db/scan: stopped after 0 files (walk_limit); narrow the path\n",
+            "backend_counts": {"search_files": 1, "read_tree": 0, "read": 0}
+          }
+        },
+        {
+          "command": "rg -q needle /db/scan /db/one",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": "rg: /db/scan: stopped after 0 files (walk_limit); narrow the path\n",
+            "backend_counts": {"read_tree": 0, "read": 0}
+          }
+        },
+        {
+          "command": "grep -rs needle /db/scan /db/one",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/one/a:needle\n",
+            "stderr": "",
+            "backend_counts": {"read_tree": 0, "read": 0}
+          }
+        },
+        {
+          "command": "rg -g '*.none' needle /db/scan /db/one",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "rg: /db/scan: stopped after 0 files (walk_limit); narrow the path\n",
+            "backend_counts": {"search_files": 2, "read_tree": 0, "read": 0}
+          }
+        },
+        {
+          "command": "rg needle /db /db/scan",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/one/a:needle\n/db/scan/c:needle\n/db/scan/c:needle\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 2, "search_hits": 2, "read": 0}
+          }
+        },
+        {
+          "command": "grep -r -m0 needle /db/scan /db/one",
+          "expect": {"exit": 1, "stdout": "", "stderr": "", "backend_counts": {"read": 0}}
+        },
+        {
+          "command": "rg -m0 needle /db/scan /db/one",
+          "expect": {"exit": 1, "stdout": "", "stderr": "", "backend_counts": {"read": 0}}
+        },
+        {
+          "command": "rg --max-depth 0 ne /db/one /db/scan",
+          "expect": {
+            "exit": 1,
+            "stdout": "",
+            "stderr": "",
+            "backend_counts": {"read_tree": 0, "read": 0}
+          }
+        }
+      ]
+    },
+    {
       "id": "indexed_parent_keeps_coverage_when_the_child_declines",
       "world": {
         "track_reads": true,

@@ -32,7 +32,16 @@ const grep: CommandFn = async (_accessor, paths, texts, ctx) => {
       ? Math.max(1, Math.min(1024, Math.floor(room / 4096)))
       : undefined,
   )
-  return grepGeneric('grep', resolved, texts, ctx, stat, readdir, search.read)
+  return grepGeneric(
+    'grep',
+    resolved,
+    texts,
+    ctx,
+    stat,
+    readdir,
+    search.read,
+    search.refusedOperands,
+  )
 }
 
 export const BUILDER: GenericCommand = {

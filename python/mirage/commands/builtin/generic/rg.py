@@ -679,6 +679,7 @@ async def rg_generic(
         Callable[..., Awaitable[FileStat]],
     ]
     | None = None,
+    refused_operands: frozenset[str] = frozenset(),
 ) -> tuple[ByteSource | None, IOResult]:
     """Run ripgrep-style fallback search over backend paths or stdin.
 
@@ -706,6 +707,8 @@ async def rg_generic(
         unbounded (tuple[Callable, Callable] | None): the walk to take
             when no ``--max-depth`` bounds it (one the mount answers
             whole), else ``readdir`` and ``stat``.
+        refused_operands (frozenset[str]): operands to refuse only if they
+            resolve to directories requiring a scan.
 
     Returns:
         tuple[ByteSource | None, IOResult]: Output stream and exit metadata.
@@ -806,6 +809,7 @@ async def rg_generic(
         ignore_reader(ctx.vfs, ctx.scope_root),
         notes,
         operand_readdir=operand_readdir,
+        refused_operands=refused_operands,
     )
     if f.sort not in (None, "none") and not (
         f.sort == "path" and not f.sort_reverse
@@ -1177,6 +1181,7 @@ async def haystacks(
     operand_readdir: Callable[[str], Awaitable[list[str]]] | None = None,
     visit: Callable[[int, str], bool] | None = None,
     operand_origin: Callable[[PathSpec], PathSpec | None] | None = None,
+    refused_operands: frozenset[str] = frozenset(),
 ) -> AsyncIterator[Haystack]:
     """Every input the line searches, in order: a stdin operand, a named
     file as itself whatever the filters say, and a directory walked.
@@ -1204,6 +1209,8 @@ async def haystacks(
             the walk applies mount boundaries. None uses ``rd``.
         visit (Callable | None): whether this operand's walk may enter a path.
         operand_origin (Callable | None): the operand before link resolution.
+        refused_operands (frozenset[str]): operands to refuse only if they
+            resolve to directories requiring a scan.
     """
     # ripgrep holds one path that is not a directory to one thread, as it
     # does -j1 and a sort; every other line runs its parallel walker.
@@ -1236,6 +1243,11 @@ async def haystacks(
             continue
         if not is_dir:
             yield Haystack(p.virtual, p.raw_path, known, p)
+            continue
+        if p.virtual in refused_operands:
+            if p.virtual not in stopped:
+                stopped.add(p.virtual)
+                warnings.append(f"rg: {WalkLimitError(p, 0)}")
             continue
         crosses = (
             None

@@ -465,13 +465,36 @@ def _search_scope(scope: PathSpec, links: LinkView | None) -> bool:
     )
 
 
-def _prunable_scopes(
-    dirs: list[PathSpec], links: LinkView | None, *, rg: bool
+def _index_only_operands(
+    paths: list[PathSpec], mounts: MountView | None
 ) -> set[str]:
-    """Choose directory roots whose listings belong to just one scope.
+    """Find operands with walking disabled and a configured search limit.
 
     Args:
-        dirs (list[PathSpec]): the directory operands.
+        paths (list[PathSpec]): resolved operands.
+        mounts (MountView | None): the limits of each operand's mount.
+    """
+    if (
+        mounts is None
+        or mounts.walk_limit is None
+        or mounts.search_limit is None
+    ):
+        return set()
+    return {
+        path.virtual
+        for path in paths
+        if mounts.walk_limit(path.virtual) == 0
+        and mounts.search_limit(path.virtual) is not None
+    }
+
+
+def _independent_scopes(
+    dirs: list[PathSpec], links: LinkView | None, *, rg: bool
+) -> set[str]:
+    """Choose explicit, unambiguous roots that do not overlap other operands.
+
+    Args:
+        dirs (list[PathSpec]): known or possible directory operands.
         links (LinkView | None): the namespace's symlink facts.
         rg (bool): whether to exclude rg's implicit cwd.
     """
@@ -735,6 +758,7 @@ class SearchInputs:
         None
     )
     listing: Callable[[PathSpec], list[str] | None] | None = None
+    refused_operands: frozenset[str] = frozenset()
 
     def walk(
         self, whole: bool, *, subtree_limit: int | None = None
@@ -823,26 +847,21 @@ async def search_inputs(
         and not grep.ignore_case
     )
     index_only = (
-        grouped
-        and walked
-        and len(paths) == 1
-        and mounts is not None
-        and mounts.search_limit is not None
-        and mounts.search_limit(paths[0].virtual) is not None
-        and mounts.walk_limit is not None
-        and mounts.walk_limit(paths[0].virtual) == 0
+        _index_only_operands(paths, mounts) if grouped and walked else set()
     )
     if terms is None and not fixed_tree and not index_only:
         return SearchInputs(files, read)
+    # Without a query the operand walk can classify directories itself.
+    probe_dirs = terms is not None or fixed_tree or len(paths) == 1
     dirs = (
         await _directories(files, paths)
-        if walked and (grouped or narrows)
+        if probe_dirs and walked and (grouped or narrows)
         else []
     )
     root = dirs[0] if len(paths) == 1 and dirs else None
     redirected = current_caller().output_file is not None
     prune_scopes = (
-        _prunable_scopes(dirs, links, rg=grep is None)
+        _independent_scopes(dirs, links, rg=grep is None)
         if not redirected and (grep is None or grep_tree)
         else set()
     )
@@ -874,15 +893,36 @@ async def search_inputs(
         )
 
     if (
-        index_only
-        and root is not None
+        root is not None
+        and root.virtual in index_only
         and tree_batch is None
         and legacy_tree is None
     ):
         raise UsageError(f"{name}: {WalkLimitError(root, 0)}")
 
-    budget = YieldBudget()
     named = {p.virtual for p in paths} - {p.virtual for p in dirs}
+    missed_scopes = [d for d in dirs if d.virtual not in batches]
+    misses = (
+        await ruled_out(files, ctx, missed_scopes, named, fallback)
+        if legacy_tree is None and narrows and fallback is not None
+        else None
+    )
+
+    refused_operands: frozenset[str] = frozenset()
+    if (
+        index_only
+        and legacy_tree is None
+        and misses is None
+        and f.max_count != 0
+        and (not isinstance(f, RgFlags) or f.max_depth != 0)
+    ):
+        # A named file can also be visited under a directory operand.
+        independent = _independent_scopes(paths, links, rg=grep is None)
+        refused_operands = frozenset(index_only & independent).difference(
+            batches
+        )
+
+    budget = YieldBudget()
     tree_batches = {
         scope: batch
         for scope, batch in batches.items()
@@ -914,18 +954,17 @@ async def search_inputs(
 
     pruned = listing if legacy_tree is not None or tree_batches else None
     if terms is None or legacy_tree is not None:
-        return SearchInputs(files, read, listing=pruned)
+        return SearchInputs(
+            files,
+            read,
+            listing=pruned,
+            refused_operands=refused_operands,
+        )
 
     drops_mark = isinstance(f, RgFlags) and f.encoding != "none"
     needs_size = isinstance(f, RgFlags) and f.max_filesize is not None
-    missed_scopes = [d for d in dirs if d.virtual not in batches]
-    misses = (
-        await ruled_out(files, ctx, missed_scopes, named, fallback)
-        if narrows and fallback is not None
-        else None
-    )
     if not batches and misses is None and not lines:
-        return SearchInputs(files, read)
+        return SearchInputs(files, read, refused_operands=refused_operands)
 
     covered = (
         mounts.searchable(dirs[0].virtual)
@@ -996,4 +1035,5 @@ async def search_inputs(
         candidate_reads(read, narrowed),
         retained_stat if batches else None,
         pruned,
+        refused_operands,
     )
