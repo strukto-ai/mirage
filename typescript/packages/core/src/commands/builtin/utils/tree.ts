@@ -340,8 +340,9 @@ async function level(
  * stats no child on its own either. A listing a limit cuts is read again
  * under the next one, as `readdir` would be. `whole` false reads levels only,
  * for a walk a depth bounds or a single listing. A serial depth-first walk
- * with a subtree limit keeps only complete, bounded batches and their ancestors. Mirrors Python's
- * `tree_walk`.
+ * with a subtree limit keeps only complete, bounded batches and their ancestors.
+ * `listingFor` can supply a listing after completed subtrees are released.
+ * A null result requests the ordinary walk. Mirrors Python's `tree_walk`.
  *
  * An answer from the tree resolves in a microtask, so the walk spends a
  * yield budget under `signal` (the line's abort and deadline) and stops once
@@ -354,8 +355,9 @@ export function treeWalk<D, S>(
   whole = true,
   signal?: AbortSignal,
   subtreeLimit?: number,
+  listingFor?: (path: PathSpec) => D | null,
 ): [WalkCall<D>, WalkCall<S>] {
-  if (readTree === undefined) return [readdir, stat]
+  if (readTree === undefined && listingFor === undefined) return [readdir, stat]
   const budget = new YieldBudget(signal)
   const roots = new Map<string, [Map<string, FileStat>, Map<string, string[]>]>()
   const levels = new Map<string, [Map<string, FileStat>, string[]] | null>()
@@ -387,8 +389,18 @@ export function treeWalk<D, S>(
       }
       if (last !== virtual) ancestors.push(virtual)
     }
+    if (listingFor !== undefined) {
+      const names = listingFor(path)
+      if (names !== null) return names
+    }
     let hit = answerable(path) ? covering(virtual) : null
-    if (hit === null && whole && !asked.has(virtual) && path.pattern === null) {
+    if (
+      readTree !== undefined &&
+      hit === null &&
+      whole &&
+      !asked.has(virtual) &&
+      path.pattern === null
+    ) {
       asked.add(virtual)
       let found: Map<string, FileStat> | null
       try {
@@ -413,7 +425,7 @@ export function treeWalk<D, S>(
         const base = rstripSlash(root) + '/'
         return listing.map((name) => base + name) as D
       }
-    } else if (answerable(path) && path.pattern === null) {
+    } else if (readTree !== undefined && answerable(path) && path.pattern === null) {
       if (limit !== undefined || !levels.has(virtual)) {
         levels.set(virtual, await level(readTree, path, limit))
       }

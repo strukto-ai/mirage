@@ -21,7 +21,7 @@ import { byteView, utf8Locale } from '../../../shell/bytes.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { bomOf } from '../../../utils/encoding.ts'
 import { BINARY_EXTENSIONS, getExtension } from '../../../utils/filetype.ts'
-import { CycleError, globPrefixMatch } from '../../../utils/path.ts'
+import { CycleError, globPrefixMatch, parent } from '../../../utils/path.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
@@ -393,6 +393,32 @@ function searchScope(scope: PathSpec, links: LinkView | undefined): boolean {
   )
 }
 
+/** Choose directory roots whose listings belong to just one scope. */
+function prunableScopes(
+  dirs: readonly PathSpec[],
+  links: LinkView | undefined,
+  rg: boolean,
+): Set<string> {
+  const scopes = new Set(dirs.map((dir) => dir.virtual))
+  const eligible = new Set(scopes)
+  for (const dir of dirs) {
+    if (!searchScope(dir, links) || (rg && isImplicitCwd(dir))) eligible.delete(dir.virtual)
+
+    // A listing has no originating operand. Keep overlapping roots on
+    // the ordinary walk so one answer cannot hide another scope.
+    let ancestor = dir.virtual
+    while (ancestor !== '/') {
+      ancestor = parent(ancestor)
+      if (scopes.has(ancestor)) {
+        eligible.delete(ancestor)
+        eligible.delete(dir.virtual)
+        break
+      }
+    }
+  }
+  return eligible
+}
+
 function pruneGrep(flags: GrepFlags): boolean {
   return (
     flags.recursive &&
@@ -428,7 +454,7 @@ async function legacyTree(
   return hits === null
     ? null
     : candidateTree(
-        root,
+        root.virtual,
         hits.map((hit) => hit.virtual),
         links,
       )
@@ -436,22 +462,22 @@ async function legacyTree(
 
 /** Name the candidate files and the directories that lead to them. */
 function candidateTree(
-  root: PathSpec,
+  root: string,
   hits: Iterable<string>,
   links: LinkView | undefined,
 ): Map<string, string[]> | null {
-  const base = rstripSlash(root.virtual) || '/'
+  const base = rstripSlash(root) || '/'
   const prefix = rstripSlash(base) + '/'
   const tree = new Map<string, Set<string>>()
   for (let child of hits) {
     if (!child.startsWith(prefix) || linked(links, child)) return null
     while (child !== base) {
-      const parent = child.slice(0, child.lastIndexOf('/')) || '/'
-      const siblings = tree.get(parent) ?? new Set<string>()
+      const folder = parent(child)
+      const siblings = tree.get(folder) ?? new Set<string>()
       if (siblings.has(child)) break
       siblings.add(child)
-      tree.set(parent, siblings)
-      child = parent
+      tree.set(folder, siblings)
+      child = folder
     }
   }
   return new Map([...tree].map(([dir, children]) => [dir, [...children].sort(compareCodePoints)]))
@@ -479,7 +505,7 @@ async function searchBatches(
   dirs: readonly PathSpec[],
   links: LinkView | undefined,
   terms: SearchTerms,
-  options: { prune: boolean; redirected: boolean },
+  options: { pruneScopes: ReadonlySet<string>; redirected: boolean },
 ): Promise<Map<string, FileBatch>> {
   const scopes = new Map(dirs.filter((d) => searchScope(d, links)).map((d) => [d.virtual, d]))
   const batches = new Map<string, FileBatch>()
@@ -492,7 +518,7 @@ async function searchBatches(
       whole_word: terms.wholeWord,
       ignore_case: terms.ignoreCase,
       inline_bytes: allowance,
-      prune: options.prune && !terms.readsBinary,
+      prune: options.pruneScopes.has(scope.virtual) && !terms.readsBinary,
     })
     if (batch !== null) batches.set(scope.virtual, batch)
   }
@@ -590,7 +616,7 @@ class SearchInputs {
     private readonly files: CommandFiles,
     readonly read: ReadStreamFn,
     private readonly retainedStat?: (path: PathSpec) => Promise<FileStat | null>,
-    private readonly listing?: (path: PathSpec) => Promise<string[] | null>,
+    private readonly listing?: (path: PathSpec) => string[] | null,
   ) {}
 
   walk(whole: boolean, subtreeLimit?: number): [WalkCall<string[]>, WalkCall<FileStat>] {
@@ -601,10 +627,11 @@ class SearchInputs {
       whole,
       this.files.signal,
       subtreeLimit,
+      this.listing,
     )
-    const { listing, retainedStat } = this
+    const { retainedStat } = this
     return [
-      listing === undefined ? readdir : async (path) => (await listing(path)) ?? readdir(path),
+      readdir,
       retainedStat === undefined ? stat : async (path) => (await retainedStat(path)) ?? stat(path),
     ]
   }
@@ -613,7 +640,7 @@ class SearchInputs {
 /**
  * Bind grep's or rg's walker and matcher to one search of each scope.
  * A grouped answer can supply contents and stat rows through the dispatcher.
- * A complete tree answer can also replace the listings for one operand.
+ * A complete tree answer can also replace listings within its scope.
  * Otherwise the normal walk still visits directories and applies its filters.
  * A declined grouped query leaves the scope to the existing search hooks.
  */
@@ -683,39 +710,61 @@ export async function searchInputs(
   const dirs = walked && (grouped || narrows) ? await directories(files, paths) : []
   const root = paths.length === 1 ? dirs[0] : undefined
   const redirected = currentCaller().outputFile !== null
-  const explicitTree = root !== undefined && searchScope(root, links) && !redirected
-  const prune = explicitTree && (grepTree || (grep === null && !isImplicitCwd(root)))
+  const pruneScopes =
+    !redirected && (grep === null || grepTree)
+      ? prunableScopes(dirs, links, grep === null)
+      : new Set<string>()
   const batches =
     grouped && terms !== null
-      ? await searchBatches(files, dirs, links, terms, { prune, redirected })
+      ? await searchBatches(files, dirs, links, terms, { pruneScopes, redirected })
       : new Map<string, FileBatch>()
 
-  let tree: Map<string, string[]> | null = null
   const treeBatch = root === undefined ? undefined : batches.get(root.virtual)
-  if (root !== undefined && explicitTree) {
-    if (treeBatch?.coversTree === true) tree = candidateTree(root, treeBatch.paths, links)
-    else if (treeBatch === undefined && legacy && grep !== null && grepTree)
-      tree = await legacyTree(files, root, grep, fl, texts, terms, links)
-  }
+  const legacyListing =
+    root !== undefined &&
+    treeBatch === undefined &&
+    pruneScopes.has(root.virtual) &&
+    legacy &&
+    grep !== null &&
+    grepTree
+      ? await legacyTree(files, root, grep, fl, texts, terms, links)
+      : null
 
-  if (indexOnly && root !== undefined && treeBatch === undefined && tree === null)
+  if (indexOnly && root !== undefined && treeBatch === undefined && legacyListing === null)
     throw new UsageError(`${name}: ${new WalkLimitError(root, 0).message}`)
 
   const budget = new YieldBudget(files.signal)
-  const listing = async (path: PathSpec): Promise<string[] | null> => {
-    const suspension = budget.run()
-    if (suspension !== undefined) await suspension
-    if (tree === null || treeBatch?.coversTree === false) return null
-    return tree.get(path.virtual) ?? []
+  const dirNames = new Set(dirs.map((p) => p.virtual))
+  const named = new Set(paths.map((p) => p.virtual).filter((v) => !dirNames.has(v)))
+  const treeBatches = new Map(
+    [...batches].filter(([scope, batch]) => pruneScopes.has(scope) && batch.coversTree),
+  )
+  let cachedScope: string | undefined
+  let cachedTree: Map<string, string[]> | null = null
+  const listing = (path: PathSpec): string[] | null => {
+    if (legacyListing !== null) return legacyListing.get(path.virtual) ?? []
+    let scope = path.virtual
+    while (scope !== '/' && !treeBatches.has(scope)) scope = parent(scope)
+    const batch = treeBatches.get(scope)
+    if (batch === undefined || named.has(path.virtual) || !batch.coversTree) {
+      cachedScope = undefined
+      cachedTree = null
+      return null
+    }
+    if (cachedScope !== scope) {
+      // Release the previous listings before building the next tree.
+      cachedTree = null
+      cachedScope = scope
+      cachedTree = candidateTree(scope, batch.paths, links)
+    }
+    return cachedTree === null ? null : (cachedTree.get(path.virtual) ?? [])
   }
-  const pruned = tree === null ? undefined : listing
-  if (terms === null || (tree !== null && treeBatch === undefined))
+  const pruned = legacyListing !== null || treeBatches.size > 0 ? listing : undefined
+  if (terms === null || legacyListing !== null)
     return new SearchInputs(files, stream, undefined, pruned)
 
   const asked = terms
   const dropsMark = rg !== null && rg.encoding !== 'none'
-  const dirNames = new Set(dirs.map((p) => p.virtual))
-  const named = new Set(paths.map((p) => p.virtual).filter((v) => !dirNames.has(v)))
   const missedScopes = dirs.filter((d) => !batches.has(d.virtual))
   const misses =
     narrows && fallback !== null ? await ruledOut(files, ctx, missedScopes, named, fallback) : null

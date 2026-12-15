@@ -564,6 +564,128 @@
       ]
     },
     {
+      "id": "indexed_search_walks_only_siblings_that_decline",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "decline_search": "/db/scan",
+            "files": {
+              "one/a": "needle\n",
+              "one/b": "noise\n",
+              "one-more/c": "needle\n",
+              "empty/d": "noise\n",
+              "scan/e": "needle\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "rg needle /db/one-more /db/one",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/one-more/c:needle\n/db/one/a:needle\n",
+            "stderr": "",
+            "native_calls": [
+              "stat /db/one-more",
+              "stat /db/one",
+              "search_files /db/one-more needle",
+              "search_files /db/one needle",
+              "readdir /db",
+              "readdir /db"
+            ],
+            "backend_counts": {"search_files": 2, "search_hits": 2, "read_tree": 0, "tree_entries": 0, "read": 0}
+          }
+        },
+        {
+          "command": "grep -r needle /db/empty /db/one",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/one/a:needle\n",
+            "stderr": "",
+            "native_calls": [
+              "stat /db/empty",
+              "stat /db/one",
+              "search_files /db/empty needle",
+              "search_files /db/one needle"
+            ],
+            "backend_counts": {"search_files": 2, "search_hits": 1, "read_tree": 0, "tree_entries": 0, "read": 0}
+          }
+        },
+        {
+          "command": "rg needle /db/scan /db/one",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/scan/e:needle\n/db/one/a:needle\n",
+            "stderr": "",
+            "native_calls": [
+              "stat /db/scan",
+              "stat /db/one",
+              "search_files /db/scan needle",
+              "search_files /db/one needle",
+              "readdir /db",
+              "read_tree /db/scan",
+              "readdir /db"
+            ],
+            "backend_counts": {"search_files": 2, "search_hits": 1, "read_tree": 1, "tree_entries": 1, "read": 1}
+          }
+        },
+        {
+          "command": "grep -r needle /db/one-more /db/scan",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/one-more/c:needle\n/db/scan/e:needle\n",
+            "stderr": "",
+            "native_calls": [
+              "stat /db/one-more",
+              "stat /db/scan",
+              "search_files /db/one-more needle",
+              "search_files /db/scan needle",
+              "read_tree /db/scan"
+            ],
+            "backend_counts": {"search_files": 2, "search_hits": 1, "read_tree": 1, "tree_entries": 1, "read": 1}
+          }
+        }
+      ]
+    },
+    {
+      "id": "indexed_parent_keeps_coverage_when_the_child_declines",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "decline_search": "/db/child",
+            "walk_limit": 1,
+            "search_limit": 4,
+            "files": {"child/a": "needle\n", "child/b": "noise\n", "other/c": "needle\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -r needle /db /db/child",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/child/a:needle\n/db/other/c:needle\n/db/child/a:needle\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 2, "search_hits": 2, "read": 0}
+          }
+        },
+        {
+          "command": "rg needle /db/child /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/child/a:needle\n/db/child/a:needle\n/db/other/c:needle\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 2, "search_hits": 2, "read": 0}
+          }
+        }
+      ]
+    },
+    {
       "id": "grouped_search_filters_candidates_before_output",
       "world": {
         "mounts": {
@@ -648,7 +770,7 @@
             "exit": 0,
             "stdout": "/db/a.txt\n/db/b.log\n/db/a.txt\n/db/b.log\n",
             "stderr": "",
-            "backend_counts": {"search_files": 1, "search_hits": 2, "read_tree": 1, "read": 0}
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read_tree": 0, "read": 0}
           }
         },
         {

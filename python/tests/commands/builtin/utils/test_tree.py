@@ -111,6 +111,29 @@ async def test_a_depth_first_walk_releases_only_completed_directories():
 
 
 @pytest.mark.asyncio
+async def test_supplied_listing_releases_the_previous_subtree():
+    mount = _Mount(level={"file": FileStat(name="file", type=FILE)})
+    supplied: dict[str, list[str]] = {"/m/indexed": []}
+
+    def listing_for(path: PathSpec) -> list[str] | None:
+        return supplied.get(path.virtual)
+
+    readdir, stat = tree_walk(
+        mount.read_tree,
+        mount.readdir,
+        mount.stat,
+        False,
+        subtree_limit=2,
+        listing_for=listing_for,
+    )
+    assert await readdir(PathSpec.from_str_path("/m/scan")) == ["/m/scan/file"]
+    assert await readdir(PathSpec.from_str_path("/m/indexed")) == []
+    await stat(PathSpec.from_str_path("/m/scan/file"))
+    assert mount.levels == ["/m/scan"]
+    assert mount.calls == ["stat /m/scan/file"]
+
+
+@pytest.mark.asyncio
 async def test_one_answer_lists_and_stats_the_whole_walk():
     mount = _Mount(_found())
     readdir, stat = _walk(mount)

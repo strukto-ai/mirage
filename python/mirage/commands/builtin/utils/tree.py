@@ -428,6 +428,7 @@ def tree_walk(
     whole: bool = True,
     *,
     subtree_limit: int | None = None,
+    listing_for: Callable[[PathSpec], list[str] | None] | None = None,
 ) -> tuple[WalkCall, WalkCall]:
     """A walk's ``readdir`` and ``stat``, answered from the mount's
     ``read_tree``.
@@ -463,8 +464,10 @@ def tree_walk(
             time, for a walk a depth bounds or a single listing.
         subtree_limit (int | None): batch size for a serial depth-first walk
             that releases completed subtrees.
+        listing_for (Callable | None): supply a listing after completed
+            subtrees are released. None requests the ordinary walk.
     """
-    if read_tree is None:
+    if read_tree is None and listing_for is None:
         return readdir, stat
     roots: dict[str, tuple[dict[str, FileStat], dict[str, list[str]]]] = {}
     levels: dict[str, tuple[dict[str, FileStat], list[str]] | None] = {}
@@ -498,8 +501,18 @@ def tree_walk(
                 asked.discard(done)
             if not ancestors or ancestors[-1] != virtual:
                 ancestors.append(virtual)
+        if listing_for is not None:
+            names = listing_for(path)
+            if names is not None:
+                return names
         hit = covering(virtual) if _answerable(path) else None
-        if hit is None and whole and virtual not in asked and not path.pattern:
+        if (
+            read_tree is not None
+            and hit is None
+            and whole
+            and virtual not in asked
+            and not path.pattern
+        ):
             asked.add(virtual)
             bound = (
                 limit
@@ -529,7 +542,7 @@ def tree_walk(
             if listing is not None:
                 base = root.rstrip("/") + "/"
                 return [base + name for name in listing]
-        elif _answerable(path) and not path.pattern:
+        elif read_tree is not None and _answerable(path) and not path.pattern:
             if limit is not None or virtual not in levels:
                 levels[virtual] = await _level(read_tree, path, limit)
             level = levels[virtual]
