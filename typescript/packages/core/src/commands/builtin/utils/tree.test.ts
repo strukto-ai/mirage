@@ -350,6 +350,29 @@ describe('WalkBudget', () => {
     expect(budget.stopped).toEqual([`/m: ${stop(2)}`])
   })
 
+  it('shares indexed charges only within the same mount', () => {
+    const root = at('/db')
+    const one = at('/db/one')
+    const two = at('/db/two')
+    const nested = at('/db/nested')
+    const budget = new WalkBudget(root, limits({ '/db/': 1, '/db/nested/': 1 }))
+    budget.chargeRead(one.virtual, one, 2, 0, false, true)
+    budget.chargeRead(two.virtual, two, 2, 0, false, true)
+    const message = '/db: stopped after 2 files (search_limit); narrow the path'
+    for (let i = 0; i < 2; i++) {
+      expect(() => {
+        budget.chargeRead(two.virtual, two, 2, 1, false, true)
+      }).toThrow(message)
+    }
+    expect(budget.stopped).toEqual([message])
+    expect(budget.stoppedAt(root.virtual)).toBe(false)
+    expect(budget.fileCharge('/db/file').chargeHandler(1)).toBe(true)
+    budget.chargeRead(nested.virtual, nested, 1, 0, false, true)
+    expect(() => {
+      budget.chargeRead(nested.virtual, nested, 1, 1, false, true)
+    }).toThrow('/db/nested: stopped after 1 files (search_limit); narrow the path')
+  })
+
   it('preserves a stricter native scope limit', () => {
     const budget = new WalkBudget(at('/m/d'), limits({ '/m/': 2 }))
     const scope = at('/m/d/native')

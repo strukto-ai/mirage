@@ -152,10 +152,11 @@ export class GlobLimitError extends Error {
 // Mirrors Python's mirage.errors.types.WalkLimitError.
 export class WalkLimitError extends Error {
   readonly directory: PathSpec
-  constructor(directory: PathSpec, limit: number) {
+  constructor(directory: PathSpec, limit: number, indexed = false) {
+    const bound = indexed ? 'search_limit' : 'walk_limit'
     super(
       `${directory.rawPath === '' ? '.' : directory.rawPath}: stopped after ${String(limit)} files ` +
-        '(walk_limit); narrow the path',
+        `(${bound}); narrow the path`,
     )
     this.name = 'WalkLimitError'
     this.directory = directory

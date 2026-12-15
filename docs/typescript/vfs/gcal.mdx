@@ -151,7 +151,7 @@ const ws = new Workspace({ '/gcal': gcal }, { mode: MountMode.READ })
 Google Calendar answers these commands through its own API, so fewer files
 are read. See [Integration](/home/integration/overview).
 
-- `grep -r` and `rg` with `-w`: Calendar's event search names the event files
+- `grep -r` and `rg` with `-w` or `-x`: Calendar's event search names the event files
   to read, together with the text the listing keeps, so no match is missed.
   Every file is read when the search fails or finds nothing, and files other
   than events (`calendar.json`) are always read. `walkLimit: -1` in the
@@ -213,7 +213,7 @@ if `gws` is installed.
 
     | Path | Supported |
     | --- | --- |
-    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest), and `rm` and `unlink`. `grep -r` and `rg` with `-w` ask `gcal` which files may match. |
+    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest), and `rm` and `unlink`. `grep -r` and `rg` with `-w` or `-x` ask `gcal` which files may match. |
 
     **Limitations of Unix Commands for VFS**
 
@@ -221,7 +221,7 @@ if `gws` is installed.
 
     | Path | Limitations |
     | --- | --- |
-    | `/<path>` | Not supported: `>`, `>>`, `tee`, `tee -a`, `touch` of a new file, `cp`, `cp -r`, `mkdir`, `mv`, `rm -r`, `rmdir`, `truncate`, `sed -i`. Without `-w`, `grep -r` and `rg` read every file. `gcal` answers only for `*/*/*.gcal.json`; `grep -r` and `rg` read every other file. `grep -r`, `find` and `du` stop after 1000 files; a glob matching more, `tar -c`, `cp -r` and `rm -r` are refused. |
+    | `/<path>` | Not supported: `>`, `>>`, `tee`, `tee -a`, `touch` of a new file, `cp`, `cp -r`, `mkdir`, `mv`, `rm -r`, `rmdir`, `truncate`, `sed -i`. For substring searches, `grep -r` and `rg` read every file. `gcal` answers only for `*/*/*.gcal.json`; `grep -r` and `rg` read every other file. `grep -r`, `find` and `du` stop after 1000 files; a glob matching more, `tar -c`, `cp -r` and `rm -r` are refused. |
 
     Run `man <cmd>` or `<cmd> --help` for one command's usage.
   </Tab>
@@ -275,7 +275,7 @@ if `gws` is installed.
 
     | Path | Supported |
     | --- | --- |
-    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest), and `rm` and `unlink`. `grep -r` and `rg` with `-w` ask `gcal` which files may match. |
+    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest), and `rm` and `unlink`. `grep -r` and `rg` with `-w` or `-x` ask `gcal` which files may match. |
 
     ## Limitations of Unix Commands for VFS
 
@@ -283,7 +283,7 @@ if `gws` is installed.
 
     | Path | Limitations |
     | --- | --- |
-    | `/<path>` | Not supported: `>`, `>>`, `tee`, `tee -a`, `touch` of a new file, `cp`, `cp -r`, `mkdir`, `mv`, `rm -r`, `rmdir`, `truncate`, `sed -i`. Without `-w`, `grep -r` and `rg` read every file. `gcal` answers only for `*/*/*.gcal.json`; `grep -r` and `rg` read every other file. `grep -r`, `find` and `du` stop after 1000 files; a glob matching more, `tar -c`, `cp -r` and `rm -r` are refused. |
+    | `/<path>` | Not supported: `>`, `>>`, `tee`, `tee -a`, `touch` of a new file, `cp`, `cp -r`, `mkdir`, `mv`, `rm -r`, `rmdir`, `truncate`, `sed -i`. For substring searches, `grep -r` and `rg` read every file. `gcal` answers only for `*/*/*.gcal.json`; `grep -r` and `rg` read every other file. `grep -r`, `find` and `du` stop after 1000 files; a glob matching more, `tar -c`, `cp -r` and `rm -r` are refused. |
 
     Run `man <cmd>` or `<cmd> --help` for one command's usage.
     ````

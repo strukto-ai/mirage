@@ -80,6 +80,7 @@ HELD_DECLINED_OPS = READ_SHORTCUT_OPS | {
     "read_tree",
     "search",
     "files_containing",
+    "search_files",
 }
 
 # Backend mutations that run the dispatcher's post-write bookkeeping:
@@ -154,7 +155,9 @@ NATIVE_WALK_OPS = SUBTREE_OPS - {"rename"} | COPY_OPS
 # hide the dispatcher drops each hidden entry from the answer instead of
 # declining, which leaves what the walk would see, since a hidden path
 # reads as absent everywhere.
-HIDE_FILTERED_OPS = frozenset({"read_tree", "search", "files_containing"})
+HIDE_FILTERED_OPS = frozenset(
+    {"read_tree", "search", "files_containing", "search_files"}
+)
 
 # Ops that open the regular file they name with O_CREAT, which answers
 # a slash-terminated name (`x/`, `x/./`, only ever a directory) with

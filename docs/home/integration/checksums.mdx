@@ -1,91 +1,107 @@
 ---
-title: "Serve md5sum and sha256sum from Stored Hashes"
-sidebarTitle: "Checksums"
-description: "Let a VFS answer md5sum, sha256sum, b2sum and cksum -a from a hash the service already stores, without reading the file."
+title: Reuse a stored checksum
+sidebarTitle: Checksums
+description: Read a digest from metadata without downloading the file.
+mode: wide
 icon: fingerprint
 ---
 
-Checksums lets a VFS answer hash commands from a hash its service already
-stores, without reading the file.
-[Built-in VFSs](/home/integration/overview#checksums) lists which VFSs support
-it.
+## `checksum`
 
-## VFS and Checksums Integration
+`sha256sum /notes/a.txt` calls `checksum(path, "sha256")`.
+Return the lowercase hex digest of the bytes `read(path)` provides.
 
-A VFS overrides `checksum` when its service stores hashes. It returns `None`
-(TypeScript: `null`) when it has no stored hash, and Mirage reads and hashes
-the file instead. The example extends `NotesVFS` from
-[Adding a New VFS](/home/setup/vfs/new#write-one), mounted at `/notes`.
+<Accordion title="Run the example">
+  This example stores the hash when it creates the file. Refresh it on writes.
 
-### `checksum`
+  <Tabs>
+    <Tab title="Python" icon="/images/python-logo.svg">
+      ```python checksums.py
+      import asyncio
+      from hashlib import sha256
 
-The stored hash of one file.
-
-**Commands:** `md5sum`, `md5`, `sha1sum`, `sha224sum`, `sha256sum`,
-`sha384sum`, `sha512sum`, `b2sum`, and `cksum -a` naming one of those
-hashes in hex. With `-c`, which checks the hashes listed in a file, they
-read the files without asking.
-
-<ParamField body="path" type="PathSpec" required>
-The file, on this mount.
-</ParamField>
-
-<ParamField body="algorithm" type="str" required>
-The hash to return: `md5`, `sha1`, `sha224`, `sha256`, `sha384`, `sha512`, `blake2b`, or `blake2b-N` for BLAKE2b at N bits.
-</ParamField>
-
-**Examples:**
-
-| Command | `path` | `algorithm` |
-| --- | --- | --- |
-| `md5sum /notes/hello.txt` | `/notes/hello.txt` | `md5` |
-| `sha256sum /notes/hello.txt` | `/notes/hello.txt` | `sha256` |
-| `b2sum /notes/hello.txt` | `/notes/hello.txt` | `blake2b` |
-| `b2sum -l 256 /notes/hello.txt` | `/notes/hello.txt` | `blake2b-256` |
-| `cksum -a sha1 /notes/hello.txt` | `/notes/hello.txt` | `sha1` |
-
-<ResponseField name="returns" type="str | None">
-
-| Return | What happens |
-| --- | --- |
-| The lowercase hex hash of exactly the bytes a read returns | The command prints it, and the file is not read. |
-| `None` | The file is read and hashed. |
-
-</ResponseField>
-
-<Tabs>
-  <Tab title="Python" icon="/images/python-logo.svg">
-    ```python
-    import hashlib
-
-    from mirage import PathSpec
-
-    from notes import NotesVFS
+      from mirage import PathSpec, RAMVFS, Workspace
 
 
-    class HashedNotesVFS(NotesVFS):
-        async def checksum(self, path: PathSpec, algorithm: str) -> str | None:
-            if algorithm != "md5":
-                return None
-            return hashlib.md5(self.page(path).encode()).hexdigest()
-    ```
-  </Tab>
-  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
-    ```typescript
-    import { createHash } from 'node:crypto'
-    import type { PathSpec } from '@struktoai/mirage-node'
-    import { NotesVFS } from './notes.ts'
+      class Notes(RAMVFS):
+          def __init__(self):
+              super().__init__()
+              self.hashes = {}
 
-    export class HashedNotesVFS extends NotesVFS {
-      override async checksum(path: PathSpec, algorithm: string): Promise<string | null> {
-        if (algorithm !== 'md5') return null
-        return createHash('md5').update(this.page(path)).digest('hex')
+          async def checksum(self, path, algorithm):
+              if algorithm == "sha256" and path.vfs_path in self.hashes:
+                  print("Using stored SHA-256")
+                  return self.hashes[path.vfs_path]
+              return None
+
+
+      async def main():
+          notes = Notes()
+          path = PathSpec.from_str_path("/a.txt")
+          data = b"abc"
+          await notes.write(path, data)
+          notes.hashes[path.vfs_path] = sha256(data).hexdigest()
+          ws = Workspace({"/notes": notes})
+          try:
+              result = await ws.shell("sha256sum /notes/a.txt")
+              print(await result.stdout_str(), end="")
+          finally:
+              await ws.close()
+
+
+      asyncio.run(main())
+      ```
+    </Tab>
+    <Tab title="TypeScript" icon="/images/typescript-logo.svg">
+      ```typescript checksums.ts
+      import { createHash } from 'node:crypto'
+      import { PathSpec, RAMVFS, Workspace } from '@struktoai/mirage-node'
+
+      class Notes extends RAMVFS {
+        readonly hashes = new Map<string, string>()
+
+        override async checksum(path: PathSpec, algorithm: string) {
+          const digest = this.hashes.get(path.vfsPath)
+          if (algorithm !== 'sha256' || !digest) return null
+          console.log('Using stored SHA-256')
+          return digest
+        }
       }
-    }
-    ```
-  </Tab>
-</Tabs>
 
-A real service returns the hash it stores. This example computes MD5 and
-leaves the others to Mirage, so `md5sum /notes/hello.txt` reads nothing, and
-`sha256sum /notes/hello.txt` still reads the page.
+      const notes = new Notes()
+      const path = PathSpec.fromStrPath('/a.txt')
+      const data = new TextEncoder().encode('abc')
+      await notes.write(path, data)
+      notes.hashes.set(path.vfsPath, createHash('sha256').update(data).digest('hex'))
+      const ws = new Workspace({ '/notes': notes })
+      try {
+        const result = await ws.shell("sha256sum /notes/a.txt")
+        process.stdout.write(result.stdoutText)
+      } finally {
+        await ws.close()
+      }
+      ```
+    </Tab>
+  </Tabs>
+
+  ```text Output
+  Using stored SHA-256
+  ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  /notes/a.txt
+  ```
+</Accordion>
+
+Return `None` (`null`) for missing or mismatched digests, such as a
+multipart S3 ETag. Mirage then hashes the file itself. Verification
+with `-c` and `cksum --raw` or `--base64` require file reads.
+
+## Algorithm names
+
+| Command | `algorithm` |
+| --- | --- |
+| `md5sum`, `md5` | `md5` |
+| `sha1sum`, `cksum -a sha1` | `sha1` |
+| `sha224sum` through `sha512sum` | `sha224`, `sha256`, `sha384`, `sha512` |
+| `b2sum`, `b2sum -l 256` | `blake2b`, `blake2b-256` |
+
+`cksum -a` can request any of these digests in hex. For BLAKE2b with
+`-l N`, the suffix is the length in bits.

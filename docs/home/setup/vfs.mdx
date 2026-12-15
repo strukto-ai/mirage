@@ -77,8 +77,8 @@ grep -rw refund /slack/channels/
 
 - Each channel and DM has one folder per day for the last 90 days, one
   message per line. A name ends with its Slack ID after `__`.
-- `grep -w` with a `search_token` asks Slack's search which days match and
-  reads only those. Without them, `grep` reads the files.
+- With a `search_token`, `grep -w` can ask Slack which days match.
+  [Compare commands and flags by service](/home/integration/overview).
 
 ## Supported VFS
 

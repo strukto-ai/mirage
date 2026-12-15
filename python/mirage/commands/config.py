@@ -36,8 +36,8 @@ from mirage.utils.ids import IdSource, SystemIdSource
 from mirage.view.types import SessionView
 from mirage.workspace.files import Files
 
-WalkCharge = Callable[[PathSpec, int, int], None]
-WalkScopeCharge = Callable[[PathSpec, int, int, bool], None]
+WalkCharge = Callable[[PathSpec, int, int, bool], None]
+WalkScopeCharge = Callable[[PathSpec, int, int, bool, bool], None]
 
 
 @dataclass(frozen=True, slots=True)

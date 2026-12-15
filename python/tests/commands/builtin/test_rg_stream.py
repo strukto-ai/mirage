@@ -22,6 +22,7 @@ from mirage.commands.builtin.rg_stream import (
     OUTPUT_BYTES,
     SearchHints,
     compiled_terms,
+    grouped_literals,
     open_rg,
     stream_haystack,
 )
@@ -53,6 +54,24 @@ def test_compiled_terms_describe_safe_backend_candidates(
 ) -> None:
     program = open_rg(pattern, False, _flags(**flags))
     assert compiled_terms(program).terms == want
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    ["query|", "query|ab", "query|a.*b", r"query\|other", "(?i)query"],
+)
+def test_grouped_literals_reject_incomplete_alternatives(pattern: str) -> None:
+    assert grouped_literals(pattern, _flags(ignore_case=True)) is None
+
+
+@pytest.mark.parametrize(
+    "pattern,folds", [("needles", True), ("Needles", False)]
+)
+def test_grouped_literals_follow_smart_case(pattern: str, folds: bool) -> None:
+    flags = _flags(smart_case=True, word_regexp=True)
+    assert grouped_literals(pattern, flags) == SearchHints(
+        [pattern], True, folds
+    )
 
 
 def test_invalid_native_pattern_is_a_usage_error() -> None:

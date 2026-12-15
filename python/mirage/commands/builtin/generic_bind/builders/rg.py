@@ -17,8 +17,7 @@ from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic.rg import facts, rg_generic
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
-from mirage.commands.builtin.generic_bind.search import search_reads
-from mirage.commands.builtin.utils.tree import tree_walk
+from mirage.commands.builtin.generic_bind.search import search_inputs
 from mirage.commands.config import Context
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -33,24 +32,17 @@ async def rg(
     files = command_files(ctx, paths)
     if paths:
         paths = await files.resolve_glob(paths)
-    read = await search_reads(files, "rg", paths, texts, ctx)
-    readdir, stat = tree_walk(
-        files.read_tree, files.readdir, files.stat, False
-    )
+    search = await search_inputs(files, "rg", paths, texts, ctx)
+    readdir, stat = search.walk(False)
     return await rg_generic(
         paths,
         texts,
         ctx,
         readdir=readdir,
         stat=stat,
-        read=read,
+        read=search.read,
         stdin=ctx.stdin,
-        unbounded=tree_walk(
-            files.read_tree,
-            files.readdir,
-            files.stat,
-            files.answers("read_tree"),
-        ),
+        unbounded=search.walk(files.answers("read_tree")),
     )
 
 

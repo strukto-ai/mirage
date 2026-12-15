@@ -670,6 +670,7 @@ export class Policies {
   private readonly mode: Policy = new MountModePolicy()
   private placement: Policy | null = null
   private wanted: ReadonlySet<PolicyMethod> = new Set()
+  private policyGeneration = 0
   private orders = new Map<string, readonly number[]>()
   decisions: Decisions = new Decisions()
   views:
@@ -773,7 +774,13 @@ export class Policies {
     return false
   }
 
+  /** Identifies the current set of registered policies. */
+  get generation(): number {
+    return this.policyGeneration
+  }
+
   private rescan(): void {
+    this.policyGeneration++
     this.orders = new Map()
     const wanted = new Set<PolicyMethod>()
     const policies: Policy[] = [

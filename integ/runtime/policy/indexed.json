@@ -1,0 +1,1564 @@
+{
+  "cases": [
+    {
+      "id": "indexed_rg_uses_full_literals_before_the_walk_limit",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "files": {
+              "a": "transfer received\n",
+              "b": "recording now\n",
+              "c": "reconciliation\n",
+              "d": "Transcript\n",
+              "e": "meeting minutes\n",
+              "f": "NEEDLES\n",
+              "g": "needleſmith\n",
+              "h": "unrelated text\n"
+            },
+            "walk_limit": 2
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "rg -il needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/f\n/db/g\n",
+            "stderr": "",
+            "native_calls": ["stat /db", "search_files /db -i needle"],
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read": 0}
+          }
+        },
+        {
+          "command": "rg -il needles /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/f\n/db/g\n",
+            "stderr": "",
+            "native_calls": ["stat /db", "search_files /db -i needles"],
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read": 0}
+          }
+        },
+        {
+          "command": "rg -ilw needles /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/f\n",
+            "stderr": "",
+            "native_calls": ["stat /db", "search_files /db -iw needles"],
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read": 0}
+          }
+        },
+        {
+          "command": "rg -il missing /db",
+          "expect": {
+            "exit": 1,
+            "stdout": "",
+            "stderr": "",
+            "native_calls": ["stat /db", "search_files /db -i missing"],
+            "backend_counts": {"search_files": 1, "search_hits": 0, "read": 0}
+          }
+        },
+        {
+          "command": "rg -i 'transcript|reconciliation' /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/c:reconciliation\n/db/d:Transcript\n",
+            "stderr": "",
+            "native_calls": ["stat /db", "search_files /db -i transcript|reconciliation"],
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read": 0}
+          }
+        },
+        {
+          "command": "rg -i 'transcript|reconciliation' /db/",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/c:reconciliation\n/db/d:Transcript\n",
+            "stderr": "",
+            "native_calls": ["stat /db", "search_files /db -i transcript|reconciliation"],
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read": 0}
+          }
+        },
+        {
+          "command": "grep -rinE 'transcript|reconciliation' /db/",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/c:1:reconciliation\n/db/d:1:Transcript\n",
+            "stderr": "",
+            "native_calls": ["stat /db", "search_files /db -i transcript|reconciliation"],
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read": 0}
+          }
+        }
+      ]
+    },
+    {
+      "id": "indexed_and_plain_mounts_preserve_explicit_operand_order",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/custom": {"vfs": "indexed", "files": {"note.md": "Alpha\nNEEDLE custom\n"}},
+          "/ram": {"vfs": "ram", "files": {"note.md": "Gamma\nNEEDLE ram\n"}}
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -in needle /custom/note.md /ram/note.md",
+          "expect": {
+            "exit": 0,
+            "stdout": "/custom/note.md:2:NEEDLE custom\n/ram/note.md:2:NEEDLE ram\n",
+            "stderr": "",
+            "backend_reads": {"/custom/note.md": 1, "/ram/note.md": 1},
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read": 2}
+          }
+        },
+        {
+          "command": "grep -in needle /ram/note.md /custom/note.md",
+          "expect": {
+            "exit": 0,
+            "stdout": "/ram/note.md:2:NEEDLE ram\n/custom/note.md:2:NEEDLE custom\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read": 2}
+          }
+        },
+        {
+          "command": "grep -rin needle /custom /ram",
+          "expect": {
+            "exit": 0,
+            "stdout": "/custom/note.md:2:NEEDLE custom\n/ram/note.md:2:NEEDLE ram\n",
+            "stderr": "",
+            "native_calls": ["stat /custom", "search_files /custom -i needle"],
+            "backend_reads": {"/custom/note.md": 0, "/ram/note.md": 1},
+            "backend_counts": {"search_files": 1, "search_hits": 1, "read": 1}
+          }
+        },
+        {
+          "command": "grep -rin needle /ram /custom",
+          "expect": {
+            "exit": 0,
+            "stdout": "/ram/note.md:2:NEEDLE ram\n/custom/note.md:2:NEEDLE custom\n",
+            "stderr": "",
+            "native_calls": ["stat /custom", "search_files /custom -i needle"],
+            "backend_reads": {"/custom/note.md": 0, "/ram/note.md": 1},
+            "backend_counts": {"search_files": 1, "search_hits": 1, "read": 1}
+          }
+        },
+        {
+          "command": "rg -in needle /custom /ram",
+          "expect": {
+            "exit": 0,
+            "stdout": "/custom/note.md:2:NEEDLE custom\n/ram/note.md:2:NEEDLE ram\n",
+            "stderr": "",
+            "native_calls": ["stat /custom", "search_files /custom -i needle"],
+            "backend_reads": {"/custom/note.md": 0, "/ram/note.md": 1},
+            "backend_counts": {"search_files": 1, "search_hits": 1, "read": 1}
+          }
+        },
+        {
+          "command": "rg -in needle /ram /custom",
+          "expect": {
+            "exit": 0,
+            "stdout": "/ram/note.md:2:NEEDLE ram\n/custom/note.md:2:NEEDLE custom\n",
+            "stderr": "",
+            "native_calls": ["stat /custom", "search_files /custom -i needle"],
+            "backend_reads": {"/custom/note.md": 0, "/ram/note.md": 1},
+            "backend_counts": {"search_files": 1, "search_hits": 1, "read": 1}
+          }
+        },
+        {
+          "command": "cat -n /custom/note.md /ram/note.md",
+          "expect": {
+            "exit": 0,
+            "stdout": "     1\tAlpha\n     2\tNEEDLE custom\n     3\tGamma\n     4\tNEEDLE ram\n",
+            "stderr": "",
+            "backend_counts": {"read_many": 1, "batch_files": 1, "read": 1}
+          }
+        },
+        {
+          "command": "ls /custom /ram",
+          "expect": {
+            "exit": 0,
+            "stdout": "/custom:\nnote.md\n\n/ram:\nnote.md\n",
+            "stderr": "",
+            "backend_counts": {"read_tree": 0, "readdir": 1, "read": 0}
+          }
+        },
+        {
+          "command": "stat -c \"%n %s\" /custom/note.md /ram/note.md",
+          "expect": {
+            "exit": 0,
+            "stdout": "/custom/note.md 20\n/ram/note.md 17\n",
+            "stderr": "",
+            "backend_counts": {"stat": 1, "read": 0}
+          }
+        }
+      ]
+    },
+    {
+      "id": "indexed_parent_honors_shadowing_and_visits_nested_mounts",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/custom": {
+            "vfs": "indexed",
+            "files": {
+              "note.md": "Alpha\nNEEDLE custom\n",
+              "inner/gone.md": "NEEDLE hidden\n",
+              "inner/note.md": "NEEDLE shadowed\n",
+              "sub/doc.md": "needle subtree\n"
+            }
+          },
+          "/custom/inner": {"vfs": "ram", "files": {"note.md": "NEEDLE child\n"}}
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -rin needle /custom",
+          "expect": {
+            "exit": 0,
+            "stdout": "/custom/inner/note.md:1:NEEDLE child\n/custom/note.md:2:NEEDLE custom\n/custom/sub/doc.md:1:needle subtree\n",
+            "stderr": "",
+            "backend_reads": {"/custom/inner/note.md": 1, "/custom/sub/doc.md": 0},
+            "backend_counts": {"search_files": 1, "search_hits": 1, "readdir": 1, "read": 2}
+          }
+        },
+        {
+          "command": "rg -in needle /custom",
+          "expect": {
+            "exit": 0,
+            "stdout": "/custom/inner/note.md:1:NEEDLE child\n/custom/note.md:2:NEEDLE custom\n/custom/sub/doc.md:1:needle subtree\n",
+            "stderr": "",
+            "backend_reads": {"/custom/inner/note.md": 1, "/custom/sub/doc.md": 0},
+            "backend_counts": {"search_files": 1, "search_hits": 1, "readdir": 3, "read": 2}
+          }
+        },
+        {
+          "command": "ls -R /custom",
+          "expect": {
+            "exit": 0,
+            "stdout": "/custom:\ninner\nnote.md\nsub\n\n/custom/inner:\nnote.md\n\n/custom/sub:\ndoc.md\n",
+            "stderr": "",
+            "backend_counts": {"read_tree": 1, "tree_entries": 1, "readdir": 1, "read": 0}
+          }
+        }
+      ]
+    },
+    {
+      "id": "indexed_nested_grep_counts_scans_and_candidates_separately",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "walk_limit": 1,
+            "search_limit": 3,
+            "decline_search": "/db/two",
+            "files": {
+              "one/a.txt": "needle\n",
+              "one/b.txt": "needle\n",
+              "two/c.txt": "needle\n",
+              "two/d.tmp": "needle\n",
+              "updates/e.txt": "needle\n",
+              "updates/f.log": "needle\n"
+            }
+          },
+          "/db/nested": {"vfs": "ram"}
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -r --include='*.txt' needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/one/a.txt:needle\n/db/one/b.txt:needle\n/db/two/c.txt:needle\n/db/updates/e.txt:needle\n",
+            "stderr": "",
+            "backend_reads": {"/db/two/c.txt": 1, "/db/two/d.tmp": 0},
+            "backend_counts": {"search_files": 3, "search_hits": 4, "read_tree": 1, "read": 1}
+          }
+        },
+        {
+          "command": "grep -r --exclude-dir=one --exclude='*.tmp' needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/two/c.txt:needle\n/db/updates/e.txt:needle\n/db/updates/f.log:needle\n",
+            "stderr": "",
+            "backend_reads": {"/db/two/c.txt": 1, "/db/two/d.tmp": 0},
+            "backend_counts": {"search_files": 2, "search_hits": 2, "read_tree": 1, "read": 1}
+          }
+        },
+        {
+          "command": "grep -r --exclude-dir=updates needle /db",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/one/a.txt:needle\n/db/one/b.txt:needle\n/db/two/c.txt:needle\n",
+            "stderr": "grep: /db/two: stopped after 1 files (walk_limit); narrow the path\n",
+            "backend_reads": {"/db/two/c.txt": 1, "/db/two/d.tmp": 0},
+            "backend_counts": {"search_files": 2, "search_hits": 2, "read_tree": 1, "read": 1}
+          }
+        },
+        {
+          "command": "grep -r --exclude='*.tmp' needle /db",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/one/a.txt:needle\n/db/one/b.txt:needle\n/db/two/c.txt:needle\n/db/updates/e.txt:needle\n",
+            "stderr": "grep: /db: stopped after 3 files (search_limit); narrow the path\n",
+            "backend_reads": {"/db/two/c.txt": 1, "/db/two/d.tmp": 0},
+            "backend_counts": {"search_files": 3, "search_hits": 4, "read_tree": 1, "read": 1}
+          }
+        }
+      ]
+    },
+    {
+      "id": "indexed_nested_grep_obeys_one_explicit_command_limit",
+      "world": {
+        "track_reads": true,
+        "command_limits": {"grep": {"walk_limit": 2}},
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "walk_limit": 1,
+            "search_limit": 3,
+            "decline_search": "/db/two",
+            "files": {
+              "one/a.txt": "needle\n",
+              "two/b.txt": "needle\n",
+              "two/c.txt": "needle\n"
+            }
+          },
+          "/db/nested": {"vfs": "ram"}
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -r needle /db",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/one/a.txt:needle\n/db/two/b.txt:needle\n",
+            "stderr": "grep: /db: stopped after 2 files (walk_limit); narrow the path\n",
+            "backend_reads": {"/db/two/b.txt": 1, "/db/two/c.txt": 0},
+            "backend_counts": {"search_files": 2, "search_hits": 1, "read_tree": 1, "read": 1}
+          }
+        }
+      ]
+    },
+    {
+      "id": "indexed_search_can_run_when_an_unfiltered_walk_is_disabled",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "files": {"a": "Transcript\n", "b": "reconciliation\n", "c": "transfer\n"},
+            "walk_limit": 0,
+            "search_limit": 2
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "rg -i 'transcript|reconciliation' /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a:Transcript\n/db/b:reconciliation\n",
+            "stderr": "",
+            "native_calls": ["stat /db", "search_files /db -i transcript|reconciliation"],
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read": 0}
+          }
+        },
+        {
+          "command": "grep -rinE 'transcript|reconciliation' /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a:1:Transcript\n/db/b:1:reconciliation\n",
+            "stderr": "",
+            "native_calls": ["stat /db", "search_files /db -i transcript|reconciliation"],
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read": 0}
+          }
+        },
+        {
+          "command": "rg -i 'transcript|reconciliation|transfer' /db",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a:Transcript\n/db/b:reconciliation\n",
+            "stderr": "rg: /db: stopped after 2 files (search_limit); narrow the path\n",
+            "native_calls": ["stat /db", "search_files /db -i transcript|reconciliation|transfer"],
+            "backend_counts": {"search_files": 1, "search_hits": 3, "read": 0}
+          }
+        },
+        {
+          "command": "grep -rv needle /db",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "grep: /db: stopped after 0 files (walk_limit); narrow the path\n",
+            "native_calls": ["stat /db"],
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read": 0}
+          }
+        },
+        {
+          "command": "rg -i ne /db",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "rg: /db: stopped after 0 files (walk_limit); narrow the path\n",
+            "native_calls": ["stat /db"],
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read": 0}
+          }
+        }
+      ]
+    },
+    {
+      "id": "indexed_mount_uses_tree_metadata_for_find_and_recursive_zip",
+      "world": {
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "mode": "write",
+            "walk_limit": -1,
+            "files": {"dir/a.txt": "apple\n", "dir/sub/b.txt": "berry\n", "dir/sub/c.log": "text\n"}
+          }
+        },
+        "track_reads": true
+      },
+      "steps": [
+        {
+          "command": "find /db/dir -type f -name '*.txt'",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/dir/a.txt\n/db/dir/sub/b.txt\n",
+            "stderr": "",
+            "native_calls": ["stat /db/dir", "read_tree /db/dir"],
+            "backend_counts": {"read_tree": 1, "tree_entries": 4, "readdir": 0, "read": 0}
+          }
+        },
+        {
+          "command": "find /db/dir -maxdepth 1 -name '*.txt'",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/dir/a.txt\n",
+            "stderr": "",
+            "native_calls": ["stat /db/dir", "readdir /db/dir", "stat /db/dir/a.txt", "stat /db/dir/sub"],
+            "backend_counts": {"read_tree": 0, "tree_entries": 0, "readdir": 1, "read": 0}
+          }
+        },
+        {
+          "command": "zip -qr /db/notes.zip /db/dir -x '*.log'",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": "",
+            "native_calls": [
+              "stat /db/dir",
+              "read_tree /db/dir",
+              "stat /db/dir/a.txt",
+              "stat /db/dir/sub",
+              "stat /db/dir/sub/b.txt",
+              "stat /db/dir/sub/c.log",
+              "stat /db/notes.zip",
+              "readdir /db"
+            ],
+            "backend_reads": {"/db/dir/a.txt": 1, "/db/dir/sub/b.txt": 1, "/db/dir/sub/c.log": 0, "/db/notes.zip": 1},
+            "backend_counts": {"read_tree": 1, "tree_entries": 4, "readdir": 1, "read": 3}
+          }
+        },
+        {
+          "command": "unzip -Z1 /db/notes.zip",
+          "expect": {
+            "exit": 0,
+            "stdout": "db/dir/\ndb/dir/a.txt\ndb/dir/sub/\ndb/dir/sub/b.txt\n",
+            "stderr": "",
+            "backend_counts": {"read_tree": 0, "read": 1}
+          }
+        },
+        {
+          "command": "unzip -p /db/notes.zip db/dir/sub/b.txt",
+          "expect": {
+            "exit": 0,
+            "stdout": "berry\n",
+            "stderr": "",
+            "backend_counts": {"read_tree": 0, "read": 1}
+          }
+        }
+      ]
+    },
+    {
+      "id": "batched_reads_preserve_argument_order_and_unterminated_lines",
+      "world": {
+        "track_reads": true,
+        "mounts": {"/db": {"vfs": "indexed", "files": {"a": "a1\na2\na3\n", "b": "b1\nb2\nb3"}}}
+      },
+      "steps": [
+        {
+          "command": "cat /db/a /db/b",
+          "expect": {
+            "exit": 0,
+            "stdout": "a1\na2\na3\nb1\nb2\nb3",
+            "stderr": "",
+            "native_calls": ["read_many /db/a /db/b"],
+            "backend_counts": {"read_many": 1, "batch_files": 2, "read": 0}
+          }
+        },
+        {
+          "command": "head -n 2 /db/a /db/b",
+          "expect": {
+            "exit": 0,
+            "stdout": "==> /db/a <==\na1\na2\n\n==> /db/b <==\nb1\nb2\n",
+            "stderr": "",
+            "native_calls": ["read_many first_lines=2 /db/a /db/b"],
+            "backend_counts": {"read_many": 1, "batch_files": 2, "read": 0}
+          }
+        },
+        {
+          "command": "tail -n 2 /db/a /db/b",
+          "expect": {
+            "exit": 0,
+            "stdout": "==> /db/a <==\na2\na3\n\n==> /db/b <==\nb2\nb3",
+            "stderr": "",
+            "native_calls": ["read_many last_lines=2 /db/a /db/b"],
+            "backend_counts": {"read_many": 1, "batch_files": 2, "read": 0}
+          }
+        },
+        {
+          "command": "wc /db/a /db/b",
+          "expect": {
+            "exit": 0,
+            "stdout": " 3  3  9 /db/a\n 2  3  8 /db/b\n 5  6 17 total\n",
+            "stderr": "",
+            "native_calls": ["read_many /db/a /db/b"],
+            "backend_counts": {"read_many": 1, "batch_files": 2, "read": 0}
+          }
+        },
+        {
+          "command": "cat /db/a /db/missing /db/b",
+          "expect": {
+            "exit": 1,
+            "stdout": "a1\na2\na3\nb1\nb2\nb3",
+            "stderr": "cat: /db/missing: No such file or directory\n",
+            "backend_counts": {"read_many": 1, "batch_files": 2, "stat": 1, "readdir": 1, "read": 0}
+          }
+        },
+        {
+          "command": "cat /db/a /db/a /db/b",
+          "expect": {
+            "exit": 0,
+            "stdout": "a1\na2\na3\na1\na2\na3\nb1\nb2\nb3",
+            "stderr": "",
+            "native_calls": ["read_many /db/a /db/b"],
+            "backend_counts": {"read_many": 1, "batch_files": 2, "read": 0}
+          }
+        },
+        {"add_policies": [{"name": "redact_reads", "marker": "a2"}]},
+        {
+          "command": "cat /db/a /db/b",
+          "expect": {
+            "exit": 1,
+            "stdout": "b1\nb2\nb3",
+            "stderr": "cat: /db/a: Permission denied\n",
+            "native_calls": ["stat /db/a", "stat /db/b"],
+            "backend_reads": {"/db/a": 1, "/db/b": 1},
+            "backend_counts": {"read_many": 0, "batch_files": 0, "read": 2}
+          }
+        }
+      ]
+    },
+    {
+      "id": "grouped_search_filters_candidates_before_output",
+      "world": {
+        "mounts": {
+          "/patterns": {"vfs": "ram", "files": {"empty": ""}},
+          "/db": {
+            "vfs": "indexed",
+            "files": {"a.txt": "Alpha\nneedle\nend\n", "b.log": "needles\n", "c.txt": "absent\n"}
+          }
+        },
+        "track_reads": true
+      },
+      "steps": [
+        {
+          "command": "rg -il -e needle -e absent -e needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt\n/db/b.log\n/db/c.txt\n",
+            "stderr": "",
+            "native_calls": ["stat /db", "search_files /db -i needle|absent"],
+            "backend_counts": {"search_files": 1, "search_hits": 3, "read_tree": 0, "read": 0}
+          }
+        },
+        {
+          "command": "rg -ilF 'needle|absent' /db",
+          "expect": {
+            "exit": 1,
+            "stdout": "",
+            "stderr": "",
+            "native_calls": ["stat /db", "search_files /db -i needle|absent"],
+            "backend_counts": {"search_files": 1, "search_hits": 0, "read_tree": 0, "read": 0}
+          }
+        },
+        {
+          "command": "rg -ilx needle /db",
+          "expect": {
+            "native_calls": ["stat /db", "search_files /db -iw needle"],
+            "exit": 0,
+            "stdout": "/db/a.txt\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read_tree": 0, "read": 0}
+          }
+        },
+        {
+          "command": "rg -il -g '*.txt' needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read_tree": 0, "read": 0}
+          }
+        },
+        {
+          "command": "rg -in -C 1 needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt-1-Alpha\n/db/a.txt:2:needle\n/db/a.txt-3-end\n--\n/db/b.log:1:needles\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read_tree": 0, "read": 0}
+          }
+        },
+        {
+          "command": "rg -il --max-filesize 9 needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/b.log\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read_tree": 0, "read": 0}
+          }
+        },
+        {
+          "command": "rg -il --max-depth 1 needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt\n/db/b.log\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read_tree": 0, "read": 0}
+          }
+        },
+        {
+          "command": "rg -il needle /db /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt\n/db/b.log\n/db/a.txt\n/db/b.log\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read_tree": 1, "read": 0}
+          }
+        },
+        {
+          "command": "rg -Sl needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt\n/db/b.log\n",
+            "stderr": "",
+            "native_calls": ["stat /db", "search_files /db -i needle"],
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read_tree": 0, "read": 0}
+          }
+        },
+        {
+          "command": "rg -Sl NEEDLE /db",
+          "expect": {
+            "exit": 1,
+            "stdout": "",
+            "stderr": "",
+            "native_calls": ["stat /db", "search_files /db NEEDLE"],
+            "backend_counts": {"search_files": 1, "search_hits": 0, "read_tree": 0, "read": 0}
+          }
+        },
+        {
+          "command": "rg -l --no-unicode -w needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt\n",
+            "stderr": "",
+            "native_calls": ["stat /db", "search_files /db needle"],
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read_tree": 0, "read": 0}
+          }
+        },
+        {
+          "command": "rg -l -f /db/c.txt /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/c.txt\n",
+            "stderr": "",
+            "native_calls": ["stat /db/c.txt", "stat /db", "search_files /db absent"],
+            "backend_reads": {"/db/c.txt": 1},
+            "backend_counts": {"search_files": 1, "search_hits": 1, "read_tree": 0, "read": 1}
+          }
+        },
+        {
+          "command": "rg -l -e needle -f /db/c.txt /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt\n/db/b.log\n/db/c.txt\n",
+            "stderr": "",
+            "native_calls": ["stat /db/c.txt", "stat /db", "search_files /db needle|absent"],
+            "backend_reads": {"/db/c.txt": 1},
+            "backend_counts": {"search_files": 1, "search_hits": 3, "read_tree": 0, "read": 1}
+          }
+        },
+        {
+          "command": "rg -l -f /patterns/empty /db",
+          "expect": {
+            "exit": 1,
+            "stdout": "",
+            "stderr": "",
+            "native_calls": ["stat /db", "read_tree /db"],
+            "backend_reads": {"/patterns/empty": 1},
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read": 4}
+          }
+        },
+        {
+          "command": "rg -al needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt\n/db/b.log\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read_tree": 1, "read": 0}
+          }
+        },
+        {
+          "command": "grep -rwil needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read_tree": 0, "read": 0}
+          }
+        },
+        {
+          "command": "grep -rF -l -e needle -e absent /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt\n/db/b.log\n/db/c.txt\n",
+            "stderr": "",
+            "native_calls": ["stat /db", "search_files /db needle|absent"],
+            "backend_counts": {"search_files": 1, "search_hits": 3, "read_tree": 0, "read": 0}
+          }
+        },
+        {
+          "command": "grep -r -l --include='*.txt' needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read_tree": 0, "read": 0}
+          }
+        },
+        {
+          "command": "grep -r -l --exclude='*.log' needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read_tree": 0, "read": 0}
+          }
+        },
+        {
+          "command": "grep -r -x -l needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt\n",
+            "stderr": "",
+            "native_calls": ["stat /db", "search_files /db -w needle"],
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read_tree": 0, "read": 0}
+          }
+        },
+        {
+          "command": "grep -rwn -A 1 needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt:2:needle\n/db/a.txt-3-end\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read_tree": 0, "read": 0}
+          }
+        },
+        {
+          "command": "grep -r -l -f /db/c.txt /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/c.txt\n",
+            "stderr": "",
+            "native_calls": ["stat /db/c.txt", "stat /db", "search_files /db absent"],
+            "backend_reads": {"/db/c.txt": 1},
+            "backend_counts": {"search_files": 1, "search_hits": 1, "read_tree": 0, "read": 1}
+          }
+        },
+        {
+          "command": "grep -r -l -e needle -f /db/c.txt /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt\n/db/b.log\n/db/c.txt\n",
+            "stderr": "",
+            "native_calls": ["stat /db/c.txt", "stat /db", "search_files /db needle|absent"],
+            "backend_reads": {"/db/c.txt": 1},
+            "backend_counts": {"search_files": 1, "search_hits": 3, "read_tree": 0, "read": 1}
+          }
+        },
+        {
+          "command": "grep -r -l -f /patterns/empty /db",
+          "expect": {
+            "exit": 1,
+            "stdout": "",
+            "stderr": "",
+            "native_calls": ["stat /db", "read_tree /db"],
+            "backend_reads": {"/patterns/empty": 1},
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read": 4}
+          }
+        },
+        {
+          "command": "grep -Rl needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt\n/db/b.log\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read_tree": 1, "read": 0}
+          }
+        },
+        {
+          "command": "grep -ral needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt\n/db/b.log\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read_tree": 1, "read": 0}
+          }
+        },
+        {
+          "command": "grep -rFl 'needle|absent' /db",
+          "expect": {
+            "exit": 1,
+            "stdout": "",
+            "stderr": "",
+            "backend_counts": {"search_files": 1, "search_hits": 0, "read_tree": 0, "read": 0}
+          }
+        }
+      ]
+    },
+    {
+      "id": "search_reads_only_candidates_without_inline_content",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "inline_cap": 7,
+            "files": {"a.txt": "needle\n", "b.log": "needles\n", "c.txt": "absent\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "rg -l needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt\n/db/b.log\n",
+            "stderr": "",
+            "native_calls": ["stat /db", "search_files /db needle"],
+            "backend_reads": {"/db/a.txt": 0, "/db/b.log": 1, "/db/c.txt": 0},
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read_tree": 0, "read": 1}
+          }
+        },
+        {
+          "command": "grep -rl needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt\n/db/b.log\n",
+            "stderr": "",
+            "native_calls": ["stat /db", "search_files /db needle"],
+            "backend_reads": {"/db/a.txt": 0, "/db/b.log": 1, "/db/c.txt": 0},
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read_tree": 0, "read": 1}
+          }
+        },
+        {
+          "command": "rg -l -g '*.txt' needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt\n",
+            "stderr": "",
+            "native_calls": ["stat /db", "search_files /db needle"],
+            "backend_reads": {"/db/a.txt": 0, "/db/b.log": 0, "/db/c.txt": 0},
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read_tree": 0, "read": 0}
+          }
+        },
+        {
+          "command": "grep -rl --include='*.txt' needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt\n",
+            "stderr": "",
+            "native_calls": ["stat /db", "search_files /db needle"],
+            "backend_reads": {"/db/a.txt": 0, "/db/b.log": 0, "/db/c.txt": 0},
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read_tree": 0, "read": 0}
+          }
+        }
+      ]
+    },
+    {
+      "id": "search_flags_that_need_a_listing_or_full_reads",
+      "world": {
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "files": {"a.txt": "Alpha\nneedle\nend\n", "b.log": "needles\n", "c.txt": "absent\n"}
+          }
+        },
+        "track_reads": true
+      },
+      "steps": [
+        {
+          "command": "rg -i --files-without-match needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/c.txt\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read": 3}
+          }
+        },
+        {
+          "command": "rg -ic --include-zero needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt:1\n/db/b.log:1\n/db/c.txt:0\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read": 3}
+          }
+        },
+        {
+          "command": "rg -il -w ne /db",
+          "expect": {
+            "exit": 1,
+            "stdout": "",
+            "stderr": "",
+            "native_calls": ["stat /db", "search_files /db -iw ne", "read_tree /db"],
+            "backend_counts": {"search_files": 1, "search_hits": 0, "read_tree": 1, "read": 3}
+          }
+        },
+        {
+          "command": "rg -i 'n.e' /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt:needle\n/db/b.log:needles\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read": 3}
+          }
+        },
+        {
+          "command": "rg -ivl needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt\n/db/c.txt\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read": 3}
+          }
+        },
+        {
+          "command": "rg -i --stats needle /db | head -n 2",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt:needle\n/db/b.log:needles\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read": 3}
+          }
+        },
+        {
+          "command": "rg --files /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt\n/db/b.log\n/db/c.txt\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 0, "read_tree": 1, "readdir": 0, "read": 0}
+          }
+        },
+        {
+          "command": "rg --files --max-depth 1 /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt\n/db/b.log\n/db/c.txt\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 0, "read_tree": 0, "readdir": 1, "read": 0}
+          }
+        },
+        {
+          "command": "rg -il --follow needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt\n/db/b.log\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read": 3}
+          }
+        },
+        {
+          "command": "rg -il --encoding utf-8 needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt\n/db/b.log\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read": 3}
+          }
+        },
+        {
+          "command": "rg -l --passthru needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt\n/db/b.log\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read": 3}
+          }
+        },
+        {
+          "command": "rg -l --pre cat needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt\n/db/b.log\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 0, "read_tree": 1, "read_many": 3, "batch_files": 3, "read": 3}
+          }
+        },
+        {
+          "command": "rg -ilz needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt\n/db/b.log\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read": 3}
+          }
+        },
+        {
+          "command": "rg -i --json needle /db > /dev/null",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": "",
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read": 3}
+          }
+        },
+        {
+          "command": "rg -il --count-matches --include-zero needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt:1\n/db/b.log:1\n/db/c.txt:0\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read": 3}
+          }
+        },
+        {
+          "command": "grep -rv needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt:Alpha\n/db/a.txt:end\n/db/c.txt:absent\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 1, "read": 3}
+          }
+        },
+        {
+          "command": "grep -rL needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/c.txt\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read_tree": 1, "read": 0}
+          }
+        },
+        {
+          "command": "grep -rc needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a.txt:1\n/db/b.log:1\n/db/c.txt:0\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read_tree": 1, "read": 0}
+          }
+        }
+      ]
+    },
+    {
+      "id": "search_multiple_mounts",
+      "world": {
+        "mounts": {
+          "/first": {"vfs": "indexed", "files": {"a": "needle", "b": "abstain"}},
+          "/second": {"vfs": "indexed", "files": {"c": "Needle"}}
+        },
+        "track_reads": true
+      },
+      "steps": [
+        {
+          "command": "rg -il needle /second /first",
+          "expect": {
+            "exit": 0,
+            "stdout": "/second/c\n/first/a\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 2, "search_hits": 2, "read": 0}
+          }
+        },
+        {
+          "command": "rg -il needle /first",
+          "expect": {
+            "exit": 0,
+            "stdout": "/first/a\n",
+            "stderr": "",
+            "native_calls": ["stat /first", "search_files /first -i needle"],
+            "backend_counts": {"search_files": 1, "search_hits": 1, "read": 0}
+          }
+        },
+        {
+          "command": "rg -il needle /second",
+          "expect": {
+            "exit": 0,
+            "stdout": "/second/c\n",
+            "stderr": "",
+            "native_calls": ["stat /second", "search_files /second -i needle"],
+            "backend_counts": {"search_files": 1, "search_hits": 1, "read": 0}
+          }
+        },
+        {
+          "command": "grep -ril needle /first /second",
+          "expect": {
+            "exit": 0,
+            "stdout": "/first/a\n/second/c\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 2, "search_hits": 2, "read": 0}
+          }
+        },
+        {
+          "command": "cat /first/a /second/c",
+          "expect": {
+            "exit": 0,
+            "stdout": "needleNeedle",
+            "stderr": "",
+            "backend_counts": {"read_many": 2, "batch_files": 2, "read": 0}
+          }
+        }
+      ]
+    },
+    {
+      "id": "metadata_walks_and_display_limits",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "walk_limit": -1,
+            "files": {"d/a.txt": "apple\n", "d/sub/b.txt": "berry\n", "d/sub/c.log": "text\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "find /db/d -mindepth 2 -type f -size +5c -name '*.txt'",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/d/sub/b.txt\n",
+            "stderr": "",
+            "backend_counts": {"read_tree": 1, "tree_entries": 4, "readdir": 0, "read": 0}
+          }
+        },
+        {
+          "command": "ls -R /db/d",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/d:\na.txt\nsub\n\n/db/d/sub:\nb.txt\nc.log\n",
+            "stderr": "",
+            "backend_counts": {"read_tree": 1, "tree_entries": 4, "readdir": 0, "read": 0}
+          }
+        },
+        {
+          "command": "dir -1R /db/d",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/d:\na.txt\nsub\n\n/db/d/sub:\nb.txt\nc.log\n",
+            "stderr": "",
+            "backend_counts": {"read_tree": 1, "tree_entries": 4, "readdir": 0, "read": 0}
+          }
+        },
+        {
+          "command": "vdir -1R /db/d",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/d:\na.txt\nsub\n\n/db/d/sub:\nb.txt\nc.log\n",
+            "stderr": "",
+            "backend_counts": {"read_tree": 1, "tree_entries": 4, "readdir": 0, "read": 0}
+          }
+        },
+        {
+          "command": "ls -1 /db/d",
+          "expect": {
+            "exit": 0,
+            "stdout": "a.txt\nsub\n",
+            "stderr": "",
+            "backend_counts": {"read_tree": 0, "tree_entries": 0, "readdir": 1, "read": 0}
+          }
+        },
+        {
+          "command": "tree -i --noreport -P '*.txt' /db/d",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/d\na.txt\nsub\nb.txt\n",
+            "stderr": "",
+            "backend_counts": {"read_tree": 1, "tree_entries": 4, "readdir": 0, "read": 0}
+          }
+        },
+        {
+          "command": "tree -il --noreport /db/d",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/d\na.txt\nsub\nb.txt\nc.log\n",
+            "stderr": "",
+            "backend_counts": {"read_tree": 0, "tree_entries": 0, "readdir": 2, "read": 0}
+          }
+        },
+        {
+          "command": "tree -i --noreport -L 1 /db/d",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/d\na.txt\nsub\n",
+            "stderr": "",
+            "backend_counts": {"read_tree": 0, "tree_entries": 0, "readdir": 1, "read": 0}
+          }
+        },
+        {
+          "command": "du -ab --exclude='*.log' /db/d",
+          "expect": {
+            "exit": 0,
+            "stdout": "6\t/db/d/a.txt\n6\t/db/d/sub/b.txt\n6\t/db/d/sub\n12\t/db/d\n",
+            "stderr": "",
+            "backend_counts": {"read_tree": 1, "tree_entries": 4, "readdir": 0, "read": 0}
+          }
+        },
+        {
+          "command": "du -b --max-depth=0 /db/d",
+          "expect": {
+            "exit": 0,
+            "stdout": "17\t/db/d\n",
+            "stderr": "",
+            "backend_counts": {"read_tree": 1, "tree_entries": 4, "readdir": 0, "read": 0}
+          }
+        }
+      ]
+    },
+    {
+      "id": "archives_recurse_and_filter_file_bodies",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "mode": "write",
+            "walk_limit": -1,
+            "files": {"d/a.txt": "apple\n", "d/sub/b.txt": "berry\n", "d/sub/c.log": "text\n"}
+          },
+          "/ram": {"vfs": "ram", "mode": "write"}
+        }
+      },
+      "steps": [
+        {
+          "command": "zip -qr /ram/d.zip /db/d -x '*.log'",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": "",
+            "backend_reads": {"/db/d/a.txt": 1, "/db/d/sub/b.txt": 1, "/db/d/sub/c.log": 0, "/ram/d.zip": 1},
+            "backend_counts": {"read_tree": 1, "tree_entries": 4, "readdir": 0, "read": 3}
+          }
+        },
+        {
+          "command": "unzip -Z1 /ram/d.zip",
+          "expect": {
+            "exit": 0,
+            "stdout": "db/d/\ndb/d/a.txt\ndb/d/sub/\ndb/d/sub/b.txt\n",
+            "stderr": "",
+            "backend_counts": {"read_tree": 0, "read": 1}
+          }
+        },
+        {
+          "command": "tar -cf /ram/d.tar --exclude='*.log' -C /db d",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": "",
+            "backend_reads": {"/db/d/a.txt": 1, "/db/d/sub/b.txt": 1, "/db/d/sub/c.log": 0},
+            "backend_counts": {"read_tree": 1, "tree_entries": 4, "readdir": 0, "read": 2}
+          }
+        },
+        {
+          "command": "tar -tf /ram/d.tar",
+          "expect": {
+            "exit": 0,
+            "stdout": "d/\nd/a.txt\nd/sub/\nd/sub/b.txt\n",
+            "stderr": "",
+            "backend_counts": {"read_tree": 0, "read": 1}
+          }
+        },
+        {
+          "command": "tar -cf /ram/shallow.tar --no-recursion -C /db d",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": "",
+            "backend_reads": {"/db/d/a.txt": 0, "/db/d/sub/b.txt": 0, "/db/d/sub/c.log": 0},
+            "backend_counts": {"read_tree": 0, "tree_entries": 0, "readdir": 0, "read": 0}
+          }
+        },
+        {
+          "command": "tar -tf /ram/shallow.tar",
+          "expect": {"exit": 0, "stdout": "d/\n", "stderr": "", "backend_counts": {"read_tree": 0, "read": 1}}
+        },
+        {
+          "command": "zip -q /ram/shallow.zip /db/d",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": "",
+            "backend_reads": {"/db/d/a.txt": 0, "/db/d/sub/b.txt": 0, "/db/d/sub/c.log": 0, "/ram/shallow.zip": 1},
+            "backend_counts": {"read_tree": 0, "tree_entries": 0, "readdir": 0, "read": 1}
+          }
+        },
+        {
+          "command": "unzip -Z1 /ram/shallow.zip",
+          "expect": {
+            "exit": 0,
+            "stdout": "db/d/\n",
+            "stderr": "",
+            "backend_counts": {"read_tree": 0, "read": 1}
+          }
+        }
+      ]
+    },
+    {
+      "id": "recursive_copy_within_and_across_mounts",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "mode": "write",
+            "walk_limit": -1,
+            "files": {"d/a.txt": "apple\n", "d/sub/b.txt": "berry\n", "d/sub/c.log": "text\n"}
+          },
+          "/ram": {"vfs": "ram", "mode": "write"}
+        }
+      },
+      "steps": [
+        {
+          "command": "cp -r /db/d /db/copied",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": "",
+            "backend_counts": {"read_tree": 1, "readdir": 0, "copy": 3, "read": 0}
+          }
+        },
+        {
+          "command": "cat /db/copied/sub/b.txt",
+          "expect": {
+            "exit": 0,
+            "stdout": "berry\n",
+            "stderr": "",
+            "backend_counts": {"read_many": 1, "batch_files": 1, "read": 0}
+          }
+        },
+        {
+          "command": "cp -r /db/d /ram/copied",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": "",
+            "backend_reads": {"/db/d/a.txt": 1, "/db/d/sub/b.txt": 1, "/db/d/sub/c.log": 1},
+            "backend_counts": {"read_tree": 0, "readdir": 2, "copy": 0, "read": 3}
+          }
+        },
+        {
+          "command": "cat /ram/copied/sub/b.txt /ram/copied/sub/c.log",
+          "expect": {
+            "exit": 0,
+            "stdout": "berry\ntext\n",
+            "stderr": "",
+            "backend_counts": {"read_many": 0, "batch_files": 0, "read": 2}
+          }
+        }
+      ]
+    },
+    {
+      "id": "limited_walk_fallbacks",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "walk_limit": 2,
+            "files": {"d/a.txt": "apple\n", "d/sub/b.txt": "berry\n", "d/sub/c.log": "text\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "find /db/d -type f",
+          "expect": {
+            "exit": 1,
+            "stdout": "/db/d/a.txt\n",
+            "stderr": "find: /db/d: stopped after 2 files (walk_limit); narrow the path\n",
+            "backend_counts": {"read_tree": 1, "tree_entries": 0, "readdir": 1, "read": 0}
+          }
+        }
+      ]
+    },
+    {
+      "id": "batch_reads_honor_flags_and_skip_incompatible_windows",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "files": {
+              "a": "a1\na2\na3\n",
+              "b": "b1\nb2\nb3",
+              "names": "/db/a\u0000/db/b\u0000",
+              "records": "one\ntwo\u0000three\nfour\u0000"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "cat -nE /db/a /db/b",
+          "expect": {
+            "exit": 0,
+            "stdout": "     1\ta1$\n     2\ta2$\n     3\ta3$\n     4\tb1$\n     5\tb2$\n     6\tb3",
+            "stderr": "",
+            "native_calls": ["read_many /db/a /db/b"],
+            "backend_counts": {"read_many": 1, "batch_files": 2, "read": 0}
+          }
+        },
+        {
+          "command": "cat /db/a - /db/b",
+          "stdin": "from stdin\n",
+          "expect": {
+            "exit": 0,
+            "stdout": "a1\na2\na3\nfrom stdin\nb1\nb2\nb3",
+            "stderr": "",
+            "native_calls": ["read_many /db/a /db/b"],
+            "backend_counts": {"read_many": 1, "batch_files": 2, "read": 0}
+          }
+        },
+        {
+          "command": "wc -l /db/a /db/b",
+          "expect": {
+            "exit": 0,
+            "stdout": " 3 /db/a\n 2 /db/b\n 5 total\n",
+            "stderr": "",
+            "native_calls": ["read_many /db/a /db/b"],
+            "backend_counts": {"read_many": 1, "batch_files": 2, "read": 0}
+          }
+        },
+        {
+          "command": "wc -cw --total=only /db/a /db/b",
+          "expect": {
+            "exit": 0,
+            "stdout": "6 17\n",
+            "stderr": "",
+            "native_calls": ["read_many /db/a /db/b"],
+            "backend_counts": {"read_many": 1, "batch_files": 2, "read": 0}
+          }
+        },
+        {
+          "command": "wc -c /db/a /db/b",
+          "expect": {
+            "exit": 0,
+            "stdout": " 9 /db/a\n 8 /db/b\n17 total\n",
+            "stderr": "",
+            "backend_counts": {"read_many": 0, "batch_files": 0, "read": 0}
+          }
+        },
+        {
+          "command": "wc -l --files0-from=/db/names",
+          "expect": {
+            "exit": 0,
+            "stdout": " 3 /db/a\n 2 /db/b\n 5 total\n",
+            "stderr": "",
+            "backend_reads": {"/db/a": 1, "/db/b": 1, "/db/names": 1},
+            "backend_counts": {"read_many": 0, "batch_files": 0, "read": 3}
+          }
+        },
+        {
+          "command": "head -q /db/a /db/b",
+          "expect": {
+            "exit": 0,
+            "stdout": "a1\na2\na3\nb1\nb2\nb3",
+            "stderr": "",
+            "native_calls": ["read_many first_lines=10 /db/a /db/b"],
+            "backend_counts": {"read_many": 1, "batch_files": 2, "read": 0}
+          }
+        },
+        {
+          "command": "tail -q /db/a /db/b",
+          "expect": {
+            "exit": 0,
+            "stdout": "a1\na2\na3\nb1\nb2\nb3",
+            "stderr": "",
+            "native_calls": ["read_many last_lines=10 /db/a /db/b"],
+            "backend_counts": {"read_many": 1, "batch_files": 2, "read": 0}
+          }
+        },
+        {
+          "command": "head -q -n -1 /db/a /db/b",
+          "expect": {
+            "exit": 0,
+            "stdout": "a1\na2\nb1\nb2\n",
+            "stderr": "",
+            "backend_counts": {"read_many": 0, "batch_files": 0, "read": 2}
+          }
+        },
+        {
+          "command": "tail -n +2 /db/b",
+          "expect": {
+            "exit": 0,
+            "stdout": "b2\nb3",
+            "stderr": "",
+            "backend_counts": {"read_many": 0, "batch_files": 0, "read": 1}
+          }
+        },
+        {
+          "command": "head -q -c 2 /db/a /db/b",
+          "expect": {
+            "exit": 0,
+            "stdout": "a1b1",
+            "stderr": "",
+            "backend_counts": {"read_many": 0, "batch_files": 0, "read": 2}
+          }
+        },
+        {
+          "command": "tail -c 2 /db/b",
+          "expect": {
+            "exit": 0,
+            "stdout": "b3",
+            "stderr": "",
+            "backend_counts": {"read_many": 0, "batch_files": 0, "read": 1}
+          }
+        },
+        {
+          "command": "head -z -n 1 /db/records",
+          "expect": {
+            "exit": 0,
+            "stdout": "one\ntwo\u0000",
+            "stderr": "",
+            "backend_counts": {"read_many": 0, "batch_files": 0, "read": 1}
+          }
+        },
+        {
+          "command": "tail -z -n 1 /db/records",
+          "expect": {
+            "exit": 0,
+            "stdout": "three\nfour\u0000",
+            "stderr": "",
+            "backend_counts": {"read_many": 0, "batch_files": 0, "read": 1}
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -89,6 +89,8 @@ if TYPE_CHECKING:
     from mirage.types import (
         ContentType,
         DriftPolicy,
+        FileEntry,
+        FileRead,
         FileStat,
         FileType,
         Limit,
@@ -147,6 +149,8 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
         "FlagView",
     ),
     "mirage.types": (
+        "FileEntry",
+        "FileRead",
         "FileStat",
         "MountBackend",
         "MountMode",
@@ -248,6 +252,8 @@ __all__ = [
     "CommandContext",
     "Deny",
     "ExecutionNode",
+    "FileEntry",
+    "FileRead",
     "FileStat",
     "FuseManager",
     "Policy",

@@ -311,6 +311,14 @@ export class NamespaceReader implements NamespaceLinks {
       )
       return served.find((m) => m.prefix === found) ?? null
     }
+    const bound = (row: MountRow, walkLimit: number): number =>
+      walkBound(
+        { commandLimits: new Map(row.commandLimits ?? []), defaultLimit: new Limit({ walkLimit }) },
+        command,
+        declared,
+        row.workspaceLimits ?? {},
+        profile,
+      )
     return {
       descendants: below,
       visibleDescendants: (path: string) => {
@@ -324,17 +332,11 @@ export class NamespaceReader implements NamespaceLinks {
       searchable: (path: string) => (crossing ? null : (owner(path)?.searchable ?? null)),
       walkLimit: (path: string) => {
         const row = owner(path)
-        if (row === null) return -1
-        return walkBound(
-          {
-            commandLimits: new Map(row.commandLimits ?? []),
-            defaultLimit: new Limit({ walkLimit: row.walkLimit ?? -1 }),
-          },
-          command,
-          declared,
-          row.workspaceLimits ?? {},
-          profile,
-        )
+        return row === null ? -1 : bound(row, row.walkLimit ?? -1)
+      },
+      searchLimit: (path: string) => {
+        const row = owner(path)
+        return row?.searchLimit == null ? null : bound(row, row.searchLimit)
       },
       keepsListings: (path: string) => owner(path)?.keepsListings ?? false,
       keepsBodies: (path: string) => owner(path)?.keepsBodies ?? false,

@@ -110,7 +110,7 @@ Slack's search methods; the bot token still does every read. For `grep` and
 Slack answers these commands through its own API, so fewer files are read.
 See [Integration](/home/integration/overview).
 
-- `grep -rw` and `rg -w`: with a user token, only the channel and DM days
+- `grep -r` and `rg` with `-w` or `-x`: with a user token, only the channel and DM days
   Slack search names are read, and the output matches reading every day.
   Search covers message text, file names and titles, and reactions
   (`has::name:`); a file hit names each day the file was shared. Users, file
@@ -124,7 +124,7 @@ See [Integration](/home/integration/overview).
   and a word held only in another field (a bot's username, an unfurled link)
   is not searched; `walk_limit: -1` in the mount's `"@all"`
   [command limit](/home/limits#command-output) reads every file instead.
-- `tail -f`: each new message as it is posted.
+- `tail -f` polls a channel or DM’s `chat.jsonl` for new messages until that UTC day ends.
 
 ## VFS.md
 
@@ -176,8 +176,8 @@ The [VFS.md](/home/setup/vfs-md) an agent reads with Slack mounted at `/<path>`.
       threads whose parent it holds.
     - Without `start_time`/`end_time`, a channel lists the 90 days up to its
       newest message; a date glob finds earlier days.
-    - Unless `walk_limit` is -1, `grep -rw` and `rg -w` read only the days
-      and threads Slack search names; `files/` is always read.
+    - Slack search can skip unrelated days and threads. Files under
+      `files/` are always read.
 
     Time scope: `start_time=unbounded` (inclusive), `end_time=unbounded` (exclusive); explicit paths and globs cannot escape it.
 
@@ -187,7 +187,7 @@ The [VFS.md](/home/setup/vfs-md) an agent reads with Slack mounted at `/<path>`.
 
     | Path | Supported |
     | --- | --- |
-    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest). `grep -r` and `rg` with `-w` ask `slack` which files may match. |
+    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest). `grep -r` and `rg` with `-w` or `-x` ask `slack` which files may match. |
 
     **Limitations of Unix Commands for VFS**
 
@@ -195,7 +195,7 @@ The [VFS.md](/home/setup/vfs-md) an agent reads with Slack mounted at `/<path>`.
 
     | Path | Limitations |
     | --- | --- |
-    | `/<path>` | Read only: no command changes files. Without `-w`, `grep -r` and `rg` read every file. `slack` answers only for `channels/*/*/chat.jsonl`, `channels/*/*/threads/*.jsonl`, `dms/*/*/chat.jsonl` and `dms/*/*/threads/*.jsonl`; `grep -r` and `rg` read every other file. `grep -r`, `find` and `du` stop after 1000 files; a glob matching more, `tar -c`, `cp -r` and `rm -r` are refused. |
+    | `/<path>` | Read only: no command changes files. For substring searches, `grep -r` and `rg` read every file. `slack` answers only for `channels/*/*/chat.jsonl`, `channels/*/*/threads/*.jsonl`, `dms/*/*/chat.jsonl` and `dms/*/*/threads/*.jsonl`; `grep -r` and `rg` read every other file. `grep -r`, `find` and `du` stop after 1000 files; a glob matching more, `tar -c`, `cp -r` and `rm -r` are refused. |
 
     Run `man <cmd>` or `<cmd> --help` for one command's usage.
   </Tab>
@@ -248,8 +248,8 @@ The [VFS.md](/home/setup/vfs-md) an agent reads with Slack mounted at `/<path>`.
       threads whose parent it holds.
     - Without `start_time`/`end_time`, a channel lists the 90 days up to its
       newest message; a date glob finds earlier days.
-    - Unless `walk_limit` is -1, `grep -rw` and `rg -w` read only the days
-      and threads Slack search names; `files/` is always read.
+    - Slack search can skip unrelated days and threads. Files under
+      `files/` are always read.
 
     Time scope: `start_time=unbounded` (inclusive), `end_time=unbounded` (exclusive); explicit paths and globs cannot escape it.
 
@@ -259,7 +259,7 @@ The [VFS.md](/home/setup/vfs-md) an agent reads with Slack mounted at `/<path>`.
 
     | Path | Supported |
     | --- | --- |
-    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest). `grep -r` and `rg` with `-w` ask `slack` which files may match. |
+    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest). `grep -r` and `rg` with `-w` or `-x` ask `slack` which files may match. |
 
     ## Limitations of Unix Commands for VFS
 
@@ -267,7 +267,7 @@ The [VFS.md](/home/setup/vfs-md) an agent reads with Slack mounted at `/<path>`.
 
     | Path | Limitations |
     | --- | --- |
-    | `/<path>` | Read only: no command changes files. Without `-w`, `grep -r` and `rg` read every file. `slack` answers only for `channels/*/*/chat.jsonl`, `channels/*/*/threads/*.jsonl`, `dms/*/*/chat.jsonl` and `dms/*/*/threads/*.jsonl`; `grep -r` and `rg` read every other file. `grep -r`, `find` and `du` stop after 1000 files; a glob matching more, `tar -c`, `cp -r` and `rm -r` are refused. |
+    | `/<path>` | Read only: no command changes files. For substring searches, `grep -r` and `rg` read every file. `slack` answers only for `channels/*/*/chat.jsonl`, `channels/*/*/threads/*.jsonl`, `dms/*/*/chat.jsonl` and `dms/*/*/threads/*.jsonl`; `grep -r` and `rg` read every other file. `grep -r`, `find` and `du` stop after 1000 files; a glob matching more, `tar -c`, `cp -r` and `rm -r` are refused. |
 
     Run `man <cmd>` or `<cmd> --help` for one command's usage.
     ````

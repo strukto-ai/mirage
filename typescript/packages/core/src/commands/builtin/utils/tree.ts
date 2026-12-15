@@ -93,6 +93,7 @@ export interface WalkFileCharge {
 export class WalkBudget {
   readonly spent = new Map<string, number>()
   readonly stopped: string[] = []
+  private readonly indexedSpent = new Map<string, number>()
   private readonly stoppedOwners = new Set<string>()
   private readonly reportedLimits = new Map<string, Set<number>>()
   private last: [string, number, string] | null = null
@@ -123,15 +124,20 @@ export class WalkBudget {
     return owner !== '/' && owner.startsWith(below) ? PathSpec.fromStrPath(owner) : this.operand
   }
 
-  private stop(owner: string, limit: number, stopsOwner = true): WalkLimitError | null {
-    if (stopsOwner) this.stoppedOwners.add(owner)
+  private stop(
+    owner: string,
+    limit: number,
+    stopsOwner = true,
+    indexed = false,
+  ): WalkLimitError | null {
+    if (stopsOwner && !indexed) this.stoppedOwners.add(owner)
     const scope = this.limitScope(owner)
-    const key = scope.rawPath || '.'
+    const key = `${indexed ? 'search' : 'walk'}:${scope.rawPath || '.'}`
     const reported = this.reportedLimits.get(key) ?? new Set<number>()
     if (reported.has(limit)) return null
     reported.add(limit)
     this.reportedLimits.set(key, reported)
-    const error = new WalkLimitError(scope, limit)
+    const error = new WalkLimitError(scope, limit, indexed)
     this.stopped.push(error.message)
     return error
   }
@@ -165,17 +171,19 @@ export class WalkBudget {
     localLimit: number,
     read: number,
     stopsOwner = false,
+    separate = false,
   ): void {
     const [, owner] = this.counted(directory, true)
-    const used = this.spent.get(owner) ?? 0
+    const counts = separate ? this.indexedSpent : this.spent
+    const used = counts.get(owner) ?? 0
     if (localLimit >= 0 && localLimit <= used) {
-      if (!stopsOwner && used === read) throw new WalkLimitError(scope, localLimit)
+      if (!stopsOwner && used === read) throw new WalkLimitError(scope, localLimit, separate)
       throw (
-        this.stop(owner, localLimit, stopsOwner) ??
-        new WalkLimitError(this.limitScope(owner), localLimit)
+        this.stop(owner, localLimit, stopsOwner, separate) ??
+        new WalkLimitError(this.limitScope(owner), localLimit, separate)
       )
     }
-    this.spent.set(owner, used + 1)
+    counts.set(owner, used + 1)
   }
 
   /** Charge a walked file before its handler runs. Fallbacks reuse its position. */

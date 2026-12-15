@@ -264,11 +264,11 @@ describe('vfsMd', () => {
     expect(row(markdown, SUPPORTED, '/')).toBe('Almost all Unix commands.')
     expect(row(markdown, SUPPORTED, '/docs')).toBe(
       'Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest), and `mv`, `rm` and `unlink`. ' +
-        '`grep -r` and `rg` with `-w` ask `gdocs` which files may match.',
+        '`grep -r` and `rg` with `-w` or `-x` ask `gdocs` which files may match.',
     )
     expect(row(markdown, LIMITS, '/data')).toMatch(/^Read only: no command changes files\./)
     expect(row(markdown, LIMITS, '/docs')).toMatch(
-      /^Not supported: `>`, `>>`, `tee`, `tee -a`, `touch` of a new file, `cp`, `cp -r`, `mkdir`, `rm -r`, `rmdir`, `truncate`, `sed -i`\. Without `-w`, `grep -r` and `rg` read every file\./,
+      /^Not supported: `>`, `>>`, `tee`, `tee -a`, `touch` of a new file, `cp`, `cp -r`, `mkdir`, `rm -r`, `rmdir`, `truncate`, `sed -i`\. For substring searches, `grep -r` and `rg` read every file\./,
     )
     expect(row(markdown, LIMITS, '/')).toMatch(
       /`grep -r`, `find` and `du` stop after 10000 files; a glob matching more, `tar -c`, `cp -r` and `rm -r` are refused\.$/,
@@ -371,8 +371,8 @@ describe('vfsMd', () => {
     )
     const markdown = await ws.vfsMd()
     expect(markdown).not.toContain('`rg`')
-    expect(markdown).toContain('`grep -r` with `-w` asks `gdocs` which files may match.')
-    expect(markdown).toContain('Without `-w`, `grep -r` reads every file.')
+    expect(markdown).toContain('`grep -r` with `-w` or `-x` asks `gdocs` which files may match.')
+    expect(markdown).toContain('For substring searches, `grep -r` reads every file.')
   })
 
   it('follows a rule written for paths', async () => {
@@ -438,21 +438,45 @@ describe('vfsMd', () => {
     expect(await ws.vfsMd()).not.toContain('`grep -r`')
   })
 
-  it('names no search whose whole-word form is denied', async () => {
+  it('lists only permitted word and line flags', async () => {
     const ws = new Workspace(
       { '/docs': [gdocs(), MountMode.WRITE] },
       {
         mode: MountMode.WRITE,
         profiles: {
           default: SessionProfile({
-            commands: { grep: { '-r': { '-w': 'deny' } }, rg: { '-w': 'deny' } },
+            commands: { grep: { '-r': { '-w': 'deny' } }, rg: { '-x': 'deny' } },
           }),
         },
       },
     )
     const markdown = await ws.vfsMd()
-    expect(markdown).not.toContain('`gdocs` search')
-    expect(markdown).not.toContain('Without `-w`')
+    const supported = row(markdown, SUPPORTED, '/docs')
+    expect(supported).toContain('`grep -r` with `-x` asks `gdocs`')
+    expect(supported).toContain('`rg` with `-w` asks `gdocs`')
+    expect(supported).not.toContain('`-w` or `-x`')
+  })
+
+  it('omits indexed search when both flags are denied', async () => {
+    const ws = new Workspace(
+      { '/docs': [gdocs(), MountMode.WRITE] },
+      {
+        mode: MountMode.WRITE,
+        profiles: {
+          default: SessionProfile({
+            commands: {
+              grep: { '-r': { '-w': 'deny', '-x': 'deny' } },
+              rg: { '-w': 'deny', '-x': 'deny' },
+            },
+          }),
+        },
+      },
+    )
+    const markdown = await ws.vfsMd()
+    const supported = row(markdown, SUPPORTED, '/docs')
+    expect(supported).toContain('`grep`')
+    expect(supported).not.toContain('which files may match')
+    expect(row(markdown, LIMITS, '/docs')).not.toContain('For substring searches')
   })
 
   it("counts a writer of the mount's own", async () => {

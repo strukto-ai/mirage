@@ -90,6 +90,7 @@ import type { DirListing } from '../../types.ts'
 import {
   DEFAULT_READ_SPEC,
   FileChangeKind,
+  type FileEntry,
   FileStat,
   FileType,
   Limit,
@@ -131,6 +132,7 @@ import {
   runHandler,
 } from '../executor/command/handler.ts'
 import { INTERPRETER_NAMES } from '../lookup/constants.ts'
+import { BatchCollector } from '../dispatcher/search_batch.ts'
 import { HANDED, STAGED_COPIES, STORED_OPS } from './constants.ts'
 import {
   beyondWindow,
@@ -224,6 +226,7 @@ function taken(name: string, kwargs: OpKwargs): void {
     write: ['atomic'],
     mkdir: ['parents'],
     truncate: ['no_create'],
+    search_files: ['texts', 'whole_word', 'ignore_case', 'inline_bytes', 'search_budget'],
     files_containing: ['whole_word', 'ignore_case'],
     lines_containing: ['ignore_case'],
     before_full_walk: ['files'],
@@ -540,6 +543,7 @@ export class MountEntry {
       ),
     )
     if (vfs.readsRanges) calls.add('read_range')
+    if (vfs.supports('readMany')) calls.add('read_many')
     return calls
   }
 
@@ -1123,6 +1127,20 @@ export class MountEntry {
         return [(scope, _args, kw) => vfs.readTree(scope, handedOf(kw))]
       case 'search':
         return [(scope, args, kw) => vfs.search(scope, args[0] as SearchQuery, handedOf(kw))]
+      case 'search_files':
+        return [
+          (scope, _args, kw) =>
+            vfs.searchFiles(
+              scope,
+              {
+                texts: kw.texts as readonly string[],
+                wholeWord: kw.whole_word === true,
+                ignoreCase: kw.ignore_case === true,
+                inlineBytes: Number(kw.inline_bytes),
+              },
+              handedOf(kw),
+            ),
+        ]
       case 'files_containing':
         return [
           (scope, args, kw) =>
@@ -1492,6 +1510,11 @@ export class MountEntry {
     return (this.asksByPath || this.vfs.supports('write')) && unprovenMiss(index, key)
   }
 
+  /** Expire listings contradicted by an admitted search answer. */
+  async observeBatchHit(path: PathSpec): Promise<void> {
+    await this.observe(this.index, [this.scope(path.virtual)])
+  }
+
   /** Invalidate cached absences disproved by current backend answers. Mirrors Python's _observe. */
   private async observe(index: IndexCacheStore, scopes: readonly PathSpec[]): Promise<void> {
     if (!this.lists || index instanceof ListingCheckStore) return
@@ -1815,6 +1838,8 @@ export class MountEntry {
       throw enotsup(this.vfs.name, name, copies && dst instanceof PathSpec ? dst : scope)
     }
     taken(name, kwargs)
+    const searchBudget = name === 'search_files' ? kwargs.search_budget : undefined
+    if (searchBudget instanceof BatchCollector) delete kwargs.search_budget
     this.requireWritable(name, scope, [...args, ...Object.values(kwargs)], access)
     const index = kwargs.index ?? this.index
     const answer = async (): Promise<unknown> => {
@@ -1835,9 +1860,20 @@ export class MountEntry {
             ? await index.refillToken()
             : null
         const generation = this.cacheManager?.generation
+        if (name === 'search_files') {
+          const requested = Number(kwargs.inline_bytes ?? 0)
+          kwargs.inline_bytes = Number.isSafeInteger(requested)
+            ? Math.max(0, Math.min(requested, memoryRoom() ?? requested))
+            : 0
+        }
         const result = await this.run(name, call, scope, args, kwargs, index, found)
         found = null
         if (result === null || result === undefined) continue
+        if (name === 'search_files') {
+          const memory =
+            searchBudget instanceof BatchCollector ? searchBudget : new BatchCollector()
+          return memory.candidates(result as AsyncIterable<FileEntry>, Number(kwargs.inline_bytes))
+        }
         const kept = this.lists ? await this.kept(name, scope, index, result, refill) : result
         if (name === 'stat') {
           if (kept instanceof FileStat && this.wants('stat').length === 0) {
@@ -2630,6 +2666,23 @@ export class MountEntry {
         this.vfs.batchWrite(files.map(([virtual, data]) => [this.scope(virtual), data] as const)),
       )
     })
+  }
+
+  /** Collect only requested answers while the mount is held. */
+  async readMany(
+    paths: readonly string[],
+    limit: number,
+    options: { firstLines?: number; lastLines?: number },
+  ): Promise<FileEntry[] | null> {
+    const scopes = new Map(paths.map((p) => [p, this.scope(p)]))
+    const whole = options.firstLines === undefined && options.lastLines === undefined
+    return this.use(() =>
+      this.framed(async () => {
+        const stream = await this.vfs.readMany([...scopes.values()], options)
+        if (stream === null) return null
+        return new BatchCollector().reads(stream, scopes, limit, whole)
+      }),
+    )
   }
 
   /**

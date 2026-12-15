@@ -25,6 +25,18 @@ const tail: CommandFn = async (_accessor, paths, texts, ctx) => {
   if (parsed instanceof IOResult) return [null, parsed]
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
+  const { counts } = parsed
+  const n = counts.lines ?? 10
+  if (
+    !parsed.following.follow &&
+    counts.byteCount === null &&
+    counts.fromLine === null &&
+    counts.fromByte === null &&
+    (counts.terminator ?? 10) === 10 &&
+    n > 0
+  ) {
+    await files.readMany(resolved, { lastLines: n })
+  }
   const backendStat = dirAwareStat(files, ctx)
   const readSize = fileSize(files, ctx, true)
   async function stat(path: PathSpec): Promise<FileStat> {

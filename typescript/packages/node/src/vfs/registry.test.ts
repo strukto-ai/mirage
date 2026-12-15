@@ -176,7 +176,7 @@ describe('node VFS registry', () => {
         const markdown = await ws.vfsMd()
         expect(markdown).toContain('| `/gh` | `github`, read |')
         expect(markdown).toContain(
-          '`grep -r` and `rg` with `-w` ask `github` which files may match.',
+          '`grep -r` and `rg` with `-w` or `-x` ask `github` which files may match.',
         )
       } finally {
         await ws.close()

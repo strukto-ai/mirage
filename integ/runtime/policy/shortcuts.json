@@ -22,6 +22,7 @@
         {
           "command": "grep -rF needle /data",
           "expect": {
+            "native_calls": ["files_containing"],
             "exit": 0,
             "stdout": "/data/note.txt:needle in snapshot\n",
             "stderr": "",
@@ -123,6 +124,7 @@
         {
           "command": "LC_ALL=C.UTF-8 grep -riF santa /data",
           "expect": {
+            "native_calls": [],
             "exit": 0,
             "stdout": "/data/folded.txt:ſanta\n",
             "stderr": "",
@@ -1361,6 +1363,77 @@
       ]
     },
     {
+      "id": "grouped_search_rechecks_candidates",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/data": {
+            "vfs": "indexed",
+            "files": {
+              "nonmatch.txt": "publications\n",
+              "secret.txt": "TOPSECRET plans\nsecond\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -rwE 'TOPSECRET|public' /data",
+          "expect": {
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read": 0},
+            "exit": 0,
+            "stdout": "/data/secret.txt:TOPSECRET plans\n",
+            "stderr": "",
+            "native_calls": [
+              "stat /data",
+              "search_files /data TOPSECRET|public"
+            ],
+            "backend_reads": {
+              "/data/nonmatch.txt": 0,
+              "/data/secret.txt": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "grouped_search_defers_to_read_policy",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/data": {
+            "vfs": "indexed",
+            "files": {
+              "secret.txt": "TOPSECRET plans\nsecond\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "add_policies": [
+            {
+              "name": "redact_reads",
+              "marker": "TOPSECRET"
+            }
+          ]
+        },
+        {
+          "command": "grep -rE 'TOPSECRET|public' /data",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr_contains": "Permission denied",
+            "native_calls": ["stat /data", "read_tree /data"],
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read": 1},
+            "backend_reads": {
+              "/data/secret.txt": 1
+            }
+          }
+        }
+      ]
+    },
+    {
       "id": "grep_recursive_uses_native_shortcut_without_hooks",
       "world": {
         "track_reads": true,
@@ -1697,6 +1770,248 @@
             "backend_reads": {
               "/data/secret.txt": 0
             }
+          }
+        }
+      ]
+    },
+    {
+      "id": "line_and_checksum_flags_choose_between_shortcuts_and_reads",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/data": {"vfs": "shortcuts", "search_covers_tree": true, "files": {"a": "first\nneedle\nlast\n"}}
+        }
+      },
+      "steps": [
+        {
+          "command": "head -c 5 /data/a",
+          "expect": {
+            "exit": 0,
+            "stdout": "first",
+            "stderr": "",
+            "backend_counts": {"first_lines": 0, "read": 1}
+          }
+        },
+        {
+          "command": "tail -n +2 /data/a",
+          "expect": {
+            "exit": 0,
+            "stdout": "needle\nlast\n",
+            "stderr": "",
+            "backend_counts": {"last_lines": 0, "read": 1}
+          }
+        },
+        {
+          "command": "tail -f -n +2 /data/a | head -n 1",
+          "expect": {
+            "exit": 0,
+            "stdout": "needle\n",
+            "stderr": "",
+            "backend_counts": {"last_lines": 0, "follow": 0, "read": 1}
+          }
+        },
+        {
+          "command": "wc -lc /data/a",
+          "expect": {
+            "exit": 0,
+            "stdout": " 3 18 /data/a\n",
+            "stderr": "",
+            "backend_counts": {"line_count": 0, "read": 1}
+          }
+        },
+        {
+          "command": "cksum -a md5 /data/a",
+          "expect": {
+            "exit": 0,
+            "stdout": "MD5 (/data/a) = 53b9d59447948572f76dbcef54df4d07\n",
+            "stderr": "",
+            "backend_counts": {"checksum": 1, "read": 0}
+          }
+        },
+        {
+          "command": "cksum -a md5 --base64 /data/a",
+          "expect": {
+            "exit": 0,
+            "stdout": "MD5 (/data/a) = U7nVlEeUhXL3bbzvVN9NBw==\n",
+            "stderr": "",
+            "backend_counts": {"checksum": 0, "read": 1}
+          }
+        }
+      ]
+    },
+    {
+      "id": "rg_line_numbers_read_only_the_matching_file",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/data": {
+            "vfs": "shortcuts",
+            "search_covers_tree": true,
+            "files": {"a": "first\nneedle\nlast\n", "b": "other\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "rg -i NEEDLE /data",
+          "expect": {
+            "exit": 0,
+            "stdout": "/data/a:needle\n",
+            "stderr": "",
+            "backend_reads": {"/data/a": 0, "/data/b": 0},
+            "backend_counts": {"files_containing": 1, "lines_containing": 1, "read": 0}
+          }
+        },
+        {
+          "command": "rg -in NEEDLE /data",
+          "expect": {
+            "exit": 0,
+            "stdout": "/data/a:2:needle\n",
+            "stderr": "",
+            "backend_reads": {"/data/a": 1, "/data/b": 0},
+            "backend_counts": {"files_containing": 1, "lines_containing": 1, "read": 1}
+          }
+        },
+        {
+          "command": "rg -v needle /data",
+          "expect": {
+            "exit": 0,
+            "stdout": "/data/a:first\n/data/a:last\n/data/b:other\n",
+            "stderr": "",
+            "backend_reads": {"/data/a": 1, "/data/b": 1},
+            "backend_counts": {"files_containing": 0, "lines_containing": 0, "read": 2}
+          }
+        }
+      ]
+    },
+    {
+      "id": "stored_checksums_and_verification_reads",
+      "world": {
+        "mounts": {
+          "/data": {
+            "vfs": "shortcuts",
+            "search_covers_tree": true,
+            "files": {"a": "abc", "checksum": "900150983cd24fb0d6963f7d28e17f72  /data/a\n"}
+          }
+        },
+        "track_reads": true
+      },
+      "steps": [
+        {
+          "command": "md5 /data/a",
+          "expect": {
+            "exit": 0,
+            "stdout": "900150983cd24fb0d6963f7d28e17f72  /data/a\n",
+            "stderr": "",
+            "backend_counts": {"checksum": 1, "read": 0}
+          }
+        },
+        {
+          "command": "sha1sum /data/a",
+          "expect": {
+            "exit": 0,
+            "stdout": "a9993e364706816aba3e25717850c26c9cd0d89d  /data/a\n",
+            "stderr": "",
+            "backend_counts": {"checksum": 1, "read": 0}
+          }
+        },
+        {
+          "command": "sha224sum /data/a",
+          "expect": {
+            "exit": 0,
+            "stdout": "23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da7  /data/a\n",
+            "stderr": "",
+            "backend_counts": {"checksum": 1, "read": 0}
+          }
+        },
+        {
+          "command": "sha256sum /data/a",
+          "expect": {
+            "exit": 0,
+            "stdout": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  /data/a\n",
+            "stderr": "",
+            "backend_counts": {"checksum": 1, "read": 0}
+          }
+        },
+        {
+          "command": "sha384sum /data/a",
+          "expect": {
+            "exit": 0,
+            "stdout": "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7  /data/a\n",
+            "stderr": "",
+            "backend_counts": {"checksum": 1, "read": 0}
+          }
+        },
+        {
+          "command": "sha512sum /data/a",
+          "expect": {
+            "exit": 0,
+            "stdout": "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f  /data/a\n",
+            "stderr": "",
+            "backend_counts": {"checksum": 1, "read": 0}
+          }
+        },
+        {
+          "command": "cksum -a md5 /data/a",
+          "expect": {
+            "exit": 0,
+            "stdout": "MD5 (/data/a) = 900150983cd24fb0d6963f7d28e17f72\n",
+            "stderr": "",
+            "backend_counts": {"checksum": 1, "read": 0}
+          }
+        },
+        {
+          "command": "cksum -a md5 --base64 /data/a",
+          "expect": {
+            "exit": 0,
+            "stdout": "MD5 (/data/a) = kAFQmDzST7DWlj99KOF/cg==\n",
+            "stderr": "",
+            "backend_counts": {"checksum": 0, "read": 1}
+          }
+        },
+        {
+          "command": "cksum -a md5 --raw /data/a | wc -c",
+          "expect": {
+            "exit": 0,
+            "stdout": "16\n",
+            "stderr": "",
+            "backend_counts": {"checksum": 0, "read": 1}
+          }
+        },
+        {
+          "command": "cksum -a sha256 /data/a",
+          "expect": {
+            "exit": 0,
+            "stdout": "SHA256 (/data/a) = ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n",
+            "stderr": "",
+            "backend_counts": {"checksum": 1, "read": 0}
+          }
+        },
+        {
+          "command": "b2sum /data/a",
+          "expect": {
+            "exit": 0,
+            "stdout": "ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923  /data/a\n",
+            "stderr": "",
+            "backend_counts": {"checksum": 1, "read": 0}
+          }
+        },
+        {
+          "command": "b2sum -l 256 /data/a",
+          "expect": {
+            "exit": 0,
+            "stdout": "bddd813c634239723171ef3fee98579b94964e3bb1cb3e427262c8c068d52319  /data/a\n",
+            "stderr": "",
+            "backend_counts": {"checksum": 1, "read": 1}
+          }
+        },
+        {
+          "command": "md5sum -c /data/checksum",
+          "expect": {
+            "exit": 0,
+            "stdout": "/data/a: OK\n",
+            "stderr": "",
+            "backend_counts": {"checksum": 0, "read": 2}
           }
         }
       ]

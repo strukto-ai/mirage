@@ -13,10 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { memoryRoom } from '../../../../io/memory.ts'
-import { matchingTree, cappedReads, searchReads } from '../search.ts'
-import { mountsOf } from '../../utils/links.ts'
-import { treeWalk } from '../../utils/tree.ts'
-import type { FileStat, PathSpec } from '../../../../types.ts'
+import { searchInputs } from '../search.ts'
 
 import { prefixAggregate } from '../../aggregators.ts'
 import { facts, grepGeneric } from '../../generic/grep.ts'
@@ -27,32 +24,15 @@ import { commandFiles, resolveOrEmpty } from '../files.ts'
 const grep: CommandFn = async (_accessor, paths, texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
-  const matches = await matchingTree(files, resolved, texts, ctx)
+  const search = await searchInputs(files, 'grep', resolved, texts, ctx)
   const room = memoryRoom()
-  const [readdir, stat] =
-    matches !== null
-      ? ([(p: PathSpec) => Promise.resolve(matches.get(p.virtual) ?? []), files.stat] as const)
-      : treeWalk<string[], FileStat>(
-          files.readTree,
-          (p) => files.readdir(p),
-          files.stat,
-          files.answers('read_tree'),
-          files.signal,
-          room !== null && room <= 32 * 1024 * 1024
-            ? Math.max(1, Math.min(1024, Math.floor(room / 4096)))
-            : undefined,
-        )
-  return grepGeneric(
-    'grep',
-    resolved,
-    texts,
-    ctx,
-    stat,
-    readdir,
-    matches === null
-      ? await searchReads(files, 'grep', resolved, texts, ctx)
-      : cappedReads(files.read, resolved, mountsOf(ctx), undefined, ctx.chargeWalkRead)[0],
+  const [readdir, stat] = search.walk(
+    files.answers('read_tree'),
+    room !== null && room <= 32 * 1024 * 1024
+      ? Math.max(1, Math.min(1024, Math.floor(room / 4096)))
+      : undefined,
   )
+  return grepGeneric('grep', resolved, texts, ctx, stat, readdir, search.read)
 }
 
 export const BUILDER: GenericCommand = {

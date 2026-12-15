@@ -308,6 +308,9 @@ jobs:
       - name: Docs frontmatter
         run: ./python/.venv/bin/python scripts/check_docs_frontmatter.py
 
+      - name: Run the VFS guide examples
+        run: ./python/.venv/bin/python scripts/check_vfs_examples.py
+
       - name: Supported CLI and command documentation
         run: |
           ./python/.venv/bin/python scripts/gen_cli_docs.py --check
