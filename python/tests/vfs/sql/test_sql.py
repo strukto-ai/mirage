@@ -36,7 +36,13 @@ from mirage.core.sql.path import walk
 from mirage.core.sql.pwrite import pwrite
 from mirage.io.stream import materialize
 from mirage.observe.context import RecordingScope
-from mirage.types import CapacityState, FileType, MountMode, PathSpec
+from mirage.types import (
+    CapacityState,
+    FileEntry,
+    FileType,
+    MountMode,
+    PathSpec,
+)
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.sql.driver import SqliteDriver
@@ -386,6 +392,87 @@ async def test_case_insensitive_candidates_in_a_utf16_database(encoding):
         ]
     finally:
         driver.close()
+
+
+@pytest.mark.asyncio
+async def test_grouped_sql_search_reuses_complete_small_hits() -> None:
+    vfs = SqlVFS()
+    ws = Workspace({"/work": vfs}, mode=MountMode.WRITE)
+    try:
+        await vfs.write(at("/a"), b"transcript")
+        await vfs.write(at("/b"), b"RECONCILIATION")
+        await vfs.write(at("/c"), b"other")
+        with (
+            patch.object(
+                vfs.accessor, "query", wraps=vfs.accessor.query
+            ) as queries,
+            patch.object(vfs, "read_tree", wraps=vfs.read_tree) as tree,
+            patch.object(vfs, "read", wraps=vfs.read) as read,
+        ):
+            result = await ws.shell("rg -il 'transcript|reconciliation' /work")
+            assert (result.exit_code, result.stdout, result.stderr) == (
+                0,
+                b"/work/a\n/work/b\n",
+                None,
+            )
+            assert (
+                sum(
+                    "WITH RECURSIVE tree" in c[0][0]
+                    for c in queries.call_args_list
+                )
+                == 1
+            )
+            tree.assert_not_called()
+            read.assert_not_called()
+        await vfs.mkdir(at("/.git"))
+        await vfs.write(at("/.gitignore"), b"a\n")
+        assert (
+            await ws.shell("rg -il 'transcript|reconciliation' /work")
+        ).stdout == b"/work/b\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_grouped_sql_search_bounded_inline_bytes() -> None:
+    vfs = SqlVFS()
+    try:
+        data = b"." * (CS - 3) + b"ABCDEF"
+        await vfs.write(at("/a"), data)
+        await vfs.write(at("/b"), b"second")
+
+        async def search(
+            limit: int, texts: tuple[str, ...] = ("ABCDEF", "second")
+        ) -> AsyncIterator[FileEntry] | None:
+            return await vfs.search_files(
+                at("/"),
+                texts=texts,
+                ignore_case=False,
+                whole_word=False,
+                inline_bytes=limit,
+            )
+
+        full = await search(2 * CS)
+        assert full is not None
+        rows = {r.path.virtual: r.content async for r in full}
+        assert rows == {"/a": data, "/b": b"second"}
+        none = await search(0)
+        assert none is not None
+        names = []
+        async for hit in none:
+            assert hit.content is None
+            assert hit.stat == await vfs.stat(hit.path)
+            names.append(hit.path.virtual)
+        assert sorted(names) == ["/a", "/b"]
+        assert await search(200, ("second",)) is None
+        assert await search(200, ("other", "é")) is None
+        assert await search(200, tuple(str(i) for i in range(20))) is None
+        await vfs.batch_write(
+            [(at(f"/file{i}"), b"second") for i in range(80)]
+        )
+        assert await search(200) is None
+    finally:
+        await vfs.close()
 
 
 @pytest.mark.asyncio

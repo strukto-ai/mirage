@@ -13,66 +13,126 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import re
+from collections.abc import AsyncIterator
 
 from mirage.accessor.sql import SqlAccessor
-from mirage.core.sql.constants import candidate_files
-from mirage.core.sql.inode import is_dir
+from mirage.core.sql.constants import (
+    MAX_PARAMS,
+    READ_RUN_BYTES,
+    candidate_files,
+)
+from mirage.core.sql.data import fill_bytes
+from mirage.core.sql.inode import inode_of, inode_stat, is_dir, is_file
 from mirage.core.sql.path import target, walk
-from mirage.types import PathSpec
+from mirage.types import FileEntry, PathSpec
 from mirage.utils.key_prefix import mounted_path
-from mirage.vfs.sql.types import SqlDialect
+from mirage.vfs.sql.types import SqlDialect, SqlRow, SqlValue
 
 MAX_CANDIDATES = 512
+# For a dense result the ordinary tree walk can batch reads beyond the
+# inline allowance, where a partial search answer would read each separately.
+MAX_GROUPED = 64
+
+
+async def _candidates(
+    accessor: SqlAccessor,
+    path: PathSpec,
+    texts: tuple[str, ...],
+    ignore_case: bool,
+    inline_bytes: int | None,
+) -> list[SqlRow] | None:
+    """Find possible matches in SQLite chunk rows. A printable ASCII needle
+    no longer than a chunk spans at most two rows. One of its halves must
+    appear in full. Keep potential UTF-16 files for rg's BOM decoding.
+    """
+    grouped = inline_bytes is not None
+    if (
+        accessor.driver.dialect != SqlDialect.SQLITE
+        or not texts
+        or 6 * len(texts) + 5 > MAX_PARAMS
+    ):
+        return None
+    literals: dict[str, None] = {}
+    for text in texts:
+        if not text or not text.isascii() or not text.isprintable():
+            return None
+        literal = (
+            max(re.split("[iks]", text.lower()), key=len)
+            if ignore_case
+            else text
+        )
+        if not literal:
+            return None
+        literals[literal] = None
+    node = target(await walk(accessor, path))
+    if node is None or not is_dir(node) or (grouped and accessor.synced()):
+        return None
+    chunk_size = await accessor.chunk_size()
+    params: list[SqlValue] = [node.ino]
+    for literal in literals:
+        needle = literal[:chunk_size].encode("ascii")
+        cut = (len(needle) + 1) // 2
+        first = needle[:cut]
+        second = needle[cut:] or first
+        overlap = len(needle) - 1
+        params.extend((needle, chunk_size, -overlap, first, overlap, second))
+    params.append((MAX_GROUPED if grouped else MAX_CANDIDATES) + 1)
+    if inline_bytes is not None:
+        room = min(READ_RUN_BYTES, inline_bytes)
+        small = min(room, 8 * chunk_size)
+        params.extend((small, small, room))
+    return await accessor.query(
+        candidate_files(ignore_case, len(literals), grouped), params
+    )
 
 
 async def files_containing(
     accessor: SqlAccessor, path: PathSpec, text: str, ignore_case: bool
 ) -> list[PathSpec] | None:
-    """Find possible matches in SQLite chunk rows. A printable ASCII needle
-    no longer than a chunk spans at most two rows. One of its halves must
-    appear in full. Keep potential UTF-16 files for rg's BOM decoding.
-
-    Args:
-        accessor (SqlAccessor): the database holding the files.
-        path (PathSpec): the directory being searched.
-        text (str): a literal present in each possible match.
-        ignore_case (bool): whether the caller folds case.
-    """
-    if (
-        accessor.driver.dialect != SqlDialect.SQLITE
-        or not text
-        or not text.isascii()
-        or not text.isprintable()
-    ):
-        return None
-    literal = (
-        max(re.split("[iks]", text.lower()), key=len) if ignore_case else text
-    )
-    if not literal:
-        return None
-    node = target(await walk(accessor, path))
-    if node is None or not is_dir(node):
-        return None
-    chunk_size = await accessor.chunk_size()
-    needle = literal[:chunk_size].encode("ascii")
-    cut = (len(needle) + 1) // 2
-    first = needle[:cut]
-    second = needle[cut:] or first
-    overlap = len(needle) - 1
-    rows = await accessor.query(
-        candidate_files(ignore_case),
-        (
-            node.ino,
-            needle,
-            chunk_size,
-            -overlap,
-            first,
-            overlap,
-            second,
-            MAX_CANDIDATES + 1,
-        ),
-    )
-    if len(rows) > MAX_CANDIDATES:
+    """Find paths which may contain a single literal."""
+    rows = await _candidates(accessor, path, (text,), ignore_case, None)
+    if rows is None or len(rows) > MAX_CANDIDATES:
         return None
     base = path.mount_path.rstrip("/")
     return [mounted_path(path, f"{base}/{str(row['rel'])}") for row in rows]
+
+
+async def search_files(
+    accessor: SqlAccessor,
+    path: PathSpec,
+    texts: tuple[str, ...],
+    ignore_case: bool,
+    inline_bytes: int,
+) -> AsyncIterator[FileEntry] | None:
+    """A single snapshot supplies the candidates, stats and complete small bodies."""
+    # A plain single literal already has an exact candidate query. Keep its
+    # batch read-ahead, especially for common terms that match most files.
+    if len(texts) == 1 and not ignore_case:
+        return None
+    rows = await _candidates(accessor, path, texts, ignore_case, inline_bytes)
+    if rows is None:
+        return None
+    files: dict[str, list[SqlRow]] = {}
+    for row in rows:
+        files.setdefault(str(row["rel"]), []).append(row)
+        if len(files) > MAX_GROUPED:
+            return None
+    base = path.mount_path.rstrip("/")
+
+    async def entries() -> AsyncIterator[FileEntry]:
+        cs = await accessor.chunk_size()
+        for rel, chunks in files.items():
+            hit = mounted_path(path, f"{base}/{rel}")
+            node = inode_of(chunks[0])
+            if node is None or not is_file(node):
+                yield FileEntry(path=hit)
+                continue
+            stat = inode_stat(hit.mount_path, node)
+            data = (
+                None
+                if chunks[0]["chunk_index"] is None
+                else fill_bytes(chunks, cs, 0, node.size)
+            )
+            yield FileEntry(path=hit, stat=stat, content=data)
+
+    return entries()

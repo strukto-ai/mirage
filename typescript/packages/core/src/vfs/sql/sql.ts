@@ -25,7 +25,10 @@ import { readdir as sqlReaddir, tree as sqlTree } from '../../core/sql/readdir.t
 import { rename as sqlRename } from '../../core/sql/rename.ts'
 import { rmR as sqlRmR } from '../../core/sql/rm.ts'
 import { rmdir as sqlRmdir } from '../../core/sql/rmdir.ts'
-import { filesContaining as sqlFilesContaining } from '../../core/sql/search.ts'
+import {
+  filesContaining as sqlFilesContaining,
+  searchFiles as sqlSearchFiles,
+} from '../../core/sql/search.ts'
 import { setAttrs as sqlSetAttrs } from '../../core/sql/set_attrs.ts'
 import { restore, snapshot, type SqlSnapshot } from '../../core/sql/snapshot.ts'
 import { stat as sqlStat } from '../../core/sql/stat.ts'
@@ -39,6 +42,7 @@ import {
   PathSpec,
   VFSName,
   type CapacityResult,
+  type FileEntry,
   type FileStat,
   type SetAttrFields,
 } from '../../types.ts'
@@ -136,6 +140,24 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
   override async close(): Promise<void> {
     if (this.ownsDriver) await this.accessor.driver.close()
     await super.close()
+  }
+
+  override searchFiles(
+    scope: PathSpec,
+    options: {
+      texts: readonly string[]
+      wholeWord: boolean
+      ignoreCase: boolean
+      inlineBytes: number
+    },
+  ): Promise<AsyncIterable<FileEntry> | null> {
+    return sqlSearchFiles(
+      this.accessor,
+      scope,
+      options.texts,
+      options.ignoreCase,
+      options.inlineBytes,
+    )
   }
 
   override filesContaining(

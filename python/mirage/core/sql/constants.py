@@ -252,7 +252,9 @@ def children_of(count: int) -> str:
     WHERE d.parent_ino IN ({slots}) LIMIT ?"""
 
 
-def candidate_files(ignore_case: bool) -> str:
+def candidate_files(
+    ignore_case: bool, count: int = 1, grouped: bool = False
+) -> str:
     """SQLite candidate files, including matches split across two storage rows."""
     body = "CAST(lower(b.data) AS BLOB)" if ignore_case else "b.data"
     # SQLite folds BLOBs as database-encoded text. Keep every populated
@@ -262,16 +264,29 @@ def candidate_files(ignore_case: bool) -> str:
         if ignore_case
         else ""
     )
-    return f"""WITH RECURSIVE tree(ino, rel) AS (
-      SELECT ino, name FROM fs_dentry WHERE parent_ino = ?
-      UNION ALL
-      SELECT d.ino, t.rel || '/' || d.name
-      FROM tree t JOIN fs_dentry d ON d.parent_ino = t.ino)
-    SELECT t.rel FROM tree t WHERE EXISTS (
-      SELECT 1 FROM fs_data b WHERE b.ino = t.ino AND
-      (instr({body}, ?) > 0 OR
+    literal = f"""instr({body}, ?) > 0 OR
        (length(b.data) = ? AND instr(substr({body}, ?), ?) > 0) OR
-       (b.chunk_index > 0 AND instr(substr({body}, 1, ?), ?) > 0) OR
+       (b.chunk_index > 0 AND instr(substr({body}, 1, ?), ?) > 0)"""
+    tree = """WITH RECURSIVE tree(ino, rel, name) AS (
+      SELECT ino, name, name FROM fs_dentry WHERE parent_ino = ?
+      UNION ALL
+      SELECT d.ino, t.rel || '/' || d.name, d.name
+      FROM tree t JOIN fs_dentry d ON d.parent_ino = t.ino)"""
+    matches = f"""EXISTS (
+      SELECT 1 FROM fs_data b WHERE b.ino = t.ino AND
+      ({" OR ".join([literal] * count)} OR
        {binary}
-       (b.chunk_index = 0 AND substr(b.data, 1, 1) IN (X'FE', X'FF'))))
-    LIMIT ?"""
+       (b.chunk_index = 0 AND substr(b.data, 1, 1) IN (X'FE', X'FF'))))"""
+    if not grouped:
+        return f"{tree} SELECT t.rel FROM tree t WHERE {matches} LIMIT ?"
+    # A pruned rg listing still needs ignore rules and repository boundaries.
+    # Bound candidates before joining chunks. Carry every path even after
+    # the sum of the small files has exhausted the inline byte allowance.
+    return f"""{tree}, hits AS (
+      SELECT t.rel, {columns("i")} FROM tree t JOIN fs_inode i ON i.ino = t.ino
+      WHERE t.name IN ('.git', '.gitignore', '.ignore', '.rgignore') OR {matches}
+      LIMIT ?), ranked AS (
+      SELECT *, total(CASE WHEN size <= ? THEN size ELSE 0 END)
+        OVER (ROWS UNBOUNDED PRECEDING) AS used FROM hits)
+    SELECT r.*, b.chunk_index, b.data FROM ranked r
+    LEFT JOIN fs_data b ON b.ino = r.ino AND r.size <= ? AND r.used <= ?"""

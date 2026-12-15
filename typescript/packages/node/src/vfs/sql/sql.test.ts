@@ -718,6 +718,79 @@ it('finds more files than a remote service allows one walk', async () => {
   }
 })
 
+it('groups SQL literals and replays complete small hits without a second walk', async () => {
+  const vfs = new SqlVFS()
+  const ws = new Workspace({ '/work': vfs }, { mode: MountMode.WRITE })
+  try {
+    await ops(vfs).write(at('/a'), enc.encode('transcript'))
+    await ops(vfs).write(at('/b'), enc.encode('RECONCILIATION'))
+    await ops(vfs).write(at('/c'), enc.encode('other'))
+    const queries = vi.spyOn(vfs.accessor, 'query')
+    const tree = vi.spyOn(vfs, 'readTree')
+    const read = vi.spyOn(vfs, 'read')
+    const result = await ws.shell("rg -il 'transcript|reconciliation' /work")
+    expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
+      0,
+      '/work/a\n/work/b\n',
+      '',
+    ])
+    expect(queries.mock.calls.filter(([sql]) => sql.includes('WITH RECURSIVE tree'))).toHaveLength(
+      1,
+    )
+    expect(tree).not.toHaveBeenCalled()
+    expect(read).not.toHaveBeenCalled()
+    await ops(vfs).mkdir(at('/.git'))
+    await ops(vfs).write(at('/.gitignore'), enc.encode('a\n'))
+    expect((await ws.shell("rg -il 'transcript|reconciliation' /work")).stdoutText).toBe(
+      '/work/b\n',
+    )
+  } finally {
+    await ws.close()
+  }
+})
+
+it('bounds inline SQLite search bytes without dropping paths or splitting files', async () => {
+  const vfs = new SqlVFS()
+  try {
+    const bytes = enc.encode('.'.repeat(DEFAULT_CHUNK_SIZE - 3) + 'ABCDEF')
+    await ops(vfs).write(at('/a'), bytes)
+    await ops(vfs).write(at('/b'), enc.encode('second'))
+    const search = (inlineBytes: number, texts = ['ABCDEF', 'second']) =>
+      vfs.searchFiles(at('/'), { texts, inlineBytes, ignoreCase: false, wholeWord: false })
+    const all = await search(2 * DEFAULT_CHUNK_SIZE)
+    const rows = []
+    if (all === null) throw new Error('SQLite declined grouped search')
+    for await (const hit of all) rows.push(hit)
+    expect(rows.find((r) => r.path.virtual === '/a')?.content).toEqual(bytes)
+    const none = await search(0)
+    const names = []
+    if (none === null) throw new Error('SQLite declined paths without bytes')
+    for await (const hit of none) {
+      expect(hit.content).toBeUndefined()
+      expect(hit.stat).toEqual(await vfs.stat(hit.path))
+      names.push(hit.path.virtual)
+    }
+    expect(names.sort()).toEqual(['/a', '/b'])
+    expect(await search(200, ['second'])).toBeNull()
+    expect(await search(200, ['other', 'é'])).toBeNull()
+    expect(
+      await search(
+        200,
+        Array.from({ length: 20 }, (_, i) => String(i)),
+      ),
+    ).toBeNull()
+    await vfs.batchWrite(
+      Array.from(
+        { length: 80 },
+        (_, i) => [at('/file' + String(i)), enc.encode('second')] as const,
+      ),
+    )
+    expect(await search(200)).toBeNull()
+  } finally {
+    await vfs.close()
+  }
+})
+
 it('finds a short quiet match behind a one-file walk limit', async () => {
   const vfs = new SqlVFS()
   vfs.walkLimit = 1
