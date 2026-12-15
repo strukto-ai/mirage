@@ -18,6 +18,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { StreamModule } from '../../../rs/stream.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { type FileEntry, FileStat, FileType, Limit, type PathSpec } from '../../../types.ts'
+import { ManualClock } from '../../../utils/clock.ts'
 import { mountedPath, normalize } from '../../../utils/key_prefix.ts'
 import { BaseVFS } from '../../../vfs/base.ts'
 import type { Handed } from '../../../vfs/types.ts'
@@ -312,6 +313,41 @@ describe('grouped search through Workspace.shell', () => {
       expect(ordinary.reads).toHaveLength(Object.keys(FIXTURE.documents).length + FIXTURE.unrelated)
     }
   })
+
+  it.each([false, true])(
+    'preserves aged unrelated writes precisely (overflow=%s)',
+    async (overflow) => {
+      const clock = new ManualClock()
+      const db = new IndexedSQLiteVFS()
+      const workspace = new Workspace({ '/db': db }, { clock })
+      const original = db.searchFiles.bind(db)
+      vi.spyOn(db, 'searchFiles').mockImplementation(async (scope, options) => {
+        const redirect = await workspace.shell('echo discarded > /dev/null')
+        expect(redirect.exitCode).toBe(0)
+        if (overflow) {
+          for (let index = 0; index < 128; index++)
+            workspace.registry.changes.note(`/elsewhere/${String(index)}`)
+        }
+        clock.advance(1)
+        return original(scope, options)
+      })
+      try {
+        const result = await workspace.shell(CASES.rg)
+        const decoder = new TextDecoder()
+        expect([
+          decoder.decode(result.stdout),
+          decoder.decode(result.stderr),
+          result.exitCode,
+        ]).toEqual(await shell(new SQLiteVFS(), CASES.rg))
+        expect(db.searches).toHaveLength(1)
+        expect(db.listings.length > 0).toBe(overflow)
+        expect(new Set(db.reads)).toEqual(new Set(overflow ? Object.keys(FIXTURE.documents) : []))
+      } finally {
+        await workspace.close()
+        db.db.close()
+      }
+    },
+  )
 
   it.each([true, false])(
     'keeps explicit walk bounds with searchLimit (override %s)',

@@ -100,11 +100,16 @@ async def test_a_change_made_before_its_mount_began_is_not_waited_out():
         ("/data/f2", False),
     ],
 )
-def test_a_change_since_the_count_reaches_the_file_it_overlaps(path, reached):
-    changes = RecentChanges(ManualClock(), 1)
+@pytest.mark.parametrize("age", [0, 1])
+def test_a_change_since_the_count_reaches_the_file_it_overlaps(
+    path, reached, age
+):
+    clock = ManualClock()
+    changes = RecentChanges(clock, 1)
     changes.note("/elsewhere")
     count = changes.count
     changes.note(path)
+    clock.advance(age)
     assert changes.reached_since(count, ["/data/f"]) is reached
 
 
@@ -117,22 +122,56 @@ def test_a_change_before_the_count_reaches_nothing_read_after_it():
     assert changes.reached_since(count, ["/data/f"]) is False
 
 
-def test_either_spelling_of_a_read_file_is_reached():
-    # A file read through a link is reached by a change to the name typed
-    # and to the one the link leads to.
-    changes = RecentChanges(ManualClock(), 1)
-    count = changes.count
-    changes.note("/data/real")
-    assert changes.reached_since(count, ["/data/link", "/data/real"])
-
-
-def test_a_forgotten_change_counts_as_reaching_every_file():
-    # Past the window nothing is left to tell where a change landed.
+@pytest.mark.parametrize("spelling", ["/data/link", "/other/real"])
+def test_either_expired_spelling_of_a_read_file_is_reached(spelling):
     clock = ManualClock()
     changes = RecentChanges(clock, 1)
-    count = changes.count
-    changes.note("/data/g")
+    changes.note(spelling)
     clock.advance(1)
-    changes.note("/data/h")
-    assert changes.reached_since(count, ["/data/f"]) is True
-    assert changes.reached_since(changes.count, ["/data/f"]) is False
+    assert changes.reached_since(0, ["/data/link", "/other/real"])
+
+
+def test_expired_paths_move_to_the_newest_position_on_repeat():
+    clock = ManualClock()
+    changes = RecentChanges(clock, 1)
+    changes.note("/data/hot/")
+    for index in range(127):
+        changes.note(f"/other/{index}")
+    changes.note("/data/hot")
+    clock.advance(1)
+    assert not changes.reached_since(0, ["/untouched"])
+
+    changes.note("/other/new")
+    clock.advance(1)
+    assert changes.reached_since(1, ["/untouched"])
+    assert not changes.reached_since(2, ["/untouched"])
+    assert changes.reached_since(2, ["/data/hot"])
+
+
+def test_expired_paths_are_bounded_by_utf8_bytes():
+    clock = ManualClock()
+    changes = RecentChanges(clock, 1)
+    changes.note("/one/" + "é" * (16 * 1024))
+    newest = "/two/" + "é" * (16 * 1024)
+    changes.note(newest)
+    clock.advance(1)
+    assert changes.reached_since(0, ["/untouched"])
+    assert not changes.reached_since(1, ["/untouched"])
+    assert changes.reached_since(1, [newest])
+
+
+def test_an_unretainable_path_keeps_later_evictions_conservative():
+    clock = ManualClock()
+    changes = RecentChanges(clock, 1)
+    changes.note("/old")
+    changes.note("/" + "é" * (32 * 1024))
+    clock.advance(1)
+    assert changes.reached_since(1, ["/untouched"])
+    assert not changes.reached_since(2, ["/untouched"])
+
+    for index in range(128):
+        changes.note(f"/other/{index}")
+    clock.advance(1)
+    assert changes.reached_since(1, ["/untouched"])
+    assert not changes.reached_since(2, ["/untouched"])
+    assert changes.reached_since(2, ["/other/0"])

@@ -23,6 +23,9 @@ from mirage.utils.clock import Clock
 # requests changed.
 SERVED_BY: ContextVar[str | None] = ContextVar("served_by", default=None)
 
+EXPIRED_PATHS = 128
+EXPIRED_PATH_BYTES = 64 * 1024
+
 
 def _overlaps(path: str, prefix: str) -> bool:
     """Whether a change at ``path`` reaches what is under ``prefix``: it
@@ -55,6 +58,8 @@ class RecentChanges:
         self._changes: deque[tuple[float, str | None, str, int]] = deque()
         self._watchers: set[Callable[[str, str | None], None]] = set()
         self._count = 0
+        self._expired: dict[str, tuple[int, int]] = {}
+        self._expired_bytes = 0
         self._forgotten = 0
 
     @property
@@ -69,7 +74,7 @@ class RecentChanges:
             path (str): the virtual path changed; ``/`` for every mount.
         """
         now = self._clock.monotonic()
-        self._forget(now)
+        self._expire(now)
         by = SERVED_BY.get()
         self._count += 1
         self._changes.append((now, by, path, self._count))
@@ -79,8 +84,8 @@ class RecentChanges:
     def reached_since(self, count: int, paths: Iterable[str]) -> bool:
         """Whether a change noted after the first ``count`` reached one of
         ``paths``: it is the path, a directory above it or a file below
-        it. Also True once such a change has been forgotten, which leaves
-        nothing to tell that it did not.
+        it. Expired changes keep their newest sequence per path until
+        evicted, after which their sequence counts against every path.
 
         Args:
             count (int): ``count`` as the reader took it.
@@ -88,7 +93,7 @@ class RecentChanges:
         """
         if self._count == count:
             return False
-        self._forget(self._clock.monotonic())
+        self._expire(self._clock.monotonic())
         if self._forgotten > count:
             return True
         wanted = tuple(paths)
@@ -97,7 +102,10 @@ class RecentChanges:
                 return False
             if any(_overlaps(path, p) for p in wanted):
                 return True
-        return False
+        return any(
+            number > count and any(_overlaps(path, p) for p in wanted)
+            for path, (number, _) in self._expired.items()
+        )
 
     def watch(
         self, listener: Callable[[str, str | None], None]
@@ -138,7 +146,7 @@ class RecentChanges:
             machine (str): the machine, whose own changes do not count.
         """
         now = self._clock.monotonic()
-        self._forget(now)
+        self._expire(now)
         last = max(
             (
                 at
@@ -154,6 +162,30 @@ class RecentChanges:
         if last is not None:
             await self._clock.sleep(last + self._window - now)
 
-    def _forget(self, now: float) -> None:
+    def _expire(self, now: float) -> None:
         while self._changes and self._changes[0][0] <= now - self._window:
-            self._forgotten = self._changes.popleft()[3]
+            _, _, path, number = self._changes.popleft()
+            self._retain_expired(path.rstrip("/"), number)
+
+    def _retain_expired(self, path: str, number: int) -> None:
+        if not path or len(path) > EXPIRED_PATH_BYTES:
+            self._forgotten = max(self._forgotten, number)
+            return
+        size = len(path.encode("utf-8", "surrogatepass"))
+        if size > EXPIRED_PATH_BYTES:
+            self._forgotten = max(self._forgotten, number)
+            return
+
+        previous = self._expired.pop(path, None)
+        if previous is not None:
+            self._expired_bytes -= previous[1]
+        self._expired[path] = (number, size)
+        self._expired_bytes += size
+        while (
+            len(self._expired) > EXPIRED_PATHS
+            or self._expired_bytes > EXPIRED_PATH_BYTES
+        ):
+            oldest = next(iter(self._expired))
+            evicted, size = self._expired.pop(oldest)
+            self._expired_bytes -= size
+            self._forgotten = max(self._forgotten, evicted)

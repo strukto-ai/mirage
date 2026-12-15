@@ -24,6 +24,10 @@ import { rstripSlash } from '../utils/slash.ts'
  */
 export const SERVED_BY = createAsyncContext<string>()
 
+const EXPIRED_PATHS = 128
+const EXPIRED_PATH_BYTES = 64 * 1024
+const ENC = new TextEncoder()
+
 /**
  * Whether a change at `path` reaches what is under `prefix`: it is the prefix,
  * under it, or above it.
@@ -43,11 +47,13 @@ function overlaps(path: string, prefix: string): boolean {
  * reached them since. Mirrors Python's `RecentChanges`.
  */
 export class RecentChanges {
-  // Oldest first; those before `head` are past the window, dropped in one
-  // slice once they make up half the list, so a write never shifts the rest.
-  private changes: [number, string | null, string, number][] = []
+  // Oldest first; slots before `head` are emptied as changes expire and
+  // dropped in one slice once they make up half the list.
+  private changes: ([number, string | null, string, number] | undefined)[] = []
   private head = 0
   private noted = 0
+  private readonly expired = new Map<string, [number, number]>()
+  private expiredBytes = 0
   private forgotten = 0
   private readonly watchers = new Set<(path: string, by: string | null) => void>()
 
@@ -74,7 +80,7 @@ export class RecentChanges {
    */
   note(path: string): void {
     const now = this.clock.monotonic()
-    this.forget(now)
+    this.expire(now)
     const by = asyncContextIsolatesTasks ? (SERVED_BY.getStore() ?? null) : null
     this.noted += 1
     this.changes.push([now, by, path, this.noted])
@@ -83,21 +89,25 @@ export class RecentChanges {
 
   /**
    * Whether a change noted after the first `count` reached one of `paths`: it
-   * is the path, a directory above it or a file below it. Also true once such
-   * a change has been forgotten, which leaves nothing to tell that it did not.
+   * is the path, a directory above it or a file below it. Expired changes keep
+   * their newest sequence per path until evicted, after which their sequence
+   * counts against every path.
    *
    * @param count `count` as the reader took it.
    * @param paths the virtual paths read.
    */
   reachedSince(count: number, paths: readonly string[]): boolean {
     if (this.noted === count) return false
-    this.forget(this.clock.monotonic())
+    this.expire(this.clock.monotonic())
     if (this.forgotten > count) return true
     for (let i = this.changes.length - 1; i >= this.head; i -= 1) {
       const change = this.changes[i]
       if (change === undefined || change[3] <= count) return false
       const path = change[2]
       if (paths.some((p) => overlaps(path, p))) return true
+    }
+    for (const [path, [number]] of this.expired) {
+      if (number > count && paths.some((p) => overlaps(path, p))) return true
     }
     return false
   }
@@ -137,9 +147,12 @@ export class RecentChanges {
     signal?: AbortSignal,
   ): Promise<void> {
     const now = this.clock.monotonic()
-    this.forget(now)
+    this.expire(now)
     let last: number | null = null
-    for (const [at, by, path] of this.changes.slice(this.head)) {
+    for (let i = this.head; i < this.changes.length; i += 1) {
+      const change = this.changes[i]
+      if (change === undefined) continue
+      const [at, by, path] = change
       if (by === machine) continue
       for (const [prefix, since] of served) {
         if (at >= since && overlaps(path, prefix)) {
@@ -153,15 +166,42 @@ export class RecentChanges {
     await abortable(this.clock.sleep(last + this.window - now), signal)
   }
 
-  private forget(now: number): void {
+  private expire(now: number): void {
     let first = this.changes[this.head]
     while (first !== undefined && first[0] <= now - this.window) {
-      this.forgotten = first[3]
+      this.retainExpired(rstripSlash(first[2]), first[3])
+      this.changes[this.head] = undefined
       this.head += 1
       first = this.changes[this.head]
     }
     if (this.head * 2 < this.changes.length) return
     this.changes = this.changes.slice(this.head)
     this.head = 0
+  }
+
+  private retainExpired(path: string, number: number): void {
+    if (path === '' || path.length > EXPIRED_PATH_BYTES) {
+      this.forgotten = Math.max(this.forgotten, number)
+      return
+    }
+    const size = ENC.encode(path).byteLength
+    if (size > EXPIRED_PATH_BYTES) {
+      this.forgotten = Math.max(this.forgotten, number)
+      return
+    }
+
+    const previous = this.expired.get(path)
+    if (previous !== undefined) {
+      this.expiredBytes -= previous[1]
+      this.expired.delete(path)
+    }
+    this.expired.set(path, [number, size])
+    this.expiredBytes += size
+    for (const [oldest, [evicted, bytes]] of this.expired) {
+      if (this.expired.size <= EXPIRED_PATHS && this.expiredBytes <= EXPIRED_PATH_BYTES) break
+      this.expired.delete(oldest)
+      this.expiredBytes -= bytes
+      this.forgotten = Math.max(this.forgotten, evicted)
+    }
   }
 }

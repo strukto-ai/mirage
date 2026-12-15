@@ -25,6 +25,7 @@ import pytest
 from mirage.errors.fs import enoent
 from mirage.rs.stream import OpenStream
 from mirage.types import FileEntry, FileStat, FileType, Limit, PathSpec
+from mirage.utils.clock import ManualClock
 from mirage.utils.key_prefix import mounted_path, normalize
 from mirage.vfs.base import BaseVFS
 from mirage.workspace import Workspace
@@ -319,6 +320,42 @@ async def test_grouped_search_matches_the_shell_with_one_select(
             len(ordinary.reads)
             == len(FIXTURE["documents"]) + FIXTURE["unrelated"]
         )
+
+
+@pytest.mark.parametrize("overflow", [False, True])
+async def test_search_keeps_aged_unrelated_writes_precise(
+    overflow: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = ManualClock()
+    db = IndexedSQLiteVFS()
+    with closing(db.db):
+        workspace = Workspace({"/db": db}, clock=clock)
+        original = db.search_files
+
+        async def search(scope: PathSpec, **options):
+            redirect = await workspace.shell("echo discarded > /dev/null")
+            assert redirect.exit_code == 0
+            if overflow:
+                for index in range(128):
+                    workspace._registry.changes.note(f"/elsewhere/{index}")
+            clock.advance(1)
+            return await original(scope, **options)
+
+        monkeypatch.setattr(db, "search_files", search)
+        try:
+            result = await workspace.shell(CASES["rg"])
+            assert (
+                await result.stdout_str(),
+                await result.stderr_str(),
+                result.exit_code,
+            ) == await _shell(SQLiteVFS(), CASES["rg"])
+            assert len(db.searches) == 1
+            assert bool(db.listings) is overflow
+            assert set(db.reads) == (
+                set(FIXTURE["documents"]) if overflow else set()
+            )
+        finally:
+            await workspace.close()
 
 
 @pytest.mark.parametrize("override", [True, False])
