@@ -295,6 +295,10 @@ def _field_end(text: str, at: int, line: int) -> int:
     look = at
     while look < len(text):
         char = text[look]
+        if char == "#":
+            stop = text.find("\n", look)
+            look = len(text) if stop < 0 else stop + 1
+            continue
         if char == "\\":
             look += 2
             continue

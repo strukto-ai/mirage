@@ -103,6 +103,9 @@ def test_a_name_is_normalized_as_python_normalizes_it():
         'rb"\\d"',
         "Rb'x'",
         'f"{x!r:>{width}}"',
+        'f"{value  # user\'s label\n}"',
+        'f"{value:#{width  # } ignored\n}x}"',
+        'f"{row["#"]:#x}"',
         'f"{d["k"]}"',
         "f'{f\"{y}\"}'",
         'rf"\\bmod\\s+({name})\\s*\\{{"',
@@ -151,6 +154,7 @@ def test_a_string_literal_is_one_token_whole(literal):
         ("x = 1\u00a0+ 2\n", "line 1: invalid non-printable character U+00A0"),
         ('x = f"{a', "line 1: unterminated f-string literal"),
         ('x = f"{a:', "line 1: unterminated f-string literal"),
+        ('x = f"{value # }"', "line 1: unterminated f-string literal"),
     ],
 )
 def test_a_file_python_cannot_tokenize_is_refused(source, reason):

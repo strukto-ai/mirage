@@ -85,6 +85,9 @@ describe('tokens', () => {
     'rb"\\d"',
     "Rb'x'",
     'f"{x!r:>{width}}"',
+    'f"{value  # user\'s label\n}"',
+    'f"{value:#{width  # } ignored\n}x}"',
+    'f"{row["#"]:#x}"',
     'f"{d["k"]}"',
     `f'{f"{y}"}'`,
     'rf"\\bmod\\s+({name})\\s*\\{{"',
@@ -114,6 +117,7 @@ describe('tokens', () => {
     ['x = 1\u00a0+ 2\n', 'line 1: invalid non-printable character U+00A0'],
     ['x = f"{a', 'line 1: unterminated f-string literal'],
     ['x = f"{a:', 'line 1: unterminated f-string literal'],
+    ['x = f"{value # }"', 'line 1: unterminated f-string literal'],
   ])('refuses a file Python cannot tokenize (%j)', (source, reason) => {
     expect(() => tokens(source)).toThrow(new FunctionsError(reason))
   })

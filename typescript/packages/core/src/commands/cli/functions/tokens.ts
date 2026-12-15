@@ -283,6 +283,11 @@ function fieldEnd(text: string, at: number, line: number): number {
   let look = at
   while (look < text.length) {
     const char = text.charAt(look)
+    if (char === '#') {
+      const stop = text.indexOf('\n', look)
+      look = stop < 0 ? text.length : stop + 1
+      continue
+    }
     if (char === '\\') {
       look += 2
       continue
