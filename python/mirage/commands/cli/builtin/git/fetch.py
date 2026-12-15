@@ -29,6 +29,7 @@ from mirage.commands.cli.builtin.git.errors import (
     GitError,
     MissingRepositoryError,
 )
+from mirage.commands.cli.builtin.git.history import peel_to_commit
 from mirage.commands.cli.builtin.git.io import write_file
 from mirage.commands.cli.builtin.git.objects import (
     abbrev_for,
@@ -398,7 +399,15 @@ def _classify(
     width = abbrev_for(repo)
     if old == new:
         return Row("=", "[up to date]", remote, shown), None
-    if old is None:
+    # Outside heads and tags, git reports a new ref if either end
+    # doesn't peel to a commit. Only two commits need an ancestry check.
+    if old is None or (
+        not local.startswith((BRANCH_PREFIX, TAG_PREFIX))
+        and (
+            peel_to_commit(repo, old) is None
+            or peel_to_commit(repo, new) is None
+        )
+    ):
         if local.startswith(TAG_PREFIX):
             return Row(
                 "*", "[new tag]", remote, shown, counted=True

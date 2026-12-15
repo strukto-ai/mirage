@@ -201,10 +201,18 @@ it('clones and fetches between workspace repositories as native git does', async
     }
     const want = spawnSync('bash', ['-c', step], { cwd: native, env: ENV, encoding: 'utf8' })
     const got = await ws.shell(`cd /w && ${step}`)
+    // Git 2.56 can omit the ref prefix and compact the summary for a
+    // full object id. Keep requiring Mirage's exact 2.54 spelling.
+    const stderr = localized(native, want.stderr)
+      .replace(
+        /^error: (trying to write non-commit object [0-9a-f]{40} to branch '(refs\/heads\/[^'\n]+)')\n/,
+        "error: cannot update ref '$2': $1\n",
+      )
+      .replace(/^( [*!] \[new ref\]) ([0-9a-f]{40} -> )/gm, '$1         $2')
     expect([got.exitCode, DEC.decode(got.stdout), DEC.decode(got.stderr)], step).toEqual([
       want.status,
       localized(native, want.stdout),
-      localized(native, want.stderr),
+      stderr,
     ])
   }
 }, 120_000)

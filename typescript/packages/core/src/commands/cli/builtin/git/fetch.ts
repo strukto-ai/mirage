@@ -23,7 +23,7 @@ import { FlagView } from '../../../spec/flag_view.ts'
 import { isBare } from './discover.ts'
 import { FetchHeadReadOnlyError, GitError, MissingRepositoryError } from './errors.ts'
 import { configLines, configValues } from './fs.ts'
-import { resolvedRefs } from './history.ts'
+import { peelToCommit, resolvedRefs } from './history.ts'
 import { globalSources } from './config.ts'
 import { writeFile } from './io.ts'
 import { append, entry, IDENTITY, ZERO } from './reflog.ts'
@@ -284,7 +284,14 @@ async function classify(
   const remote = prettify(want.remote)
   const shown = prettify(local)
   if (old === want.oid) return [row('=', '[up to date]', remote, shown), null]
-  if (old === undefined) {
+  // Outside heads and tags, git reports a new ref if either end
+  // doesn't peel to a commit. Only two commits need an ancestry check.
+  if (
+    old === undefined ||
+    (!local.startsWith(BRANCH_PREFIX) &&
+      !local.startsWith(TAG_PREFIX) &&
+      ((await peelToCommit(repo, old)) === null || (await peelToCommit(repo, want.oid)) === null))
+  ) {
     if (local.startsWith(TAG_PREFIX))
       return [row('*', '[new tag]', remote, shown, '', true), 'storing tag']
     const kind = want.remote.startsWith(BRANCH_PREFIX) ? '[new branch]' : '[new ref]'

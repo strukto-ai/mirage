@@ -447,6 +447,20 @@
         "stdout": "notes\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "git_fetch_replaces_blob_at_custom_ref_without_force",
+      "seq": 568113,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "(cd /repo && one=$(git rev-parse HEAD~1:numbers.txt) && two=$(git rev-parse HEAD:numbers.txt) && git init -q -b scratch c && cd c && git fetch -q --no-tags file:///repo $one:refs/custom/item && git fetch -q --no-tags file:///repo $two:refs/custom/item && git cat-file -p refs/custom/item; status=$?; cd /repo && rm -rf c; exit $status)",
+      "expect": {
+        "exit": 0,
+        "stdout": "one\ntwo\n",
+        "stderr": ""
+      }
     }
   ]
 }

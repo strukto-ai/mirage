@@ -14,6 +14,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -139,7 +140,20 @@ def _native(root: Path, line: str) -> tuple[int, bytes, bytes]:
             data = data.replace(path, b"/w")
         return data.replace(HOST_ONLY, b"")
 
-    return done.returncode, local(done.stdout), local(done.stderr)
+    # Git 2.56 can omit the ref prefix and compact the summary for a
+    # full object id. Keep requiring Mirage's exact 2.54 spelling.
+    stderr = re.sub(
+        rb"^error: (trying to write non-commit object [0-9a-f]{40} "
+        rb"to branch '(refs/heads/[^'\n]+)')\n",
+        rb"error: cannot update ref '\2': \1\n",
+        local(done.stderr),
+    )
+    stderr = re.sub(
+        rb"(?m)^( [*!] \[new ref\]) ([0-9a-f]{40} -> )",
+        rb"\1         \2",
+        stderr,
+    )
+    return done.returncode, local(done.stdout), stderr
 
 
 @pytest.mark.asyncio
