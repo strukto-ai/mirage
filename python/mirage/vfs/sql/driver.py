@@ -296,7 +296,9 @@ class SqliteDriver:
 
     @property
     def read_version(self) -> int:
-        """Retire old walks before letting another query see a write."""
+        """Retire old walks before a write starts. A walk that sees the
+        new version must take the same lock to query, so its first read
+        waits for the writer to commit or roll back."""
         return self._revision
 
     @property
@@ -382,15 +384,14 @@ class SqliteDriver:
 
     def query(self, sql: str, params: Sequence[SqlValue] = ()) -> list[SqlRow]:
         with self._lock:
-            try:
-                rows = self._open().execute(sql, tuple(params)).fetchall()
-            finally:
-                if not sql.startswith("SELECT ") or ";" in sql:
-                    self._revision += 1
+            if not sql.startswith("SELECT ") or ";" in sql:
+                self._revision += 1
+            rows = self._open().execute(sql, tuple(params)).fetchall()
         return [dict(row) for row in rows]
 
     def batch(self, statements: Sequence[SqlStatement]) -> None:
         with self._lock:
+            self._revision += 1
             db = self._open()
             db.execute("BEGIN")
             try:
@@ -400,8 +401,6 @@ class SqliteDriver:
             except BaseException:
                 _safe_rollback(db)
                 raise
-            finally:
-                self._revision += 1
 
     def sync(self) -> None:
         """Confirm prior committed batches are durable on disk.

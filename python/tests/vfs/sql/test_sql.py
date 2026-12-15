@@ -17,6 +17,7 @@ import contextlib
 import errno
 import functools
 import sqlite3
+import threading
 from collections.abc import AsyncIterator, Sequence
 from unittest.mock import AsyncMock, patch
 
@@ -1438,6 +1439,53 @@ async def test_stat_and_read_share_one_walk_until_another_writer_lands():
         with pytest.raises(FileNotFoundError):
             await vfs.stat(path)
         assert await whole(vfs, "/moved/f") == b"longer"
+    finally:
+        driver.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("batch", [True, False])
+async def test_read_waits_for_an_in_flight_sqlite_write(batch: bool):
+    driver = SqliteDriver()
+    vfs = SqlVFS(driver=driver)
+    loop = asyncio.get_running_loop()
+    writing = asyncio.Event()
+    reading = threading.Event()
+    query = vfs.accessor.query
+    update = "UPDATE fs_inode SET size = 6 WHERE size = 3"
+
+    def trace(sql: str) -> None:
+        if sql == update:
+            loop.call_soon_threadsafe(writing.set)
+            reading.wait(timeout=10)
+
+    async def read_query(
+        sql: str, params: Sequence[SqlValue] = ()
+    ) -> list[SqlRow]:
+        reading.set()
+        return await query(sql, params)
+
+    try:
+        await vfs.write(at("/f"), b"abc")
+        assert (await vfs.stat(at("/f"))).size == 3
+        driver._open().set_trace_callback(trace)
+        statements = [
+            SqlStatement(update),
+            SqlStatement("UPDATE fs_data SET data = ?", (b"longer",)),
+        ]
+        writer = asyncio.create_task(
+            asyncio.to_thread(driver.batch, statements)
+            if batch
+            else asyncio.to_thread(driver.query, update)
+        )
+        try:
+            await asyncio.wait_for(writing.wait(), timeout=10)
+            with patch.object(vfs.accessor, "query", read_query):
+                data = await whole(vfs, "/f")
+        finally:
+            reading.set()
+            await writer
+        assert data == (b"longer" if batch else b"abc\0\0\0")
     finally:
         driver.close()
 
