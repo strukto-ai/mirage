@@ -8,12 +8,16 @@ from typing import (
     TypeVar,
 )
 
-from mirage.types import PathSpec, SearchQuery
+from mirage.types import FileStat, PathSpec, SearchQuery
 
 # An async generator can stream directly. A factory can decline before
 # opening a cursor, including after an asynchronous capability check.
 T = TypeVar("T")
 BatchStream = AsyncIterator[T] | Awaitable[AsyncIterator[T] | None] | None
+
+
+# A backend may return the updated stat with the write.
+WriteResult = FileStat | None
 
 
 class Effect(StrEnum):

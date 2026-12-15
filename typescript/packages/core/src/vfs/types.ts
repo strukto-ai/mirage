@@ -2,6 +2,10 @@ import type { Accessor } from '../accessor/base.ts'
 import type { IndexCacheStore } from '../cache/index/store.ts'
 import type { FileStat, PathSpec, SearchQuery } from '../types.ts'
 
+/** A backend may return the updated stat with the write. */
+// eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- Promise<void> implementations cannot override Promise<undefined>.
+export type WriteResult = FileStat | null | void
+
 /** A direct async iterable, or a factory result that can decline the batch. */
 export type BatchStream<T> = AsyncIterable<T> | Promise<AsyncIterable<T> | null> | null
 

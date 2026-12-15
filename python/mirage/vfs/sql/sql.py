@@ -277,9 +277,9 @@ class SqlVFS(BaseVFS):
     async def rmdir(self, path: PathSpec) -> None:
         await _rmdir(self.accessor, path)
 
-    async def rm_r(self, path: PathSpec) -> Any:
+    async def rm_r(self, path: PathSpec) -> None:
         async with self._charge(path):
-            return await _rm_r(self.accessor, path)
+            await _rm_r(self.accessor, path)
 
     async def rename(self, src: PathSpec, dst: PathSpec) -> None:
         async with self._charge(src), self._charge(dst):

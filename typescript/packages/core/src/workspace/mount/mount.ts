@@ -115,13 +115,13 @@ import { norm } from '../../utils/path.ts'
 import { isUnsatisfiableRange, sliceWindow } from '../../utils/ranges.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
-import type { BaseVFS, MountCommand } from '../../vfs/base.ts'
+import type { BaseVFS, MountCommand, MountCommandSpec } from '../../vfs/base.ts'
 import { declared, declaredCalls, methodName } from '../../vfs/call.ts'
 import { WRITE_EFFECTS } from '../../vfs/constants.ts'
 import { DevVFS } from '../../vfs/dev/dev.ts'
 import { HistoryViewVFS } from '../../vfs/history/history.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
-import { Effect, type Handed } from '../../vfs/types.ts'
+import { Effect, type Handed, type WriteResult } from '../../vfs/types.ts'
 import type { OpKwargs, SessionAccess } from '../../view/types.ts'
 import {
   answered,
@@ -522,7 +522,7 @@ export class MountEntry {
   private readonly generalCmds = new Map<string, Command>()
   // name -> the root command registered and the tree it walks
   private trees = new Map<string, [Command, CLI]>()
-  private cmdSpecs = new Map<string, CommandSpec>()
+  private cmdSpecs = new Map<string, MountCommandSpec>()
   readonly commandLimits = new Map<string, Limit>()
   treesChanged: (() => void) | null = null
 
@@ -1196,7 +1196,7 @@ export class MountEntry {
     data: ByteSource,
     append: boolean,
     kw: OpKwargs,
-  ): Promise<unknown> {
+  ): Promise<WriteResult> {
     try {
       if (!append) {
         return await vfs.write(path, data, callerSignal(), handedOf(kw), kw.atomic === true)
@@ -1212,7 +1212,7 @@ export class MountEntry {
     path: PathSpec,
     data: ByteSource,
     index: IndexCacheStore = this.index,
-  ): Promise<unknown> {
+  ): Promise<WriteResult> {
     return appendBySpooledRewrite(
       (p, spool) => this.readInto(index, p, spool),
       (request) => this.replaceAt(index, request),
@@ -1233,10 +1233,10 @@ export class MountEntry {
     data: ByteSource,
     offset: number,
     handed: Handed | undefined,
-  ): Promise<unknown> {
+  ): Promise<WriteResult> {
     if (data instanceof Uint8Array) return vfs.pwrite(path, data, offset, handed, callerSignal())
     let at = offset
-    let result: unknown
+    let result: WriteResult = undefined
     for await (const window of rechunk(data, MEMORY_LIMIT)) {
       result = await vfs.pwrite(path, window, at, handed, callerSignal())
       at += window.byteLength
@@ -1278,7 +1278,7 @@ export class MountEntry {
     )
   }
 
-  private async replaceAt(index: IndexCacheStore, request: ReplaceRequest): Promise<unknown> {
+  private async replaceAt(index: IndexCacheStore, request: ReplaceRequest): Promise<WriteResult> {
     try {
       requireSupported(
         this.vfs.conditionSupport,
@@ -1348,7 +1348,7 @@ export class MountEntry {
     index: IndexCacheStore,
     path: PathSpec,
     data: ByteSource,
-  ): Promise<unknown> {
+  ): Promise<WriteResult> {
     return this.vfs.write(
       path,
       data,
@@ -1362,7 +1362,7 @@ export class MountEntry {
     parents: boolean,
     index: IndexCacheStore = this.index,
     handed?: Handed,
-  ): Promise<unknown> {
+  ): Promise<WriteResult> {
     if (!this.vfs.refusesTaken) await refuseTaken((p) => this.statAt(index, p), path, parents)
     currentCaller().fileSignal?.throwIfAborted()
     if (parents && this.wants('mkdir').includes('parent')) return this.mkdirLevels(path, index)
@@ -1381,10 +1381,10 @@ export class MountEntry {
    * is there already is passed, a directory or not: a file there is ENOTDIR
    * for the level below, as mkdir(2) finds. Mirrors Python's `_mkdir_levels`.
    */
-  private async mkdirLevels(path: PathSpec, index: IndexCacheStore): Promise<unknown> {
+  private async mkdirLevels(path: PathSpec, index: IndexCacheStore): Promise<WriteResult> {
     const names = path.vfsPath.split('/').filter((name) => name !== '')
     const root = rstripSlash(this.prefix)
-    let made: unknown = undefined
+    let made: WriteResult = undefined
     for (let depth = 1; depth <= names.length; depth++) {
       const level = this.scope(`${root}/${names.slice(0, depth).join('/')}`)
       const key = indexKey(this.prefix, level)

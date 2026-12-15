@@ -37,7 +37,7 @@ import type { StorageUsage } from './capacity.ts'
 import { WALK_LIMIT } from './constants.ts'
 import type { RedactedSchema } from './secrets.ts'
 import { redactedConfigDump } from './secrets.ts'
-import type { BatchStream, VFSStateBase } from './types.ts'
+import type { BatchStream, VFSStateBase, WriteResult } from './types.ts'
 import { type ConfigState, Effect, type Handed, Target } from './types.ts'
 
 // The accessor a driver that brings none runs over: the default Python's
@@ -54,6 +54,9 @@ export const VFS_BRAND: unique symbol = Symbol.for('mirage.BaseVFS')
 
 /** The two registration forms a backend hands to a mount. */
 export type MountCommand = Command | CLI
+
+/** The grammar every registration carries. */
+export type MountCommandSpec = MountCommand['spec']
 
 /**
  * The facts a subclass that does not declare them as members hands the
@@ -569,7 +572,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
     _signal?: AbortSignal,
     _handed?: Handed,
     _atomic = false,
-  ): Promise<unknown> {
+  ): Promise<WriteResult> {
     return Promise.reject(enotsup(this.name, 'write', path))
   }
 
@@ -577,7 +580,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
     request: ReplaceRequest,
     _signal?: AbortSignal,
     _handed?: Handed,
-  ): Promise<unknown> {
+  ): Promise<WriteResult> {
     await closeQuietly(request.body)
     throw enotsup(this.name, 'conditional replacement', request.path)
   }
@@ -593,7 +596,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
     _data: ByteSource,
     _handed?: Handed,
     _signal?: AbortSignal,
-  ): Promise<unknown> {
+  ): Promise<WriteResult> {
     return Promise.reject(enotsup(this.name, 'append', path))
   }
 
@@ -610,19 +613,19 @@ export class BaseVFS<A extends Accessor = Accessor> {
     _offset: number,
     _handed?: Handed,
     _signal?: AbortSignal,
-  ): Promise<unknown> {
+  ): Promise<WriteResult> {
     return Promise.reject(enotsup(this.name, 'pwrite', path))
   }
 
   /** Create an empty file, leaving an existing one as it is. */
   @vfsCall({ effect: Effect.WRITE, target: Target.FILE, creates: true })
-  create(path: PathSpec, _handed?: Handed): Promise<unknown> {
+  create(path: PathSpec, _handed?: Handed): Promise<WriteResult> {
     return Promise.reject(enotsup(this.name, 'create', path))
   }
 
   /** Make a directory; `parents` makes missing parents too, as `mkdir -p`. */
   @vfsCall({ effect: Effect.CREATE, target: Target.DIR })
-  mkdir(path: PathSpec, _parents = false, _handed?: Handed): Promise<unknown> {
+  mkdir(path: PathSpec, _parents = false, _handed?: Handed): Promise<WriteResult> {
     return Promise.reject(enotsup(this.name, 'mkdir', path))
   }
 
@@ -662,13 +665,18 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * `src`.
    */
   @vfsCall({ effect: Effect.RENAME, subtree: true })
-  rename(src: PathSpec, _dst: PathSpec, _handed?: Handed): Promise<unknown> {
+  rename(src: PathSpec, _dst: PathSpec, _handed?: Handed): Promise<WriteResult> {
     return Promise.reject(enotsup(this.name, 'rename', src))
   }
 
   /** Copy a file within this VFS without moving its bytes through mirage. */
   @vfsCall({ effect: Effect.COPY, target: Target.FILE })
-  copy(_src: PathSpec, dst: PathSpec, _signal?: AbortSignal, _handed?: Handed): Promise<unknown> {
+  copy(
+    _src: PathSpec,
+    dst: PathSpec,
+    _signal?: AbortSignal,
+    _handed?: Handed,
+  ): Promise<WriteResult> {
     return Promise.reject(enotsup(this.name, 'copy', dst))
   }
 
@@ -690,7 +698,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
   }
 
   @vfsCall({ effect: Effect.COPY, target: Target.DIR, subtree: true })
-  dirCopy(_src: PathSpec, dst: PathSpec, _handed?: Handed): Promise<unknown> {
+  dirCopy(_src: PathSpec, dst: PathSpec, _handed?: Handed): Promise<WriteResult> {
     return Promise.reject(enotsup(this.name, 'dirCopy', dst))
   }
 
@@ -700,7 +708,12 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * that atomically rejects with ENOTSUP before writing.
    */
   @vfsCall({ effect: Effect.WRITE, target: Target.FILE, creates: true })
-  truncate(path: PathSpec, _length: number, _noCreate = false, _handed?: Handed): Promise<unknown> {
+  truncate(
+    path: PathSpec,
+    _length: number,
+    _noCreate = false,
+    _handed?: Handed,
+  ): Promise<WriteResult> {
     return Promise.reject(enotsup(this.name, 'truncate', path))
   }
 

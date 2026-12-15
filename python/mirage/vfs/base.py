@@ -29,7 +29,7 @@ from mirage.cache.types import ConditionSupport, ReplaceRequest
 from mirage.errors.fs import enotsup
 from mirage.events.base import DeltaHook
 from mirage.io.stream import close_quietly
-from mirage.io.types import ByteSource
+from mirage.io.types import ByteSource, CommandOutput
 from mirage.types import (
     CapacityResult,
     CapacityState,
@@ -49,14 +49,25 @@ from mirage.vfs.types import (
     BatchStream,
     Effect,
     Target,
+    WriteResult,
 )
+
+
+class MountCommandSpec(Protocol):
+    """The read-only grammar shared by flat commands and CLI trees."""
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def subcommands(self) -> tuple["MountCommandSpec", ...]: ...
 
 
 class MountCommand(Protocol):
     """A command or CLI tree a backend hands to the mount for registration."""
 
     @property
-    def spec(self) -> Any: ...
+    def spec(self) -> MountCommandSpec: ...
 
 
 class BaseVFS:
@@ -258,7 +269,10 @@ class BaseVFS:
         name: str | None = None,
         accessor: Accessor | None = None,
         vfs_md: str | None = None,
-        commands: Sequence[MountCommand | Callable[..., Any]] | None = None,
+        commands: Sequence[
+            MountCommand | Callable[..., Awaitable[CommandOutput | None]]
+        ]
+        | None = None,
         caches_reads: bool | None = None,
         sizes_always_known: bool | None = None,
         supports_snapshot: bool | None = None,
@@ -337,7 +351,9 @@ class BaseVFS:
         fn = getattr(own, "__func__", own)
         return callable(own) and fn is not getattr(BaseVFS, name, None)
 
-    def commands(self) -> list[MountCommand | Callable[..., Any]]:
+    def commands(
+        self,
+    ) -> list[MountCommand | Callable[..., Awaitable[CommandOutput | None]]]:
         """The ``@command`` functions, ``Command`` values and ``CLI``
         trees this VFS was handed."""
         return list(self._commands)
@@ -574,12 +590,12 @@ class BaseVFS:
         """
         return None
 
-    async def _replace(self, request: ReplaceRequest) -> FileStat | None:
+    async def _replace(self, request: ReplaceRequest) -> WriteResult:
         await close_quietly(request.body)
         raise enotsup(self.name, "conditional replacement", request.path)
 
     @vfs_call(effect=Effect.WRITE, target=Target.FILE, creates=True)
-    async def write(self, path: PathSpec, data: ByteSource) -> FileStat | None:
+    async def write(self, path: PathSpec, data: ByteSource) -> WriteResult:
         """Replace a file's bytes, creating it when missing.
 
         ``data`` is the whole content, or an async iterator that hands it
@@ -597,9 +613,7 @@ class BaseVFS:
         raise enotsup(self.name, "write", path)
 
     @vfs_call(effect=Effect.WRITE, target=Target.FILE, creates=True)
-    async def append(
-        self, path: PathSpec, data: ByteSource
-    ) -> FileStat | None:
+    async def append(self, path: PathSpec, data: ByteSource) -> WriteResult:
         """Add bytes to the end of a file, creating it when missing.
 
         ``data`` is bytes or a stream, as ``write`` takes it. A VFS that
@@ -615,7 +629,7 @@ class BaseVFS:
     @vfs_call(effect=Effect.WRITE, target=Target.FILE, creates=True)
     async def pwrite(
         self, path: PathSpec, data: bytes, offset: int
-    ) -> FileStat | None:
+    ) -> WriteResult:
         """Write bytes at an offset, keeping every byte outside them.
 
         As pwrite(2): a gap past the end reads back as zeros and a missing
@@ -630,7 +644,7 @@ class BaseVFS:
         raise enotsup(self.name, "pwrite", path)
 
     @vfs_call(effect=Effect.WRITE, target=Target.FILE, creates=True)
-    async def create(self, path: PathSpec) -> FileStat | None:
+    async def create(self, path: PathSpec) -> WriteResult:
         """Create an empty file, leaving an existing one as it is.
 
         Args:
@@ -641,7 +655,7 @@ class BaseVFS:
     @vfs_call(effect=Effect.CREATE, target=Target.DIR)
     async def mkdir(
         self, path: PathSpec, parents: bool = False
-    ) -> FileStat | None:
+    ) -> WriteResult:
         """Make a directory.
 
         Args:
@@ -673,7 +687,7 @@ class BaseVFS:
         raise enotsup(self.name, "rmdir", path)
 
     @vfs_call(effect=Effect.REMOVE, target=Target.DIR, subtree=True)
-    async def rm_r(self, path: PathSpec) -> Any:
+    async def rm_r(self, path: PathSpec) -> list[str] | None:
         """Remove a subtree in one call instead of entry by entry.
 
         A store that lists, then deletes, looks again after: a child
@@ -687,7 +701,7 @@ class BaseVFS:
         raise enotsup(self.name, "rm_r", path)
 
     @vfs_call(effect=Effect.RENAME, subtree=True)
-    async def rename(self, src: PathSpec, dst: PathSpec) -> FileStat | None:
+    async def rename(self, src: PathSpec, dst: PathSpec) -> WriteResult:
         """Move a name within this VFS.
 
         A store that moves a directory by listing it moves only what it
@@ -701,7 +715,7 @@ class BaseVFS:
         raise enotsup(self.name, "rename", src)
 
     @vfs_call(effect=Effect.COPY, target=Target.FILE)
-    async def copy(self, src: PathSpec, dst: PathSpec) -> FileStat | None:
+    async def copy(self, src: PathSpec, dst: PathSpec) -> WriteResult:
         """Copy a file within this VFS without moving its bytes through
         mirage.
 
@@ -733,7 +747,7 @@ class BaseVFS:
         raise enotsup(self.name, "copy_from", dst)
 
     @vfs_call(effect=Effect.COPY, target=Target.DIR, subtree=True)
-    async def dir_copy(self, src: PathSpec, dst: PathSpec) -> FileStat | None:
+    async def dir_copy(self, src: PathSpec, dst: PathSpec) -> WriteResult:
         """Copy a directory tree within this VFS in one call.
 
         Args:
@@ -745,7 +759,7 @@ class BaseVFS:
     @vfs_call(effect=Effect.WRITE, target=Target.FILE, creates=True)
     async def truncate(
         self, path: PathSpec, length: int, no_create: bool = False
-    ) -> FileStat | None:
+    ) -> WriteResult:
         """Resize a file, padding with zeros or cutting the end.
 
         Args:

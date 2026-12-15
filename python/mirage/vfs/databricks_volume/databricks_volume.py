@@ -89,7 +89,7 @@ class DatabricksVolumeVFS(BaseVFS):
     async def rmdir(self, path: PathSpec) -> None:
         await _rmdir(self.accessor, path)
 
-    async def rm_r(self, path: PathSpec) -> Any:
+    async def rm_r(self, path: PathSpec) -> list[str]:
         return await _rm_r(self.accessor, path)
 
     async def rename(self, src: PathSpec, dst: PathSpec) -> None:

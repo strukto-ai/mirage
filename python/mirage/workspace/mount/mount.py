@@ -77,6 +77,7 @@ from mirage.commands.builtin.utils.paths import (
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.config import (
     Command,
+    CommandFn,
     CommandFnResult,
     Context,
 )
@@ -161,7 +162,7 @@ from mirage.vfs.base import BaseVFS, MountCommand
 from mirage.vfs.call import declared, declared_calls
 from mirage.vfs.constants import WRITE_EFFECTS
 from mirage.vfs.ram import RAMVFS
-from mirage.vfs.types import Effect
+from mirage.vfs.types import Effect, WriteResult
 from mirage.view.types import SessionAccess, StatPath
 from mirage.workspace.dispatcher.constants import CALLS
 from mirage.workspace.dispatcher.search_batch import BatchCollector
@@ -874,7 +875,7 @@ class MountEntry:
         return key
 
     def _register_builtins(
-        self, fns: Iterable[MountCommand | Callable[..., Any]]
+        self, fns: Iterable[MountCommand | CommandFn]
     ) -> None:
         """Register mirage's own commands for this mount's VFS (a builtin
         backend's command module), which run as builtins: the dispatcher
@@ -1053,7 +1054,7 @@ class MountEntry:
         return out
 
     def register_commands(
-        self, fns: Iterable[MountCommand | Callable[..., Any]]
+        self, fns: Iterable[MountCommand | CommandFn]
     ) -> None:
         """Register decorated functions, command definitions or command
         trees as user commands.
@@ -1106,7 +1107,7 @@ class MountEntry:
                 raise
 
     def _accepted(
-        self, fns: Iterable[MountCommand | Callable[..., Any]]
+        self, fns: Iterable[MountCommand | CommandFn]
     ) -> tuple[list[Command], list[tuple[Command, CLI]]]:
         """The registrations among ``fns`` that belong to this mount's VFS.
 
@@ -1980,7 +1981,7 @@ class MountEntry:
         index: IndexCacheStore = NULL_INDEX,
         entry: FileStat | None = None,
         parent: FileStat | None = None,
-    ) -> Any:
+    ) -> WriteResult:
         """A write of bytes or a stream, handed to the VFS's ``write`` as
         it came. An atomic write to a ``write`` that takes no ``atomic``
         is collected first, so it lands whole.
@@ -1994,7 +1995,7 @@ class MountEntry:
             parent (FileStat | None): its directory, if handed.
         """
         try:
-            write: Callable[..., Awaitable[Any]] = self.vfs.write
+            write: Callable[..., Awaitable[WriteResult]] = self.vfs.write
             staged: dict[str, bool] = {}
             if atomic:
                 names = _parameters(getattr(write, "__func__", write))
@@ -2018,7 +2019,7 @@ class MountEntry:
         index: IndexCacheStore = NULL_INDEX,
         entry: FileStat | None = None,
         parent: FileStat | None = None,
-    ) -> Any:
+    ) -> WriteResult:
         """An append of bytes or a stream, handed to the VFS's ``append``
         as it came, or by rewrite where the VFS has no append.
 
@@ -2032,7 +2033,7 @@ class MountEntry:
         try:
             if not self.vfs.supports("append"):
                 return await self._append_by_rewrite(path, data, index)
-            append: Callable[..., Awaitable[Any]] = self.vfs.append
+            append: Callable[..., Awaitable[WriteResult]] = self.vfs.append
             return await append(
                 path,
                 data,
@@ -2043,7 +2044,7 @@ class MountEntry:
 
     async def _replace(
         self, index: IndexCacheStore, request: ReplaceRequest
-    ) -> FileStat | None:
+    ) -> WriteResult:
         try:
             require_supported(
                 self.vfs.condition_support,
@@ -2057,9 +2058,7 @@ class MountEntry:
             ) and not self.vfs.supports("_replace"):
                 result = await self._write(index, request.path, request.body)
                 return result if isinstance(result, FileStat) else None
-            replace: Callable[..., Awaitable[FileStat | None]] = (
-                self.vfs._replace
-            )
+            replace: Callable[..., Awaitable[WriteResult]] = self.vfs._replace
             handed = await self._handed(replace, request.path, {}, index)
             return await replace(
                 request, **_handed_on(replace, NULL_INDEX, **handed)
@@ -2072,7 +2071,7 @@ class MountEntry:
         path: PathSpec,
         data: ByteSource,
         index: IndexCacheStore = NULL_INDEX,
-    ) -> FileStat | None:
+    ) -> WriteResult:
         return await append_by_spooled_rewrite(
             functools.partial(self._read_into, index),
             functools.partial(self._replace, index),
@@ -2166,7 +2165,7 @@ class MountEntry:
 
     async def _write(
         self, index: IndexCacheStore, path: PathSpec, data: ByteSource
-    ) -> Any:
+    ) -> WriteResult:
         """The VFS's write of a whole file, handed what is at its path
         and the directory it goes in.
 
@@ -2175,7 +2174,7 @@ class MountEntry:
             path (PathSpec): the file, keyed below the mount.
             data (ByteSource): its whole content, consumed once.
         """
-        write: Callable[..., Awaitable[Any]] = self.vfs.write
+        write: Callable[..., Awaitable[WriteResult]] = self.vfs.write
         handed = await self._handed(write, path, {}, index)
         return await write(
             path, data, **_handed_on(write, NULL_INDEX, **handed)
@@ -2188,7 +2187,7 @@ class MountEntry:
         offset: int,
         index: IndexCacheStore = NULL_INDEX,
         entry: FileStat | None = None,
-    ) -> Any:
+    ) -> WriteResult:
         """A pwrite handed to the VFS's ``pwrite``: bytes as they came, a
         stream a window at a time at increasing offsets, so memory holds
         one window whatever its length.
@@ -2201,7 +2200,7 @@ class MountEntry:
             entry (FileStat | None): what is at the path, if handed.
         """
         at = expect_offset(offset, path)
-        pwrite: Callable[..., Awaitable[Any]] = self.vfs.pwrite
+        pwrite: Callable[..., Awaitable[WriteResult]] = self.vfs.pwrite
         handed = _handed_on(pwrite, index, entry=entry)
         if isinstance(data, bytes):
             return await pwrite(path, data, at, **handed)
@@ -2220,12 +2219,12 @@ class MountEntry:
         parents: bool = False,
         index: IndexCacheStore = NULL_INDEX,
         parent: FileStat | None = None,
-    ) -> Any:
+    ) -> WriteResult:
         if not self.vfs.refuses_taken:
             await refuse_taken(
                 functools.partial(self._stat, index), path, parents
             )
-        mkdir: Callable[..., Awaitable[Any]] = self.vfs.mkdir
+        mkdir: Callable[..., Awaitable[WriteResult]] = self.vfs.mkdir
         if parents and "parent" in _wants(mkdir):
             return await self._mkdir_levels(path, index)
         made = await mkdir(
@@ -2240,7 +2239,7 @@ class MountEntry:
 
     async def _mkdir_levels(
         self, path: PathSpec, index: IndexCacheStore
-    ) -> Any:
+    ) -> WriteResult:
         """``mkdir -p`` on a backend that makes a directory inside its
         parent's entry: one level at a time, from the mount root down.
 
@@ -2257,8 +2256,8 @@ class MountEntry:
         """
         names = [n for n in path.vfs_path.strip("/").split("/") if n]
         root = self.prefix.rstrip("/")
-        mkdir: Callable[..., Awaitable[Any]] = self.vfs.mkdir
-        made: Any = None
+        mkdir: Callable[..., Awaitable[WriteResult]] = self.vfs.mkdir
+        made: WriteResult = None
         for depth in range(1, len(names) + 1):
             level = self._scope(f"{root}/{'/'.join(names[:depth])}")
             key = index_key(self.prefix, level)
