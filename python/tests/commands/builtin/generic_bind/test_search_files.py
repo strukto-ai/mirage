@@ -337,7 +337,7 @@ async def test_search_keeps_aged_unrelated_writes_precise(
             assert redirect.exit_code == 0
             if overflow:
                 for index in range(128):
-                    workspace.registry.changes.note(f"/elsewhere/{index}")
+                    workspace.registry.changes.note(f"/elsewhere{index}")
             clock.advance(1)
             return await original(scope, **options)
 

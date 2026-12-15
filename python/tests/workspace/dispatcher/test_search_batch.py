@@ -166,7 +166,7 @@ async def test_search_reuses_a_clean_scope_at_the_same_sequence() -> None:
         before = changes.count
         batch = await search(ws, "/db")
         for index in range(129):
-            changes.note(f"/elsewhere/{index}")
+            changes.note(f"/elsewhere{index}")
         with patch.object(
             changes, "reached_since", wraps=changes.reached_since
         ) as reached:

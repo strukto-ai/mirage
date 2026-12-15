@@ -334,7 +334,7 @@ describe('grouped search through Workspace.shell', () => {
         expect(redirect.exitCode).toBe(0)
         if (overflow) {
           for (let index = 0; index < 128; index++)
-            workspace.registry.changes.note(`/elsewhere/${String(index)}`)
+            workspace.registry.changes.note(`/elsewhere${String(index)}`)
         }
         clock.advance(1)
         return original(scope, options)

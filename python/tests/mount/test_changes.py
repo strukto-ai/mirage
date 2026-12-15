@@ -137,16 +137,39 @@ def test_expired_paths_move_to_the_newest_position_on_repeat():
     changes = RecentChanges(clock, 1)
     changes.note("/data/hot/")
     for index in range(127):
-        changes.note(f"/other/{index}")
+        changes.note(f"/other{index}")
     changes.note("/data/hot")
     clock.advance(1)
     assert not changes.reached_since(0, ["/untouched"])
 
-    changes.note("/other/new")
+    changes.note("/other-new")
     clock.advance(1)
     assert changes.reached_since(1, ["/untouched"])
     assert not changes.reached_since(2, ["/untouched"])
     assert changes.reached_since(2, ["/data/hot"])
+
+
+def test_expired_siblings_fold_into_their_directory():
+    clock = ManualClock()
+    changes = RecentChanges(clock, 1)
+    for index in range(200):
+        changes.note(f"/w/f{index}")
+    clock.advance(1)
+    assert not changes.reached_since(0, ["/m"])
+    assert changes.reached_since(0, ["/w/f0"])
+    assert changes.reached_since(199, ["/w/f199"])
+    assert not changes.reached_since(200, ["/w"])
+
+
+def test_expired_paths_sharing_only_the_root_are_forgotten():
+    clock = ManualClock()
+    changes = RecentChanges(clock, 1)
+    for index in range(129):
+        changes.note(f"/top{index}")
+    clock.advance(1)
+    assert changes.reached_since(0, ["/untouched"])
+    assert not changes.reached_since(1, ["/untouched"])
+    assert changes.reached_since(1, ["/top1"])
 
 
 def test_expired_paths_are_bounded_by_utf8_bytes():

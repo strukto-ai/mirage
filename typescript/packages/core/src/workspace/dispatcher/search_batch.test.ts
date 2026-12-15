@@ -148,7 +148,7 @@ it('reuses a clean search scope at the same sequence', async () => {
     await setCurrentSession(new SessionState({ sessionId: 'search' }), async () => {
       const before = changes.count
       const batch = await search(ws, '/db')
-      for (let index = 0; index < 129; index++) changes.note(`/elsewhere/${String(index)}`)
+      for (let index = 0; index < 129; index++) changes.note(`/elsewhere${String(index)}`)
       expect(batch.coversTree).toBe(true)
       clock.advance(1)
       expect(changes.reachedSince(before, ['/db'])).toBe(true)

@@ -135,16 +135,37 @@ describe('RecentChanges', () => {
     const clock = new ManualClock()
     const changes = new RecentChanges(clock, 1)
     changes.note('/data/hot/')
-    for (let index = 0; index < 127; index++) changes.note(`/other/${String(index)}`)
+    for (let index = 0; index < 127; index++) changes.note(`/other${String(index)}`)
     changes.note('/data/hot')
     clock.advance(1)
     expect(changes.reachedSince(0, ['/untouched'])).toBe(false)
 
-    changes.note('/other/new')
+    changes.note('/other-new')
     clock.advance(1)
     expect(changes.reachedSince(1, ['/untouched'])).toBe(true)
     expect(changes.reachedSince(2, ['/untouched'])).toBe(false)
     expect(changes.reachedSince(2, ['/data/hot'])).toBe(true)
+  })
+
+  it('folds expired siblings into their directory', () => {
+    const clock = new ManualClock()
+    const changes = new RecentChanges(clock, 1)
+    for (let index = 0; index < 200; index++) changes.note(`/w/f${String(index)}`)
+    clock.advance(1)
+    expect(changes.reachedSince(0, ['/m'])).toBe(false)
+    expect(changes.reachedSince(0, ['/w/f0'])).toBe(true)
+    expect(changes.reachedSince(199, ['/w/f199'])).toBe(true)
+    expect(changes.reachedSince(200, ['/w'])).toBe(false)
+  })
+
+  it('forgets expired paths that share only the root', () => {
+    const clock = new ManualClock()
+    const changes = new RecentChanges(clock, 1)
+    for (let index = 0; index < 129; index++) changes.note(`/top${String(index)}`)
+    clock.advance(1)
+    expect(changes.reachedSince(0, ['/untouched'])).toBe(true)
+    expect(changes.reachedSince(1, ['/untouched'])).toBe(false)
+    expect(changes.reachedSince(1, ['/top1'])).toBe(true)
   })
 
   it('bounds the expired paths by UTF-8 bytes', () => {

@@ -39,6 +39,22 @@ def _overlaps(path: str, prefix: str) -> bool:
     return a == b or b.startswith(a + "/") or a.startswith(b + "/")
 
 
+def _shared_dir(a: str, b: str) -> str:
+    """The deepest directory at or above both paths, "" when only the
+    root is shared.
+
+    Args:
+        a (str): a path without a trailing slash.
+        b (str): another path without a trailing slash.
+    """
+    shared: list[str] = []
+    for left, right in zip(a.split("/"), b.split("/"), strict=False):
+        if left != right:
+            break
+        shared.append(left)
+    return "/".join(shared)
+
+
 class RecentChanges:
     """The file changes of the last ``window`` seconds, each with the
     machine whose served mount made it, so a machine whose kernel keeps
@@ -86,8 +102,10 @@ class RecentChanges:
     def reached_since(self, count: int, paths: Iterable[str]) -> bool:
         """Whether a change noted after the first ``count`` reached one of
         ``paths``: it is the path, a directory above it or a file below
-        it. Expired changes keep their newest sequence per path until
-        evicted, after which their sequence counts against every path.
+        it. Expired changes keep their newest sequence per path. Past
+        the bound, the oldest merges into the deepest directory it shares
+        with another, and one that shares only the root counts against
+        every path.
 
         Args:
             count (int): ``count`` as the reader took it.
@@ -177,17 +195,41 @@ class RecentChanges:
         if size > EXPIRED_PATH_BYTES:
             self._forgotten = max(self._forgotten, number)
             return
-
-        previous = self._expired.pop(path, None)
-        if previous is not None:
-            self._expired_bytes -= previous[1]
-        self._expired[path] = (number, size)
-        self._expired_bytes += size
+        self._keep_expired(path, number, size)
         while (
             len(self._expired) > EXPIRED_PATHS
             or self._expired_bytes > EXPIRED_PATH_BYTES
         ):
-            oldest = next(iter(self._expired))
-            evicted, evicted_size = self._expired.pop(oldest)
-            self._expired_bytes -= evicted_size
-            self._forgotten = max(self._forgotten, evicted)
+            self._fold_oldest()
+
+    def _keep_expired(self, path: str, number: int, size: int) -> None:
+        previous = self._expired.pop(path, None)
+        if previous is not None:
+            self._expired_bytes -= previous[1]
+            number = max(number, previous[0])
+        self._expired[path] = (number, size)
+        self._expired_bytes += size
+
+    def _fold_oldest(self) -> None:
+        """Merge the oldest retained path with the one it shares the
+        deepest directory with, into that directory, which a later change
+        under either still reaches; one that shares only the root is
+        forgotten."""
+        oldest = next(iter(self._expired))
+        number, size = self._expired.pop(oldest)
+        self._expired_bytes -= size
+        partner, shared = None, ""
+        for other in self._expired:
+            common = _shared_dir(oldest, other)
+            if len(common) > len(shared):
+                partner, shared = other, common
+        if partner is None:
+            self._forgotten = max(self._forgotten, number)
+            return
+        merged, merged_size = self._expired.pop(partner)
+        self._expired_bytes -= merged_size
+        self._keep_expired(
+            shared,
+            max(number, merged),
+            len(shared.encode("utf-8", "surrogatepass")),
+        )

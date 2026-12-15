@@ -38,6 +38,17 @@ function overlaps(path: string, prefix: string): boolean {
   return a === b || b.startsWith(`${a}/`) || a.startsWith(`${b}/`)
 }
 
+/** The deepest directory at or above both paths, '' when only the root is shared. */
+function sharedDir(a: string, b: string): string {
+  const left = a.split('/')
+  const right = b.split('/')
+  let shared = 0
+  while (shared < left.length && shared < right.length && left[shared] === right[shared]) {
+    shared += 1
+  }
+  return left.slice(0, shared).join('/')
+}
+
 /**
  * The file changes of the last `window` seconds, each with the machine whose
  * served mount made it, so a machine whose kernel keeps what its mounts
@@ -92,8 +103,9 @@ export class RecentChanges {
   /**
    * Whether a change noted after the first `count` reached one of `paths`: it
    * is the path, a directory above it or a file below it. Expired changes keep
-   * their newest sequence per path until evicted, after which their sequence
-   * counts against every path.
+   * their newest sequence per path. Past the bound, the oldest merges into the
+   * deepest directory it shares with another, and one that shares only the
+   * root counts against every path.
    *
    * @param count `count` as the reader took it.
    * @param paths the virtual paths read.
@@ -191,19 +203,51 @@ export class RecentChanges {
       this.forgotten = Math.max(this.forgotten, number)
       return
     }
+    this.keepExpired(path, number, size)
+    while (this.expired.size > EXPIRED_PATHS || this.expiredBytes > EXPIRED_PATH_BYTES) {
+      this.foldOldest()
+    }
+  }
 
+  private keepExpired(path: string, number: number, size: number): void {
     const previous = this.expired.get(path)
+    let kept = number
     if (previous !== undefined) {
       this.expiredBytes -= previous[1]
       this.expired.delete(path)
+      kept = Math.max(number, previous[0])
     }
-    this.expired.set(path, [number, size])
+    this.expired.set(path, [kept, size])
     this.expiredBytes += size
-    for (const [oldest, [evicted, bytes]] of this.expired) {
-      if (this.expired.size <= EXPIRED_PATHS && this.expiredBytes <= EXPIRED_PATH_BYTES) break
-      this.expired.delete(oldest)
-      this.expiredBytes -= bytes
-      this.forgotten = Math.max(this.forgotten, evicted)
+  }
+
+  /**
+   * Merge the oldest retained path with the one it shares the deepest
+   * directory with, into that directory, which a later change under either
+   * still reaches; one that shares only the root is forgotten.
+   */
+  private foldOldest(): void {
+    const first = this.expired.entries().next()
+    if (first.done === true) return
+    const [oldest, [number, size]] = first.value
+    this.expired.delete(oldest)
+    this.expiredBytes -= size
+    let partner: string | null = null
+    let shared = ''
+    for (const other of this.expired.keys()) {
+      const common = sharedDir(oldest, other)
+      if (common.length > shared.length) {
+        partner = other
+        shared = common
+      }
     }
+    const merged = partner === null ? undefined : this.expired.get(partner)
+    if (partner === null || merged === undefined) {
+      this.forgotten = Math.max(this.forgotten, number)
+      return
+    }
+    this.expired.delete(partner)
+    this.expiredBytes -= merged[1]
+    this.keepExpired(shared, Math.max(number, merged[0]), ENC.encode(shared).byteLength)
   }
 }
