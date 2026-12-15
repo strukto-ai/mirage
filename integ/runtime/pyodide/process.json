@@ -656,6 +656,46 @@
           }
         }
       ]
+    },
+    {
+      "id": "timeout_ends_a_program_that_catches_its_term",
+      "hosts": [
+        "typescript"
+      ],
+      "world": {
+        "machines": {
+          "pyodide": {
+            "provider": "in_process",
+            "runtime": "pyodide"
+          }
+        },
+        "mounts": {
+          "/ram": {
+            "vfs": "ram",
+            "files": {
+              "stays": "print('started', flush=True)\nwhile True:\n    try:\n        while True:\n            pass\n    except BaseException:\n        pass\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "timeout 6 python3 /ram/stays; echo $?",
+          "expect": {
+            "exit": 0,
+            "stdout": "started\n124\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'print(\"next\")'",
+          "expect": {
+            "exit": 0,
+            "stdout": "next\n",
+            "stderr": ""
+          }
+        }
+      ]
     }
   ]
 }

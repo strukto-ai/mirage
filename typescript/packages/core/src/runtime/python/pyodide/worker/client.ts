@@ -238,6 +238,24 @@ export class PyodideWorkerClient {
       clearSignals(cells)
     }
     const runner = currentCaller().process ?? null
+    const endWorker = (): void => {
+      clearInterval(unwinding)
+      this.fail(new Error('pyodide worker interrupted'))
+      this.port.terminate()
+    }
+    // A guest that was halted, or that a signal ended, gets the grace to
+    // unwind, so what it wrote lands. Python lets it catch what unwinds it
+    // and go on, so past the grace it ends with its worker.
+    let unwinding: ReturnType<typeof setInterval> | undefined
+    const boundUnwind = (shared: Int32Array): void => {
+      if (unwinding !== undefined) return
+      let since: number | null = null
+      unwinding = setInterval(() => {
+        if (!halted.signal.aborted && endedOn(shared) === 0) return
+        since ??= Date.now()
+        if (Date.now() - since >= STOP_GRACE_SECONDS * 1000) endWorker()
+      }, STOP_POLL_SECONDS * 1000)
+    }
     const release =
       cells === null || runner === null
         ? []
@@ -247,19 +265,20 @@ export class PyodideWorkerClient {
             }),
             runner.onSignal((sent) => {
               sendSignal(cells, sent)
+              boundUnwind(cells)
             }),
           ]
     const halt = (): void => {
       clearInterval(grace)
       halted.abort(signal?.reason)
       if (cells === null) {
-        this.fail(new Error('pyodide worker interrupted'))
-        this.port.terminate()
+        endWorker()
         return
       }
       Atomics.store(cells, 3, 1)
       Atomics.store(cells, 1, 2)
       Atomics.store(cells, 0, 2)
+      boundUnwind(cells)
     }
     // A stop that names a signal gives the program its handlers and the
     // grace a machine's program gets, unless a KILL comes first.
@@ -320,8 +339,15 @@ export class PyodideWorkerClient {
           throw new CommandTimeoutError('pyodide', message.seconds)
         throw new Error(message.message)
       }
+    } catch (error) {
+      // A stopped program's worker was ended under it, which is no error.
+      if (halted.signal.aborted) return { exitCode: 1 }
+      const ending = cells === null ? 0 : endedOn(cells)
+      if (ending !== 0) return { exitCode: 128 + ending }
+      throw error
     } finally {
       clearInterval(grace)
+      clearInterval(unwinding)
       ended.abort()
       unwatch?.()
       signal?.removeEventListener('abort', abort)
