@@ -28,6 +28,7 @@ import {
   type FileRead,
   FileStat,
   FileType,
+  MissingPath,
   MountMode,
   PathSpec,
 } from '../../types.ts'
@@ -562,6 +563,43 @@ it('skips staged files before requesting a batch from the root mount', async () 
       expect(mount.groups).toEqual([[b.virtual]])
       await expect(batch.read(a)).resolves.toBeNull()
       await expect(batch.read(b)).resolves.toEqual(encode('apple'))
+    })
+  } finally {
+    await ws.close()
+  }
+})
+
+it('keeps the namespace and drops a missing batch answer after a change', async () => {
+  class MissingRAM extends RAMVFS {
+    override async *readMany(paths: readonly PathSpec[]): AsyncIterable<MissingPath> {
+      for (const path of paths) {
+        await Promise.resolve()
+        yield new MissingPath(path)
+      }
+    }
+  }
+
+  const ws = new Workspace({
+    '/db': [new MissingRAM(), MountMode.WRITE],
+    '/db/virtual/child': new RAMVFS(),
+  })
+  const virtual = PathSpec.fromStrPath('/db/virtual')
+  const missing = PathSpec.fromStrPath('/db/missing')
+  try {
+    await setCurrentSession(new SessionState({ sessionId: 'read' }), async () => {
+      const batch = await ws.dispatch('read_many', virtual.virtual, [], { paths: [missing] })
+      if (!(batch instanceof FileBatch)) throw new Error('expected a read batch')
+      await expect(batch.stat(virtual)).resolves.toBeNull()
+      await expect(batch.read(virtual)).resolves.toBeNull()
+      await expect(batch.stat(missing)).rejects.toHaveProperty('code', 'ENOENT')
+      await expect(batch.read(missing)).rejects.toHaveProperty('code', 'ENOENT')
+      const out = await ws.shell('cat /db/virtual')
+      expect(new TextDecoder().decode(out.stderr)).toBe('cat: /db/virtual: Is a directory\n')
+      expect(out.exitCode).toBe(1)
+
+      await ws.vfs.write(missing.virtual, encode('landed'))
+      await expect(batch.stat(missing)).resolves.toBeNull()
+      await expect(batch.read(missing)).resolves.toBeNull()
     })
   } finally {
     await ws.close()

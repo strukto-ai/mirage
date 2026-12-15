@@ -17,7 +17,14 @@ import { callerSignal } from '../../context/session_context.ts'
 import { checkMemory, memoryBudget, memoryRoom } from '../../io/memory.ts'
 import { closeQuietly } from '../../io/stream.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
-import { type FileEntry, type FileRead, FileStat, FileType, type PathSpec } from '../../types.ts'
+import {
+  type FileEntry,
+  type FileRead,
+  FileStat,
+  FileType,
+  MissingPath,
+  type PathSpec,
+} from '../../types.ts'
 import { getLogger } from '../../utils/log.ts'
 import { byteLength } from '../../utils/sanitize.ts'
 
@@ -47,30 +54,38 @@ export class BatchCollector {
 
   /** Collect a search cursor without dropping any candidate paths. */
   candidates(stream: AsyncIterable<FileEntry>, allowance: number): Promise<FileEntry[]> {
-    return this.collect(stream, allowance, candidate)
+    return this.collect(stream, allowance, candidate) as Promise<FileEntry[]>
   }
 
   /** Keep only unambiguous answers for the requested files. */
   async reads(
-    stream: AsyncIterable<FileRead>,
+    stream: AsyncIterable<FileRead | MissingPath>,
     scopes: ReadonlyMap<string, PathSpec>,
     limit: number,
     whole: boolean,
-  ): Promise<FileEntry[]> {
+  ): Promise<(FileEntry | MissingPath)[]> {
     const seen = new Set<string>()
     const duplicates = new Set<string>()
+    const batch = { malformed: false }
     const requested = (
-      { path: answer, data, stat: row }: FileRead,
+      answer: FileRead | MissingPath,
       left: number,
-    ): FileEntry | null => {
-      const { virtual } = answer
+    ): FileEntry | MissingPath | null => {
+      const { virtual, vfsPath } = answer.path
       const path = scopes.get(virtual)
-      if (path?.vfsPath !== answer.vfsPath) return null
+      if (path?.vfsPath !== vfsPath) {
+        batch.malformed = true
+        return null
+      }
       if (seen.has(virtual)) {
         duplicates.add(virtual)
         return null
       }
       seen.add(virtual)
+      if ('missing' in answer) {
+        return !('data' in answer) && Object.is(answer.missing, true) ? new MissingPath(path) : null
+      }
+      const { data, stat: row } = answer
       const size = data.byteLength
       const stat =
         row ??
@@ -91,16 +106,20 @@ export class BatchCollector {
 
     const allowance = Math.min(limit, memoryRoom() ?? limit)
     const entries = await this.collect(stream, allowance, requested)
-    return duplicates.size === 0 ? entries : entries.filter((e) => !duplicates.has(e.path.virtual))
+    if (duplicates.size === 0 && !batch.malformed) return entries
+    return entries.filter(
+      (entry) =>
+        !duplicates.has(entry.path.virtual) && !(batch.malformed && entry instanceof MissingPath),
+    )
   }
 
   /** Drain under the mount's caller and copy bytes before the cursor can reuse its buffer. */
   private async collect<T>(
     stream: AsyncIterable<T>,
     allowance: number,
-    prepare: (row: T, left: number) => FileEntry | null,
-  ): Promise<FileEntry[]> {
-    const entries: FileEntry[] = []
+    prepare: (row: T, left: number) => FileEntry | MissingPath | null,
+  ): Promise<(FileEntry | MissingPath)[]> {
+    const entries: (FileEntry | MissingPath)[] = []
     const budget = new YieldBudget(callerSignal())
     const cursor = stream[Symbol.asyncIterator]()
     try {
@@ -110,7 +129,7 @@ export class BatchCollector {
         if (next.done) break
         let entry = prepare(next.value, allowance)
         if (entry === null) continue
-        if (entry.content !== undefined) {
+        if (!(entry instanceof MissingPath) && entry.content !== undefined) {
           allowance -= entry.content.byteLength
           entry = { ...entry, content: new Uint8Array(entry.content) }
         }
@@ -123,9 +142,13 @@ export class BatchCollector {
   }
 
   /** Charge the path, index wire row and any retained bytes. */
-  private retain(entry: FileEntry): FileEntry {
+  private retain(entry: FileEntry | MissingPath): FileEntry | MissingPath {
     if (memoryBudget() === null) return entry
     this.held += byteLength(entry.path.virtual) + byteLength(entry.path.vfsPath)
+    if (entry instanceof MissingPath) {
+      checkMemory(this.held)
+      return entry
+    }
     let kept = entry
     if (entry.stat !== undefined) {
       try {

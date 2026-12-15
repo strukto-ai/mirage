@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { PathSpec } from '../types.ts'
 import { classify } from './classify.ts'
 import { ERRNO_ARMS, OPERAND_CONDITIONS, READ_FAILURES } from './constants.ts'
 import { posixPhrase } from './posix.ts'
@@ -61,6 +62,39 @@ export function unnamedFsError(code: string, message: string): Error {
 // is appended once at the command chokepoints.
 export function enoent(path: string | { virtual: string }): FsError {
   return fsError(path, 'ENOENT')
+}
+
+/** The requested backend key holds no file or explicit or implicit directory. */
+export class MissingPathError extends Error implements FsError {
+  readonly code = 'ENOENT'
+  readonly virtualPath: string
+
+  constructor(readonly path: PathSpec) {
+    super(path.virtual)
+    this.virtualPath = path.virtual
+  }
+}
+
+const confirmedMissing = new WeakMap<Error, () => boolean>()
+
+/** Carry a dispatcher-validated absence as ENOENT. */
+export function confirmMissing(path: PathSpec, current: () => boolean): FsError {
+  const error = enoent(path.virtual)
+  confirmedMissing.set(error, current)
+  return error
+}
+
+/** Whether the dispatcher's proof still applies to this exact operand. */
+export function isConfirmedMissing(error: unknown, path: PathSpec): boolean {
+  return (
+    error instanceof Error &&
+    (error as FsError).virtualPath === path.virtual &&
+    path.resolved &&
+    path.walkError === null &&
+    path.dotted === null &&
+    !path.rawPath.endsWith('/') &&
+    confirmedMissing.get(error)?.() === true
+  )
 }
 
 /** EBADF for a read from a descriptor that is closed or write-only, named

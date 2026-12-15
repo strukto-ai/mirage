@@ -46,6 +46,7 @@ from mirage.commands.builtin.utils.tree import tree_walk
 from mirage.commands.config import Context, WalkCharge
 from mirage.commands.errors import UsageError
 from mirage.context.session_context import current_caller
+from mirage.errors.fs import is_confirmed_missing
 from mirage.errors.types import WalkLimitError
 from mirage.io.memory import memory_room
 from mirage.io.stream import close_quietly, ensure_stream
@@ -350,19 +351,22 @@ async def _holds_line(found: ByteSource) -> bool:
 
 
 async def _directories(
-    files: CommandFiles, paths: list[PathSpec]
+    files: CommandFiles, paths: list[PathSpec], missing: dict[str, OSError]
 ) -> list[PathSpec]:
     """The operands that stat as directories, the scopes a walk covers.
 
     Args:
         files (CommandFiles): the command's files.
         paths (list[PathSpec]): resolved operands.
+        missing (dict[str, OSError]): definitive misses for the later walk.
     """
     found: list[PathSpec] = []
     for path in paths:
         try:
             info = await files.stat(path)
         except (OSError, ValueError) as exc:
+            if isinstance(exc, OSError) and is_confirmed_missing(exc, path):
+                missing[path.virtual] = exc
             logger.debug("search scope %s: %s", path.virtual, exc)
             continue
         if info.type == FileType.DIRECTORY:
@@ -711,6 +715,8 @@ async def search_inputs(
         else None
     )
 
+    missing: dict[str, OSError] = {}
+
     def inputs(
         reader: ReadStreamFn,
         retained_stat: Callable[[PathSpec], Awaitable[FileStat | None]]
@@ -728,13 +734,16 @@ async def search_inputs(
         )
 
         async def stated(path: PathSpec) -> FileStat:
+            absent = missing.get(path.virtual)
+            if absent is not None and is_confirmed_missing(absent, path):
+                raise absent
             row = None if retained_stat is None else await retained_stat(path)
             return await stat(path) if row is None else row
 
         return SearchInputs(
             reader,
             readdir,
-            stat if retained_stat is None else stated,
+            stat if retained_stat is None and not missing else stated,
             refused_operands,
         )
 
@@ -770,7 +779,7 @@ async def search_inputs(
     # Without a query the operand walk can classify directories itself.
     probe_dirs = terms is not None or fixed_tree or len(paths) == 1
     dirs = (
-        await _directories(files, paths)
+        await _directories(files, paths, missing)
         if probe_dirs and walked and (grouped or narrows)
         else []
     )

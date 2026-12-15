@@ -111,7 +111,19 @@ describes the whole file, even for previews.
   ```
 </Accordion>
 
-Omit a path for normal reads and errors. Use empty bytes for an empty
+Yield `MissingPath(path)` in Python or `new MissingPath(path)` in TypeScript
+when the requested backend key holds no file, explicit directory, or implicit
+directory. A direct `read` or `stat` can raise `MissingPathError(path)` in Python
+or throw `new MissingPathError(path)` in TypeScript for the same result. Use the
+scoped path supplied to the operation. The workspace checks its own namespace
+and policy before using the result, and the shell reports the usual missing-file
+error.
+
+For example, a database can confirm that `notes/a` is missing if it finds
+neither an exact key nor any keys under `notes/a/`. If it checked only the
+exact key, use the ordinary missing-file error or omit the batch row.
+
+Omit a path to leave it to normal reads and errors. Use empty bytes for an empty
 file. Return `None` (`null`) before streaming to decline the batch.
 
 ## One file

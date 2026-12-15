@@ -39,6 +39,7 @@ from mirage.types import (
     FileStat,
     FileType,
     HiddenPaths,
+    MissingPath,
     MountMode,
     PathSpec,
     Visibility,
@@ -632,6 +633,41 @@ async def test_root_batch_skips_staged_files_before_backend_io() -> None:
         assert mount.groups == [[b.virtual]]
         assert await batch.read(a) is None
         assert await batch.read(b) == b"apple"
+    finally:
+        reset_caller(token)
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_missing_batch_rechecks_namespace_and_changes() -> None:
+    class MissingRAM(RAMVFS):
+        async def read_many(
+            self, paths: Sequence[PathSpec], **kwargs: Any
+        ) -> AsyncIterator[MissingPath]:
+            for path in paths:
+                yield MissingPath(path)
+
+    ws = Workspace(
+        {"/db": (MissingRAM(), MountMode.WRITE), "/db/virtual/child": RAMVFS()}
+    )
+    token = set_current_session(SessionState(session_id="read"))
+    virtual = PathSpec.from_str_path("/db/virtual")
+    missing = PathSpec.from_str_path("/db/missing")
+    try:
+        batch, _ = await ws.dispatch("read_many", virtual, paths=[missing])
+        assert isinstance(batch, FileBatch)
+        assert await batch.stat(virtual) is None
+        assert await batch.read(virtual) is None
+        with pytest.raises(FileNotFoundError):
+            await batch.stat(missing)
+        with pytest.raises(FileNotFoundError):
+            await batch.read(missing)
+        out = await ws.shell("cat /db/virtual")
+        assert await out.stderr_str() == "cat: /db/virtual: Is a directory\n"
+        assert out.exit_code == 1
+        await ws.vfs.write(missing, b"landed")
+        assert await batch.stat(missing) is None
+        assert await batch.read(missing) is None
     finally:
         reset_caller(token)
         await ws.close()

@@ -25,7 +25,7 @@ export { command } from './commands/config.ts'
 export type { CommandFnResult, Context } from './commands/config.ts'
 export { Argument, CommandSpec, specOf, SPECS } from './commands/spec/index.ts'
 export { MemoryOAuthClientProvider } from './core/api/oauth.ts'
-export { eisdir, enoent, enotdir } from './errors/fs.ts'
+export { eisdir, enoent, enotdir, MissingPathError } from './errors/fs.ts'
 export { EventHub, RAMEventQueue } from './events/index.ts'
 export { IOResult } from './io/types.ts'
 export { checkMountSync } from './machine/sync/config.ts'
@@ -71,6 +71,7 @@ export {
   VFSName,
   WritePolicy,
 } from './types.ts'
+export { MissingPath } from './types.ts'
 export type { FileEntry, FileRead, ReadSpec, SearchQuery } from './types.ts'
 export { configureLogging } from './utils/log.ts'
 export type { LogSink } from './utils/log.ts'

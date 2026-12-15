@@ -14,7 +14,15 @@
 
 import type { WalkDeclinedError } from '../../../errors/types.ts'
 import { callsAs, currentCaller, sessionVisibility } from '../../../context/session_context.ts'
-import { eacces, eisdir, enoent, isDotWalkError, isEnoent, isFsError } from '../../../errors/fs.ts'
+import {
+  eacces,
+  eisdir,
+  enoent,
+  isConfirmedMissing,
+  isDotWalkError,
+  isEnoent,
+  isFsError,
+} from '../../../errors/fs.ts'
 import { ensureStream } from '../../../io/stream.ts'
 import { type ByteSource, IOResult } from '../../../io/types.ts'
 import { revisionFor } from '../../../observe/context.ts'
@@ -776,7 +784,8 @@ async function statRefusingDirs(files: CommandFiles, ctx: Context, p: PathSpec):
   try {
     st = await files.stat(p)
   } catch (e) {
-    if ((e as { code?: string }).code !== 'ENOENT' || isDotWalkError(e)) throw e
+    if ((e as { code?: string }).code !== 'ENOENT' || isDotWalkError(e) || isConfirmedMissing(e, p))
+      throw e
     if (await isImplicitDir(files.readdir, p)) st = await landedOrDir(files, p)
     else if (isNamespaceDir(ctx, p)) throw eisdir(p)
     else throw e
@@ -1103,7 +1112,7 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
           first_lines: options?.firstLines,
           last_lines: options?.lastLines,
         })) as FileBatch | null
-        if (batch !== null && batch.paths.size > 0) {
+        if (batch !== null) {
           offered = batch
           prefix = options?.firstLines
           suffix = options?.lastLines

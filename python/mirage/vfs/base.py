@@ -38,6 +38,7 @@ from mirage.types import (
     FileRead,
     FileStat,
     ListingVersion,
+    MissingPath,
     PathSpec,
     SearchQuery,
 )
@@ -372,6 +373,8 @@ class BaseVFS:
         sets ``reads_ranges`` also takes ``offset`` (the window's first
         byte) and ``size`` (its length, None through the end) keywords;
         the caller reads every other file whole and slices it.
+        Raise MissingPathError(path) only if the key also rules out a
+        directory, including one implied by deeper keys.
 
         Args:
             path (PathSpec): the file.
@@ -380,7 +383,10 @@ class BaseVFS:
 
     @vfs_call(effect=Effect.METADATA)
     async def stat(self, path: PathSpec) -> FileStat:
-        """Describe a path; raises FileNotFoundError when nothing is there.
+        """Describe a path or raise FileNotFoundError.
+
+        Raise MissingPathError(path) only if no file or directory exists,
+        including a directory implied by deeper keys.
 
         Args:
             path (PathSpec): the path.
@@ -560,11 +566,13 @@ class BaseVFS:
         *,
         first_lines: int | None = None,
         last_lines: int | None = None,
-    ) -> BatchStream[FileRead]:
+    ) -> BatchStream[FileRead | MissingPath]:
         """Read regular files together, in any order.
 
-        Return None to decline. Omit individual paths to let ordinary reads
-        report their errors. Only return a line window when requested.
+        Return None to decline. Omit uncertain paths so ordinary reads
+        can report their errors. Yield MissingPath for a key that holds
+        no file or explicit or implicit directory. Only return a line
+        window when requested.
         Preserve line endings and count a final unterminated line.
 
         Args:

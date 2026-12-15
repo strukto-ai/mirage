@@ -76,6 +76,8 @@ from mirage.context.session_context import (
 from mirage.core.generic.rewrite import expect_offset
 from mirage.errors.constants import FS_ERRORS, MISS_ERRORS
 from mirage.errors.fs import (
+    MissingPathError,
+    confirm_missing,
     dot_walk_error,
     eacces,
     ebusy,
@@ -90,6 +92,7 @@ from mirage.errors.fs import (
     enotsup,
     erofs,
     exdev,
+    is_confirmed_missing,
     no_mount,
     no_xattr,
     stale_write,
@@ -158,6 +161,7 @@ from mirage.types import (
     FileEntry,
     FileStat,
     FileType,
+    MissingPath,
     MountMode,
     PathSpec,
     ReadPolicy,
@@ -1791,8 +1795,10 @@ class Dispatcher:
             caller (Caller): who made the read.
             exc (BaseException | None): the failure, None for no bytes.
         """
-        if caller.explaining is not None or isinstance(
-            exc, (PolicyDenied, PolicyError)
+        if (
+            caller.explaining is not None
+            or isinstance(exc, (PolicyDenied, PolicyError))
+            or is_confirmed_missing(exc, path)
         ):
             return False
         # A name the caller cannot see, or one whose walk crosses hidden
@@ -2251,13 +2257,44 @@ class Dispatcher:
             and (stage is None or not stage.open or not stage.under(virtual))
         )
 
+    def _can_confirm_missing(self, call: _Call, mount: MountEntry) -> bool:
+        """Whether a stored-key miss would be the namespace's answer too."""
+        path = call.typed
+        virtual = call.path.virtual
+        caller = current_caller()
+        owner = f"{id(mount.vfs)}:"
+        key = "/" + mount_key(virtual, mount.prefix.rstrip("/"))
+
+        def overlaps(held: str) -> bool:
+            if not held.startswith(owner):
+                return False
+            other = "/" + held[len(owner) :]
+            return under_path(key, other) or under_path(other, key)
+
+        return (
+            virtual == path.virtual
+            and not path.raw_path.endswith("/")
+            and path.walk_error is None
+            and path.dotted is None
+            and path.resolved
+            and norm_dir(virtual) != mount.prefix
+            and not mount.retiring
+            and self._namespace.try_mount_for(virtual) is mount
+            and caller.session is call.caller.session
+            and caller.visibility is call.vis
+            and not self._namespace.namespace_stat(virtual, call.vis)
+            and self._batch_readable(virtual, mount, caller)
+            and not self._writers.any_held(overlaps)
+            and not (call.name == "read" and call.renders_read(mount))
+        )
+
     async def _file_batch(
         self,
         call: _Call,
         mount: MountEntry,
         prune: bool,
         policy_generation: int,
-        collect: Callable[[], Awaitable[list[FileEntry] | None]],
+        collect: Callable[[], Awaitable[list[FileEntry | MissingPath] | None]],
         *,
         explicit: bool = False,
     ) -> FileBatch | None:
@@ -2272,7 +2309,7 @@ class Dispatcher:
         if result is None or self._namespace.try_mount_for(scope) is not mount:
             return None
 
-        held: dict[str, FileEntry | None] = {}
+        held: dict[str, FileEntry | MissingPath | None] = {}
         complete = True
         for entry in result:
             key = entry.path.vfs_path
@@ -2363,7 +2400,9 @@ class Dispatcher:
 
         async def read(path: PathSpec) -> bytes | None:
             entry = held.get(path.virtual)
-            if entry is None or entry.content is None:
+            if entry is None or (
+                isinstance(entry, FileEntry) and entry.content is None
+            ):
                 return None
             answer = await self._batch_hit(
                 "read", path, entry, mount, candidates_current
@@ -2372,16 +2411,23 @@ class Dispatcher:
 
         async def stat(path: PathSpec) -> FileStat | None:
             entry = held.get(path.virtual)
-            if entry is None or entry.stat is None:
+            if entry is None or (
+                isinstance(entry, FileEntry) and entry.stat is None
+            ):
                 return None
             answer = await self._batch_hit(
                 "stat", path, entry, mount, candidates_current
             )
             return answer if isinstance(answer, FileStat) else None
 
-        return FileBatch(
-            frozenset(held), candidates_current, read, stat, can_prune
+        if explicit and not held:
+            return None
+        paths = frozenset(
+            name
+            for name, entry in held.items()
+            if not isinstance(entry, MissingPath)
         )
+        return FileBatch(paths, candidates_current, read, stat, can_prune)
 
     def _stored_batch_path(self, virtual: str) -> bool:
         """Whether a search hit names the backend path its read reaches."""
@@ -2406,7 +2452,7 @@ class Dispatcher:
         self,
         name: Literal["read", "stat"],
         path: PathSpec,
-        entry: FileEntry,
+        entry: FileEntry | MissingPath,
         mount: MountEntry,
         current: Callable[[PathSpec | None], bool],
     ) -> bytes | FileStat | None:
@@ -2436,6 +2482,22 @@ class Dispatcher:
                 )
             )
         ):
+            return None
+
+        if isinstance(entry, MissingPath):
+            if not self._can_confirm_missing(
+                call, mount
+            ) or not mount.vfs.supports(name):
+                return None
+            await self._admit(
+                call, mount, declared(type(mount.vfs), name) or CALLS[name]
+            )
+
+            def still_missing() -> bool:
+                return current(path) and self._can_confirm_missing(call, mount)
+
+            if still_missing():
+                raise confirm_missing(path, still_missing)
             return None
 
         answer = entry.stat if name == "stat" else entry.content
@@ -2517,6 +2579,16 @@ class Dispatcher:
             if name == "mkdir" and kwargs.get("parents")
             else []
         )
+        registry = self._namespace.registry
+        absence_snapshot = (
+            (
+                registry.changes.count,
+                registry.policies.generation,
+                self._namespace.symlink_targets(),
+            )
+            if name in {"read", "stat"}
+            else None
+        )
         try:
             with command_records() as records:
                 ran = await (
@@ -2537,8 +2609,44 @@ class Dispatcher:
                 await self._evict_failed_write(mount, name, call.path, kwargs)
             try:
                 await self._date_made(caller, mount, made, failed=True)
-            except Exception as exc:
-                logger.debug("timing after a failed %s: %s", name, exc)
+            except Exception as cleanup:
+                logger.debug("timing after a failed %s: %s", name, cleanup)
+            if (
+                isinstance(exc, MissingPathError)
+                and absence_snapshot is not None
+            ):
+                virtual = call.path.virtual
+                count, generation, links = absence_snapshot
+                policies = registry.policies
+
+                def current() -> bool:
+                    return (
+                        policies.generation == generation
+                        and self._namespace.symlink_targets() is links
+                        and not registry.changes.reached_since(
+                            count, (virtual,)
+                        )
+                        and self._can_confirm_missing(call, mount)
+                    )
+
+                if (
+                    exc.path.virtual == virtual
+                    and exc.path.vfs_path
+                    == mount_key(virtual, mount.prefix.rstrip("/"))
+                    and not (
+                        name == "read"
+                        and self._filler(call, mount) is not None
+                    )
+                    and not await policies.wants_for(
+                        "pre_vfs", _session_id(caller)
+                    )
+                    and not await policies.wants_for(
+                        "post_vfs", _session_id(caller)
+                    )
+                    and current()
+                ):
+                    raise confirm_missing(call.typed, current) from None
+                raise enoent(call.typed) from None
             raise
         result = self._filter(call, ran)
         if settles:

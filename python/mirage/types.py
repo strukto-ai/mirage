@@ -1362,6 +1362,17 @@ class FileRead:
     stat: FileStat | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class MissingPath:
+    """No file or explicit or implicit directory exists at this backend key.
+
+    Args:
+        path (PathSpec): one of the requested paths.
+    """
+
+    path: PathSpec
+
+
 class FileChangeKind(StrEnum):
     """Kind of an externally observed file change.
 

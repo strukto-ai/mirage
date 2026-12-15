@@ -91,6 +91,7 @@ import {
   DEFAULT_READ_SPEC,
   FileChangeKind,
   type FileEntry,
+  type MissingPath,
   FileStat,
   FileType,
   Limit,
@@ -2676,7 +2677,7 @@ export class MountEntry {
     paths: readonly string[],
     limit: number,
     options: { firstLines?: number; lastLines?: number },
-  ): Promise<FileEntry[] | null> {
+  ): Promise<(FileEntry | MissingPath)[] | null> {
     const scopes = new Map(paths.map((p) => [p, this.scope(p)]))
     const whole = options.firstLines === undefined && options.lastLines === undefined
     return this.use(() =>

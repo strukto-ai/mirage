@@ -1361,6 +1361,13 @@ export interface FileRead {
   readonly stat?: FileStat
 }
 
+/** No file or explicit or implicit directory exists at this requested backend key. */
+export class MissingPath {
+  readonly missing = true
+
+  constructor(readonly path: PathSpec) {}
+}
+
 /** A candidate file, or a parent directory with stat only. Mirrors Python's FileEntry. */
 export interface FileEntry {
   readonly path: PathSpec

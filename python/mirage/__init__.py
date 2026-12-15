@@ -45,6 +45,7 @@ if TYPE_CHECKING:
     )
     from mirage.commands.spec.types import UsageStyle
     from mirage.core.openapi.errors import OpenAPISpecError
+    from mirage.errors.fs import MissingPathError
     from mirage.io import IOResult
     from mirage.io.config import IOConfig
     from mirage.machine import MachineConfig, MachineHandle
@@ -95,6 +96,7 @@ if TYPE_CHECKING:
         FileStat,
         FileType,
         Limit,
+        MissingPath,
         MountBackend,
         MountMode,
         PathSpec,
@@ -151,9 +153,11 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
         "CommandSpec",
         "FlagView",
     ),
+    "mirage.errors.fs": ("MissingPathError",),
     "mirage.types": (
         "FileEntry",
         "FileRead",
+        "MissingPath",
         "FileStat",
         "MountBackend",
         "MountMode",
@@ -314,6 +318,8 @@ __all__ = [
     "PolicyDenied",
     "PolicyError",
     "MachineHandle",
+    "MissingPath",
+    "MissingPathError",
     "ResponseCache",
     "VFSName",
     "RouteContext",

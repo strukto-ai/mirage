@@ -50,7 +50,7 @@ from mirage.commands.config import Context
 from mirage.context import session_visibility
 from mirage.context.session_context import awaits_as, current_caller
 from mirage.errors.constants import FS_ERRORS
-from mirage.errors.fs import eacces, eisdir, enoent
+from mirage.errors.fs import eacces, eisdir, enoent, is_confirmed_missing
 from mirage.errors.types import DotWalkError, WalkDeclinedError
 from mirage.io.cooperative import chunks
 from mirage.io.stream import close_quietly, ensure_stream
@@ -894,7 +894,9 @@ async def _stat_refusing_dirs(
         st = await files.stat(path)
     except DotWalkError:
         raise
-    except FileNotFoundError:
+    except FileNotFoundError as exc:
+        if is_confirmed_missing(exc, path):
+            raise
         if await is_implicit_dir(files.readdir, path):
             st = await _landed_or_dir(files, path)
         elif _is_namespace_dir(ctx, path):
@@ -1311,7 +1313,7 @@ def command_files(
             first_lines=first_lines,
             last_lines=last_lines,
         )
-        if isinstance(batch, FileBatch) and batch.paths:
+        if isinstance(batch, FileBatch):
             offered, prefix, suffix = batch, first_lines, last_lines
 
     async def window(

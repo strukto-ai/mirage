@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { enoent } from '../../../errors/fs.ts'
-import { type FileRead, FileStat, FileType, type PathSpec } from '../../../types.ts'
+import { enoent, MissingPathError } from '../../../errors/fs.ts'
+import { type FileRead, FileStat, FileType, MissingPath, PathSpec } from '../../../types.ts'
 import { BaseVFS } from '../../../vfs/base.ts'
 import type { Handed } from '../../../vfs/types.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
@@ -29,6 +29,7 @@ const encoder = new TextEncoder()
 class GroupedVFS extends BaseVFS {
   readonly reads: string[] = []
   readonly stats: string[] = []
+  readonly listings: string[] = []
   readonly groups: [string[], number | undefined, number | undefined][] = []
   closed = 0
 
@@ -46,6 +47,7 @@ class GroupedVFS extends BaseVFS {
   }
 
   override readdir(path: PathSpec): Promise<FileStat[]> {
+    this.listings.push(path.vfsPath)
     if (path.vfsPath !== '') return Promise.reject(enoent(path))
     return Promise.resolve(
       [...FILES].map(
@@ -71,7 +73,7 @@ class GroupedVFS extends BaseVFS {
   override readMany(
     paths: readonly PathSpec[],
     { firstLines, lastLines }: { firstLines?: number; lastLines?: number },
-  ): Promise<AsyncIterable<FileRead> | null> {
+  ): Promise<AsyncIterable<FileRead | MissingPath> | null> {
     this.groups.push([paths.map((p) => p.vfsPath), firstLines, lastLines])
     if (this.issue === 'decline') return Promise.resolve(null)
     return Promise.resolve(this.rows(paths, firstLines, lastLines))
@@ -81,13 +83,27 @@ class GroupedVFS extends BaseVFS {
     paths: readonly PathSpec[],
     first?: number,
     last?: number,
-  ): AsyncIterable<FileRead> {
+  ): AsyncIterable<FileRead | MissingPath> {
     try {
       for (const path of [...paths].reverse()) {
         await Promise.resolve()
         const key = path.vfsPath
         const body = FILES.get(key)
-        if (body === undefined) continue
+        if (body === undefined) {
+          if (this.issue === 'missing') yield new MissingPath(path)
+          if (this.issue === 'duplicate_missing') {
+            yield new MissingPath(path)
+            yield { path, data: new Uint8Array() }
+          }
+          if (this.issue === 'wrong_missing') {
+            yield new MissingPath(PathSpec.fromStrPath(path.virtual, 'wrong'))
+          }
+          if (this.issue === 'partial_missing') {
+            yield new MissingPath(path)
+            throw enoent(path)
+          }
+          continue
+        }
         const lines = body.split(/(?<=\n)/)
         const data = encoder.encode(lines.slice(last === undefined ? 0 : -last, first).join(''))
         if (key === 'b') {
@@ -182,3 +198,132 @@ describe('grouped reads through Workspace.shell', () => {
     expect(vfs.reads).toEqual(['a', 'a'])
   })
 })
+
+describe('confirmed absence through Workspace.shell', () => {
+  it.each([true, false])('uses one batch with or without a file (%s)', async (withFile) => {
+    const vfs = new GroupedVFS('missing')
+    const operands = withFile ? '/db/a /db/missing /db/missing' : '/db/missing'
+    expect(await run(vfs, 'cat ' + operands)).toEqual([
+      withFile ? 'one\ntwo\n' : '',
+      'cat: /db/missing: No such file or directory\n'.repeat(withFile ? 2 : 1),
+      1,
+    ])
+    expect(vfs.groups).toEqual([[withFile ? ['a', 'missing'] : ['missing'], undefined, undefined]])
+    expect(vfs.reads).toEqual([])
+    expect(vfs.stats).toEqual([])
+    expect(vfs.listings).toEqual([])
+  })
+
+  it.each(['duplicate_missing', 'wrong_missing', 'partial_missing'])(
+    'falls back for an ambiguous missing member (%s)',
+    async (issue) => {
+      const vfs = new GroupedVFS(issue)
+      expect(await run(vfs, 'cat /db/missing')).toEqual([
+        '',
+        'cat: /db/missing: No such file or directory\n',
+        1,
+      ])
+      expect(vfs.stats).toEqual(['missing'])
+      expect(vfs.listings).toEqual([''])
+    },
+  )
+
+  it.each(['preVfs', 'postVfs'] as const)(
+    'defers missing batches with a live %s hook',
+    async (hook) => {
+      const vfs = new GroupedVFS('missing')
+      const ws = new Workspace({ '/db': vfs })
+      ws.policies.add({ [hook]: () => Promise.resolve(null) })
+      try {
+        const result = await ws.shell('cat /db/missing')
+        expect(new TextDecoder().decode(result.stderr)).toBe(
+          'cat: /db/missing: No such file or directory\n',
+        )
+        expect(result.exitCode).toBe(1)
+        expect(vfs.groups).toEqual([])
+        expect(vfs.stats).toEqual(['missing'])
+        expect(vfs.listings).toEqual([''])
+      } finally {
+        await ws.close()
+      }
+    },
+  )
+
+  it('uses a definitive stat without listing parents for wc -c', async () => {
+    const vfs = new ConfirmedVFS()
+    const names = ['p/a', 'q/b', 'r/c']
+    expect(await run(vfs, 'wc -c ' + names.map((name) => '/db/' + name).join(' '))).toEqual([
+      '0 total\n',
+      names.map((name) => `wc: /db/${name}: No such file or directory\n`).join(''),
+      1,
+    ])
+    expect(vfs.stats).toEqual(names)
+    expect(vfs.reads).toEqual([])
+    expect(vfs.groups).toEqual([])
+    expect(vfs.listings).toEqual([])
+  })
+
+  it.each([
+    ['jq . /db/p/a /db/q/b /db/r/c', ['p/a', 'q/b', 'r/c']],
+    ['jq -n 1 /db/missing', []],
+    ["jq -n 'first(inputs)' /db/value /db/missing", ['value']],
+  ] as const)('lets jq learn absence from demanded reads (%s)', async (command, reads) => {
+    const vfs = new ConfirmedVFS()
+    const result = await run(vfs, command)
+    if (reads.length === 3) {
+      expect(result).toEqual([
+        '',
+        reads
+          .map((name) => `jq: error: Could not open file /db/${name}: No such file or directory\n`)
+          .join(''),
+        2,
+      ])
+    } else {
+      expect(result).toEqual(['1\n', '', 0])
+    }
+    expect(vfs.reads).toEqual(reads)
+    expect(vfs.stats).toEqual([])
+    expect(vfs.groups).toEqual([])
+    expect(vfs.listings).toEqual([])
+  })
+
+  it.each(['rg needle', 'grep -r needle'])('shares the definitive stat for %s', async (command) => {
+    const vfs = new ConfirmedVFS()
+    const [stdout, stderr, code] = await run(vfs, command + ' /db/missing')
+    expect(stdout).toBe('')
+    expect(stderr).toContain('/db/missing: No such file or directory')
+    expect(code).toBe(2)
+    expect(vfs.stats).toEqual(['missing'])
+    expect(vfs.reads).toEqual([])
+    expect(vfs.groups).toEqual([])
+    expect(vfs.listings).toEqual([])
+  })
+})
+
+class ConfirmedVFS extends GroupedVFS {
+  override async stat(path: PathSpec): Promise<FileStat> {
+    try {
+      return await super.stat(path)
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
+      throw new MissingPathError(path)
+    }
+  }
+
+  override read(
+    path: PathSpec,
+    handed?: Handed,
+    offset = 0,
+    size: number | null = null,
+  ): Promise<Uint8Array> {
+    if (FILES.has(path.vfsPath)) return super.read(path, handed, offset, size)
+    this.reads.push(path.vfsPath)
+    return path.vfsPath === 'value'
+      ? Promise.resolve(encoder.encode('1\n'))
+      : Promise.reject(new MissingPathError(path))
+  }
+
+  override searchFiles(path: PathSpec): never {
+    throw new Error('unexpected search of ' + path.virtual)
+  }
+}

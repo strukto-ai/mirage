@@ -141,6 +141,7 @@ from mirage.types import (
     FileType,
     Limit,
     ListingVersion,
+    MissingPath,
     MountMode,
     PathSpec,
     Producer,
@@ -3208,7 +3209,7 @@ class MountEntry:
         limit: int,
         first_lines: int | None,
         last_lines: int | None,
-    ) -> list[FileEntry] | None:
+    ) -> list[FileEntry | MissingPath] | None:
         """Collect only requested answers while the mount is held.
 
         Args:
@@ -3220,7 +3221,7 @@ class MountEntry:
         scopes = {path: self._scope(path) for path in paths}
         whole = first_lines is None and last_lines is None
 
-        async def collect() -> list[FileEntry] | None:
+        async def collect() -> list[FileEntry | MissingPath] | None:
             answer = self.vfs.read_many(
                 list(scopes.values()),
                 first_lines=first_lines,
