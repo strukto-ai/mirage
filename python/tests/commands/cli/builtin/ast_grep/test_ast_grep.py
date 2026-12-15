@@ -112,6 +112,11 @@ async def shell(ws: Workspace, line: str) -> tuple[int, str, str]:
             "ast-grep outline src/b.py --match main",
             "src/b.py\n1: def main():\n",
         ),
+        (
+            "ast-grep outline src/b.py --items all --view expanded "
+            "--type 'FUNCTION, enum-member, Type_parameter' --match main",
+            "src/b.py\n1: def main():\n",
+        ),
     ],
     ids=[
         "pattern",
@@ -122,6 +127,7 @@ async def shell(ws: Workspace, line: str) -> tuple[int, str, str]:
         "inline",
         "stdin",
         "outline",
+        "outline-symbols",
     ],
 )
 async def test_a_search_prints_like_the_integ_goldens(repo, line, stdout):
@@ -708,6 +714,15 @@ async def test_a_file_that_is_not_utf8_is_skipped_and_an_outline_says_so(repo):
         "src/b.py\n1: def main():\n",
         "ERROR: Cannot extract outline from ./bad.py: Cannot read file "
         "./bad.py: stream did not contain valid UTF-8\n",
+    )
+    assert await shell(
+        repo,
+        "printf '\\377' > bad.sh && ast-grep outline bad.sh --items all",
+    ) == (
+        0,
+        "nothing found\n",
+        "ERROR: Cannot extract outline from bad.sh: Cannot read file "
+        "bad.sh: stream did not contain valid UTF-8\n",
     )
 
 

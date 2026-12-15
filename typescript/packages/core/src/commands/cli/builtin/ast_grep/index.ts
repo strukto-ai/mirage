@@ -373,6 +373,32 @@ function extensionOf(path: string): string {
   const dot = name.lastIndexOf('.')
   return dot > 0 ? name.slice(dot + 1) : ''
 }
+
+// The CLI accepts case and separator variants. The engine's SymbolType
+// expects the canonical JSON spelling.
+const OUTLINE_TYPES = new Map(
+  (
+    'file module namespace package class method property field constructor ' +
+    'enum interface function variable constant string number boolean array ' +
+    'object key null enumMember struct event operator typeParameter'
+  )
+    .split(' ')
+    .map((name) => [name.toLowerCase(), name]),
+)
+
+function outlineSymbols(value: string | undefined): string | null {
+  if (value === undefined) return null
+  return value
+    .split(',')
+    .map((part) => {
+      const name = part.trim()
+      const symbol = OUTLINE_TYPES.get(name.toLowerCase().replace(/[-_]/g, ''))
+      if (!symbol) throw new UsageError(`Error: Unknown outline symbol type \`${name}\``, 1)
+      return symbol
+    })
+    .join(',')
+}
+
 const GLOBS = new Argument('--globs', {
   action: 'append',
   metavar: 'GLOBS',
@@ -1037,23 +1063,27 @@ async function execute(
     files_only: filesOnly,
     update,
     filter: verb === 'outline' ? (fl.asStr('match') ?? null) : null,
-    symbol: verb === 'outline' ? (fl.asStr('type') ?? null) : null,
+    symbol: verb === 'outline' ? outlineSymbols(fl.asStr('type')) : null,
     view: verb === 'outline' ? fl.asStr('view', 'auto') : 'auto',
     items: verb === 'outline' ? (fl.asStr('items') ?? null) : null,
     pub_members: verb === 'outline' && fl.asBool('pub_members'),
   }
-  // ast-grep reads --match and --type before any file, so a file outlined as
-  // nothing found refuses a bad one as a parsed file does.
-  if (verb === 'outline' && (options.filter !== null || options.symbol !== null))
+  // Check the regex even when no file will be parsed. It is independent
+  // of the language, so use the smallest bundled outline rule set.
+  if (options.filter !== null)
     try {
       await engine(
         process,
-        { ...options, language: language ?? 'Python', path: '', rule_path: '' },
+        { ...options, language: 'Markdown', path: '', rule_path: '' },
         new Uint8Array(),
       )
     } catch (error) {
       if (!(error instanceof EngineError)) throw error
-      throw new UsageError(`ast-grep: ${error.message}`)
+      const detail = error.message.replaceAll('\n', '\n    ')
+      throw new UsageError(
+        `Error: Cannot parse outline item matcher\n\nCaused by:\n    ${detail}`,
+        1,
+      )
     }
   // The files of each language no match of a `run` pattern can be in: the
   // text ast-grep itself rules a file out by before it parses it (the
@@ -1112,6 +1142,9 @@ async function execute(
     checkMemory(size + stderrSize)
     chunks.push(data)
   }
+  function unreadable(shown: string, detail: string): void {
+    warn(`ERROR: Cannot extract outline from ${shown}: Cannot read file ${shown}: ${detail}\n`)
+  }
   async function visit(data: Uint8Array, path: PathSpec | null, shown: string, lang: string) {
     const prefix = ruleBase.virtual.replace(/\/$/, '') + '/'
     const rulePath =
@@ -1133,9 +1166,7 @@ async function execute(
       // given language refused it before any file was read.
       if (error.part === 'source' && path === null) throw new UsageError(`Error: ${UNREADABLE}`, 1)
       if (error.part === 'source' && verb === 'outline') {
-        warn(
-          `ERROR: Cannot extract outline from ${shown}: Cannot read file ${shown}: ${UNREADABLE}\n`,
-        )
+        unreadable(shown, UNREADABLE)
         return
       }
       if (error.part !== 'source' && error.part !== 'pattern' && error.part !== 'selector')
@@ -1187,38 +1218,46 @@ async function execute(
       )) {
         const lang =
           path === root && language ? language : EXTENSIONS.get(extensionOf(path.virtual))
-        if (
-          verb === 'outline' &&
-          !lang &&
-          path === root &&
-          UNOUTLINED_EXTENSIONS.has(extensionOf(path.virtual))
-        ) {
-          if (size) append(Uint8Array.of(10))
-          append(new TextEncoder().encode(`${display}\nnothing found\n`))
-        }
-        if (!lang || (language && lang !== language)) continue
-        if (await misses(lang, path)) continue
-        // ast-grep skips a file it cannot read, and names it only for the
-        // outline it cannot give.
+        if (!lang) {
+          if (
+            verb !== 'outline' ||
+            path !== root ||
+            !UNOUTLINED_EXTENSIONS.has(extensionOf(path.virtual))
+          )
+            continue
+        } else if ((language && lang !== language) || (await misses(lang, path))) continue
+        // Even a file with no outline rules must be readable and nonempty
+        // to get its own "nothing found" block.
         let data: Uint8Array
         try {
           data = await read(vfs, path, maxMemory)
         } catch (error) {
           if (!isFsError(error)) throw error
           logger.debug?.(`ast-grep: cannot read ${display}: ${String(error)}`)
-          if (verb === 'outline')
-            warn(
-              `ERROR: Cannot extract outline from ${display}: Cannot read file ${display}: ${osErrorText(error)}\n`,
-            )
+          if (verb === 'outline') unreadable(display, osErrorText(error))
           continue
         }
-        if (data.length)
-          await visit(
-            data,
-            path,
-            verb === 'outline' ? display : display.replace(/^(\.\/)+/, ''),
-            lang,
-          )
+        if (!data.length) continue
+        if (!lang) {
+          try {
+            new TextDecoder('utf-8', { fatal: true }).decode(data)
+          } catch (error) {
+            logger.debug?.(`ast-grep: cannot read ${display}: ${String(error)}`)
+            unreadable(display, UNREADABLE)
+            continue
+          }
+          if (!directory) {
+            if (size) append(Uint8Array.of(10))
+            append(new TextEncoder().encode(`${display}\nnothing found\n`))
+          }
+          continue
+        }
+        await visit(
+          data,
+          path,
+          verb === 'outline' ? display : display.replace(/^(\.\/)+/, ''),
+          lang,
+        )
       }
     }
   if (verb === 'outline' && !size) append(new TextEncoder().encode('nothing found\n'))
