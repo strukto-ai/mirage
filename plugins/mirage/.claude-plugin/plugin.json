@@ -1,6 +1,6 @@
 {
   "name": "mirage",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "Use Mirage-mounted cloud, database, and local data as a virtual filesystem.",
   "author": {
     "name": "Strukto.AI",

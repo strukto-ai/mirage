@@ -1,6 +1,6 @@
 id = "mirage"
 name = "Mirage"
-version = "0.1.0"
+version = "0.1.2"
 min_herdr_version = "0.9.0"
 description = "Run Claude Code or Codex on a Mirage workspace, open its shell, and manage workspaces and asks. Docs: https://docs.mirage.strukto.ai/home/agents/herdr"
 platforms = ["linux", "macos"]

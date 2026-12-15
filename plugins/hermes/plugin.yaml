@@ -1,6 +1,6 @@
 manifest_version: 2
 name: mirage
-version: 0.1.1
+version: 0.1.2
 description: Run hermes' terminal and file tools in a Mirage workspace (terminal.backend mirage).
 kind: backend
 requires_hermes: ">=0.23.3"
@@ -10,7 +10,7 @@ provides_hooks:
 provides_middleware:
   - tool_execution
 python_dependencies:
-  - "mirage-ai>=0.1.1,<0.2"
+  - "mirage-ai>=0.1.2,<0.2"
 config_schema:
   config:
     type: str
