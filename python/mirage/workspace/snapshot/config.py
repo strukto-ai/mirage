@@ -18,14 +18,15 @@ from urllib.parse import urlsplit
 
 from mirage.cache.file.config import CacheConfig
 from mirage.cache.index.config import IndexConfig, IndexType, RedisIndexConfig
-from mirage.commands.cli.types import CLI
 from mirage.execution.process.config import ProcessPermissions
 from mirage.io.config import IOConfig
 from mirage.io.memory import MAX_BODY_BYTES, MAX_MEMORY
 from mirage.io.network import NetworkSetting
 from mirage.policy.profile import SessionProfile
+from mirage.runtime.types import CODE_MODE, CodeMode
 from mirage.types import Limit, WritePolicy
 from mirage.vfs.secrets import REDACTED_SECRET, has_redacted_secret
+from mirage.workspace.cli.types import CLIEntry
 from mirage.workspace.session.constants import MAX_ENV
 
 
@@ -39,7 +40,7 @@ class MountArgs:
 
     mount_args: dict[str, Any]
     default_session_id: str
-    clis: dict[str, tuple[str | CLI, dict[str, Any] | None]] | None = None
+    clis: dict[str, CLIEntry] | None = None
     write_default: WritePolicy = WritePolicy.UNCONDITIONAL
     # The saved scratch root is among the mounts, to be marked once built.
     anchored: bool = False
@@ -59,6 +60,8 @@ class MountArgs:
     network: NetworkSetting = True
     # The workspace's system_time, as written; None for the host's time.
     system_time: str | None = None
+    # Whose code mode a program's functions answer as.
+    code_mode: CodeMode = CODE_MODE
     # The file cache to rebuild in memory; None for none.
     cache: CacheConfig | None = None
 

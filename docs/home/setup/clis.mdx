@@ -12,7 +12,21 @@ work on the files in the workspace's mounts. The
 [host `mirage` CLI](/home/access/cli) is a different program: it connects to
 a workspace from outside.
 
+Register each CLI, [MCP server](/home/setup/cli/mcp) or
+[OpenAPI spec](/home/setup/cli/openapi) once under
+[`tools`](/home/configuration/workspace#tools). Virtual CLIs also work in
+[Code Mode](/home/setup/cli/code-mode) when a sandbox is available.
+Add `expose: {mcp: true}` to offer the CLI’s operations as
+[individual MCP tools](/home/access/mcp#individual-cli-tools).
+For an MCP server, add `expose: {cli: true}` to create a shell command.
+To add tools to a running workspace, use the
+[host CLI](/home/access/cli#register-tools), [Python](/python/access/in-app#register-tools),
+[TypeScript](/typescript/access/in-app#register-tools) or [HTTP](/home/access/http#register-tools).
+
 ## Example: gh
+
+Set [`GITHUB_TOKEN`](/home/service-credentials#environment) in the
+environment of the process running Mirage.
 
 <Tabs>
   <Tab title="YAML" icon="file-code">
@@ -20,12 +34,11 @@ a workspace from outside.
     mounts:
       /:
         vfs: ram
-    clis:
+    tools:
       gh:
-        cli: gh
-        machine: in_process
+        source: {cli: gh}
         config:
-          token: ${GITHUB_TOKEN}
+          token: {from: env, key: GITHUB_TOKEN}
           repo: acme/tools
     ```
 
@@ -36,16 +49,15 @@ a workspace from outside.
   </Tab>
   <Tab title="Python" icon="/images/python-logo.svg">
     ```python
-    import os
-
     from mirage import Workspace
-    from mirage.commands.cli.builtin.gh import GH
-    from mirage.core.github.config import GhConfig
 
     ws = Workspace({})
-    ws.register_cli(
-        "gh", GH, GhConfig(token=os.environ["GITHUB_TOKEN"], repo="acme/tools")
-    )
+    await ws.register_tools({
+        "gh": {
+            "source": {"cli": "gh"},
+            "config": {"token": {"from": "env", "key": "GITHUB_TOKEN"}, "repo": "acme/tools"},
+        }
+    })
     result = await ws.shell("gh issue list --limit 5")
     print(await result.stdout_str())
     await ws.close()
@@ -53,10 +65,15 @@ a workspace from outside.
   </Tab>
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
     ```typescript
-    import { GH, Workspace } from '@struktoai/mirage-node'
+    import { Workspace } from '@struktoai/mirage-node'
 
     const ws = new Workspace({})
-    ws.registerCli('gh', GH, { token: process.env.GITHUB_TOKEN!, repo: 'acme/tools' })
+    await ws.registerTools({
+      gh: {
+        source: { cli: 'gh' },
+        config: { token: { from: 'env', key: 'GITHUB_TOKEN' }, repo: 'acme/tools' },
+      },
+    })
     const result = await ws.shell('gh issue list --limit 5')
     console.log(result.stdoutText)
     await ws.close()

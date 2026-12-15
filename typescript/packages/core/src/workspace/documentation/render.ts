@@ -80,7 +80,7 @@ function* listed(
  * node: the options a node requires are no part of the question, so no
  * line is read.
  */
-function allowed(
+export function allowed(
   session: SessionState,
   registry: MountRegistry,
   cwd: string,

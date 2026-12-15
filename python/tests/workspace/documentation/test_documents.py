@@ -21,6 +21,7 @@ from mirage import RAMVFS, MountMode, Workspace
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.runtime.types import ScriptSource
+from mirage.types import PathSpec
 from mirage.workspace.snapshot.keys import StateKey
 from mirage.workspace.snapshot.state import apply_state_dict, to_state_dict
 
@@ -93,6 +94,8 @@ async def test_exact_paths_collisions_and_no_backend_writes():
     await ws.vfs.write("/data/exists", b"keep")
     with pytest.raises(FileExistsError):
         await ws.vfs_md("/data/exists")
+    with pytest.raises(NotADirectoryError):
+        await ws.skill_md("/data/exists/SKILL.md")
     with pytest.raises(FileNotFoundError):
         await ws.skill_md("/skills/mirage/SKILL.md")
     for path in ("relative", "/", "/data/../VFS.md", "/data//VFS.md"):
@@ -110,6 +113,20 @@ async def test_exact_paths_collisions_and_no_backend_writes():
     data = ws._registry.try_mount_for_prefix("/data").vfs
     assert "/guides/VFS.md" not in data._store.files
     await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_skill_document_respects_hidden_mounts_even_through_a_link():
+    ws = workspace()
+    try:
+        assert (await ws.shell("ln -s /secret /guides")).exit_code == 0
+        reader = await ws.session("a", profile="reader")
+        for path in ("/secret/SKILL.md", "/guides/SKILL.md"):
+            with pytest.raises(FileNotFoundError):
+                await reader.skill_md(PathSpec.from_str_path(path))
+        assert not reader.vfs.is_mount("/secret/SKILL.md")
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio

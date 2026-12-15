@@ -17,6 +17,11 @@
 # next run executes, so the mounts are the only writable half.
 READONLY_HINT = "interpreter build directory is read-only"
 
+# The descriptor a guest asks its host on: a line written to it is one
+# request, and the line read back its answer. Far past any number the
+# guest's own opens reach.
+HOST_FD = 1 << 30
+
 # filetypes
 FT_UNKNOWN = 0
 FT_CHR = 2

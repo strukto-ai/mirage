@@ -13,7 +13,20 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { ByteSource, IOResult, OpReport } from '../io/types.ts'
-import type { FileStat, PathSpec, SetAttrFields } from '../types.ts'
+import type { FileStat, JsonValue, PathSpec, SetAttrFields } from '../types.ts'
+import type { StoredValues } from './stored.ts'
+
+/**
+ * Whose code mode a program's functions answer as: what a call returns and
+ * how one that fails says so. Mirrors Python's `CodeMode`.
+ */
+export type CodeMode = 'codex' | 'claude_code'
+
+/** One function a program may call: its one arguments object in, its answer out. */
+export type FunctionCall = (
+  given: Readonly<Record<string, JsonValue>>,
+  signal?: AbortSignal,
+) => Promise<JsonValue>
 
 /** The runtime metadata shared by routing and capability checks. */
 export interface RuntimeIdentity {
@@ -72,6 +85,20 @@ export interface CommandRuntime {
    * may have written past the dispatcher; absent outside a workspace.
    */
   readonly settle?: () => Promise<void>
+  /**
+   * The functions the code may call by name, each an installed CLI's
+   * subcommand run as its own line in the session; absent for none.
+   */
+  readonly functions?: Readonly<Record<string, FunctionCall>>
+  /** Whose code mode the functions answer as; absent for `CODE_MODE`. */
+  readonly codeMode?: CodeMode
+  /**
+   * What the session's programs keep for a later one, `store(key, value)`
+   * and `load(key)`; absent outside a workspace, where a run keeps its own.
+   */
+  readonly stored?: StoredValues
+  /** Build the session's visible tool declarations when a program reads `ALL_TOOLS`. */
+  readonly catalog?: () => JsonValue
 }
 
 /**
@@ -80,6 +107,14 @@ export interface CommandRuntime {
  * a selector that silently matches nothing and reports "no runtime".
  */
 export type Language = 'python' | 'js'
+
+/**
+ * The sandboxes `code_execute` runs a program on, by the name a machine's
+ * `runtime:` gives them: Monty runs Python, QuickJS JavaScript. Each hands a
+ * program the workspace's functions (`CodeModeMixin`). Mirrors Python's
+ * `CodeRuntime`.
+ */
+export type CodeRuntime = 'monty' | 'quickjs'
 
 /**
  * Which entry points code executed by a runtime has to the outside world.
@@ -130,7 +165,11 @@ export type DispatchFn = (
  * and system() do. Defined beside DispatchFn for the same reason: the
  * consumer receives it, the workspace provides it.
  */
-export type ShellFn = (line: string, stdin?: ByteSource | null) => Promise<IOResult>
+export type ShellFn = (
+  line: string,
+  stdin?: ByteSource | null,
+  signal?: AbortSignal,
+) => Promise<IOResult>
 
 /**
  * Per-op modifiers riding the bridge's attrs slot: setattr's fields,

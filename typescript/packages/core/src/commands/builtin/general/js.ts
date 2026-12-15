@@ -37,13 +37,16 @@ function jsCommand(
     return runtimeVersion(label, runtime, ctx.env ?? {}, ctx.signal, ctx.timeoutSeconds)
   }
   const switches: Record<string, FlagValue> = {}
-  const payload = fl.asStr('e')
+  const printed = fl.asStr('print')
+  const payload = printed ?? fl.asStr('e')
   if (payload !== undefined) switches.c = payload
   const script = scriptOperand(paths, texts, switches, ctx.cwd)
   const refusal = execRefusal(label, script, ctx.runtime)
   if (refusal !== null) return refusal
   // A .mjs script is a module whatever the flag said.
-  switches.module = fl.asBool('module') || (script?.virtual.endsWith('.mjs') ?? false)
+  switches.module =
+    printed === undefined && (fl.asBool('module') || (script?.virtual.endsWith('.mjs') ?? false))
+  switches.print = printed !== undefined
   return runInterpreter(label, runtime, paths, texts, { ...ctx, flags: switches }, script)
 }
 

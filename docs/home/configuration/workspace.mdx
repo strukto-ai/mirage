@@ -1,7 +1,7 @@
 ---
 title: Workspace Configuration
 sidebarTitle: Workspace
-description: "Configure a Mirage workspace in workspace.yaml: mounts, default mode, network allow lists, session profiles, memory caps, system time and state stores."
+description: "Configure workspace mounts, tools, session profiles, network access, memory limits, system time and storage in workspace.yaml."
 icon: sliders
 ---
 
@@ -19,9 +19,9 @@ mirage workspace create workspace.yaml --id demo
 mirage shell -w demo -c 'echo ready > /data/status && cat /data/status'
 ```
 
-Keys are `snake_case`; TypeScript constructor options use camelCase, such as
-`commandLimits`. Unknown keys are errors. A template saved on the server takes
-the same document.
+Configuration keys use `snake_case`. TypeScript constructor options use
+camelCase, such as `commandLimits`. Unknown keys are errors. A template
+saved on the server takes the same document.
 
 ## Workspace settings
 
@@ -30,9 +30,10 @@ the same document.
 | `mounts` | Virtual prefixes and their VFSs. See [Mount settings](#mount-settings). |
 | `mode` | Default mount access: `read`, `write` or `exec`. YAML defaults to `write`, the `Workspace` constructors to `read`. |
 | `read`, `write` | Default [read and write behavior](/home/setup/vfs#read-and-write-behavior) for every mount. |
-| `clis` | [Virtual CLIs](/home/setup/clis) by command name. See [CLI entries](#cli-entries). |
+| `tools` | [Register tools](#tools) once and choose which appear in the shell, over MCP or in Code Mode. |
 | `machines` | The [machines](/home/setup/machine/overview) programs run on. |
 | `route_policy` | Which [machine](/home/policy/route-machine) a line runs on. |
+| `code_mode` | How programs receive results. Defaults to `codex`. See [Code Mode](/home/setup/cli/code-mode#what-a-call-returns) for `claude_code`. |
 | `profiles`, `profile` | [Session profiles](/home/configuration/session) and the default one. |
 | `processes` | Whose processes a session lists and stops, and how many it runs: `128` by default. |
 | `command_limits` | [Output and execution limits](/home/limits#command-output). |
@@ -126,34 +127,116 @@ A clone or a load starts at the `system_time` its source recorded. Its
 {"override": {"system_time": "2026-07-01T21:58:17Z"}}
 ```
 
-## CLI entries
+<div id="cli-entries" className="scroll-mt-32" />
 
-Each `clis` key is the command name. An entry takes `cli` or `script`, and a
-`machine`:
+## Tools
 
-```yaml
-clis:
-  slack:
-    cli: slack
-    machine: in_process
-    config:
-      token: {from: env, key: SLACK_TOKEN}
-  pager:
-    script: pager.py
-    machine: in_process
+Keep your tools in `workspace.yaml` alongside mounts and machines.
+Mirage registers them when it creates the workspace. Choose one `source`
+per entry, put connection settings in `config` and use `expose` to change
+the defaults.
+
+```yaml workspace.yaml
+mounts: {}
+mode: exec
 machines:
-  py:
-    provider: in_process
-    runtime: monty
+  py: {provider: in_process, runtime: monty}
+tools:
+  deepwiki:
+    source: {mcp: https://mcp.deepwiki.com/mcp}
+    expose: {cli: wiki}
+  orders:
+    source: {functions: ./orders.py}
+    expose: {mcp: true}
 ```
 
-| Key | Sets |
+Here `wiki` is the shell command for DeepWiki. The [orders file](/home/setup/cli/new#function-files)
+creates an `orders` command and one MCP tool per function. A program can
+call both registrations through [Code Mode](/home/setup/cli/code-mode).
+
+**Add tools to a running workspace**
+
+Skip this step for tools already in `workspace.yaml`. To add new tools
+without restarting sessions, use the same keys, including `expose.code_mode`.
+
+| Interface | Add tools |
 | --- | --- |
-| `cli` | A registered [CLI](/home/setup/clis). |
-| `script` | A `.py`, `.js` or `.mjs` program, as a custom CLI in [Python](/python/cli/new) or [TypeScript](/typescript/cli/new). |
-| `machine` | Required. `in_process`, or `host` for a script. A script needs a `machines` entry that runs its language. |
-| `runtime` | The runtime for a script on `in_process`, such as `monty`. |
-| `config` | The CLI's fields. A script's `config` takes no credential pointer. |
+| [Host CLI](/home/access/cli#register-tools) | `mirage workspace register-tools tools.yaml -w demo` with a file containing only `tools` |
+| [Python](/python/access/in-app#register-tools) | `await ws.register_tools(tools)` with the map under `tools` |
+| [TypeScript](/typescript/access/in-app#register-tools) | `await ws.registerTools(tools)` with the map under `tools` |
+| [HTTP](/home/access/http#register-tools) | `POST /v1/workspaces/{workspace_id}/tools` with a `{"tools": {...}}` body |
+
+Existing and future sessions see the new tools according to their
+profiles. If any entry fails, Mirage adds none of the entries. Live
+registration leaves the saved configuration unchanged. Put tools in
+`workspace.yaml` to keep them across restarts.
+
+Migrating an existing workspace? Move entries from `clis` and `mcp_servers`
+into `tools`. Put the provider under `source` and move the visibility
+settings into `expose`. For an MCP server, put its URL in `source.mcp`.
+
+| `source` | Shell by default | Individual MCP tools | Code Mode |
+| --- | --- | --- | --- |
+| [`mcp: https://mcp.deepwiki.com/mcp`](/home/setup/cli/mcp) | Off | On | On |
+| [`cli: gh`](/home/setup/clis) | On | Off | On |
+| [`openapi: ./spec.yaml`](/home/setup/cli/openapi) | On | Off | On |
+| [`functions: ./orders.py`](/home/setup/cli/new#function-files) | On | Off | On |
+| [`script: ./hello.py`](/home/setup/cli/new#script-clis) | On | Off | On |
+| `program: /usr/bin/reports` | On | Off | Off |
+
+- `expose.cli` accepts `true` for the registration name, a string for a
+  different command name, or `false` to hide the command from the shell.
+- `expose.mcp` controls [individual tools](/home/access/mcp#individual-tools)
+  in `mirage mcp`, HTTP and `session.tools.mcp`.
+- `expose.code_mode` controls availability in programs and tool search.
+  The workspace’s top-level `code_mode` chooses the result format.
+- `config` holds source-specific options such as `auth` and `flags` for an
+  MCP server or `base_url` and `tags` for OpenAPI. Snapshots keep URLs and
+  spec paths. Put [credentials](/home/service-credentials) in `config.auth`
+  or OpenAPI headers. Scripts read secrets from their environment.
+
+### Where a tool runs
+
+Tools run in process by default. A script needs a [runtime](/home/setup/runtime/overview#script-clis)
+for its language. Set `runtime` to select one or `machine: host` to run the
+host interpreter. A functions file needs Python.
+
+For an executable already installed on a [machine](/home/setup/machine/overview),
+use `program` and name that machine explicitly. This example runs
+`reports --year 2025` in an existing Docker container.
+
+```yaml
+machines:
+  sandbox: {provider: docker, container: my-sandbox, captures: []}
+tools:
+  reports:
+    source: {program: /usr/bin/reports}
+    machine: sandbox
+```
+
+To call the program from Code Mode or over MCP, set the corresponding
+`expose` option to `true`. Pass the command arguments as
+`{"args": ["--year", "2025"]}`.
+
+Here `captures: []` keeps Docker from also taking unregistered commands.
+With Docker’s default [`@external` capture](/home/setup/machine/overview#captures),
+the shell can still find a program named `reports` on the container’s
+`PATH` even if `expose.cli` is `false`. Use
+[command rules](/home/configuration/session#command-rules) to restrict execution.
+
+### Restore tools
+
+A snapshot saves tool definitions and redacts credentials such as
+`auth.token`. To supply fresh credentials on HTTP load or clone, repeat
+each affected registration under `override.tools`. Include its original
+key, `source`, full `config` and any `expose.cli` alias. For example,
+keep the key `deepwiki` and the alias `wiki` together.
+
+Snapshots omit machines and runtimes. Workspaces cloned or loaded over
+HTTP cannot run Code Mode, scripts, Python functions or machine programs.
+To run them after a restore, pass `machines` to `Workspace.load` in
+[Python](/python/access/in-app) or [TypeScript](/typescript/access/in-app)
+using the original machine names.
 
 ## State and caches
 
@@ -172,7 +255,8 @@ store of its own.
 - `${NAME}` takes the value from the environment when the config loads. A
   missing variable is an error. `mirage workspace create` fills it in before
   sending; the server never does.
-- Script paths resolve from the config file's folder.
+- Relative paths for scripts, functions files and OpenAPI specs resolve
+  from the folder containing the config file.
 
 ## Sizes
 

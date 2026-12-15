@@ -277,7 +277,7 @@
       "command": "items create-item --help",
       "expect": {
         "exit": 0,
-        "stdout": "usage: items create-item --name NAME [--tags TAGS] [-h]\n\nCreate an item.\n\noptions:\n  --name NAME  Its name. (required)\n  --tags TAGS  (repeatable)\n  -h, --help   Show this help and exit\n\nStores it under its name.\n",
+        "stdout": "usage: items create-item --name NAME [--tags TAGS] [--no-tags] [-h]\n\nCreate an item.\n\noptions:\n  --name NAME  Its name. (required)\n  --tags TAGS  (repeatable)\n  --no-tags    set --tags to an empty list\n  -h, --help   Show this help and exit\n\nStores it under its name.\n",
         "stderr": ""
       }
     },

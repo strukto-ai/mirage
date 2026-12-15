@@ -1,0 +1,206 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock
+
+import pytest
+from agents import Agent, CustomTool, FunctionTool, ModelBehaviorError, Runner
+from agents.models.interface import Model
+from agents.run import RunConfig
+from agents.tool_context import ToolContext
+
+from mirage.agents.openai_agents import code_mode
+from mirage.commands.cli.functions import functions_cli
+from mirage.runtime.js.quickjs import QuickJsRuntime
+from mirage.runtime.python.monty import MontyRuntime
+from mirage.types import MountMode
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
+from mirage.workspace.tools.tool_operations import ToolResult
+
+
+@pytest.fixture
+def quickjs(tmp_path: Path) -> QuickJsRuntime:
+    """Bind a runtime for adapter tests that intercept execution."""
+    (tmp_path / "qjs-wasi.wasm").touch()
+    return QuickJsRuntime(config={"home": str(tmp_path)})
+
+
+@pytest.mark.asyncio
+async def test_code_mode_exec_preserves_raw_source_in_responses(
+    quickjs: QuickJsRuntime,
+    scripted_model: Callable[[list[tuple[str, str]]], Model],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws = Workspace({}, mode=MountMode.EXEC, machines=[quickjs])
+    try:
+        tool = code_mode(ws)
+        assert isinstance(tool, CustomTool)
+        assert tool.name == "exec"
+        assert tool.tool_config["type"] == "custom"
+        assert "raw JavaScript" in tool.description
+        assert "parameters" not in tool.tool_config
+        assert tool.format == {
+            "type": "grammar",
+            "syntax": "lark",
+            "definition": "start: SOURCE\nSOURCE: /[\\s\\S]+/\n",
+        }
+        execute = AsyncMock(return_value=ToolResult("3\n"))
+        monkeypatch.setattr(ws.tools, "code_execute", execute)
+        source = 'const x = await Promise.resolve("a\\nb")\ntext(x.length)'
+        model = scripted_model([("exec", source)])
+        agent = Agent(name="script", model=model, tools=[tool])
+        result = await Runner.run(
+            agent, "length", run_config=RunConfig(tracing_disabled=True)
+        )
+        execute.assert_awaited_once_with("quickjs", source)
+        assert result.final_output == "3\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_code_mode_exec_requires_only_codex_quickjs(
+    quickjs: QuickJsRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime(), quickjs])
+    try:
+        assert isinstance(code_mode(ws), FunctionTool)
+        assert isinstance(code_mode(ws, "monty"), FunctionTool)
+        session = await ws.session("test")
+        tool = code_mode(session, "quickjs")
+        assert isinstance(tool, CustomTool)
+        execute = AsyncMock(return_value=ToolResult("SyntaxError\n", True))
+        monkeypatch.setattr(session.tools, "code_execute", execute)
+        context = ToolContext(
+            context=None,
+            tool_name="exec",
+            tool_call_id="id",
+            tool_arguments="{",
+        )
+        assert (
+            await tool.on_invoke_tool(context, "{")
+            == "Script failed\nSyntaxError\n"
+        )
+        execute.assert_awaited_once_with("quickjs", "{")
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_claude_quickjs_uses_json(quickjs: QuickJsRuntime) -> None:
+    ws = Workspace(
+        {}, mode=MountMode.EXEC, machines=[quickjs], code_mode="claude_code"
+    )
+    try:
+        tool = code_mode(ws)
+        assert isinstance(tool, FunctionTool)
+        assert tool.name == "code_execute"
+        assert tool.params_json_schema["required"] == ["code"]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_code_mode_is_one_tool_and_keeps_values_across_calls(
+    scripted_model: Callable[[list[tuple[str, dict[str, Any]]]], Model],
+) -> None:
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    try:
+        ws.register_cli(
+            "orders",
+            functions_cli('''
+def quote(weight: int):
+    """Price a shipment."""
+    return weight * 5
+'''),
+        )
+        session = await ws.session("orders")
+        tool = code_mode(session)
+        assert isinstance(tool, FunctionTool)
+        assert tool.name == "code_execute"
+        assert tool.strict_json_schema
+        assert tool.params_json_schema["required"] == ["code"]
+        assert tool.params_json_schema["additionalProperties"] is False
+        assert "mcp__orders__quote" in tool.description
+
+        quote = """
+found = await tool_search(query="quote")
+store("tool", found["tools"][0]["name"])
+price = await mcp__orders__quote(weight=3)
+store("price", int(price["content"][0]["text"]))
+"""
+        model = scripted_model(
+            [
+                ("code_execute", {"code": quote}),
+                (
+                    "code_execute",
+                    {"code": "print(load('tool'), load('price') + 2)"},
+                ),
+            ]
+        )
+        agent = Agent(name="orders", model=model, tools=[tool])
+        result = await Runner.run(
+            agent, "quote", run_config=RunConfig(tracing_disabled=True)
+        )
+        assert result.final_output == "mcp__orders__quote 17\n"
+        other = await ws.tools.code_execute("monty", "print(load('price'))")
+        assert other.text == "None\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_code_mode_rejects_an_unavailable_language_or_profile() -> None:
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    try:
+        session = await ws.session("orders")
+        with pytest.raises(ValueError, match="code_execute is unavailable"):
+            code_mode(session, "quickjs")
+        restricted = await ws.session(
+            "reader", profile={"commands": {"python3": "deny"}}
+        )
+        with pytest.raises(ValueError, match="code_execute is unavailable"):
+            code_mode(restricted)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_code_mode_validates_sdk_arguments() -> None:
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    try:
+        tool = code_mode(await ws.session("orders"), "monty")
+        context = ToolContext(
+            context=None,
+            tool_name=tool.name,
+            tool_call_id="call",
+            tool_arguments="{}",
+        )
+        assert "code must be a string" in await tool.on_invoke_tool(
+            context, "{}"
+        )
+        with pytest.raises(ModelBehaviorError, match="JSON arguments"):
+            await tool.on_invoke_tool(context, "{")
+    finally:
+        await ws.close()

@@ -27,6 +27,7 @@ from mirage.commands.cli.mcp import (
     MCPToolsError,
     build_cli,
     mcp_cli,
+    mcp_source,
 )
 from mirage.core.mcp.config import MCPConfig
 from mirage.core.mcp.constants import MAX_REPLY, MAX_TOOLS
@@ -151,6 +152,31 @@ async def test_the_reply_cap_spans_every_page_of_a_tool_list():
         assert len((await mcp_cli(fake.bearer_config())).handlers) == 2
     async with served_mcp(tools) as fake:
         with pytest.raises(MCPToolsError, match="reply exceeds"):
+            await mcp_cli(fake.bearer_config())
+
+
+@pytest.mark.asyncio
+async def test_mcp_source_keeps_wire_definitions_before_cli_name_checks():
+    listed = {
+        "name": "get_item",
+        "title": "Get an item",
+        "inputSchema": SCHEMA,
+        "outputSchema": {"type": "object", "additionalProperties": True},
+        "annotations": {"readOnlyHint": True},
+        "_meta": {"example.org/tag": {"value": None}},
+    }
+    tools = [
+        types.Tool.model_validate(listed),
+        types.Tool(name="get-item", input_schema={"type": "object"}),
+    ]
+    async with served_mcp(tools) as fake:
+        source = await mcp_source(fake.bearer_config())
+        assert source.tools[0].definition == listed
+        assert source.tools[1].definition == {
+            "name": "get-item",
+            "inputSchema": {"type": "object"},
+        }
+        with pytest.raises(MCPToolsError, match="both become 'get-item'"):
             await mcp_cli(fake.bearer_config())
 
 

@@ -29,9 +29,7 @@ Capabilities beyond standard filesystem:
 - head, tail, cut, wc, sort, uniq, tee, xargs are all available
 - Start a recursive grep or rg inside the mount you mean, not at /: a mount searches with its own index only when the search starts inside it
 
-You can write Python code and execute it. The workspace is pre-configured with your data sources mounted at their respective paths.
-
-Use the shell tool for complex operations. Use read/write/edit for simple file operations.
+Use read, write and edit for individual files and shell for command lines. When code_execute is available, use it to combine tool calls in a loop or filter large results and return only what you need.
 `
 
 /**

@@ -73,10 +73,17 @@ def _entry_argument(argument: Argument) -> bool:
     )
 
 
-def _entry_node(node: CommandSpec) -> bool:
+def entry_node(node: CommandSpec) -> bool:
+    """Whether one line states the node's whole grammar: a subcommand
+    whose every argument is a plain flag, boolean, repeatable flag or
+    operand, or a group that takes no options over such subcommands.
+
+    Args:
+        node (CommandSpec): the node.
+    """
     if node.subcommands:
         return not node.arguments and all(
-            _entry_node(child) for child in node.subcommands
+            entry_node(child) for child in node.subcommands
         )
     return (
         not node.old_option_style
@@ -96,7 +103,7 @@ def expressible(cli: CLI) -> bool:
     Args:
         cli (CLI): the registered CLI.
     """
-    return not owns_argv(cli) and _entry_node(cli.spec)
+    return not owns_argv(cli) and entry_node(cli.spec)
 
 
 def leaves(
@@ -234,6 +241,13 @@ def entry_of(words: tuple[str, ...], spec: CommandSpec) -> str:
         if argument.action == "store_true"
         and argument.names[0].startswith("--")
     } & booleans
+    either = {
+        f"--no-{argument.names[0][2:]}"
+        for argument in spec.arguments
+        if argument.action in ("append", "extend")
+        and argument.names[0].startswith("--")
+        and "(required: " in (argument.help or "")
+    } & booleans
     schemas = _schemas(spec.epilog)
     slots: list[str] = []
     notes: list[str] = []
@@ -272,7 +286,10 @@ def entry_of(words: tuple[str, ...], spec: CommandSpec) -> str:
                 slot += f"={fallback}"
             if argument.action in ("append", "extend"):
                 slot += f" (repeat: {name} a {name} b)"
-        slots.append(slot if required else f"[{slot}]")
+            if f"--no-{name[2:]}" in either:
+                slot = f"({slot} | --no-{name[2:]})"
+        if name not in either:
+            slots.append(slot if required else f"[{slot}]")
         note = note_of(re.sub(r"\s*\(required: .*\)$", "", text), own)
         if argument.action == "store_true" and fallback not in (None, "false"):
             note = " ".join(t for t in (note, f"(default: {fallback})") if t)

@@ -1,0 +1,1133 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import asyncio
+import json
+import os
+from collections.abc import Mapping
+from pathlib import Path
+
+import pytest
+from mcp import types
+
+from mirage.accessor.base import NOOPAccessor
+from mirage.commands.cli.functions import functions_cli
+from mirage.commands.cli.mcp.build import build_cli, mcp_cli
+from mirage.commands.cli.mcp.types import MCPSource, MCPTool
+from mirage.commands.cli.openapi import build_cli as openapi_cli_of
+from mirage.commands.cli.openapi import openapi_cli
+from mirage.commands.cli.specs import cli_spec_for, known_cli_names
+from mirage.commands.cli.types import CLI, CLIHandler
+from mirage.commands.cli.walk import parse_leaf, walk
+from mirage.commands.config import Context
+from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.core.openapi.spec import build_source
+from mirage.io import IOResult
+from mirage.policy.base import Policy
+from mirage.policy.types import (
+    Ask,
+    CommandResultContext,
+    Deny,
+    ExecuteResultContext,
+    RouteContext,
+)
+from mirage.runtime.errors import FunctionError
+from mirage.runtime.js.quickjs import QUICKJS_HOME_ENV, QuickJsRuntime
+from mirage.runtime.python.monty import MontyRuntime
+from mirage.runtime.types import CodeMode, ScriptSource
+from mirage.types import JsonValue, MountMode, PathSpec
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
+from mirage.workspace.cli.functions import (
+    WORDS_KEY,
+    call_function,
+    functions_of,
+    installed_functions,
+)
+from mirage.workspace.cli.types import CLIInstall, CLIInvocation, CLIShell
+from tests.fixtures.mcp_server import TOOLS, served_mcp
+from tests.fixtures.openapi_server import SPEC as OPENAPI_SPEC
+from tests.fixtures.openapi_server import served_openapi
+
+
+async def acknowledge(
+    accessor: NOOPAccessor,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
+) -> tuple[bytes | None, IOResult]:
+    flags = FlagView(ctx.flags, ctx.spec)
+    if texts[0] == "INC-0":
+        return None, IOResult(exit_code=1, stderr=b"ack: no such incident\n")
+    if flags.as_bool("quiet"):
+        return b"", IOResult()
+    line = f"acknowledged {texts[0]} by {flags.as_str('by')}\n"
+    return line.encode(), IOResult()
+
+
+async def listed(
+    accessor: NOOPAccessor,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
+) -> tuple[bytes, IOResult]:
+    rows = b'[{"id": "INC-1", "open": true}, {"id": "INC-2", "open": false}]\n'
+    return rows, IOResult()
+
+
+PAGER = CLI(
+    spec=CommandSpec(
+        name="pager",
+        subcommands=(
+            CommandSpec(
+                name="ack",
+                description="Acknowledge an incident.",
+                arguments=(
+                    Argument("INCIDENT_ID", help="The incident."),
+                    Argument("--by", required=True, help="Who acknowledges."),
+                    Argument("--quiet", action="store_true"),
+                    Argument("--label", action="append"),
+                    Argument("--retries", type="int"),
+                    Argument("--page", action="store_true"),
+                    Argument("--no-page", action="store_true"),
+                ),
+            ),
+            CommandSpec(name="list", description="List incidents."),
+            CommandSpec(
+                name="raw",
+                arguments=(
+                    Argument("-v", action="count"),
+                    Argument("words", nargs="*"),
+                ),
+            ),
+        ),
+    ),
+    handlers={
+        "ack": CLIHandler(fn=acknowledge, write=True),
+        "list": CLIHandler(fn=listed),
+        "raw": CLIHandler(fn=listed),
+    },
+)
+
+ITEMS = build_cli(
+    MCPSource(
+        title="Items",
+        tools=(
+            MCPTool(
+                name="add_item",
+                description="Add one item.",
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string"},
+                        "count": {"type": "integer"},
+                        "urgent": {"type": "boolean"},
+                        "tags": {"type": "array", "items": {"type": "string"}},
+                        "meta": {"type": "object"},
+                    },
+                    "required": ["name"],
+                },
+                annotations={},
+            ),
+            MCPTool(
+                name="any_of",
+                description="Takes a composed schema.",
+                input_schema={"anyOf": [{"type": "object"}]},
+                annotations={},
+            ),
+        ),
+    )
+)
+
+
+def test_a_cli_function_follows_its_install_and_an_mcp_tool_keeps_its_name() -> (
+    None
+):
+    assert [f.name for f in functions_of(CLIInstall("pager-eng", PAGER))] == [
+        "mcp__pager_eng__ack",
+        "mcp__pager_eng__list",
+        "mcp__pager_eng__raw",
+    ]
+    assert [f.name for f in functions_of(CLIInstall("items", ITEMS))] == [
+        "add_item",
+        "any_of",
+    ]
+
+
+def test_a_specs_options_and_operands_are_one_objects_properties() -> None:
+    ack = functions_of(CLIInstall("pager", PAGER))[0]
+    assert ack.description == "Acknowledge an incident."
+    assert ack.input_schema == {
+        "type": "object",
+        "properties": {
+            "incident_id": {"type": "string", "description": "The incident."},
+            "by": {"type": "string", "description": "Who acknowledges."},
+            "quiet": {"type": "boolean"},
+            "label": {"type": "array", "items": {"type": "string"}},
+            "retries": {"type": "integer"},
+            "page": {"type": "boolean"},
+        },
+        "required": ["incident_id", "by"],
+    }
+
+
+def test_an_object_is_spelled_as_the_line_its_subcommand_takes() -> None:
+    ack, _, raw = functions_of(CLIInstall("pager", PAGER))
+    assert (
+        ack.line(
+            {
+                "incident_id": "-INC 1",
+                "by": "sam's",
+                "quiet": True,
+                "label": ["a", "b"],
+                "retries": 3,
+                "page": False,
+            }
+        )
+        == "pager ack --quiet '--by=sam'\"'\"'s' --label=a --label=b "
+        "--retries=3 --no-page -- '-INC 1'"
+    )
+    assert (
+        ack.line({"incident_id": "INC-1", "by": "sam", "quiet": False})
+        == "pager ack --by=sam -- INC-1"
+    )
+    with pytest.raises(ValueError, match="unknown argument: nope"):
+        ack.line({"nope": 1})
+    assert ack.line({"by": 7, "incident_id": "x"}) == "pager ack --by=7 -- x"
+    with pytest.raises(ValueError, match="--by: expected a string"):
+        ack.line({"by": {}, "incident_id": "x"})
+    assert isinstance(raw.input_schema["properties"], dict)
+    assert "args" in raw.input_schema["properties"]
+    assert raw.line({"args": ["-vv", "a b"]}) == "pager raw -vv 'a b'"
+    with pytest.raises(ValueError, match="takes args, a list of strings"):
+        raw.line({"args": "x"})
+
+
+def test_an_option_that_spells_its_boolean_out_is_one_boolean_property() -> (
+    None
+):
+    drafts = CLI(
+        spec=CommandSpec(
+            name="pr",
+            arguments=(
+                Argument(
+                    "-d",
+                    "--draft",
+                    nargs="?",
+                    attached_only=True,
+                    short_value=False,
+                    choices=("true", "false"),
+                ),
+                Argument("--state"),
+            ),
+        ),
+        handlers={"": CLIHandler(fn=listed)},
+    )
+    (listing,) = functions_of(CLIInstall("pr", drafts))
+    assert listing.input_schema == {
+        "type": "object",
+        "properties": {
+            "draft": {"type": "boolean"},
+            "state": {"type": "string"},
+        },
+    }
+    assert (
+        listing.line({"draft": False, "state": "open"})
+        == "pr --draft=false --state=open"
+    )
+    assert listing.line({"draft": True}) == "pr --draft=true"
+    with pytest.raises(ValueError, match="--draft: expected true or false"):
+        listing.line({"draft": "no"})
+
+
+def test_an_option_that_takes_an_optional_value_keeps_its_words() -> None:
+    pretty = CLI(
+        spec=CommandSpec(
+            name="log",
+            arguments=(Argument("--pretty", nargs="?", attached_only=True),),
+        ),
+        handlers={"": CLIHandler(fn=listed)},
+    )
+    (log,) = functions_of(CLIInstall("log", pretty))
+    assert log.line({"args": ["--pretty=oneline"]}) == "log --pretty=oneline"
+
+
+AS_JSON = Argument("--json", action="store_true")
+TENANTS = CLI(
+    spec=CommandSpec(
+        name="pager",
+        arguments=(
+            Argument("--tenant", required=True, help="The tenant."),
+            AS_JSON,
+        ),
+        subcommands=(
+            CommandSpec(
+                name="incident",
+                arguments=(Argument("--region"),),
+                subcommands=(
+                    CommandSpec(
+                        name="list",
+                        description="List incidents.",
+                        arguments=(AS_JSON, Argument("--limit", type="int")),
+                    ),
+                ),
+            ),
+        ),
+    ),
+    handlers={"incident list": CLIHandler(fn=listed)},
+)
+
+
+def test_a_parent_commands_options_are_properties_after_its_own_word() -> None:
+    (listing,) = functions_of(CLIInstall("pager", TENANTS))
+    assert listing.input_schema == {
+        "type": "object",
+        "properties": {
+            "json": {"type": "boolean"},
+            "limit": {"type": "integer"},
+            "region": {"type": "string"},
+            "tenant": {"type": "string", "description": "The tenant."},
+        },
+        "required": ["tenant"],
+    }
+    given: dict[str, JsonValue] = {
+        "tenant": "acme",
+        "region": "eu",
+        "json": True,
+        "limit": 2,
+    }
+    assert listing.line(given) == (
+        "pager --tenant=acme incident --region=eu list --json --limit=2"
+    )
+    with pytest.raises(ValueError, match="unknown argument: nope"):
+        listing.line({"tenant": "acme", "nope": 1})
+    argv = [
+        "--tenant=acme",
+        "incident",
+        "--region=eu",
+        "list",
+        "--json",
+        "--limit=2",
+    ]
+    walked = walk("pager", TENANTS.spec, argv)
+    assert walked.leaf is not None
+    parsed = parse_leaf(TENANTS, walked, "/", "pager incident list")
+    assert not (
+        parsed.option_error_kinds
+        + parsed.missing_required_options
+        + parsed.missing_required_operands
+    )
+    plain = functions_of(CLIInstall("pager", PAGER))
+    assert [function.opening for function in plain] == [None, None, None]
+
+
+def _sample(schema: Mapping[str, JsonValue]) -> JsonValue:
+    choices = schema.get("enum")
+    if isinstance(choices, list):
+        return choices[0]
+    kind = schema.get("type")
+    if kind == "array":
+        items = schema.get("items")
+        return [_sample(items if isinstance(items, dict) else {})]
+    samples: dict[str, JsonValue] = {
+        "boolean": True,
+        "integer": 2,
+        "number": 1.5,
+    }
+    return samples.get(str(kind), "x")
+
+
+@pytest.mark.parametrize("head", known_cli_names())
+def test_every_property_of_a_bundled_cli_spells_a_line_its_parser_takes(
+    head: str,
+) -> None:
+    cli = cli_spec_for(head)
+    for function in functions_of(CLIInstall(head, cli)):
+        properties = function.input_schema.get("properties")
+        assert isinstance(properties, dict)
+        if list(properties) == [WORDS_KEY]:
+            continue
+        given = {
+            key: _sample(schema)
+            for key, schema in properties.items()
+            if isinstance(schema, dict)
+        }
+        walked = walk(
+            head, cli.spec, [*function.words[1:], *function.lower(given)]
+        )
+        assert walked.leaf is not None, function.name
+        parsed = parse_leaf(cli, walked, "/", " ".join(function.words))
+        refused = (
+            parsed.option_error_kinds
+            + parsed.missing_required_options
+            + parsed.missing_required_operands
+        )
+        assert not refused, (function.name, function.line(given))
+
+
+def test_an_mcp_tool_takes_its_own_arguments_as_options_or_one_json_object() -> (
+    None
+):
+    add, composed = functions_of(CLIInstall("items", ITEMS))
+    assert ITEMS.mcp is not None
+    assert add.input_schema is ITEMS.mcp.tools[0].input_schema
+    assert (
+        add.line(
+            {
+                "name": "pear",
+                "count": 2,
+                "urgent": False,
+                "tags": ["x", "y"],
+                "meta": {"a": 1},
+            }
+        )
+        == "items add-item --name=pear --count=2 --no-urgent --tags=x "
+        "--tags=y '--meta={\"a\":1}'"
+    )
+    assert (
+        add.line({"name": "pear", "tags": [], "meta": None, "count": None})
+        == "items add-item --name=pear --no-tags --meta=null"
+    )
+    assert (
+        composed.line({"a": [1, "two"]}) == 'items any-of \'{"a":[1,"two"]}\''
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shell", [True, False])
+@pytest.mark.parametrize("batch", [True, False])
+async def test_one_registration_serves_the_shell_search_and_calls(
+    shell: bool,
+    batch: bool,
+) -> None:
+    async with served_mcp() as mcp, served_openapi() as api:
+        ws = Workspace(
+            {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+        )
+        try:
+            fruit = mcp.bearer_config()
+            catalog = {"spec": api.spec_url, "base_url": api.url}
+            if batch:
+                await ws.register_tools(
+                    {
+                        "fruit": {
+                            "source": {"mcp": mcp.url},
+                            "config": {"auth": fruit["auth"]},
+                            "expose": {"cli": "market"},
+                        },
+                        "catalog": {
+                            "source": {"openapi": api.spec_url},
+                            "config": {"base_url": api.url},
+                            "expose": {"cli": shell, "mcp": True},
+                        },
+                    }
+                )
+            else:
+                await ws.register_mcp("fruit", fruit, cli="market")
+                ws.register_cli(
+                    "catalog",
+                    await openapi_cli(catalog),
+                    catalog,
+                    mcp=True,
+                    shell=shell,
+                )
+            assert ("catalog" in ws.clis()) is shell
+            assert (
+                await ws.shell("market list-items")
+            ).stdout == b"apple\nbanana\n"
+            direct = ws.tools.mcp
+            fruit_list = direct["list_items"]
+            assert fruit_list.name == "list_items"
+            assert fruit_list.definition is not None
+            assert fruit_list.definition["annotations"] == {
+                "readOnlyHint": True
+            }
+            listed = await fruit_list.execute({})
+            assert listed.mcp is not None
+            assert listed.mcp["content"] == [
+                {"type": "text", "text": "apple\nbanana"}
+            ]
+            items = direct["mcp__catalog__list_items"]
+            assert isinstance(items.input_schema["properties"], dict)
+            assert "limit" in items.input_schema["properties"]
+            reply = await items.execute({"limit": 3})
+            assert json.loads(reply.text)["query"] == "limit=3"
+            result = await ws.tools.code_execute(
+                "monty",
+                """
+import json
+
+matches = await tool_search(query="list items")
+names = [hit["name"] for hit in matches["tools"]]
+print("mcp__catalog__list_items" in names, "list_items" in names)
+rows = await list_items()
+count = sum(len(block["text"].splitlines()) for block in rows["content"])
+reply = await mcp__catalog__list_items(limit=count)
+print(json.loads(reply["content"][0]["text"])["query"])
+""",
+            )
+            assert result.text == "True True\nlimit=2\n"
+            await ws.unregister_mcp("market")
+            assert "list_items" not in ws.tools.mcp
+            assert "market" not in ws.clis()
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_native_tools_keep_their_metadata_and_results_without_a_cli() -> (
+    None
+):
+    echo = types.Tool(name="items-echo", input_schema={"type": "object"})
+    async with served_mcp([*TOOLS, echo]) as mcp:
+        ws = Workspace(
+            {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+        )
+        try:
+            await ws.register_mcp("fruit", mcp.bearer_config())
+            assert "fruit" not in ws.clis()
+            assert (await ws.shell("fruit list-items")).exit_code == 127
+            assert mcp.started == []
+            direct = ws.tools.mcp
+            assert "list_items" in direct
+            assert "items-echo" in direct
+            assert "mcp__fruit__list_items" not in direct
+            failed = await direct["fail_always"].execute({"quiet": True})
+            assert failed.is_error and failed.mcp is not None
+            assert failed.mcp["isError"] is True
+            assert failed.mcp["content"] == []
+            result = await ws.tools.code_execute(
+                "monty",
+                """
+hit = (await tool_search(query="list_items", limit=1))["tools"][0]
+print(hit["name"], hit["annotations"]["readOnlyHint"])
+print((await list_items())["content"][0]["text"])
+print((await tool_search(query="items-echo", limit=1))["tools"][0]["name"])
+print((await mcp__fruit__items_echo(item="pear"))["content"][0]["text"])
+failed = await fail_always(quiet=True)
+print(failed["isError"], failed["content"])
+""",
+            )
+            assert result.text == (
+                "list_items True\napple\nbanana\nmcp__fruit__items_echo\n"
+                '{"item": "pear"}\nTrue []\n'
+            )
+            assert mcp.started == [
+                "fail_always",
+                "list_items",
+                "items-echo",
+                "fail_always",
+            ]
+            with pytest.raises(ValueError, match="already installed"):
+                ws.register_cli("fruit", PAGER)
+            await ws.unregister_mcp("fruit")
+            assert "list_items" not in ws.tools.mcp
+            assert (await direct["list_items"].execute({})).is_error
+        finally:
+            await ws.close()
+
+
+@pytest.mark.runtime_assets
+@pytest.mark.asyncio
+async def test_quickjs_discovers_qualified_names_while_another_call_waits() -> (
+    None
+):
+    if not (
+        Path(os.environ.get(QUICKJS_HOME_ENV, "")) / "qjs-wasi.wasm"
+    ).is_file():
+        pytest.skip(f"{QUICKJS_HOME_ENV} does not contain qjs-wasi.wasm")
+    echo = types.Tool(name="items-echo", input_schema={"type": "object"})
+    async with served_mcp([*TOOLS, echo]) as mcp:
+        ws = Workspace(
+            {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[QuickJsRuntime()]
+        )
+        try:
+            await ws.register_mcp("fruit", mcp.bearer_config(), cli="market")
+            async with asyncio.timeout(15):
+                result = await ws.tools.code_execute(
+                    "quickjs",
+                    """
+const [hit] = (await tools.tool_search({query: 'items-echo', limit: 1})).tools
+text(hit.name)
+text(ALL_TOOLS.find(t => t.name === hit.name).description === hit.description)
+const blocked = tools.mcp__fruit__wait_forever()
+const batch = Promise.all([
+  tools.mcp__fruit__list_items(),
+  tools[hit.name]({item: 'pear'}),
+])
+const [items, echo] = await Promise.race([blocked, batch])
+store('items', items.content[0].text)
+text(JSON.parse(echo.content[0].text).item)
+exit()
+""",
+                )
+            assert result.text == "mcp__fruit__items_echo\ntrue\npear\n"
+            assert sorted(mcp.started) == [
+                "items-echo",
+                "list_items",
+                "wait_forever",
+            ]
+            loaded = await ws.tools.code_execute(
+                "quickjs", "text(load('items'))"
+            )
+            assert loaded.text == "apple\nbanana\n"
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_native_results_in_claude_code_mode() -> None:
+    echo = types.Tool(name="echo_structured", input_schema={"type": "object"})
+    async with served_mcp([*TOOLS, echo]) as mcp:
+        ws = Workspace(
+            {},
+            mode=MountMode.EXEC,
+            machines=[MontyRuntime()],
+            code_mode="claude_code",
+        )
+        try:
+            await ws.register_mcp("fruit", mcp.bearer_config())
+            direct = await ws.tools.mcp["echo_structured"].execute(
+                {"count": 2}
+            )
+            assert direct.text == '{"count":2}'
+            assert direct.mcp is not None
+            assert direct.mcp["structuredContent"] == {"count": 2}
+            result = await ws.tools.code_execute(
+                "monty",
+                """
+print((await echo_structured(count=2))["count"])
+print((await echo_args(item="pear"))["item"])
+try:
+    await fail_always()
+except RuntimeError as error:
+    print("failed:", error)
+""",
+            )
+            assert result.text == "2\npear\nfailed: boom\n"
+        finally:
+            await ws.close()
+
+
+class NativePolicy(Policy):
+    async def pre_execute(self, ctx: RouteContext) -> Ask | Deny | None:
+        tool = ctx.commands[0].program[-1]
+        if tool == "add_item":
+            return Ask("approve write")
+        if tool == "echo_args":
+            return Deny("no echo")
+        return None
+
+    async def post_command(self, ctx: CommandResultContext) -> Deny | None:
+        return Deny("private error") if ctx.stderr == "boom" else None
+
+    async def post_execute(self, ctx: ExecuteResultContext) -> Deny | None:
+        return Deny("private data") if b"apple" in ctx.output else None
+
+
+@pytest.mark.asyncio
+async def test_native_policy_gates_requests_and_replies() -> None:
+    async with served_mcp() as mcp:
+        ws = Workspace({}, policies=[NativePolicy()])
+        try:
+            await ws.register_mcp("fruit", mcp.bearer_config())
+            tools = ws.tools.mcp
+            for name in ("add_item", "echo_args", "fail_always", "list_items"):
+                args = {"name": "pear"} if name == "add_item" else {}
+                result = await tools[name].execute(args)
+                assert result.is_error
+                assert result.text == f"{name}: Permission denied"
+            assert mcp.started == ["fail_always", "list_items"]
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_native_transport_failure_keeps_the_tool_usable() -> None:
+    async with served_mcp() as mcp:
+        ws = Workspace({})
+        try:
+            await ws.register_mcp("fruit", mcp.bearer_config())
+            tool = ws.tools.mcp["list_items"]
+            mcp.down = True
+            result = await tool.execute({})
+            assert result.is_error
+            assert result.text == "list_items: MCP call failed"
+            mcp.down = False
+            assert (await tool.execute({})).text == "apple\nbanana"
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_hidden_cli_uses_policy_for_code_and_direct_tools() -> None:
+    ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+    try:
+        ws.register_cli("pager", PAGER, shell=False, mcp=True)
+        session = await ws.session(
+            "restricted",
+            profile={
+                "commands": {
+                    "pager": {"ack": {"--by": {"values": {"sam": "deny"}}}}
+                }
+            },
+        )
+        assert "pager" not in ws.clis()
+        for line in (
+            "pager list",
+            "command pager list",
+            "/bin/pager list",
+            "type pager",
+            "which pager",
+            "man pager",
+        ):
+            assert (await session.shell(line)).exit_code != 0, line
+        direct = session.tools.mcp["mcp__pager__ack"]
+        result = await direct.execute({"incident_id": "INC-1", "by": "kim"})
+        assert result.text == "acknowledged INC-1 by kim"
+        assert (
+            await direct.execute({"incident_id": "INC-1", "by": "sam"})
+        ).is_error
+        await session.shell("pager() { echo shadow; }")
+        program = await session.tools.code_execute(
+            "monty",
+            'accepted = await mcp__pager__ack(incident_id="INC-2", by="kim")\n'
+            'print(accepted["content"][0]["text"])\n'
+            'print((await mcp__pager__ack(incident_id="INC-2", by="sam"))["isError"])',
+        )
+        assert program.text.startswith("acknowledged INC-2 by kim\nTrue\n")
+        assert (
+            await (await session.shell("pager list")).stdout_str()
+            == "shadow\n"
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_hidden_cli_exposes_only_selected_interfaces() -> None:
+    ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+    try:
+        script = CLI(
+            spec=CommandSpec(name="hello"),
+            script=ScriptSource("print('hi')", language="python"),
+        )
+        orders = functions_cli(
+            "def quote(count: int) -> int:\n"
+            '    "Price an order."\n'
+            "    return count * 5\n"
+        )
+        ws.register_cli(
+            "hello", script, shell=False, mcp=True, code_mode=False
+        )
+        ws.register_cli("orders", orders, shell=False)
+        assert (await ws.shell("hello")).exit_code == 127
+        assert (await ws.shell("orders quote --count 4")).exit_code == 127
+        assert set(ws.tools.mcp) == {"mcp__hello__hello"}
+        assert (
+            await ws.tools.mcp["mcp__hello__hello"].execute({})
+        ).text == "hi"
+        result = await ws.tools.code_execute(
+            "monty",
+            'print((await tool_search(query="hello"))["tools"])\n'
+            'print((await mcp__orders__quote(count=4))["content"][0]["text"])',
+        )
+        assert result.text == "[]\n20\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_hidden_cli_is_unavailable_in_a_nested_shell() -> None:
+    name = "probe"
+
+    async def probe(
+        accessor: NOOPAccessor,
+        paths: list[PathSpec],
+        texts: list[str],
+        ctx: Context,
+    ) -> tuple[bytes, IOResult]:
+        assert ctx.shell is not None
+        inner = await ctx.shell(f"{name} --help")
+        return str(inner.exit_code).encode(), IOResult()
+
+    cli = CLI(spec=CommandSpec(name=name), handlers={"": CLIHandler(fn=probe)})
+    ws = Workspace({}, clis={name: (cli, None, False, True, False)})
+    try:
+        direct = ws.tools.mcp["mcp__probe__probe"]
+        assert (await direct.execute({})).text == "127"
+        assert (await ws.shell("probe --help")).exit_code == 127
+        await ws.unregister_cli(name)
+        assert (await direct.execute({})).is_error
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_hidden_mcp_cli_keeps_argument_rules() -> None:
+    async with served_mcp() as mcp:
+        ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+        try:
+            config = mcp.bearer_config()
+            ws.register_cli(
+                "market", await mcp_cli(config), config, shell=False, mcp=True
+            )
+            session = await ws.session(
+                "restricted",
+                profile={
+                    "commands": {
+                        "market": {
+                            "add-item": {
+                                "--name": {"values": {"pear": "deny"}}
+                            },
+                            "list-items": "deny",
+                        }
+                    }
+                },
+            )
+            assert "list_items" not in session.tools.mcp
+            direct = session.tools.mcp["add_item"]
+            assert (
+                await direct.execute({"name": "plum"})
+            ).text == "added plum"
+            blocked = await direct.execute({"name": "pear"})
+            assert blocked.is_error and "Permission denied" in blocked.text
+            result = await session.tools.code_execute(
+                "monty",
+                'print((await add_item(name="fig"))["content"][0]["text"])\n'
+                'print((await add_item(name="pear"))["isError"])',
+            )
+            assert result.text == "added fig\nTrue\n"
+            assert (
+                await session.shell("market add-item --name=fig")
+            ).exit_code == 127
+            assert mcp.started == ["add_item", "add_item"]
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_native_calls_obey_cli_argument_rules() -> None:
+    echo = types.Tool(
+        name="echo_args",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "itemId": {"type": "string"},
+                "confirm": {"type": "boolean"},
+            },
+        },
+    )
+    async with served_mcp([echo]) as mcp:
+        ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+        try:
+            await ws.register_mcp("fruit", mcp.bearer_config(), cli="market")
+            session = await ws.session(
+                "restricted",
+                profile={
+                    "commands": {
+                        "market": {
+                            "echo-args": {
+                                "--item-id": {"values": {"protected": "deny"}},
+                                "--no-confirm": "deny",
+                            }
+                        }
+                    }
+                },
+            )
+            denied = await session.shell(
+                "market echo-args --item-id=protected"
+            )
+            assert denied.exit_code != 0
+            direct = session.tools.mcp["echo_args"]
+            blocked = await direct.execute({"itemId": "protected", "extra": 1})
+            assert blocked.is_error and "Permission denied" in blocked.text
+            malformed = await direct.execute({"itemId": {"x": "protected"}})
+            assert (
+                malformed.is_error
+                and "invalid MCP arguments" in malformed.text
+            )
+            result = await session.tools.code_execute(
+                "monty",
+                'print((await echo_args(itemId="protected"))["isError"])\n'
+                'print((await echo_args(confirm=False))["isError"])',
+            )
+            assert result.text == "True\nTrue\n"
+            assert mcp.started == []
+            allowed = await direct.execute({"itemId": "other", "extra": 1})
+            assert json.loads(allowed.text) == {"itemId": "other", "extra": 1}
+            assert mcp.started == ["echo_args"]
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_denied_native_server_cannot_be_searched_or_called() -> None:
+    async with served_mcp() as mcp:
+        ws = Workspace(
+            {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+        )
+        try:
+            await ws.register_mcp("fruit", mcp.bearer_config())
+            session = await ws.session(
+                "restricted", profile={"commands": {"fruit": "deny"}}
+            )
+            assert "list_items" not in session.tools.mcp
+            result = await session.tools.code_execute(
+                "monty",
+                'print((await tool_search(query="list_items"))["tools"])',
+            )
+            assert result.text == "[]\n"
+            denied = await session.tools.code_execute(
+                "monty", "await list_items()"
+            )
+            assert denied.is_error and "NameError" in denied.text
+            assert mcp.started == []
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_duplicate_names_stay_distinct_across_code_and_direct_mcp() -> (
+    None
+):
+    async with served_mcp() as east, served_mcp() as west:
+        ws = Workspace(
+            {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+        )
+        try:
+            await ws.register_mcp(
+                "east", east.bearer_config(), code_mode=False
+            )
+            await ws.register_mcp("west", west.bearer_config(), mcp=False)
+            direct = ws.tools.mcp
+            assert "list_items" not in direct
+            assert "mcp__west__list_items" not in direct
+            assert not (
+                await direct["mcp__east__list_items"].execute({})
+            ).is_error
+            result = await ws.tools.code_execute(
+                "monty",
+                """
+hits = (await tool_search(query="list_items"))["tools"]
+print([hit["name"] for hit in hits])
+print((await mcp__west__list_items())["content"][0]["text"])
+""",
+            )
+            assert result.text == "['mcp__west__list_items']\napple\nbanana\n"
+            assert east.started == west.started == ["list_items"]
+        finally:
+            await ws.close()
+
+
+def test_an_openapi_operation_is_a_function_named_as_the_operation() -> None:
+    functions = functions_of(
+        CLIInstall("items", openapi_cli_of(build_source(OPENAPI_SPEC)))
+    )
+    assert [(one.name, one.words) for one in functions] == [
+        ("mcp__items__list_items", ("items", "list-items")),
+        ("mcp__items__create_item", ("items", "create-item")),
+        ("mcp__items__replace_item", ("items", "replace-item")),
+    ]
+    create = functions[1]
+    assert create.line({"name": "pear", "tags": ["a"]}) == (
+        "items create-item --name=pear --tags=a"
+    )
+
+
+def test_a_one_item_list_stays_a_list_where_a_value_or_a_list_is_taken() -> (
+    None
+):
+    either = build_cli(
+        MCPSource(
+            title="Search",
+            tools=(
+                MCPTool(
+                    name="find",
+                    description="Find one query or several.",
+                    input_schema={
+                        "type": "object",
+                        "properties": {
+                            "query": {
+                                "anyOf": [
+                                    {"type": "string"},
+                                    {
+                                        "type": "array",
+                                        "items": {"type": "string"},
+                                    },
+                                ]
+                            }
+                        },
+                    },
+                    annotations={},
+                ),
+            ),
+        )
+    )
+    [find] = functions_of(CLIInstall("search", either))
+    assert find.line({"query": ["a"]}) == "search find --no-query --query=a"
+    assert (
+        find.line({"query": ["a", "b"]}) == "search find --query=a --query=b"
+    )
+    assert find.line({"query": "a"}) == "search find --query=a"
+
+
+def test_the_first_of_two_functions_that_share_a_name_stands() -> None:
+    table = installed_functions(
+        {
+            "pa_ger": CLIInstall("pa_ger", PAGER),
+            "pa-ger": CLIInstall("pa-ger", PAGER),
+        }
+    )
+    assert list(table) == [
+        "mcp__pa_ger__ack",
+        "mcp__pa_ger__list",
+        "mcp__pa_ger__raw",
+    ]
+    assert table["mcp__pa_ger__ack"].words == ("pa-ger", "ack")
+    aliases = {
+        "pa_ger": CLIInstall("pa_ger", PAGER),
+        "pa-ger": CLIInstall("pa-ger", PAGER, code_mode=False, mcp=True),
+    }
+    assert installed_functions(aliases, "code") == {}
+    assert installed_functions(aliases, "mcp")["mcp__pa_ger__ack"].words == (
+        "pa-ger",
+        "ack",
+    )
+
+
+def test_a_cli_with_no_subcommands_repeats_its_install_name() -> None:
+    alone = CLI(
+        spec=CommandSpec(name="x"), handlers={"": CLIHandler(fn=listed)}
+    )
+    [only] = functions_of(CLIInstall("pdftotext", alone))
+    assert only.name == "mcp__pdftotext__pdftotext"
+    assert only.words == ("pdftotext",)
+
+
+def _shell_of(exit_code: int, out: str, err: str) -> CLIShell:
+    async def shell(line: str, call: CLIInvocation | None = None) -> IOResult:
+        return IOResult(
+            exit_code=exit_code, stdout=out.encode(), stderr=err.encode()
+        )
+
+    return shell
+
+
+GIVEN = {"incident_id": "INC-1", "by": "sam"}
+
+
+@pytest.mark.asyncio
+async def test_claude_code_answers_the_text_reads_json_and_raises_a_failure() -> (
+    None
+):
+    ack = functions_of(CLIInstall("pager", PAGER))[0]
+    mode: CodeMode = "claude_code"
+    done = _shell_of(0, "done\n", "")
+    assert await call_function(ack, GIVEN, done, mode) == "done"
+    read = _shell_of(0, '{"a": [1]}\n', "")
+    assert await call_function(ack, GIVEN, read, mode) == {"a": [1]}
+    torn = _shell_of(0, "[oops\n", "")
+    assert await call_function(ack, GIVEN, torn, mode) == "[oops"
+    number = _shell_of(0, "42\n", "")
+    assert await call_function(ack, GIVEN, number, mode) == "42"
+    with pytest.raises(FunctionError, match="^ack: nope$") as failed:
+        await call_function(ack, GIVEN, _shell_of(1, "", "ack: nope\n"), mode)
+    assert failed.value.tool == "mcp__pager__ack"
+    with pytest.raises(FunctionError, match="pager ack: unknown argument"):
+        await call_function(ack, {"nope": 1}, done, mode)
+
+
+@pytest.mark.asyncio
+async def test_codex_answers_an_mcp_result_for_a_failure_too() -> None:
+    ack = functions_of(CLIInstall("pager", PAGER))[0]
+    read = _shell_of(0, '{"a": 1}\n', "")
+    assert await call_function(ack, GIVEN, read, "codex") == {
+        "content": [{"type": "text", "text": '{"a": 1}'}],
+        "isError": False,
+    }
+    failed = _shell_of(1, "half", "ack: nope\n")
+    assert await call_function(ack, GIVEN, failed, "codex") == {
+        "content": [{"type": "text", "text": "ack: nope"}],
+        "isError": True,
+    }
+    assert await call_function(ack, {"nope": 1}, read, "codex") == {
+        "content": [
+            {"type": "text", "text": "pager ack: unknown argument: nope"}
+        ],
+        "isError": True,
+    }
+
+
+PROGRAM = """
+rows = await mcp__pager__list()
+print(type(rows).__name__, len(rows))
+for row in rows:
+    if row["open"]:
+        print(await mcp__pager__ack({"incident_id": row["id"], "by": "sam"}))
+print(await mcp__pager__ack(incident_id="INC-9", by="kim"))
+try:
+    await mcp__pager__ack({"incident_id": "INC-0", "by": "sam"})
+except RuntimeError as failed:
+    print("failed:", failed)
+"""
+
+CODEX = """
+listed = await mcp__pager__list()
+print(listed["isError"], listed["content"][0]["text"][:12])
+failed = await mcp__pager__ack({"incident_id": "INC-0", "by": "sam"})
+print(failed["isError"], failed["content"][0]["text"])
+"""
+
+
+async def _ran_on(
+    program: str, mode: CodeMode = "codex"
+) -> tuple[int, str, str]:
+    ws = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines=[MontyRuntime()],
+        code_mode=mode,
+    )
+    ws.register_cli("pager", PAGER)
+    try:
+        await ws.shell("cat > /prog.py", stdin=program.encode())
+        ran = await ws.shell("python3 /prog.py")
+        return ran.exit_code, await ran.stdout_str(), await ran.stderr_str()
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_monty_program_calls_a_subcommand_as_claude_code_answers() -> (
+    None
+):
+    assert await _ran_on(PROGRAM, "claude_code") == (
+        0,
+        "list 2\nacknowledged INC-1 by sam\nacknowledged INC-9 by kim\n"
+        "failed: ack: no such incident\n",
+        "",
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_monty_program_gets_mcp_results_by_default_and_no_raise() -> (
+    None
+):
+    assert await _ran_on(CODEX) == (
+        0,
+        'False [{"id": "INC\nTrue ack: no such incident\n',
+        "",
+    )

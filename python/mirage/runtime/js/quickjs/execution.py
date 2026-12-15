@@ -26,3 +26,23 @@ def cwd_preamble(cwd: PathSpec) -> str:
     path = json.dumps(cwd.virtual)
     message = json.dumps(f"quickjs: cannot change directory to {cwd.virtual}")
     return f"if (os.chdir({path}) !== 0) throw new Error({message});\n"
+
+
+def printed_source(source: str) -> str:
+    """The source that evaluates a script and prints its result, as
+    ``node -p`` does: the value of its last expression, awaited, and
+    nothing for ``undefined``. The script may use ``await``, and what it
+    throws ends the run as an uncaught error does.
+
+    Args:
+        source (str): the script.
+    """
+    return (
+        f"std.evalScript({json.dumps(source)}, "
+        "{ backtrace_barrier: true, async: true })"
+        ".then((ran) => ran.value)"
+        ".then((value) => { if (value !== undefined) console.log(value) })"
+        ".catch((error) => { "
+        "std.err.puts(`${error}\\n${(error && error.stack) || ''}\\n`); "
+        "std.exit(1) });"
+    )

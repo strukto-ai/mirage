@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# `clis: {cli: <ref>}` battery: a workspace installs a program tree that
+# `tools: {name: {source: {cli: <ref>}}}` battery: a workspace installs a program tree that
 # lives in a file on disk, with no host program calling register_cli.
 # Python loads a .py spec, TypeScript loads .mjs, .ts and .js, and all
 # four must answer the same line, because the point of the ref form is
@@ -48,10 +48,10 @@ mode: WRITE
 mounts:
   /data:
     vfs: ram
-clis:
+tools:
   tally:
-    cli: $ref
-    machine: in_process
+    source:
+      cli: $ref
     config:
       unit: kg
 YML

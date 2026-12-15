@@ -16,7 +16,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { Files } from '@struktoai/mirage-core/workspace/files'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { MountMode } from '@struktoai/mirage-core/types'
-import { Workspace } from '@struktoai/mirage-node'
+import { SessionProfile, Workspace } from '@struktoai/mirage-node'
+import { asSchema } from 'ai'
 import { mirageTools } from './index.ts'
 
 function mkWs(): Workspace {
@@ -48,6 +49,31 @@ describe('vercel mirageTools', () => {
       ['edit', 'glob', 'grep', 'ls', 'read', 'shell', 'write'].sort(),
     )
   })
+
+  it('keeps code execution and stored values scoped to the selected session', async () => {
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: { py: { provider: 'in_process', runtime: 'monty' } } },
+    )
+    try {
+      ws.createSession('plain', { profile: SessionProfile({ commands: { python3: 'deny' } }) })
+      expect(mirageTools(ws, { sessionId: 'plain' }).code_execute).toBeUndefined()
+      ws.createSession('agent')
+      const code = mirageTools(ws, { sessionId: 'agent' }).code_execute
+      if (code === undefined) throw new Error('missing code_execute')
+      expect(code.description).toContain('Python')
+      expect(await asSchema(code.inputSchema).jsonSchema).toEqual(ws.tools.codeTool()?.inputSchema)
+      await callTool(code, { code: "store('value', 42)" })
+      const read = { code: "print(load('value'))" }
+      expect(await callTool(code, read)).toEqual({ text: '42\n', isError: false })
+      expect(await callTool(mirageTools(ws).code_execute, read)).toEqual({
+        text: 'None\n',
+        isError: false,
+      })
+    } finally {
+      await ws.close()
+    }
+  }, 30_000)
 
   it('answers as the MCP tools do', async () => {
     const tools = mirageTools(mkWs())

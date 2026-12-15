@@ -15,7 +15,7 @@
 import { describe, expect, it } from 'vitest'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { MountMode } from '@struktoai/mirage-core/types'
-import { Workspace } from '@struktoai/mirage-node'
+import { SessionProfile, Workspace } from '@struktoai/mirage-node'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import * as shared from '@struktoai/mirage-core/workspace/tools/tool_descriptions'
@@ -160,6 +160,47 @@ describe('grep', () => {
 })
 
 describe('MirageServer', () => {
+  it.each([true, false])(
+    'selects a runtime only when both are allowed (%s)',
+    async (both) => {
+      const ws = new Workspace(
+        { '/': new RAMVFS() },
+        {
+          mode: MountMode.EXEC,
+          machines: {
+            py: { provider: 'in_process', runtime: 'monty' },
+            js: { provider: 'in_process', runtime: 'quickjs' },
+          },
+        },
+      )
+      ws.createSession('python', { profile: SessionProfile({ commands: { node: 'deny' } }) })
+      const { instance } = MirageServer(ws, both ? {} : { sessionId: 'python' })
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+      const client = new Client({ name: 'mirage-test', version: '1.0.0' })
+      try {
+        await instance.connect(serverTransport)
+        await client.connect(clientTransport)
+        const code = (await client.listTools()).tools.find((entry) => entry.name === 'code_execute')
+        expect(code?.description).toContain('Python')
+        expect(code?.inputSchema.required?.slice().sort()).toEqual(
+          both ? ['code', 'runtime'] : ['code'],
+        )
+        const runtime = code?.inputSchema.properties?.runtime
+        if (both) expect(runtime).toMatchObject({ enum: ['monty', 'quickjs'] })
+        else expect(runtime).toBeUndefined()
+        const result = await client.callTool({
+          name: 'code_execute',
+          arguments: { code: 'print(6 * 7)', ...(both ? { runtime: 'monty' } : {}) },
+        })
+        expect(result.content).toMatchObject([{ type: 'text', text: '42\n' }])
+      } finally {
+        await client.close()
+        await ws.close()
+      }
+    },
+    30_000,
+  )
+
   it('advertises the shared input schemas', async () => {
     const ws = mkWs()
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()

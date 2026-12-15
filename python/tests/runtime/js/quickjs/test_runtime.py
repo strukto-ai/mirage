@@ -14,20 +14,23 @@
 
 import asyncio
 import os
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
 
 from mirage import MountMode, Workspace
 from mirage.commands.config import Context
+from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.types import materialize
 from mirage.runtime.binding import answer_of
 from mirage.runtime.js import QuickJsRuntime
 from mirage.runtime.js.quickjs import QUICKJS_HOME_ENV
+from mirage.runtime.js.quickjs.functions import functions_preamble
 from mirage.runtime.js.quickjs.node import node_preamble
-from mirage.runtime.types import Program, RunAnswer, RunResult
+from mirage.runtime.types import CommandRuntime, Program, RunAnswer, RunResult
 from mirage.runtime.wasm import WasmView
-from mirage.types import PathSpec
+from mirage.types import JsonValue, PathSpec
 from mirage.vfs.ram import RAMVFS
 
 
@@ -101,16 +104,18 @@ class _ArgvSpy:
         output,
         errors,
         max_memory=None,
+        ask=None,
     ):
         self.argv = list(argv)
         return 0
 
 
 def _script(code: str, argv: list[str]) -> str:
-    # What -e carries for a classic script: Node's globals, then the
-    # script evaluated on its own.
+    # What -e carries for a classic script: Node's globals, the code mode
+    # globals, then the script evaluated on its own.
     return (
         node_preamble(argv, None)
+        + functions_preamble([], "codex")
         + f'std.evalScript("{code}", {{ backtrace_barrier: true }});'
     )
 
@@ -174,7 +179,9 @@ async def test_module_mode_is_still_the_interpreters_own_switch():
         "--std",
         "-m",
         "-e",
-        node_preamble(["node"], None) + "CODE",
+        node_preamble(["node"], None)
+        + functions_preamble([], "codex")
+        + "CODE",
         "--",
     ]
 
@@ -210,6 +217,31 @@ async def test_version_commands_report_the_quickjs_engine():
             assert await materialize(io.stderr) == b""
     finally:
         await ws.close()
+
+
+@live
+@pytest.mark.asyncio
+async def test_over_budget_reply_rejects_only_its_own_promise() -> None:
+    limit = 4 << 20
+
+    async def read(given: Mapping[str, JsonValue]) -> str:
+        return "x" * limit if given["big"] else "ok"
+
+    rt = QuickJsRuntime()
+    code = """
+Promise.allSettled([true, false].map(big => tools.read({big}))).then(
+  ([a, b]) => text([a.reason instanceof RangeError, a.reason.toolName, b.value])
+)
+"""
+    try:
+        runtime = CommandRuntime(functions={"read": read})
+        result = await run_with_memory(
+            MemoryBudget(limit, lambda: 0), _execute(rt, code, runtime=runtime)
+        )
+        assert result.stdout == b'[true,"read","ok"]\n'
+        assert result.exit_code == 0
+    finally:
+        await rt.close()
 
 
 @live

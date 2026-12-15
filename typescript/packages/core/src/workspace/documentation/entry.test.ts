@@ -70,9 +70,11 @@ describe('entryOf', () => {
     expect(entryOf(['notion', 'query'], spec)).toBe(
       'notion query --database-id str ' +
         '[--filter-properties str (repeat: --filter-properties a --filter-properties b)] ' +
-        '[--sorts json] [--filter json] [--page-size int=100] [--[no-]archived]\n' +
+        '[--no-filter-properties] [--sorts json] [--filter json] [--page-size int=100] ' +
+        '[--[no-]archived]\n' +
         '  Query a database. --filter-properties: A list of page property value IDs associated ' +
-        'with the database. --filter: When supplied, limits which pages are returned.\n' +
+        'with the database. --no-filter-properties: set --filter-properties to an empty list. ' +
+        '--filter: When supplied, limits which pages are returned.\n' +
         '  --sorts [{property, direction: ascending|descending}] · --filter any JSON object',
     )
   })
@@ -92,8 +94,25 @@ describe('entryOf', () => {
     const [spec] = flagLeaf('run', '', schema)
     expect(entryOf(['tool', 'run'], spec)).toBe(
       'tool run [--order asc|desc] [--ratio num] [--q str] ' +
-        '[--tags str (repeat: --tags a --tags b)] [--n int=5] [--body json]\n' +
+        '[--tags str (repeat: --tags a --tags b)] [--no-tags] [--n int=5] [--body json]\n' +
+        '  --no-tags: set --tags to an empty list.\n' +
         '  --body {a}',
+    )
+  })
+
+  it('shows the two spellings of a required list or boolean as one choice', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        labels: { type: 'array', items: { type: 'string' } },
+        urgent: { type: 'boolean' },
+      },
+      required: ['labels', 'urgent'],
+    }
+    const [spec] = flagLeaf('tag', '', schema)
+    expect(entryOf(['tool', 'tag'], spec)).toBe(
+      'tool tag (--labels str (repeat: --labels a --labels b) | --no-labels) --[no-]urgent\n' +
+        '  --no-labels: set --labels to an empty list.',
     )
   })
 
@@ -128,6 +147,30 @@ describe('entryOf', () => {
     const entry = entryOf(['notion', 'query'], spec)
     expect(entry).toContain('--sorts json')
     expect(entry).not.toContain('\n  --sorts')
+  })
+
+  it('keeps JSON option usage when the schema is incomplete or not a mapping', () => {
+    for (const body of ['{', '[]']) {
+      const spec = new CommandSpec({
+        name: 'query',
+        arguments: [new Argument('--filter', { metavar: 'JSON' })],
+        epilog: 'JSON options (schema):\n' + body,
+      })
+      expect(entryOf(['tool', 'query'], spec)).toBe('tool query [--filter json]')
+    }
+  })
+
+  it('keeps a path option and a default alongside the authored flag note', () => {
+    const spec = new CommandSpec({
+      name: 'save',
+      arguments: [
+        new Argument('--output', { type: 'path', required: true }),
+        new Argument('--sync', { action: 'store_true', help: 'Flush to disk (default: true)' }),
+      ],
+    })
+    expect(entryOf(['tool', 'save'], spec)).toBe(
+      'tool save --output path [--sync]\n  --sync: Flush to disk (default: true).',
+    )
   })
 
   it('names a positional with an empty metavar after itself', () => {
@@ -227,6 +270,11 @@ describe('noteOf', () => {
 })
 
 describe('keysOf', () => {
+  it('does not advertise one set of keys for a list of alternative shapes', () => {
+    const items = { oneOf: [{ properties: { id: {} } }, { properties: { name: {} } }] }
+    expect(keysOf({ type: 'array', items })).toBeNull()
+  })
+
   it('reads objects, arrays and enums', () => {
     expect(keysOf({ type: 'object' })).toBe('any JSON object')
     expect(keysOf({ type: 'array', items: { type: 'object' } })).toBe('[any JSON object]')

@@ -123,7 +123,8 @@
               "home/examples/secured-terminal",
               "home/examples/infra-agnostic-terminal",
               "home/examples/claude-code",
-              "home/examples/codex"
+              "home/examples/codex",
+              "home/examples/code-mode"
             ]
           },
           {
@@ -322,6 +323,7 @@
                   "home/setup/cli/new",
                   "home/setup/cli/mcp",
                   "home/setup/cli/openapi",
+                  "home/setup/cli/code-mode",
                   "home/setup/cli/skill-md"
                 ]
               }
@@ -1076,7 +1078,8 @@
                   "POST /v1/workspaces/{workspace_id}/stop",
                   "POST /v1/workspaces/{workspace_id}/start",
                   "POST /v1/workspaces/{workspace_id}/cancel",
-                  "POST /v1/workspaces/{workspace_id}/kill"
+                  "POST /v1/workspaces/{workspace_id}/kill",
+                  "POST /v1/workspaces/{workspace_id}/tools"
                 ]
               },
               {

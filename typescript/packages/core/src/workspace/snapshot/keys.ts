@@ -39,6 +39,7 @@ export const StateKey = Object.freeze({
   MAX_BODY_BYTES: 'max_body_bytes',
   NETWORK: 'network',
   SYSTEM_TIME: 'system_time',
+  CODE_MODE: 'code_mode',
 } as const)
 
 export const MountKey = Object.freeze({
@@ -87,12 +88,14 @@ export const JobKey = Object.freeze({
 
 /** An MCP CLI's tool list as a snapshot carries it, spelled as Python's and as MCP spells it. */
 export const MCPKey = Object.freeze({
+  SERVER: 'server',
   TITLE: 'title',
   TOOLS: 'tools',
   NAME: 'name',
   DESCRIPTION: 'description',
   INPUT_SCHEMA: 'input_schema',
   ANNOTATIONS: 'annotations',
+  DEFINITION: 'definition',
   FLAGS: 'flags',
 } as const)
 
@@ -129,13 +132,19 @@ export const FingerprintKey = Object.freeze({
 
 export const CLIKey = Object.freeze({
   NAME: 'name',
+  CODE_MODE: 'code_mode',
+  MCP_ENABLED: 'mcp_enabled',
+  SHELL_ENABLED: 'shell_enabled',
+  MCP_ONLY: 'mcp_only',
   SPEC: 'spec',
   CONFIG: 'config',
   SCRIPT: 'script',
+  PROGRAM: 'program',
   MACHINE: 'machine',
   RUNTIME: 'runtime',
   MCP: 'mcp',
   OPENAPI: 'openapi',
+  FUNCTIONS: 'functions',
 } as const)
 
 export const ScriptKey = Object.freeze({

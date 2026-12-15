@@ -6,9 +6,11 @@ from mcp import Client
 from mcp.shared.exceptions import MCPError
 from mcp.types import INVALID_PARAMS, CallToolResult, Tool
 
-from mirage import RAMVFS, MountMode, Workspace
+from mirage import RAMVFS, MountMode, Workspace, functions_cli
+from mirage.runtime.python.monty import MontyRuntime
 from mirage.server.mcp.server import MirageMcpServer
 from mirage.server.vfs_calls import VFS_CALLS
+from mirage.workspace.tools.tool_operations import MCPTool, ToolResult
 
 
 async def list_tools(server: MirageMcpServer) -> list[Tool]:
@@ -222,6 +224,178 @@ async def test_a_profile_narrows_the_tool_list():
         with pytest.raises(MCPError) as caught:
             await client.call_tool("write", {"path": "/x", "content": "y"})
     assert caught.value.message == "Tool write not found"
+
+
+ORDERS = """
+def quote(weight: float, service: str = "standard") -> dict:
+    \"\"\"Price a shipment.\"\"\"
+    return {"service": service, "price": weight * 5}
+"""
+
+
+@pytest.mark.asyncio
+async def test_code_execute_is_offered_once_a_sandbox_runs_programs(server):
+    assert "code_execute" not in [t.name for t in await list_tools(server)]
+    ws = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines={"py": MontyRuntime()},
+    )
+    ws.register_cli("orders", functions_cli(ORDERS))
+    coding = MirageMcpServer(ws)
+    tools = {t.name: t for t in await list_tools(coding)}
+    assert list(tools)[-1] == "code_execute"
+    said = (tools["code_execute"].description or "").split("\n")
+    assert "Python" in said[1]
+    assert "JavaScript" not in tools["code_execute"].description
+    assert (
+        "- mcp__orders__quote({weight, service?}): Price a shipment." in said
+    )
+    schema = tools["code_execute"].input_schema
+    assert schema["required"] == ["code"]
+    assert set(schema["properties"]) == {"code"}
+    result = await call_tool(
+        coding,
+        "code_execute",
+        {
+            "code": "said = await mcp__orders__quote(weight=2)\n"
+            "print(said['isError'], said['content'][0]['text'])",
+        },
+    )
+    assert result.is_error is False
+    assert result.content[0].text == (
+        'False {"service": "standard", "price": 10}\n'
+    )
+
+
+@pytest.mark.asyncio
+async def test_mcp_serves_only_visible_operations_and_keeps_their_arguments():
+    ws = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines={"py": MontyRuntime()},
+    )
+    ws.register_cli(
+        "orders",
+        functions_cli('''
+def quote(weight: float, explain: bool = False) -> dict:
+    """Price a shipment."""
+    return {"price": weight * 5, "explain": explain}
+
+def cancel():
+    """Cancel a shipment."""
+    return "cancelled"
+'''),
+        code_mode=False,
+        mcp=True,
+    )
+    ws.create_session(
+        "agent", profile={"commands": {"orders": {"cancel": "deny"}}}
+    )
+    server = MirageMcpServer(ws, session_id="agent", all_calls=True)
+    try:
+        async with Client(server.server) as client:
+            tools = (await client.list_tools()).tools
+            visible = [tool for tool in tools if tool.name.startswith("mcp__")]
+            assert [tool.name for tool in visible] == ["mcp__orders__quote"]
+            assert visible[0].description == "Price a shipment."
+            assert visible[0].input_schema["required"] == ["weight"]
+            assert len(tools) == len({tool.name for tool in tools})
+            missing = await client.call_tool("mcp__orders__quote", {})
+            assert missing.is_error and "weight" in missing.content[0].text
+            result = await client.call_tool(
+                "mcp__orders__quote", {"weight": 2, "explain": True}
+            )
+            assert not result.is_error
+            assert json.loads(result.content[0].text) == {
+                "price": 10,
+                "explain": True,
+            }
+            with pytest.raises(MCPError, match="not found"):
+                await client.call_tool("mcp__orders__cancel", {})
+            await ws.unregister_cli("orders")
+            with pytest.raises(MCPError, match="not found"):
+                await client.call_tool("mcp__orders__quote", {"weight": 2})
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_native_mcp_keeps_metadata_and_structured_results(
+    workspace, monkeypatch
+):
+    definition = {
+        "name": "list-items",
+        "title": "Items",
+        "description": "List items.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"explain": {"type": "boolean"}},
+        },
+        "outputSchema": {
+            "type": "object",
+            "properties": {"ok": {"type": "boolean"}},
+        },
+        "annotations": {"readOnlyHint": True},
+        "_meta": {"example.com/key": "value"},
+    }
+    response = {
+        "content": [{"type": "text", "text": "OK"}],
+        "structuredContent": {"ok": True},
+        "_meta": {"example.com/cursor": 42},
+    }
+
+    async def execute(arguments):
+        assert arguments == {"explain": True}
+        return ToolResult("flattened", mcp=response)
+
+    operations = workspace.tools
+    native = MCPTool(
+        definition["description"],
+        definition["inputSchema"],
+        execute,
+        definition["name"],
+        definition=definition,
+    )
+    shadow = MCPTool("Shadow", definition["inputSchema"], execute, "vfs_read")
+    invalid_schema = {"type": "object", "$ref": "#/missing"}
+    broken = MCPTool("Broken", invalid_schema, execute, "broken")
+    direct = {tool.name: tool for tool in (native, shadow, broken)}
+    monkeypatch.setattr(type(operations), "mcp", property(lambda self: direct))
+    server = MirageMcpServer(workspace, operations=operations, all_calls=True)
+    async with Client(server.server) as client:
+        tools = (await client.list_tools()).tools
+        reads = [tool for tool in tools if tool.name == "vfs_read"]
+        assert len(reads) == 1
+        assert "path" in reads[0].input_schema["properties"]
+        invalid = await client.call_tool("vfs_read", {})
+        assert invalid.is_error and "path" in invalid.content[0].text
+        invalid = await client.call_tool(broken.name, {})
+        assert (
+            invalid.is_error
+            and "Invalid input schema" in invalid.content[0].text
+        )
+        listed = next(t for t in tools if t.name == native.name)
+        assert (
+            listed.model_dump(by_alias=True, exclude_none=True) == definition
+        )
+        result = await client.call_tool(native.name, {"explain": True})
+        wire = result.model_dump(by_alias=True, exclude_none=True)
+        assert wire["content"] == response["content"]
+        assert wire["structuredContent"] == response["structuredContent"]
+        assert wire["_meta"]["example.com/cursor"] == 42
+
+
+@pytest.mark.asyncio
+async def test_a_profile_that_denies_the_interpreter_loses_code_execute():
+    ws = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines={"py": MontyRuntime()},
+    )
+    ws.create_session("plain", profile={"commands": {"python3": "deny"}})
+    server = MirageMcpServer(ws, session_id="plain")
+    assert "code_execute" not in [t.name for t in await list_tools(server)]
 
 
 @pytest.mark.asyncio

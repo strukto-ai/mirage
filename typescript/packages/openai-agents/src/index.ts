@@ -14,7 +14,7 @@
 
 export { MirageCapability } from './capability.ts'
 export { MirageEditor } from './editor.ts'
-export { mirageTools } from './tools.ts'
+export { codeMode, mirageTools } from './tools.ts'
 export { mirageReadFileTool, type MirageReadFileOutput } from './read_file.ts'
 export { MirageSandboxClient, MirageSandboxSession } from './sandbox.ts'
 export type { MirageSandboxSessionState } from './sandbox.ts'

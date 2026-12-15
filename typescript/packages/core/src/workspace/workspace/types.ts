@@ -14,7 +14,7 @@
 
 import type { CacheConfig, RedisCacheConfig } from '../../cache/file/config.ts'
 import type { IndexConfig, RedisIndexConfig } from '../../cache/index/config.ts'
-import type { CLI } from '../../commands/cli/types.ts'
+import type { CLIEntry, CLIInvocation } from '../cli/types.ts'
 import type { IOConfig } from '../../io/config.ts'
 import type { NetworkSetting } from '../../io/network.ts'
 import type { ByteSource } from '../../io/types.ts'
@@ -26,7 +26,7 @@ import type { HandOff } from '../../policy/types.ts'
 import type { Runtime } from '../../runtime/base.ts'
 import type { MachineSpecs } from '../../runtime/table.ts'
 import type { RouteRule } from '../../runtime/routing/index.ts'
-import type { RouteDecision } from '../../runtime/types.ts'
+import type { CodeMode, RouteDecision } from '../../runtime/types.ts'
 import type { EnvEntries, SecretEntries } from '../../secrets/config.ts'
 import type { CallStack } from '../../shell/call_stack.ts'
 import type { JobConsole, Terminal } from '../../shell/console/index.ts'
@@ -228,10 +228,15 @@ export interface WorkspaceOptions {
   /**
    * Installed CLIs, fully separate from mounts: key = installed head
    * word, value = a registered CLI name (the YAML `cli:` key) or a
-   * CLI instance, plus the installation's own config. Every entry
+   * CLI instance, its config and an optional code mode flag. Every entry
    * installs through the same fail-loud path as registerCli.
    */
-  clis?: Record<string, [string | CLI, Record<string, unknown> | null]>
+  clis?: Record<string, CLIEntry>
+  /**
+   * Whose code mode a program's functions answer as: `codex`, the default,
+   * or `claude_code`.
+   */
+  codeMode?: CodeMode
   /**
    * The environment plane: one map, name -> entry. A bare string is
    * the literal short form; a mapping is an env entry, either a
@@ -282,6 +287,8 @@ export class ExecuteResult {
 }
 
 export interface ExecuteOptions {
+  /** @internal The literal command of a Code Mode or MCP operation. */
+  cliCall?: CLIInvocation
   /** Return a running execution with bounded output events. */
   stream?: boolean
   /** @internal Scheduling scope; background jobs create their own. */

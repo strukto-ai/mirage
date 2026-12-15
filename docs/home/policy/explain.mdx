@@ -103,6 +103,11 @@ adapters serve, add one line: `policy denied: <reason>`, or
 
 `session.tools.names()` lists only the tools the session's profile leaves
 it: `shell` needs a command its `commands` lets run, `ls` and `grep` those
-commands, `write` and `edit` a mount the session may write. MCP, RPC and the
-agent adapters offer exactly those, so an agent is never offered a tool every
-call of which would be refused.
+commands, `write` and `edit` a mount the session may write.
+[`code_execute`](/home/setup/cli/code-mode) requires execute permission
+and at least one available interpreter, `python3` on Monty or `node` on
+QuickJS. The session loses a language if its profile denies the
+interpreter or a shell function or active alias replaces it. The tool
+description lists the CLI functions visible to this profile. Each call
+still goes through policy, so rules on specific arguments or paths can
+refuse it.

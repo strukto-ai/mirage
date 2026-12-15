@@ -165,6 +165,21 @@ describe('CLI registration', () => {
     ).toBe(spec)
   })
 
+  it('requires a machine and exclusive ownership for a program', () => {
+    const spec = new CommandSpec({ name: 'reports' })
+    for (const machine of ['in_process', 'host', '']) {
+      expect(() => new CLI({ spec, program: 'reports', machine })).toThrow('needs a named machine')
+    }
+    const given = { spec, program: 'reports', machine: 'box' }
+    expect(() => new CLI({ ...given, program: '' })).toThrow('needs an executable')
+    expect(() => new CLI({ ...given, script: new ScriptSource('pass') })).toThrow(
+      'serves the whole CLI',
+    )
+    expect(() => new CLI({ ...given, handlers: { '': new CLIHandler({ fn: verb }) } })).toThrow(
+      'serves the whole CLI',
+    )
+  })
+
   it('keeps script execution outside grammar and suppresses injected help for opaque argv', () => {
     const cli = new CLI({
       spec: new CommandSpec({ name: 'pager' }),

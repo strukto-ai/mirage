@@ -141,7 +141,8 @@ def flag_object(
     A boolean is true by its option and false by its ``--no-`` option,
     the last one typed winning, or reads ``true`` or ``false`` where it
     has no ``--no-`` option; a repeated option is a list, but typed once
-    it sends its value alone where its schema also takes one value.
+    it sends its value alone where its schema also takes one value, and
+    its ``--no-`` option alone sends it empty.
 
     Args:
         inputs (Sequence[FlagInput]): the leaf's options.
@@ -149,15 +150,16 @@ def flag_object(
         texts (list[str]): positional operands, which a leaf refuses.
 
     Raises:
-        ValueError: an operand, a required boolean given neither way, or
-            a value its kind cannot read; the message is the reason alone.
+        ValueError: an operand, a required boolean or list given neither
+            way, or a value its kind cannot read; the message is the
+            reason alone.
     """
     if texts:
         raise ValueError(f"unrecognized arguments: {' '.join(texts)}")
     arguments: dict[str, JsonValue] = {}
     for flag in inputs:
         dest = flag_kwarg_name(flag.option)
-        if flag.negation is not None:
+        if flag.negation is not None and not flag.many:
             typed = flags.occurrences(dest, flag_kwarg_name(flag.negation))
             if typed:
                 arguments[flag.key] = typed[-1][0] == dest
@@ -168,12 +170,25 @@ def flag_object(
             continue
         words = flags.as_list(dest)
         if not words:
+            if flag.negation is None:
+                continue
+            if flags.as_bool(flag_kwarg_name(flag.negation)):
+                arguments[flag.key] = []
+            elif flag.required:
+                raise ValueError(
+                    f"option '{flag.option}' or '{flag.negation}' is required"
+                )
             continue
         try:
             values = [_flag_value(flag.kind, word) for word in words]
         except ValueError as error:
             raise ValueError(f"{flag.option}: {error}") from None
-        listed = flag.many and not (flag.bare_when_one and len(values) == 1)
+        emptied = flag.negation is not None and flags.as_bool(
+            flag_kwarg_name(flag.negation)
+        )
+        listed = flag.many and not (
+            flag.bare_when_one and len(values) == 1 and not emptied
+        )
         arguments[flag.key] = values if listed else values[-1]
     return arguments
 

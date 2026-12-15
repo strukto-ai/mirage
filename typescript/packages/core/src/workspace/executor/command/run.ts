@@ -31,6 +31,7 @@ import { enoent, isWalkError, walkRefusal } from '../../../errors/fs.ts'
 import { formatFsError } from '../../../errors/render.ts'
 import { CommandTimeoutError, WalkLimitError } from '../../../errors/types.ts'
 import { PipeClosed } from '../../../io/errors.ts'
+import { PROCESS_DEPTH_LIMIT } from '../../../execution/constants.ts'
 import type { ProcessTable } from '../../../execution/process/table.ts'
 import { type ByteSource, IOResult } from '../../../io/types.ts'
 import { SyncModeNotImplementedError } from '../../../machine/sync/errors.ts'
@@ -38,6 +39,10 @@ import type { EntryGate } from '../../../policy/types.ts'
 import { configuredWalkBound, walkBound } from '../../../policy/builtin/output_cap.ts'
 import type { FindExpr } from '../../../rs/find.ts'
 import type { Runtime } from '../../../runtime/base.ts'
+import { boundFunctions } from '../../cli/functions.ts'
+import type { CLIShell } from '../../cli/types.ts'
+import { CODE_MODE_RUNTIME, isCodeModeRuntime } from '../../../runtime/mixin.ts'
+import { StoredValues } from '../../../runtime/stored.ts'
 import type { DispatchFn, RouteDecision, ShellFn } from '../../../runtime/types.ts'
 import { WorkspaceRuntime } from '../../../runtime/workspace.ts'
 import { encodeText } from '../../../shell/bytes.ts'
@@ -91,6 +96,38 @@ export function nestedShell(
       stdin,
       ...(signal !== undefined ? { signal } : {}),
     })
+}
+
+/**
+ * The entry point a program's function calls run their lines through: the
+ * program's session one process deeper, so a call that starts a program of
+ * its own (a functions file's `python3`) runs as the caller's child and never
+ * waits for the worker the caller holds. A call past `PROCESS_DEPTH_LIMIT`
+ * fails, as a spawn there does, so a function that calls itself cannot
+ * start programs without end. Mirrors Python's `call_shell`.
+ *
+ * @param executeFn runs a line in a session.
+ * @param session the session the calling program runs in.
+ * @param signal stops the calls with the program.
+ */
+export function callShell(
+  executeFn: ExecuteFn,
+  session: SessionState,
+  signal: AbortSignal | undefined,
+): CLIShell {
+  return (line, cliCall, child) => {
+    if (session.processDepth >= PROCESS_DEPTH_LIMIT) {
+      const said = `process nesting limit (${String(PROCESS_DEPTH_LIMIT)}) reached\n`
+      return Promise.resolve(new IOResult({ exitCode: 1, stderr: encodeText(said) }))
+    }
+    const stop = mergeSignals(signal, child)
+    return executeFn(line, {
+      sessionId: session.sessionId,
+      session: session.fork({ processDepth: session.processDepth + 1 }),
+      ...(cliCall ? { cliCall } : {}),
+      ...(stop !== undefined ? { signal: stop } : {}),
+    })
+  }
 }
 
 /**
@@ -342,6 +379,8 @@ export async function runOnMount(
         : configuredWalkBound(target, cmdName, registry.commandLimits, session.commandLimits)
     if (ownerLimit >= 0 && charge?.checkOwner(ownerLimit) === false)
       return [null, new IOResult({ exitCode: 2 })]
+    const stored = registry.stored.get(session.sessionId) ?? new StoredValues(registry.maxEnv)
+    registry.stored.set(session.sessionId, stored)
     return await mount.runCommand(
       cmdName,
       paths,
@@ -365,6 +404,16 @@ export async function runOnMount(
           ...(lineRuntime !== undefined
             ? { bound: lineRuntime, settle: () => registry.settle(lineRuntime) }
             : {}),
+          ...(lineRuntime !== undefined && ctx.executeFn !== undefined
+            ? boundFunctions(
+                registry,
+                session,
+                callShell(ctx.executeFn, session, signal),
+                isCodeModeRuntime(lineRuntime) && lineRuntime[CODE_MODE_RUNTIME] === 'monty',
+              )
+            : {}),
+          codeMode: registry.codeMode,
+          stored,
         },
         ...(signal !== undefined ? { signal } : {}),
         ...(ctx.executeFn !== undefined

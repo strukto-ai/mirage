@@ -112,6 +112,7 @@ def test_flag_leaf_makes_one_option_per_property():
         (("--kind",), "str", "store", ("a", "b"), False, None),
         (("--title",), "str", "store", (), False, None),
         (("--labels",), "str", "append", (), False, None),
+        (("--no-labels",), "str", "store_true", (), False, None),
         (("--draft",), "str", "store_true", (), False, None),
         (("--no-draft",), "str", "store_true", (), False, None),
         (("--meta",), "str", "store", (), False, "JSON"),
@@ -124,7 +125,9 @@ def test_flag_leaf_makes_one_option_per_property():
         FlagInput("--state", "state", "str"),
         FlagInput("--kind", "kind", "str"),
         FlagInput("--title", "title", "str"),
-        FlagInput("--labels", "labels", "str", many=True),
+        FlagInput(
+            "--labels", "labels", "str", many=True, negation="--no-labels"
+        ),
         FlagInput(
             "--draft", "draft", "bool", negation="--no-draft", required=True
         ),
@@ -194,14 +197,52 @@ def test_flag_leaf_repeats_a_scalar_that_may_also_come_as_a_list():
         for a in spec.arguments
     ]
     assert shapes == [
-        (("--query",), "str", "append", True, None, "One query or several."),
+        (
+            ("--query",),
+            "str",
+            "append",
+            False,
+            None,
+            "One query or several. (required: --query or --no-query)",
+        ),
+        (
+            ("--no-query",),
+            "str",
+            "store_true",
+            False,
+            None,
+            "set --query to an empty list",
+        ),
         (("--ids",), "int", "append", False, None, None),
+        (
+            ("--no-ids",),
+            "str",
+            "store_true",
+            False,
+            None,
+            "set --ids to an empty list",
+        ),
         (("--mixed",), "str", "store", False, "JSON", None),
         (("--on",), "str", "store", False, "JSON", None),
     ]
     assert inputs == (
-        FlagInput("--query", "query", "str", many=True, bare_when_one=True),
-        FlagInput("--ids", "ids", "int", many=True, bare_when_one=True),
+        FlagInput(
+            "--query",
+            "query",
+            "str",
+            many=True,
+            bare_when_one=True,
+            negation="--no-query",
+            required=True,
+        ),
+        FlagInput(
+            "--ids",
+            "ids",
+            "int",
+            many=True,
+            bare_when_one=True,
+            negation="--no-ids",
+        ),
         FlagInput("--mixed", "mixed", "json"),
         FlagInput("--on", "on", "json"),
     )

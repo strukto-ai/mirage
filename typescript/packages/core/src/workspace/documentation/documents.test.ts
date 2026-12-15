@@ -17,7 +17,7 @@ import { CLI, CLIHandler } from '../../commands/cli/types.ts'
 import { Argument, CommandSpec } from '../../commands/spec/types.ts'
 import { SessionProfile } from '../../policy/profile.ts'
 import { ScriptSource } from '../../runtime/types.ts'
-import { MountMode } from '../../types.ts'
+import { MountMode, PathSpec } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { applyStateDict, toStateDict } from '../snapshot/state.ts'
 import { Workspace } from '../workspace/workspace.ts'
@@ -92,6 +92,7 @@ describe('generated documents', () => {
     await ws.vfs.mkdir('/data/guides')
     await ws.vfs.write('/data/exists', 'keep')
     await expect(ws.vfsMd('/data/exists')).rejects.toThrow()
+    await expect(ws.skillMd('/data/exists/SKILL.md')).rejects.toMatchObject({ code: 'ENOTDIR' })
     await expect(ws.skillMd('/skills/mirage/SKILL.md')).rejects.toThrow()
     for (const path of ['relative', '/', '/data/../VFS.md', '/data//VFS.md'])
       await expect(ws.vfsMd(path)).rejects.toThrow('normalized')
@@ -106,6 +107,20 @@ describe('generated documents', () => {
     const vfs = ws.registry.tryMountForPrefix('/data')?.vfs as RAMVFS
     expect(vfs.store.files.has('/guides/VFS.md')).toBe(false)
     await ws.close()
+  })
+  it('refuses a skill document on a hidden mount directly and through a link', async () => {
+    const ws = workspace()
+    try {
+      await ws.vfs.symlink('/guides', '/secret')
+      const reader = await ws.session('a', { profile: 'reader' })
+      for (const path of ['/secret/SKILL.md', '/guides/SKILL.md'])
+        await expect(reader.skillMd(PathSpec.fromStrPath(path))).rejects.toMatchObject({
+          code: 'ENOENT',
+        })
+      expect(reader.vfs.isMount('/secret/SKILL.md')).toBe(false)
+    } finally {
+      await ws.close()
+    }
   })
   it('does not grant an old session view to a reused id', async () => {
     const ws = workspace()

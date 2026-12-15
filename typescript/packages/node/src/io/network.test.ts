@@ -15,6 +15,7 @@
 import { mcpCli } from '@struktoai/mirage-core/commands/cli/mcp/build'
 import { CLI, CLIHandler } from '@struktoai/mirage-core/commands/cli/types'
 import { CommandSpec } from '@struktoai/mirage-core/commands/spec/types'
+import { runWithEgress } from '@struktoai/mirage-core/io/gateway'
 import type { NetworkSetting } from '@struktoai/mirage-core/io/network'
 import { IOResult } from '@struktoai/mirage-core/io/types'
 import type { Policy } from '@struktoai/mirage-core/policy/base'
@@ -24,6 +25,7 @@ import type {
   NetworkContext,
   NetworkResultContext,
 } from '@struktoai/mirage-core/policy/types'
+import { ScriptSource } from '@struktoai/mirage-core/runtime/types'
 import { type FileStat, Limit, MountMode, type PathSpec } from '@struktoai/mirage-core/types'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { createServer, type Server } from 'node:http'
@@ -682,6 +684,44 @@ describe('an MCP CLI', () => {
   const FIXTURE = pathToFileURL(
     resolve(fileURLToPath(import.meta.url), '../../../../core/tests/fixtures/mcp_server.ts'),
   ).href
+
+  it("checks a native tool against the calling session's network policy", async () => {
+    const { TOKEN, servedMcp } = (await import(FIXTURE)) as Fixture
+    const fake = await servedMcp()
+    const ws = new Workspace({})
+    const script = new ScriptSource(`
+def pre_network(ctx):
+    if (ctx["session_id"] == "limited" and ctx["command"] == "fruit"
+            and ctx["program"] == ["fruit", "list_items"]):
+        return {"kind": "deny", "reason": "offline"}
+`)
+    try {
+      await ws.registerMcp('fruit', { url: fake.url, auth: { type: 'bearer', token: TOKEN } })
+      const limited = await ws.session('limited', {
+        profile: SessionProfile({ policy: { pre_network: [{ script }] } }),
+      })
+      const list = ws.tools.mcp.get('list_items')
+      expect((await list?.execute({}))?.content[0]?.text).toBe('apple\nbanana')
+      fake.requests.length = 0
+      const tool = limited.tools.mcp.get('list_items')
+      if (!tool) throw new Error('missing native tool')
+      expect((await tool.execute({})).isError).toBe(true)
+      const nested = await runWithEgress(
+        null,
+        ws.policies,
+        () => tool.execute({}),
+        ws.defaultSessionId,
+      )
+      expect(nested.isError).toBe(true)
+      expect(fake.requests).toEqual([])
+      const echo = await limited.tools.mcp.get('echo_args')?.execute({})
+      expect(echo?.content[0]?.text).toBe('{}')
+      expect((await list?.execute({}))?.content[0]?.text).toBe('apple\nbanana')
+    } finally {
+      await ws.close()
+      await fake.close()
+    }
+  })
 
   it.each(['policy', 'network'])('never reaches a server the %s refuses', async (refusal) => {
     const { TOKEN, servedMcp } = (await import(FIXTURE)) as Fixture

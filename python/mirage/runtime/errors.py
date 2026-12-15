@@ -15,3 +15,17 @@
 
 class UnsupportedExecutionError(ValueError):
     """The runtime does not support this execution kind or language."""
+
+
+class FunctionError(Exception):
+    """A function a program called failed: its line exited non-zero, or
+    its arguments could not be spelled as one.
+
+    Args:
+        tool (str): the function.
+        message (str): what the line said, or why there was none.
+    """
+
+    def __init__(self, tool: str, message: str) -> None:
+        super().__init__(message)
+        self.tool = tool

@@ -14,6 +14,7 @@
 
 from mirage.types import JsonValue
 from mirage.workspace.tools.tool_descriptions import (
+    CODE_EXECUTE_INPUT,
     EDIT_INPUT,
     GLOB_INPUT,
     GREP_INPUT,
@@ -31,6 +32,7 @@ INPUTS: dict[str, dict[str, JsonValue]] = {
     "ls": LS_INPUT,
     "grep": GREP_INPUT,
     "glob": GLOB_INPUT,
+    "code_execute": CODE_EXECUTE_INPUT,
 }
 
 TIMEOUT_EXIT = 124

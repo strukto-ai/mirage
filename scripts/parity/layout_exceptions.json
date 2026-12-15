@@ -68,8 +68,7 @@
   },
   "agents/openai_agents": {
    "typescript_only": {
-    "read_file": "The @openai/agents tool adapter that turns a read into an image, file or text output; the Python SDK attaches files through MirageRunner instead, so there is no tool module to mirror.",
-    "tools": "The @openai/agents function-tool factories over the workspace tools; Python exposes its workspace tools through its SDK adapters."
+    "read_file": "The @openai/agents tool adapter that turns a read into an image, file or text output; the Python SDK attaches files through MirageRunner instead, so there is no tool module to mirror."
    },
    "python_only": {
     "runner": "MirageRunner resolves a turn's multimodal attachments before Runner.run; the @openai/agents adapter returns them from its read_file tool instead."

@@ -14,7 +14,7 @@
 
 import type { Context } from '../commands/config.ts'
 import type { PathSpec } from '../types.ts'
-import type { OutputFn, RunResult, RuntimeIdentity } from './types.ts'
+import type { CodeRuntime, OutputFn, RunResult, RuntimeIdentity } from './types.ts'
 
 /**
  * The nominal line-executor brand (python's LineExecutorMixin
@@ -97,6 +97,32 @@ export interface ProcessExecutorMixin<E = unknown> {
     output: OutputFn,
     errors: OutputFn,
   ): Promise<RunResult>
+}
+
+/**
+ * The nominal code mode brand (Python's CodeModeMixin inheritance), its
+ * value the sandbox's name, which a runtime keeps when its machine renames
+ * it. Detection is by this marker, never by a flag.
+ */
+export const CODE_MODE_RUNTIME: unique symbol = Symbol.for('mirage.codeModeRuntime')
+
+/**
+ * The code mode capability: a program this runtime runs gets the
+ * workspace's installed commands as functions (`CommandRuntime.functions`),
+ * answered as the workspace's code mode says. Monty and QuickJS carry it;
+ * an interpreter that cannot hand a program the functions, such as Pyodide
+ * or the host's own python3, never does, so `code_execute` does not run a
+ * program there.
+ */
+export interface CodeModeMixin {
+  readonly [CODE_MODE_RUNTIME]: CodeRuntime
+}
+
+/** Whether this runtime hands its programs the workspace's functions. */
+export function isCodeModeRuntime<T extends RuntimeIdentity>(
+  runtime: T,
+): runtime is T & CodeModeMixin {
+  return typeof (runtime as Partial<CodeModeMixin>)[CODE_MODE_RUNTIME] === 'string'
 }
 
 export function isProcessExecutor<T extends RuntimeIdentity>(

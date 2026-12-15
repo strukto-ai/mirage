@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import copy
 import dataclasses
 import errno
 import logging
@@ -24,6 +25,7 @@ from collections.abc import (
     AsyncIterator,
     Awaitable,
     Callable,
+    Coroutine,
     Iterable,
     Mapping,
     Sequence,
@@ -44,10 +46,12 @@ from mirage.cache.file.mixin import FileCacheMixin
 from mirage.cache.index import NULL_INDEX, IndexConfig
 from mirage.cache.staged.types import StagedLanding
 from mirage.commands.cli import CLI
-from mirage.commands.cli.specs import cli_spec_for
+from mirage.commands.cli import mcp as mcp_tools
 from mirage.commands.cli.walk import owns_argv
 from mirage.commands.config import Context
+from mirage.commands.spec.types import CommandSpec
 from mirage.concurrency.limiter import on_loop, run_blocking
+from mirage.config import build_tool_entries
 from mirage.context import (
     Caller,
     bind_caller,
@@ -61,11 +65,11 @@ from mirage.context import (
     set_explaining,
     set_program_invocation,
 )
-from mirage.context.session_context import run_as_process
+from mirage.context.session_context import run_as_process, session_access
 from mirage.core.history.constants import HISTFILESIZE
 from mirage.errors.fs import enoent
 from mirage.events.base import EventRuntime
-from mirage.execution.constants import LINE_STOP_SIGNAL
+from mirage.execution.constants import LINE_STOP_SIGNAL, PROCESS_DEPTH_LIMIT
 from mirage.execution.context import new_line_id
 from mirage.execution.job import Job, JobState, JobTable
 from mirage.execution.job.constants import HANGUP_EXIT_CODE, HANGUP_SIGNAL
@@ -138,6 +142,7 @@ from mirage.policy import (
 )
 from mirage.policy.builtin import RoutePolicy
 from mirage.policy.builtin.output_cap import check_command_limits
+from mirage.policy.match import runs
 from mirage.policy.match.grammar import unread_names
 from mirage.policy.profile import folder_mount_key
 from mirage.policy.types import (
@@ -155,7 +160,9 @@ from mirage.runtime.binding import (
     capture_binding,
     restricted_mounts_for,
 )
-from mirage.runtime.constants import HOST
+from mirage.runtime.constants import CODE_MODE, HOST
+from mirage.runtime.language import LanguageRuntime
+from mirage.runtime.mixin import CodeModeMixin
 from mirage.runtime.resolver import PrefixResolver
 from mirage.runtime.routing import RouteRule
 from mirage.runtime.table import (
@@ -165,7 +172,12 @@ from mirage.runtime.table import (
     split_machines,
     whole_line_runtime,
 )
-from mirage.runtime.types import RouteDecision, RuntimeIdentity
+from mirage.runtime.types import (
+    CodeMode,
+    CodeRuntime,
+    RouteDecision,
+    RuntimeIdentity,
+)
 from mirage.runtime.workspace import WorkspaceRuntime
 from mirage.secrets.config import EnvVar, SecretSource
 from mirage.secrets.errors import SecretsError
@@ -216,7 +228,18 @@ from mirage.vfs.history import HISTORY_PREFIX, HistoryViewVFS
 from mirage.vfs.machine.machine import MachineVFS
 from mirage.vfs.s3.config import S3Config
 from mirage.view.types import SessionView
-from mirage.workspace.cli import CLIInstall
+from mirage.workspace.cli.functions import (
+    CLIFunction,
+    direct_mcp,
+    installed_functions,
+    visible_functions,
+)
+from mirage.workspace.cli.types import (
+    CLIEntry,
+    CLIInstall,
+    CLIInvocation,
+    MCPInstall,
+)
 from mirage.workspace.dispatcher.dispatcher import Dispatcher
 from mirage.workspace.documentation.documents import Documents
 from mirage.workspace.executor.builtins.alias.alias import expanding_aliases
@@ -287,6 +310,7 @@ from mirage.workspace.snapshot.state import (
 from mirage.workspace.snapshot.tar_io import Writable
 from mirage.workspace.snapshot.utils import QUIESCE_SECONDS
 from mirage.workspace.store import WorkspaceStateStore
+from mirage.workspace.tools.constants import INTERPRETERS
 from mirage.workspace.tools.file_version import FileVersionTracker
 from mirage.workspace.tools.tool_operations import MirageToolOperations
 from mirage.workspace.workspace.build import resolve_control_stores
@@ -335,6 +359,27 @@ def _tree_grammar(cli: CLI) -> Grammar:
         cli (CLI): the command tree.
     """
     return Grammar(cli.spec, tree=True, passthrough=owns_argv(cli))
+
+
+def _add_mcp_grammar(
+    grammars: dict[str, Grammar], name: str, source: mcp_tools.MCPSource
+) -> None:
+    """Let profiles name the original tools without installing a command.
+
+    Args:
+        grammars (dict[str, Grammar]): the workspace's command grammars.
+        name (str): the server registration that heads the policy path.
+        source (MCPSource): its native tools, as discovered.
+    """
+    if name in grammars:
+        raise ValueError(f"MCP server name {name!r} is already in use")
+    spec = CommandSpec(
+        name=name,
+        subcommands=tuple(
+            CommandSpec(name=tool.name) for tool in source.tools
+        ),
+    )
+    grammars[name] = Grammar(spec, tree=True)
 
 
 def _declared_sources(
@@ -426,7 +471,8 @@ class Workspace:
         policies: list[Policy] | None = None,
         on_ask: AskHandler | None = None,
         policy_functions: Mapping[str, Callable[..., Any]] | None = None,
-        clis: dict[str, tuple[str | CLI, dict[str, Any] | None]] | None = None,
+        clis: Mapping[str, CLIEntry] | None = None,
+        code_mode: CodeMode = CODE_MODE,
         env: Mapping[str, str | EnvVar | Mapping[str, Any]] | None = None,
         secrets: Mapping[str, SecretSource | Mapping[str, Any]] | None = None,
         io: IOConfig | Mapping[str, Any] | None = None,
@@ -597,6 +643,7 @@ class Workspace:
             ),
         )
         self._policy_functions = dict(policy_functions or {})
+        self._registry.code_mode = code_mode
         self._script_policy = ScriptPolicy(
             self._session_mgr,
             dispatch=self.dispatch,
@@ -981,27 +1028,21 @@ class Workspace:
 
     def _start_installs(
         self,
-        clis: dict[str, tuple[str | CLI, dict[str, Any] | None]] | None,
+        clis: Mapping[str, CLIEntry] | None,
         specs: list[Any],
     ) -> None:
         """Install the CLIs, bind the clocks and start the kernel mounts.
 
         Args:
-            clis (dict | None): the CLI entries by installed name.
+            clis (Mapping[str, CLIEntry] | None): CLI entries by name.
             specs (list[Any]): the normalized mount specs.
         """
-        # Installed CLIs, fully separate from mounts: the YAML `clis:`
-        # section arrives as {head: (spec key or tree, config)}; a spec
+        # Installed CLIs, fully separate from mounts: the YAML `tools:`
+        # section gives a spec, config and optional visibility flags. A spec
         # key resolves against the named registry and every entry
         # installs through the same fail-loud path as register_cli.
         try:
-            for cli_name, (spec_or_key, cli_config) in (clis or {}).items():
-                cli_spec = (
-                    spec_or_key
-                    if isinstance(spec_or_key, CLI)
-                    else cli_spec_for(spec_or_key)
-                )
-                self._registry.clis.install(cli_name, cli_spec, cli_config)
+            self._registry.clis.install_entries(clis or {})
             self._registry.bind_clocks()
             for spec in specs:
                 if spec.backend in KERNEL_BACKENDS:
@@ -1498,8 +1539,7 @@ class Workspace:
         if isinstance(vfs, MachineVFS):
             if self._program_machine is None:
                 raise ValueError(
-                    f"mount {prefix!r}: a machine mount needs a workspace "
-                    "with machines"
+                    f"mount {prefix!r}: a machine mount needs a workspace with machines"
                 )
             vfs.bind_machines(self.machine_table, self._program_machine)
         entry = self._registry.mount(
@@ -1582,11 +1622,45 @@ class Workspace:
     def kernel_backends(self) -> dict[str, MountBackend]:
         return self._kernel_mounts.backends
 
+    async def register_tools(
+        self,
+        tools: Mapping[str, Any],
+        *,
+        secrets: Mapping[str, SecretSource] | None = None,
+    ) -> None:
+        """Add the entries of a workspace document's ``tools`` map.
+
+        The workspace resolves credentials and discovers operations before
+        making the batch available to existing and future sessions.
+
+        Args:
+            tools (Mapping[str, Any]): registrations by name, each with one
+                ``source`` and optional ``expose``, ``config``, ``machine`` or
+                ``runtime``.
+            secrets (Mapping[str, SecretSource] | None): additional credential
+                sources scoped to this registration.
+        """
+        if self._shutting_down:
+            raise RuntimeError("Workspace is closed")
+        entries = await build_tool_entries(
+            tools,
+            machines={handle.name for handle in self.machine_table.handles()},
+            secrets={**self.declared_sources, **(secrets or {})},
+            network=self.network,
+        )
+        if self._shutting_down:
+            raise RuntimeError("Workspace is closed")
+        await self._registry.clis.extend(entries, self._trees_changed)
+
     def register_cli(
         self,
         name: str,
         spec: CLI,
         config: Mapping[str, JsonValue] | BaseModel | None = None,
+        *,
+        code_mode: bool | None = None,
+        mcp: bool = False,
+        shell: bool = True,
     ) -> CLIInstall:
         """Install a CLI under a head word, fully separate from mounts.
 
@@ -1601,6 +1675,10 @@ class Workspace:
                 an instance of that model or of a subclass of it (a
                 mount config on the same account) that sets none of the
                 subclass's own fields, narrowed to the model's fields.
+            code_mode (bool | None): expose functions in Code Mode. Programs
+                require opt-in. Other CLIs are available by default.
+            mcp (bool): expose its operations as individual MCP tools.
+            shell (bool): expose its command in the virtual shell.
         """
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
@@ -1609,9 +1687,73 @@ class Workspace:
             name: _tree_grammar(spec),
         }
         self._check_trees(grammars)
-        install = self._registry.clis.install(name, spec, config)
+        install = self._registry.clis.install(
+            name,
+            spec,
+            config,
+            code_mode=code_mode,
+            mcp=mcp,
+            shell_enabled=shell,
+        )
         self._restate_trees(grammars)
         return install
+
+    async def register_mcp(
+        self,
+        name: str,
+        config: Mapping[str, JsonValue],
+        *,
+        cli: str | None = None,
+        code_mode: bool = True,
+        mcp: bool = True,
+    ) -> MCPInstall | CLIInstall:
+        """Connect an MCP server, optionally installing a virtual command.
+
+        Args:
+            name (str): the server name used by Code Mode, independent of the CLI alias.
+            config (Mapping[str, JsonValue]): the server URL and credentials.
+            cli (str | None): optional command name.
+            code_mode (bool): make its tools available to programs.
+            mcp (bool): serve its individual tools over MCP.
+        """
+        if self._shutting_down:
+            raise RuntimeError("Workspace is closed")
+        if cli is None:
+            self._registry.clis.check_name(name, "MCP server")
+        source = await run_with_network(
+            self._registry.network, mcp_tools.mcp_source(config)
+        )
+        if cli is not None:
+            return self.register_cli(
+                cli,
+                mcp_tools.build_cli(replace(source, server=name)),
+                config,
+                code_mode=code_mode,
+                mcp=mcp,
+            )
+        if self._shutting_down:
+            raise RuntimeError("Workspace is closed")
+        grammars = self._grammars()
+        _add_mcp_grammar(grammars, name, source)
+        self._check_trees(grammars)
+        install = self._registry.clis.install_mcp(
+            name, source, config, code_mode=code_mode, mcp=mcp
+        )
+        self._restate_trees(grammars)
+        return install
+
+    async def unregister_mcp(self, name: str) -> None:
+        """Disconnect an MCP server and close its client.
+
+        Args:
+            name (str): the registered name or its configured shell alias.
+        """
+        install = self._registry.clis.registration(name)
+        if install is None or (
+            isinstance(install, CLIInstall) and install.cli.mcp is None
+        ):
+            raise KeyError(f"MCP server {name!r} is not registered")
+        await self.unregister_cli(name)
 
     async def unregister_cli(self, name: str) -> None:
         """Remove an installed CLI and close its accessor; its head word
@@ -1846,8 +1988,10 @@ class Workspace:
     ) -> ChildProcess:
         if self._closing or self._closed:
             raise RuntimeError("Workspace is closed")
-        if session.process_depth >= 16:
-            raise RuntimeError("process nesting limit (16) reached")
+        if session.process_depth >= PROCESS_DEPTH_LIMIT:
+            raise RuntimeError(
+                f"process nesting limit ({PROCESS_DEPTH_LIMIT}) reached"
+            )
         argv = tuple(request.argv)
         literal_tree(argv)
         head = argv[0]
@@ -2099,6 +2243,35 @@ class Workspace:
     def network(self) -> NetworkSetting:
         """The workspace's ``network`` setting, as it was written."""
         return self._network
+
+    @property
+    def code_mode(self) -> CodeMode:
+        """Whose code mode a program's functions answer as: ``codex``
+        or ``claude_code``."""
+        return self._registry.code_mode
+
+    def code_runtimes(self) -> tuple[CodeRuntime, ...]:
+        """The sandboxes ``code_execute`` runs a program on: ``monty``
+        when ``python3`` runs on Monty, ``quickjs`` when ``node`` runs on
+        QuickJS, each handing a program the workspace's functions
+        (``CodeModeMixin``). The host's own python3 does not count."""
+        bound = self._registry.runtime_bindings
+        return tuple(
+            name
+            for name, command in INTERPRETERS.items()
+            if isinstance(runtime := bound.get(command), LanguageRuntime)
+            and isinstance(runtime, CodeModeMixin)
+            and type(runtime).name == name
+        )
+
+    def code_machine(self, runtime: CodeRuntime) -> str:
+        """The machine ``code_execute`` places a ``runtime`` program on:
+        the one its interpreter is bound to.
+
+        Args:
+            runtime (CodeRuntime): one of ``code_runtimes()``.
+        """
+        return str(self._registry.runtime_bindings[INTERPRETERS[runtime]].name)
 
     @property
     def system_time(self) -> str | None:
@@ -2760,6 +2933,7 @@ class Workspace:
             system_time=(
                 args.system_time if system_time is None else system_time
             ),
+            code_mode=args.code_mode,
             cache=args.cache,
             mode=MountMode.READ,
             write=args.write_default,
@@ -2993,7 +3167,11 @@ class Workspace:
             handed (Sequence[CLI]): the trees a mount about to be added
                 will serve.
         """
-        return {**BUILTIN_GRAMMARS, **self._cli_grammars(handed)}
+        grammars = {**BUILTIN_GRAMMARS, **self._cli_grammars(handed)}
+        for name, install in self._registry.clis.registrations().items():
+            if isinstance(install, MCPInstall):
+                _add_mcp_grammar(grammars, name, install.source)
+        return grammars
 
     def _cli_grammars(self, handed: Sequence[CLI] = ()) -> dict[str, Grammar]:
         """The grammar of each command tree, keyed by head word: an
@@ -3016,8 +3194,9 @@ class Workspace:
                 held = served.setdefault(name, [])
                 if all(cli.spec is not other.spec for other in held):
                     held.append(cli)
-        for name, install in self._registry.clis.items().items():
-            served[name] = [install.cli]
+        for name, install in self._registry.clis.registrations().items():
+            if isinstance(install, CLIInstall):
+                served[name] = [install.cli]
         return {
             name: replace(
                 _tree_grammar(first), others=tuple(map(_tree_grammar, rest))
@@ -3821,6 +4000,32 @@ class Workspace:
             finally:
                 self._admitting.set()
 
+    async def _run_top_level(
+        self,
+        session_id: str | None,
+        cancel: asyncio.Event | None,
+        run: Callable[[], Coroutine[Any, Any, T]],
+    ) -> T:
+        """Admit and track a shell line or a direct MCP call until it settles.
+
+        Args:
+            session_id (str | None): session to cancel with this call.
+            cancel (asyncio.Event | None): external cancellation event.
+            run (Callable): start the operation once admitted.
+        """
+        stop = asyncio.Event()
+        ended = asyncio.Event()
+        self._lines[stop] = (session_id, ended)
+        token = bind_caller(current_caller().changed({"stop": stop}))
+        try:
+            await self._admit_line(stop, cancel)
+            return await run_cancellable(run(), cancel, stop)
+        finally:
+            del self._lines[stop]
+            self._admitted.discard(stop)
+            ended.set()
+            reset_caller(token)
+
     async def _admit_line(
         self, stop: asyncio.Event, cancel: asyncio.Event | None
     ) -> None:
@@ -3899,15 +4104,21 @@ class Workspace:
     async def close_session(self, session_id: str) -> None:
         # The manager refuses the default and an unknown id first; a
         # session that did close takes its jobs with it, so a later
-        # session reusing the id inherits nothing. Its lines are
-        # cancelled first, as a hangup ends a terminal's foreground job.
+        # session reusing the id inherits nothing, even when its durable
+        # record failed to go. Its lines are cancelled first, as a hangup
+        # ends a terminal's foreground job.
         if session_id != self._session_mgr.default_id:
             await self.cancel(session_id)
-        await self._session_mgr.close(session_id)
-        await self._documents.release_session(session_id)
-        await self.job_table.close_session(session_id)
-        self._tools.pop(session_id, None)
-        self._reads.pop(session_id, None)
+        was_open = self._session_mgr.has(session_id)
+        try:
+            await self._session_mgr.close(session_id)
+        finally:
+            if was_open and not self._session_mgr.has(session_id):
+                self._tools.pop(session_id, None)
+                self._reads.pop(session_id, None)
+                self._registry.stored.pop(session_id, None)
+                await self._documents.release_session(session_id)
+                await self.job_table.close_session(session_id)
 
     # ── mount management ────────────────────────────────────────────────────
 
@@ -4295,6 +4506,7 @@ class Workspace:
         stream: bool = False,
         session: SessionState | None = None,
         machine: str | None = None,
+        cli_call: CLIInvocation | None = None,
     ) -> IOResult | ShellExecution:
         """Execute a shell command, or return its running execution when streamed.
 
@@ -4359,6 +4571,8 @@ class Workspace:
                 ``bash -c``) that the line starts its own in, where its
                 caller's ``jobs`` and ``wait`` never see them; None for
                 the session's.
+            cli_call: Internal. The literal command bound to a tool-only
+                install for a single Code Mode or MCP call.
             session: Internal. The exact session the line runs on, an
                 unregistered fork of ``session_id``'s included, as an
                 evaluator carries it: the line runs inline there, beside
@@ -4392,6 +4606,7 @@ class Workspace:
                 job_table,
                 session=session,
                 machine=machine,
+                cli_call=cli_call,
             )
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
@@ -4415,6 +4630,7 @@ class Workspace:
                 job_table,
                 session=session,
                 machine=machine,
+                cli_call=cli_call,
             )
 
         execution = ShellExecution(
@@ -4462,6 +4678,7 @@ class Workspace:
         *,
         session: SessionState | None = None,
         machine: str | None = None,
+        cli_call: CLIInvocation | None = None,
     ) -> IOResult:
         """Run the internal shell invocation with its existing cancellation scope."""
         # The one cancellation seam: the whole line is one task, so a
@@ -4473,13 +4690,6 @@ class Workspace:
         # grants) also answers the workspace's own stop, set by
         # ``cancel``.
         frame = LineFrame()
-        stop: asyncio.Event | None = None
-        ended = asyncio.Event()
-        token = None
-        if handed is None:
-            stop = asyncio.Event()
-            self._lines[stop] = (session_id, ended)
-            token = bind_caller(current_caller().changed({"stop": stop}))
 
         async def line() -> IOResult:
             # A session handed in is bound for the line's own task, so
@@ -4490,9 +4700,27 @@ class Workspace:
                 else set_current_session(session, self._session_mgr)
             )
             try:
+                execution = self._execute_env()
+                if cli_call is not None:
+                    # Only this literal line gets the install. A nested
+                    # shell re-enters with the workspace's normal registry.
+                    install = self._registry.clis.registration(
+                        cli_call.argv[0]
+                    )
+                    if (
+                        not isinstance(install, CLIInstall)
+                        or install.activity is not cli_call.activity
+                    ):
+                        return IOResult(
+                            exit_code=127, stderr=b"tool unavailable\n"
+                        )
+                    execution.registry = copy.copy(self._registry)
+                    execution.registry.clis = self._registry.clis.for_call(
+                        install
+                    )
                 run = partial(
                     execute_line,
-                    self._execute_env(),
+                    execution,
                     command,
                     session_id,
                     stdin,
@@ -4503,6 +4731,7 @@ class Workspace:
                     routing_decision,
                     handed,
                     frame,
+                    argv=cli_call.argv if cli_call is not None else None,
                     sink=sink,
                     call_stack=call_stack,
                     line_handle=line_handle,
@@ -4532,9 +4761,9 @@ class Workspace:
                     reset_caller(bound)
 
         try:
-            if stop is not None:
-                await self._admit_line(stop, cancel)
-            result = await run_cancellable(line(), cancel, stop)
+            if handed is None:
+                return await self._run_top_level(session_id, cancel, line)
+            return await run_cancellable(line(), cancel)
         except (MirageAbortError, asyncio.CancelledError):
             # An abandoned invocation is the caller's outcome, not the
             # shell's, whether it arrived on the event or as a cancel
@@ -4546,13 +4775,6 @@ class Workspace:
                     frame.session, frame.status_before, frame.writer
                 )
             raise
-        finally:
-            if stop is not None and token is not None:
-                del self._lines[stop]
-                self._admitted.discard(stop)
-                ended.set()
-                reset_caller(token)
-        return result
 
 
 class Session:
@@ -4595,6 +4817,92 @@ class Session:
     def mounts(self) -> list[MountEntry]:
         """The workspace's mounts, which the session's profile narrows."""
         return self._ws.mounts()
+
+    @property
+    def code_mode(self) -> CodeMode:
+        """Whose code mode a program's functions answer as."""
+        return self._ws.code_mode
+
+    async def _cli_shell(
+        self, line: str, call: CLIInvocation | None = None
+    ) -> IOResult:
+        if call is None:
+            return await self.shell(line)
+        if self._ws._shutting_down:
+            raise RuntimeError("Workspace is closed")
+        return await self._ws._shell(line, self.session_id, cli_call=call)
+
+    async def _call_mcp(
+        self, function: CLIFunction, arguments: Mapping[str, JsonValue]
+    ) -> dict[str, JsonValue]:
+        if self._ws._shutting_down:
+            raise RuntimeError("Workspace is closed")
+
+        async def call() -> dict[str, JsonValue]:
+            session = self.state
+            token = set_current_session(session, self._ws._session_mgr)
+            try:
+                return await direct_mcp(
+                    self._ws.registry, session, function, arguments
+                )
+            finally:
+                reset_caller(token)
+
+        return await self._ws._run_top_level(self.session_id, None, call)
+
+    def cli_functions(
+        self, target: Literal["code", "mcp"]
+    ) -> dict[str, CLIFunction]:
+        """The installed operations this session can discover.
+
+        Args:
+            target (Literal["code", "mcp"]): programs or individual MCP tools.
+        """
+        try:
+            session = self.state
+        except KeyError:
+            return {}
+        return visible_functions(
+            self._ws.registry,
+            session,
+            installed_functions(
+                self._ws.registry.clis.registrations(), target
+            ),
+        )
+
+    def code_runtimes(self) -> tuple[CodeRuntime, ...]:
+        """The sandboxes this session can run inline code on.
+
+        A stored session reports the workspace's bindings until loaded.
+        A shell function or an active alias can replace an interpreter
+        even when the tool selects its machine explicitly.
+        """
+        bound = self._ws.code_runtimes()
+        if not bound:
+            return ()
+        try:
+            session = self.state
+        except KeyError:
+            return bound
+        registry = self._ws.registry
+        if not registry.is_exec_allowed(session_access(session)):
+            return ()
+        aliases = expanding_aliases(session)
+        return tuple(
+            runtime
+            for runtime in bound
+            if (name := INTERPRETERS[runtime]) not in aliases
+            and lookup(name, session, registry) != Consumer.FUNCTION
+            and runs(name, session.commands)
+        )
+
+    def code_machine(self, runtime: CodeRuntime) -> str:
+        """The machine ``code_execute`` places a ``runtime`` program on.
+
+        Args:
+            runtime (CodeRuntime): one of ``code_runtimes()``.
+        """
+        return self._ws.code_machine(runtime)
 
     @property
     def vfs(self) -> Files:

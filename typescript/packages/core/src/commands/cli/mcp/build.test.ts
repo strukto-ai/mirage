@@ -18,7 +18,14 @@ import { MCPConfig } from '../../../core/mcp/config.ts'
 import type * as constants from '../../../core/mcp/constants.ts'
 import { MAX_REPLY, MAX_TOOLS } from '../../../core/mcp/constants.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
-import { buildCli, mcpCli, MCPToolsError, type MCPSource, type MCPTool } from './index.ts'
+import {
+  buildCli,
+  mcpCli,
+  mcpSource,
+  MCPToolsError,
+  type MCPSource,
+  type MCPTool,
+} from './index.ts'
 
 const limits = vi.hoisted(() => ({ timeout: 0 }))
 
@@ -153,6 +160,28 @@ describe('a tool list past a cap', () => {
       await three.close()
     }
   })
+})
+
+it('keeps wire definitions in mcpSource before CLI name checks', async () => {
+  const tools = [
+    {
+      name: 'get_item',
+      title: 'Get an item',
+      inputSchema: { ...SCHEMA, type: 'object' as const },
+      outputSchema: { type: 'object' as const, additionalProperties: true },
+      annotations: { readOnlyHint: true },
+      _meta: { 'example.org/tag': { value: null } },
+    },
+    { name: 'get-item', inputSchema: { type: 'object' as const } },
+  ]
+  const fake = await servedMcp(tools)
+  try {
+    const source = await mcpSource(bearerConfig(fake))
+    expect(source.tools.map((tool) => tool.definition)).toStrictEqual(tools)
+    await expect(mcpCli(bearerConfig(fake))).rejects.toThrow("both become 'get-item'")
+  } finally {
+    await fake.close()
+  }
 })
 
 describe('mcpCli', () => {

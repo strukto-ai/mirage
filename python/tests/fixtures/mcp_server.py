@@ -167,6 +167,10 @@ def _server(fake: FakeMCP, tools: list[types.Tool]) -> Server:
         if params.name not in {tool.name for tool in tools}:
             raise MCPError(types.INVALID_PARAMS, f"no tool {params.name}")
         fake.started.append(params.name)
+        if params.name == "echo_structured":
+            return types.CallToolResult(
+                content=[], structured_content=arguments
+            )
         if params.name == "list_items":
             return _text("apple\nbanana")
         if params.name == "add_item":

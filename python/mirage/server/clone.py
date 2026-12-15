@@ -54,33 +54,41 @@ def override_system_time(override: dict[str, Any] | None) -> str | None:
 
 
 def override_clis(override: dict[str, Any] | None) -> dict[str, Any]:
-    """The configs an override gives CLIs, by name, in place of the ones
-    the source saved with their secrets redacted.
-
-    Shared by the clone and load entry points, whose ``override`` takes
-    ``clis`` entries as a config writes them (``{cli, machine,
-    config}``); the CLI itself is the source's, so only ``config`` is
-    read. A pointer in it is read by the restore, which knows whether
-    the CLI is a script.
+    """Restore redacted tool settings without replacing the saved handlers.
 
     Args:
-        override (dict[str, Any] | None): the partial workspace config,
-            as it arrived.
-
-    Raises:
-        ValueError: an entry carries no ``config`` mapping.
+        override (dict[str, Any] | None): a full or partial workspace document.
     """
-    value = (override or {}).get("clis")
-    if value is None:
+    tools = (override or {}).get("tools")
+    if tools is None:
         return {}
-    if not isinstance(value, dict) or not all(
-        isinstance(entry, dict) and isinstance(entry.get("config"), dict)
-        for entry in value.values()
-    ):
-        raise ValueError(
-            "override clis entries need a config, as a config's clis do"
-        )
-    return {name: entry["config"] for name, entry in value.items()}
+    if not isinstance(tools, dict):
+        raise ValueError("override tools must be a mapping")
+    out: dict[str, Any] = {}
+    for name, entry in tools.items():
+        if (
+            not isinstance(entry, dict)
+            or not isinstance(entry.get("config", {}), dict)
+            or not ("config" in entry or "source" in entry)
+        ):
+            raise ValueError("override tools entries need a config or source")
+        source = entry.get("source", {})
+        expose = entry.get("expose", {})
+        if not isinstance(source, dict) or not isinstance(expose, dict):
+            raise ValueError(
+                "override tool source and expose must be mappings"
+            )
+        alias = expose.get("cli")
+        key = alias if isinstance(alias, str) else name
+        config = dict(entry.get("config", {}))
+        if "mcp" in source:
+            config["url"] = source["mcp"]
+        if "openapi" in source:
+            config["spec"] = source["openapi"]
+        if key in out:
+            raise ValueError(f"duplicate registration name: {key!r}")
+        out[key] = config
+    return out
 
 
 async def build_override_mounts(
@@ -189,7 +197,7 @@ async def clone_workspace_with_override(
         src_ws (Workspace): the source workspace.
         override (dict[str, Any] | None): partial workspace config
             with ``mounts: {<prefix>: {vfs, config, write, command_limits}}`` entries to
-            swap, ``clis`` entries whose ``config`` to use and
+            swap, ``tools`` entries whose ``config`` to use and
             ``system_time``.
 
     Returns:

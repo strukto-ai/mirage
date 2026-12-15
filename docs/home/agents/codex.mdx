@@ -127,8 +127,18 @@ To add service CLIs and MCP servers, see the [Codex example](/home/examples/code
 
 ### MCP
 
-`mirage mcp` gives Codex seven more tools that work on the workspace:
-`shell`, `read`, `write`, `edit`, `ls`, `grep` and `glob`.
+`mirage mcp` gives Codex the workspace's `shell`, `read`, `write`, `edit`,
+`ls`, `grep` and `glob` tools, subject to the session's profile.
+
+Add an MCP server under [`tools`](/home/access/mcp#individual-tools) in
+`workspace.yaml` to give Codex its tools directly. Set `expose: {mcp: true}`
+on an [installed CLI](/home/access/mcp#individual-cli-tools) to offer its commands too.
+
+With Monty or QuickJS enabled, Codex can also combine calls in one
+[`code_execute`](/home/setup/cli/code-mode) program and print just the
+result you need. The default `code_mode: codex` gives JavaScript programs
+`ALL_TOOLS`, `tools` and `text()`. Inside `code_execute`, [`store` and `load`](/home/setup/cli/code-mode#keep-a-value-for-a-later-program)
+use the Mirage session’s memory. Codex’s own Code Mode has a separate store.
 
 <Steps>
   <Step title="Add the server">

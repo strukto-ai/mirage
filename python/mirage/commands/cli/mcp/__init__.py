@@ -19,18 +19,22 @@ from mirage.commands.cli.mcp.types import MCPSource, MCPTool
 from mirage.utils.loader import lazy_exports
 
 if TYPE_CHECKING:
-    from mirage.commands.cli.mcp.build import build_cli, mcp_cli
+    from mirage.accessor.mcp import MCPAccessor
+    from mirage.commands.cli.mcp.build import build_cli, mcp_cli, mcp_source
 
 __all__ = [
+    "MCPAccessor",
     "MCPSource",
     "MCPTool",
     "MCPToolsError",
     "build_cli",
     "mcp_cli",
+    "mcp_source",
 ]
 
 _EXPORTS: dict[str, tuple[str, ...]] = {
-    "mirage.commands.cli.mcp.build": ("build_cli", "mcp_cli"),
+    "mirage.accessor.mcp": ("MCPAccessor",),
+    "mirage.commands.cli.mcp.build": ("build_cli", "mcp_cli", "mcp_source"),
 }
 
 __getattr__ = lazy_exports(__name__, _EXPORTS)

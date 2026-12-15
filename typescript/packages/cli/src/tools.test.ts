@@ -104,12 +104,34 @@ describe('mirage workspace tools', () => {
     ],
     [['glob', '**/*.py'], 'glob', { pattern: '**/*.py', path: '/' }],
     [['glob', '*.md', '/d'], 'glob', { pattern: '*.md', path: '/d' }],
+    [['code_execute', '--code', 'print(1)'], 'code_execute', { code: 'print(1)' }],
+    [
+      ['code_execute', 'monty', '--code', 'print(1)'],
+      'code_execute',
+      { runtime: 'monty', code: 'print(1)' },
+    ],
   ])('%j posts its input to its route', async (args, tool, body) => {
     const { url, calls } = await toolRoute()
     const r = await tools(url, args)
     expect(r.code).toBe(0)
     expect(JSON.parse(r.stdout)).toEqual({ text: 'done', is_error: false })
     expect(calls).toEqual([{ url: `/v1/workspaces/w/tools/${tool}`, body }])
+  })
+
+  it('code_execute reads its program from stdin without --code', async () => {
+    const { url, calls } = await toolRoute()
+    expect((await tools(url, ['code_execute', 'quickjs'], '1 + 1')).code).toBe(0)
+    expect(calls).toEqual([
+      { url: '/v1/workspaces/w/tools/code_execute', body: { runtime: 'quickjs', code: '1 + 1' } },
+    ])
+  })
+
+  it('code_execute leaves the runtime to the session', async () => {
+    const { url, calls } = await toolRoute()
+    expect((await tools(url, ['code_execute', '-s', 'agent'], 'print(1)\n')).code).toBe(0)
+    expect(calls).toEqual([
+      { url: '/v1/workspaces/w/tools/code_execute?session_id=agent', body: { code: 'print(1)\n' } },
+    ])
   })
 
   it('write reads stdin without --content, and a session is a query param', async () => {

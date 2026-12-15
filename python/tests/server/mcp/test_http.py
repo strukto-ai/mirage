@@ -135,6 +135,56 @@ async def test_an_unknown_workspace_or_session_is_not_found(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_an_existing_mcp_session_sees_live_registrations(tmp_path):
+    async with daemon(tmp_path) as (base, _):
+        root = f"/v1/workspaces/{await create_workspace(base)}"
+        async with (
+            Client(f"{base}{root}/mcp") as client,
+            httpx.AsyncClient(base_url=base) as http,
+        ):
+            name = "mcp__repo__version"
+            assert name not in [
+                t.name for t in (await client.list_tools()).tools
+            ]
+            block = {
+                "source": {"cli": "git"},
+                "expose": {"cli": False, "mcp": True},
+            }
+            r = await http.post(
+                f"{root}/tools", json={"tools": {"repo": block}}
+            )
+            assert r.status_code == 204, r.text
+            assert name in [t.name for t in (await client.list_tools()).tools]
+            result = await client.call_tool(name, {})
+            assert result.content[0].text.startswith("git version ")
+
+
+@pytest.mark.asyncio
+async def test_mcp_exposure_is_per_install_and_needs_no_sandbox(tmp_path):
+    git = {"source": {"cli": "git"}}
+    config = {
+        **CONFIG["config"],
+        "tools": {"git": {**git, "expose": {"mcp": True}}, "other": git},
+    }
+    async with daemon(tmp_path) as (base, _):
+        async with httpx.AsyncClient(base_url=base) as http:
+            created = await http.post(
+                "/v1/workspaces", json={"config": config}
+            )
+            assert created.status_code == 201
+            url = f"{base}/v1/workspaces/{created.json()['id']}/mcp"
+        async with Client(url) as client:
+            names = [t.name for t in (await client.list_tools()).tools]
+            assert "mcp__git__version" in names
+            assert "mcp__other__version" not in names
+            assert "code_execute" not in names and "vfs_read" not in names
+            result = await client.call_tool("mcp__git__version", {})
+            assert result.content[0].text.startswith("git version ")
+            with pytest.raises(MCPError, match="not found"):
+                await client.call_tool("mcp__other__version", {})
+
+
+@pytest.mark.asyncio
 async def test_calls_all_serves_the_vfs_calls_and_explain(tmp_path):
     async with daemon(tmp_path) as (base, _):
         url = f"{base}/v1/workspaces/{await create_workspace(base)}/mcp"

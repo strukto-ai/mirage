@@ -24,6 +24,7 @@ except ImportError as exc:
     ) from exc
 
 from mirage.bridge.sync import on_owner_loop
+from mirage.runtime.types import CodeRuntime
 from mirage.workspace.tools.tool_operations import (
     DEFAULT_READ_LIMIT,
     MirageToolOperations,
@@ -37,10 +38,9 @@ P = ParamSpec("P")
 class MirageToolkit(Toolkit):
     """Agno toolkit backed by a Mirage Workspace.
 
-    Serves Mirage's tool table (shell, read, write, edit, ls, grep, glob)
-    as sync and async tool pairs, each answering as the MCP tool of the
-    same name does. Agno builds a tool's schema from its signature, so
-    each method takes the tool's input fields as parameters.
+    Serves Mirage's shell and file tools as sync and async pairs. When
+    the session can run sandboxed programs, ``code_execute`` carries the
+    session's own description and schema.
 
     Sync tools may run on worker threads, but refuse calls on the owner
     event-loop thread: await the corresponding async method there. Close
@@ -78,6 +78,7 @@ class MirageToolkit(Toolkit):
             self.ls,
             self.grep,
             self.glob,
+            self.code_execute,
         ]
         async_tools: list[tuple[Callable[..., Any], str]] = [
             (self.ashell, "shell"),
@@ -87,6 +88,7 @@ class MirageToolkit(Toolkit):
             (self.als, "ls"),
             (self.agrep, "grep"),
             (self.aglob, "glob"),
+            (self.acode_execute, "code_execute"),
         ]
         names = self._ops.names()
         super().__init__(
@@ -95,6 +97,13 @@ class MirageToolkit(Toolkit):
             async_tools=[(t, n) for t, n in async_tools if n in names],
             **kwargs,
         )
+        self._code = self._ops.code_tool()
+        if self._code is not None:
+            for registered in (self.functions, self.async_functions):
+                if function := registered.get(self._code.name):
+                    function.description = self._code.description
+                    function.parameters = self._code.input_schema
+                    function.skip_entrypoint_processing = True
 
     def _run(
         self, fn: Callable[P, Awaitable[T]], *args: P.args, **kwargs: P.kwargs
@@ -284,3 +293,26 @@ class MirageToolkit(Toolkit):
     @on_owner_loop
     async def aglob(self, pattern: str, path: str = "/") -> str:
         return await self._call("glob", {"pattern": pattern, "path": path})
+
+    def code_execute(
+        self, code: str, runtime: CodeRuntime | None = None
+    ) -> str:
+        """Run a program on the session's sandbox.
+
+        Args:
+            code (str): The program.
+            runtime (CodeRuntime | None): Required when both sandboxes
+                are available.
+        """
+        return self._run(self.acode_execute, code, runtime)
+
+    @on_owner_loop
+    async def acode_execute(
+        self, code: str, runtime: CodeRuntime | None = None
+    ) -> str:
+        if self._code is None:
+            raise KeyError("code_execute")
+        arguments = {"code": code}
+        if runtime is not None:
+            arguments["runtime"] = runtime
+        return (await self._code.execute(arguments)).text

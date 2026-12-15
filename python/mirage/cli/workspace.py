@@ -89,7 +89,7 @@ def _load_config_argument(path: Path) -> dict[str, Any]:
     onto the file's directory, exactly as ``create`` does: a
     ``vfs: ./wiki.py:WikiVFS`` in a ``load``/``clone`` override
     means "next to this file", never "wherever the daemon runs". Skips
-    validation because load/clone may only need a subset of mounts.
+    validation because overrides and tool registrations are partial.
     Mirrors ``loadConfigArgument`` in the TypeScript CLI, which defers
     the config module the same way so a spawn that loads no config
     never pays for it.
@@ -434,6 +434,31 @@ def create_cmd(
         if explain
         else _format_workspace_detail,
     )
+
+
+@app.command("register-tools")
+def register_tools_cmd(
+    path: Path = typer.Argument(
+        ...,
+        exists=True,
+        readable=True,
+        dir_okay=False,
+        help="YAML/JSON file with a tools mapping.",
+    ),
+    workspace_id: str | None = WORKSPACE,
+) -> None:
+    """Add tools to a running workspace."""
+    wid = resolve_workspace(workspace_id)
+    body = _load_config_argument(path)
+    tools = body.get("tools")
+    if len(body) != 1 or not isinstance(tools, dict) or not tools:
+        fail("expected a file with only a nonempty tools mapping", 2)
+    with make_client() as client:
+        client.ensure_running(allow_spawn=False)
+        response = client.request(
+            "POST", f"/v1/workspaces/{quote(wid, safe='')}/tools", json=body
+        )
+    handle_response(response)
 
 
 @app.command("list")

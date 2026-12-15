@@ -1,5 +1,5 @@
 {
-  "note": "Workspace configs both loaders must accept, for every block that is not a permission verb: mounts, cache, index, store, clis and the top level. The counterpart to rejected.json, and the reason it exists: the shared Rust validator checks keys against tables that mirror the host config models, so a field added on the Python side would be silently refused by TypeScript until a config using it turned up. Every key of every block appears in the accepted set at least once, which turns that drift into a failing test. A profile's commands tree has its own file (commands.json), which covers every leaf form and key kind. Values are only as real as validation demands — no VFS is built and no script is read, both loaders stop at the shape.",
+  "note": "Workspace configs both loaders must accept, for every block that is not a permission verb: mounts, cache, index, store, tools and the top level. The counterpart to rejected.json, and the reason it exists: the shared Rust validator checks keys against tables that mirror the host config models, so a field added on the Python side would be silently refused by TypeScript until a config using it turned up. Every key of every block appears in the accepted set at least once, which turns that drift into a failing test. A profile's commands tree has its own file (commands.json), which covers every leaf form and key kind. Values are only as real as validation demands — no VFS is built and no script is read, both loaders stop at the shape.",
   "cases": [
     {
       "name": "top level: every key",
@@ -9,10 +9,11 @@
             "vfs": "ram"
           }
         },
-        "clis": {
+        "tools": {
           "sl": {
-            "cli": "slack",
-            "machine": "in_process"
+            "source": {
+              "cli": "slack"
+            }
           }
         },
         "machines": {
@@ -314,16 +315,18 @@
       }
     },
     {
-      "name": "clis entry: the script form takes a machine, a runtime and a config",
+      "name": "tools entry: the script form takes a machine, a runtime and a config",
       "config": {
         "mounts": {
           "/d": {
             "vfs": "ram"
           }
         },
-        "clis": {
+        "tools": {
           "tool": {
-            "script": "tool.py",
+            "source": {
+              "script": "tool.py"
+            },
             "machine": "in_process",
             "runtime": "monty",
             "config": {
@@ -334,17 +337,18 @@
       }
     },
     {
-      "name": "clis entry: the cli form takes a file reference",
+      "name": "tools entry: the cli form takes a file reference",
       "config": {
         "mounts": {
           "/d": {
             "vfs": "ram"
           }
         },
-        "clis": {
+        "tools": {
           "tally": {
-            "cli": "./cli/tally.py:TALLY",
-            "machine": "in_process",
+            "source": {
+              "cli": "./cli/tally.py:TALLY"
+            },
             "config": {
               "unit": "kg"
             }
@@ -353,17 +357,18 @@
       }
     },
     {
-      "name": "clis entry: the cli form takes a module reference",
+      "name": "tools entry: the cli form takes a module reference",
       "config": {
         "mounts": {
           "/d": {
             "vfs": "ram"
           }
         },
-        "clis": {
+        "tools": {
           "jira": {
-            "cli": "my_clis:JIRA",
-            "machine": "in_process"
+            "source": {
+              "cli": "my_clis:JIRA"
+            }
           }
         }
       }
@@ -391,6 +396,49 @@
         },
         "route_policy": {
           "script": "route.py"
+        }
+      }
+    },
+    {
+      "name": "tools entry: sources and exposure settings",
+      "config": {
+        "mounts": {},
+        "machines": {
+          "sandbox": {
+            "provider": "docker",
+            "image": "alpine"
+          }
+        },
+        "tools": {
+          "orders": {
+            "source": {
+              "mcp": "https://example.com/mcp"
+            },
+            "expose": {
+              "cli": "shop",
+              "mcp": true,
+              "code_mode": false
+            }
+          },
+          "weather": {
+            "source": {
+              "openapi": "https://example.com/openapi.json"
+            },
+            "expose": {
+              "cli": false
+            }
+          },
+          "actions": {
+            "source": {
+              "functions": "actions.py"
+            }
+          },
+          "reports": {
+            "source": {
+              "program": "/usr/bin/reports"
+            },
+            "machine": "sandbox"
+          }
         }
       }
     }

@@ -14,6 +14,7 @@
 
 import asyncio
 from dataclasses import asdict
+from io import BytesIO
 from types import SimpleNamespace
 
 import pytest
@@ -24,6 +25,7 @@ from mirage.cache.file.config import CacheConfig
 from mirage.commands.builtin.utils.limit import run_with_timeout
 from mirage.commands.cli.builtin.ast_grep import AST_GREP
 from mirage.commands.cli.types import CLI, CLIHandler
+from mirage.commands.cli.walk import reaches_service
 from mirage.commands.config import Context, command
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.parser import parse_command
@@ -35,6 +37,7 @@ from mirage.rs.errors import StreamRefusal
 from mirage.runtime import table
 from mirage.runtime.language import LanguageRuntime
 from mirage.runtime.python.base import PythonRuntime
+from mirage.runtime.python.monty import MontyRuntime
 from mirage.runtime.types import Program, RunAnswer, RunResult, ScriptSource
 from mirage.shell.variable import VarAttr
 from mirage.types import MountMode, PathSpec
@@ -46,13 +49,13 @@ from mirage.workspace.cli.types import CLIInstall
 from mirage.workspace.executor.command.cli import (
     CLIContext,
     handle_cli,
-    reaches_service,
 )
 from mirage.workspace.executor.command.flags import option_error, parse_flags
 from mirage.workspace.mount.mount import MountEntry
 from mirage.workspace.node import command_dispatch
 from mirage.workspace.session import SessionState
 from mirage.workspace.session.state import seed_var, set_attr
+from tests.fixtures.machine import ScriptedMachine, failed, ok, on
 
 
 class TokenConfig(BaseModel):
@@ -459,6 +462,102 @@ def script_install(
         runtime=runtime,
     )
     return CLIInstall(name="pager", cli=spec, config=config)
+
+
+@pytest.mark.asyncio
+async def test_program_cli_runs_argv_on_its_own_machine() -> None:
+    box = ScriptedMachine("sandbox", lambda line, data: ok(data or b"done\n"))
+    box.captures = ()
+    ws = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines={"monty": MontyRuntime(), **on(box)["machines"]},
+    )
+    try:
+        spec = CLI(
+            spec=CommandSpec(name="reports"),
+            program="/usr/bin/reports",
+            machine="sandbox",
+        )
+        ws.register_cli("private", spec)
+        await ws.register_tools(
+            {
+                "sales": {
+                    "source": {"program": "/usr/bin/reports"},
+                    "machine": "sandbox",
+                    "expose": {"code_mode": True, "mcp": True},
+                }
+            }
+        )
+        assert set(ws.tools.mcp) == {"mcp__sales__sales"}
+        assert reaches_service(spec)
+        said = await ws.shell(
+            "printf input | sales --help 'two words' '; false' -- '*'"
+        )
+        assert (said.exit_code, said.stdout) == (0, b"input")
+        assert box.lines == [
+            "/usr/bin/reports --help 'two words' '; false' -- '*'"
+        ]
+        blocked = await ws.session(
+            "blocked", profile={"commands": {"sales": "deny"}}
+        )
+        assert (await blocked.shell("sales denied")).exit_code == 126
+        reply = await ws.tools.mcp["mcp__sales__sales"].execute(
+            {"args": ["--month", "March 2026"]}
+        )
+        assert not reply.is_error and reply.text == "done"
+        assert len(box.lines) == 2
+        assert box.lines[-1] == "/usr/bin/reports --month 'March 2026'"
+        called = await ws.tools.code_execute(
+            "monty",
+            'print((await tool_search(query="private"))["tools"])\n'
+            'print((await mcp__sales__sales(args=["--year", "2026"]))'
+            '["content"][0]["text"])',
+        )
+        assert called.text == "[]\ndone\n"
+        assert box.lines[-1] == "/usr/bin/reports --year 2026"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_program_snapshot_preserves_the_exact_machine() -> None:
+    cli = CLI(
+        spec=CommandSpec(name="reports"),
+        program="/opt/report",
+        machine="sandbox",
+    )
+    ws = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.EXEC,
+        clis={"reports": (cli, None), "yearly": (cli, None, True)},
+    )
+    tar = BytesIO()
+    try:
+        assert not ws.clis()["reports"].code_mode
+        await ws.snapshot(tar)
+    finally:
+        await ws.close()
+    other = ScriptedMachine("other", lambda line, data: ok())
+    box = ScriptedMachine(
+        "sandbox", lambda line, data: failed(b"missing\n", 7)
+    )
+    for machine in (other, box):
+        tar.seek(0)
+        loaded = await Workspace.load(tar, **on(machine))
+        try:
+            assert not loaded.clis()["reports"].code_mode
+            assert loaded.clis()["yearly"].code_mode
+            result = await loaded.shell("reports --check")
+            if machine is other:
+                assert result.exit_code == 127
+                assert b"sandbox" in result.stderr
+                assert other.lines == []
+            else:
+                assert (result.exit_code, result.stderr) == (7, b"missing\n")
+                assert box.lines == ["/opt/report --check"]
+        finally:
+            await loaded.close()
 
 
 @pytest.mark.asyncio

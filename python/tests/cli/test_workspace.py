@@ -51,19 +51,16 @@ mounts:
     vfs: my_pkg.backends:WikiVFS
   /ram:
     vfs: ram
-clis:
+tools:
   tally:
-    cli: ../tools/tally.py:TALLY
+    source: {cli: ../tools/tally.py:TALLY}
     machine: in_process
   local:
-    cli: openapi
-    config: {spec: ./specs/api.yaml}
+    source: {openapi: ./specs/api.yaml}
   pinned:
-    cli: openapi
-    config: {spec: /etc/api.yaml}
+    source: {openapi: /etc/api.yaml}
   remote:
-    cli: openapi
-    config: {spec: "https://api.example.com/openapi.json"}
+    source: {openapi: "https://api.example.com/openapi.json"}
 """
 
 
@@ -93,11 +90,11 @@ def test_a_load_override_rebases_relative_code_refs_onto_its_dir(
     # not a reference at all: both pass through untouched.
     assert mounts["/pkg"]["vfs"] == "my_pkg.backends:WikiVFS"
     assert mounts["/ram"]["vfs"] == "ram"
-    assert resolved["clis"]["tally"]["cli"] == (
+    assert resolved["tools"]["tally"]["source"]["cli"] == (
         f"{deploy}/../tools/tally.py:TALLY"
     )
     specs = {
-        name: resolved["clis"][name]["config"]["spec"]
+        name: resolved["tools"][name]["source"]["openapi"]
         for name in ("local", "pinned", "remote")
     }
     assert specs == {
@@ -173,6 +170,85 @@ def fake(monkeypatch):
 
 def _invoke(*args: str):
     return CliRunner().invoke(workspace_cli.app, list(args))
+
+
+def test_register_tools_rebases_paths_and_interpolates_env(
+    fake, tmp_path, monkeypatch
+):
+    path = tmp_path / "tools.yaml"
+    path.write_text(
+        "tools:\n"
+        "  orders:\n"
+        "    source: {functions: ./orders.py}\n"
+        "    expose: {cli: shop, mcp: true, code_mode: false}\n"
+        "  catalog:\n"
+        "    source: {openapi: ./spec.yaml}\n"
+        "    config: {base_url: '${MIRAGE_CATALOG_URL}'}\n"
+    )
+    monkeypatch.setenv("MIRAGE_CATALOG_URL", "https://example.com")
+    fake.answer = httpx.Response(204)
+    result = _invoke("register-tools", str(path), "-w", "a/b")
+    assert (result.exit_code, result.output) == (0, "")
+    (request,) = fake.calls
+    assert request[:2] == ("POST", "/v1/workspaces/a%2Fb/tools")
+    assert request[2]["json"] == {
+        "tools": {
+            "orders": {
+                "source": {"functions": str(tmp_path.resolve() / "orders.py")},
+                "expose": {"cli": "shop", "mcp": True, "code_mode": False},
+            },
+            "catalog": {
+                "source": {"openapi": str(tmp_path.resolve() / "spec.yaml")},
+                "config": {"base_url": "https://example.com"},
+            },
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    "text, message",
+    [
+        ("mounts: {}", "tools mapping"),
+        ("tools: []", "tools mapping"),
+        ("tools: {}", "tools mapping"),
+        ("tools: {git: {source: {cli: git}}}\nmounts: {}", "tools mapping"),
+        (
+            "tools: {api: {source: {mcp: '${MIRAGE_UNSET_URL}'}}}",
+            "MIRAGE_UNSET_URL",
+        ),
+    ],
+)
+def test_register_tools_refuses_invalid_files_before_posting(
+    fake, tmp_path, monkeypatch, text, message
+):
+    path = tmp_path / "tools.yaml"
+    path.write_text(text)
+    monkeypatch.delenv("MIRAGE_UNSET_URL", raising=False)
+    result = _invoke("register-tools", str(path), "-w", "demo")
+    assert result.exit_code == 2
+    assert message in result.output
+    assert not fake.calls
+
+
+def test_register_tools_reports_the_current_workspaces_refusal(
+    fake, tmp_path, monkeypatch
+):
+    path = tmp_path / "tools.json"
+    path.write_text('{"tools":{"git":{"source":{"cli":"git"}}}}')
+    monkeypatch.setenv("MIRAGE_WORKSPACE", "demo")
+    fake.answer = httpx.Response(
+        400,
+        json={
+            "error": {
+                "code": "invalid_request",
+                "message": "already installed",
+            }
+        },
+    )
+    result = _invoke("register-tools", str(path))
+    assert result.exit_code == 2
+    assert "already installed" in result.output
+    assert fake.calls[0][:2] == ("POST", "/v1/workspaces/demo/tools")
 
 
 @pytest.mark.parametrize("existing", [False, True])

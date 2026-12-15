@@ -81,6 +81,26 @@ def test_handlers_require_a_callable_for_non_script_clis():
         CLI(CommandSpec(name="gws"), handlers={"": CLIHandler()})
 
 
+def test_program_requires_a_machine_and_exclusive_ownership() -> None:
+    spec = CommandSpec(name="reports")
+    for machine in ("in_process", "host", ""):
+        with pytest.raises(ValueError, match="needs a named machine"):
+            CLI(spec, program="reports", machine=machine)
+    with pytest.raises(ValueError, match="needs an executable"):
+        CLI(spec, program="", machine="box")
+    with pytest.raises(ValueError, match="serves the whole CLI"):
+        CLI(
+            spec, program="reports", machine="box", script=ScriptSource("pass")
+        )
+    with pytest.raises(ValueError, match="serves the whole CLI"):
+        CLI(
+            spec,
+            program="reports",
+            machine="box",
+            handlers={"": CLIHandler(_verb)},
+        )
+
+
 def test_script_root_owns_its_argv_without_a_grammar():
     cli = CLI(CommandSpec(name="pager"), script=ScriptSource("print('hi')"))
     assert cli.handlers[""].fn is None

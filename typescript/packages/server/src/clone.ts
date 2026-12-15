@@ -40,36 +40,46 @@ export interface OverrideShape {
   >
   /** `secrets:` declarations for the restored env pointers. */
   secrets?: SecretEntries
-  /** CLI entries as a config writes them, whose `config` replaces one saved redacted. */
-  clis?: Record<string, { cli?: string; machine?: string; config: Record<string, unknown> }>
+  /** Tool registrations supplying replacement settings for the saved installs. */
+  tools?: Record<
+    string,
+    {
+      source?: Record<string, unknown>
+      expose?: Record<string, unknown>
+      config?: Record<string, unknown>
+    }
+  >
   /** The time the new workspace's clock starts at, in place of the recorded one. */
   system_time?: string
 }
 
-/**
- * The configs an override gives CLIs, by name, in place of the ones the
- * source saved with their secrets redacted. Shared by the clone and load
- * entry points, whose `override` takes `clis` entries as a config writes
- * them (`{cli, machine, config}`); the CLI itself is the source's, so only
- * `config` is read. A pointer in it is read by the restore, which knows
- * whether the CLI is a script. Throws when an entry carries no `config`
- * mapping. Mirrors Python's `override_clis`.
- */
+/** Restore redacted tool settings without replacing the saved handlers. */
 export function overrideClis(override: OverrideShape | null | undefined): CLIOverrides {
-  const value: unknown = override?.clis
-  if (value === undefined || value === null) return {}
-  if (
-    !isPlainObject(value) ||
-    !Object.values(value).every((entry) => isPlainObject(entry) && isPlainObject(entry.config))
-  ) {
-    throw new Error("override clis entries need a config, as a config's clis do")
+  const tools: unknown = override?.tools
+  if (tools == null) return {}
+  if (!isPlainObject(tools)) throw new Error('override tools must be a mapping')
+  const out: Record<string, Record<string, unknown>> = Object.create(null) as Record<
+    string,
+    Record<string, unknown>
+  >
+  for (const [name, entry] of Object.entries(tools)) {
+    if (
+      !isPlainObject(entry) ||
+      (!('config' in entry) && !('source' in entry)) ||
+      (entry.config !== undefined && !isPlainObject(entry.config))
+    )
+      throw new Error('override tools entries need a config or source')
+    const { source = {}, expose = {} } = entry
+    if (!isPlainObject(source) || !isPlainObject(expose))
+      throw new Error('override tool source and expose must be mappings')
+    const key = typeof expose.cli === 'string' ? expose.cli : name
+    const config: Record<string, unknown> = { ...entry.config }
+    if ('mcp' in source) config.url = source.mcp
+    if ('openapi' in source) config.spec = source.openapi
+    if (Object.hasOwn(out, key)) throw new Error(`duplicate registration name: '${key}'`)
+    out[key] = config
   }
-  return Object.fromEntries(
-    Object.entries(value).map(([name, entry]) => [
-      name,
-      (entry as { config: Record<string, unknown> }).config,
-    ]),
-  )
+  return out
 }
 
 /**

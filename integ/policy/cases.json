@@ -261,7 +261,7 @@
   },
   {
    "id": "a_mount_rule_with_no_paths_holds_where_a_command_reads_into_its_mount",
-   "settings": {"mode": "write", "mounts": {"/private": {"vfs": "ram", "config": {}}}, "clis": {"git": {"cli": "git", "machine": "in_process"}}},
+   "settings": {"mode": "write", "mounts": {"/private": {"vfs": "ram", "config": {}}}, "tools": {"git": {"source": {"cli": "git"}}}},
    "steps": [
     {"op": "exec", "command": "export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.com GIT_COMMITTER_NAME=A GIT_COMMITTER_EMAIL=a@example.com && git init -q / && cd / && echo SECRET > private/s.txt && echo public > pub.txt && git add pub.txt private/s.txt && git commit -q -m c", "expect": {"value": {"exit_code": 0, "stdout": "", "stderr": "", "decision": null}}},
     {"op": "session", "id": "deny", "profile": {"cwd": "/", "mounts": {"/private": {"commands": {"git": {"decision": "deny", "reason": "private"}}}}}},
@@ -700,7 +700,7 @@
   },
   {
    "id": "a_path_word_names_the_path_the_line_reaches",
-   "settings": {"mode": "write", "mounts": {"/work": {"vfs": "ram", "config": {}}, "/secret": {"vfs": "ram", "config": {}}}, "machines": {"monty": {"provider": "in_process", "runtime": "monty"}}, "clis": {"git": {"cli": "git", "machine": "in_process"}, "pdfinfo": {"cli": "pdfinfo", "machine": "in_process"}, "office": {"cli": "office", "machine": "in_process"}}},
+   "settings": {"mode": "write", "mounts": {"/work": {"vfs": "ram", "config": {}}, "/secret": {"vfs": "ram", "config": {}}}, "machines": {"monty": {"provider": "in_process", "runtime": "monty"}}, "tools": {"git": {"source": {"cli": "git"}}, "pdfinfo": {"source": {"cli": "pdfinfo"}}, "office": {"source": {"cli": "office"}}}},
    "steps": [
     {"op": "exec", "command": "mkdir -p /work/sub && echo s > /secret/p.txt && ln -s /secret/p.txt /work/sub/l.txt", "expect": {"value": {"exit_code": 0, "stdout": "", "stderr": "", "decision": null}}},
     {"op": "session", "id": "agent", "profile": {"policy": {"pre_command": [{"script": {"source": "def pre_command(ctx):\n    if ctx['command'] in ('cd', 'mkdir', 'echo', 'ln'):\n        return None\n    named = [w['text'] + ' ' + str(w['option']) + ' ' + w['path'] for w in ctx['words'] if w['path']]\n    return {'kind': 'deny', 'reason': ', '.join(named) + ' | ' + ' '.join(ctx['paths'])}\n", "language": "python"}, "runtime": "monty"}]}}},
@@ -1097,7 +1097,7 @@
   },
   {
    "id": "an_env_filled_option_counts_against_only_these_options",
-   "settings": {"mode": "write", "mounts": {"/data": {"vfs": "ram", "config": {}}}, "clis": {"git": {"cli": "git", "machine": "in_process"}}},
+   "settings": {"mode": "write", "mounts": {"/data": {"vfs": "ram", "config": {}}}, "tools": {"git": {"source": {"cli": "git"}}}},
    "steps": [
     {"op": "exec", "command": "cd /data && git init -q .", "expect": {"value": {"exit_code": 0}}},
     {"op": "session", "id": "plain", "profile": {"cwd": "/data", "commands": {"*": "allow", "git": {"-*": "deny"}}}},
@@ -1112,7 +1112,7 @@
   },
   {
    "id": "a_rule_on_a_subcommand_names_an_option_its_parent_reads",
-   "settings": {"mode": "write", "mounts": {"/data": {"vfs": "ram", "config": {}}}, "clis": {"git": {"cli": "git", "machine": "in_process"}}},
+   "settings": {"mode": "write", "mounts": {"/data": {"vfs": "ram", "config": {}}}, "tools": {"git": {"source": {"cli": "git"}}}},
    "steps": [
     {"op": "exec", "command": "cd /data && git init -q .", "expect": {"value": {"exit_code": 0}}},
     {"op": "session", "id": "plain", "profile": {"cwd": "/data", "commands": {"*": "allow", "git": {"status": {"-C": {"decision": "deny", "reason": "no -C on status"}}}}}},
@@ -1123,7 +1123,7 @@
   },
   {
    "id": "a_cli_tree_reads_options_beside_subcommands",
-   "settings": {"mode": "write", "mounts": {"/data": {"vfs": "ram", "config": {}}}, "clis": {"gh": {"cli": "gh", "machine": "in_process", "config": {"token": "t"}}, "git": {"cli": "git", "machine": "in_process"}}},
+   "settings": {"mode": "write", "mounts": {"/data": {"vfs": "ram", "config": {}}}, "tools": {"gh": {"source": {"cli": "gh"}, "config": {"token": "t"}}, "git": {"source": {"cli": "git"}}}},
    "steps": [
     {"op": "session", "id": "agent", "profile": {"commands": {"gh": {"pr": {"merge": {"--admin": "deny"}, "close": "deny", "reopen": "deny", "list": {"--state": "deny"}}, "issue": {"list": {"--state": "deny"}}}, "git": {"add": {"--force": "deny"}, "status": "deny"}}}},
     {"op": "exec", "session": "agent", "command": "gh pr merge 5 --squash --admin", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "gh: Permission denied\n", "decision": "gh pr merge --admin is not allowed", "matched": {"command": ["gh", "pr", "merge"], "flags": ["--admin"], "keys": []}}}},
@@ -1147,7 +1147,7 @@
   },
   {
    "id": "a_cli_write_option_counts_when_abbreviated",
-   "settings": {"mode": "write", "mounts": {"/data": {"vfs": "ram", "config": {}}}, "machines": {"monty": {"provider": "in_process", "runtime": "monty"}}, "clis": {"himalaya": {"cli": "himalaya", "machine": "in_process", "config": {"imap_host": "127.0.0.1", "smtp_host": "127.0.0.1", "username": "u", "password": "p"}}}},
+   "settings": {"mode": "write", "mounts": {"/data": {"vfs": "ram", "config": {}}}, "machines": {"monty": {"provider": "in_process", "runtime": "monty"}}, "tools": {"himalaya": {"source": {"cli": "himalaya"}, "config": {"imap_host": "127.0.0.1", "smtp_host": "127.0.0.1", "username": "u", "password": "p"}}}},
    "steps": [
     {"op": "session", "id": "agent", "profile": {"policy": {"pre_command": [{"runtime": "monty", "script": {"language": "python", "source": "def pre_command(ctx):\n    if ctx['write']:\n        return {'kind': 'deny', 'reason': 'read only'}\n"}}]}}},
     {"op": "exec", "session": "agent", "command": "himalaya message read 1 --seen", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "himalaya: Permission denied\n", "decision": "read only", "matched": null}}},
@@ -1157,7 +1157,7 @@
   },
   {
    "id": "a_tree_its_command_cannot_read_is_refused_at_session_creation",
-   "settings": {"mode": "write", "mounts": {"/data": {"vfs": "ram", "config": {}}}, "clis": {"git": {"cli": "git", "machine": "in_process"}}},
+   "settings": {"mode": "write", "mounts": {"/data": {"vfs": "ram", "config": {}}}, "tools": {"git": {"source": {"cli": "git"}}}},
    "steps": [
     {"op": "session", "id": "unknown", "profile": {"commands": {"rm": {"--no-such-flag": "deny"}}}, "expect": {"error": "commands.rm.--no-such-flag: no option --no-such-flag"}},
     {"op": "session", "id": "prefix", "profile": {"commands": {"rm": {"--rec": "deny"}}}, "expect": {"error": "commands.rm.--rec: no option --rec"}},

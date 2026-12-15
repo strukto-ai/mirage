@@ -476,3 +476,8 @@ Unavailable in this runtime.
 
 Files written outside the mounts stay in memory and are lost when the run
 ends.
+
+`asyncio.run()` raises `RuntimeError`, since Pyodide's event loop cannot
+block inside a run. A [functions file](/home/setup/cli/new#function-files)
+runs an `async def` through it, so on a Pyodide machine its functions are
+written as `def`.

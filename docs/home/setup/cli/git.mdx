@@ -22,24 +22,19 @@ Register it on `ws`.
 <Tabs>
   <Tab title="YAML" icon="file-code">
     ```yaml workspace.yaml
-    clis:
+    tools:
       git:
-        cli: git
-        machine: in_process
+        source: {cli: git}
     ```
   </Tab>
   <Tab title="Python" icon="/images/python-logo.svg">
     ```python
-    from mirage.commands.cli.builtin.git import GIT
-
-    ws.register_cli("git", GIT)
+    await ws.register_tools({"git": {"source": {"cli": "git"}}})
     ```
   </Tab>
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
     ```typescript
-    import { GIT } from '@struktoai/mirage-node'
-
-    ws.registerCli('git', GIT)
+    await ws.registerTools({ git: { source: { cli: 'git' } } })
     ```
   </Tab>
 </Tabs>

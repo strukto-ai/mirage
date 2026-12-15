@@ -12,3 +12,9 @@ export const HISTORY_SECONDS = 3600
 
 /** What a line a cancel or an abort stopped ends with: an interrupt, as a shell's line ends on ^C. */
 export const LINE_STOP_SIGNAL = 2
+
+/**
+ * How deep processes nest: a child a program spawns, or a function call it
+ * makes, deeper than this is refused.
+ */
+export const PROCESS_DEPTH_LIMIT = 16

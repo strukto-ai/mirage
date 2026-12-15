@@ -37,7 +37,7 @@ from mirage.server.io_serde import (
     explanation_to_dict,
     io_result_to_dict,
 )
-from mirage.server.mcp.server import TOOLS
+from mirage.server.mcp.server import TOOLS, listed_tools
 from mirage.server.rpc.constants import (
     RPC_INTERNAL_ERROR,
     RPC_INVALID_PARAMS,
@@ -459,12 +459,10 @@ class MirageRpcServer:
         )
 
     async def _tools_list(self, params: Params) -> JsonValue:
-        names = await self._ops.offered()
         return {
             "tools": [
                 tool.model_dump(mode="json", by_alias=True, exclude_none=True)
-                for tool in TOOLS
-                if tool.name in names
+                for tool in await listed_tools(self._ops)
             ]
         }
 

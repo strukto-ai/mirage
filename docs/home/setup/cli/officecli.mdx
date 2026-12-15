@@ -27,24 +27,19 @@ Register it on `ws`.
 <Tabs>
   <Tab title="YAML" icon="file-code">
     ```yaml workspace.yaml
-    clis:
+    tools:
       officecli:
-        cli: officecli
-        machine: in_process
+        source: {cli: officecli}
     ```
   </Tab>
   <Tab title="Python" icon="/images/python-logo.svg">
     ```python
-    from mirage.commands.cli.builtin.office import OFFICECLI
-
-    ws.register_cli("officecli", OFFICECLI)
+    await ws.register_tools({"officecli": {"source": {"cli": "officecli"}}})
     ```
   </Tab>
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
     ```typescript
-    import { OFFICECLI } from '@struktoai/mirage-node'
-
-    ws.registerCli('officecli', OFFICECLI)
+    await ws.registerTools({ officecli: { source: { cli: 'officecli' } } })
     ```
   </Tab>
 </Tabs>
