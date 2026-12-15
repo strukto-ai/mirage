@@ -2,67 +2,16 @@ import re
 
 import pytest
 
-from mirage.commands.builtin import grep_pushdown
-from mirage.commands.builtin.constants import PatternType
-from mirage.rs.regex import LineRegex
+from mirage.commands.builtin.generic.grep import parse_flags
+from mirage.commands.builtin.grep_pushdown import compiled_hints, search_terms
+from mirage.commands.builtin.grep_stream import open_grep, stream_config
+from mirage.commands.spec import SPECS
+from mirage.commands.spec.flag_view import FlagView
 
 
-def test_classify_pattern_newline_list_is_regex():
-    assert (
-        grep_pushdown.classify_pattern("foo\nbar", False) == PatternType.REGEX
-    )
-    assert (
-        grep_pushdown.classify_pattern("foo\nbar", True) == PatternType.REGEX
-    )
-    assert (
-        grep_pushdown.classify_pattern("foo bar", False) == PatternType.SIMPLE
-    )
-
-
-@pytest.mark.parametrize(
-    "pattern,fixed,expected",
-    [
-        ("abc", False, True),
-        ("a-b_c.d", False, False),
-        ("plain text", False, True),
-        ("a.b", False, False),
-        ("a*b", False, False),
-        ("^start", False, False),
-        ("a.b", True, True),
-        ("a\nb", False, False),
-        ("a\nb", True, True),
-    ],
-)
-def test_is_literal_pattern(pattern, fixed, expected):
-    assert grep_pushdown.is_literal_pattern(pattern, fixed) is expected
-
-
-@pytest.mark.parametrize(
-    "pattern, fixed, whole_word, line_regexp, expected",
-    [
-        ("import", False, True, False, ["import"]),
-        ("import", False, False, True, ["import"]),
-        ("import", False, False, False, None),
-        ("ada\nbob", False, True, False, ["ada", "bob"]),
-        ("ada\nada", True, True, False, ["ada"]),
-        ("ada\n", False, True, False, None),
-        ("ada\nb.b", False, True, False, None),
-        ("ada\nb.b", True, True, False, ["ada", "b.b"]),
-        (None, False, True, False, None),
-    ],
-)
-def test_whole_word_literals_union_only_complete_alternatives(
-    pattern, fixed, whole_word, line_regexp, expected
-):
-    # A pattern list narrows by one search per alternative, so every
-    # alternative must be a whole-word literal; an empty one matches every
-    # line, and -x is a whole-line, hence whole-word, match.
-    assert (
-        grep_pushdown.whole_word_literals(
-            pattern, fixed, whole_word, line_regexp
-        )
-        == expected
-    )
+def test_short_alternative_prevents_filtering() -> None:
+    assert search_terms((b"long", b"ab")) is None
+    assert search_terms((b"long", b"abc")) == ("long", "abc")
 
 
 @pytest.mark.parametrize(
@@ -84,23 +33,22 @@ def test_whole_word_literals_union_only_complete_alternatives(
         ("tie", re.I | re.ASCII, True, True, (("tie",), True)),
     ],
 )
-def test_search_terms_ask_words_or_the_text_every_match_holds(
-    pattern, flags, w, i, expected
-):
-    # Whole-word literals go as words; any other pattern as the needles
-    # every match holds, never shorter than three characters. Under -i a
-    # needle or word with i, s or k is dropped when case folds by Unicode:
-    # the long s folds to s, and Turkish backends need not pair I with i.
-    # A mount's folding of a non-ASCII literal is not trusted.
-    matcher = LineRegex(
-        pattern.split("\n"),
-        "extended",
-        ignore_case=i,
-        utf8=not flags & re.ASCII,
+def test_legacy_hints_only_include_safe_terms(pattern, flags, w, i, expected):
+    view = FlagView(
+        dict(extended_regexp=True, word_regexp=w, ignore_case=i),
+        spec=SPECS["grep"],
     )
-    assert (
-        grep_pushdown.search_terms(
-            pattern, matcher.needles, matcher.unicode_folds, False, w, False, i
-        )
-        == expected
+    config = stream_config(
+        parse_flags(view, False),
+        pattern,
+        not flags & re.ASCII,
+        lookup="legacy",
     )
+    stream, _ = open_grep(config)
+    try:
+        hint = compiled_hints(stream).legacy
+        assert (
+            None if hint is None else (hint.texts, hint.whole_word)
+        ) == expected
+    finally:
+        stream.close()

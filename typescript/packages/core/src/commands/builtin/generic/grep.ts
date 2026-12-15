@@ -37,6 +37,7 @@ import {
 } from '../../../types.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
 import { matcherSyntax, patternWarnings, resolvePattern } from '../grep_pattern.ts'
+import { compiledHints, type SearchBinding } from '../grep_pushdown.ts'
 import { exitCodeFor } from '../grep_scan.ts'
 import { BINARY_EXTENSIONS, getExtension } from '../../../utils/filetype.ts'
 import { nameEnd, type GrepFlags } from '../grep_binary.ts'
@@ -256,10 +257,12 @@ export async function grepGeneric(
   stat: StatFn,
   readdir: ReaddirFn,
   stream: ReadStreamFn,
-  refusedOperands: ReadonlySet<string> = new Set(),
+  binding?: SearchBinding,
 ): Promise<CommandFnResult> {
-  stat = stdinStat(stat)
-  const operandStream = stdinStream(stream, ctx.stdin)
+  // Pattern files use the ordinary reader. Only file reads change after
+  // compilation, so all '-' operands keep the same stdin cursor.
+  let read = stream
+  const operandStream = stdinStream((path) => read(path), ctx.stdin)
   stream = (path) => chunks(operandStream(path), ctx.signal)
   const fl = new FlagView(ctx.flags, specOf('grep'))
   // GNU refuses a bad option value in its option loop, before it looks for a
@@ -283,12 +286,15 @@ export async function grepGeneric(
     ]
   if (resolution.neverMatch) f.fixedString = false
   const utf8 = utf8Locale(ctx.env)
-  // mirage-rs compiles the list once for every input.
+  const lookup =
+    binding !== undefined && !f.invert && !resolution.neverMatch && fl.asPaths('file').length === 0
+      ? binding.lookup
+      : 'none'
   let searcher: OpenStream
   let warning: Uint8Array
   try {
     const [opened, warnings] = await openGrep(
-      streamConfig(f, resolution.neverMatch ? null : resolution.pattern, utf8),
+      streamConfig(f, resolution.neverMatch ? null : resolution.pattern, utf8, lookup),
     )
     searcher = opened
     warning = fl.asBool('unix_byte_offsets')
@@ -298,6 +304,24 @@ export async function grepGeneric(
     if (!(error instanceof UsageError)) throw error
     return [null, new IOResult({ exitCode: 2, stderr: ENC.encode(error.message + '\n') })]
   }
+  let refusedOperands: ReadonlySet<string> = new Set()
+  if (binding !== undefined) {
+    try {
+      const inputs = await binding.inputs(
+        f,
+        lookup !== 'none' ? compiledHints(searcher) : null,
+        lookup !== 'none' && f.fixedString && !f.ignoreCase ? resolution.pattern : null,
+      )
+      read = inputs.read
+      readdir = inputs.readdir
+      stat = inputs.stat
+      refusedOperands = inputs.refusedOperands
+    } catch (error) {
+      searcher.close()
+      throw error
+    }
+  }
+  stat = stdinStat(stat)
   // -m over a file leaves standard input past its last selected line, so a
   // stdin operand gives back the rest of the descriptor.
   const shared =

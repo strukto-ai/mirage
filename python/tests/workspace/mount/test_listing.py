@@ -30,9 +30,6 @@ from mirage.workspace.mount.listing import (
     index_key,
     keep_listing,
     keep_tree,
-    stored_listing,
-    stored_stat,
-    stored_tree,
 )
 
 
@@ -367,15 +364,15 @@ async def test_a_kept_listing_names_its_seeds_and_leaves_a_view_partial():
         dirs, seeds={"d": [FileStat(name="in.txt", type=FileType.FILE)]}
     )
     assert await keep_listing(index, "/m", seeded) == ["/m/d", "/m/v.txt"]
-    assert await stored_listing(index, "/m/d") == ["/m/d/in.txt"]
-    assert (await stored_stat(index, "/m/d/in.txt")).name == "in.txt"
+    assert await index.stored_listing("/m/d") == ["/m/d/in.txt"]
+    assert (await index.stored_stat("/m/d/in.txt")).name == "in.txt"
     with pytest.raises(FileNotFoundError):
-        await stored_stat(index, "/m/nope")
+        await index.stored_stat("/m/nope")
     view = DirListing([dirs[1]], partial=True)
     await keep_listing(index, "/p", view)
-    assert await stored_listing(index, "/p") is None
+    assert await index.stored_listing("/p") is None
     assert (await entry_at(index, "/p/v.txt", None)).name == "v.txt"
-    assert await stored_stat(index, "/p/other") is None
+    assert await index.stored_stat("/p/other") is None
 
 
 def test_an_index_key_is_the_virtual_path_and_a_glob_keys_its_directory():
@@ -397,12 +394,12 @@ async def test_a_window_proves_nothing_absent_and_answers_no_glob():
     index = RAMIndexCacheStore()
     day = FileStat(name="d3", type=FileType.DIRECTORY)
     await keep_listing(index, "/w", DirListing([day], window=True))
-    assert await stored_listing(index, "/w") == ["/w/d3"]
-    assert await stored_listing(index, "/w", glob=True) is None
-    assert await stored_stat(index, "/w/d1") is None
+    assert await index.stored_listing("/w") == ["/w/d3"]
+    assert await index.stored_listing("/w", glob=True) is None
+    assert await index.stored_stat("/w/d1") is None
     assert await beyond_window(index, "/w/d1")
     assert not await beyond_window(index, "/w/d3")
-    assert await stored_tree(index, "/w") is None
+    assert await index.stored_tree("/w") is None
 
 
 @pytest.mark.asyncio
@@ -418,9 +415,9 @@ async def test_a_tree_read_leaves_a_live_listing_alone():
         "e": FileStat(name="e", type=FileType.DIRECTORY),
     }
     await keep_tree(index, "/m", tree)
-    assert await stored_listing(index, "/m/d") == ["/m/d/new.txt"]
-    assert await stored_listing(index, "/m") == ["/m/d", "/m/e"]
-    assert await stored_listing(index, "/m/e") == []
+    assert await index.stored_listing("/m/d") == ["/m/d/new.txt"]
+    assert await index.stored_listing("/m") == ["/m/d", "/m/e"]
+    assert await index.stored_listing("/m/e") == []
 
 
 class Days(BaseVFS):

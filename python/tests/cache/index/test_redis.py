@@ -191,6 +191,9 @@ READS = {
     "entries",
     "listed_this_command",
     "holds_subtree",
+    "stored_listing",
+    "stored_stat",
+    "stored_tree",
     "close",
 }
 

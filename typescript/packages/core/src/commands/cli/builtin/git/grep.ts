@@ -465,15 +465,7 @@ export async function grep(
   // one names is read whatever a search says.
   let misses: ((path: PathSpec) => Promise<boolean>) | null = null
   if (!sources[0]?.[0] && !cached && !flags.invert && flags.listing !== 'files_without_match') {
-    const texts = searchTerms(
-      null,
-      flags.needles === null ? null : [...flags.needles],
-      false,
-      false,
-      false,
-      false,
-      flags.ignoreCase,
-    )
+    const texts = searchTerms(flags.needles)
     const scopes: PathSpec[] = []
     const named = new Set<string>()
     for (const root of texts === null ? [] : (patternRoots(specs) ?? [''])) {
@@ -483,7 +475,7 @@ export async function grep(
     }
     if (texts !== null) {
       misses = await ruledOut(commandFiles(ctx, scopes), ctx, scopes, named, {
-        texts: texts[0],
+        texts,
         wholeWord: false,
         ignoreCase: flags.ignoreCase,
         lineOutput: false,

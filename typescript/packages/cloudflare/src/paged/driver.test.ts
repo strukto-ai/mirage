@@ -17,7 +17,7 @@ import {
   validateSyncBackings,
 } from '@struktoai/mirage-core/machine/sync/validation'
 import { checkMountSync } from '@struktoai/mirage-core/machine/sync/config'
-import { MountMode } from '@struktoai/mirage-core/types'
+import { MountMode, PathSpec } from '@struktoai/mirage-core/types'
 import { SqlVFS } from '@struktoai/mirage-core/vfs/sql/sql'
 import { SqlWorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/sql'
 import { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
@@ -72,6 +72,88 @@ afterEach(() => {
 })
 
 describe('the paged sql driver of a Durable Object', () => {
+  it('walks a file once across stats and a read until another mount or host writes', async () => {
+    const driver = await open(new ObjectStorage())
+    try {
+      const root = new SqlVFS(driver)
+      const folder = new SqlVFS(driver, { root: '/src' })
+      const path = PathSpec.fromStrPath('/src/f')
+      await root.mkdir(path.parent)
+      await root.write(path, new Uint8Array([1, 2]))
+      const query = vi.spyOn(driver, 'query')
+      expect((await root.stat(path)).size).toBe(2)
+      expect((await root.stat(path)).size).toBe(2)
+      expect(query).toHaveBeenCalledTimes(1)
+      expect(await root.read(path, undefined, 0, 2)).toEqual(new Uint8Array([1, 2]))
+      expect(query).toHaveBeenCalledTimes(2)
+
+      await folder.write(PathSpec.fromStrPath('/f'), new Uint8Array([3, 4, 5]))
+      expect((await root.stat(path)).size).toBe(3)
+      expect(() =>
+        driver.sql.exec(
+          'SELECT 1; UPDATE fs_inode SET size = 1 WHERE size = 3; SELECT * FROM missing',
+        ),
+      ).toThrow('no such table: missing')
+      expect((await root.stat(path)).size).toBe(1)
+      await driver.query(
+        'WITH files AS (SELECT ino FROM fs_dentry WHERE name = ?) ' +
+          'UPDATE fs_inode SET size = 2 WHERE ino IN files',
+        ['f'],
+      )
+      expect((await root.stat(path)).size).toBe(2)
+
+      driver.sql.exec("UPDATE fs_dentry SET name = 'moved' WHERE name = 'src'")
+      await expect(root.stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect((await root.stat(PathSpec.fromStrPath('/moved/f'))).size).toBe(2)
+    } finally {
+      await driver.close()
+    }
+  })
+
+  it('discards a walk that overlaps a write before the driver returns its rows', async () => {
+    const driver = await open(new ObjectStorage())
+    try {
+      const vfs = new SqlVFS(driver)
+      const path = PathSpec.fromStrPath('/f')
+      await vfs.write(path, new Uint8Array([1, 2]))
+      const query = driver.query.bind(driver)
+      vi.spyOn(driver, 'query').mockImplementationOnce((sql, params) => {
+        const rows = query(sql, params)
+        driver.sql.exec('UPDATE fs_inode SET size = 1 WHERE size = 2')
+        return rows
+      })
+      await vfs.stat(path)
+      expect((await vfs.stat(path)).size).toBe(1)
+    } finally {
+      await driver.close()
+    }
+  })
+
+  it('retires reads made inside a rolled-back transaction and before close', async () => {
+    const driver = await open(new ObjectStorage())
+    let inside = driver.readVersion
+    try {
+      driver.sql.exec('CREATE TABLE t (k INTEGER)')
+      const before = driver.readVersion
+      expect(() =>
+        driver.transactionSync(() => {
+          driver.sql.exec('INSERT INTO t VALUES (1)')
+          inside = driver.readVersion
+          expect(inside).toBeGreaterThan(before)
+          expect(driver.sql.exec('SELECT k FROM t').toArray()).toEqual([{ k: 1 }])
+          expect(driver.readVersion).toBe(inside)
+          throw new Error('undo')
+        }),
+      ).toThrow('undo')
+      expect(driver.readVersion).toBeGreaterThan(inside)
+      expect(await driver.query('SELECT k FROM t')).toEqual([])
+      inside = driver.readVersion
+    } finally {
+      await driver.close()
+    }
+    expect(driver.readVersion).toBeGreaterThan(inside)
+  })
+
   it('keeps what was flushed across a reopen, and nothing written after', async () => {
     const storage = new ObjectStorage()
     const first = await open(storage)

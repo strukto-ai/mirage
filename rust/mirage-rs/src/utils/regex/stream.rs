@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-use super::parse::{self, Ast, Dialect};
+use super::parse::{self, Dialect};
 use super::posix::{self, Posix, Spans, Tally, Walk};
-use super::{EXCEEDED, Options as GrepOptions, Regex, STEPS, Step, Syntax};
+use super::{EXCEEDED, Lookup, Options as GrepOptions, Regex, STEPS, Step, Syntax};
 use crate::{Stream, StreamError, constants::KEPT, parse_config};
 
 /// An offset that stands for a group with no part in the match.
@@ -157,18 +157,14 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
                 extents: true,
             };
             let dialect = if git { Dialect::Posix } else { Dialect::Grep };
-            let compiled =
-                Regex::compile_lines(&patterns, &options, dialect).map_err(StreamError::new)?;
-            let needles = match compiled.regex.perl_regular() {
-                Some(regular) => super::perl_needles(regular, ignore_case, utf8),
-                None => line_needles(&patterns, syntax, ignore_case, utf8, dialect),
-            };
+            let compiled = Regex::compile_lines(&patterns, &options, dialect, Lookup::Legacy)
+                .map_err(StreamError::new)?;
             Matcher::Lines {
                 regex: Box::new(compiled.regex),
                 git,
                 word,
                 warnings: compiled.warnings,
-                needles,
+                needles: compiled.needles,
             }
         }
     };
@@ -191,29 +187,6 @@ fn texts(needles: &Option<Vec<Vec<u8>>>) -> Option<Vec<String>> {
             .map(|needle| String::from_utf8_lossy(needle).into_owned())
             .collect()
     })
-}
-
-fn line_needles(
-    patterns: &[Vec<u8>],
-    syntax: Syntax,
-    ignore_case: bool,
-    utf8: bool,
-    dialect: Dialect,
-) -> Option<Vec<Vec<u8>>> {
-    if patterns.is_empty() {
-        return None;
-    }
-    let asts: Vec<Ast> = patterns
-        .iter()
-        .map(|pattern| match syntax {
-            Syntax::Fixed => Some(parse::literal(pattern, utf8)),
-            syntax => parse::parse(pattern, syntax == Syntax::Extended, utf8, dialect)
-                .ok()
-                .map(|parsed| parsed.ast),
-        })
-        .collect::<Option<_>>()?;
-    let refs: Vec<&Ast> = asts.iter().collect();
-    posix::needles(&refs, ignore_case, utf8)
 }
 
 fn put(out: &mut Vec<u8>, value: Option<usize>) {

@@ -256,7 +256,11 @@ def candidate_files(
     ignore_case: bool, count: int = 1, grouped: bool = False
 ) -> str:
     """SQLite candidate files, including matches split across two storage rows."""
-    body = "CAST(lower(b.data) AS BLOB)" if ignore_case else "b.data"
+
+    # Fold only the few bytes at each edge for a split match.
+    def folded(blob: str) -> str:
+        return f"CAST(lower({blob}) AS BLOB)" if ignore_case else blob
+
     # SQLite folds BLOBs as database-encoded text. Keep every populated
     # file when that encoding cannot represent ASCII as single bytes.
     binary = (
@@ -265,9 +269,9 @@ def candidate_files(
         else ""
     )
     # Group each alternative so SQLite's expression depth stays below 100.
-    literal = f"""(instr({body}, ?) > 0 OR
-       (length(b.data) = ? AND instr(substr({body}, ?), ?) > 0) OR
-       (b.chunk_index > 0 AND instr(substr({body}, 1, ?), ?) > 0))"""
+    literal = f"""(instr({folded("b.data")}, ?) > 0 OR
+       (length(b.data) = ? AND instr({folded("substr(b.data, ?)")}, ?) > 0) OR
+       (b.chunk_index > 0 AND instr({folded("substr(b.data, 1, ?)")}, ?) > 0))"""
     # Resolve the mount folder and query path in this snapshot. A NULL
     # relative path distinguishes a missing scope from an empty directory.
     tree = f"""WITH RECURSIVE scope(ino, rest) AS (

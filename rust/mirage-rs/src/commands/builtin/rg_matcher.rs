@@ -14,9 +14,9 @@ use regex_automata::util::look::Look;
 use regex_automata::util::prefilter::Prefilter;
 use regex_automata::util::primitives::{NonMaxUsize, StateID};
 use regex_automata::{Anchored, Input, MatchErrorKind, MatchKind, PatternID, Span};
-use serde::Serialize;
 
 use crate::utils::pcre::{self, Pcre};
+use crate::utils::regex::hints::SearchHints;
 
 use crate::StreamError;
 
@@ -136,13 +136,6 @@ impl Default for Options {
             dfa_size_limit: None,
         }
     }
-}
-
-#[derive(Serialize)]
-pub(crate) struct SearchHints {
-    texts: Vec<String>,
-    whole_word: bool,
-    ignore_case: bool,
 }
 
 pub(crate) struct Program {

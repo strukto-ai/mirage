@@ -14,7 +14,8 @@
 
 import { readFileSync } from 'node:fs'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { StreamModule } from '../../../rs/stream.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { type FileEntry, FileStat, FileType, Limit, type PathSpec } from '../../../types.ts'
 import { mountedPath, normalize } from '../../../utils/key_prefix.ts'
@@ -255,6 +256,26 @@ describe('grouped search through Workspace.shell', () => {
     }
   })
 
+  it.each([
+    ['grep', false],
+    ['rg', false],
+    ['grep', true],
+    ['rg', true],
+  ] as const)('shares one %s engine for lookup and matching (failure=%s)', async (name, fail) => {
+    const open = vi.spyOn(StreamModule.prototype, 'openSync')
+    try {
+      const db = new IndexedSQLiteVFS({ fail })
+      const [, , code] = await shell(db, CASES[name])
+      expect(code !== 0).toBe(fail)
+      expect(db.searches).toHaveLength(1)
+      const opened = open.mock.results.filter((_, i) => open.mock.calls[i]?.[0] === name)
+      expect(opened).toHaveLength(1)
+      expect(opened[0]).toMatchObject({ type: 'return', value: { live: false } })
+    } finally {
+      open.mockRestore()
+    }
+  })
+
   it.each(Object.entries(CASES))('%s matches the shell with one SELECT', async (name, command) => {
     const db = new IndexedSQLiteVFS({ wide: true })
     const ordinary = new SQLiteVFS({ wide: true })
@@ -397,6 +418,14 @@ describe('grouped search through Workspace.shell', () => {
     expect(db.searches).toEqual([['/db', [term], true, false]])
     expect(db.legacy).toEqual([hint])
     expect(db.reads).toEqual(reads)
+  })
+
+  it('never sends Unicode-only grep hints to the legacy index', async () => {
+    const db = new IndexedSQLiteVFS({ decline: true })
+    expect(await shell(db, 'LC_ALL=C.UTF-8 grep -ril kit /db')).toEqual(['/db/other\n', '', 0])
+    expect(db.searches).toEqual([['/db', ['kit'], true, false]])
+    expect(db.legacy).toEqual([])
+    expect(db.reads).toEqual(['a', 'child/b', 'other'])
   })
 
   it('closes a failed cursor without publishing or retrying hits', async () => {

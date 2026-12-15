@@ -15,34 +15,24 @@
 import asyncio
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
-from dataclasses import dataclass
+from functools import partial
 from itertools import batched, product
 
 from mirage.commands.builtin.constants import OPERAND_CONCURRENCY
-from mirage.commands.builtin.generic.grep import (
-    parse_flags as parse_grep_flags,
-)
 from mirage.commands.builtin.generic.rg import is_implicit_cwd
-from mirage.commands.builtin.generic.rg import parse_flags as parse_rg_flags
 from mirage.commands.builtin.generic_bind.files import (
     CommandFiles,
     dispatched_call,
 )
 from mirage.commands.builtin.grep_binary import GrepFlags
-from mirage.commands.builtin.grep_pattern import (
-    compile_pattern,
-    pattern_arg,
-)
 from mirage.commands.builtin.grep_pushdown import (
-    search_terms,
-)
-from mirage.commands.builtin.rg_search import RgFlags, folds_case
-from mirage.commands.builtin.rg_stream import (
+    CompiledHints,
+    SearchBinding,
     SearchHints,
-    compiled_terms,
-    grouped_literals,
-    open_rg,
+    SearchInputs,
+    SearchLookup,
 )
+from mirage.commands.builtin.rg_search import RgFlags
 from mirage.commands.builtin.types import SearchTerms
 from mirage.commands.builtin.utils.links import (
     crosses_mounts,
@@ -55,8 +45,6 @@ from mirage.commands.builtin.utils.links import (
 from mirage.commands.builtin.utils.tree import tree_walk
 from mirage.commands.config import Context, WalkCharge
 from mirage.commands.errors import UsageError
-from mirage.commands.spec import SPECS
-from mirage.commands.spec.flag_view import FlagView
 from mirage.context.session_context import current_caller
 from mirage.errors.types import WalkLimitError
 from mirage.io.memory import memory_room
@@ -65,14 +53,11 @@ from mirage.io.types import ByteSource
 from mirage.io.yield_budget import YieldBudget
 from mirage.observe.context import revision_for
 from mirage.policy.errors import PolicyDenied
-from mirage.shell.bytes import byte_view, utf8_locale
 from mirage.types import (
     FileStat,
     FileType,
     PathSpec,
-    ReaddirFn,
     ReadStreamFn,
-    StatFn,
 )
 from mirage.utils.encoding import bom_of
 from mirage.utils.filetype import BINARY_EXTENSIONS, get_extension
@@ -86,52 +71,40 @@ from mirage.workspace.files import reader_of
 logger = logging.getLogger(__name__)
 
 
-def grep_terms(
-    f: GrepFlags, fl: FlagView, texts: list[str], utf8: bool
-) -> SearchTerms | None:
-    """Return grep's candidate terms when they cover every possible match.
-
-    Pending -f paths prevent pruning. Once loaded, the patterns join -e
-    and an empty path list preserves the zero-pattern case.
-
-    Args:
-        f (GrepFlags): the line's grep flags, parsed.
-        fl (FlagView): the line's grep flags.
-        texts (list[str]): pattern arguments.
-        utf8 (bool): grep runs under a UTF-8 locale.
-
-    Raises:
-        UsageError: a pattern grep refuses.
+def _queries(
+    hints: CompiledHints,
+    grouped: bool,
+    *,
+    line_output: bool,
+    reads_binary: bool,
+) -> tuple[SearchTerms | None, SearchTerms | None]:
+    """Use the stronger literals only for a grouped lookup. Keep the
+    conservative query for any scopes it declines.
     """
-    pattern = pattern_arg(texts, fl)
-    if f.invert:
-        return None
-    if pattern is None or fl.as_paths("file"):
-        return None
-    matcher = compile_pattern(
-        byte_view(pattern, utf8),
-        f.ignore_case,
-        f.fixed_string,
-        f.whole_word,
-        f.syntax,
-        utf8,
-        f.line_regexp,
-    )
-    found = search_terms(
-        pattern,
-        matcher.needles,
-        matcher.unicode_folds,
-        f.fixed_string,
-        f.whole_word,
-        f.line_regexp,
-        f.ignore_case,
-    )
-    if found is None:
-        return None
-    return SearchTerms(
-        texts=found[0],
-        whole_word=found[1],
-        ignore_case=f.ignore_case,
+
+    def query(hint: SearchHints | None) -> SearchTerms | None:
+        if hint is None:
+            return None
+        return SearchTerms(
+            hint.texts,
+            hint.whole_word,
+            hint.ignore_case,
+            line_output,
+            reads_binary,
+        )
+
+    legacy = query(hints.legacy)
+    return (
+        query(hints.grouped) if grouped and hints.grouped else legacy
+    ), legacy
+
+
+def grep_terms(
+    f: GrepFlags, hints: CompiledHints, grouped: bool
+) -> tuple[SearchTerms | None, SearchTerms | None]:
+    return _queries(
+        hints,
+        grouped,
         line_output=not (
             f.line_numbers
             or f.byte_offsets
@@ -144,83 +117,24 @@ def grep_terms(
 
 
 def rg_terms(
-    f: RgFlags, fl: FlagView, texts: list[str], grouped: bool
+    f: RgFlags, hints: CompiledHints, grouped: bool
 ) -> tuple[SearchTerms | None, SearchTerms | None]:
-    """The grouped and legacy queries for rg. Both are None when it must read
-    every file: -v or --passthru, a listing of files that do not match
-    (--files-without-match, -c or --count-matches with --include-zero,
-    without -q; --stats, --json), -L, -z, --pre, -E naming an encoding,
-    unresolved -f, or no plain text every match holds.
-
-    Args:
-        f (RgFlags): the line's rg flags, parsed.
-        fl (FlagView): the line's rg flags.
-        texts (list[str]): pattern arguments.
-        grouped (bool): whether the mount can answer grouped queries.
-
-    Raises:
-        UsageError: a pattern rg refuses.
-    """
-    pattern = pattern_arg(texts, fl)
-    if f.invert or f.passthru:
-        return None, None
-    if not f.quiet and (
-        f.files_without_match
-        or (f.include_zero and (f.count_only or f.count_matches))
-    ):
-        return None, None
-    if f.stats or f.json:
-        return None, None
-    if f.follow:
-        return None, None
-    if f.search_zip or f.pre is not None or f.encoding not in ("auto", "none"):
-        return None, None
-    if pattern is None or fl.as_paths("file"):
-        return None, None
-    compiled = compiled_terms(open_rg(pattern, False, f))
-    hints = compiled.terms
-    if compiled.pcre:
-        ignore_case = folds_case(pattern, f.fixed_string, f)
-        found = search_terms(
-            pattern,
-            None if hints is None else tuple(t.encode() for t in hints.texts),
-            ignore_case and f.unicode,
-            f.fixed_string,
-            f.whole_word,
-            f.line_regexp,
-            ignore_case,
-        )
-        hints = (
-            None
-            if found is None
-            else SearchHints(list(found[0]), found[1], ignore_case)
-        )
-
-    def query(terms: SearchHints | None) -> SearchTerms | None:
-        if terms is None or any("\n" in term for term in terms.texts):
-            return None
-        return SearchTerms(
-            texts=tuple(terms.texts),
-            # --no-unicode -w can match inside a Unicode word (NEEDLEſ).
-            whole_word=terms.whole_word and (f.unicode or f.line_regexp),
-            ignore_case=terms.ignore_case,
-            line_output=not (
-                f.line_numbers
-                or f.byte_offsets
-                or f.column
-                or f.vimgrep
-                or f.context_after
-                or f.context_before
-                or f.stop_on_nonmatch
-                or f.null_data
-                or f.multiline
-            ),
-            reads_binary=f.text or f.null_data or f.binary,
-        )
-
-    legacy = query(hints)
-    full = query(grouped_literals(pattern, f)) if grouped else None
-    return full or legacy, legacy
+    return _queries(
+        hints,
+        grouped,
+        line_output=not (
+            f.line_numbers
+            or f.byte_offsets
+            or f.column
+            or f.vimgrep
+            or f.context_after
+            or f.context_before
+            or f.stop_on_nonmatch
+            or f.null_data
+            or f.multiline
+        ),
+        reads_binary=f.text or f.null_data or f.binary,
+    )
 
 
 def _linked(links: LinkView | None, virtual: str) -> bool:
@@ -532,15 +446,14 @@ async def _legacy_tree(
     files: CommandFiles,
     root: PathSpec,
     flags: GrepFlags,
-    fl: FlagView,
-    texts: list[str],
+    fixed_pattern: str | None,
     terms: SearchTerms | None,
     links: LinkView | None,
 ) -> dict[str, list[str]] | None:
     """The existing single-literal grep shortcut for a complete legacy index."""
     text = (
-        pattern_arg(texts, fl)
-        if flags.fixed_string and not flags.ignore_case
+        fixed_pattern
+        if fixed_pattern is not None
         else terms.texts[0]
         if terms is not None and len(terms.texts) == 1
         else None
@@ -748,47 +661,37 @@ async def ruled_out(
     return misses
 
 
-@dataclass(frozen=True)
-class SearchInputs:
-    """The ordinary file inputs with any answers the mount's search can supply."""
+def search_lookup(files: CommandFiles, ctx: Context) -> SearchLookup:
+    if files.answers("search_files"):
+        return "grouped"
+    if (
+        files.answers("files_containing")
+        or files.answers("lines_containing")
+        or crosses_mounts(ctx)
+    ):
+        return "legacy"
+    return "none"
 
-    files: CommandFiles
-    read: ReadStreamFn
-    retained_stat: Callable[[PathSpec], Awaitable[FileStat | None]] | None = (
-        None
+
+def search_binding(
+    files: CommandFiles, paths: list[PathSpec], ctx: Context
+) -> SearchBinding | None:
+    if not paths:
+        return None
+    lookup = search_lookup(files, ctx)
+    return SearchBinding(
+        lookup, partial(search_inputs, files, paths, ctx, lookup)
     )
-    listing: Callable[[PathSpec], list[str] | None] | None = None
-    refused_operands: frozenset[str] = frozenset()
-
-    def walk(
-        self, whole: bool, *, subtree_limit: int | None = None
-    ) -> tuple[ReaddirFn, StatFn]:
-        readdir, stat = tree_walk(
-            self.files.read_tree,
-            self.files.readdir,
-            self.files.stat,
-            whole,
-            subtree_limit=subtree_limit,
-            listing_for=self.listing,
-        )
-
-        async def stated(path: PathSpec) -> FileStat:
-            row = (
-                None
-                if self.retained_stat is None
-                else await self.retained_stat(path)
-            )
-            return await stat(path) if row is None else row
-
-        return readdir, stat if self.retained_stat is None else stated
 
 
 async def search_inputs(
     files: CommandFiles,
-    name: str,
     paths: list[PathSpec],
-    texts: list[str],
     ctx: Context,
+    lookup: SearchLookup,
+    f: GrepFlags | RgFlags,
+    hints: CompiledHints | None,
+    fixed_pattern: str | None,
 ) -> SearchInputs:
     """Bind grep's or rg's walker and matcher to one search of each scope.
 
@@ -797,20 +700,46 @@ async def search_inputs(
     Otherwise the normal walk still visits directories and applies its filters.
     A declined grouped query leaves the scope to the existing search hooks.
     """
-    fl = FlagView(
-        ctx.flags, spec=SPECS["rg"] if name == "rg" else SPECS["grep"]
+    grep = f if isinstance(f, GrepFlags) else None
+    whole = (
+        not isinstance(f, RgFlags) or f.max_depth is None
+    ) and files.answers("read_tree")
+    room = memory_room() if grep else None
+    subtree_limit = (
+        max(1, min(1024, room // 4096))
+        if room is not None and room <= 32 * 1024 * 1024
+        else None
     )
-    if not paths or (
-        name == "rg" and (fl.as_bool("files") or fl.as_bool("type_list"))
-    ):
-        return SearchInputs(files, files.read)
-    grep: GrepFlags | None = None
-    if name == "grep":
-        try:
-            grep = parse_grep_flags(fl, False)
-        except UsageError as exc:
-            logger.debug("grep search left to the scan: %s", exc)
-            return SearchInputs(files, files.read)
+
+    def inputs(
+        reader: ReadStreamFn,
+        retained_stat: Callable[[PathSpec], Awaitable[FileStat | None]]
+        | None = None,
+        listing: Callable[[PathSpec], list[str] | None] | None = None,
+        refused_operands: frozenset[str] = frozenset(),
+    ) -> SearchInputs:
+        readdir, stat = tree_walk(
+            files.read_tree,
+            files.readdir,
+            files.stat,
+            whole,
+            subtree_limit=subtree_limit,
+            listing_for=listing,
+        )
+
+        async def stated(path: PathSpec) -> FileStat:
+            row = None if retained_stat is None else await retained_stat(path)
+            return await stat(path) if row is None else row
+
+        return SearchInputs(
+            reader,
+            readdir,
+            stat if retained_stat is None else stated,
+            refused_operands,
+        )
+
+    if isinstance(f, RgFlags) and f.list_files:
+        return inputs(files.read)
     walked = grep is None or grep.recursive
     mounts = mounts_of(ctx)
     links = links_of(ctx)
@@ -821,36 +750,23 @@ async def search_inputs(
         links if grep is not None and grep.dereference else None,
         ctx.charge_walk_read,
     )
-    grouped = files.answers("search_files")
+    grouped = lookup == "grouped"
     legacy = files.answers("files_containing")
     narrows = legacy or crosses_mounts(ctx)
     lines = files.answers("lines_containing")
-    if not (grouped or narrows or lines):
-        return SearchInputs(files, read)
-    try:
-        f = grep if grep is not None else parse_rg_flags(fl)
-        if isinstance(f, RgFlags):
-            terms, fallback = rg_terms(f, fl, texts, grouped)
-        else:
-            terms = fallback = grep_terms(f, fl, texts, utf8_locale(ctx.env))
-    except UsageError as exc:
-        logger.debug("%s search left to the scan: %s", name, exc)
-        return SearchInputs(files, read)
-    grep_tree = (
-        grep is not None and _prune_grep(grep) and not fl.as_paths("file")
-    )
-    fixed_tree = (
-        legacy
-        and grep_tree
-        and grep is not None
-        and grep.fixed_string
-        and not grep.ignore_case
-    )
+    if hints is None:
+        terms = fallback = None
+    elif isinstance(f, RgFlags):
+        terms, fallback = rg_terms(f, hints, grouped)
+    else:
+        terms, fallback = grep_terms(f, hints, grouped)
+    grep_tree = grep is not None and _prune_grep(grep)
+    fixed_tree = legacy and grep_tree and fixed_pattern is not None
     index_only = (
         _index_only_operands(paths, mounts) if grouped and walked else set()
     )
     if terms is None and not fixed_tree and not index_only:
-        return SearchInputs(files, read)
+        return inputs(read)
     # Without a query the operand walk can classify directories itself.
     probe_dirs = terms is not None or fixed_tree or len(paths) == 1
     dirs = (
@@ -889,7 +805,7 @@ async def search_inputs(
         and grep_tree
     ):
         legacy_tree = await _legacy_tree(
-            files, root, grep, fl, texts, terms, links
+            files, root, grep, fixed_pattern, fallback, links
         )
 
     if (
@@ -898,6 +814,7 @@ async def search_inputs(
         and tree_batch is None
         and legacy_tree is None
     ):
+        name = "grep" if grep is not None else "rg"
         raise UsageError(f"{name}: {WalkLimitError(root, 0)}")
 
     named = {p.virtual for p in paths} - {p.virtual for p in dirs}
@@ -954,8 +871,7 @@ async def search_inputs(
 
     pruned = listing if legacy_tree is not None or tree_batches else None
     if terms is None or legacy_tree is not None:
-        return SearchInputs(
-            files,
+        return inputs(
             read,
             listing=pruned,
             refused_operands=refused_operands,
@@ -964,7 +880,7 @@ async def search_inputs(
     drops_mark = isinstance(f, RgFlags) and f.encoding != "none"
     needs_size = isinstance(f, RgFlags) and f.max_filesize is not None
     if not batches and misses is None and not lines:
-        return SearchInputs(files, read, refused_operands=refused_operands)
+        return inputs(read, refused_operands=refused_operands)
 
     covered = (
         mounts.searchable(dirs[0].virtual)
@@ -1030,8 +946,7 @@ async def search_inputs(
         charge(path, False)
         return await _candidate_lines(files, path, fallback, drops_mark)
 
-    return SearchInputs(
-        files,
+    return inputs(
         candidate_reads(read, narrowed),
         retained_stat if batches else None,
         pruned,

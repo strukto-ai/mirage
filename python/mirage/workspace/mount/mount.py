@@ -187,9 +187,6 @@ from mirage.workspace.mount.listing import (
     index_key,
     keep_listing,
     keep_tree,
-    stored_listing,
-    stored_stat,
-    stored_tree,
     unproven_miss,
 )
 from mirage.workspace.mount.read_policy import coerce_read_policy
@@ -2311,8 +2308,8 @@ class MountEntry:
             key (str): the path's key, below the mount root.
         """
         return self._whole(
-            await stored_stat(
-                index, key, functools.partial(self._proves, index)
+            await index.stored_stat(
+                key, functools.partial(self._proves, index)
             )
         )
 
@@ -2549,12 +2546,12 @@ class MountEntry:
         """
         key = index_key(self.prefix, path)
         glob = path.pattern is not None
-        stored = await stored_listing(index, key, glob=glob)
+        stored = await index.stored_listing(key, glob=glob)
         if stored is not None:
             return stored
         readdir: Callable[..., Awaitable[Any]] = self.vfs.readdir
         handed = await self._handed(readdir, path, {}, index)
-        stored = await stored_listing(index, key, glob=glob)
+        stored = await index.stored_listing(key, glob=glob)
         if stored is not None:
             return stored
         refill = await index.refill_token()
@@ -2686,11 +2683,11 @@ class MountEntry:
         """
         key = index_key(self.prefix, scope)
         if name == "readdir":
-            return await stored_listing(
-                index, key, glob=scope.pattern is not None
+            return await index.stored_listing(
+                key, glob=scope.pattern is not None
             )
         if name == "read_tree":
-            return None if self._names_only else await stored_tree(index, key)
+            return None if self._names_only else await index.stored_tree(key)
         if key == self._root_key:
             return None
         row = await self._stored_row(index, key)

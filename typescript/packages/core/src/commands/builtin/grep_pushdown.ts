@@ -12,80 +12,48 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { PatternType } from './constants.ts'
+import * as z from 'zod'
 
-// Classify a grep pattern for API push-down decisions.
-export function classifyPattern(pattern: string, fixedString: boolean): PatternType {
-  if (pattern.includes('\n')) return PatternType.REGEX
-  if (fixedString) return PatternType.EXACT
-  if (/^[\p{L}\p{N}_\s\-.]+$/u.test(pattern)) return PatternType.SIMPLE
-  return PatternType.REGEX
+import type { OpenStream } from '../../rs/stream.ts'
+import type { ReaddirFn, ReadStreamFn, StatFn } from '../../types.ts'
+import type { GrepFlags } from './grep_binary.ts'
+import type { RgFlags } from './rg_search.ts'
+
+const SearchHints = z.object({
+  texts: z.array(z.string()),
+  whole_word: z.boolean(),
+  ignore_case: z.boolean(),
+})
+const HINTS = z.object({ grouped: SearchHints.nullable(), legacy: SearchHints.nullable() })
+const DEC = new TextDecoder()
+export type SearchHints = z.infer<typeof SearchHints>
+export type CompiledHints = z.infer<typeof HINTS>
+
+export type SearchLookup = 'none' | 'legacy' | 'grouped'
+
+export interface SearchInputs {
+  readonly read: ReadStreamFn
+  readonly readdir: ReaddirFn
+  readonly stat: StatFn
+  readonly refusedOperands: ReadonlySet<string>
 }
 
-const MIN_SEARCH_LITERAL = 3
-// Backend folding may miss grep's Unicode matches for k and s, or pair
-// ASCII I with dotless ı instead of i under a Turkish collation.
-const UNICODE_FOLDED = /[iks]/
-
-// Whether the pattern is searched verbatim, with no regex extraction.
-// Push-down against a whole-word search index is only complete when the term
-// handed to the provider is the entire match. A regex narrowed on an extracted
-// literal fails that: `foo[0-9]` under -w matches `foo1`, but a whole-word
-// search for `foo` never returns a file whose only token is `foo1`.
-export function isLiteralPattern(pattern: string, fixedString: boolean): boolean {
-  if (fixedString) return true
-  const pt = classifyPattern(pattern, fixedString)
-  return pt === PatternType.EXACT || (pt === PatternType.SIMPLE && !pattern.includes('.'))
+/** Select readers from the compiled query without sharing its stream. */
+export interface SearchBinding {
+  readonly lookup: SearchLookup
+  readonly inputs: (
+    flags: GrepFlags | RgFlags,
+    hints: CompiledHints | null,
+    fixedPattern: string | null,
+  ) => Promise<SearchInputs>
 }
 
-/**
- * The terms a whole-word search index may narrow a scan on, or null.
- *
- * A newline-joined pattern list (several -e, or the lines of -f) matches a
- * line when any one alternative does, so one search per alternative, unioned,
- * is complete when every alternative is itself a whole-word literal. -x narrows as -w does: a line that is the
- * literal entire is a word match of it. An empty alternative matches every
- * line, which no search can stand in for. Mirrors Python's
- * `whole_word_literals`.
- */
-export function wholeWordLiterals(
-  pattern: string | null,
-  fixedString: boolean,
-  wholeWord: boolean,
-  lineRegexp = false,
-): string[] | null {
-  if (pattern === null || !(wholeWord || lineRegexp)) return null
-  const terms = pattern.split('\n')
-  if (terms.some((t) => t === '' || !isLiteralPattern(t, fixedString))) return null
-  return [...new Set(terms)]
+/** Read the command's candidate hints before its first file begins. */
+export function compiledHints(stream: OpenStream): CompiledHints {
+  return HINTS.parse(JSON.parse(DEC.decode(stream.metadata())))
 }
 
-/**
- * The texts a mount's search is asked for, and whether as whole words.
- * Literals under -w or -x are asked as whole words, which a word index can
- * answer; any other pattern is narrowed on the needles one of which every
- * match contains, asked anywhere. Under -i a literal with a non-ASCII letter,
- * or with i, k or s when case folds by Unicode, is left to the scan: a mount
- * may miss Unicode pairs (`ſ` and `s`) or even ASCII pairs (`I` and `i`
- * under a Turkish collation). Mirrors Python's `search_terms`.
- */
-export function searchTerms(
-  pattern: string | null,
-  // Texts one of which every match holds, null when none are known.
-  needles: string[] | null,
-  // Case folds by Unicode, so `ſ` matches `s`.
-  unicodeFolds: boolean,
-  fixedString: boolean,
-  wholeWord: boolean,
-  lineRegexp: boolean,
-  ignoreCase: boolean,
-): [string[], boolean] | null {
-  const words = wholeWordLiterals(pattern, fixedString, wholeWord, lineRegexp)
-  const untrusted = (w: string): boolean =>
-    /[\u0080-\uffff]/.test(w) || (unicodeFolds && UNICODE_FOLDED.test(w.toLowerCase()))
-  if (words !== null && !(ignoreCase && words.some(untrusted))) {
-    return [words, true]
-  }
-  if (needles === null || needles.some((n) => n.length < MIN_SEARCH_LITERAL)) return null
-  return [needles, false]
+/** Keep a literal query from git grep or ast-grep only if every term fits. */
+export function searchTerms(needles: readonly string[] | null): readonly string[] | null {
+  return needles === null || needles.some((n) => n.length < 3) ? null : needles
 }

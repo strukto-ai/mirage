@@ -17,6 +17,7 @@ import contextlib
 import errno
 import functools
 import sqlite3
+import threading
 from collections.abc import AsyncIterator, Sequence
 from unittest.mock import AsyncMock, patch
 
@@ -562,7 +563,7 @@ async def test_recursive_grep_walks_after_one_declined_candidate_query(
     vfs = SqlVFS(":memory:")
     ws = Workspace({"/work": vfs}, mode=MountMode.WRITE)
     try:
-        await vfs.write(at("/file"), b"needle\n")
+        await vfs.write(at("/file"), "needle\nneedleſ\n".encode())
         candidates = AsyncMock(return_value=None)
         monkeypatch.setattr(vfs, "files_containing", candidates)
         result = await ws.shell("grep -rlF needle /work")
@@ -573,8 +574,16 @@ async def test_recursive_grep_walks_after_one_declined_candidate_query(
         assert quiet.exit_code == 0
         candidates.assert_awaited_once()
         candidates.reset_mock()
-        word = await ws.shell("grep -rwF needle /work")
-        assert word.exit_code == 0
+        word = await ws.shell("LC_ALL=C grep -rwF needle /work")
+        assert (word.exit_code, word.stdout) == (
+            0,
+            "/work/file:needle\n/work/file:needleſ\n".encode(),
+        )
+        candidates.assert_awaited_once()
+        assert candidates.await_args.kwargs["whole_word"] is False
+        candidates.reset_mock()
+        word = await ws.shell("LC_ALL=C.UTF-8 grep -rwF needle /work")
+        assert (word.exit_code, word.stdout) == (0, b"/work/file:needle\n")
         assert [
             call.kwargs["whole_word"] for call in candidates.await_args_list
         ] == [False, True]
@@ -1566,6 +1575,112 @@ async def test_a_capped_write_walks_its_path_once_and_counts_what_it_wrote():
     assert small.usage.used == 1
     await small.close()
     driver.close()
+
+
+@pytest.mark.asyncio
+async def test_stat_and_read_share_one_walk_until_another_writer_lands():
+    driver = SqliteDriver()
+    vfs = SqlVFS(driver=driver)
+    other = SqlVFS(driver=driver, root="/src")
+    path = at("/src/f")
+    try:
+        await vfs.mkdir(at("/src"))
+        await vfs.write(path, b"one")
+        with patch.object(driver, "query", wraps=driver.query) as query:
+            assert (await vfs.stat(path)).size == 3
+            assert await whole(vfs, "/src/f") == b"one"
+            assert query.call_count == 2
+        await other.write(at("/f"), b"longer")
+        assert (await vfs.stat(path)).size == 6
+        driver.query("UPDATE fs_dentry SET name = 'moved' WHERE name = 'src'")
+        with pytest.raises(FileNotFoundError):
+            await vfs.stat(path)
+        assert await whole(vfs, "/moved/f") == b"longer"
+    finally:
+        driver.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("batch", [True, False])
+async def test_read_waits_for_an_in_flight_sqlite_write(batch: bool):
+    driver = SqliteDriver()
+    vfs = SqlVFS(driver=driver)
+    loop = asyncio.get_running_loop()
+    writing = asyncio.Event()
+    reading = threading.Event()
+    query = vfs.accessor.query
+    update = "UPDATE fs_inode SET size = 6 WHERE size = 3"
+
+    def trace(sql: str) -> None:
+        if sql == update:
+            loop.call_soon_threadsafe(writing.set)
+            reading.wait(timeout=10)
+
+    async def read_query(
+        sql: str, params: Sequence[SqlValue] = ()
+    ) -> list[SqlRow]:
+        reading.set()
+        return await query(sql, params)
+
+    try:
+        await vfs.write(at("/f"), b"abc")
+        assert (await vfs.stat(at("/f"))).size == 3
+        driver._open().set_trace_callback(trace)
+        statements = [
+            SqlStatement(update),
+            SqlStatement("UPDATE fs_data SET data = ?", (b"longer",)),
+        ]
+        writer = asyncio.create_task(
+            asyncio.to_thread(driver.batch, statements)
+            if batch
+            else asyncio.to_thread(driver.query, update)
+        )
+        try:
+            await asyncio.wait_for(writing.wait(), timeout=10)
+            with patch.object(vfs.accessor, "query", read_query):
+                data = await whole(vfs, "/f")
+        finally:
+            reading.set()
+            await writer
+        assert data == (b"longer" if batch else b"abc\0\0\0")
+    finally:
+        driver.close()
+
+
+@pytest.mark.asyncio
+async def test_path_probes_share_a_missing_ancestor_until_it_is_created():
+    driver = SqliteDriver()
+    vfs = SqlVFS(driver=driver)
+    try:
+        await vfs.write(at("/usr2"), b"other")
+        with patch.object(driver, "query", wraps=driver.query) as query:
+            for path in ("/usr/local/bin/grep", "/usr/bin/wc", "/usr"):
+                with pytest.raises(FileNotFoundError):
+                    await vfs.stat(at(path))
+            assert query.call_count == 1
+        assert (await vfs.stat(at("/usr2"))).size == 5
+        with pytest.raises(FileNotFoundError):
+            await vfs.stat(at("/usr/bin/wc"))
+        await vfs.mkdir(at("/usr/bin"), True)
+        await vfs.write(at("/usr/bin/wc"), b"now")
+        assert (await vfs.stat(at("/usr/bin/wc"))).size == 3
+    finally:
+        driver.close()
+
+
+@pytest.mark.asyncio
+async def test_a_shared_database_always_checks_the_path(tmp_path):
+    path = str(tmp_path / "shared.db")
+    first = SqlVFS(path=path)
+    second = SqlVFS(path=path)
+    try:
+        await first.write(at("/f"), b"x")
+        assert (await first.stat(at("/f"))).size == 1
+        await second.write(at("/f"), b"new bytes")
+        assert await whole(first, "/f") == b"new bytes"
+    finally:
+        await first.close()
+        await second.close()
 
 
 @pytest.mark.asyncio

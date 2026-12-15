@@ -1,5 +1,6 @@
 mod backtrack;
 mod class;
+pub(crate) mod hints;
 mod hir;
 pub(crate) mod parse;
 pub(crate) mod posix;
@@ -16,6 +17,7 @@ use self::backtrack::splits_char;
 pub(crate) use self::backtrack::unit_at;
 use self::backtrack::{Program, Scratch, Shape};
 pub(crate) use self::class::unicode_set;
+use self::hints::SearchHints;
 use self::hir::Lower;
 use self::parse::has_raw_byte;
 use self::parse::{Ast, Dialect, TOO_BIG};
@@ -113,6 +115,17 @@ pub(crate) struct Compiled {
     pub(crate) regex: Regex,
     /// What GNU grep warns about the list, in order.
     pub(crate) warnings: Vec<&'static str>,
+    pub(crate) needles: Option<Vec<Vec<u8>>>,
+    pub(crate) grouped: Option<SearchHints>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Lookup {
+    #[default]
+    None,
+    Legacy,
+    Grouped,
 }
 
 impl Automata {
@@ -361,16 +374,25 @@ impl Engine {
 
 impl Regex {
     pub(crate) fn compile(patterns: &[Vec<u8>], options: &Options) -> Result<Compiled, String> {
-        Self::compile_lines(patterns, options, Dialect::Grep)
+        Self::compile_lines(patterns, options, Dialect::Grep, Lookup::None)
+    }
+
+    pub(crate) fn compile_search(
+        patterns: &[Vec<u8>],
+        options: &Options,
+        lookup: Lookup,
+    ) -> Result<Compiled, String> {
+        Self::compile_lines(patterns, options, Dialect::Grep, lookup)
     }
 
     fn compile_lines(
         patterns: &[Vec<u8>],
         options: &Options,
         dialect: Dialect,
+        lookup: Lookup,
     ) -> Result<Compiled, String> {
         if options.syntax == Syntax::Perl && !patterns.is_empty() {
-            return Self::perl(patterns, options);
+            return Self::perl(patterns, options, lookup);
         }
         let mut selects = Vec::new();
         let mut extents = Vec::new();
@@ -393,6 +415,14 @@ impl Regex {
         let differs = options.extents && extents.iter().any(Option::is_some);
         let select_asts: Vec<&Ast> = selects.iter().collect();
         let select = Engine::new(&select_asts, options, options.extents && !differs, dialect)?;
+        let needles = (lookup != Lookup::None)
+            .then(|| posix::needles(&select_asts, options.ignore_case, options.utf8))
+            .flatten();
+        let grouped = if lookup == Lookup::Grouped && options.ignore_case && options.utf8 {
+            hints::caseless_grep_literals(&selects, options.word || options.line)
+        } else {
+            None
+        };
         let extent = if differs {
             let asts: Vec<&Ast> = selects
                 .iter()
@@ -414,12 +444,14 @@ impl Regex {
                 exceeded: false,
             },
             warnings,
+            needles,
+            grouped,
         })
     }
 
     /// grep -P's one pattern, wrapped for -w as GNU grep wraps it (so a
     /// refusal's offset counts the wrapper), and spanning the record for -x.
-    fn perl(patterns: &[Vec<u8>], options: &Options) -> Result<Compiled, String> {
+    fn perl(patterns: &[Vec<u8>], options: &Options, lookup: Lookup) -> Result<Compiled, String> {
         let [pattern] = patterns else {
             return Err(PERL_SINGLE.to_string());
         };
@@ -439,6 +471,9 @@ impl Regex {
             ..pcre::Mode::default()
         };
         let compiled = Pcre::new(&chars, mode).map_err(|err| err.message)?;
+        let needles = (lookup != Lookup::None)
+            .then(|| perl_needles(&compiled.regular, options.ignore_case, options.utf8))
+            .flatten();
         Ok(Compiled {
             regex: Regex {
                 matcher: Matcher::Perl(Box::new(compiled)),
@@ -446,6 +481,8 @@ impl Regex {
                 exceeded: false,
             },
             warnings: Vec::new(),
+            needles,
+            grouped: None,
         })
     }
 
@@ -551,14 +588,6 @@ impl Regex {
                 extent.resume = None;
             }
             posix.scratch.forget();
-        }
-    }
-
-    /// A -P pattern's regular approximation, which its needles come from.
-    pub(crate) fn perl_regular(&self) -> Option<&str> {
-        match &self.matcher {
-            Matcher::Perl(pcre) => Some(&pcre.regular),
-            Matcher::Posix(_) => None,
         }
     }
 

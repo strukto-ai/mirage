@@ -246,13 +246,14 @@ export function childrenOf(count: number): string {
 
 /** SQLite candidate files, including matches split across two storage rows. */
 export function candidateFiles(ignoreCase: boolean, count = 1, grouped = false): string {
-  const body = ignoreCase ? 'CAST(lower(b.data) AS BLOB)' : 'b.data'
+  // Fold only the few bytes at each edge for a split match.
+  const folded = (blob: string): string => (ignoreCase ? `CAST(lower(${blob}) AS BLOB)` : blob)
   // SQLite interprets the BLOB as database-encoded text before folding case.
   const binary = ignoreCase ? "CAST('A' AS BLOB) <> X'41' OR instr(b.data, X'00') > 0 OR " : ''
   // Group each alternative so SQLite's expression depth stays below 100.
-  const literal = `(instr(${body}, ?) > 0 OR
-       (length(b.data) = ? AND instr(substr(${body}, ?), ?) > 0) OR
-       (b.chunk_index > 0 AND instr(substr(${body}, 1, ?), ?) > 0))`
+  const literal = `(instr(${folded('b.data')}, ?) > 0 OR
+       (length(b.data) = ? AND instr(${folded('substr(b.data, ?)')}, ?) > 0) OR
+       (b.chunk_index > 0 AND instr(${folded('substr(b.data, 1, ?)')}, ?) > 0))`
   // Resolve the mount folder and query path in this snapshot. A NULL
   // relative path distinguishes a missing scope from an empty directory.
   const tree = `WITH RECURSIVE scope(ino, rest) AS (

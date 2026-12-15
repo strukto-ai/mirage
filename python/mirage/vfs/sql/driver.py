@@ -292,6 +292,14 @@ class SqliteDriver:
         self._opened_path: str | None = None
         self._closed = False
         self._lock = threading.Lock()
+        self._revision = 0
+
+    @property
+    def read_version(self) -> int:
+        """Retire old walks before a write starts. A walk that sees the
+        new version must take the same lock to query, so its first read
+        waits for the writer to commit or roll back."""
+        return self._revision
 
     @property
     def owner(self) -> bool:
@@ -376,11 +384,14 @@ class SqliteDriver:
 
     def query(self, sql: str, params: Sequence[SqlValue] = ()) -> list[SqlRow]:
         with self._lock:
+            if not sql.startswith("SELECT ") or ";" in sql:
+                self._revision += 1
             rows = self._open().execute(sql, tuple(params)).fetchall()
         return [dict(row) for row in rows]
 
     def batch(self, statements: Sequence[SqlStatement]) -> None:
         with self._lock:
+            self._revision += 1
             db = self._open()
             db.execute("BEGIN")
             try:
@@ -412,6 +423,7 @@ class SqliteDriver:
 
     def close(self) -> None:
         with self._lock:
+            self._revision += 1
             if self._owner:
                 self._closed = True
             self._opened_path = None

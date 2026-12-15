@@ -43,6 +43,11 @@ logger = logging.getLogger(__name__)
 STRUCTURE: "weakref.WeakKeyDictionary[SqlDriver, int]" = (
     weakref.WeakKeyDictionary()
 )
+# A write outside the accessor can move any ancestor. Remember the driver
+# version accounted for by the accessor to retire the folder in that case.
+OBSERVED: "weakref.WeakKeyDictionary[SqlDriver, int]" = (
+    weakref.WeakKeyDictionary()
+)
 # The last time each driver's writes landed at, in nanoseconds, through
 # any mount on it.
 STAMPS: "weakref.WeakKeyDictionary[SqlDriver, int]" = (
@@ -175,7 +180,14 @@ class SqlAccessor(Accessor):
             return
         await self.chunk_size()
         if not any(RESHAPES.search(s.sql) for s in statements):
+            before = self.read_version()
             await run_blocking(self.driver.batch, statements)
+            if (
+                before is not None
+                and OBSERVED.get(self.driver) == before
+                and self.read_version() == before + 1
+            ):
+                OBSERVED[self.driver] = before + 1
             return
         self.reshaped()
         try:
@@ -187,7 +199,17 @@ class SqlAccessor(Accessor):
         """A count that moves whenever the driver's tree loses or moves an
         entry: what a path resolved to is as it was only while this reads
         the same."""
-        return STRUCTURE.get(self.driver, 0)
+        mark = STRUCTURE.get(self.driver, 0)
+        version = self.read_version()
+        if version is None or OBSERVED.get(self.driver) == version:
+            return mark
+        OBSERVED[self.driver] = version
+        STRUCTURE[self.driver] = mark + 1
+        return mark + 1
+
+    def read_version(self) -> int | None:
+        """The optional driver counter that changes on every possible write."""
+        return getattr(self.driver, "read_version", None)
 
     def reshaped(self) -> None:
         """Mark the tree as having lost or moved an entry."""

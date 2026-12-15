@@ -1115,14 +1115,12 @@ async function execute(
         return false
       }
       const fixed = reply.values[0] ?? ''
-      const texts = PLAIN.test(fixed)
-        ? searchTerms(null, [fixed], false, false, false, false, false)
-        : null
+      const texts = PLAIN.test(fixed) ? searchTerms([fixed]) : null
       rule =
         texts === null
           ? null
           : await ruledOut(commandFiles(ctx, walked), ctx, walked, lone, {
-              texts: texts[0],
+              texts,
               wholeWord: false,
               ignoreCase: false,
               lineOutput: false,

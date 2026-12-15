@@ -111,6 +111,9 @@ export class CacheManager {
     private readonly mayServeListing?: (folder: string, version: string | null) => Promise<boolean>,
     private readonly excludedPrefixes: () => readonly string[] = () => [],
     private readonly conditional = false,
+    // `ownsPath` owns exactly the keys under the prefix and outside
+    // `excludedPrefixes`, so a RAM store can check ownership itself.
+    private readonly ownsByPrefix = false,
   ) {
     this.fileCache = fileCache
     this.index = index
@@ -206,9 +209,11 @@ export class CacheManager {
     mayServeListing?: (folder: string, version: string | null) => Promise<boolean>
     noteWritten: (folder: string) => void
     listedThisCommand: (folder: string) => boolean
+    ownsByPrefix: boolean
   } {
     return {
       readTtl: this.readTtl,
+      ownsByPrefix: this.ownsByPrefix,
       excludedPrefixes: this.excludedPrefixes,
       onGone: locked
         ? (gone: readonly Evicted[]) => this.goneLocked(gone)

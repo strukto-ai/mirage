@@ -13,6 +13,7 @@ from mirage.commands.builtin.rg_search import RgFlags
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.io.stream import OutputStream
 from mirage.rs.stream import OpenStream
 from mirage.types import (
     MountMode,
@@ -323,14 +324,17 @@ async def test_rg_stdin_is_never_read_past_the_answer(
 
 
 @pytest.mark.asyncio
-async def test_rg_no_operand_cancellation_closes_stdin():
+async def test_rg_no_operand_cancellation_closes_stdin(monkeypatch):
+    # Let the search yield between blocks even when this host can finish
+    # the entire line before the normal time budget expires.
+    monkeypatch.setattr("mirage.io.yield_budget.YIELD_CALLS", 3)
     closed = False
     task = asyncio.current_task()
 
     async def source():
         nonlocal closed
         try:
-            asyncio.get_running_loop().call_later(0.01, task.cancel)
+            asyncio.get_running_loop().call_soon(task.cancel)
             yield b"needle " * 100000 + b"\n"
             raise AssertionError("read beyond the matching line")
         finally:
@@ -2354,3 +2358,30 @@ async def test_rg_refusals_answer_as_gnu_does(
         ) == (stdout, stderr, status)
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/a", "/"])
+async def test_unstarted_output_releases_the_search_engine(monkeypatch, path):
+    opened = []
+    initialize = OpenStream.__init__
+
+    def track(stream, kind, config):
+        initialize(stream, kind, config)
+        if kind == "rg":
+            opened.append(stream)
+
+    monkeypatch.setattr(OpenStream, "__init__", track)
+    readdir, stat, _, read = _make_backend({"/a": b"needle\n"})
+    output, _ = await rg_generic(
+        [_spec(path)],
+        ["needle"],
+        Context(),
+        readdir=readdir,
+        stat=stat,
+        read=read,
+    )
+    assert isinstance(output, OutputStream)
+    assert len(opened) == 1 and opened[0].live
+    await output.aclose()
+    assert not opened[0].live

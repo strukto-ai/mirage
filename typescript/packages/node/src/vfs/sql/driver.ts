@@ -319,6 +319,11 @@ export class SqliteDriver implements SyncSqlDriver {
   private openedPath: string | null = null
   private owned = false
   private closed = false
+  private revision = 0
+
+  get readVersion(): number {
+    return this.revision
+  }
 
   constructor(path = ':memory:', options: SqliteDriverOptions = {}) {
     const owner = options.owner ?? false
@@ -423,11 +428,13 @@ export class SqliteDriver implements SyncSqlDriver {
 
   async query(sql: string, params: readonly SqlValue[] = []): Promise<SqlRow[]> {
     const db = await this.open()
+    if (!sql.startsWith('SELECT ') || sql.includes(';')) this.revision += 1
     return db.prepare(sql).all(...(params as SQLInputValue[])) as SqlRow[]
   }
 
   async batch(statements: readonly SqlStatement[]): Promise<void> {
     const db = await this.open()
+    this.revision += 1
     db.exec('BEGIN')
     try {
       for (const s of statements) db.prepare(s.sql).run(...((s.params ?? []) as SQLInputValue[]))
@@ -456,6 +463,7 @@ export class SqliteDriver implements SyncSqlDriver {
   }
 
   async close(): Promise<void> {
+    this.revision += 1
     if (this.owner) this.closed = true
     this.owned = false
     this.openedPath = null

@@ -77,6 +77,7 @@ class CacheManager:
         | None = None,
         excluded_prefixes: Callable[[], tuple[str, ...]] = tuple,
         conditional: bool = False,
+        owns_by_prefix: bool = False,
     ) -> None:
         """Args:
         file_cache (FileCacheMixin | None): Workspace file cache
@@ -104,9 +105,13 @@ class CacheManager:
             mount roots protected from recursive deletion.
         conditional (bool): keep live sessions' observations independent
             of the shared cache for a conditional-write mount.
+        owns_by_prefix (bool): ``owns_path`` owns exactly the keys under
+            the prefix and outside ``excluded_prefixes``, so a RAM store
+            can check ownership itself.
         """
         self.version_scope = VersionScope()
         self._conditional = conditional
+        self._owns_by_prefix = owns_by_prefix
         self._file_cache = file_cache
         self._index = index
         self._clock = index.clock
@@ -194,6 +199,7 @@ class CacheManager:
                 may_serve_listing=self._may_serve_listing,
                 note_written=self._note_written,
                 listed_this_command=self.listed_this_command,
+                owns_by_prefix=self._owns_by_prefix,
             )
         return self._view
 
@@ -502,6 +508,7 @@ class CacheManager:
             may_serve_listing=self._may_serve_listing,
             note_written=self._note_written,
             listed_this_command=self.listed_this_command,
+            owns_by_prefix=self._owns_by_prefix,
         )
 
     async def _evict_dir(self, key: str) -> None:

@@ -113,7 +113,7 @@ export class DurableObjectPagedSqlDriver implements SqlDriver, DurableObjectStor
       query: string,
       ...bindings: unknown[]
     ): { toArray(): SqlRow[]; [Symbol.iterator](): IterableIterator<SqlRow> } => {
-      const rows = this.database.exec(query, bindings)
+      const rows = this.exec(query, bindings)
       return { toArray: () => rows, [Symbol.iterator]: () => rows[Symbol.iterator]() }
     },
   }
@@ -129,9 +129,15 @@ export class DurableObjectPagedSqlDriver implements SqlDriver, DurableObjectStor
   private turned = Date.now()
   private turning: Promise<void> | null = null
   private closed = false
+  private version = 0
 
   get exclusive(): boolean {
     return !this.closed
+  }
+
+  /** Shared by every mount and host statement on this connection. */
+  get readVersion(): number {
+    return this.version
   }
 
   private constructor(
@@ -213,8 +219,20 @@ export class DurableObjectPagedSqlDriver implements SqlDriver, DurableObjectStor
     }
   }
 
+  private exec(sql: string, params: readonly unknown[] = []): SqlRow[] {
+    if (sql.startsWith('SELECT ') && !sql.includes(';')) return this.database.exec(sql, params)
+    // A script can write before a later statement fails. Invalidate on both
+    // sides so a reentrant reader cannot carry a partial result out either.
+    this.version += 1
+    try {
+      return this.database.exec(sql, params)
+    } finally {
+      this.version += 1
+    }
+  }
+
   query(sql: string, params: readonly SqlValue[] = []): Promise<SqlRow[]> {
-    const rows = this.database.exec(sql, params)
+    const rows = this.exec(sql, params)
     return this.due(1) ? this.turn().then(() => rows) : Promise.resolve(rows)
   }
 
@@ -235,6 +253,8 @@ export class DurableObjectPagedSqlDriver implements SqlDriver, DurableObjectStor
       // SQLite rolls back by itself after some failures, a refused write among them.
       if (!this.database.idle) this.database.exec('ROLLBACK')
       throw e
+    } finally {
+      this.version += 1
     }
   }
 
@@ -250,6 +270,7 @@ export class DurableObjectPagedSqlDriver implements SqlDriver, DurableObjectStor
   close(): Promise<void> {
     if (this.closed) return Promise.resolve()
     this.closed = true
+    this.version += 1
     try {
       this.database.close()
     } finally {
