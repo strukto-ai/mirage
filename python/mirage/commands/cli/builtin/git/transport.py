@@ -26,7 +26,7 @@ from contextlib import aclosing
 from dataclasses import dataclass, field
 from urllib.parse import unquote, urlsplit, urlunsplit
 
-from dulwich.objects import Commit, ObjectID, Tag, Tree
+from dulwich.objects import Blob, Commit, ObjectID, Tag, Tree
 from dulwich.repo import BaseRepo
 
 from mirage.commands.builtin.errors import HttpConnectError
@@ -70,6 +70,7 @@ REPO_SUFFIXES = ("/.git", "", ".git/.git", ".git")
 SYMREF_HEAD = "symref=HEAD:"
 PEELED = "^{}"
 SHALLOW_LINE = b"shallow "
+UNSHALLOW_LINE = b"unshallow "
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,12 +85,15 @@ class Advertisement:
             detached or the remote does not say.
         symrefs (dict[str, str]): every symbolic ref and its target, for
             a remote that says.
+        supports_filter (bool): the remote accepts an object filter in
+            an upload-pack request.
     """
 
     refs: dict[str, str] = field(default_factory=dict)
     peeled: dict[str, str] = field(default_factory=dict)
     head: str | None = None
     symrefs: dict[str, str] = field(default_factory=dict)
+    supports_filter: bool = False
 
 
 def _nothing() -> AsyncGenerator[bytes, None]:
@@ -106,10 +110,12 @@ class Fetched:
             nothing for none.
         shallow (tuple[str, ...]): the commits whose parents were left
             out, which a shallow repository lists in ``.git/shallow``.
+        unshallow (tuple[str, ...]): previous cuts this fetch crossed.
     """
 
     pack: AsyncGenerator[bytes, None] = field(default_factory=_nothing)
     shallow: tuple[str, ...] = ()
+    unshallow: tuple[str, ...] = ()
 
 
 def pkt_line(data: bytes) -> bytes:
@@ -217,6 +223,7 @@ def parse_advertisement(lines: Iterator[bytes | None]) -> Advertisement:
     """
     refs: dict[str, str] = {}
     peeled: dict[str, str] = {}
+    supports_filter = False
     head = None
     for line in lines:
         if line is None:
@@ -227,6 +234,8 @@ def parse_advertisement(lines: Iterator[bytes | None]) -> Advertisement:
             for cap in caps.decode().split():
                 if cap.startswith(SYMREF_HEAD):
                     head = cap[len(SYMREF_HEAD) :]
+                if cap == "filter":
+                    supports_filter = True
         oid, _, name = text.decode().partition(" ")
         if name == "capabilities^{}":
             continue
@@ -234,7 +243,7 @@ def parse_advertisement(lines: Iterator[bytes | None]) -> Advertisement:
             peeled[name[: -len(PEELED)]] = oid
         else:
             refs[name] = oid
-    return Advertisement(refs, peeled, head)
+    return Advertisement(refs, peeled, head, supports_filter=supports_filter)
 
 
 def display_url(url: str) -> str:
@@ -255,66 +264,86 @@ def missing_objects(
     wants: list[str],
     has: Callable[[ObjectID], bool],
     depth: int | None = None,
-) -> tuple[list[ObjectID], list[bytes]]:
+    previous: tuple[str, ...] = (),
+) -> tuple[list[ObjectID], list[bytes], list[bytes]]:
     """Every object reachable from ``wants`` that the other side lacks.
 
-    Commits the other side has stop the walk; the trees of those boundary
-    commits are what it already holds, so their contents are left out as
-    upload-pack's edge does. Gitlinks name another repository and are
-    never followed. A depth keeps only the commits that many steps from a
-    want, the want counting as one, walked breadth first so each commit
-    is counted at its nearest, a tag's target at the tag's own step; one
-    at the limit that has parents is cut there, shallow, as ``deepen``
-    cuts it. A commit the sender itself holds shallow is cut there too,
-    so a clone of a shallow repository is shallow where it is.
+    Commits the receiver holds end the walk unless a depth was given.
+    With a depth, walk even those commits to find where the new cut falls
+    and which old cuts to lift. Count breadth first from one at each want,
+    a tag's target at the tag's own step. A commit the sender itself holds
+    shallow is always cut there. Skip trees the receiver holds and never
+    follow gitlinks.
 
     Args:
         repo (BaseRepo): the repository sending objects.
         wants (list[str]): the object ids asked for.
         has (Callable[[bytes], bool]): whether the receiver holds an id.
         depth (int | None): ``--depth``, None for the whole history.
+        previous (tuple[str, ...]): the receiver's shallow commits.
 
     Returns:
-        tuple[list[ObjectID], list[bytes]]: the ids of the objects to
-        send, and the commits cut shallow.
+        tuple[list[ObjectID], list[bytes], list[bytes]]: the ids to send,
+        the commits cut shallow, and the previous cuts lifted.
     """
     sending: list[ObjectID] = []
     boundary: list[bytes] = []
     shallow: list[bytes] = []
+    unshallow: list[bytes] = []
+    cuts = {oid.encode() for oid in previous}
     seen: set[bytes] = set()
     queue = deque((want.encode(), 1) for want in wants)
     take = queue.pop if depth is None else queue.popleft
     now = queue.append if depth is None else queue.appendleft
     grafts = repo.get_shallow()
     trees: list[bytes] = []
+    held: set[bytes] = set()
     while queue:
         oid, level = take()
         if oid in seen:
             continue
         seen.add(oid)
-        if has(ObjectID(oid)):
+        known = has(ObjectID(oid))
+        if known:
             boundary.append(oid)
+            if depth is None:
+                continue
+        try:
+            obj = repo.object_store[ObjectID(oid)]
+        except KeyError as exc:
+            raise GitError(
+                f"remote error: upload-pack: not our ref {oid.decode()}"
+            ) from exc
+        # Direct tree wants need the same walk as a commit's tree. An
+        # explicit blob can also occur in that walk and is sent just once.
+        if isinstance(obj, Tree):
+            if not known:
+                trees.append(oid)
             continue
-        obj = repo.object_store[ObjectID(oid)]
-        sending.append(ObjectID(oid))
-        if isinstance(obj, Tag):
+        if not known:
+            sending.append(ObjectID(oid))
+        if isinstance(obj, Blob):
+            held.add(oid)
+        elif isinstance(obj, Tag):
             now((obj.object[1], level))
         elif isinstance(obj, Commit):
-            trees.append(obj.tree)
-            if oid in grafts or (
-                depth is not None and level >= depth and obj.parents
-            ):
+            if not known:
+                trees.append(obj.tree)
+            if oid in grafts or (depth is not None and level >= depth):
                 shallow.append(oid)
             else:
+                if oid in cuts:
+                    unshallow.append(oid)
                 queue.extend((parent, level + 1) for parent in obj.parents)
-    held: set[bytes] = set()
+    if not trees:
+        return sending, shallow, unshallow
     for oid in boundary:
         obj = repo.object_store[ObjectID(oid)]
         if isinstance(obj, Commit):
             _walk_tree(repo, obj.tree, held, None)
     for tree in trees:
         _walk_tree(repo, tree, held, sending)
-    return sending, shallow
+    return sending, shallow, unshallow
 
 
 def _walk_tree(
@@ -417,16 +446,16 @@ class LocalTransport:
                 an id.
             depth (int | None): how many commits deep to fetch, None
                 for all of them.
-            shallow (tuple[str, ...]): the receiver's shallow commits;
-                unused here, where ``has`` answers directly.
+            shallow (tuple[str, ...]): the receiver's shallow commits.
         """
-        objects, cut = await asyncio.to_thread(
-            missing_objects, self._repo, wants, has, depth
+        objects, cut, lifted = await asyncio.to_thread(
+            missing_objects, self._repo, wants, has, depth, shallow
         )
-        shallow_cut = tuple(oid.decode() for oid in cut)
-        if not objects:
-            return Fetched(shallow=shallow_cut)
-        return Fetched(_pack_chunks(self._repo, objects), shallow_cut)
+        return Fetched(
+            _pack_chunks(self._repo, objects) if objects else _nothing(),
+            tuple(oid.decode() for oid in cut),
+            tuple(oid.decode() for oid in lifted),
+        )
 
 
 class HttpTransport:
@@ -451,6 +480,8 @@ class HttpTransport:
         self._headers = {"User-Agent": USER_AGENT, **headers}
         self._credentials = credentials
         self._configured = "Authorization" in headers
+        self._supports_filter = False
+        self._blob_filter = False
 
     async def _request(
         self,
@@ -505,6 +536,7 @@ class HttpTransport:
 
     async def advertise(self) -> Advertisement:
         """GET ``info/refs`` for upload-pack and read what it lists."""
+        self._supports_filter = False
         body = await materialize(
             await self._request(
                 f"{self._url}/info/refs?service={SERVICE}", "GET", {}, None
@@ -519,7 +551,17 @@ class HttpTransport:
             raise GitError(
                 f"repository '{self._url}/' is not a smart HTTP git server"
             )
-        return parse_advertisement(lines)
+        adv = parse_advertisement(lines)
+        self._supports_filter = adv.supports_filter
+        return adv
+
+    def enable_blob_filter(self) -> None:
+        """Request trees and commits only. The caller must fetch any
+        needed blobs separately.
+        """
+        if not self._supports_filter:
+            raise GitError("remote does not advertise filter support")
+        self._blob_filter = True
 
     async def fetch_pack(
         self,
@@ -555,11 +597,17 @@ class HttpTransport:
             if depth is None and not shallow
             else f"{CAPABILITIES} shallow"
         )
+        if self._blob_filter:
+            if not self._supports_filter:
+                raise GitError("remote does not advertise filter support")
+            caps += " filter"
         body = [pkt_line(f"want {wants[0]} {caps}\n".encode())]
         body += [pkt_line(f"want {want}\n".encode()) for want in wants[1:]]
         body += [pkt_line(f"shallow {oid}\n".encode()) for oid in shallow]
         if depth is not None:
             body.append(pkt_line(f"deepen {depth}\n".encode()))
+        if self._blob_filter:
+            body.append(pkt_line(b"filter blob:none\n"))
         body.append(FLUSH)
         body += [pkt_line(f"have {have}\n".encode()) for have in haves]
         body.append(pkt_line(b"done\n"))
@@ -574,13 +622,22 @@ class HttpTransport:
         )
         lines = pkt_stream(reply)
         cut: list[str] = []
+        lifted: list[str] = []
 
         async def payload() -> bytes | None:
             async for line in lines:
                 if line is None or line.startswith((b"NAK", b"ACK ")):
                     continue
+                if line.startswith(b"ERR "):
+                    raise GitError(
+                        "remote error: "
+                        + line[4:].decode("utf-8", "replace").strip()
+                    )
                 if line.startswith(SHALLOW_LINE):
                     cut.append(line[len(SHALLOW_LINE) :].strip().decode())
+                    continue
+                if line.startswith(UNSHALLOW_LINE):
+                    lifted.append(line[len(UNSHALLOW_LINE) :].strip().decode())
                     continue
                 band, data = line[0], line[1:]
                 if band == PACK_BAND:
@@ -599,7 +656,7 @@ class HttpTransport:
             raise
         if head is None:
             await lines.aclose()
-            return Fetched(shallow=tuple(cut))
+            return Fetched(shallow=tuple(cut), unshallow=tuple(lifted))
 
         async def pack() -> AsyncGenerator[bytes, None]:
             try:
@@ -610,7 +667,7 @@ class HttpTransport:
             finally:
                 await lines.aclose()
 
-        return Fetched(pack(), tuple(cut))
+        return Fetched(pack(), tuple(cut), tuple(lifted))
 
 
 def _credentials(url: str) -> tuple[str, dict[str, str]]:

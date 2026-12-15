@@ -389,10 +389,17 @@ fn with_printed(failure: Failure, before: Vec<u8>) -> Failure {
     }
 }
 
+/// Once headers are printed, jq needs only the parsed values. Move the
+/// trees and release the raw response buffers before running the filters.
+fn jq_inputs(pages: Vec<Printed>, slurp: bool) -> Vec<Json> {
+    let data: Vec<Json> = pages.into_iter().map(|page| page.data).collect();
+    if slurp { vec![Json::Arr(data)] } else { data }
+}
+
 /// The completed pages, then a failing response's body.
 async fn render_pages(
     account: &Account,
-    pages: &[Printed],
+    pages: Vec<Printed>,
     flags: &Flags,
     failure: Option<&Failed>,
 ) -> Result<Vec<u8>> {
@@ -420,9 +427,8 @@ async fn render_pages(
     }
     if let Some(program) = flags.as_str("jq").filter(|program| !program.is_empty()) {
         if !include || slurp {
-            let data: Vec<Json> = pages.iter().map(|page| page.data.clone()).collect();
-            let values = if slurp { vec![Json::Arr(data)] } else { data };
             let mut out = joined(heads().collect(), between);
+            let values = jq_inputs(pages, slurp);
             let lines = jq_lines(account, &values, program)
                 .await
                 .map_err(|failure| with_printed(failure, out.clone()))?;
@@ -433,7 +439,7 @@ async fn render_pages(
             return Ok(out);
         }
         let mut parts: Vec<Vec<u8>> = Vec::new();
-        for page in pages {
+        for page in &pages {
             match jq_lines(account, std::slice::from_ref(&page.data), program).await {
                 Ok(lines) => {
                     let mut part = page.head.clone().into_bytes();
@@ -459,7 +465,7 @@ async fn render_pages(
         let parts: Vec<Vec<u8>> = printed().chain(failure.map(failed_part)).collect();
         return Ok(joined(parts, between));
     }
-    let mut out = joined_pages(pages, failure.is_some());
+    let mut out = joined_pages(&pages, failure.is_some());
     if let Some(failure) = failure {
         out.extend_from_slice(&failure.body);
     }
@@ -468,7 +474,7 @@ async fn render_pages(
 
 async fn failed(
     account: &Account,
-    pages: &[Printed],
+    pages: Vec<Printed>,
     flags: &Flags,
     failure: Failed,
     diagnostic: String,
@@ -482,7 +488,12 @@ async fn failed(
 
 /// The pages read so far, and a failure naming the next page a server
 /// handed back again, which would page the same answers forever.
-async fn repeated(account: &Account, pages: &[Printed], flags: &Flags, next: &str) -> Result<Out> {
+async fn repeated(
+    account: &Account,
+    pages: Vec<Printed>,
+    flags: &Flags,
+    next: &str,
+) -> Result<Out> {
     Ok(Out {
         stdout: render_pages(account, pages, flags, None).await?,
         stderr: format!("gh: next page repeats {next}\n").into_bytes(),
@@ -632,6 +643,7 @@ pub(crate) async fn api(account: &Account, flags: &Flags, texts: &[String]) -> R
     let in_query = input.is_some() || upper == "GET";
     let (mut params, mut body) = placed(&fields, in_query, graphql);
     let include = flags.gh_bool("include");
+    let paginate = flags.gh_bool("paginate");
     let headers = request_headers(flags)?;
     let mut pages: Vec<Printed> = Vec::new();
     let mut held: u64 = 0;
@@ -671,7 +683,7 @@ pub(crate) async fn api(account: &Account, flags: &Flags, texts: &[String]) -> R
                 };
                 let size = held + (failure.body.len() + failure.head.len()) as u64;
                 account.host.ask(Request::Memory { size }).await;
-                return failed(account, &pages, flags, failure, diagnostic).await;
+                return failed(account, pages, flags, failure, diagnostic).await;
             }
             Err(failure) => return Err(failure),
         };
@@ -692,13 +704,17 @@ pub(crate) async fn api(account: &Account, flags: &Flags, texts: &[String]) -> R
                 };
                 let size = held + (failure.body.len() + failure.head.len()) as u64;
                 account.host.ask(Request::Memory { size }).await;
-                return failed(account, &pages, flags, failure, diagnostic).await;
+                return failed(account, pages, flags, failure, diagnostic).await;
             }
         }
-        let cursor = end_cursor(&page.data);
+        let cursor = if graphql && paginate {
+            end_cursor(&page.data)
+        } else {
+            None
+        };
         held += (page.raw.len() + page.head.len() + target.len()) as u64;
         pages.push(page);
-        if !flags.gh_bool("paginate") {
+        if !paginate {
             continue;
         }
         account.host.ask(Request::Memory { size: held }).await;
@@ -706,11 +722,11 @@ pub(crate) async fn api(account: &Account, flags: &Flags, texts: &[String]) -> R
             params.clear();
             current = next_path(link.as_deref(), account.base_url.as_deref());
             if let Some(next) = current.as_ref().filter(|next| seen.contains(*next)) {
-                return repeated(account, &pages, flags, next).await;
+                return repeated(account, pages, flags, next).await;
             }
         } else if let Some(cursor) = cursor {
             if !seen.insert(cursor.clone()) {
-                return repeated(account, &pages, flags, &cursor).await;
+                return repeated(account, pages, flags, &cursor).await;
             }
             fields.set("endCursor", cursor);
             (params, body) = placed(&fields, in_query, graphql);
@@ -718,7 +734,7 @@ pub(crate) async fn api(account: &Account, flags: &Flags, texts: &[String]) -> R
         }
     }
     Ok(Out {
-        stdout: render_pages(account, &pages, flags, None).await?,
+        stdout: render_pages(account, pages, flags, None).await?,
         ..Out::default()
     })
 }
@@ -844,6 +860,22 @@ mod tests {
             decoded: true,
             head: String::new(),
         }
+    }
+
+    #[test]
+    fn jq_reuses_the_page_values_in_response_order() {
+        let first = String::from("first review");
+        let original = first.as_ptr();
+        let mut one = page("[]");
+        one.data = Json::Arr(vec![Json::Str(first)]);
+        let mut two = page("[]");
+        two.data = Json::Arr(vec![Json::Int(2)]);
+        let values = jq_inputs(vec![one, two], false);
+        let Json::Arr(items) = &values[0] else {
+            panic!("expected a review array");
+        };
+        assert_eq!(items[0].as_str().unwrap().as_ptr(), original);
+        assert_eq!(values[1].dump(), "[2]");
     }
 
     #[test]

@@ -604,6 +604,37 @@ it.each(['grep', 'diff', 'python3', 'curl', 'tar', 'mycmd'])(
 )
 
 it.each([
+  ['cat', '-n'],
+  ['stat', '-t'],
+  ['ls', '-l'],
+])('checks both grammars before running cross-mount %s', async (name, flag) => {
+  const ws = new Workspace({ '/a': new RAMVFS(), '/b': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    const privateRun = vi.fn(OK_CMD_STDOUT)
+    const spec = new CommandSpec({
+      arguments: [
+        new Argument(flag, { action: 'store_true' }),
+        new Argument('paths', { type: 'path', nargs: '*' }),
+      ],
+    })
+    ws.mount('/b').register(new Command({ name, spec, vfs: null, fn: privateRun }))
+    expect((await ws.shell('touch /a/file /b/file')).exitCode).toBe(0)
+    for (const paths of ['/a/file /b/file', '/b/file /a/file']) {
+      const result = await ws.shell(`${name} ${flag} ${paths}`)
+      expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
+        2,
+        '',
+        `${name}: incompatible command grammar for /b/file\n`,
+      ])
+    }
+    expect(privateRun).not.toHaveBeenCalled()
+    expect((await ws.shell(`${name} ${flag} /b/file`)).stdoutText).toBe('ok')
+  } finally {
+    await ws.close()
+  }
+})
+
+it.each([
   ['grep', '-R', '-r'],
   ['rg', '-L', '--no-follow'],
 ])('checks the owner of a followed %s link', async (name, follow, skip) => {

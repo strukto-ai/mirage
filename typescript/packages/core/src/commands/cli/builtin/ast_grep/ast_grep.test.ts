@@ -95,6 +95,11 @@ it.each([
   ],
   ['stdin', "printf 'print(42)\\n' | ast-grep -l py --stdin -p 'print($A)'", 'STDIN:1:print(42)\n'],
   ['outline', 'ast-grep outline src/b.py --match main', 'src/b.py\n1: def main():\n'],
+  [
+    'outline-symbols',
+    "ast-grep outline src/b.py --items all --view expanded --type 'FUNCTION, enum-member, Type_parameter' --match main",
+    'src/b.py\n1: def main():\n',
+  ],
 ])('prints a search like the integ goldens: %s', async (_name, line, stdout) => {
   expect(await shell(line)).toEqual([0, stdout, ''])
 })
@@ -530,6 +535,11 @@ it('skips a file that is not UTF-8, which an outline reports', async () => {
     0,
     'src/b.py\n1: def main():\n',
     'ERROR: Cannot extract outline from ./bad.py: Cannot read file ./bad.py: stream did not contain valid UTF-8\n',
+  ])
+  expect(await shell("printf '\\377' > bad.sh && ast-grep outline bad.sh --items all")).toEqual([
+    0,
+    'nothing found\n',
+    'ERROR: Cannot extract outline from bad.sh: Cannot read file bad.sh: stream did not contain valid UTF-8\n',
   ])
 })
 

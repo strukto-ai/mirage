@@ -6895,6 +6895,74 @@
       ]
     },
     {
+      "id": "mixed-file-grammars-refused-in-both-orders",
+      "settings": {
+        "mode": "write",
+        "mounts": {
+          "/a": {
+            "vfs": "ram",
+            "config": {}
+          },
+          "/b": {
+            "vfs": "ram",
+            "config": {}
+          }
+        }
+      },
+      "steps": [
+        {
+          "op": "exec",
+          "command": "echo first > /a/file && echo second > /b/file",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "register_command",
+          "path": "/b",
+          "name": "cat",
+          "stdout": "private\n"
+        },
+        {
+          "op": "exec",
+          "command": "cat /b/file",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "private\n",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "cat /a/file /b/file",
+          "expect": {
+            "value": {
+              "exit_code": 2,
+              "stdout": "",
+              "stderr": "cat: incompatible command grammar for /b/file\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "cat /b/file /a/file",
+          "expect": {
+            "value": {
+              "exit_code": 2,
+              "stdout": "",
+              "stderr": "cat: incompatible command grammar for /b/file\n"
+            }
+          }
+        }
+      ]
+    },
+    {
       "id": "commands-registered-later-are-held-like-handed-ones",
       "settings": {
         "mode": "write",

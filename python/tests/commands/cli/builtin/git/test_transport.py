@@ -29,6 +29,7 @@ from mirage.commands.cli.builtin.gh import GH
 from mirage.commands.cli.builtin.git import GIT
 from mirage.commands.cli.builtin.git.errors import GitError
 from mirage.commands.cli.builtin.git.transport import (
+    HttpTransport,
     display_url,
     extra_headers,
     parse_advertisement,
@@ -36,6 +37,7 @@ from mirage.commands.cli.builtin.git.transport import (
     pkt_lines,
     pkt_stream,
 )
+from mirage.io.types import materialize
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
@@ -277,6 +279,66 @@ def served(repos) -> Iterator[tuple[Path, str]]:
 
 
 @pytest.mark.asyncio
+async def test_fetch_exact_commits_over_smart_http(served):
+    pytest.importorskip("httpx")
+    work, url = served
+    base, head = subprocess.check_output(
+        ["git", "rev-parse", "HEAD^", "HEAD"], cwd=work, env=ENV, text=True
+    ).splitlines()
+    with Workspace({"/w/": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        ws.register_cli("git", GIT)
+        result = await ws.shell(
+            f"cd /w && git init -q -b scratch && git config remote.origin.url {url} && "
+            f"git fetch -q --depth 1 --no-tags origin +{base}:refs/heads/base "
+            f"+{head}:refs/heads/review && git rev-parse base review && "
+            "git diff --name-only base review && "
+            "git restore --source=review -- a && cat a"
+        )
+        assert (result.exit_code, result.stdout, result.stderr or b"") == (
+            0,
+            f"{base}\n{head}\na\ntwo\n".encode(),
+            b"",
+        )
+        missing = "2" * 40
+        refused = await ws.shell(
+            f"cd /w && git fetch --depth 1 --no-tags {url} +{missing}:refs/heads/review"
+        )
+        assert refused.exit_code == 128
+        assert b"not our ref" in refused.stderr
+        assert (
+            await ws.shell("git -C /w rev-parse review")
+        ).stdout == f"{head}\n".encode()
+
+
+@pytest.mark.asyncio
+async def test_only_an_opted_in_capable_remote_supplies_a_blobless_pack(
+    served,
+):
+    pytest.importorskip("httpx")
+    work, url = served
+    remote = HttpTransport(url, {}, {})
+    with pytest.raises(GitError, match="does not advertise filter support"):
+        remote.enable_blob_filter()
+    await remote.advertise()
+    with pytest.raises(GitError, match="does not advertise filter support"):
+        remote.enable_blob_filter()
+    subprocess.run(
+        ["git", "config", "uploadpack.allowFilter", "true"],
+        cwd=work.parent / "srv/repo.git",
+        check=True,
+        env=ENV,
+    )
+    head = (await remote.advertise()).refs["HEAD"]
+    for count in (3, 2):
+        if count == 2:
+            remote.enable_blob_filter()
+        fetched = await remote.fetch_pack([head], [], lambda _: False, 1)
+        pack = await materialize(fetched.pack)
+        assert fetched.shallow == (head,)
+        assert int.from_bytes(pack[8:12], "big") == count
+
+
+@pytest.mark.asyncio
 async def test_clone_and_fetch_over_smart_http(served):
     pytest.importorskip("httpx")
     work, url = served
@@ -352,6 +414,26 @@ async def test_a_shallow_clone_over_smart_http_matches_git(served, tmp_path):
         assert result.stdout == refs
         result = await ws.shell("cd /w/c && git config remote.origin.fetch")
         assert result.stdout == b"+refs/heads/main:refs/remotes/origin/main\n"
+
+
+@pytest.mark.asyncio
+async def test_fetch_depth_moves_the_cut_on_an_unchanged_tip(
+    served: tuple[Path, str],
+) -> None:
+    _, url = served
+    with Workspace({"/w/": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        ws.register_cli("git", GIT)
+        result = await ws.shell(f"cd /w && git clone -q --depth 1 {url} c")
+        assert result.exit_code == 0
+        for depth, expected in (
+            (3, b"second\nfirst\nfalse\n"),
+            (1, b"second\ntrue\n"),
+        ):
+            result = await ws.shell(
+                f"cd /w/c && git fetch -q --depth {depth} origin"
+                " && git log --format=%s && git rev-parse --is-shallow-repository"
+            )
+            assert (result.exit_code, result.stdout) == (0, expected)
 
 
 @pytest.mark.asyncio

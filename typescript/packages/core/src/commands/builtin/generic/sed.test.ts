@@ -102,6 +102,7 @@ describe('sed operands after a directory (GNU sed 4.9)', () => {
   // directory is read either way.
   it.each([
     ['n;p', { separate: true }, 'two\n'],
+    ['1,2p', {}, 'one\ntwo\n'],
     ['p', {}, 'one\ntwo\nthree\n'],
   ])('reads nothing past the directory for %s', async (script, flags, out) => {
     expect(await run(script, flags)).toEqual({ out, code: 4, reads: ['/f', '/d'] })

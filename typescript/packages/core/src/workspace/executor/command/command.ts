@@ -117,11 +117,11 @@ import { runShellFunction } from './functions.ts'
 import {
   CWD_DEFAULT_RAW,
   defaultCwdOperand,
-  followedSearchSpansMounts,
   followedStdin,
   STDIN_FOLLOWERS,
   mergeScopes,
   operandPaths,
+  operandsSpanMounts,
   optionLoopExits,
   pathFlagScopes,
   routableScopes,
@@ -1166,7 +1166,8 @@ export async function handleCommand(
   // in a path operand slot picks one: not a file an option reads (`grep -f`),
   // a pattern, or a word the cwd's spec left as text.
   const searchGrammar = argv.searchGrammar
-  const searchReader = searchGrammar === null ? null : readerOf(files)
+  const reader = readerOf(files)
+  const searchReader = searchGrammar === null ? null : reader
   const operands = operandPaths(cmdName, parts.slice(1), session.cwd).filter(
     (path) => path.walkError !== 'ENOENT' && (searchReader === null || searchReader.visible(path)),
   )
@@ -1177,7 +1178,7 @@ export async function handleCommand(
     (searchGrammar?.kind === 'local-search' &&
       searchReader !== null &&
       isBuiltinGrammar(cmdName, searchGrammar.spec) &&
-      followedSearchSpansMounts(cmdName, operands, searchReader))
+      operandsSpanMounts(routableScopes(cmdName, operands), searchReader))
   const ownMount =
     searchGrammar?.kind === 'local-search'
       ? searchGrammar.mount
@@ -1224,24 +1225,31 @@ export async function handleCommand(
     return standardAnswer(cmdName, cmdStr, cmdSpec, standardOut, parts, session)
   }
 
-  // Operand following runs after admission. A retargeted link can
-  // move a canonical search to a different mount with a private spec.
+  // A followed link can retarget a local search. For a file command
+  // spanning mounts, check every owner before a native run or relay
+  // can consume the first operand under the wrong grammar.
+  let grammarTargets: PathSpec[] = []
   if (
     searchGrammar?.kind === 'local-search' &&
     searchGrammar.mount !== null &&
     !mixedSearch &&
     !overridesBuiltinGrammar
   ) {
-    for (const target of operands) {
-      if (target.walkError !== null || isStdin(target)) continue
-      const prefix = searchReader?.mountOf(target) ?? null
-      const owner = prefix === null ? null : registry.tryMountForPrefix(prefix, true)
-      if (owner === null || owner === searchGrammar.mount) continue
-      const spec = owner.specFor(cmdName)
-      if (spec !== null && !isBuiltinGrammar(cmdName, spec)) {
-        const error = new IncompatibleSearchGrammar(cmdName, target.rawPath)
-        return failed(cmdStr, 2, encodeText(`${error.message}\n`))
-      }
+    grammarTargets = operands.filter((path) => !isStdin(path))
+  } else if ((cmdName === 'cat' || cmdName === 'ls' || cmdName === 'stat') && operands.length > 1) {
+    const targets = routableScopes(cmdName, operands)
+    if (operandsSpanMounts(targets, reader)) grammarTargets = targets
+  }
+  for (const target of grammarTargets) {
+    if (target.walkError !== null) continue
+    const prefix = reader.mountOf(target)
+    const owner = prefix === null ? null : registry.tryMountForPrefix(prefix, true)
+    if (owner === null || (searchGrammar?.kind === 'local-search' && owner === searchGrammar.mount))
+      continue
+    const spec = owner.specFor(cmdName)
+    if (spec !== null && !isBuiltinGrammar(cmdName, spec)) {
+      const error = new IncompatibleSearchGrammar(cmdName, target.rawPath)
+      return failed(cmdStr, 2, encodeText(`${error.message}\n`))
     }
   }
 

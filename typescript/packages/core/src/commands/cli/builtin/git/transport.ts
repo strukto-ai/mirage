@@ -65,6 +65,7 @@ const REPO_SUFFIXES = ['/.git', '', '.git/.git', '.git']
 const SYMREF_HEAD = 'symref=HEAD:'
 export const PEELED = '^{}'
 const SHALLOW_LINE = 'shallow '
+const UNSHALLOW_LINE = 'unshallow '
 
 /** What a remote publishes before anything is fetched. */
 export interface Advertisement {
@@ -76,6 +77,8 @@ export interface Advertisement {
   readonly head: string | null
   /** Every symbolic ref and its target, for a remote that says. */
   readonly symrefs?: ReadonlyMap<string, string>
+  /** The remote accepts an object filter in an upload-pack request. */
+  readonly supportsFilter?: boolean
 }
 
 /** What one fetch brought back. */
@@ -84,6 +87,8 @@ export interface Fetched {
   readonly pack: AsyncIterable<Uint8Array>
   /** The commits whose parents were left out, for `.git/shallow`. */
   readonly shallow: readonly string[]
+  /** Previous cuts this fetch crossed. */
+  readonly unshallow: readonly string[]
 }
 
 /** A remote a fetch or clone reads from. */
@@ -218,14 +223,17 @@ async function* packChunks(repo: Repo, oids: readonly string[]): AsyncGenerator<
 export function parseAdvertisement(lines: Iterable<Uint8Array | null>): Advertisement {
   const refs = new Map<string, string>()
   const peeled = new Map<string, string>()
+  let supportsFilter = false
   let head: string | null = null
   for (const line of lines) {
     if (line === null) continue
     let text = DEC.decode(line).replace(/\n$/, '')
     const nul = text.indexOf('\0')
     if (nul >= 0) {
-      for (const cap of text.slice(nul + 1).split(' '))
+      for (const cap of text.slice(nul + 1).split(' ')) {
         if (cap.startsWith(SYMREF_HEAD)) head = cap.slice(SYMREF_HEAD.length)
+        if (cap === 'filter') supportsFilter = true
+      }
       text = text.slice(0, nul)
     }
     const space = text.indexOf(' ')
@@ -235,7 +243,7 @@ export function parseAdvertisement(lines: Iterable<Uint8Array | null>): Advertis
     if (name.endsWith(PEELED)) peeled.set(name.slice(0, -PEELED.length), oid)
     else refs.set(name, oid)
   }
-  return { refs, peeled, head }
+  return { refs, peeled, head, supportsFilter }
 }
 
 /** A remote's URL as git prints it: no credentials, no `.git`. */
@@ -256,27 +264,29 @@ export function displayUrl(url: string): string {
 
 /**
  * Every object reachable from `wants` that the other side lacks, and the
- * commits a depth cut shallow.
+ * commits a depth cut shallow and the previous cuts lifted.
  *
- * Commits the other side has stop the walk; the trees of those boundary commits
- * are what it already holds, so their contents are left out as upload-pack's
- * edge does. Gitlinks name another repository and are never followed. A depth
- * keeps only the commits that many steps from a want, the want counting as one,
- * walked breadth first so each commit is counted at its nearest, a tag's target
- * at the tag's own step; one at the limit that has parents is cut there,
- * shallow, as `deepen` cuts it. A commit the sender itself holds shallow is cut
- * there too, so a clone of a shallow repository is shallow where it is.
+ * Commits the receiver holds end the walk unless a depth was given. With
+ * a depth, walk even those commits to find where the new cut falls and
+ * which old cuts to lift. Count breadth first from one at each want, a
+ * tag's target at the tag's own step. A commit the sender itself holds
+ * shallow is always cut there. Skip trees the receiver holds and never
+ * follow gitlinks.
  */
 export async function missingObjects(
   repo: Repo,
   wants: readonly string[],
   has: (oid: string) => Promise<boolean>,
   depth: number | null = null,
-): Promise<[string[], string[]]> {
+  previous: readonly string[] = [],
+): Promise<[string[], string[], string[]]> {
   const sending: string[] = []
   const boundary: string[] = []
   const shallow: string[] = []
+  const unshallow: string[] = []
+  const cuts = new Set(previous)
   const trees: string[] = []
+  const held = new Set<string>()
   const seen = new Set<string>()
   const queue: [string, number][] = wants.map((want) => [want, 1])
   // Breadth first reads from a cursor rather than shifting, so the walk stays
@@ -292,29 +302,41 @@ export async function missingObjects(
     const [oid, level] = next
     if (seen.has(oid)) continue
     seen.add(oid)
-    if (await has(oid)) {
+    const known = await has(oid)
+    if (known) {
       boundary.push(oid)
-      continue
+      if (depth === null) continue
     }
     const type = await objectType(repo, oid)
-    sending.push(oid)
-    if (type === 'tag') now([(await git.readTag({ ...repoArgs(repo), oid })).tag.object, level])
+    if (type === null) throw new GitError(`remote error: upload-pack: not our ref ${oid}`)
+    // Direct tree wants need the same walk as a commit's tree. An
+    // explicit blob can also occur in that walk and is sent just once.
+    if (type === 'tree') {
+      if (!known) trees.push(oid)
+      continue
+    }
+    if (!known) sending.push(oid)
+    if (type === 'blob') held.add(oid)
+    else if (type === 'tag')
+      now([(await git.readTag({ ...repoArgs(repo), oid })).tag.object, level])
     else if (type === 'commit') {
       const commit = await readCommit(repo, oid)
-      trees.push(commit.tree)
-      if (repo.shallow.has(oid) || (depth !== null && level >= depth && commit.parent.length > 0))
-        shallow.push(oid)
-      else for (const item of commit.parent) queue.push([item, level + 1])
+      if (!known) trees.push(commit.tree)
+      if (repo.shallow.has(oid) || (depth !== null && level >= depth)) shallow.push(oid)
+      else {
+        if (cuts.has(oid)) unshallow.push(oid)
+        for (const item of commit.parent) queue.push([item, level + 1])
+      }
     }
   }
-  const held = new Set<string>()
+  if (!trees.length) return [sending, shallow, unshallow]
   for (const oid of boundary) {
     if ((await objectType(repo, oid)) !== 'commit') continue
     const commit = await readCommit(repo, oid)
     await walkTree(repo, commit.tree, held, null)
   }
   for (const tree of trees) await walkTree(repo, tree, held, sending)
-  return [sending, shallow]
+  return [sending, shallow, unshallow]
 }
 
 /** Visit a tree once, collecting what is new into `sending`. */
@@ -387,9 +409,10 @@ export class LocalTransport implements Transport {
     _haves: readonly string[],
     has: (oid: string) => Promise<boolean>,
     depth: number | null = null,
+    previous: readonly string[] = [],
   ): Promise<Fetched> {
-    const [oids, shallow] = await missingObjects(this.repo, wants, has, depth)
-    return { pack: oids.length ? packChunks(this.repo, oids) : nothing(), shallow }
+    const [oids, shallow, unshallow] = await missingObjects(this.repo, wants, has, depth, previous)
+    return { pack: oids.length ? packChunks(this.repo, oids) : nothing(), shallow, unshallow }
   }
 }
 
@@ -402,6 +425,8 @@ export class LocalTransport implements Transport {
  * is what git does with `http.extraHeader`.
  */
 export class HttpTransport implements Transport {
+  private supportsFilter = false
+  private blobFilter = false
   private url: string
   private readonly headers: Record<string, string>
   private credentials: Record<string, string>
@@ -467,6 +492,7 @@ export class HttpTransport implements Transport {
 
   /** GET `info/refs` for upload-pack and read what it lists. */
   async advertise(): Promise<Advertisement> {
+    this.supportsFilter = false
     const body = await materialize(
       await this.request(`${this.url}/info/refs?service=${SERVICE}`, 'GET', {}, undefined),
     )
@@ -478,7 +504,15 @@ export class HttpTransport implements Transport {
       DEC.decode(first.value).replace(/\n$/, '') !== `# service=${SERVICE}`
     )
       throw new GitError(`repository '${this.url}/' is not a smart HTTP git server`)
-    return parseAdvertisement(lines)
+    const adv = parseAdvertisement(lines)
+    this.supportsFilter = adv.supportsFilter === true
+    return adv
+  }
+
+  /** Request trees and commits only. The caller must fetch any needed blobs separately. */
+  enableBlobFilter(): void {
+    if (!this.supportsFilter) throw new GitError('remote does not advertise filter support')
+    this.blobFilter = true
   }
 
   /**
@@ -496,13 +530,18 @@ export class HttpTransport implements Transport {
     shallow: readonly string[] = [],
   ): Promise<Fetched> {
     const [first, ...rest] = wants
-    if (first === undefined) return { pack: nothing(), shallow: [] }
-    const caps = depth === null && !shallow.length ? CAPABILITIES : `${CAPABILITIES} shallow`
+    if (first === undefined) return { pack: nothing(), shallow: [], unshallow: [] }
+    let caps = depth === null && !shallow.length ? CAPABILITIES : `${CAPABILITIES} shallow`
+    if (this.blobFilter) {
+      if (!this.supportsFilter) throw new GitError('remote does not advertise filter support')
+      caps += ' filter'
+    }
     const parts = [
       pktLine(`want ${first} ${caps}\n`),
       ...rest.map((want) => pktLine(`want ${want}\n`)),
       ...shallow.map((oid) => pktLine(`shallow ${oid}\n`)),
       ...(depth === null ? [] : [pktLine(`deepen ${String(depth)}\n`)]),
+      ...(this.blobFilter ? [pktLine('filter blob:none\n')] : []),
       ENC.encode(FLUSH),
       ...haves.map((have) => pktLine(`have ${have}\n`)),
       pktLine('done\n'),
@@ -518,6 +557,7 @@ export class HttpTransport implements Transport {
     )
     const lines = pktStream(reply)
     const cut: string[] = []
+    const lifted: string[] = []
     // The pack's first bytes, the line that ended the preamble; null when the
     // reply ends with no pack.
     const payload = async (): Promise<Uint8Array | null> => {
@@ -526,8 +566,14 @@ export class HttpTransport implements Transport {
         if (line === null) continue
         const text = DEC.decode(line.subarray(0, 4))
         if (text.startsWith('NAK') || text === 'ACK ') continue
+        if (text === 'ERR ')
+          throw new GitError(`remote error: ${DEC.decode(line.subarray(4)).trim()}`)
         if (DEC.decode(line.subarray(0, SHALLOW_LINE.length)) === SHALLOW_LINE) {
           cut.push(DEC.decode(line.subarray(SHALLOW_LINE.length)).trim())
+          continue
+        }
+        if (DEC.decode(line.subarray(0, UNSHALLOW_LINE.length)) === UNSHALLOW_LINE) {
+          lifted.push(DEC.decode(line.subarray(UNSHALLOW_LINE.length)).trim())
           continue
         }
         if (line[0] === PACK_BAND) return line.subarray(1)
@@ -545,7 +591,7 @@ export class HttpTransport implements Transport {
     }
     if (head === null) {
       await lines.return(undefined)
-      return { pack: nothing(), shallow: cut }
+      return { pack: nothing(), shallow: cut, unshallow: lifted }
     }
     const opening: Uint8Array = head
     async function* pack(): AsyncGenerator<Uint8Array> {
@@ -556,7 +602,7 @@ export class HttpTransport implements Transport {
         await lines.return(undefined)
       }
     }
-    return { pack: pack(), shallow: cut }
+    return { pack: pack(), shallow: cut, unshallow: lifted }
   }
 }
 

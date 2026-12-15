@@ -418,12 +418,12 @@ def routable_scopes(cmd_name: str, scopes: list[PathSpec]) -> list[PathSpec]:
     return [s for s in scopes if not is_assignment(s.raw_path)]
 
 
-def followed_search_spans_mounts(
-    cmd_name: str, operands: list[PathSpec], reader: NamespaceReader
+def operands_span_mounts(
+    operands: list[PathSpec], reader: NamespaceReader
 ) -> bool:
-    """Whether the already followed, visible search operands span owners."""
+    """Whether the followed, routable operands span visible owners."""
     first_owner = None
-    for path in routable_scopes(cmd_name, operands):
+    for path in operands:
         owner = reader.mount_of(path)
         if owner is None:
             continue

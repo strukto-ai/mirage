@@ -860,6 +860,45 @@
       }
     },
     {
+      "id": "ast_grep_outline_symbol_types",
+      "seq": 568817,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && ast-grep outline src/b.py --items all --view expanded --type 'FUNCTION, enum-member, Type_parameter' --match main && ast-grep outline src/b.py --type 'function, import' --match '['",
+      "expect": {
+        "exit": 1,
+        "stdout": "src/b.py\n1: def main():\n",
+        "stderr": "Error: Unknown outline symbol type `import`\n"
+      }
+    },
+    {
+      "id": "ast_grep_outline_invalid_regex",
+      "seq": 568818,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && ast-grep outline conf.json --match '['",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "Error: Cannot parse outline item matcher\n\nCaused by:\n    regex parse error:\n        [\n        ^\n    error: unclosed character class\n"
+      }
+    },
+    {
+      "id": "ast_grep_outline_no_rules_input",
+      "seq": 568819,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && touch empty.sh && printf '\\377' > bad.sh && mkdir none && ast-grep outline empty.sh bad.sh --items all && ast-grep outline conf.json none",
+      "expect": {
+        "exit": 0,
+        "stdout": "nothing found\nnothing found\n",
+        "stderr": "ERROR: Cannot extract outline from bad.sh: Cannot read file bad.sh: stream did not contain valid UTF-8\n"
+      }
+    },
+    {
       "id": "ast_grep_requires_before_the_line_then_required_if",
       "seq": 568815,
       "targets": [

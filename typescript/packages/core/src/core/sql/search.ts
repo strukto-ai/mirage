@@ -13,15 +13,20 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { SqlAccessor } from '../../accessor/sql.ts'
-import type { PathSpec } from '../../types.ts'
+import type { FileEntry, PathSpec } from '../../types.ts'
+import { norm } from '../../utils/path.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { mountedPath } from '../../utils/key_prefix.ts'
-import { SqlDialect } from '../../vfs/sql/types.ts'
-import { candidateFiles } from './constants.ts'
-import { isDir } from './inode.ts'
-import { target, walk } from './path.ts'
+import { SqlDialect, type SqlRow, type SqlValue } from '../../vfs/sql/types.ts'
+import { candidateFiles, MAX_PARAMS, READ_RUN_BYTES } from './constants.ts'
+import { fillBytes } from './data.ts'
+import { inodeOf, inodeStat, isFile } from './inode.ts'
+import { namesOf } from './path.ts'
 
 const MAX_CANDIDATES = 512
+// For a dense result the ordinary tree walk can batch reads beyond the
+// inline allowance, where a partial search answer would read each separately.
+const MAX_GROUPED = 64
 
 /**
  * SQLite can rule out a file from its BLOBs without bringing them into the
@@ -29,41 +34,102 @@ const MAX_CANDIDATES = 512
  * one boundary, so either its first or its second half is in a single row.
  * A UTF-16 BOM may change the bytes rg matches. Keep those files as well.
  */
+async function candidates(
+  accessor: SqlAccessor,
+  path: PathSpec,
+  texts: readonly string[],
+  ignoreCase: boolean,
+  inlineBytes: number | null,
+): Promise<SqlRow[] | null> {
+  const grouped = inlineBytes !== null
+  if (
+    accessor.driver.dialect !== SqlDialect.SQLITE ||
+    !texts.length ||
+    6 * texts.length + 5 > MAX_PARAMS
+  )
+    return null
+  const literals = new Set<string>()
+  for (const text of texts) {
+    if (!text || /[^ -~]/.test(text)) return null
+    // ASCII i, k and s have locale or Unicode fold partners outside SQLite's ASCII lower().
+    const literal = ignoreCase
+      ? text
+          .toLowerCase()
+          .split(/[iks]/)
+          .reduce((a, b) => (a.length >= b.length ? a : b))
+      : text
+    if (!literal) return null
+    literals.add(literal)
+  }
+  if (grouped && accessor.synced()) return null
+  const chunkSize = await accessor.chunkSize()
+  const names = [...accessor.rootNames, ...namesOf(norm(path.mountPath))]
+  const params: SqlValue[] = [names.map((name) => name + '/').join('')]
+  for (const literal of literals) {
+    const needle = new TextEncoder().encode(literal.slice(0, chunkSize))
+    const cut = Math.ceil(needle.length / 2)
+    const first = needle.subarray(0, cut)
+    const second = cut === needle.length ? first : needle.subarray(cut)
+    const overlap = needle.length - 1
+    params.push(needle, chunkSize, -overlap, first, overlap, second)
+  }
+  params.push((grouped ? MAX_GROUPED : MAX_CANDIDATES) + 1)
+  if (grouped) {
+    const room = Math.min(READ_RUN_BYTES, inlineBytes)
+    const small = Math.min(room, 8 * chunkSize)
+    params.push(small, small, room)
+  }
+  const rows = await accessor.query(candidateFiles(ignoreCase, literals.size, grouped), params)
+  return rows[0]?.rel === null ? null : rows
+}
+
 export async function filesContaining(
   accessor: SqlAccessor,
   path: PathSpec,
   text: string,
   ignoreCase: boolean,
 ): Promise<PathSpec[] | null> {
-  if (accessor.driver.dialect !== SqlDialect.SQLITE || text === '' || /[^ -~]/.test(text))
-    return null
-  // ASCII i, k and s have locale or Unicode fold partners outside SQLite's ASCII lower().
-  const literal = ignoreCase
-    ? text
-        .toLowerCase()
-        .split(/[iks]/)
-        .reduce((a, b) => (a.length >= b.length ? a : b))
-    : text
-  if (!literal) return null
-  const node = target(await walk(accessor, path))
-  if (node === null || !isDir(node)) return null
-  const chunkSize = await accessor.chunkSize()
-  const needle = new TextEncoder().encode(literal.slice(0, chunkSize))
-  const cut = Math.ceil(needle.length / 2)
-  const first = needle.subarray(0, cut)
-  const second = cut === needle.length ? first : needle.subarray(cut)
-  const overlap = needle.length - 1
-  const rows = await accessor.query(candidateFiles(ignoreCase), [
-    node.ino,
-    needle,
-    chunkSize,
-    -overlap,
-    first,
-    overlap,
-    second,
-    MAX_CANDIDATES + 1,
-  ])
-  if (rows.length > MAX_CANDIDATES) return null
+  const rows = await candidates(accessor, path, [text], ignoreCase, null)
+  if (rows === null || rows.length > MAX_CANDIDATES) return null
   const base = rstripSlash(path.mountPath)
   return rows.map((row) => mountedPath(path, `${base}/${String(row.rel)}`))
+}
+
+/** A single snapshot supplies the candidates, stats and complete small bodies. */
+export async function searchFiles(
+  accessor: SqlAccessor,
+  path: PathSpec,
+  texts: readonly string[],
+  ignoreCase: boolean,
+  inlineBytes: number,
+): Promise<AsyncIterable<FileEntry> | null> {
+  // A plain single literal already has an exact candidate query. Keep its
+  // batch read-ahead, especially for common terms that match most files.
+  if (texts.length === 1 && !ignoreCase) return null
+  const rows = await candidates(accessor, path, texts, ignoreCase, inlineBytes)
+  if (rows === null) return null
+  const files = new Map<string, SqlRow[]>()
+  for (const row of rows) {
+    const rel = String(row.rel)
+    const chunks = files.get(rel) ?? []
+    chunks.push(row)
+    files.set(rel, chunks)
+    if (files.size > MAX_GROUPED) return null
+  }
+  const base = rstripSlash(path.mountPath)
+  async function* entries(): AsyncIterable<FileEntry> {
+    const cs = await accessor.chunkSize()
+    for (const [rel, chunks] of files) {
+      const hit = mountedPath(path, `${base}/${rel}`)
+      const node = inodeOf(chunks[0])
+      if (node === null || !isFile(node)) {
+        yield { path: hit }
+        continue
+      }
+      const stat = inodeStat(hit.mountPath, node)
+      if (chunks[0]?.chunk_index === null) yield { path: hit, stat }
+      else yield { path: hit, stat, content: fillBytes(chunks, cs, 0, node.size) }
+    }
+  }
+  return entries()
 }

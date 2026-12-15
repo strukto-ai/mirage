@@ -437,6 +437,31 @@ def _extension(path: str) -> str:
     return posixpath.splitext(path)[1][1:]
 
 
+# The CLI accepts case and separator variants. The engine's SymbolType
+# expects the canonical JSON spelling.
+OUTLINE_TYPES = {
+    name.lower(): name
+    for name in (
+        "file module namespace package class method property field constructor "
+        "enum interface function variable constant string number boolean array "
+        "object key null enumMember struct event operator typeParameter"
+    ).split()
+}
+
+
+def _outline_symbols(value: str | None) -> str | None:
+    if value is None:
+        return None
+    types = []
+    for part in value.split(","):
+        name = part.strip()
+        key = name.lower().replace("-", "").replace("_", "")
+        if key not in OUTLINE_TYPES:
+            raise UsageError(f"Error: Unknown outline symbol type `{name}`", 1)
+        types.append(OUTLINE_TYPES[key])
+    return ",".join(types)
+
+
 def _debug_format(value: FlagValue | None) -> str | None:
     """The format --debug-query names; the bare option is clap's default.
 
@@ -1256,21 +1281,21 @@ async def execute(
         "update": update,
         "style": fl.as_str("report_style") if verb == "scan" else None,
         "filter": fl.as_str("match") if verb == "outline" else None,
-        "symbol": fl.as_str("type") if verb == "outline" else None,
+        "symbol": (
+            _outline_symbols(fl.as_str("type")) if verb == "outline" else None
+        ),
         "view": fl.as_str("view", "auto") if verb == "outline" else "auto",
         "items": fl.as_str("items") if verb == "outline" else None,
         "pub_members": verb == "outline" and fl.as_bool("pub_members"),
     }
-    # ast-grep reads --match and --type before any file, so a file outlined
-    # as nothing found refuses a bad one as a parsed file does.
-    if verb == "outline" and (
-        options["filter"] is not None or options["symbol"] is not None
-    ):
+    # Check the regex even when no file will be parsed. It is independent
+    # of the language, so use the smallest bundled outline rule set.
+    if options["filter"] is not None:
         try:
             await _engine(
                 {
                     **options,
-                    "language": language or "Python",
+                    "language": "Markdown",
                     "path": "",
                     "rule_path": "",
                 },
@@ -1278,9 +1303,20 @@ async def execute(
                 max_memory,
             )
         except EngineError as exc:
-            raise UsageError(f"ast-grep: {exc}") from exc
+            detail = str(exc).replace("\n", "\n    ")
+            raise UsageError(
+                "Error: Cannot parse outline item matcher\n\n"
+                f"Caused by:\n    {detail}",
+                1,
+            ) from exc
     out = bytearray()
     matched = errors = applied = 0
+
+    def unreadable(shown: str, detail: str) -> None:
+        warn(
+            f"ERROR: Cannot extract outline from {shown}: "
+            f"Cannot read file {shown}: {detail}\n"
+        )
 
     async def visit(
         data: bytes, path: PathSpec | None, shown: str, lang: str
@@ -1319,10 +1355,7 @@ async def execute(
             if exc.part == "source" and path is None:
                 raise UsageError(f"Error: {_UNREADABLE}", 1) from exc
             if exc.part == "source" and verb == "outline":
-                warn(
-                    f"ERROR: Cannot extract outline from {shown}: "
-                    f"Cannot read file {shown}: {_UNREADABLE}\n"
-                )
+                unreadable(shown, _UNREADABLE)
                 return
             if exc.part not in ("source", "pattern", "selector"):
                 raise UsageError(f"ast-grep: {exc}") from exc
@@ -1375,43 +1408,51 @@ async def execute(
                     if path is root and language is not None
                     else EXTENSIONS.get(posixpath.splitext(path.virtual)[1])
                 )
-                if (
-                    verb == "outline"
-                    and lang is None
-                    and path is root
-                    and _extension(path.virtual) in UNOUTLINED_EXTENSIONS
-                ):
-                    if out:
-                        out.extend(b"\n")
-                    out.extend(f"{display}\nnothing found\n".encode())
-                if lang and (language is None or lang == language):
-                    if await misses(lang, path):
+                if lang is None:
+                    if not (
+                        verb == "outline"
+                        and path is root
+                        and _extension(path.virtual) in UNOUTLINED_EXTENSIONS
+                    ):
                         continue
-                    # ast-grep skips a file it cannot read, and names it
-                    # only for the outline it cannot give.
+                elif (
+                    language is not None and lang != language
+                ) or await misses(lang, path):
+                    continue
+                # Even a file with no outline rules must be readable and
+                # nonempty to get its own "nothing found" block.
+                try:
+                    data = await _read(vfs, path, max_memory)
+                except FS_ERRORS as exc:
+                    logger.debug("ast-grep: cannot read %s: %s", display, exc)
+                    if verb == "outline":
+                        unreadable(display, os_error_text(exc))
+                    continue
+                if not data:
+                    continue
+                if lang is None:
                     try:
-                        data = await _read(vfs, path, max_memory)
-                    except FS_ERRORS as exc:
+                        data.decode("utf-8")
+                    except UnicodeDecodeError as exc:
                         logger.debug(
                             "ast-grep: cannot read %s: %s", display, exc
                         )
-                        if verb == "outline":
-                            warn(
-                                f"ERROR: Cannot extract outline from {display}: "
-                                f"Cannot read file {display}: "
-                                f"{os_error_text(exc)}\n"
-                            )
+                        unreadable(display, _UNREADABLE)
                         continue
-                    if not data:
-                        continue
-                    await visit(
-                        data,
-                        path,
-                        display
-                        if verb == "outline"
-                        else _CURRENT_DIR.sub("", display),
-                        lang,
-                    )
+                    if not directory:
+                        if out:
+                            out.extend(b"\n")
+                        out.extend(f"{display}\nnothing found\n".encode())
+                        check_memory(len(out) + len(stderr))
+                    continue
+                await visit(
+                    data,
+                    path,
+                    display
+                    if verb == "outline"
+                    else _CURRENT_DIR.sub("", display),
+                    lang,
+                )
     if verb == "outline" and not out:
         out.extend(b"nothing found\n")
     if applied:

@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager
 from functools import partial
 from typing import Any
@@ -35,6 +36,7 @@ from mirage.core.sql.rename import rename as _rename
 from mirage.core.sql.rm import rm_r as _rm_r
 from mirage.core.sql.rmdir import rmdir as _rmdir
 from mirage.core.sql.search import files_containing as _files_containing
+from mirage.core.sql.search import search_files as _search_files
 from mirage.core.sql.set_attrs import set_attrs as _set_attrs
 from mirage.core.sql.snapshot import restore, snapshot
 from mirage.core.sql.stat import stat as _stat
@@ -48,6 +50,7 @@ from mirage.io.types import ByteSource
 from mirage.types import (
     CapacityResult,
     CapacityState,
+    FileEntry,
     FileStat,
     PathSpec,
     VFSName,
@@ -206,6 +209,19 @@ class SqlVFS(BaseVFS):
 
     async def exists(self, path: PathSpec) -> bool:
         return await _exists(self.accessor, path)
+
+    async def search_files(
+        self,
+        scope: PathSpec,
+        *,
+        texts: tuple[str, ...],
+        whole_word: bool,
+        ignore_case: bool,
+        inline_bytes: int,
+    ) -> AsyncIterator[FileEntry] | None:
+        return await _search_files(
+            self.accessor, scope, texts, ignore_case, inline_bytes
+        )
 
     async def files_containing(
         self, path: PathSpec, text: str, *, whole_word: bool, ignore_case: bool

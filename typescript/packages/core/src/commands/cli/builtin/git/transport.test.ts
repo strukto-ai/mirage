@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 
+import { materialize } from '../../../../io/types.ts'
 import { MountMode } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
@@ -30,6 +31,7 @@ import { GIT } from './index.ts'
 import {
   displayUrl,
   extraHeaders,
+  HttpTransport,
   parseAdvertisement,
   pktLine,
   pktLines,
@@ -248,6 +250,65 @@ it('splits extra headers, later ones winning', () => {
   ).toEqual({ Authorization: 'Bearer b', 'X-A': '1' })
 })
 
+it('requests blobless packs only after opting in on a capable HTTP remote', async () => {
+  const unsupported = new HttpTransport(url, {}, {})
+  await unsupported.advertise()
+  expect(() => {
+    unsupported.enableBlobFilter()
+  }).toThrow('does not advertise filter support')
+  served('filtered', 'git config uploadpack.allowFilter true')
+  const listener = backend(join(tmp, 'filtered'))
+  try {
+    const remote = new HttpTransport(`${await listen(listener)}/repo.git`, {}, {})
+    expect(() => {
+      remote.enableBlobFilter()
+    }).toThrow('does not advertise filter support')
+    const head = (await remote.advertise()).refs.get('HEAD')
+    if (!head) throw new Error('missing HEAD')
+    for (const count of [3, 2]) {
+      if (count === 2) remote.enableBlobFilter()
+      const fetched = await remote.fetchPack([head], [], undefined, 1)
+      const pack = await materialize(fetched.pack)
+      expect(fetched.shallow).toEqual([head])
+      expect(new DataView(pack.buffer, pack.byteOffset, pack.length).getUint32(8)).toBe(count)
+    }
+  } finally {
+    listener.close()
+  }
+})
+
+it('fetches exact commits over smart http without moving a ref on failure', async () => {
+  const [base, head] = execFileSync('git', ['rev-parse', 'HEAD^', 'HEAD'], {
+    cwd: join(tmp, 'work'),
+    env: ENV,
+    encoding: 'utf8',
+  })
+    .trim()
+    .split('\n')
+  if (!base || !head) throw new Error('expected two commits')
+  const ws = workspace()
+  try {
+    const result = await ws.shell(
+      `cd /w && git init -q -b scratch && git config remote.origin.url ${url} && ` +
+        `git fetch -q --depth 1 --no-tags origin +${base}:refs/heads/base +${head}:refs/heads/review && ` +
+        'git rev-parse base review && git diff --name-only base review && git restore --source=review -- a && cat a',
+    )
+    expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
+      0,
+      `${base}\n${head}\na\ntwo\n`,
+      '',
+    ])
+    const refused = await ws.shell(
+      `cd /w && git fetch --depth 1 --no-tags ${url} +${'2'.repeat(40)}:refs/heads/review`,
+    )
+    expect(refused.exitCode).toBe(128)
+    expect(refused.stderrText).toContain('not our ref')
+    expect((await ws.shell('git -C /w rev-parse review')).stdoutText).toBe(`${head}\n`)
+  } finally {
+    await ws.close()
+  }
+})
+
 it('clones and fetches over smart http', async () => {
   const ws = workspace()
   let result = await ws.shell(`cd /w && git clone ${url} c`)
@@ -290,6 +351,17 @@ it('clones shallow over smart http as git does', async () => {
   expect(DEC.decode(result.stdout)).toBe(git(['for-each-ref', '--format=%(refname)']))
   result = await ws.shell('cd /w/s && git config remote.origin.fetch')
   expect(DEC.decode(result.stdout)).toBe(git(['config', 'remote.origin.fetch']))
+  for (const depth of ['2', '4', '1']) {
+    const fetch = ['fetch', '-q', '--depth', depth, 'origin']
+    await promisify(execFile)('git', ['-C', native, ...fetch], { env: ENV })
+    result = await ws.shell(
+      `cd /w/s && git ${fetch.join(' ')} && git log --format=%s && git rev-parse --is-shallow-repository`,
+    )
+    expect([result.exitCode, DEC.decode(result.stdout)]).toEqual([
+      0,
+      git(['log', '--format=%s']) + git(['rev-parse', '--is-shallow-repository']),
+    ])
+  }
 })
 
 it('fetches what lies past the cut into a shallow clone', async () => {

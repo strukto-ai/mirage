@@ -37,7 +37,13 @@ from mirage.core.sql.path import walk
 from mirage.core.sql.pwrite import pwrite
 from mirage.io.stream import materialize
 from mirage.observe.context import RecordingScope
-from mirage.types import CapacityState, FileType, MountMode, PathSpec
+from mirage.types import (
+    CapacityState,
+    FileEntry,
+    FileType,
+    MountMode,
+    PathSpec,
+)
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.sql.driver import SqliteDriver
@@ -390,6 +396,149 @@ async def test_case_insensitive_candidates_in_a_utf16_database(encoding):
 
 
 @pytest.mark.asyncio
+async def test_grouped_sql_search_at_the_bind_limit(vfs: SqlVFS) -> None:
+    await vfs.mkdir(at("/src"))
+    await vfs.write(at("/src/hit"), b"TERM12")
+    await vfs.write(at("/outside"), b"TERM12")
+    for count in (13, 15, 16):
+        hits = await vfs.search_files(
+            at("/src"),
+            texts=tuple(f"term{i:02}" for i in range(count)),
+            ignore_case=True,
+            whole_word=False,
+            inline_bytes=100,
+        )
+        if count > 15 or vfs.accessor.driver.dialect != SqlDialect.SQLITE:
+            assert hits is None
+        else:
+            assert hits is not None
+            assert [(h.path.virtual, h.content) async for h in hits] == [
+                ("/src/hit", b"TERM12")
+            ]
+
+
+@pytest.mark.asyncio
+async def test_grouped_sql_search_resolves_scope_with_hits() -> None:
+    vfs = SqlVFS(root="/mount/nested")
+    try:
+        await vfs.mkdir(at("/src"))
+        query = vfs.accessor.query
+
+        async def move_before_search(
+            sql: str, params: Sequence[SqlValue] = ()
+        ) -> list[SqlRow]:
+            if "FROM fs_data b" in sql:
+                await vfs.rename(at("/src"), at("/moved"))
+                await vfs.mkdir(at("/src"))
+                await vfs.write(at("/moved/new"), b"other")
+                await vfs.write(at("/src/current"), b"match")
+            return await query(sql, params)
+
+        with patch.object(vfs.accessor, "query", move_before_search):
+            hits = await vfs.search_files(
+                at("/src"),
+                texts=("match", "other"),
+                ignore_case=False,
+                whole_word=False,
+                inline_bytes=100,
+            )
+        assert hits is not None
+        assert [(h.path.virtual, h.content) async for h in hits] == [
+            ("/src/current", b"match")
+        ]
+        for scope in ("/missing", "/src/current"):
+            assert (
+                await vfs.files_containing(
+                    at(scope), "match", whole_word=False, ignore_case=False
+                )
+                is None
+            )
+    finally:
+        await vfs.close()
+
+
+@pytest.mark.asyncio
+async def test_grouped_sql_search_reuses_complete_small_hits() -> None:
+    vfs = SqlVFS()
+    ws = Workspace({"/work": vfs}, mode=MountMode.WRITE)
+    try:
+        await vfs.write(at("/a"), b"transcript")
+        await vfs.write(at("/b"), b"RECONCILIATION")
+        await vfs.write(at("/c"), b"other")
+        with (
+            patch.object(
+                vfs.accessor, "query", wraps=vfs.accessor.query
+            ) as queries,
+            patch.object(vfs, "read_tree", wraps=vfs.read_tree) as tree,
+            patch.object(vfs, "read", wraps=vfs.read) as read,
+        ):
+            result = await ws.shell("rg -il 'transcript|reconciliation' /work")
+            assert (result.exit_code, result.stdout, result.stderr) == (
+                0,
+                b"/work/a\n/work/b\n",
+                None,
+            )
+            assert (
+                sum(
+                    "WITH RECURSIVE scope" in c[0][0]
+                    for c in queries.call_args_list
+                )
+                == 1
+            )
+            tree.assert_not_called()
+            read.assert_not_called()
+        await vfs.mkdir(at("/.git"))
+        await vfs.write(at("/.gitignore"), b"a\n")
+        assert (
+            await ws.shell("rg -il 'transcript|reconciliation' /work")
+        ).stdout == b"/work/b\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_grouped_sql_search_bounded_inline_bytes() -> None:
+    vfs = SqlVFS()
+    try:
+        data = b"." * (CS - 3) + b"ABCDEF"
+        await vfs.write(at("/a"), data)
+        await vfs.write(at("/b"), b"second")
+
+        async def search(
+            limit: int, texts: tuple[str, ...] = ("ABCDEF", "second")
+        ) -> AsyncIterator[FileEntry] | None:
+            return await vfs.search_files(
+                at("/"),
+                texts=texts,
+                ignore_case=False,
+                whole_word=False,
+                inline_bytes=limit,
+            )
+
+        full = await search(2 * CS)
+        assert full is not None
+        rows = {r.path.virtual: r.content async for r in full}
+        assert rows == {"/a": data, "/b": b"second"}
+        none = await search(0)
+        assert none is not None
+        names = []
+        async for hit in none:
+            assert hit.content is None
+            assert hit.stat == await vfs.stat(hit.path)
+            names.append(hit.path.virtual)
+        assert sorted(names) == ["/a", "/b"]
+        assert await search(200, ("second",)) is None
+        assert await search(200, ("other", "é")) is None
+        assert await search(200, tuple(str(i) for i in range(20))) is None
+        await vfs.batch_write(
+            [(at(f"/file{i}"), b"second") for i in range(80)]
+        )
+        assert await search(200) is None
+    finally:
+        await vfs.close()
+
+
+@pytest.mark.asyncio
 async def test_quiet_short_literal_finds_the_only_candidate_with_a_one_file_limit():
     vfs = SqlVFS(":memory:")
     vfs.walk_limit = 1
@@ -414,7 +563,7 @@ async def test_recursive_grep_walks_after_one_declined_candidate_query(
     vfs = SqlVFS(":memory:")
     ws = Workspace({"/work": vfs}, mode=MountMode.WRITE)
     try:
-        await vfs.write(at("/file"), b"needle\n")
+        await vfs.write(at("/file"), "needle\nneedleſ\n".encode())
         candidates = AsyncMock(return_value=None)
         monkeypatch.setattr(vfs, "files_containing", candidates)
         result = await ws.shell("grep -rlF needle /work")
@@ -425,8 +574,16 @@ async def test_recursive_grep_walks_after_one_declined_candidate_query(
         assert quiet.exit_code == 0
         candidates.assert_awaited_once()
         candidates.reset_mock()
-        word = await ws.shell("grep -rwF needle /work")
-        assert word.exit_code == 0
+        word = await ws.shell("LC_ALL=C grep -rwF needle /work")
+        assert (word.exit_code, word.stdout) == (
+            0,
+            "/work/file:needle\n/work/file:needleſ\n".encode(),
+        )
+        candidates.assert_awaited_once()
+        assert candidates.await_args.kwargs["whole_word"] is False
+        candidates.reset_mock()
+        word = await ws.shell("LC_ALL=C.UTF-8 grep -rwF needle /work")
+        assert (word.exit_code, word.stdout) == (0, b"/work/file:needle\n")
         assert [
             call.kwargs["whole_word"] for call in candidates.await_args_list
         ] == [False, True]

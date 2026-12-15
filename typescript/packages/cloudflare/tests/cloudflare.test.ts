@@ -318,6 +318,7 @@ describe('mirage in workerd', () => {
     it(`searches a SQLite checkout across chunk boundaries on ${on}`, async () => {
       const id = `t-${on}-${crypto.randomUUID()}`
       const base = `/s/${id}`
+      const alternatives = Array.from({ length: 14 }, (_, i) => 'term' + String(i))
       const results = await sql(
         id,
         [
@@ -325,12 +326,13 @@ describe('mirage in workerd', () => {
           `grep -rlF NeedleFound ${base}`,
           `rg -lF NeedleFound ${base}`,
           `grep -rilF needlefound ${base}`,
+          `rg -il '${alternatives.join('|')}|needlefound' ${base}`,
         ],
         1,
       )
       expect(results.map((r) => [r.exit, r.stdout, r.stderr])).toEqual([
         [0, '', ''],
-        ...Array.from({ length: 3 }, () => [0, `${base}/src/hit\n`, '']),
+        ...Array.from({ length: 4 }, () => [0, `${base}/src/hit\n`, '']),
       ])
     })
 

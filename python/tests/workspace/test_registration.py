@@ -48,6 +48,41 @@ def ws_two_mounts():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    "name, flag", [("cat", "-n"), ("stat", "-t"), ("ls", "-l")]
+)
+async def test_cross_mount_file_command_checks_both_grammars(
+    ws_two_mounts, name, flag
+):
+    ws = ws_two_mounts
+    calls = []
+
+    async def private(accessor, paths, texts, ctx):
+        calls.append(paths)
+        return b"private\n", IOResult()
+
+    spec = CommandSpec(
+        arguments=(
+            Argument(flag, action="store_true"),
+            Argument("paths", type="path", nargs="*"),
+        )
+    )
+    ws.mount("/b").register(
+        Command(name, spec=spec, vfs=None, filetype=None, fn=private)
+    )
+    assert (await ws.shell("touch /a/file /b/file")).exit_code == 0
+    for paths in ("/a/file /b/file", "/b/file /a/file"):
+        result = await ws.shell(f"{name} {flag} {paths}")
+        assert (result.exit_code, result.stdout, result.stderr) == (
+            2,
+            b"",
+            f"{name}: incompatible command grammar for /b/file\n".encode(),
+        )
+    assert calls == []
+    assert (await ws.shell(f"{name} {flag} /b/file")).stdout == b"private\n"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     "name, follow, skip", [("grep", "-R", "-r"), ("rg", "-L", "--no-follow")]
 )
 async def test_search_checks_the_owner_of_a_followed_link(

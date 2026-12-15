@@ -168,6 +168,28 @@ it('widens the summary columns for a long ref', () => {
   )
 })
 
+it('reads local branches once for a warm fetch and follows new lightweight tags', async () => {
+  const setup = await ws.shell(
+    'cd /w && git init -q -b main warm && echo first > warm/a && ' +
+      'git -C warm add a && git -C warm -c user.name=A ' +
+      '-c user.email=a@example.com commit -q -m first && ' +
+      'git clone -q --depth 1 file:///w/warm review',
+  )
+  expect(setup.exitCode, setup.stderrText).toBe(0)
+  for (const tag of [false, true]) {
+    if (tag) expect((await ws.shell('git -C /w/warm tag v1')).exitCode).toBe(0)
+    const start = ws.records.length
+    const fetched = await ws.shell('git -C /w/review fetch origin main')
+    expect(fetched.exitCode, fetched.stderrText).toBe(0)
+    const reads = ws.records
+      .slice(start)
+      .filter((r) => r.op === 'read' && r.path === '/w/review/.git/refs/heads/main')
+    // Only a candidate tag needs a second listing, to check for an existing tag.
+    expect(reads).toHaveLength(tag ? 2 : 1)
+  }
+  expect((await ws.shell('git -C /w/review tag')).stdoutText).toBe('v1\n')
+})
+
 it('clones and fetches between workspace repositories as native git does', async () => {
   const steps = JSON.parse(readFileSync(SCENARIO.replace('.sh', '.json'), 'utf8')) as string[]
   for (const step of steps) {
@@ -179,10 +201,18 @@ it('clones and fetches between workspace repositories as native git does', async
     }
     const want = spawnSync('bash', ['-c', step], { cwd: native, env: ENV, encoding: 'utf8' })
     const got = await ws.shell(`cd /w && ${step}`)
+    // Git 2.56 can omit the ref prefix and compact the summary for a
+    // full object id. Keep requiring Mirage's exact 2.54 spelling.
+    const stderr = localized(native, want.stderr)
+      .replace(
+        /^error: (trying to write non-commit object [0-9a-f]{40} to branch '(refs\/heads\/[^'\n]+)')\n/,
+        "error: cannot update ref '$2': $1\n",
+      )
+      .replace(/^( [*!] \[new ref\]) ([0-9a-f]{40} -> )/gm, '$1         $2')
     expect([got.exitCode, DEC.decode(got.stdout), DEC.decode(got.stderr)], step).toEqual([
       want.status,
       localized(native, want.stdout),
-      localized(native, want.stderr),
+      stderr,
     ])
   }
 }, 120_000)

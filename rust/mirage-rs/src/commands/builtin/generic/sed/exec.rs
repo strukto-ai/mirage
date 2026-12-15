@@ -206,6 +206,8 @@ enum Phase {
 /// serves.
 pub(super) struct Machine {
     commands: Vec<Command>,
+    /// The only command is a quiet print addressed by line number(s).
+    print_range: Option<(u64, u64)>,
     /// Under --debug, each command as it lists.
     listing: Vec<Vec<u8>>,
     /// How many blocks --debug's trace stands in.
@@ -577,6 +579,23 @@ fn failure_code(failure: &Failure) -> i32 {
     }
 }
 
+/// With no other command to skip a line or repeat a cycle, a numeric
+/// range is just an inclusive interval. A reversed range prints its start.
+fn print_range(commands: &[Command], opts: &Options) -> Option<(u64, u64)> {
+    let [cmd] = commands else { return None };
+    if !opts.quiet || opts.debug || opts.in_place || cmd.name != b'p' || cmd.negate {
+        return None;
+    }
+    let Address::Line(first) = cmd.addr1? else {
+        return None;
+    };
+    match cmd.addr2 {
+        None => Some((first, first)),
+        Some(Address::Line(last)) => Some((first, first.max(last))),
+        _ => None,
+    }
+}
+
 impl Machine {
     pub(super) fn new(
         program: Program,
@@ -629,6 +648,7 @@ impl Machine {
         };
         let (delimiter, follow) = (opts.delimiter, opts.follow);
         Machine {
+            print_range: print_range(&commands, &opts),
             commands,
             listing,
             depth: 0,
@@ -792,6 +812,13 @@ impl Machine {
     /// Run up to `budget` steps, stopping early to wait on the host, once
     /// a window of output is ready, or at the end.
     pub(super) fn run(&mut self, budget: usize) {
+        // A numbered print folds Take, two Cycle steps and Ended into
+        // one step. Still return to the host as often for cancellation.
+        let budget = if self.print_range.is_some() {
+            budget.div_ceil(4)
+        } else {
+            budget
+        };
         let mut steps = 0;
         self.regex_budget = STEPS;
         while self.io.idle()
@@ -860,6 +887,15 @@ impl Machine {
                     Poll::Pending => {}
                     Poll::Ready(None) => self.end_of_input(),
                     Poll::Ready(Some((text, newline))) => {
+                        if let Some((first, last)) = self.print_range {
+                            if (first..=last).contains(&self.line) {
+                                self.print_line(&text, newline);
+                            }
+                            if let Some(reader) = &mut self.feed.reader {
+                                reader.recycle(text);
+                            }
+                            return Ok(());
+                        }
                         let old = std::mem::replace(&mut self.ps, text.into());
                         if let Some(reader) = &mut self.feed.reader {
                             reader.recycle(old.into_storage());

@@ -28,9 +28,24 @@ from mirage.workspace import Workspace
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("option", ["--match '['", "--type bogus"])
+@pytest.mark.parametrize(
+    "option,expected",
+    [
+        (
+            "--match '['",
+            "Error: Cannot parse outline item matcher\n\nCaused by:\n"
+            "    regex parse error:\n        [\n        ^\n"
+            "    error: unclosed character class\n",
+        ),
+        (
+            "--type 'function, import' --match '['",
+            "Error: Unknown outline symbol type `import`\n",
+        ),
+        ("--type class,", "Error: Unknown outline symbol type ``\n"),
+    ],
+)
 async def test_a_bad_outline_option_is_refused_for_any_file(
-    option: str,
+    option: str, expected: str
 ) -> None:
     # ast-grep reads --match and --type before any file, so a file it
     # outlines as nothing found (JSON) refuses a bad one as a parsed file
@@ -40,18 +55,13 @@ async def test_a_bad_outline_option_is_refused_for_any_file(
         await ws.shell(
             "printf '{}\\n' > /data/conf.json && printf 'x = 1\\n' > /data/a.py"
         )
-        json = await ws.shell(f"ast-grep outline /data/conf.json {option}")
-        python = await ws.shell(f"ast-grep outline /data/a.py {option}")
-        assert json.exit_code != 0
-        assert (
-            await json.stdout_str(),
-            await json.stderr_str(),
-            json.exit_code,
-        ) == (
-            await python.stdout_str(),
-            await python.stderr_str(),
-            python.exit_code,
-        )
+        for name in ("conf.json", "a.py"):
+            result = await ws.shell(f"ast-grep outline /data/{name} {option}")
+            assert (
+                await result.stdout_str(),
+                await result.stderr_str(),
+                result.exit_code,
+            ) == ("", expected, 1)
 
 
 @pytest.mark.asyncio
@@ -134,8 +144,10 @@ async def test_debug_query_prints_the_pattern_before_the_search() -> None:
             "a.py conf.json",
             "a.py\n1: def f():\n\nconf.json\nnothing found\n",
         ),
+        ("empty.sh", "nothing found\n"),
+        ("conf.json .", "./a.py\nfunction: f\n"),
     ],
-    ids=["alone", "after-another-file"],
+    ids=["alone", "after-another-file", "empty", "beside-a-directory"],
 )
 async def test_a_file_it_cannot_parse_is_outlined_as_nothing_found(
     operands: str, stdout: str
@@ -149,7 +161,7 @@ async def test_a_file_it_cannot_parse_is_outlined_as_nothing_found(
         ws.register_cli("ast-grep", AST_GREP)
         await ws.shell(
             "printf 'def f():\\n    pass\\n' > /data/a.py"
-            " && printf '{}\\n' > /data/conf.json"
+            " && printf '{}\\n' > /data/conf.json && touch /data/empty.sh"
         )
         result = await ws.shell(f"cd /data && ast-grep outline {operands}")
         assert (

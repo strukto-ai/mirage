@@ -59,6 +59,7 @@ from mirage.commands.cli.builtin.git.io import (
     read_names,
     read_optional,
     read_range,
+    remove_file,
     write_file,
     write_once,
 )
@@ -602,26 +603,31 @@ async def _shallow_held(path: PathSpec) -> AsyncIterator[None]:
 
 
 async def add_shallow(
-    vfs: Files, commondir: PathSpec, oids: tuple[str, ...]
+    vfs: Files,
+    commondir: PathSpec,
+    oids: tuple[str, ...],
+    unshallow: tuple[str, ...] = (),
 ) -> None:
-    """List more commits in ``.git/shallow``, one id a line, sorted.
+    """Apply the fetch's changes to ``.git/shallow`` together, one id a line.
 
     Args:
         vfs (Files): the session's files.
         commondir (PathSpec): absolute virtual path of the shared git
             directory.
-        oids (tuple[str, ...]): the commits a fetch cut; none writes
-            nothing.
+        oids (tuple[str, ...]): the commits a fetch cut.
+        unshallow (tuple[str, ...]): previous cuts it crossed.
     """
-    if not oids:
+    if not oids and not unshallow:
         return
     path = commondir.join(SHALLOW_FILE)
     async with _shallow_held(path):
         held = (await read_optional(vfs, path) or b"").decode().split()
+        lines = sorted({*held, *oids}.difference(unshallow))
+        if not lines:
+            await remove_file(vfs, path)
+            return
         await write_file(
-            vfs,
-            path,
-            "".join(f"{oid}\n" for oid in sorted({*held, *oids})).encode(),
+            vfs, path, "".join(f"{oid}\n" for oid in lines).encode()
         )
 
 

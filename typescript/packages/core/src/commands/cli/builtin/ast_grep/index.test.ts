@@ -29,27 +29,32 @@ import { FakeFiles } from '../../../../../tests/fixtures/machine_files.ts'
 
 // ast-grep reads --match and --type before any file, so a file it outlines
 // as nothing found (JSON) refuses a bad one as a parsed file (Python) does.
-it.each([["--match '['"], ['--type bogus']])(
-  'refuses a bad outline option for any file: %s',
-  async (option) => {
-    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
-    try {
-      ws.registerCli('ast-grep', AST_GREP)
-      await ws.shell("printf '{}\\n' > /data/conf.json && printf 'x = 1\\n' > /data/a.py")
-      const dec = new TextDecoder()
-      const json = await ws.shell(`ast-grep outline /data/conf.json ${option}`)
-      const python = await ws.shell(`ast-grep outline /data/a.py ${option}`)
-      expect(json.exitCode).not.toBe(0)
-      expect([dec.decode(json.stdout), dec.decode(json.stderr), json.exitCode]).toEqual([
-        dec.decode(python.stdout),
-        dec.decode(python.stderr),
-        python.exitCode,
+it.each([
+  [
+    "--match '['",
+    'Error: Cannot parse outline item matcher\n\nCaused by:\n' +
+      '    regex parse error:\n        [\n        ^\n    error: unclosed character class\n',
+  ],
+  ["--type 'function, import' --match '['", 'Error: Unknown outline symbol type `import`\n'],
+  ['--type class,', 'Error: Unknown outline symbol type ``\n'],
+])('refuses a bad outline option for any file: %s', async (option, expected) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    ws.registerCli('ast-grep', AST_GREP)
+    await ws.shell("printf '{}\\n' > /data/conf.json && printf 'x = 1\\n' > /data/a.py")
+    const dec = new TextDecoder()
+    for (const name of ['conf.json', 'a.py']) {
+      const result = await ws.shell(`ast-grep outline /data/${name} ${option}`)
+      expect([dec.decode(result.stdout), dec.decode(result.stderr), result.exitCode]).toEqual([
+        '',
+        expected,
+        1,
       ])
-    } finally {
-      await ws.close()
     }
-  },
-)
+  } finally {
+    await ws.close()
+  }
+})
 
 // ast-grep's walker reports a path that is not there and goes on, so the
 // search's own status stands: 0 with a match elsewhere, 1 with none
@@ -114,12 +119,14 @@ it('prints --debug-query before the search', async () => {
 it.each([
   ['conf.json', 'conf.json\nnothing found\n'],
   ['a.py conf.json', 'a.py\n1: def f():\n\nconf.json\nnothing found\n'],
+  ['empty.sh', 'nothing found\n'],
+  ['conf.json .', './a.py\nfunction: f\n'],
 ])('outlines a file it cannot parse as nothing found: %s', async (operands, stdout) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   try {
     ws.registerCli('ast-grep', AST_GREP)
     await ws.shell(
-      "printf 'def f():\\n    pass\\n' > /data/a.py && printf '{}\\n' > /data/conf.json",
+      "printf 'def f():\\n    pass\\n' > /data/a.py && printf '{}\\n' > /data/conf.json && touch /data/empty.sh",
     )
     const dec = new TextDecoder()
     const result = await ws.shell(`cd /data && ast-grep outline ${operands}`)
