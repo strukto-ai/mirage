@@ -74,6 +74,29 @@ describe('answer', () => {
     expect(DEC.decode(said)).toBe('[1,{"value":{"got":{"text":"a\\nb é"}}}]')
   })
 
+  it('shares one UTF-8 budget across pending replies until read', async () => {
+    const calls = new FunctionCalls(functions, new StoredValues(), undefined, 200)
+    const given = { text: 'é'.repeat(64) }
+    const request = ENC.encode(JSON.stringify(['call', 'echo', given]))
+    const take = async (): Promise<unknown> =>
+      JSON.parse(DEC.decode(await calls.answer(ENC.encode('["next"]'))))
+    const refused = {
+      error: { name: 'RangeError', message: 'pending tool replies exceed max_memory' },
+    }
+    try {
+      await calls.answer(request)
+      await calls.answer(request)
+      await calls.answer(ENC.encode('["call","notes__fail",{}]'))
+      expect(await take()).toEqual([1, { value: { got: given } }])
+      await calls.answer(request)
+      expect(await take()).toEqual([2, refused])
+      expect(await take()).toEqual([3, refused])
+      expect(await take()).toEqual([4, { value: { got: given } }])
+    } finally {
+      await calls.close()
+    }
+  })
+
   it('reads the catalog lazily and separately from pending calls', async () => {
     let reads = 0
     const catalog = [{ name: 'echo', description: 'Echo\n東京' }]

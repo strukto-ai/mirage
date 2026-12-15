@@ -180,7 +180,8 @@ export class QuickJsRuntime extends JsRuntime<WasmExecution> implements CodeMode
         : undefined
     const stop = mergeSignals(ctx.signal, deadline)
     const files = RuntimeFiles.of(ctx, this.binding)
-    const calls = new FunctionCalls(functions, stored, ctx.runtime?.catalog)
+    const room = memoryRoom()
+    const calls = new FunctionCalls(functions, stored, ctx.runtime?.catalog, room)
     try {
       const exitCode = await engine.run(
         argv,
@@ -190,7 +191,7 @@ export class QuickJsRuntime extends JsRuntime<WasmExecution> implements CodeMode
         output,
         errors,
         stop,
-        memoryRoom(),
+        room,
         (request) => calls.answer(request),
       )
       return { exitCode }

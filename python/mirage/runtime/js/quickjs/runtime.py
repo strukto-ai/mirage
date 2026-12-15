@@ -211,7 +211,10 @@ class QuickJsRuntime(JsRuntime[WasmExecution], CodeModeMixin):
             source = cwd_preamble(cwd) + source
         argv += ["-e", source, "--", *named, *program.args]
         fs = WasmView(files=RuntimeFiles.of(ctx, self._binding))
-        calls = FunctionCalls(functions, placement.stored, placement.catalog)
+        room = memory_room()
+        calls = FunctionCalls(
+            functions, placement.stored, placement.catalog, room
+        )
         try:
             exit_code = await engine.run(
                 argv=argv,
@@ -220,7 +223,7 @@ class QuickJsRuntime(JsRuntime[WasmExecution], CodeModeMixin):
                 fs=fs,
                 output=output,
                 errors=errors,
-                max_memory=memory_room(),
+                max_memory=room,
                 ask=calls.answer,
             )
         finally:

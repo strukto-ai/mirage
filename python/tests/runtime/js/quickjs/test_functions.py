@@ -111,6 +111,37 @@ async def test_a_call_is_answered_with_its_value_on_one_line():
 
 
 @pytest.mark.asyncio
+async def test_pending_replies_share_one_utf8_budget_until_read() -> None:
+    calls = FunctionCalls(FUNCTIONS, StoredValues(), room=200)
+    given = {"text": "é" * 64}
+    request = json.dumps(["call", "echo", given], ensure_ascii=False).encode()
+    take = b'["next"]'
+    refused = {
+        "error": {
+            "name": "RangeError",
+            "message": "pending tool replies exceed max_memory",
+        }
+    }
+    try:
+        await calls.answer(request)
+        await calls.answer(request)
+        await calls.answer(b'["call","mcp__notes__fail",{}]')
+        assert json.loads(await calls.answer(take)) == [
+            1,
+            {"value": {"got": given}},
+        ]
+        await calls.answer(request)
+        assert json.loads(await calls.answer(take)) == [2, refused]
+        assert json.loads(await calls.answer(take)) == [3, refused]
+        assert json.loads(await calls.answer(take)) == [
+            4,
+            {"value": {"got": given}},
+        ]
+    finally:
+        await calls.close()
+
+
+@pytest.mark.asyncio
 async def test_catalog_is_lazy_and_separate_from_pending_calls():
     reads = 0
 

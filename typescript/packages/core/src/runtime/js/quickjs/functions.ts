@@ -49,10 +49,17 @@ function failed(name: string, message: string): Uint8Array {
 
 /** One QuickJS program's tool calls, delivered in completion order.
  * A synchronous write starts a call and immediately returns its id.
+ * Completed calls share one byte budget until the guest takes them.
+ * Each reply includes its descriptor newline in the count. An
+ * over-budget call keeps only a sentinel for its RangeError.
  */
 export class FunctionCalls {
   private readonly controller = new AbortController()
-  private readonly pending = new Map<number, Promise<{ result: Reply } | { failure: unknown }>>()
+  private readonly pending = new Map<
+    number,
+    Promise<{ result: Uint8Array | null } | { failure: unknown }>
+  >()
+  private held = 0
   private readonly ready: number[] = []
   private wake: (() => void) | undefined
   private serial = 0
@@ -61,6 +68,7 @@ export class FunctionCalls {
     private readonly functions: Readonly<Record<string, FunctionCall>>,
     private readonly stored: StoredValues,
     private readonly catalog?: () => JsonValue,
+    private readonly room: number | null = null,
   ) {}
 
   /** Stop and drain calls left behind by exit, cancellation or a trap. */
@@ -69,6 +77,8 @@ export class FunctionCalls {
     this.wake?.()
     await Promise.all(this.pending.values())
     this.pending.clear()
+    this.ready.length = 0
+    this.held = 0
   }
 
   /** Answer one JSON line. Catalog, store and load stay synchronous. */
@@ -108,7 +118,7 @@ export class FunctionCalls {
       return failed('TypeError', `${String(name)} takes one object of arguments`)
     if (this.pending.size >= CALL_LIMIT) return failed('RangeError', 'too many pending calls')
     const id = ++this.serial
-    const task = call(fn, given as Record<string, JsonValue>, this.controller.signal)
+    const task = this.call(id, fn, given as Record<string, JsonValue>)
       .then(
         (result) => ({ result }),
         (failure: unknown) => ({ failure }),
@@ -119,6 +129,25 @@ export class FunctionCalls {
       })
     this.pending.set(id, task)
     return valued(id)
+  }
+
+  private async call(
+    id: number,
+    fn: FunctionCall,
+    given: Readonly<Record<string, JsonValue>>,
+  ): Promise<Uint8Array | null> {
+    let reply: Reply
+    try {
+      reply = { value: await fn(given, this.controller.signal) }
+    } catch (error) {
+      if (!(error instanceof FunctionError)) throw error
+      reply = { error: { name: 'McpToolError', message: error.message } }
+    }
+    const encoded = ENC.encode(JSON.stringify([id, reply]))
+    const held = this.held + encoded.length + 1
+    if (this.room !== null && held > this.room) return null
+    this.held = held
+    return encoded
   }
 
   private async next(): Promise<Uint8Array> {
@@ -139,24 +168,16 @@ export class FunctionCalls {
     this.pending.delete(id)
     if (outcome === undefined) return ENC.encode('null')
     if ('failure' in outcome) throw outcome.failure
-    return ENC.encode(JSON.stringify([id, outcome.result]))
+    if (outcome.result === null) {
+      const error = { name: 'RangeError', message: 'pending tool replies exceed max_memory' }
+      return ENC.encode(JSON.stringify([id, { error }]))
+    }
+    this.held -= outcome.result.length + 1
+    return outcome.result
   }
 }
 
 type Reply = { value: JsonValue } | { error: { name: string; message: string } }
-
-async function call(
-  fn: FunctionCall,
-  given: Readonly<Record<string, JsonValue>>,
-  signal: AbortSignal,
-): Promise<Reply> {
-  try {
-    return { value: await fn(given, signal) }
-  } catch (error) {
-    if (!(error instanceof FunctionError)) throw error
-    return { error: { name: 'McpToolError', message: error.message } }
-  }
-}
 
 function valued(value: JsonValue): Uint8Array {
   return ENC.encode(JSON.stringify({ value }))

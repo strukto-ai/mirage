@@ -67,6 +67,9 @@ class FunctionCalls:
 
     The descriptor is synchronous. A call returns its id immediately so
     the guest can start more calls before asking for a completion.
+    Completed calls share one byte budget until the guest takes them.
+    Each reply includes its descriptor newline in the count. An
+    over-budget call keeps only a sentinel for its RangeError.
     """
 
     def __init__(
@@ -74,11 +77,14 @@ class FunctionCalls:
         functions: Mapping[str, FunctionCall],
         stored: StoredValues,
         catalog: Callable[[], JsonValue] | None = None,
+        room: int | None = None,
     ) -> None:
         self._functions = functions
         self._stored = stored
         self._catalog = catalog
-        self._pending: dict[int, asyncio.Task[Reply]] = {}
+        self._room = room
+        self._held = 0
+        self._pending: dict[int, asyncio.Task[bytes | None]] = {}
         self._ready: asyncio.Queue[int] = asyncio.Queue()
         self._serial = 0
 
@@ -88,6 +94,8 @@ class FunctionCalls:
             task.cancel()
         await asyncio.gather(*self._pending.values(), return_exceptions=True)
         self._pending.clear()
+        self._ready = asyncio.Queue()
+        self._held = 0
 
     async def answer(self, request: bytes) -> bytes:
         """Answer one JSON line. Catalog, store and load stay synchronous.
@@ -137,10 +145,24 @@ class FunctionCalls:
             return _failed("RangeError", "too many pending calls")
         self._serial += 1
         serial = self._serial
-        task = asyncio.create_task(_call(call, given))
+        task = asyncio.create_task(self._call(serial, call, given))
         self._pending[serial] = task
         task.add_done_callback(lambda _: self._ready.put_nowait(serial))
         return _valued(serial)
+
+    async def _call(
+        self, serial: int, call: FunctionCall, given: Mapping[str, JsonValue]
+    ) -> bytes | None:
+        try:
+            reply: Reply = {"value": await call(given)}
+        except FunctionError as error:
+            reply = {"error": {"name": "McpToolError", "message": str(error)}}
+        encoded = ecma_json_text([serial, reply]).encode()
+        held = self._held + len(encoded) + 1
+        if self._room is not None and held > self._room:
+            return None
+        self._held = held
+        return encoded
 
     async def _next(self) -> bytes:
         if not self._pending:
@@ -150,16 +172,15 @@ class FunctionCalls:
             serial = await asyncio.wait_for(self._ready.get(), timeout=0.025)
         except TimeoutError:
             return b"null"
-        task = self._pending.pop(serial)
-        return ecma_json_text([serial, task.result()]).encode()
-
-
-async def _call(call: FunctionCall, given: Mapping[str, JsonValue]) -> Reply:
-    try:
-        value = await call(given)
-    except FunctionError as error:
-        return {"error": {"name": "McpToolError", "message": str(error)}}
-    return {"value": value}
+        encoded = self._pending.pop(serial).result()
+        if encoded is None:
+            error = {
+                "name": "RangeError",
+                "message": "pending tool replies exceed max_memory",
+            }
+            return ecma_json_text([serial, {"error": error}]).encode()
+        self._held -= len(encoded) + 1
+        return encoded
 
 
 def _valued(value: JsonValue) -> bytes:
