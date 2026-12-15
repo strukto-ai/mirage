@@ -249,11 +249,23 @@ export function candidateFiles(ignoreCase: boolean, count = 1, grouped = false):
   const body = ignoreCase ? 'CAST(lower(b.data) AS BLOB)' : 'b.data'
   // SQLite interprets the BLOB as database-encoded text before folding case.
   const binary = ignoreCase ? "CAST('A' AS BLOB) <> X'41' OR instr(b.data, X'00') > 0 OR " : ''
-  const literal = `instr(${body}, ?) > 0 OR
+  // Group each alternative so SQLite's expression depth stays below 100.
+  const literal = `(instr(${body}, ?) > 0 OR
        (length(b.data) = ? AND instr(substr(${body}, ?), ?) > 0) OR
-       (b.chunk_index > 0 AND instr(substr(${body}, 1, ?), ?) > 0)`
-  const tree = `WITH RECURSIVE tree(ino, rel, name) AS (
-      SELECT ino, name, name FROM fs_dentry WHERE parent_ino = ?
+       (b.chunk_index > 0 AND instr(substr(${body}, 1, ?), ?) > 0))`
+  // Resolve the mount folder and query path in this snapshot. A NULL
+  // relative path distinguishes a missing scope from an empty directory.
+  const tree = `WITH RECURSIVE scope(ino, rest) AS (
+      SELECT ${String(ROOT_INO)}, ?
+      UNION ALL
+      SELECT d.ino, substr(s.rest, instr(s.rest, '/') + 1)
+      FROM scope s JOIN fs_dentry d ON d.parent_ino = s.ino
+        AND d.name = substr(s.rest, 1, instr(s.rest, '/') - 1)
+      JOIN fs_inode i ON i.ino = d.ino AND i.mode = ${String(DIR)}
+      WHERE instr(s.rest, '/') > 0),
+    folder AS (SELECT ino FROM scope WHERE rest = ''),
+    tree(ino, rel, name) AS (
+      SELECT ino, name, name FROM fs_dentry WHERE parent_ino = (SELECT ino FROM folder)
       UNION ALL
       SELECT d.ino, t.rel || '/' || d.name, d.name
       FROM tree t JOIN fs_dentry d ON d.parent_ino = t.ino)`
@@ -262,13 +274,17 @@ export function candidateFiles(ignoreCase: boolean, count = 1, grouped = false):
       (${Array<string>(count).fill(literal).join(' OR ')} OR
        ${binary}
        (b.chunk_index = 0 AND substr(b.data, 1, 1) IN (X'FE', X'FF'))))`
-  if (!grouped) return `${tree} SELECT t.rel FROM tree t WHERE ${matches} LIMIT ?`
+  if (!grouped)
+    return `${tree} SELECT t.rel FROM tree t WHERE ${matches}
+        UNION ALL SELECT NULL WHERE NOT EXISTS (SELECT 1 FROM folder) LIMIT ?`
   // A pruned rg listing still needs ignore rules and repository boundaries.
   // Bound candidates before joining chunks. Carry every path even after
   // the sum of the small files has exhausted the inline byte allowance.
   return `${tree}, hits AS (
       SELECT t.rel, ${columns('i')} FROM tree t JOIN fs_inode i ON i.ino = t.ino
       WHERE t.name IN ('.git', '.gitignore', '.ignore', '.rgignore') OR ${matches}
+      UNION ALL SELECT NULL, ${columns('i')} FROM fs_inode i
+      WHERE i.ino = ${String(ROOT_INO)} AND NOT EXISTS (SELECT 1 FROM folder)
       LIMIT ?), ranked AS (
       SELECT *, total(CASE WHEN size <= ? THEN size ELSE 0 END)
         OVER (ROWS UNBOUNDED PRECEDING) AS used FROM hits)

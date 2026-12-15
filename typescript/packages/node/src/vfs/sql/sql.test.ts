@@ -497,6 +497,28 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
     }
   })
 
+  it('groups folded alternatives up to the SQLite bind limit', async () => {
+    await ops(vfs).mkdir(at('/src'))
+    await ops(vfs).write(at('/src/hit'), enc.encode('TERM12'))
+    await ops(vfs).write(at('/outside'), enc.encode('TERM12'))
+    for (const count of [13, 15, 16]) {
+      const hits = await vfs.searchFiles(at('/src'), {
+        texts: Array.from({ length: count }, (_, i) => 'term' + String(i).padStart(2, '0')),
+        ignoreCase: true,
+        wholeWord: false,
+        inlineBytes: 100,
+      })
+      if (count > 15 || driver.dialect !== SqlDialect.SQLITE) {
+        expect(hits).toBeNull()
+      } else {
+        if (hits === null) throw new Error('SQLite declined grouped search')
+        const rows = []
+        for await (const h of hits) rows.push([h.path.virtual, h.content])
+        expect(rows).toEqual([['/src/hit', enc.encode('TERM12')]])
+      }
+    }
+  })
+
   it('keeps chunk-edge matches and UTF-16 files in SQLite search results', async () => {
     await ops(vfs).mkdir(at('/src'))
     for (const position of [1, 3, 5]) {
@@ -718,6 +740,39 @@ it('finds more files than a remote service allows one walk', async () => {
   }
 })
 
+it('resolves a replaced SQLite search scope in the same snapshot as its hits', async () => {
+  const vfs = new SqlVFS({ root: '/mount/nested' })
+  try {
+    await ops(vfs).mkdir(at('/src'))
+    const query = vfs.accessor.query.bind(vfs.accessor)
+    const spy = vi.spyOn(vfs.accessor, 'query').mockImplementation(async (sql, params) => {
+      if (sql.includes('FROM fs_data b')) {
+        await ops(vfs).rename(at('/src'), at('/moved'))
+        await ops(vfs).mkdir(at('/src'))
+        await ops(vfs).write(at('/moved/new'), enc.encode('other'))
+        await ops(vfs).write(at('/src/current'), enc.encode('match'))
+      }
+      return query(sql, params)
+    })
+    const flags = { ignoreCase: false, wholeWord: false }
+    const hits = await vfs.searchFiles(at('/src'), {
+      ...flags,
+      texts: ['match', 'other'],
+      inlineBytes: 100,
+    })
+    spy.mockRestore()
+    if (hits === null) throw new Error('SQLite declined grouped search')
+    const rows = []
+    for await (const h of hits) rows.push([h.path.virtual, h.content])
+    expect(rows).toEqual([['/src/current', enc.encode('match')]])
+    for (const scope of ['/missing', '/src/current']) {
+      expect(await vfs.filesContaining(at(scope), 'match', flags)).toBeNull()
+    }
+  } finally {
+    await vfs.close()
+  }
+})
+
 it('groups SQL literals and replays complete small hits without a second walk', async () => {
   const vfs = new SqlVFS()
   const ws = new Workspace({ '/work': vfs }, { mode: MountMode.WRITE })
@@ -734,7 +789,7 @@ it('groups SQL literals and replays complete small hits without a second walk', 
       '/work/a\n/work/b\n',
       '',
     ])
-    expect(queries.mock.calls.filter(([sql]) => sql.includes('WITH RECURSIVE tree'))).toHaveLength(
+    expect(queries.mock.calls.filter(([sql]) => sql.includes('WITH RECURSIVE scope'))).toHaveLength(
       1,
     )
     expect(tree).not.toHaveBeenCalled()

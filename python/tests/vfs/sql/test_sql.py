@@ -395,6 +395,68 @@ async def test_case_insensitive_candidates_in_a_utf16_database(encoding):
 
 
 @pytest.mark.asyncio
+async def test_grouped_sql_search_at_the_bind_limit(vfs: SqlVFS) -> None:
+    await vfs.mkdir(at("/src"))
+    await vfs.write(at("/src/hit"), b"TERM12")
+    await vfs.write(at("/outside"), b"TERM12")
+    for count in (13, 15, 16):
+        hits = await vfs.search_files(
+            at("/src"),
+            texts=tuple(f"term{i:02}" for i in range(count)),
+            ignore_case=True,
+            whole_word=False,
+            inline_bytes=100,
+        )
+        if count > 15 or vfs.accessor.driver.dialect != SqlDialect.SQLITE:
+            assert hits is None
+        else:
+            assert hits is not None
+            assert [(h.path.virtual, h.content) async for h in hits] == [
+                ("/src/hit", b"TERM12")
+            ]
+
+
+@pytest.mark.asyncio
+async def test_grouped_sql_search_resolves_scope_with_hits() -> None:
+    vfs = SqlVFS(root="/mount/nested")
+    try:
+        await vfs.mkdir(at("/src"))
+        query = vfs.accessor.query
+
+        async def move_before_search(
+            sql: str, params: Sequence[SqlValue] = ()
+        ) -> list[SqlRow]:
+            if "FROM fs_data b" in sql:
+                await vfs.rename(at("/src"), at("/moved"))
+                await vfs.mkdir(at("/src"))
+                await vfs.write(at("/moved/new"), b"other")
+                await vfs.write(at("/src/current"), b"match")
+            return await query(sql, params)
+
+        with patch.object(vfs.accessor, "query", move_before_search):
+            hits = await vfs.search_files(
+                at("/src"),
+                texts=("match", "other"),
+                ignore_case=False,
+                whole_word=False,
+                inline_bytes=100,
+            )
+        assert hits is not None
+        assert [(h.path.virtual, h.content) async for h in hits] == [
+            ("/src/current", b"match")
+        ]
+        for scope in ("/missing", "/src/current"):
+            assert (
+                await vfs.files_containing(
+                    at(scope), "match", whole_word=False, ignore_case=False
+                )
+                is None
+            )
+    finally:
+        await vfs.close()
+
+
+@pytest.mark.asyncio
 async def test_grouped_sql_search_reuses_complete_small_hits() -> None:
     vfs = SqlVFS()
     ws = Workspace({"/work": vfs}, mode=MountMode.WRITE)
@@ -417,7 +479,7 @@ async def test_grouped_sql_search_reuses_complete_small_hits() -> None:
             )
             assert (
                 sum(
-                    "WITH RECURSIVE tree" in c[0][0]
+                    "WITH RECURSIVE scope" in c[0][0]
                     for c in queries.call_args_list
                 )
                 == 1

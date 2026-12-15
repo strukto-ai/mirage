@@ -14,13 +14,14 @@
 
 import type { SqlAccessor } from '../../accessor/sql.ts'
 import type { FileEntry, PathSpec } from '../../types.ts'
+import { norm } from '../../utils/path.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { mountedPath } from '../../utils/key_prefix.ts'
 import { SqlDialect, type SqlRow, type SqlValue } from '../../vfs/sql/types.ts'
 import { candidateFiles, MAX_PARAMS, READ_RUN_BYTES } from './constants.ts'
 import { fillBytes } from './data.ts'
-import { inodeOf, inodeStat, isDir, isFile } from './inode.ts'
-import { target, walk } from './path.ts'
+import { inodeOf, inodeStat, isFile } from './inode.ts'
+import { namesOf } from './path.ts'
 
 const MAX_CANDIDATES = 512
 // For a dense result the ordinary tree walk can batch reads beyond the
@@ -60,10 +61,10 @@ async function candidates(
     if (!literal) return null
     literals.add(literal)
   }
-  const node = target(await walk(accessor, path))
-  if (node === null || !isDir(node) || (grouped && accessor.synced())) return null
+  if (grouped && accessor.synced()) return null
   const chunkSize = await accessor.chunkSize()
-  const params: SqlValue[] = [node.ino]
+  const names = [...accessor.rootNames, ...namesOf(norm(path.mountPath))]
+  const params: SqlValue[] = [names.map((name) => name + '/').join('')]
   for (const literal of literals) {
     const needle = new TextEncoder().encode(literal.slice(0, chunkSize))
     const cut = Math.ceil(needle.length / 2)
@@ -78,7 +79,8 @@ async function candidates(
     const small = Math.min(room, 8 * chunkSize)
     params.push(small, small, room)
   }
-  return accessor.query(candidateFiles(ignoreCase, literals.size, grouped), params)
+  const rows = await accessor.query(candidateFiles(ignoreCase, literals.size, grouped), params)
+  return rows[0]?.rel === null ? null : rows
 }
 
 export async function filesContaining(

@@ -22,10 +22,11 @@ from mirage.core.sql.constants import (
     candidate_files,
 )
 from mirage.core.sql.data import fill_bytes
-from mirage.core.sql.inode import inode_of, inode_stat, is_dir, is_file
-from mirage.core.sql.path import target, walk
+from mirage.core.sql.inode import inode_of, inode_stat, is_file
+from mirage.core.sql.path import names_of
 from mirage.types import FileEntry, PathSpec
 from mirage.utils.key_prefix import mounted_path
+from mirage.utils.path import norm
 from mirage.vfs.sql.types import SqlDialect, SqlRow, SqlValue
 
 MAX_CANDIDATES = 512
@@ -64,11 +65,11 @@ async def _candidates(
         if not literal:
             return None
         literals[literal] = None
-    node = target(await walk(accessor, path))
-    if node is None or not is_dir(node) or (grouped and accessor.synced()):
+    if grouped and accessor.synced():
         return None
     chunk_size = await accessor.chunk_size()
-    params: list[SqlValue] = [node.ino]
+    names = (*accessor.root_names, *names_of(norm(path.mount_path)))
+    params: list[SqlValue] = ["".join(f"{name}/" for name in names)]
     for literal in literals:
         needle = literal[:chunk_size].encode("ascii")
         cut = (len(needle) + 1) // 2
@@ -81,9 +82,10 @@ async def _candidates(
         room = min(READ_RUN_BYTES, inline_bytes)
         small = min(room, 8 * chunk_size)
         params.extend((small, small, room))
-    return await accessor.query(
+    rows = await accessor.query(
         candidate_files(ignore_case, len(literals), grouped), params
     )
+    return None if rows and rows[0]["rel"] is None else rows
 
 
 async def files_containing(
