@@ -14,6 +14,7 @@
 
 import asyncio
 import gc
+import threading
 import weakref
 from collections.abc import AsyncIterator
 
@@ -124,37 +125,58 @@ async def test_replay_retires_segments_while_both_readers_advance() -> None:
 
 
 @pytest.mark.asyncio
-async def test_last_reader_cancellation_does_not_wait_for_replay_write(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("reading", [False, True], ids=["write", "read"])
+async def test_last_reader_cancellation_does_not_wait_for_replay_io(
+    monkeypatch: pytest.MonkeyPatch, reading: bool
 ) -> None:
-    started, resume = asyncio.Event(), asyncio.Event()
-    append = ByteSpool.append
+    loop = asyncio.get_running_loop()
+    started, resume = asyncio.Event(), threading.Event()
+    read_bytes, write_bytes = ByteSpool._read, ByteSpool._write
 
-    async def blocked(spool: ByteSpool, data: bytes) -> None:
-        started.set()
-        await resume.wait()
-        await append(spool, data)
+    def block() -> None:
+        loop.call_soon_threadsafe(started.set)
+        assert resume.wait(10)
 
-    monkeypatch.setattr(ByteSpool, "append", blocked)
+    def blocked_read(spool: ByteSpool, offset: int, size: int) -> bytes:
+        block()
+        return read_bytes(spool, offset, size)
+
+    def blocked_write(
+        spool: ByteSpool, data: bytes | bytearray, offset: int
+    ) -> None:
+        block()
+        write_bytes(spool, data, offset)
+
+    if reading:
+        monkeypatch.setattr(ByteSpool, "_read", blocked_read)
+    else:
+        monkeypatch.setattr(ByteSpool, "_write", blocked_write)
     source = _Source(b"a" * (MEMORY_LIMIT + 1), b"b")
     flight, _, _ = _flight(source, budget=0)
     fast, slow = flight.reader(), flight.reader()
     for gate in source.gates:
         gate.set()
     await anext(fast)
-    read = asyncio.create_task(anext(fast))
-    await started.wait()
-    spool = flight._replay[0][1]
-    await slow.aclose()
-    read.cancel()
+    if reading:
+        await anext(fast)
+    read = asyncio.create_task(anext(slow if reading else fast))
     try:
+        async with asyncio.timeout(5):
+            await started.wait()
+        spool = flight._replay[0][1]
+        assert spool.read_nowait(0, 1) is None
+        await (fast if reading else slow).aclose()
+        read.cancel()
         done, _ = await asyncio.wait([read], timeout=2)
         assert read in done and read.cancelled()
-        assert not spool.closed
+        assert not flight._at and not spool.closed
     finally:
         resume.set()
+        await fast.aclose()
+        await slow.aclose()
         await asyncio.wait([flight._pump, read])
     assert source.closed and spool.closed
+    assert not flight._retiring
 
 
 @pytest.mark.asyncio

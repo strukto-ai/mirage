@@ -159,28 +159,49 @@ class ByteSpool:
             async for chunk in stream:
                 await self.append(chunk)
 
-    async def read(self, offset: int, size: int) -> bytes:
+    def read_nowait(self, offset: int, size: int) -> bytes | None:
+        """Return a buffered window, or None if a read could suspend.
+
+        Args:
+            offset (int): first byte of the window.
+            size (int): maximum bytes to return.
+        """
+        if self._lock.locked():
+            return None
+        return self._buffered_read(offset, size)
+
+    def _buffered_read(self, offset: int, size: int) -> bytes | None:
         if offset < 0 or size < 0:
             raise ValueError("spool window must be nonnegative")
+        self._usable()
+        if self._file is None:
+            return bytes(self._memory[offset : offset + size])
+        start = offset - self._cache_offset
+        if (
+            not self._memory
+            and size <= CHUNK_SIZE
+            and start >= 0
+            and start + size <= len(self._cache)
+        ):
+            return self._cache[start : start + size]
+        return None
+
+    async def read(self, offset: int, size: int) -> bytes:
         async with self._lock:
-            self._usable()
-            if self._file is None:
-                return bytes(self._memory[offset : offset + size])
+            data = self._buffered_read(offset, size)
+            if data is not None:
+                return data
             await self._flush()
             if size > CHUNK_SIZE:
                 return await run_blocking(self._read, offset, size)
-            if not (
-                self._cache_offset <= offset
-                and offset + size <= self._cache_offset + len(self._cache)
-            ):
-                base = offset // IO_BUFFER_SIZE * IO_BUFFER_SIZE
-                self._cache = await run_blocking(
-                    self._read,
-                    base,
-                    max(IO_BUFFER_SIZE, offset + size - base),
-                )
-                self._cache_offset = base
-            start = offset - self._cache_offset
+            base = offset // IO_BUFFER_SIZE * IO_BUFFER_SIZE
+            self._cache = await run_blocking(
+                self._read,
+                base,
+                max(IO_BUFFER_SIZE, offset + size - base),
+            )
+            self._cache_offset = base
+            start = offset - base
             return self._cache[start : start + size]
 
     def _read(self, offset: int, size: int) -> bytes:

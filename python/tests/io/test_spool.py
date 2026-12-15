@@ -131,11 +131,13 @@ async def test_failed_refill_keeps_cached_bytes_at_their_offset(
 
     async with ByteSpool(0) as spool:
         await spool.append(bytes(IO_BUFFER_SIZE) + b"x")
+        assert spool.read_nowait(0, 1) is None
         assert await spool.read(0, 1) == b"\0"
         with monkeypatch.context() as patch:
             patch.setattr(spool, "_read", fail)
             with pytest.raises(error):
                 await spool.read(IO_BUFFER_SIZE, 1)
+            assert spool.read_nowait(0, 1) == b"\0"
             assert await spool.read(0, 1) == b"\0"
         assert await spool.read(IO_BUFFER_SIZE, 1) == b"x"
 
