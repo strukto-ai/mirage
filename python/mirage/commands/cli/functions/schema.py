@@ -124,6 +124,95 @@ def schema_of(
     return _subscripted(annotation, imports)
 
 
+def conversion_of(
+    annotation: Expression | None,
+    imports: Mapping[str, str],
+    value: str,
+    depth: int = 0,
+) -> str:
+    """Restore the containers whose JSON schema alone loses their type.
+
+    Args:
+        annotation (Expression | None): the parameter's annotation.
+        imports (Mapping[str, str]): the file's import bindings.
+        value (str): a generated reference to the decoded argument.
+        depth (int): nesting depth for comprehension variables.
+    """
+    if isinstance(annotation, Constant) and isinstance(annotation.value, str):
+        annotation = _forward(annotation.value)
+    if isinstance(annotation, Union):
+        kind, items = "union", annotation.members
+    elif isinstance(annotation, (Subscript, Name)):
+        name = (
+            annotation.value
+            if isinstance(annotation, Subscript)
+            else annotation
+        )
+        qualified = _qualified(name, imports)
+        kind = KINDS.get(qualified, "")
+        if qualified in ("builtins.frozenset", "typing.FrozenSet"):
+            kind = "frozenset"
+        items = annotation.items if isinstance(annotation, Subscript) else ()
+    else:
+        return value
+    if kind == "annotated" and items:
+        return conversion_of(items[0], imports, value, depth)
+    if kind in ("optional", "union"):
+        return _union_conversion(items, imports, value, depth)
+    member = f"_v{depth}"
+    if kind == "dict" and len(items) == 2:
+        cast = conversion_of(items[1], imports, member, depth + 1)
+        if cast != member:
+            return f"{{_k: {cast} for _k, {member} in {value}.items()}}"
+    if kind == "tuple" and items and items[-1] != ELLIPSIS:
+        parts = [f"{value}[{index}]" for index in range(len(items))]
+        casts = [
+            conversion_of(item, imports, part, depth + 1)
+            for item, part in zip(items, parts)
+        ]
+        if casts != parts:
+            return f"({', '.join(casts)},)"
+    elif kind in ("list", "set", "frozenset", "tuple") and items:
+        cast = conversion_of(items[0], imports, member, depth + 1)
+        if cast != member:
+            value = f"[{cast} for {member} in {value}]"
+    if kind == "set":
+        return f"{{*{value}}}"
+    if kind == "frozenset":
+        return f"frozenset({value})"
+    if kind == "tuple":
+        return f"(*{value},)"
+    return value
+
+
+def _union_conversion(
+    items: tuple[Expression, ...],
+    imports: Mapping[str, str],
+    value: str,
+    depth: int,
+) -> str:
+    """Prefer the decoded JSON value if accepted, then declaration order."""
+    casts: dict[str, str] = {}
+    for member in items:
+        shape = schema_of(member, imports).get("type")
+        if shape == "null":
+            continue
+        key = shape if isinstance(shape, str) else "any"
+        cast = conversion_of(member, imports, value, depth)
+        if key not in casts or cast == value:
+            casts[key] = cast
+    result = value
+    for key, cast in casts.items():
+        if cast == value:
+            continue
+        if len(casts) == 1:
+            return f"({cast} if {value} is not None else None)"
+        start = "{" if key == "object" else "["
+        check = f"{{p}}json.dumps({value}).startswith('{start}')"
+        result = f"({cast} if {check} else {result})"
+    return result
+
+
 def literal_value(found: Sequence[Token]) -> "JsonValue | Unstated":
     """The JSON value a default states when it is a literal: a string, a
     number both hosts hold exactly, ``True``, ``False``, ``None``, or a

@@ -493,6 +493,54 @@
       ]
     },
     {
+      "id": "a_functions_file_restores_sets_and_tuples",
+      "note": "The shell and both Code Mode runtimes pass a set and a hashable tuple to the Python function.",
+      "world": {
+        "machines": {
+          "monty": {
+            "provider": "in_process",
+            "runtime": "monty"
+          },
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "clis": {
+          "parcels": {
+            "functions": "def count(tags: set[str], key: tuple[str, int]) -> int:\n    \"\"\"Count distinct tags on a parcel.\"\"\"\n    parcels = {key: tags.difference({\"skip\"})}\n    return len(parcels[(\"box\", 2)])\n",
+            "machine": "in_process"
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "parcels count --key '[\"box\",2]' --tags skip --tags a --tags a",
+          "expect": {
+            "exit": 0,
+            "stdout": "1\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'reply = await mcp__parcels__count(key=[\"box\", 2], tags=[\"a\", \"a\", \"skip\"])\nprint(reply[\"content\"][0][\"text\"])'",
+          "expect": {
+            "exit": 0,
+            "stdout": "1\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -m -e 'const reply = await tools.mcp__parcels__count({key: [\"box\", 2], tags: [\"skip\", \"a\", \"a\"]}); text(reply.content[0].text)'",
+          "expect": {
+            "exit": 0,
+            "stdout": "1\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
       "id": "a_call_keeps_an_empty_list_and_a_null",
       "note": "A list option has a --no- spelling that sends an empty list, and a JSON option takes null, so a call's [] and None reach the function as they were given rather than as an option left out. A one-item list for a parameter that takes a value or a list stays a list, while one --query on a line sends the value alone. An argument JSON cannot hold is refused before the call runs.",
       "world": {

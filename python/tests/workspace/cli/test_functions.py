@@ -23,7 +23,7 @@ from mcp import types
 
 from mirage.accessor.base import NOOPAccessor
 from mirage.commands.cli.functions import functions_cli
-from mirage.commands.cli.mcp.build import build_cli
+from mirage.commands.cli.mcp.build import build_cli, mcp_cli
 from mirage.commands.cli.mcp.types import MCPSource, MCPTool
 from mirage.commands.cli.openapi import build_cli as openapi_cli_of
 from mirage.commands.cli.openapi import openapi_cli
@@ -773,6 +773,49 @@ async def test_hidden_cli_is_unavailable_in_a_nested_shell() -> None:
         assert (await direct.execute({})).is_error
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_hidden_mcp_cli_keeps_argument_rules() -> None:
+    async with served_mcp() as mcp:
+        ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+        try:
+            config = mcp.bearer_config()
+            ws.register_cli(
+                "market", await mcp_cli(config), config, shell=False, mcp=True
+            )
+            session = await ws.session(
+                "restricted",
+                profile={
+                    "commands": {
+                        "market": {
+                            "add-item": {
+                                "--name": {"values": {"pear": "deny"}}
+                            },
+                            "list-items": "deny",
+                        }
+                    }
+                },
+            )
+            assert "list_items" not in session.tools.mcp
+            direct = session.tools.mcp["add_item"]
+            assert (
+                await direct.execute({"name": "plum"})
+            ).text == "added plum"
+            blocked = await direct.execute({"name": "pear"})
+            assert blocked.is_error and "Permission denied" in blocked.text
+            result = await session.tools.code_execute(
+                "monty",
+                'print((await add_item(name="fig"))["content"][0]["text"])\n'
+                'print((await add_item(name="pear"))["isError"])',
+            )
+            assert result.text == "added fig\nTrue\n"
+            assert (
+                await session.shell("market add-item --name=fig")
+            ).exit_code == 127
+            assert mcp.started == ["add_item", "add_item"]
+        finally:
+            await ws.close()
 
 
 @pytest.mark.asyncio

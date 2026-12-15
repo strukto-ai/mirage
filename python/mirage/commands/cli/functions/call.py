@@ -16,6 +16,7 @@ import re
 
 from mirage.accessor.base import Accessor
 from mirage.commands.cli.functions.constants import (
+    ARGUMENTS,
     AWAITED,
     CALL,
     CALLED,
@@ -33,31 +34,43 @@ from mirage.types import JsonValue, PathSpec
 
 
 def program(
-    source: str, function: ScriptFunction, arguments: JsonValue
+    source: str, function: ScriptFunction, arguments: dict[str, JsonValue]
 ) -> str:
     """The program one call of a file's function runs: the file's text,
     then the call with its keyword arguments written in as a JSON string,
     an ``async def`` run by ``asyncio.run`` so CPython runs it as Monty
-    does, what it returned printed. The call reads no name the file can
-    bind but ``print`` (``scan`` refuses a file that binds it): the names
-    it binds open with underscores enough that the file's text holds none
-    of them, so a helper of the file's own, such as ``_json``, stays its
-    own, and the arguments are in the program rather than in ``argv``.
+    does, what it returned printed. A call restores typed containers
+    after decoding JSON, using unpacking for sets and tuples and the
+    ``frozenset`` builtin for frozen sets. Its own names start with enough
+    underscores to avoid a file's helpers such as ``_json``. Arguments stay
+    in the program rather than in ``argv``.
 
     Args:
         source (str): the file's text.
         function (ScriptFunction): the function to call.
-        arguments (JsonValue): its keyword arguments.
+        arguments (dict[str, JsonValue]): its keyword arguments.
     """
-    names = set(re.findall(r"\{p\}(\w+)", CALL + CALLED + AWAITED))
+    names = set(re.findall(r"\{p\}(\w+)", CALL + ARGUMENTS + AWAITED))
     prefix = "_"
     while any(prefix + name in source for name in names):
         prefix += "_"
     written = ecma_json_text(ecma_json_text(arguments))
-    call = CALLED.format(name=function.name, p=prefix, arguments=written)
+    decoded = f"{prefix}json.loads({written})"
+    casts = "".join(
+        cast + "\n"
+        for name, cast in function.conversions.items()
+        if name in arguments
+    )
+    prepare = ""
+    if casts:
+        prepare = ARGUMENTS.format(p=prefix, decoded=decoded) + casts.replace(
+            "{p}", prefix
+        )
+        decoded = f"{prefix}args"
+    call = CALLED.format(name=function.name, arguments=decoded)
     if function.awaits:
         call = AWAITED.format(called=call, p=prefix)
-    return f"{source}\n{CALL.format(call=call, p=prefix)}"
+    return f"{source}\n{CALL.format(prepare=prepare, call=call, p=prefix)}"
 
 
 async def call_function(

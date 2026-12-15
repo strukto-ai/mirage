@@ -375,32 +375,44 @@ describe('session tools', () => {
     }
   })
 
-  it.each(['cancel', 'close'])('stops a native MCP call on session %s', async (action) => {
-    const server = await servedMcp()
-    const ws = new Workspace({ '/': new RAMVFS() })
-    const controller = new AbortController()
-    try {
-      await ws.registerMcp('fruit', bearerConfig(server))
-      const agent = await ws.session('agent')
-      const call = agent.tools.mcp.get('wait_forever')?.execute({}, controller.signal)
-      const aborted = expect(call).rejects.toMatchObject({ name: 'AbortError' })
-      await vi.waitFor(() => {
-        expect(server.started).toEqual(['wait_forever'])
-      })
-      expect(await ws.cancel(ws.defaultSessionId)).toBe(0)
-      if (action === 'close') await ws.closeSession('agent')
-      else expect(await ws.cancel('agent')).toBe(1)
-      await aborted
-      await vi.waitFor(() => {
-        expect(server.cancelled).toEqual(['wait_forever'])
-      })
-      expect(await ws.cancel()).toBe(0)
-    } finally {
-      controller.abort()
-      await ws.close()
-      await server.close()
-    }
-  })
+  it.each(['cancel', 'close', 'cancel from Monty'])(
+    'stops a native MCP call on session %s',
+    async (action) => {
+      const server = await servedMcp()
+      const ws = new Workspace(
+        { '/': new RAMVFS() },
+        { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+      )
+      const controller = new AbortController()
+      try {
+        await ws.registerMcp('fruit', bearerConfig(server))
+        const agent = await ws.session('agent')
+        const call =
+          action === 'cancel from Monty'
+            ? agent.tools.codeExecute('monty', 'await wait_forever()', controller.signal)
+            : agent.tools.mcp.get('wait_forever')?.execute({}, controller.signal)
+        const aborted = expect(call).rejects.toMatchObject({ name: 'AbortError' })
+        await vi.waitFor(
+          () => {
+            expect(server.started).toEqual(['wait_forever'])
+          },
+          { timeout: 5000 },
+        )
+        expect(await ws.cancel(ws.defaultSessionId)).toBe(0)
+        if (action === 'close') await ws.closeSession('agent')
+        else expect(await ws.cancel('agent')).toBe(1)
+        await aborted
+        await vi.waitFor(() => {
+          expect(server.cancelled).toEqual(['wait_forever'])
+        })
+        expect(await ws.cancel()).toBe(0)
+      } finally {
+        controller.abort()
+        await ws.close()
+        await server.close()
+      }
+    },
+  )
 
   it('checks existing profiles before installing a native MCP server', async () => {
     const server = await servedMcp()

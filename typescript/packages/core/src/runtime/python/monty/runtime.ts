@@ -19,6 +19,7 @@ import { PythonRuntime } from '../base.ts'
 import { FunctionError } from '../../errors.ts'
 import type { FunctionCall, OutputFn, Program, RunResult } from '../../types.ts'
 import type { JsonValue } from '../../../types.ts'
+import { makeAbortError, runCancellable } from '../../../utils/abort.ts'
 import {
   memoryLimit,
   type ConfigField,
@@ -73,9 +74,15 @@ function plain(value: unknown, inside: readonly unknown[] = []): JsonValue {
  * Python's `called`.
  *
  * @param call the function.
+ * @param signal stops the call with the Monty run.
  * @param raw at most one dict of arguments, then the keywords.
  */
-export async function called(call: FunctionCall, ...raw: unknown[]): Promise<JsonValue> {
+export async function called(
+  call: FunctionCall,
+  signal: AbortSignal,
+  ...raw: unknown[]
+): Promise<JsonValue> {
+  if (signal.aborted) throw makeAbortError(signal)
   const given: Record<string, JsonValue> = {}
   for (const one of raw) {
     const read = plain(one)
@@ -85,7 +92,7 @@ export async function called(call: FunctionCall, ...raw: unknown[]): Promise<Jso
     Object.defineProperties(given, Object.getOwnPropertyDescriptors(read))
   }
   try {
-    return await call(given)
+    return await runCancellable(call(given, signal), signal)
   } catch (error) {
     if (!(error instanceof FunctionError)) throw error
     throw Object.assign(new Error(error.message), { name: 'RuntimeError' })
@@ -207,12 +214,20 @@ export class MontyRuntime extends PythonRuntime<MontyExecution> implements CodeM
     const files = RuntimeFiles.of(ctx, this.binding)
     const live = ctx.signal === undefined ? files : (files?.withSignal(ctx.signal) ?? null)
     const stored = ctx.runtime?.stored ?? new StoredValues()
+    const pending = new Set<Promise<JsonValue>>()
+    const invoke = (call: FunctionCall, signal: AbortSignal, ...raw: unknown[]) => {
+      const task = called(call, signal, ...raw)
+      pending.add(task)
+      return task.finally(() => {
+        pending.delete(task)
+      })
+    }
     return await execution
-      .run(program, ctx, live, output, errors, {
+      .run(program, ctx, live, output, errors, (signal) => ({
         ...Object.fromEntries(
           Object.entries(ctx.runtime?.functions ?? {}).map(([name, call]) => [
             name,
-            (...raw: unknown[]) => called(call, ...raw),
+            (...raw: unknown[]) => invoke(call, signal, ...raw),
           ]),
         ),
         store: (key: unknown, value: unknown) => {
@@ -231,8 +246,9 @@ export class MontyRuntime extends PythonRuntime<MontyExecution> implements CodeM
         },
         load: (key: unknown) => stored.load(key),
         ...this.externalLookup,
-      })
+      }))
       .finally(async () => {
+        await Promise.allSettled(pending)
         if (execution !== engine) await execution.close()
       })
   }

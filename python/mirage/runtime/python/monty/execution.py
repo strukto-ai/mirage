@@ -260,6 +260,8 @@ class MontyExecution:
         output: OutputFn,
         errors: OutputFn,
         external_lookup: Mapping[str, Callable[..., Any]] | None = None,
+        *,
+        stop_functions: Callable[[], None] | None = None,
     ) -> RunResult:
         """Run one program on a pooled worker.
 
@@ -272,6 +274,8 @@ class MontyExecution:
                 crash note last.
             external_lookup (Mapping[str, Callable[..., Any]] | None):
                 the host functions the program may call by name.
+            stop_functions (Callable[[], None] | None): stop host calls when
+                the guest ends, before waiting for its output to drain.
         """
         module = load_monty_module()
         prints = _Prints(output, errors)
@@ -289,6 +293,9 @@ class MontyExecution:
                 code = 1
                 said = self._error_message(exc)
                 note = f"{self.name}: remote server: {said}\n".encode()
+            finally:
+                if stop_functions is not None:
+                    stop_functions()
             if prints.exhausted is None:
                 await prints.end()
             else:

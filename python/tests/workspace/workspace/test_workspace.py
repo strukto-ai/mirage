@@ -447,22 +447,26 @@ async def test_native_mcp_has_a_line_deadline() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("close", [True, False])
-async def test_stop_native_mcp_with_its_session(close: bool) -> None:
+@pytest.mark.parametrize("action", ["close", "cancel", "cancel_monty"])
+async def test_stop_native_mcp_with_its_session(action: str) -> None:
     async with served_mcp() as server:
-        ws = Workspace({"/": RAMVFS()})
+        ws = Workspace(
+            {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+        )
         call = None
         try:
             await ws.register_mcp("fruit", server.bearer_config())
             agent = await ws.session("agent")
             call = asyncio.create_task(
-                agent.tools.mcp["wait_forever"].execute({})
+                agent.tools.code_execute("monty", "await wait_forever()")
+                if action == "cancel_monty"
+                else agent.tools.mcp["wait_forever"].execute({})
             )
             async with asyncio.timeout(5):
                 while not server.started:
                     await asyncio.sleep(0)
                 assert await ws.cancel(ws.default_session_id) == 0
-                if close:
+                if action == "close":
                     await ws.close_session("agent")
                 else:
                     assert await ws.cancel("agent") == 1

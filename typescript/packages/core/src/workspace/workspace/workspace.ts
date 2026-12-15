@@ -3757,9 +3757,14 @@ export class Session {
     args: Readonly<Record<string, JsonValue>>,
     signal?: AbortSignal,
   ): Promise<Record<string, JsonValue>> {
-    return this.ws.runTopLevel(this.sessionId, signal, (stop) =>
-      directMcp(this.ws.registry, this.state, fn, args, stop),
-    )
+    return this.ws.runTopLevel(this.sessionId, signal, (stop) => {
+      const session = this.state
+      return setCurrentSession(
+        session,
+        () => directMcp(this.ws.registry, session, fn, args, stop),
+        { owner: this.ws.sessionManager },
+      )
+    })
   }
 
   /** The functions this session can discover, as in SKILL.md. */

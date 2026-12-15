@@ -199,6 +199,28 @@ class MontyRuntime(PythonRuntime[MontyExecution], CodeModeMixin):
         execution = self._execution() if nested else engine
         files = RuntimeFiles.of(ctx, self._binding)
         placement = ctx.runtime or CommandRuntime()
+        pending: set[asyncio.Task[Any]] = set()
+        ended = False
+
+        async def invoke(
+            call: FunctionCall, /, *given: JsonValue, **named: JsonValue
+        ) -> JsonValue:
+            if ended:
+                raise asyncio.CancelledError
+            task = asyncio.current_task()
+            assert task is not None
+            pending.add(task)
+            try:
+                return await called(call, *given, **named)
+            finally:
+                pending.discard(task)
+
+        def stop_functions() -> None:
+            nonlocal ended
+            ended = True
+            for task in pending:
+                task.cancel()
+
         try:
             return await execution.run(
                 program,
@@ -208,18 +230,21 @@ class MontyRuntime(PythonRuntime[MontyExecution], CodeModeMixin):
                 errors,
                 {
                     **{
-                        name: functools.partial(called, call)
+                        name: functools.partial(invoke, call)
                         for name, call in placement.functions.items()
                     },
                     "store": placement.stored.store,
                     "load": placement.stored.load,
                     **self.external_lookup,
                 },
+                stop_functions=stop_functions,
             )
         except asyncio.CancelledError:
             if files is not None:
                 await settle(asyncio.create_task(files.abort()))
             raise
         finally:
+            if pending:
+                await settle(asyncio.gather(*pending, return_exceptions=True))
             if execution is not engine:
                 await execution.close()

@@ -24,7 +24,7 @@ from mirage.runtime.binding import answer_of
 from mirage.runtime.python import MontyRuntime
 from mirage.runtime.python.monty.config import MontyConfig, remote_url
 from mirage.runtime.python.monty.constants import REMOTE_REQUEST_TIMEOUT
-from mirage.runtime.types import Program, RunAnswer
+from mirage.runtime.types import CommandRuntime, Program, RunAnswer
 from mirage.types import MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
@@ -264,6 +264,65 @@ async def test_monty_runs_off_loop_and_cancellation_halts():
     result = await _run(rt, Program(code="print(6 * 7)"))
     assert result.exit_code == 0
     assert result.stdout == b"42\n"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("end", ["cancel", "exit", "error"])
+async def test_monty_stops_in_flight_functions_when_the_run_ends(end):
+    rt = MontyRuntime()
+    entered, cancelled, release = (
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+    )
+
+    async def pending(_given):
+        entered.set()
+        try:
+            await release.wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    async def finish(_given):
+        await entered.wait()
+        if end == "error":
+            raise RuntimeError("failed")
+
+    async def sink(_data):
+        await asyncio.wait_for(cancelled.wait(), 5)
+
+    code = {
+        "cancel": "await pending()",
+        "exit": "pending()\nawait finish()\nprint('done')\nraise SystemExit",
+        "error": "import asyncio\nawait asyncio.gather(pending(), finish())",
+    }[end]
+    runtime = CommandRuntime(functions={"pending": pending, "finish": finish})
+    run = asyncio.create_task(
+        rt.interpret(
+            await rt.engine(),
+            Program(code=code),
+            Context(runtime=runtime),
+            sink,
+            sink,
+        )
+    )
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        if end == "cancel":
+            run.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await run
+        else:
+            result = await asyncio.wait_for(run, 5)
+            assert result.exit_code == (1 if end == "error" else 0)
+        assert cancelled.is_set()
+    finally:
+        release.set()
+        if not run.done():
+            run.cancel()
+            await asyncio.gather(run, return_exceptions=True)
+        await rt.close()
 
 
 def test_monty_missing_extra_raises(monkeypatch):

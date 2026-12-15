@@ -212,6 +212,63 @@ async def test_a_function_is_called_by_a_program_and_by_another_function():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("runtime", [MontyRuntime, LocalRuntime])
+async def test_a_function_gets_the_python_collections_its_signature_declares(
+    runtime,
+):
+    source = '''from typing import Annotated, FrozenSet as Frozen
+
+_args = "kept"
+
+
+def group(tags: set[str], key: tuple[str, int], ids: tuple[int, ...] = ()):
+    """Group tags by key."""
+    names = {key: _args}
+    return [names[("zone", 3)], sorted(tags.difference({"skip"})), ids + (9,)]
+
+
+def nested(data: "dict[str, list[tuple[set[int], Frozen[str]] | None]]"):
+    """Read nested collections."""
+    pair, missing = data["pairs"]
+    valid = pair == ({2}, frozenset({"v"}))
+    return [valid, isinstance(pair[1], frozenset), missing is None]
+
+
+def choose(items: set[str] | list[str], value: Annotated[str | set[str], "tag"]):
+    """Keep lists when the signature accepts either."""
+    return [items, sorted(value) if isinstance(value, set) else value]
+'''
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.EXEC, machines=[runtime()])
+    ws.register_cli("labels", functions_cli(source))
+    try:
+        for line, answer in [
+            (
+                "labels group --tags skip --tags '{p}' --tags '{p}' "
+                """--key '["zone",3]' --ids 1 --ids 2""",
+                ["kept", ["{p}"], [1, 2, 9]],
+            ),
+            (
+                """labels group --no-tags --key '["zone",3]'""",
+                ["kept", [], [9]],
+            ),
+            (
+                """labels nested --data '{"pairs":[[[2,2],["v"]],null]}'""",
+                [True, True, True],
+            ),
+            (
+                """labels choose --items '["a","a"]' --value b --value b""",
+                [["a", "a"], ["b"]],
+            ),
+            ("""labels choose --items '[]' --value word""", [[], "word"]),
+        ]:
+            ran = await ws.shell(line)
+            assert (ran.exit_code, await ran.stderr_str()) == (0, "")
+            assert json.loads(await ran.stdout_str()) == answer
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_an_option_its_kind_cannot_read_fails_the_line_with_status_2():
     ws = Workspace(
         {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]

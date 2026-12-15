@@ -16,7 +16,7 @@ import type { JsonValue } from '../../../types.ts'
 import { OUTPUT } from './constants.ts'
 import { cleaned, described } from './docstring.ts'
 import { FunctionsError } from './errors.ts'
-import { literalValue, schemaOf } from './schema.ts'
+import { conversionOf, literalValue, schemaOf } from './schema.ts'
 import { readModule } from './syntax.ts'
 import { joinedString } from './tokens.ts'
 import { type Definition, ParameterKind, type ScriptFunction } from './types.ts'
@@ -73,6 +73,7 @@ function scriptFunction(
   }
   const properties: Record<string, JsonValue> = {}
   const required: string[] = []
+  const conversions = new Map<string, string>()
   for (const parameter of definition.parameters) {
     if (parameter.kind === ParameterKind.POSITIONAL_ONLY) {
       throw new FunctionsError(
@@ -93,6 +94,9 @@ function scriptFunction(
       throw new FunctionsError(`function '${name}': parameter '${parameter.name}' starts with '_'`)
     }
     const schema = schemaOf(parameter.annotation, imports)
+    const reference = `{p}args['${parameter.name}']`
+    const cast = conversionOf(parameter.annotation, imports, reference)
+    if (cast !== reference) conversions.set(parameter.name, `${reference} = ${cast}`)
     const note = notes.get(parameter.name)
     if (note !== undefined) schema.description = note
     if (parameter.default === null) required.push(parameter.name)
@@ -117,6 +121,7 @@ function scriptFunction(
       ...(required.length > 0 ? { required } : {}),
     },
     awaits: definition.awaits,
+    ...(conversions.size > 0 ? { conversions } : {}),
   }
 }
 

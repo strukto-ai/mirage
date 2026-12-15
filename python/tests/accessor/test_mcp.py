@@ -37,7 +37,9 @@ from mirage.core.mcp.constants import (
     REPLY_ENCODING,
     REPLY_TOO_LARGE,
 )
+from mirage.io.gateway import run_with_egress
 from mirage.policy import Deny, NetworkContext, Policy
+from mirage.runtime.types import ScriptSource
 from mirage.utils.abort import MirageAbortError
 from mirage.vfs.ram import RAMVFS
 from tests.fixtures.mcp_server import API_KEY, FakeMCP, served_mcp
@@ -321,6 +323,39 @@ async def test_a_cancelled_call_leaves_the_client_open(legacy):
             await asyncio.sleep(0.01)
     assert fake.opens() == 1
     assert fake.cancelled == ["wait_forever"]
+
+
+@pytest.mark.asyncio
+async def test_native_tool_obeys_the_calling_sessions_network_policy():
+    policy = ScriptSource("""
+def pre_network(ctx):
+    if (ctx["session_id"] == "limited" and ctx["command"] == "fruit"
+            and ctx["program"] == ["fruit", "list_items"]):
+        return {"kind": "deny", "reason": "offline"}
+""")
+    async with served_mcp() as fake:
+        ws = Workspace({})
+        try:
+            await ws.register_mcp("fruit", fake.bearer_config())
+            limited = await ws.session(
+                "limited",
+                profile={"policy": {"pre_network": [{"script": policy}]}},
+            )
+            assert not (await ws.tools.mcp["list_items"].execute({})).is_error
+            fake.requests.clear()
+            tool = limited.tools.mcp["list_items"]
+            assert (await tool.execute({})).is_error
+            nested = await run_with_egress(
+                None, ws.policies, tool.execute({}), ws.default_session_id
+            )
+            assert nested.is_error
+            assert not fake.requests
+            assert (
+                await limited.tools.mcp["echo_args"].execute({})
+            ).text == "{}"
+            assert not (await ws.tools.mcp["list_items"].execute({})).is_error
+        finally:
+            await ws.close()
 
 
 @pytest.mark.asyncio

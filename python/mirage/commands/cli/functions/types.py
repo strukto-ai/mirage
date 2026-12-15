@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 
 from mirage.types import JsonValue
@@ -195,12 +195,15 @@ class ScriptFunction:
         input_schema (Mapping[str, JsonValue]): the JSON schema of its
             keyword arguments, read from its signature.
         awaits (bool): it is an ``async def``, so a call awaits it.
+        conversions (Mapping[str, str]): expressions restoring Python
+            containers that JSON represents as arrays.
     """
 
     name: str
     description: str
     input_schema: Mapping[str, JsonValue]
     awaits: bool
+    conversions: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

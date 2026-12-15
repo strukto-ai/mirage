@@ -34,7 +34,7 @@ import { NOOPAccessor } from '../../accessor/base.ts'
 import { TOOLS, bearerConfig, servedMcp } from '../../../tests/fixtures/mcp_server.ts'
 import { SPEC as OPENAPI_SPEC, servedOpenapi } from '../../../tests/fixtures/openapi_server.ts'
 import { functionsCli } from '../../commands/cli/functions/build.ts'
-import { buildCli } from '../../commands/cli/mcp/build.ts'
+import { buildCli, mcpCli } from '../../commands/cli/mcp/build.ts'
 import { buildCli as openapiCliOf, openapiCli } from '../../commands/cli/openapi/build.ts'
 import { cliSpecFor, knownCliNames } from '../../commands/cli/specs.ts'
 import { buildSource } from '../../core/openapi/spec.ts'
@@ -667,6 +667,43 @@ except RuntimeError as error:
       await ws.close()
     }
   })
+
+  it('keeps argument rules for a hidden MCP CLI', async () => {
+    const mcp = await servedMcp()
+    const ws = new Workspace({}, { mode: MountMode.EXEC, machines: [new MontyRuntime()] })
+    try {
+      const config = bearerConfig(mcp)
+      ws.registerCli('market', await mcpCli(config), config, { shell: false, mcp: true })
+      const session = await ws.session('restricted', {
+        profile: SessionProfile({
+          commands: {
+            market: {
+              'add-item': { '--name': { values: { pear: 'deny' } } },
+              'list-items': 'deny',
+            },
+          },
+        }),
+      })
+      expect(session.tools.mcp.has('list_items')).toBe(false)
+      const direct = session.tools.mcp.get('add_item')
+      if (!direct) throw new Error('missing add_item')
+      expect((await direct.execute({ name: 'plum' })).content[0]?.text).toBe('added plum')
+      const blocked = await direct.execute({ name: 'pear' })
+      expect(blocked.isError).toBe(true)
+      expect(blocked.content[0]?.text).toContain('Permission denied')
+      const result = await session.tools.codeExecute(
+        'monty',
+        'print((await add_item(name="fig"))["content"][0]["text"])\n' +
+          'print((await add_item(name="pear"))["isError"])',
+      )
+      expect(result.content[0]?.text).toBe('added fig\nTrue\n')
+      expect((await session.shell('market add-item --name=fig')).exitCode).toBe(127)
+      expect(mcp.started).toEqual(['add_item', 'add_item'])
+    } finally {
+      await ws.close()
+      await mcp.close()
+    }
+  }, 30_000)
 
   it('applies the CLI argument rules before native and Code Mode calls', async () => {
     const mcp = await servedMcp([

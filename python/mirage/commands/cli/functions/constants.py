@@ -18,20 +18,20 @@ NAME = "functions"
 # text in the program it runs: the call of one function with its keyword
 # arguments written in as a JSON string, an ``async def`` run to its end
 # by ``asyncio.run`` (a module-level ``await`` is Monty's alone), and what
-# it returned printed, a string as it is and any other value as JSON. The
-# call reads no name the file can bind but ``print``, which Monty offers
-# no other way to: each name it binds opens with ``{p}``, underscores
+# it returned printed, a string as it is and any other value as JSON. Each
+# helper name it binds starts with ``{p}``, underscores
 # enough that the file uses none of them, and it tells a string by its
 # JSON's opening quote.
 INTERPRETER = "python3"
 CALL = """
 import asyncio as {p}asyncio
 import json as {p}json
-{p}said = {call}
+{prepare}{p}said = {call}
 if {p}said is not None:
     {p}text = {p}json.dumps({p}said)
     print({p}said if {p}text.startswith('"') else {p}text)
 """
-CALLED = "{name}(**{p}json.loads({arguments}))"
+CALLED = "{name}(**{arguments})"
+ARGUMENTS = "{p}args = {decoded}\n"
 AWAITED = "{p}asyncio.run({called})"
 OUTPUT = "print"

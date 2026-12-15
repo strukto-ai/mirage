@@ -20,7 +20,7 @@ import type { Context } from '../../config.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { flagObject } from '../operand.ts'
 import type { FlagInput } from '../types.ts'
-import { AWAITED, CALL, CALLED, INTERPRETER } from './constants.ts'
+import { ARGUMENTS, AWAITED, CALL, CALLED, INTERPRETER } from './constants.ts'
 import type { ScriptFunction } from './types.ts'
 
 const ENCODER = new TextEncoder()
@@ -29,13 +29,11 @@ const ENCODER = new TextEncoder()
  * The program one call of a file's function runs: the file's text, then the
  * call with its keyword arguments written in as a JSON string, an `async def`
  * run by `asyncio.run` so CPython runs it as Monty does, what it returned
- * printed. The call reads no name the file can bind but `print` (`scan`
- * refuses a file that binds it): the names it binds open with underscores
- * enough that the file's text holds none of them, so a helper of the file's
- * own, such as `_json`, stays its own, and the arguments are in the program
- * rather than in `argv`. The template's own names are filled in before the
- * arguments, so no text an argument holds is read as one. Mirrors Python's
- * `program`.
+ * printed. A call restores typed containers after decoding JSON, using
+ * unpacking for sets and tuples and the `frozenset` builtin for frozen sets.
+ * Its own names start with enough underscores to avoid a file's helpers
+ * such as `_json`. Arguments stay in the program rather than in `argv`.
+ * Mirrors Python's `program`.
  */
 export function program(
   source: string,
@@ -43,18 +41,30 @@ export function program(
   args: Readonly<Record<string, JsonValue>>,
 ): string {
   const names = new Set(
-    [...(CALL + CALLED + AWAITED).matchAll(/\{p\}(\w+)/g)].map((found) => found[1] ?? ''),
+    [...(CALL + ARGUMENTS + AWAITED).matchAll(/\{p\}(\w+)/g)].map((found) => found[1] ?? ''),
   )
   let prefix = '_'
   while ([...names].some((name) => source.includes(prefix + name))) prefix += '_'
   const written = JSON.stringify(JSON.stringify(args))
-  const called = CALLED.replaceAll('{p}', prefix)
-    .replace('{name}', () => one.name)
-    .replace('{arguments}', () => written)
+  let decoded = `${prefix}json.loads(${written})`
+  const casts = [...(one.conversions ?? [])]
+    .filter(([name]) => Object.hasOwn(args, name))
+    .map(([, cast]) => cast + '\n')
+    .join('')
+  let prepare = ''
+  if (casts !== '') {
+    prepare =
+      ARGUMENTS.replaceAll('{p}', prefix).replace('{decoded}', () => decoded) +
+      casts.replaceAll('{p}', prefix)
+    decoded = `${prefix}args`
+  }
+  const called = CALLED.replace('{name}', () => one.name).replace('{arguments}', () => decoded)
   const call = one.awaits
     ? AWAITED.replaceAll('{p}', prefix).replace('{called}', () => called)
     : called
-  return `${source}\n${CALL.replaceAll('{p}', prefix).replace('{call}', () => call)}`
+  return `${source}\n${CALL.replaceAll('{p}', prefix)
+    .replace('{call}', () => call)
+    .replace('{prepare}', () => prepare)}`
 }
 
 /**

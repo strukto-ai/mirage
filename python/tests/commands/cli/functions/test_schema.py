@@ -120,7 +120,7 @@ def test_a_parameter_s_schema_is_the_one_the_mcp_sdk_publishes(
 ):
     tail = "" if default is None else f" = {default}"
     source = f'{IMPORTS}def f(x: {annotation}{tail}):\n    """F."""\n'
-    namespace: dict[str, object] = {}
+    namespace: dict[str, typing.Any] = {}
     _fresh_typing()
     exec(compile(source, "<case>", "exec"), namespace)
     published = func_metadata(namespace["f"]).arg_model.model_json_schema()[

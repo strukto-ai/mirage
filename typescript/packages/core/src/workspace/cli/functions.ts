@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { MCPAccessor } from '../../accessor/mcp.ts'
+import { bindCaller, currentCaller } from '../../context/session_context.ts'
 import { guardOutput } from '../../commands/builtin/utils/limit.ts'
 import { CommandTimeoutError } from '../../errors/types.ts'
 import { LINE_NAME, lineTimeout, resolveLimit } from '../../policy/builtin/output_cap.ts'
@@ -820,7 +821,14 @@ async function callMcp(
       return failure(`${fn.name}: invalid MCP arguments`)
     }
     const argv = tokens.slice(1)
-    const reading = 'cli' in install ? readLine(registry, name, argv, argv, session.cwd) : null
+    let grammar = registry
+    if ('cli' in install && install.shellEnabled === false) {
+      if (fn.hidden !== install.activity) return denied
+      grammar = Object.create(registry, {
+        clis: { value: registry.clis.forCall(install) },
+      }) as MountRegistry
+    }
+    const reading = 'cli' in install ? readLine(grammar, name, argv, argv, session.cwd) : null
     if (
       reading &&
       (!reading.read ||
@@ -851,11 +859,13 @@ async function callMcp(
     } else if (action) return denied
     let result: Record<string, JsonValue>
     try {
-      result = (await runWithEgress(
-        registry.networkOf(session.network),
-        policies,
-        () => accessor.callTool(tool.name, payload, signal),
-        sessionId,
+      result = (await bindCaller({ ...currentCaller(), command: name, invocation: ctx }, () =>
+        runWithEgress(
+          registry.networkOf(session.network),
+          policies,
+          () => accessor.callTool(tool.name, payload, signal),
+          sessionId,
+        ),
       )) as Record<string, JsonValue>
     } catch (error) {
       if (signal?.aborted) throw error

@@ -17,7 +17,11 @@ from collections.abc import Mapping
 from mirage.commands.cli.functions.constants import OUTPUT
 from mirage.commands.cli.functions.docstring import cleaned, described
 from mirage.commands.cli.functions.errors import FunctionsError
-from mirage.commands.cli.functions.schema import literal_value, schema_of
+from mirage.commands.cli.functions.schema import (
+    conversion_of,
+    literal_value,
+    schema_of,
+)
 from mirage.commands.cli.functions.syntax import read_module
 from mirage.commands.cli.functions.tokens import joined_string
 from mirage.commands.cli.functions.types import (
@@ -89,6 +93,7 @@ def _script_function(
             "description an agent reads"
         )
     properties: dict[str, JsonValue] = {}
+    conversions: dict[str, str] = {}
     required: list[JsonValue] = []
     for parameter in definition.parameters:
         if parameter.kind is ParameterKind.POSITIONAL_ONLY:
@@ -109,6 +114,10 @@ def _script_function(
                 f"function {name!r}: parameter {parameter.name!r} starts with '_'"
             )
         schema = schema_of(parameter.annotation, imports)
+        reference = f"{{p}}args[{parameter.name!r}]"
+        cast = conversion_of(parameter.annotation, imports, reference)
+        if cast != reference:
+            conversions[parameter.name] = f"{reference} = {cast}"
         if parameter.name in notes:
             schema["description"] = notes[parameter.name]
         if parameter.default is None:
@@ -133,6 +142,7 @@ def _script_function(
             **({"required": required} if required else {}),
         },
         definition.awaits,
+        conversions,
     )
 
 

@@ -4837,13 +4837,18 @@ class Session:
     ) -> dict[str, JsonValue]:
         if self._ws._shutting_down:
             raise RuntimeError("Workspace is closed")
-        return await self._ws._run_top_level(
-            self.session_id,
-            None,
-            partial(
-                direct_mcp, self._ws.registry, self.state, function, arguments
-            ),
-        )
+
+        async def call() -> dict[str, JsonValue]:
+            session = self.state
+            token = set_current_session(session, self._ws._session_mgr)
+            try:
+                return await direct_mcp(
+                    self._ws.registry, session, function, arguments
+                )
+            finally:
+                reset_caller(token)
+
+        return await self._ws._run_top_level(self.session_id, None, call)
 
     def cli_functions(
         self, target: Literal["code", "mcp"]

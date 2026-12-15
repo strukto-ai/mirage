@@ -29,6 +29,7 @@ from mirage.commands.cli.types import FlagInput, FlagKind
 from mirage.commands.cli.walk import owns_argv
 from mirage.commands.spec.compile import argument_dest
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.context import bind_caller, current_caller, reset_caller
 from mirage.core.render.json import compact_json_text
 from mirage.errors.types import CommandTimeoutError
 from mirage.io.gateway import run_with_egress
@@ -949,7 +950,13 @@ async def call_mcp(
         argv = tokens[1:]
         reading = None
         if isinstance(install, CLIInstall):
-            reading = read_line(registry, name, argv, argv, session.cwd)
+            grammar = registry
+            if not install.shell_enabled:
+                if function.hidden is not install.activity:
+                    return denied
+                grammar = copy.copy(registry)
+                grammar.clis = registry.clis.for_call(install)
+            reading = read_line(grammar, name, argv, argv, session.cwd)
             if reading.read is None or reading.program != function.words:
                 return denied
         line = shell_join(tokens)
@@ -990,6 +997,9 @@ async def call_mcp(
                 return denied
         elif action is not None:
             return denied
+        bound = bind_caller(
+            current_caller().changed({"command": name, "invocation": ctx})
+        )
         try:
             answer = await run_with_egress(
                 registry.network_of(session.network),
@@ -1001,6 +1011,7 @@ async def call_mcp(
             logger.debug("MCP call failed: %s", type(error).__name__)
             return _failure(f"{function.name}: MCP call failed")
         finally:
+            reset_caller(bound)
             if ctx.write:
                 await registry.drop_caches(accessor)
         result = answer.model_dump(

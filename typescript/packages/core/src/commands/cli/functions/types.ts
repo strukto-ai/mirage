@@ -129,6 +129,8 @@ export interface ScriptFunction {
   readonly inputSchema: Readonly<Record<string, JsonValue>>
   /** It is an `async def`, so a call awaits it. */
   readonly awaits: boolean
+  /** Expressions restoring Python containers that JSON represents as arrays. */
+  readonly conversions?: ReadonlyMap<string, string>
 }
 
 /** What a CLI is built from: a script file and the functions it defines. */

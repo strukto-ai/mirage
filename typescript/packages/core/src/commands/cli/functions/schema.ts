@@ -101,6 +101,80 @@ export function schemaOf(
   return subscripted(annotation, imports)
 }
 
+/** Restore the containers whose JSON schema alone loses their type. */
+export function conversionOf(
+  annotation: Expression | null,
+  imports: ReadonlyMap<string, string>,
+  value: string,
+  depth = 0,
+): string {
+  if (annotation?.kind === 'constant' && typeof annotation.value === 'string') {
+    annotation = forward(annotation.value)
+  }
+  let kind: string
+  let items: readonly Expression[]
+  if (annotation?.kind === 'union') {
+    kind = 'union'
+    items = annotation.members
+  } else if (annotation?.kind === 'subscript' || annotation?.kind === 'name') {
+    const name = qualified(annotation.kind === 'subscript' ? annotation.value : annotation, imports)
+    kind =
+      name === 'builtins.frozenset' || name === 'typing.FrozenSet'
+        ? 'frozenset'
+        : (KINDS.get(name) ?? '')
+    items = annotation.kind === 'subscript' ? annotation.items : []
+  } else return value
+  const [first, second] = items
+  if (kind === 'annotated' && first !== undefined) return conversionOf(first, imports, value, depth)
+  if (kind === 'optional' || kind === 'union') {
+    return unionConversion(items, imports, value, depth)
+  }
+  const member = `_v${String(depth)}`
+  if (kind === 'dict' && items.length === 2 && second !== undefined) {
+    const cast = conversionOf(second, imports, member, depth + 1)
+    if (cast !== member) return `{_k: ${cast} for _k, ${member} in ${value}.items()}`
+  }
+  const last = items.at(-1)
+  if (kind === 'tuple' && last !== undefined && !isOther(last, ELLIPSIS)) {
+    const parts = items.map((_, i) => `${value}[${String(i)}]`)
+    const casts = items.map((item, i) => conversionOf(item, imports, parts[i] ?? value, depth + 1))
+    if (casts.some((cast, i) => cast !== parts[i])) return `(${casts.join(', ')},)`
+  } else if (['list', 'set', 'frozenset', 'tuple'].includes(kind) && first !== undefined) {
+    const cast = conversionOf(first, imports, member, depth + 1)
+    if (cast !== member) value = `[${cast} for ${member} in ${value}]`
+  }
+  if (kind === 'set') return `{*${value}}`
+  if (kind === 'frozenset') return `frozenset(${value})`
+  if (kind === 'tuple') return `(*${value},)`
+  return value
+}
+
+/** Prefer the decoded JSON value if accepted, then declaration order. */
+function unionConversion(
+  items: readonly Expression[],
+  imports: ReadonlyMap<string, string>,
+  value: string,
+  depth: number,
+): string {
+  const casts = new Map<string, string>()
+  for (const member of items) {
+    const shape = schemaOf(member, imports).type
+    if (shape === 'null') continue
+    const key = typeof shape === 'string' ? shape : 'any'
+    const cast = conversionOf(member, imports, value, depth)
+    if (!casts.has(key) || cast === value) casts.set(key, cast)
+  }
+  let result = value
+  for (const [key, cast] of casts) {
+    if (cast === value) continue
+    if (casts.size === 1) return `(${cast} if ${value} is not None else None)`
+    const start = key === 'object' ? '{' : '['
+    const check = `{p}json.dumps(${value}).startswith('${start}')`
+    result = `(${cast} if ${check} else ${result})`
+  }
+  return result
+}
+
 /**
  * The JSON value a default states when it is a literal: a string, a number
  * both hosts hold exactly, `True`, `False`, `None`, or a list, tuple or

@@ -190,6 +190,54 @@ describe('functionsCli', () => {
     ])
   }, 30_000)
 
+  it('passes Python collections according to the function signature', async () => {
+    const source = `from typing import Annotated, FrozenSet as Frozen
+
+_args = "kept"
+
+
+def group(tags: set[str], key: tuple[str, int], ids: tuple[int, ...] = ()):
+    """Group tags by key."""
+    names = {key: _args}
+    return [names[("zone", 3)], sorted(tags.difference({"skip"})), ids + (9,)]
+
+
+def nested(data: "dict[str, list[tuple[set[int], Frozen[str]] | None]]"):
+    """Read nested collections."""
+    pair, missing = data["pairs"]
+    valid = pair == ({2}, frozenset({"v"}))
+    return [valid, isinstance(pair[1], frozenset), missing is None]
+
+
+def choose(items: set[str] | list[str], value: Annotated[str | set[str], "tag"]):
+    """Keep lists when the signature accepts either."""
+    return [items, sorted(value) if isinstance(value, set) else value]
+`
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+    )
+    ws.registerCli('labels', functionsCli(source))
+    try {
+      for (const [line, answer] of [
+        [
+          `labels group --tags skip --tags '{p}' --tags '{p}' --key '["zone",3]' --ids 1 --ids 2`,
+          ['kept', ['{p}'], [1, 2, 9]],
+        ],
+        [`labels group --no-tags --key '["zone",3]'`, ['kept', [], [9]]],
+        [`labels nested --data '{"pairs":[[[2,2],["v"]],null]}'`, [true, true, true]],
+        [`labels choose --items '["a","a"]' --value b --value b`, [['a', 'a'], ['b']]],
+        [`labels choose --items '[]' --value word`, [[], 'word']],
+      ] as const) {
+        const io = await ws.shell(line)
+        expect([io.exitCode, DEC.decode(io.stderr)]).toEqual([0, ''])
+        expect(JSON.parse(DEC.decode(io.stdout))).toEqual(answer)
+      }
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('fails its line with the traceback when the function raises', async () => {
     const [failed] = await ran(['orders quote --weight 1 --service nope'])
     expect(failed?.slice(0, 2)).toEqual([1, ''])

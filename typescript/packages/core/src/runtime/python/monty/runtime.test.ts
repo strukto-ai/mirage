@@ -14,8 +14,9 @@
 
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import type { Context } from '../../../commands/config.ts'
-import type { BridgeDispatchFn, Program, RunAnswer } from '../../types.ts'
+import type { BridgeDispatchFn, FunctionCall, Program, RunAnswer } from '../../types.ts'
 import { answerOf } from '../../binding.ts'
+import { abortable } from '../../../utils/abort.ts'
 import { MontyRuntime } from './index.ts'
 import { MontyUnavailableError } from './errors.ts'
 import { called } from './runtime.ts'
@@ -322,6 +323,63 @@ describe('MontyRuntime', () => {
     const result = await interpret(rt, { code: 'while True: pass' }, { signal: ctrl.signal })
     expect(result.exitCode).toBe(1)
   }, 30_000)
+
+  it.each(['cancel', 'timeout', 'exit', 'error'] as const)(
+    'stops in-flight functions when the run ends with %s',
+    async (end) => {
+      const stop = new AbortController()
+      let start = (): void => undefined
+      const entered = new Promise<void>((resolve) => {
+        start = resolve
+      })
+      let cancelled = false
+      const pending: FunctionCall = async (_given, signal) => {
+        start()
+        if (signal === undefined) throw new Error('missing callback signal')
+        try {
+          return await abortable(new Promise<never>(() => undefined), signal)
+        } finally {
+          cancelled = signal.aborted
+        }
+      }
+      const finish: FunctionCall = async () => {
+        await entered
+        if (end === 'error') throw new Error('failed')
+        return null
+      }
+      const code = {
+        cancel: 'await pending()',
+        timeout: 'await pending()',
+        exit: 'pending()\nawait finish()\nraise SystemExit',
+        error: 'import asyncio\nawait asyncio.gather(pending(), finish())',
+      }[end]
+      if (end === 'timeout') vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        const running = interpret(
+          make(),
+          { code },
+          {
+            signal: stop.signal,
+            runtime: { execAllowed: true, functions: { pending, finish } },
+            ...(end === 'timeout' ? { timeoutSeconds: 60 } : {}),
+          },
+        )
+        await entered
+        if (end === 'timeout') {
+          vi.advanceTimersByTime(60_000)
+          await expect(running).rejects.toThrow('monty: timed out after 60s')
+        } else {
+          if (end === 'cancel') stop.abort()
+          expect((await running).exitCode).toBe(end === 'exit' ? 0 : 1)
+        }
+        expect(cancelled).toBe(true)
+      } finally {
+        stop.abort()
+        if (end === 'timeout') vi.useRealTimers()
+      }
+    },
+    30_000,
+  )
 
   it('truncates nothing when its open stat revokes the run', async () => {
     const ctrl = new AbortController()
@@ -1095,13 +1153,24 @@ describe('a remote monty', () => {
 })
 
 describe('called', () => {
+  it('refuses a late callback before it starts', async () => {
+    const call = vi.fn<FunctionCall>()
+    await expect(called(call, AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' })
+    expect(call).not.toHaveBeenCalled()
+  })
+
   it('keeps an argument named __proto__ as a key of its own', async () => {
     const got: Readonly<Record<string, JsonValue>>[] = []
     const call = (given: Readonly<Record<string, JsonValue>>): Promise<JsonValue> => {
       got.push(given)
       return Promise.resolve(null)
     }
-    await called(call, new Map<unknown, unknown>([['__proto__', 1]]), { a: 2 })
+    await called(
+      call,
+      new AbortController().signal,
+      new Map<unknown, unknown>([['__proto__', 1]]),
+      { a: 2 },
+    )
     expect(
       got.map((one) => [Object.keys(one), Object.getPrototypeOf(one) as object | null]),
     ).toEqual([[['__proto__', 'a'], Object.prototype]])
@@ -1110,7 +1179,7 @@ describe('called', () => {
   it('refuses a key that is not a string and a number that is not finite', async () => {
     const call = (): Promise<JsonValue> => Promise.resolve(null)
     for (const raw of [new Map([[1, 'a']]), { a: Number.NaN }, { a: [Infinity] }]) {
-      await expect(called(call, raw)).rejects.toThrow(
+      await expect(called(call, new AbortController().signal, raw)).rejects.toThrow(
         new TypeError('the value is not JSON serializable'),
       )
     }
