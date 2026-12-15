@@ -57,6 +57,9 @@ export interface SqlDriver {
    * Durable Object's own), so every change to it passes the workspace.
    */
   readonly exclusive: boolean
+  /** Optional monotonic counter advanced on every possible write, rollback and close.
+   * Only an exclusive driver can use it to reuse the last path lookup. */
+  readonly readVersion?: number
   /** The rows one statement answers. */
   query(sql: string, params?: readonly SqlValue[]): Promise<SqlRow[]>
   /** Run every statement in one transaction: all of them land or none. */

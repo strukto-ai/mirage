@@ -1091,6 +1091,47 @@ describe('SqlVFS folders', () => {
     await small.close()
   })
 
+  it('shares one walk between stat and read until another writer lands', async () => {
+    const sole = new SqliteDriver()
+    const vfs = new SqlVFS({ driver: sole })
+    const other = new SqlVFS({ driver: sole, root: '/src' })
+    const path = at('/src/f')
+    try {
+      await vfs.mkdir(at('/src'))
+      await vfs.write(path, enc.encode('one'))
+      const query = vi.spyOn(sole, 'query')
+      expect((await vfs.stat(path)).size).toBe(3)
+      expect(dec.decode(await bytes(vfs, '/src/f'))).toBe('one')
+      expect(query).toHaveBeenCalledTimes(2)
+      await other.write(at('/f'), enc.encode('longer'))
+      expect((await vfs.stat(path)).size).toBe(6)
+      await sole.query("UPDATE fs_dentry SET name = 'moved' WHERE name = 'src'")
+      await expect(vfs.stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(dec.decode(await bytes(vfs, '/moved/f'))).toBe('longer')
+    } finally {
+      await sole.close()
+    }
+  })
+
+  it('shares a missing ancestor across PATH probes until it is created', async () => {
+    const sole = new SqliteDriver()
+    const vfs = new SqlVFS({ driver: sole })
+    try {
+      await vfs.write(at('/usr2'), enc.encode('other'))
+      const query = vi.spyOn(sole, 'query')
+      for (const path of ['/usr/local/bin/grep', '/usr/bin/wc', '/usr'])
+        await expect(vfs.stat(at(path))).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(query).toHaveBeenCalledTimes(1)
+      expect((await vfs.stat(at('/usr2'))).size).toBe(5)
+      await expect(vfs.stat(at('/usr/bin/wc'))).rejects.toMatchObject({ code: 'ENOENT' })
+      await vfs.mkdir(at('/usr/bin'), true)
+      await vfs.write(at('/usr/bin/wc'), enc.encode('now'))
+      expect((await vfs.stat(at('/usr/bin/wc'))).size).toBe(3)
+    } finally {
+      await sole.close()
+    }
+  })
+
   it('walks one name through the folder a sole writer just walked', async () => {
     const sole = new SqliteDriver()
     expect(sole.exclusive).toBe(true)
@@ -1371,6 +1412,21 @@ describe('SqlVFS', () => {
   })
   afterEach(() => {
     rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('checks the path again on a database with other writers', async () => {
+    const path = join(dir, 'shared.db')
+    const first = new SqlVFS({ path })
+    const second = new SqlVFS({ path })
+    try {
+      await first.write(at('/f'), enc.encode('x'))
+      expect((await first.stat(at('/f'))).size).toBe(1)
+      await second.write(at('/f'), enc.encode('new bytes'))
+      expect(dec.decode(await bytes(first, '/f'))).toBe('new bytes')
+    } finally {
+      await first.close()
+      await second.close()
+    }
   })
 
   it('serves the shell, and a reopened file keeps what was written', async () => {

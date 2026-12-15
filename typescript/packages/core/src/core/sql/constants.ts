@@ -246,7 +246,8 @@ export function childrenOf(count: number): string {
 
 /** SQLite candidate files, including matches split across two storage rows. */
 export function candidateFiles(ignoreCase: boolean): string {
-  const body = ignoreCase ? 'CAST(lower(b.data) AS BLOB)' : 'b.data'
+  // Fold only the few bytes at each edge for a split match.
+  const folded = (blob: string): string => (ignoreCase ? `CAST(lower(${blob}) AS BLOB)` : blob)
   // SQLite interprets the BLOB as database-encoded text before folding case.
   const binary = ignoreCase ? "CAST('A' AS BLOB) <> X'41' OR instr(b.data, X'00') > 0 OR " : ''
   return `WITH RECURSIVE tree(ino, rel) AS (
@@ -256,9 +257,9 @@ export function candidateFiles(ignoreCase: boolean): string {
       FROM tree t JOIN fs_dentry d ON d.parent_ino = t.ino)
     SELECT t.rel FROM tree t WHERE EXISTS (
       SELECT 1 FROM fs_data b WHERE b.ino = t.ino AND
-      (instr(${body}, ?) > 0 OR
-       (length(b.data) = ? AND instr(substr(${body}, ?), ?) > 0) OR
-       (b.chunk_index > 0 AND instr(substr(${body}, 1, ?), ?) > 0) OR
+      (instr(${folded('b.data')}, ?) > 0 OR
+       (length(b.data) = ? AND instr(${folded('substr(b.data, ?)')}, ?) > 0) OR
+       (b.chunk_index > 0 AND instr(${folded('substr(b.data, 1, ?)')}, ?) > 0) OR
        ${binary}
        (b.chunk_index = 0 AND substr(b.data, 1, 1) IN (X'FE', X'FF'))))
     LIMIT ?`

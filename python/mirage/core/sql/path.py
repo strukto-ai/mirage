@@ -74,6 +74,14 @@ FOLDERS: "weakref.WeakKeyDictionary[SqlDriver, Folder]" = (
 )
 
 
+# A stat and a read can share the last walk. A series of PATH probes
+# under a missing directory can share the same miss. Hold just one chain
+# per mount, never file bytes, and only until the driver sees a write.
+WALKS: "weakref.WeakKeyDictionary[SqlAccessor, tuple[int, Walk, int]]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
 def names_of(p: str) -> tuple[str, ...]:
     """The names a normalized mount path walks from the root."""
     bare = p.strip("/")
@@ -95,13 +103,15 @@ _NAMES_PER_QUERY = min(
 )
 
 
-async def _walk_from(
-    accessor: SqlAccessor, start: int, names: Sequence[str]
-) -> list[Inode | None]:
-    """The inode ``start`` and the inode each of ``names`` reaches below
-    it in turn, None from the first miss, in one query: each level joins
-    the entry under the inode above it."""
-    levels = len(names) + 1
+# One statement per depth (at most _NAMES_PER_QUERY + 1), shared by
+# every folder so a prepared statement can serve another starting inode.
+WALK_SQL: dict[int, str] = {}
+
+
+def _walk_sql(levels: int) -> str:
+    held = WALK_SQL.get(levels)
+    if held is not None:
+        return held
     select: list[str] = []
     joins: list[str] = []
     for i in range(levels):
@@ -114,9 +124,20 @@ async def _walk_from(
             ]
     sql = (
         f"SELECT {', '.join(select)} FROM fs_inode n0 {' '.join(joins)}"
-        f"\n    WHERE n0.ino = {by_ino(start).sql}"
+        "\n    WHERE n0.ino = ?"
     )
-    rows = await accessor.query(sql, names)
+    WALK_SQL[levels] = sql
+    return sql
+
+
+async def _walk_from(
+    accessor: SqlAccessor, start: int, names: Sequence[str]
+) -> list[Inode | None]:
+    """The inode ``start`` and the inode each of ``names`` reaches below
+    it in turn, None from the first miss, in one query: each level joins
+    the entry under the inode above it."""
+    levels = len(names) + 1
+    rows = await accessor.query(_walk_sql(levels), (*names, start))
     row = rows[0] if rows else None
     return [inode_of(row, f"l{i}_") for i in range(levels)]
 
@@ -127,6 +148,32 @@ async def walk(accessor: SqlAccessor, path: PathSpec | str) -> Walk:
     every name and answers every inode on the way, and a miss stops the
     chain where it happens. Mirrors TypeScript's ``walk``."""
     p = norm(path if isinstance(path, str) else path.mount_path)
+    driver = accessor.driver
+    version = accessor.read_version() if driver.exclusive else None
+    if version is None:
+        return await _resolve_walk(accessor, p)
+    held = WALKS.get(accessor)
+    if held is not None and held[0] == version:
+        _, last, missing = held
+        if last.p == p:
+            return last
+        if missing > 0:
+            names = names_of(p)
+            if names[:missing] == last.names[:missing]:
+                tail = (None,) * (len(names) + 1 - missing)
+                return Walk(p, names, last.chain[:missing] + tail)
+    result = await _resolve_walk(accessor, p)
+    missing = result.chain.index(None) if None in result.chain else -1
+    if (
+        missing != 0
+        and accessor.read_version() == version
+        and driver.exclusive
+    ):
+        WALKS[accessor] = (version, result, missing)
+    return result
+
+
+async def _resolve_walk(accessor: SqlAccessor, p: str) -> Walk:
     names = names_of(p)
     every = (*accessor.root_names, *names)
     skip = len(accessor.root_names)

@@ -254,7 +254,11 @@ def children_of(count: int) -> str:
 
 def candidate_files(ignore_case: bool) -> str:
     """SQLite candidate files, including matches split across two storage rows."""
-    body = "CAST(lower(b.data) AS BLOB)" if ignore_case else "b.data"
+
+    # Fold only the few bytes at each edge for a split match.
+    def folded(blob: str) -> str:
+        return f"CAST(lower({blob}) AS BLOB)" if ignore_case else blob
+
     # SQLite folds BLOBs as database-encoded text. Keep every populated
     # file when that encoding cannot represent ASCII as single bytes.
     binary = (
@@ -269,9 +273,9 @@ def candidate_files(ignore_case: bool) -> str:
       FROM tree t JOIN fs_dentry d ON d.parent_ino = t.ino)
     SELECT t.rel FROM tree t WHERE EXISTS (
       SELECT 1 FROM fs_data b WHERE b.ino = t.ino AND
-      (instr({body}, ?) > 0 OR
-       (length(b.data) = ? AND instr(substr({body}, ?), ?) > 0) OR
-       (b.chunk_index > 0 AND instr(substr({body}, 1, ?), ?) > 0) OR
+      (instr({folded("b.data")}, ?) > 0 OR
+       (length(b.data) = ? AND instr({folded("substr(b.data, ?)")}, ?) > 0) OR
+       (b.chunk_index > 0 AND instr({folded("substr(b.data, 1, ?)")}, ?) > 0) OR
        {binary}
        (b.chunk_index = 0 AND substr(b.data, 1, 1) IN (X'FE', X'FF'))))
     LIMIT ?"""
