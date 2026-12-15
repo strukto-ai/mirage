@@ -14,20 +14,29 @@
 
 import asyncio
 import os
+from typing import TypedDict
 
 from build_collection import build_collection, build_lineage_collection, embed
+from pydantic import SecretStr
 from qdrant_client import QdrantClient
 
 from mirage import MountMode, Workspace
 from mirage.commands.cli.builtin.search import SEARCH
-from mirage.types import PathSpec
 from mirage.vfs.qdrant import QdrantConfig, QdrantVFS
 
 
-def _connection() -> dict[str, str | int | None]:
+class _Connection(TypedDict):
+    url: str | None
+    api_key: SecretStr | None
+    host: str
+    port: int
+
+
+def _connection() -> _Connection:
+    api_key = os.environ.get("QDRANT_API_KEY")
     return {
         "url": os.environ.get("QDRANT_URL"),
-        "api_key": os.environ.get("QDRANT_API_KEY"),
+        "api_key": SecretStr(api_key) if api_key is not None else None,
         "host": os.environ.get("QDRANT_HOST", "localhost"),
         "port": int(os.environ.get("QDRANT_PORT", "6333")),
     }
@@ -105,25 +114,6 @@ async def main() -> None:
     print("\n=== stat /fashion/Men/Shoes/White/3.jpg (raw image bytes) ===")
     r = await ws.shell("stat -c '%s' /fashion/Men/Shoes/White/3.jpg")
     print(f"  image size: {(await r.stdout_str()).strip()} bytes")
-
-    # chmod/chown/touch never hit the Qdrant API: attrs land in the
-    # workspace namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print("=== metadata overlay on /fashion/Men/Shoes/White/3.json ===")
-    meta_res = await ws.shell(
-        'chmod 640 "/fashion/Men/Shoes/White/3.json"'
-        ' && chown 500:nogroup "/fashion/Men/Shoes/White/3.json"'
-        ' && touch -t 202601021530 "/fashion/Men/Shoes/White/3.json"'
-    )
-    print(f"  chmod/chown/touch exit={meta_res.exit_code}")
-    meta_st, _ = await ws.dispatch(
-        "stat", PathSpec.from_str_path("/fashion/Men/Shoes/White/3.json")
-    )
-    meta_mode = oct(meta_st.mode)[2:] if meta_st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={meta_mode} uid={meta_st.uid} "
-        f"gid={meta_st.gid} mtime={meta_st.modified}"
-    )
 
     await show(ws, 'search "white running sneakers" /fashion')
 

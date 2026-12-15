@@ -122,8 +122,8 @@ class RAMVFS(BaseVFS):
     async def rmdir(self, path: PathSpec) -> None:
         await _rmdir(self.accessor, path)
 
-    async def rm_r(self, path: PathSpec) -> Any:
-        return await _rm_r(self.accessor, path)
+    async def rm_r(self, path: PathSpec) -> None:
+        await _rm_r(self.accessor, path)
 
     async def rename(self, src: PathSpec, dst: PathSpec) -> None:
         await _rename(self.accessor, src, dst)

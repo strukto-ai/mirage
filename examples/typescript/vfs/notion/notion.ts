@@ -20,7 +20,6 @@ import {
   NTN,
   NotionVFS,
   Workspace,
-  type FileStat,
   type NotionConfig,
 } from '@struktoai/mirage-node'
 
@@ -82,21 +81,6 @@ async function explorePages(ws: Workspace): Promise<void> {
   await run(ws, `tail -n 5 ${shellQuote(`${base}/page.json`)}`)
   await run(ws, `wc -l ${shellQuote(`${base}/page.json`)}`)
   await run(ws, `stat ${shellQuote(`${base}/page.json`)}`)
-
-
-  // chmod/chown/touch never hit the Notion API: attrs land in the
-  // workspace namespace (durable, snapshot-captured) and merge into
-  // dispatch-level stat.
-  console.log(`=== metadata overlay on ${base}/page.json ===`)
-  const metaRes = await ws.shell(
-    `chmod 640 ${shellQuote(`${base}/page.json`)} && chown 500:nogroup ${shellQuote(`${base}/page.json`)} && touch -t 202601021530 ${shellQuote(`${base}/page.json`)}`,
-  )
-  console.log(`  chmod/chown/touch exit=${String(metaRes.exitCode)}`)
-  const metaSt = (await ws.dispatch('stat', `${base}/page.json`)) as FileStat
-  const metaMode = metaSt.mode !== null ? metaSt.mode.toString(8) : '-'
-  console.log(
-    `  dispatch stat: mode=${metaMode} uid=${String(metaSt.uid)} gid=${String(metaSt.gid)} mtime=${String(metaSt.modified)}`,
-  )
   await run(ws, `jq ".title" ${shellQuote(`${base}/page.json`)}`)
   await run(ws, `jq ".page_id" ${shellQuote(`${base}/page.json`)}`)
   await run(ws, `jq ".parent_type" ${shellQuote(`${base}/page.json`)}`)
@@ -180,11 +164,12 @@ async function exploreCrossCutting(ws: Workspace): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  const config = buildConfig()
   const ws = new Workspace(
-    { '/notion': new NotionVFS(buildConfig()) },
+    { '/notion': new NotionVFS(config) },
     { mode: MountMode.READ },
   )
-  ws.registerCli('ntn', NTN, buildConfig() as unknown as Record<string, unknown>)
+  ws.registerCli('ntn', NTN, { ...config })
   try {
     await explorePages(ws)
     await exploreDatabases(ws)

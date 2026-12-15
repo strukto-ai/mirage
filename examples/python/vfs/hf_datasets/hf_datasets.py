@@ -17,9 +17,9 @@ import os
 import time
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
-from mirage.types import PathSpec
 from mirage.vfs.hf_datasets import HfDatasetsConfig, HfDatasetsVFS
 
 load_dotenv(".env.development")
@@ -28,7 +28,9 @@ config = HfDatasetsConfig(
     repo_id=os.environ.get(
         "HF_DATASET_REPO", "AlienKevin/SWE-ZERO-12M-trajectories"
     ),
-    token=os.environ.get("HF_TOKEN"),
+    token=SecretStr(os.environ["HF_TOKEN"])
+    if "HF_TOKEN" in os.environ
+    else None,
 )
 vfs = HfDatasetsVFS(config)
 ws = Workspace({"/ds/": vfs}, mode=MountMode.READ)
@@ -50,7 +52,7 @@ async def measure(label: str, cmd: str) -> None:
     print(f"  {label:38s} bytes={net:>6,}  t={dt:4.2f}s  lines={len(out):>3}")
 
 
-async def main():
+async def main() -> None:
     print(f"=== mounted {vfs.accessor.bucket_uri} at /ds/ ===")
 
     print("\n=== not-found errors show the full virtual path ===")
@@ -86,25 +88,6 @@ async def main():
     print("\n=== stat /ds/README.md ===")
     r = await ws.shell("stat /ds/README.md")
     print(f"  {(await r.stdout_str()).strip()}")
-
-    # chmod/chown/touch never hit the Hub API: attrs land in the
-    # workspace namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print("=== metadata overlay on /ds/README.md ===")
-    meta_res = await ws.shell(
-        'chmod 640 "/ds/README.md"'
-        ' && chown 500:nogroup "/ds/README.md"'
-        ' && touch -t 202601021530 "/ds/README.md"'
-    )
-    print(f"  chmod/chown/touch exit={meta_res.exit_code}")
-    meta_st, _ = await ws.dispatch(
-        "stat", PathSpec.from_str_path("/ds/README.md")
-    )
-    meta_mode = oct(meta_st.mode)[2:] if meta_st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={meta_mode} uid={meta_st.uid} "
-        f"gid={meta_st.gid} mtime={meta_st.modified}"
-    )
 
     # ── find ────────────────────────────────────────────
     print("\n=== find /ds/ -name '*.md' ===")

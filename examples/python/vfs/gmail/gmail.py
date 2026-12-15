@@ -18,24 +18,31 @@ import os
 import shlex
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.commands.cli.builtin.gws import GWS
-from mirage.types import PathSpec
 from mirage.vfs.gmail import GmailConfig, GmailVFS
 
 load_dotenv(".env.development")
 
 config = GmailConfig(
     client_id=os.environ["GOOGLE_CLIENT_ID"],
-    client_secret=os.environ["GOOGLE_CLIENT_SECRET"],
-    refresh_token=os.environ["GOOGLE_REFRESH_TOKEN"],
+    client_secret=SecretStr(os.environ["GOOGLE_CLIENT_SECRET"]),
+    refresh_token=SecretStr(os.environ["GOOGLE_REFRESH_TOKEN"]),
 )
 vfs = GmailVFS(config=config)
 
 
 async def main() -> None:
     ws = Workspace({"/gmail": vfs}, mode=MountMode.WRITE)
+    try:
+        await explore(ws)
+    finally:
+        await ws.close()
+
+
+async def explore(ws: Workspace) -> None:
     # The gws verbs are a CLI install, separate from the mounts.
     ws.register_cli("gws", GWS, config)
 
@@ -118,23 +125,6 @@ async def main() -> None:
     print("=== stat ===")
     result = await ws.shell(f"stat {shlex.quote(msg_path)}")
     print(await result.stdout_str())
-
-    # chmod/chown/touch never hit the Gmail API: attrs land in the
-    # workspace namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print(f"=== metadata overlay on {msg_path} ===")
-    result = await ws.shell(
-        f"chmod 640 {shlex.quote(msg_path)} && chown 500:nogroup"
-        f" {shlex.quote(msg_path)}"
-        f" && touch -t 202601021530 {shlex.quote(msg_path)}"
-    )
-    print(f"  chmod/chown/touch exit={result.exit_code}")
-    st, _ = await ws.dispatch("stat", PathSpec.from_str_path(msg_path))
-    st_mode = oct(st.mode)[2:] if st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={st_mode} uid={st.uid} "
-        f"gid={st.gid} mtime={st.modified}"
-    )
 
     # jq
     print("=== jq .subject ===")
@@ -304,7 +294,6 @@ async def main() -> None:
             ' --to "zechengzhang97@gmail.com"'
         )
         print((await result.stdout_str())[:200])
-    await ws.close()
 
 
 if __name__ == "__main__":

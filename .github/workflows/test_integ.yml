@@ -126,6 +126,8 @@ jobs:
             # batch_write, use these whole-host filters as well.
             # Staged writes under cache/staged do too, with shell cases in
             # unix/write/staged. So does the shared cold read in cache/flight.
+            # Both execution/buffered modules use the whole-host and runtime
+            # filters alongside the SQL and Redis execution stores.
             # Rust colrm/envsubst streams, document validation, utils/records and the
             # core Jaeger config use these whole-host filters. The shared
             # policy/documents and fixtures/normalized_records corpora do too.

@@ -20,7 +20,6 @@ import {
   HfBucketsVFS,
   MountMode,
   Workspace,
-  type FileStat,
   type HfBucketsConfig,
 } from '@struktoai/mirage-node'
 
@@ -341,20 +340,6 @@ async function main(): Promise<void> {
     console.log('\n--- touch on existing file (no-op) ---')
     r = await run('touch /hf/example.json')
     console.log(`  exit: ${String(r.exitCode)}`)
-
-    // chmod/chown/touch never hit the Hub API: attrs land in the
-    // workspace namespace (durable, snapshot-captured) and merge into
-    // dispatch-level stat.
-    console.log('=== metadata overlay on /hf/example.json ===')
-    const metaRes = await ws.shell(
-      'chmod 640 "/hf/example.json" && chown 500:nogroup "/hf/example.json" && touch -t 202601021530 "/hf/example.json"',
-    )
-    console.log(`  chmod/chown/touch exit=${String(metaRes.exitCode)}`)
-    const metaSt = (await ws.dispatch('stat', '/hf/example.json')) as FileStat
-    const metaMode = metaSt.mode !== null ? metaSt.mode.toString(8) : '-'
-    console.log(
-      `  dispatch stat: mode=${metaMode} uid=${String(metaSt.uid)} gid=${String(metaSt.gid)} mtime=${String(metaSt.modified)}`,
-    )
 
     console.log(`\nStats: ${opsSummary()}`)
   } finally {

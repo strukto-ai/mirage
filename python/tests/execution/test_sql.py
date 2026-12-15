@@ -15,35 +15,35 @@
 
 import asyncio
 import contextlib
+import logging
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Sequence
+from pathlib import Path
+from typing import Protocol
 
 import pytest
 import pytest_asyncio
 
-from mirage.execution.constants import HISTORY_MAX_RECORDS, HISTORY_SECONDS
-from mirage.execution.job.handle import JobHandle
-from mirage.execution.job.table import JobTable
-from mirage.execution.job.types import JobState
-from mirage.execution.line.types import Line, LineState
-from mirage.execution.process.types import Process, ProcessState
 from mirage.execution.sql import SqlExecutionStore
-from mirage.execution.types import LineId, MachineName, MachinePid, ProcessId
-from mirage.io import IOResult
 from mirage.shell.console import Channel
-from mirage.types import PathSpec
 from mirage.utils.clock import Clock, ManualClock
 from mirage.vfs.sql.driver import SqliteDriver
 from mirage.vfs.sql.postgres import PostgresSqlDriver
-from mirage.vfs.sql.types import SqlDriver
-from mirage.workspace.types import ExecutionNode
+from mirage.vfs.sql.types import SqlDriver, SqlStatement
+from tests.fixtures.execution_store import PersistentStoreCases, line_of
 from tests.fixtures.postgres import ON_POSTGRES, fresh_database
 
-Open = Callable[..., SqlExecutionStore]
+
+class Open(Protocol):
+    def __call__(
+        self, lease_seconds: float | None = ..., clock: Clock | None = ...
+    ) -> SqlExecutionStore: ...
 
 
 @pytest_asyncio.fixture(params=["sqlite", ON_POSTGRES])
-async def stores(request, tmp_path) -> AsyncIterator[Open]:
+async def stores(
+    request: pytest.FixtureRequest, tmp_path: Path
+) -> AsyncIterator[Open]:
     scope = f"test/{uuid.uuid4().hex}/"
     drivers: list[SqlDriver] = []
     opened: list[SqlExecutionStore] = []
@@ -77,50 +77,14 @@ async def stores(request, tmp_path) -> AsyncIterator[Open]:
     database.close()
 
 
-async def _run_forever(job: JobHandle) -> tuple[IOResult, ExecutionNode]:
-    """A runner that never finishes on its own.
-
-    Args:
-        job (JobHandle): the job being run.
-    """
-    await asyncio.Event().wait()
-    return IOResult(), ExecutionNode()
-
-
-def _line(n: int, ended_at: float | None = None) -> Line:
-    return Line(
-        LineId(f"line_{n}"),
-        "s",
-        f"echo {n}",
-        float(n),
-        LineState.EXITED if ended_at is not None else LineState.RUNNING,
-        ended_at,
-        0 if ended_at is not None else None,
-    )
+class TestSqlExecutionStore(PersistentStoreCases):
+    """Run the persistent store contract with SQLite and Postgres."""
 
 
 @pytest.mark.asyncio
-async def test_a_list_is_written_under_its_generation(stores):
-    store = stores()
-    assert await store.load("s") is None
-    assert await store.cas_set("s", {"next": 2, "generation": 1}, 0)
-    assert not await store.cas_set("s", {"next": 3, "generation": 1}, 0)
-    assert await store.load("s") == {"next": 2, "generation": 1}
-    assert await store.sessions() == ["s"]
-    assert await store.cas_set("s", {"next": 3, "generation": 2}, 1)
-    assert not await store.cas_set("s", {"next": 4, "generation": 3}, 1)
-    assert not await store.delete("s", 0)
-    assert await store.load("s") == {"next": 3, "generation": 2}
-    assert await store.delete("s", 2)
-    assert await store.load("s") is None
-    assert await store.delete("s", 0)
-
-
-# A console is one stream every store on the database reaches by name; a
-# reader waiting on another store wakes once a chunk or the ending lands,
-# and nothing is appended past the ending.
-@pytest.mark.asyncio
-async def test_a_console_reaches_every_store_and_ends_once(stores):
+async def test_a_console_reaches_every_store_and_ends_once(
+    stores: Open,
+) -> None:
     first, second = stores(), stores()
     writer, reader = first.console("c"), second.console("c")
     waiting = asyncio.ensure_future(reader.wait(1))
@@ -146,7 +110,9 @@ async def test_a_console_reaches_every_store_and_ends_once(stores):
 
 # A console goes once no job list names it.
 @pytest.mark.asyncio
-async def test_a_console_is_dropped_once_no_list_names_it(stores):
+async def test_a_console_is_dropped_once_no_list_names_it(
+    stores: Open,
+) -> None:
     store = stores()
     await store.console("c").append(Channel.STDOUT, b"x")
     listed = {"jobs": {"1": {"console": "c"}}, "generation": 1}
@@ -156,7 +122,9 @@ async def test_a_console_is_dropped_once_no_list_names_it(stores):
 
 
 @pytest.mark.asyncio
-async def test_one_daemon_holds_the_lease_while_it_renews(stores):
+async def test_one_daemon_holds_the_lease_while_it_renews(
+    stores: Open,
+) -> None:
     # Both stores read one manual clock, so the lease lapses when the test
     # moves it. On real time a runner that took 0.2 s between two calls
     # lapsed it early, and the next daemon took the lease it was refused.
@@ -178,7 +146,9 @@ async def test_one_daemon_holds_the_lease_while_it_renews(stores):
 
 
 @pytest.mark.asyncio
-async def test_a_daemons_processes_reach_every_store_and_go(stores):
+async def test_a_daemons_processes_reach_every_store_and_go(
+    stores: Open,
+) -> None:
     a, b = stores(), stores()
     record = {"pid": 2, "command": "sleep 30"}
     await a.publish("a", {"2": record}, 2)
@@ -192,99 +162,15 @@ async def test_a_daemons_processes_reach_every_store_and_go(stores):
 
 
 @pytest.mark.asyncio
-async def test_the_highest_pid_only_rises_on_every_store(stores):
-    a, b = stores(), stores()
-    assert await b.highest_pid() == 0
-    await a.publish("a", {}, 7)
-    await b.publish("b", {}, 3)
-    assert await a.highest_pid() == 7
-    assert await b.highest_pid() == 7
-
-
-@pytest.mark.asyncio
-async def test_a_table_on_another_store_kills_and_waits_on_a_job(stores):
-    a, b = JobTable(stores()), JobTable(stores())
-    job = await a.submit("sleep 30", _run_forever, "/", session_id="s")
-    await b.sync("s")
-    assert [j.state for j in b.list_jobs("s")] == [JobState.RUNNING]
-    assert await b.kill(1, "s", 15)
-    assert (await b.wait(1, "s")).exit_code == 143
-    assert job.process is not None
-    async with asyncio.timeout(5):
-        await job.process.join()
-    assert (job.signal, job.exit_code) == (15, 143)
-    await a.close()
-
-
-# A record noted on one store reaches every store on the database once it
-# is written, the newest of each winning, with every field it was noted
-# with.
-@pytest.mark.asyncio
-async def test_a_noted_record_reaches_every_store(stores):
-    a, b = stores(), stores()
-    process = Process(
-        id=ProcessId("w", 7),
-        session_id="s",
-        line=LineId("line_1"),
-        parent=3,
-        group=3,
-        command="sleep 30",
-        cwd=PathSpec.from_str_path("/m"),
-        machine=MachineName("docker", "tools"),
-        started_at=1.5,
-        program=True,
-        machine_pid=MachinePid(4242, 1.25),
-        state=ProcessState.STOPPING,
-        ancestors=(1, 3),
-        machine_instance="tools-1",
-        stdin=2,
-        fd={63: 4},
-        argv=(5,),
-    )
-    a.note(_line(1))
-    a.note(_line(1, ended_at=2.0))
-    a.note(process)
-    assert await a.get_line(LineId("line_1")) == _line(1, ended_at=2.0)
-    async with asyncio.timeout(5):
-        while not await b.find_processes():
-            await asyncio.sleep(0.01)
-    assert await b.get_process(ProcessId("w", 7)) == process
-    assert await b.find_lines() == [_line(1, ended_at=2.0)]
-    assert await b.find_lines("other") == []
-
-
-# Ended records are kept to the history: the newest HISTORY_MAX_RECORDS of
-# a kind, ended within HISTORY_SECONDS of the newest; a running one stays.
-@pytest.mark.asyncio
-async def test_ended_records_are_kept_to_the_history(stores):
-    a, b = stores(), stores()
-    a.note(_line(0))
-    for n in range(1, HISTORY_MAX_RECORDS + 3):
-        a.note(_line(n, ended_at=float(n)))
-    newest = f"line_{HISTORY_MAX_RECORDS + 2}"
-    async with asyncio.timeout(10):
-        while newest not in [r.id.value for r in await b.find_lines()]:
-            await asyncio.sleep(0.01)
-    kept = [r.id.value for r in await b.find_lines()]
-    assert len(kept) == HISTORY_MAX_RECORDS + 1
-    assert kept[:2] == ["line_0", "line_3"]
-    a.note(_line(5000, ended_at=HISTORY_SECONDS + 1000.5))
-    async with asyncio.timeout(10):
-        while "line_5000" not in [r.id.value for r in await b.find_lines()]:
-            await asyncio.sleep(0.01)
-    kept = [r.id.value for r in await b.find_lines()]
-    assert kept[:3] == ["line_0", "line_1001", "line_1002"]
-    assert len(kept) == 28
-
-
-@pytest.mark.asyncio
-async def test_clear_drops_lists_consoles_records_and_the_lease(stores):
+async def test_clear_drops_lists_consoles_records_and_the_lease(
+    stores: Open,
+) -> None:
     store = stores()
     await store.cas_set("s", {"generation": 1}, 0)
     await store.console("c").append(Channel.STDOUT, b"x")
     await store.lease("o")
     await store.publish("o", {"1": {}}, 4)
-    store.note(_line(1))
+    store.note(line_of(1))
     await store.clear()
     other = stores()
     assert await other.load("s") is None
@@ -293,3 +179,98 @@ async def test_clear_drops_lists_consoles_records_and_the_lease(stores):
     assert await other.processes() == {}
     assert await other.highest_pid() == 0
     assert await other.find_lines() == []
+
+
+@pytest.mark.asyncio
+async def test_newer_records_survive_a_failed_batch(
+    stores: Open,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    writer, reader = stores(), stores()
+    started = asyncio.Event()
+    release = asyncio.Event()
+    original = writer._batch
+
+    async def fail_once(statements: Sequence[SqlStatement]) -> None:
+        if started.is_set():
+            return await original(statements)
+        started.set()
+        await release.wait()
+        raise RuntimeError("sensitive backend detail")
+
+    monkeypatch.setattr(writer, "_batch", fail_once)
+    caplog.set_level(logging.DEBUG, logger="mirage.execution.buffered")
+    first, last = line_of(1), line_of(1, 3.0)
+    writer.note(first)
+    try:
+        async with asyncio.timeout(5):
+            await started.wait()
+        assert await writer.get_line(first.id) == first
+        writer.note(line_of(1, 2.0))
+        writer.note(last)
+        assert await writer.find_lines() == [last]
+    finally:
+        release.set()
+    await writer.close()
+    assert await reader.get_line(first.id) == last
+    assert (
+        "mirage.execution.buffered",
+        logging.DEBUG,
+        "execution records not written",
+    ) in caplog.record_tuples
+    assert "sensitive backend detail" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_close_drains_records_noted_without_a_running_loop(
+    stores: Open,
+) -> None:
+    writer, reader = stores(), stores()
+    await asyncio.to_thread(writer.note, line_of(1))
+    await writer.close()
+    assert await reader.find_lines() == [line_of(1)]
+
+
+@pytest.mark.asyncio
+async def test_cancelled_writer_releases_its_batch_to_the_next_flush(
+    stores: Open,
+) -> None:
+    writer, reader = stores(), stores()
+    writer.note(line_of(1))
+    task = writer._writer
+    assert task is not None
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    writer.note(line_of(2))
+    await writer.close()
+    assert await reader.find_lines() == [line_of(1), line_of(2)]
+
+
+@pytest.mark.asyncio
+async def test_cancelled_inflight_batch_preserves_newer_pending_updates(
+    stores: Open, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    writer, reader = stores(), stores()
+    started = asyncio.Event()
+
+    async def block(statements: Sequence[SqlStatement]) -> None:
+        started.set()
+        await asyncio.Event().wait()
+
+    unchanged, latest = line_of(1), line_of(2, 3.0)
+    with monkeypatch.context() as patch:
+        patch.setattr(writer, "_batch", block)
+        writer.note(unchanged)
+        writer.note(line_of(2))
+        async with asyncio.timeout(5):
+            await started.wait()
+        writer.note(latest)
+        task = writer._writer
+        assert task is not None
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    await writer.close()
+    assert await reader.find_lines() == [unchanged, latest]

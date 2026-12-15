@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -25,7 +25,6 @@ import {
   RAMVFS,
   S3VFS,
   Workspace,
-  type FileStat,
   type S3Config,
 } from '@struktoai/mirage-node'
 
@@ -447,7 +446,7 @@ async function crossMountMove(): Promise<void> {
     { '/local/': new RAMVFS(), '/s3/': new S3VFS(config) },
     { mode: MountMode.WRITE },
   )
-  const remote = `/s3/_mv_test/${shortHex()}_a.txt`
+  const remote = `/s3/mv-test-${randomUUID()}.txt`
   const payload = 'hello from RAM\n'
   console.log(`  target: ${remote}`)
   try {
@@ -474,24 +473,27 @@ async function crossMountMove(): Promise<void> {
       `chmod 640 ${remote} && chown 500:nogroup ${remote} && touch -t 202601021530 ${remote}`,
     )
     console.log(`  chmod/chown/touch exit=${String(r.exitCode)}`)
-    const st = (await mvWs.dispatch('stat', remote)) as FileStat
+    const st = await mvWs.vfs.stat(remote)
     const mode = st.mode !== null ? st.mode.toString(8) : '-'
     console.log(
       `  dispatch stat: mode=${mode} uid=${String(st.uid)} gid=${String(st.gid)} mtime=${String(st.modified)}`,
     )
   } finally {
-    let r = await mvWs.shell(`rm ${remote}`)
-    console.log(`  cleanup rm exit=${String(r.exitCode)}`)
-    r = await mvWs.shell(`cat ${remote}`)
-    console.log(`  S3 read after rm: exit=${String(r.exitCode)} (expect non-zero)`)
-    await mvWs.close()
+    try {
+      let r = await mvWs.shell(`rm ${remote}`)
+      console.log(`  cleanup rm exit=${String(r.exitCode)}`)
+      r = await mvWs.shell(`cat ${remote}`)
+      console.log(`  S3 read after rm: exit=${String(r.exitCode)} (expect non-zero)`)
+    } finally {
+      await mvWs.close()
+    }
   }
 }
 
 async function persistence(): Promise<void> {
   // ── persistence: snapshot / load / copy ──
-  // S3 with inline creds has redacted config at save time; caller must
-  // re-supply a fresh S3VFS through load's overrides.
+  // Credentials are redacted in snapshots. The original workspace
+  // owns the authenticated mounts and closes them after the replay.
   console.log('\n=== PERSISTENCE ===\n')
   const tempDir = mkdtempSync(join(tmpdir(), 'mirage-s3-'))
   const snap = join(tempDir, 'snapshot.tar')
@@ -506,20 +508,19 @@ async function persistence(): Promise<void> {
     console.log(`  '<REDACTED>' present in tar: ${String(raw.includes('<REDACTED>'))} (expect true)`)
 
     // Loading without overrides must fail fast
+    let unexpected: Workspace | undefined
     try {
-      await Workspace.load(snap)
-      console.log('  ✗ load() should have thrown without overrides')
+      unexpected = await Workspace.load(snap)
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       console.log(`  ✓ load() w/o overrides throws: ${(message.split('\n')[0] ?? '').slice(0, 70)}…`)
     }
+    if (unexpected) {
+      await unexpected.close()
+      console.log('  ✗ load() should have thrown without overrides')
+    }
 
-    // Load with fresh creds (both mounts were redacted)
-    const loaded = await Workspace.load(
-      snap,
-      {},
-      { '/s3/': new S3VFS(config), '/deep/': new S3VFS(deepConfig) },
-    )
+    const loaded = await Workspace.load(snap, {}, { '/s3/': backend, '/deep/': deepBackend })
     try {
       console.log(`  loaded ws ls /s3/: ${(await loaded.shell('ls /s3/')).stdoutText.trim().slice(0, 60)}…`)
     } finally {
@@ -546,13 +547,14 @@ async function driftAndPin(): Promise<void> {
     '  aws s3api put-bucket-versioning --bucket <bucket> --versioning-configuration Status=Enabled\n',
   )
   const probe = `/s3/drift-probe-${shortHex()}.txt`
-  const driftWs = new Workspace({ '/s3/': new S3VFS(config) }, { mode: MountMode.WRITE })
+  const driftBackend = new S3VFS(config)
+  const driftWs = new Workspace({ '/s3/': driftBackend }, { mode: MountMode.WRITE })
   const tempDir = mkdtempSync(join(tmpdir(), 'mirage-s3-drift-'))
   const driftSnap = join(tempDir, 'drift.tar')
   try {
     await driftWs.shell(`echo "original" | tee ${probe}`)
     await driftWs.shell(`cat ${probe}`)
-    const s = (await driftWs.stat(probe)) as FileStat
+    const s = await driftWs.vfs.stat(probe)
     console.log(`  wrote ${probe}`)
     console.log(`  fingerprint=${String(s.fingerprint)}`)
     console.log(
@@ -563,16 +565,16 @@ async function driftAndPin(): Promise<void> {
     console.log(`  snapshot: ${driftSnap} (${String(snapSize)} bytes)`)
 
     await driftWs.shell(`echo "mutated" | tee ${probe}`)
-    const s2 = (await driftWs.stat(probe)) as FileStat
+    const s2 = await driftWs.vfs.stat(probe)
     console.log(`  mutated on bucket: new revision=${String(s2.revision)}`)
 
     const loaded = await Workspace.load(
       driftSnap,
       { driftPolicy: DriftPolicy.STRICT },
-      { '/s3/': new S3VFS(config) },
+      { '/s3/': driftBackend },
     )
-    await loaded.cache.remove(probe)
     try {
+      await loaded.cache.remove(probe)
       const served = (await loaded.shell(`cat ${probe}`)).stdoutText.trim()
       const pinnedOk = s.revision !== null && served === 'original'
       const label = pinnedOk
@@ -589,13 +591,15 @@ async function driftAndPin(): Promise<void> {
     }
   } finally {
     try {
-      await driftWs.shell(`rm ${probe}`)
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
-      console.error(`  cleanup: rm ${probe} failed: ${message}`)
+      const result = await driftWs.shell(`rm ${probe}`)
+      if (result.exitCode !== 0) console.error(result.stderrText)
+    } finally {
+      try {
+        await driftWs.close()
+      } finally {
+        rmSync(tempDir, { recursive: true, force: true })
+      }
     }
-    await driftWs.close()
-    if (existsSync(tempDir)) rmSync(tempDir, { recursive: true, force: true })
   }
 }
 

@@ -23,13 +23,9 @@ import {
 import { type Clock, SystemClock } from '../utils/clock.ts'
 import { compareCodePoints } from '../utils/sort.ts'
 import { generationOf, type RecordFields } from '../workspace/record/types.ts'
-import { ExecutionStore } from './base.ts'
+import { BufferedExecutionStore, type HistoryRow, type RecordKind } from './buffered.ts'
 import { HISTORY_MAX_RECORDS, HISTORY_SECONDS } from './constants.ts'
 import { LEASE_SECONDS } from './job/constants.ts'
-import type { Line } from './line/types.ts'
-import type { Process } from './process/types.ts'
-import { lineFromFields, lineToFields, processFromFields, processToFields } from './serde.ts'
-import { type LineId, ProcessId } from './types.ts'
 import { getLogger } from '../utils/log.ts'
 
 const logger = getLogger('mirage.execution.sql')
@@ -109,15 +105,6 @@ function consoleNames(fields: RecordFields | null): Set<string> {
   return new Set([...Object.values(jobs).map((job) => job.console), ...Object.keys(disowned)])
 }
 
-/** A record's kind, its row's name and its fields. */
-function recordOf(record: Line | Process): [string, string, RecordFields] {
-  if (record.id instanceof ProcessId) {
-    return ['process', String(record.id.pid), processToFields(record as Process)]
-  }
-  const line = record as Line
-  return ['line', line.id.value, lineToFields(line)]
-}
-
 /**
  * ExecutionStore in a SQL database, SQLite or Postgres, shared by every
  * process on it, as rows of two tables it makes on first use:
@@ -138,12 +125,9 @@ function recordOf(record: Line | Process): [string, string, RecordFields] {
  * so many workspaces share one database. Mirrors Python's
  * `SqlExecutionStore`.
  */
-export class SqlExecutionStore extends ExecutionStore {
+export class SqlExecutionStore extends BufferedExecutionStore {
   private ready: Promise<void> | null = null
   private readonly consoles = new Map<string, SqlConsoleStore>()
-  private readonly pending = new Map<string, Line | Process>()
-  private inflight = new Map<string, Line | Process>()
-  private writing: Promise<void> | null = null
 
   /**
    * `clock` is the wall clock a lease's expiry is read on. Every daemon
@@ -189,7 +173,7 @@ export class SqlExecutionStore extends ExecutionStore {
     await this.driver.batch(statements)
   }
 
-  private async fields(kind: string, name: string): Promise<RecordFields | null> {
+  protected async fields(kind: string, name: string): Promise<RecordFields | null> {
     const [row] = await this.query('get', [kind, name])
     return row === undefined ? null : (JSON.parse(String(row.fields)) as RecordFields)
   }
@@ -330,70 +314,25 @@ export class SqlExecutionStore extends ExecutionStore {
       .map((row) => JSON.parse(String(row.fields)) as [number, number])
   }
 
-  note(record: Line | Process): void {
-    const [kind, name] = recordOf(record)
-    this.pending.set(`${kind}:${name}`, record)
-    this.writing ??= this.writePending()
+  protected async records(kind: RecordKind): Promise<Iterable<string>> {
+    const rows = await this.query('kind', [kind])
+    return rows.map((row) => String(row.fields))
   }
 
-  /**
-   * Write the records noted since the last batch, until none are left,
-   * trimming each kind's ended ones to the history; a batch that fails is
-   * logged and dropped.
-   */
-  private async writePending(): Promise<void> {
-    for (;;) {
-      if (this.pending.size === 0) {
-        this.writing = null
-        return
-      }
-      this.inflight = new Map(this.pending)
-      const batch = [...this.pending.values()]
-      this.pending.clear()
-      const statements: SqlStatement[] = []
-      const newest = new Map<string, number>()
-      for (const record of batch) {
-        const [kind, name, fields] = recordOf(record)
-        statements.push({
-          sql: EXECUTION_SQL.put,
-          params: [this.scope, kind, name, JSON.stringify(fields), 0, record.endedAt],
-        })
-        if (record.endedAt !== null)
-          newest.set(kind, Math.max(newest.get(kind) ?? record.endedAt, record.endedAt))
-      }
-      for (const [kind, ended] of newest) {
-        statements.push({
-          sql: EXECUTION_SQL.prune,
-          params: [
-            this.scope,
-            kind,
-            ended - HISTORY_SECONDS,
-            this.scope,
-            kind,
-            HISTORY_MAX_RECORDS,
-          ],
-        })
-      }
-      try {
-        await this.batch(statements)
-      } catch (err) {
-        logger.debug?.(`execution records not written: ${String(err)}`)
-      } finally {
-        this.inflight = new Map()
-      }
+  protected async writeRecords(rows: Iterable<HistoryRow>): Promise<void> {
+    const statements: SqlStatement[] = []
+    const newest = new Map<RecordKind, number>()
+    for (const [kind, name, body, ended] of rows) {
+      statements.push({ sql: EXECUTION_SQL.put, params: [this.scope, kind, name, body, 0, ended] })
+      if (ended !== null) newest.set(kind, Math.max(newest.get(kind) ?? ended, ended))
     }
-  }
-
-  /** The records noted but not written yet, of one kind. */
-  private noted(kind: string): (Line | Process)[] {
-    return [...new Map([...this.inflight, ...this.pending]).values()].filter(
-      (record) => recordOf(record)[0] === kind,
-    )
-  }
-
-  /** One record noted but not written yet. */
-  private notedOne(key: string): Line | Process | undefined {
-    return this.pending.get(key) ?? this.inflight.get(key)
+    for (const [kind, ended] of newest) {
+      statements.push({
+        sql: EXECUTION_SQL.prune,
+        params: [this.scope, kind, ended - HISTORY_SECONDS, this.scope, kind, HISTORY_MAX_RECORDS],
+      })
+    }
+    await this.batch(statements)
   }
 
   async sessions(): Promise<string[]> {
@@ -401,46 +340,8 @@ export class SqlExecutionStore extends ExecutionStore {
     return rows.map((row) => String(row.name)).sort(compareCodePoints)
   }
 
-  async getLine(lineId: LineId): Promise<Line | null> {
-    const noted = this.notedOne(`line:${lineId.value}`)
-    if (noted !== undefined) return noted as Line
-    const fields = await this.fields('line', lineId.value)
-    return fields === null ? null : lineFromFields(fields)
-  }
-
-  async getProcess(processId: ProcessId): Promise<Process | null> {
-    const noted = this.notedOne(`process:${String(processId.pid)}`)
-    if (noted !== undefined) return noted as Process
-    const fields = await this.fields('process', String(processId.pid))
-    return fields === null ? null : processFromFields(fields)
-  }
-
-  async findLines(sessionId?: string): Promise<Line[]> {
-    const found = new Map<string, Line>()
-    for (const row of await this.query('kind', ['line'])) {
-      const line = lineFromFields(JSON.parse(String(row.fields)) as RecordFields)
-      found.set(line.id.value, line)
-    }
-    for (const line of this.noted('line') as Line[]) found.set(line.id.value, line)
-    return [...found.values()]
-      .filter((line) => sessionId === undefined || line.sessionId === sessionId)
-      .sort((a, b) => a.startedAt - b.startedAt)
-  }
-
-  async findProcesses(sessionId?: string): Promise<Process[]> {
-    const found = new Map<number, Process>()
-    for (const row of await this.query('kind', ['process'])) {
-      const record = processFromFields(JSON.parse(String(row.fields)) as RecordFields)
-      found.set(record.id.pid, record)
-    }
-    for (const record of this.noted('process') as Process[]) found.set(record.id.pid, record)
-    return [...found.values()]
-      .filter((record) => sessionId === undefined || record.sessionId === sessionId)
-      .sort((a, b) => a.id.pid - b.id.pid)
-  }
-
   async clear(): Promise<void> {
-    await this.writing
+    await this.flush()
     await this.batch([
       { sql: EXECUTION_SQL.clear, params: [this.scope] },
       { sql: EXECUTION_SQL.clear_consoles, params: [this.scope] },
@@ -449,7 +350,7 @@ export class SqlExecutionStore extends ExecutionStore {
   }
 
   async close(): Promise<void> {
-    await this.writing
+    await this.flush()
     for (const store of this.consoles.values()) await store.close()
   }
 }

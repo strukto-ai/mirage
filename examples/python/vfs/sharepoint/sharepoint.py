@@ -5,15 +5,19 @@ import uuid
 from pathlib import Path
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
-from mirage.types import PathSpec
 from mirage.vfs.sharepoint import SharePointConfig, SharePointVFS
 
 load_dotenv(".env.development")
 
 REPORT_FILE = Path(__file__).parent / "test_results.md"
-token = os.environ["MS_GRAPH_DRIVE_TOKEN"]
+token = SecretStr(os.environ["MS_GRAPH_DRIVE_TOKEN"])
+
+type Commands = list[tuple[str, str]]
+type CommandResult = tuple[str, str, bool, str, str]
+type Results = list[CommandResult]
 
 
 async def _pick_site_and_drive(ws: Workspace) -> tuple[str, str]:
@@ -37,7 +41,9 @@ async def _pick_site_and_drive(ws: Workspace) -> tuple[str, str]:
     return site, drives[0]
 
 
-def build_tests(test_dir: str, test_file: str):
+def build_tests(
+    test_dir: str, test_file: str
+) -> tuple[Commands, Commands, Commands]:
     commands = [
         ("touch", f"touch {shlex.quote(test_file)}"),
         (
@@ -179,9 +185,7 @@ def build_tests(test_dir: str, test_file: str):
     return commands, pipe_tests, shell_tests
 
 
-async def run_test(
-    ws: Workspace, name: str, cmd: str
-) -> tuple[str, str, bool, str, str]:
+async def run_test(ws: Workspace, name: str, cmd: str) -> CommandResult:
     try:
         r = await ws.shell(cmd)
         stdout = (await r.stdout_str()) or ""
@@ -192,7 +196,7 @@ async def run_test(
         return name, cmd, False, "", str(e)
 
 
-async def run_section(ws, tests):
+async def run_section(ws: Workspace, tests: Commands) -> Results:
     results = []
     for name, cmd in tests:
         result = await run_test(ws, name, cmd)
@@ -217,10 +221,10 @@ def escape_md(s: str) -> str:
 def write_report(
     site: str,
     drive: str,
-    cmd_results,
-    pipe_results,
-    shell_results,
-):
+    cmd_results: Results,
+    pipe_results: Results,
+    shell_results: Results,
+) -> None:
     lines = ["# SharePoint Comprehensive Integration Test Results\n"]
     lines.append(f"**Site:** {site}  \n**Drive:** {drive}\n")
 
@@ -265,7 +269,9 @@ async def make_scratch_dir(ws: Workspace, path: str) -> None:
         raise RuntimeError(f"mkdir {path} failed: {err}")
 
 
-async def run_suite(ws: Workspace, test_dir: str, test_file: str):
+async def run_suite(
+    ws: Workspace, test_dir: str, test_file: str
+) -> tuple[Results, Results, Results]:
     commands, pipe_tests, shell_tests = build_tests(test_dir, test_file)
 
     print("=== Individual Commands ===")
@@ -277,29 +283,10 @@ async def run_suite(ws: Workspace, test_dir: str, test_file: str):
     print("\n=== Shell Features ===")
     shell_results = await run_section(ws, shell_tests)
 
-    # chmod/chown/touch never hit the Graph API: attrs land in the
-    # workspace namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print(f"=== metadata overlay on {test_file} ===")
-    meta_res = await ws.shell(
-        f"chmod 640 {shlex.quote(test_file)}"
-        f" && chown 500:nogroup {shlex.quote(test_file)}"
-        f" && touch -t 202601021530 {shlex.quote(test_file)}"
-    )
-    print(f"  chmod/chown/touch exit={meta_res.exit_code}")
-    meta_st, _ = await ws.dispatch(
-        "stat", PathSpec.from_str_path(f"{test_file}")
-    )
-    meta_mode = oct(meta_st.mode)[2:] if meta_st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={meta_mode} uid={meta_st.uid} "
-        f"gid={meta_st.gid} mtime={meta_st.modified}"
-    )
-
     return cmd_results, pipe_results, shell_results
 
 
-async def main():
+async def main() -> None:
     print("Token loaded ✓\n")
 
     ws = Workspace(

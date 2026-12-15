@@ -14,26 +14,18 @@
 
 import { readFileSync } from 'node:fs'
 import { globEscape } from '@struktoai/mirage-core/cache/file/utils'
-import { ExecutionStore } from '@struktoai/mirage-core/execution/base'
+import {
+  BufferedExecutionStore,
+  type HistoryRow,
+  type RecordKind,
+} from '@struktoai/mirage-core/execution/buffered'
 import { HISTORY_MAX_RECORDS, HISTORY_SECONDS } from '@struktoai/mirage-core/execution/constants'
 import { CONSOLE_TTL_SECONDS, LEASE_SECONDS } from '@struktoai/mirage-core/execution/job/constants'
-import type { Line } from '@struktoai/mirage-core/execution/line/types'
-import type { Process } from '@struktoai/mirage-core/execution/process/types'
-import {
-  lineFromFields,
-  lineToFields,
-  processFromFields,
-  processToFields,
-} from '@struktoai/mirage-core/execution/serde'
-import { type LineId, ProcessId } from '@struktoai/mirage-core/execution/types'
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import type { RecordFields } from '@struktoai/mirage-core/workspace/record/types'
 import { RedisConnection } from '../optional_peer.ts'
 import { RedisConsoleStore } from '../shell/console/redis/index.ts'
 import { CAS_SCRIPT } from '../workspace/mount/namespace/redis.ts'
-import { getLogger } from '@struktoai/mirage-core/utils/log'
-
-const logger = getLogger('mirage.execution.redis')
 
 export const LEASE_SCRIPT = readFileSync(new URL('./lease.lua', import.meta.url), 'utf8')
 export const PID_SCRIPT = readFileSync(new URL('./pid.lua', import.meta.url), 'utf8')
@@ -49,12 +41,6 @@ function keyPart(name: string): string {
     throw new Error(`a redis execution store refuses an empty name, ':' or 'sessions': ${name}`)
   }
   return name
-}
-
-/** The hash a record is kept in, `lines` or `processes`, and its field there. */
-function fieldOf(record: Line | Process): [string, string] {
-  if (record.id instanceof ProcessId) return ['processes', String(record.id.pid)]
-  return ['lines', (record as Line).id.value]
 }
 
 export interface RedisExecutionStoreOptions {
@@ -91,7 +77,7 @@ export interface RedisExecutionStoreOptions {
  * written in the background, in batches, the newest of each winning;
  * `close` writes what is left. Mirrors Python's `RedisExecutionStore`.
  */
-export class RedisExecutionStore extends ExecutionStore {
+export class RedisExecutionStore extends BufferedExecutionStore {
   readonly url: string
   private readonly prefix: string
   private readonly listsKey: string
@@ -99,9 +85,6 @@ export class RedisExecutionStore extends ExecutionStore {
   private readonly pidKey: string
   private readonly redis: RedisConnection
   private raised = 0
-  private readonly pending = new Map<string, Line | Process>()
-  private inflight = new Map<string, Line | Process>()
-  private writing: Promise<void> | null = null
 
   constructor(options: RedisExecutionStoreOptions = {}) {
     super(options.leaseSeconds === undefined ? LEASE_SECONDS : options.leaseSeconds)
@@ -141,108 +124,44 @@ export class RedisExecutionStore extends ExecutionStore {
     return result === 1
   }
 
-  note(record: Line | Process): void {
-    this.pending.set(fieldOf(record).join(':'), record)
-    this.writing ??= this.writePending()
-  }
-
-  /** Write the records noted since the last batch, until none are left; a batch that fails is logged and dropped. */
-  private async writePending(): Promise<void> {
-    for (;;) {
-      if (this.pending.size === 0) {
-        this.writing = null
-        return
-      }
-      this.inflight = new Map(this.pending)
-      const batch = [...this.pending.values()]
-      this.pending.clear()
-      try {
-        const c = await this.redis.client()
-        const pipe = c.multi()
-        for (const record of batch) {
-          const [kind, field] = fieldOf(record)
-          const fields =
-            kind === 'lines' ? lineToFields(record as Line) : processToFields(record as Process)
-          pipe.eval(HISTORY_SCRIPT, {
-            keys: [`${this.prefix}records:${kind}`, `${this.prefix}ended:${kind}`],
-            arguments: [
-              field,
-              JSON.stringify(fields),
-              record.endedAt === null ? '' : String(record.endedAt),
-              String(HISTORY_MAX_RECORDS),
-              String(HISTORY_SECONDS),
-              String(CONSOLE_TTL_SECONDS),
-            ],
-          })
-        }
-        await pipe.exec()
-      } catch (err) {
-        logger.debug?.(`execution records not written: ${String(err)}`)
-      } finally {
-        this.inflight = new Map()
-      }
+  protected async writeRecords(rows: Iterable<HistoryRow>): Promise<void> {
+    const c = await this.redis.client()
+    const pipe = c.multi()
+    for (const [kind, field, body, ended] of rows) {
+      const family = kind === 'line' ? 'lines' : 'processes'
+      pipe.eval(HISTORY_SCRIPT, {
+        keys: [`${this.prefix}records:${family}`, `${this.prefix}ended:${family}`],
+        arguments: [
+          field,
+          body,
+          ended === null ? '' : String(ended),
+          String(HISTORY_MAX_RECORDS),
+          String(HISTORY_SECONDS),
+          String(CONSOLE_TTL_SECONDS),
+        ],
+      })
     }
+    await pipe.exec()
   }
 
-  /** The records noted but not written yet, of one kind. */
-  private noted(kind: string): (Line | Process)[] {
-    return [...new Map([...this.inflight, ...this.pending]).values()].filter(
-      (record) => fieldOf(record)[0] === kind,
-    )
+  private recordsKey(kind: RecordKind): string {
+    return `${this.prefix}records:${kind === 'line' ? 'lines' : 'processes'}`
   }
 
-  /** One record noted but not written yet. */
-  private notedOne(key: string): Line | Process | undefined {
-    return this.pending.get(key) ?? this.inflight.get(key)
+  protected async fields(kind: RecordKind, name: string): Promise<RecordFields | null> {
+    const c = await this.redis.client()
+    const raw = await c.hGet(this.recordsKey(kind), name)
+    return raw != null ? (JSON.parse(raw) as RecordFields) : null
+  }
+
+  protected async records(kind: RecordKind): Promise<Iterable<string>> {
+    const c = await this.redis.client()
+    return Object.values(await c.hGetAll(this.recordsKey(kind)))
   }
 
   async sessions(): Promise<string[]> {
     const c = await this.redis.client()
     return (await c.hKeys(this.listsKey)).sort(compareCodePoints)
-  }
-
-  async getLine(lineId: LineId): Promise<Line | null> {
-    const noted = this.notedOne(`lines:${lineId.value}`)
-    if (noted !== undefined) return noted as Line
-    const c = await this.redis.client()
-    const raw = await c.hGet(`${this.prefix}records:lines`, lineId.value)
-    return raw != null ? lineFromFields(JSON.parse(raw) as RecordFields) : null
-  }
-
-  async getProcess(processId: ProcessId): Promise<Process | null> {
-    const noted = this.notedOne(`processes:${String(processId.pid)}`)
-    if (noted !== undefined) return noted as Process
-    const c = await this.redis.client()
-    const raw = await c.hGet(`${this.prefix}records:processes`, String(processId.pid))
-    return raw != null ? processFromFields(JSON.parse(raw) as RecordFields) : null
-  }
-
-  async findLines(sessionId?: string): Promise<Line[]> {
-    const c = await this.redis.client()
-    const raw = await c.hGetAll(`${this.prefix}records:lines`)
-    const found = new Map<string, Line>()
-    for (const value of Object.values(raw)) {
-      const line = lineFromFields(JSON.parse(value) as RecordFields)
-      found.set(line.id.value, line)
-    }
-    for (const line of this.noted('lines') as Line[]) found.set(line.id.value, line)
-    return [...found.values()]
-      .filter((line) => sessionId === undefined || line.sessionId === sessionId)
-      .sort((a, b) => a.startedAt - b.startedAt)
-  }
-
-  async findProcesses(sessionId?: string): Promise<Process[]> {
-    const c = await this.redis.client()
-    const raw = await c.hGetAll(`${this.prefix}records:processes`)
-    const found = new Map<number, Process>()
-    for (const value of Object.values(raw)) {
-      const record = processFromFields(JSON.parse(value) as RecordFields)
-      found.set(record.id.pid, record)
-    }
-    for (const record of this.noted('processes') as Process[]) found.set(record.id.pid, record)
-    return [...found.values()]
-      .filter((record) => sessionId === undefined || record.sessionId === sessionId)
-      .sort((a, b) => a.id.pid - b.id.pid)
   }
 
   console(name: string): RedisConsoleStore {
@@ -278,7 +197,8 @@ export class RedisExecutionStore extends ExecutionStore {
     }
     for (const name of consoles)
       for (const key of this.console(name).keys) pipe.expire(key, CONSOLE_TTL_SECONDS)
-    const [held] = (await pipe.exec()) as unknown as [string | null]
+    const [held] = await pipe.execTyped()
+    if (held !== null && typeof held !== 'string') throw new TypeError('invalid Redis lease reply')
     return held
   }
 
@@ -357,12 +277,12 @@ export class RedisExecutionStore extends ExecutionStore {
   async takeStops(daemon: string): Promise<[number, number][]> {
     const c = await this.redis.client()
     const key = `${this.prefix}stops:${daemon}`
-    const [raw] = (await c.multi().lRange(key, 0, -1).del(key).exec()) as unknown as [string[]]
+    const [raw] = await c.multi().lRange(key, 0, -1).del(key).execTyped()
     return raw.map((item) => JSON.parse(item) as [number, number])
   }
 
   async clear(): Promise<void> {
-    await this.writing
+    await this.flush()
     const c = await this.redis.client()
     const keys = await this.ownKeys('')
     if (keys.length > 0) await c.del(keys)
@@ -370,7 +290,7 @@ export class RedisExecutionStore extends ExecutionStore {
   }
 
   async close(): Promise<void> {
-    await this.writing
+    await this.flush()
     await this.redis.close()
   }
 }

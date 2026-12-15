@@ -15,7 +15,7 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { LanceDBVFS, MountMode, SEARCH, Workspace, type FileStat } from '@struktoai/mirage-node'
+import { LanceDBVFS, MountMode, SEARCH, Workspace } from '@struktoai/mirage-node'
 import { buildTable } from './build_table.ts'
 
 const DEC = new TextDecoder()
@@ -58,20 +58,6 @@ async function main(): Promise<void> {
   console.log('\n=== stat /fashion/Men/Shoes/White/3.jpg (raw image bytes) ===')
   const s = await ws.shell("stat -c '%s' /fashion/Men/Shoes/White/3.jpg")
   console.log(`  image size: ${DEC.decode(s.stdout).trim()} bytes`)
-
-  // chmod/chown/touch never hit LanceDB: attrs land in the
-  // workspace namespace (durable, snapshot-captured) and merge into
-  // dispatch-level stat.
-  console.log(`=== metadata overlay on /fashion/Men/Shoes/White/3.md ===`)
-  const metaRes = await ws.shell(
-    `chmod 640 "/fashion/Men/Shoes/White/3.md" && chown 500:nogroup "/fashion/Men/Shoes/White/3.md" && touch -t 202601021530 "/fashion/Men/Shoes/White/3.md"`,
-  )
-  console.log(`  chmod/chown/touch exit=${String(metaRes.exitCode)}`)
-  const metaSt = (await ws.dispatch('stat', `/fashion/Men/Shoes/White/3.md`)) as FileStat
-  const metaMode = metaSt.mode !== null ? metaSt.mode.toString(8) : '-'
-  console.log(
-    `  dispatch stat: mode=${metaMode} uid=${String(metaSt.uid)} gid=${String(metaSt.gid)} mtime=${String(metaSt.modified)}`,
-  )
 
   await show(ws, 'search "white running sneakers" /fashion')
 

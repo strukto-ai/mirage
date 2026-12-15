@@ -1,14 +1,11 @@
 from collections.abc import AsyncIterator, Awaitable
 from dataclasses import dataclass
-from enum import StrEnum
-from typing import (
-    Any,
-    NamedTuple,
-    Protocol,
-    TypeVar,
-)
+from typing import Any, Protocol, TypeVar
 
-from mirage.types import PathSpec, SearchQuery
+from mirage.types import Effect as Effect
+from mirage.types import FileStat, PathSpec, SearchQuery
+from mirage.types import Target as Target
+from mirage.types import VfsCall as VfsCall
 
 # An async generator can stream directly. A factory can decline before
 # opening a cursor, including after an asynchronous capability check.
@@ -16,56 +13,25 @@ T = TypeVar("T")
 BatchStream = AsyncIterator[T] | Awaitable[AsyncIterator[T] | None] | None
 
 
-class Effect(StrEnum):
-    """What a dispatchable VFS function does to the mount.
-
-    READ returns content and METADATA an entry's metadata; neither
-    changes the mount. WRITE changes a file's bytes, CREATE makes a name
-    that must not exist yet, REMOVE drops a name, RENAME moves one with
-    everything under it, COPY makes its ``dst`` hold what its path holds,
-    and ATTR changes an entry's metadata. Every effect but READ and
-    METADATA is a write: a read-only mount refuses the call and admission
-    judges it as one. A COPY reads its path and writes only its ``dst``.
-    """
-
-    READ = "read"
-    METADATA = "metadata"
-    WRITE = "write"
-    CREATE = "create"
-    REMOVE = "remove"
-    RENAME = "rename"
-    COPY = "copy"
-    ATTR = "attr"
+# A backend may return the updated stat with the write.
+WriteResult = FileStat | None
 
 
-class Target(StrEnum):
-    """What kind of entry a dispatchable function's path names."""
+class MountCommandSpec(Protocol):
+    """The read-only grammar shared by flat commands and CLI trees."""
 
-    FILE = "file"
-    DIR = "dir"
-    LINK = "link"
-    ANY = "any"
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def subcommands(self) -> tuple["MountCommandSpec", ...]: ...
 
 
-class VfsCall(NamedTuple):
-    """What ``vfs_call`` declares for one function, and what a ``pre_vfs``
-    / ``post_vfs`` method sees of the call.
+class MountCommand(Protocol):
+    """A command or CLI tree a backend hands to the mount for registration."""
 
-    Args:
-        name (str): the function's name (``read``, ``search``, ...).
-        effect (Effect): what the call does to the mount.
-        target (Target): the kind of entry its path names.
-        creates (bool): a WRITE that makes a missing file, as open(2)
-            with O_CREAT.
-        subtree (bool): the call reaches everything below its paths, as
-            a rename, a tree removal or a tree copy does.
-    """
-
-    name: str
-    effect: Effect
-    target: Target
-    creates: bool
-    subtree: bool = False
+    @property
+    def spec(self) -> MountCommandSpec: ...
 
 
 class SearchOp(Protocol):

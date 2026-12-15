@@ -15,8 +15,6 @@
 import type { z } from 'zod'
 import { type Accessor, NOOPAccessor } from '../accessor/base.ts'
 import type { ConditionSupport, ReplaceRequest } from '../cache/types.ts'
-import type { CLI } from '../commands/cli/types.ts'
-import type { Command } from '../commands/config.ts'
 import { enotsup } from '../errors/fs.ts'
 import type { DeltaHook } from '../events/base.ts'
 import { closeQuietly } from '../io/stream.ts'
@@ -37,7 +35,7 @@ import type { StorageUsage } from './capacity.ts'
 import { WALK_LIMIT } from './constants.ts'
 import type { RedactedSchema } from './secrets.ts'
 import { redactedConfigDump } from './secrets.ts'
-import type { BatchStream, VFSStateBase } from './types.ts'
+import type { BatchStream, MountCommand, VFSStateBase, WriteResult } from './types.ts'
 import { type ConfigState, Effect, type Handed, Target } from './types.ts'
 
 // The accessor a driver that brings none runs over: the default Python's
@@ -77,7 +75,7 @@ export interface VFSOptions<A extends Accessor = Accessor> {
    * program's verbs as one command tree under its root's name, or
    * replacements that win over the generic command of the same name.
    */
-  commands?: readonly (Command | CLI)[]
+  commands?: readonly MountCommand[]
   /** Serve repeat reads from the file cache. Read-mostly content only. */
   cachesReads?: boolean
   /**
@@ -314,7 +312,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
    */
   readonly accessor: A = NO_ACCESSOR as unknown as A
 
-  readonly #commands: readonly (Command | CLI)[]
+  readonly #commands: readonly MountCommand[]
   #closed = false
 
   /**
@@ -357,7 +355,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
   }
 
   /** The bespoke commands and command trees this VFS was handed. */
-  commands(): readonly (Command | CLI)[] {
+  commands(): readonly MountCommand[] {
     return this.#commands
   }
 
@@ -566,7 +564,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
     _signal?: AbortSignal,
     _handed?: Handed,
     _atomic = false,
-  ): Promise<unknown> {
+  ): Promise<WriteResult> {
     return Promise.reject(enotsup(this.name, 'write', path))
   }
 
@@ -574,7 +572,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
     request: ReplaceRequest,
     _signal?: AbortSignal,
     _handed?: Handed,
-  ): Promise<unknown> {
+  ): Promise<WriteResult> {
     await closeQuietly(request.body)
     throw enotsup(this.name, 'conditional replacement', request.path)
   }
@@ -590,7 +588,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
     _data: ByteSource,
     _handed?: Handed,
     _signal?: AbortSignal,
-  ): Promise<unknown> {
+  ): Promise<WriteResult> {
     return Promise.reject(enotsup(this.name, 'append', path))
   }
 
@@ -607,19 +605,19 @@ export class BaseVFS<A extends Accessor = Accessor> {
     _offset: number,
     _handed?: Handed,
     _signal?: AbortSignal,
-  ): Promise<unknown> {
+  ): Promise<WriteResult> {
     return Promise.reject(enotsup(this.name, 'pwrite', path))
   }
 
   /** Create an empty file, leaving an existing one as it is. */
   @vfsCall({ effect: Effect.WRITE, target: Target.FILE, creates: true })
-  create(path: PathSpec, _handed?: Handed): Promise<unknown> {
+  create(path: PathSpec, _handed?: Handed): Promise<WriteResult> {
     return Promise.reject(enotsup(this.name, 'create', path))
   }
 
   /** Make a directory; `parents` makes missing parents too, as `mkdir -p`. */
   @vfsCall({ effect: Effect.CREATE, target: Target.DIR })
-  mkdir(path: PathSpec, _parents = false, _handed?: Handed): Promise<unknown> {
+  mkdir(path: PathSpec, _parents = false, _handed?: Handed): Promise<WriteResult> {
     return Promise.reject(enotsup(this.name, 'mkdir', path))
   }
 
@@ -659,13 +657,18 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * `src`.
    */
   @vfsCall({ effect: Effect.RENAME, subtree: true })
-  rename(src: PathSpec, _dst: PathSpec, _handed?: Handed): Promise<unknown> {
+  rename(src: PathSpec, _dst: PathSpec, _handed?: Handed): Promise<WriteResult> {
     return Promise.reject(enotsup(this.name, 'rename', src))
   }
 
   /** Copy a file within this VFS without moving its bytes through mirage. */
   @vfsCall({ effect: Effect.COPY, target: Target.FILE })
-  copy(_src: PathSpec, dst: PathSpec, _signal?: AbortSignal, _handed?: Handed): Promise<unknown> {
+  copy(
+    _src: PathSpec,
+    dst: PathSpec,
+    _signal?: AbortSignal,
+    _handed?: Handed,
+  ): Promise<WriteResult> {
     return Promise.reject(enotsup(this.name, 'copy', dst))
   }
 
@@ -687,7 +690,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
   }
 
   @vfsCall({ effect: Effect.COPY, target: Target.DIR, subtree: true })
-  dirCopy(_src: PathSpec, dst: PathSpec, _handed?: Handed): Promise<unknown> {
+  dirCopy(_src: PathSpec, dst: PathSpec, _handed?: Handed): Promise<WriteResult> {
     return Promise.reject(enotsup(this.name, 'dirCopy', dst))
   }
 
@@ -697,7 +700,12 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * that atomically rejects with ENOTSUP before writing.
    */
   @vfsCall({ effect: Effect.WRITE, target: Target.FILE, creates: true })
-  truncate(path: PathSpec, _length: number, _noCreate = false, _handed?: Handed): Promise<unknown> {
+  truncate(
+    path: PathSpec,
+    _length: number,
+    _noCreate = false,
+    _handed?: Handed,
+  ): Promise<WriteResult> {
     return Promise.reject(enotsup(this.name, 'truncate', path))
   }
 

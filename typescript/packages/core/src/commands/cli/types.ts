@@ -19,7 +19,7 @@ import { HOST, IN_PROCESS, SCRIPT_MACHINES } from '../../runtime/constants.ts'
 import { type ScriptSource } from '../../runtime/types.ts'
 import type { Limit, PathSpec } from '../../types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
-import type { CommandFnResult, Context } from '../config.ts'
+import type { CommandFn } from '../config.ts'
 import { argumentDest, compileSpec } from '../spec/compile.ts'
 import type { OpenAPISource } from '../../core/openapi/types.ts'
 import type { FunctionsSource } from './functions/types.ts'
@@ -27,13 +27,8 @@ import type { MCPSource } from './mcp/types.ts'
 import type { Argument } from '../spec/types.ts'
 import { CommandSpec, type CommandSpecInit, type FlagValue, type WordKind } from '../spec/types.ts'
 
-/** A leaf callback: the install's accessor, the operands and the `Context` a command gets. */
-export type CLIVerbFn<A extends Accessor = Accessor> = (
-  accessor: A,
-  paths: PathSpec[],
-  texts: string[],
-  ctx: Context,
-) => Promise<CommandFnResult> | CommandFnResult
+/** A CLI leaf takes the same arguments as a command, with the install's accessor. */
+export type CLIVerbFn<A extends Accessor = Accessor> = CommandFn<A>
 
 /** The accessor a CLI that reaches no service keeps, one `NOOPAccessor` per install. */
 export const noopAccessor = (config: unknown): Accessor => new NOOPAccessor(config)

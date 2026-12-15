@@ -20,7 +20,6 @@ import {
   MountMode,
   Workspace,
   type DiscordConfig,
-  type FileStat,
 } from '@struktoai/mirage-node'
 
 const __HERE = fileURLToPath(new URL('.', import.meta.url))
@@ -98,20 +97,6 @@ async function main(): Promise<void> {
     console.log(`\n=== ls ${base}/${targetDate}/ ===`)
     r = await ws.shell(`ls ${shellQuote(`${base}/${targetDate}/`)}`)
     console.log(r.stdoutText)
-
-    // chmod/chown/touch never hit the Discord API: attrs land in the
-    // workspace namespace (durable, snapshot-captured) and merge into
-    // dispatch-level stat.
-    console.log(`=== metadata overlay on ${filePath} ===`)
-    const metaRes = await ws.shell(
-      `chmod 640 ${shellQuote(filePath)} && chown 500:nogroup ${shellQuote(filePath)} && touch -t 202601021530 ${shellQuote(filePath)}`,
-    )
-    console.log(`  chmod/chown/touch exit=${String(metaRes.exitCode)}`)
-    const metaSt = (await ws.dispatch('stat', `${filePath}`)) as FileStat
-    const metaMode = metaSt.mode !== null ? metaSt.mode.toString(8) : '-'
-    console.log(
-      `  dispatch stat: mode=${metaMode} uid=${String(metaSt.uid)} gid=${String(metaSt.gid)} mtime=${String(metaSt.modified)}`,
-    )
 
     // ── files dir ──────────────────────────────────
     console.log(`\n=== ls ${base}/${targetDate}/files/ (attachments) ===`)

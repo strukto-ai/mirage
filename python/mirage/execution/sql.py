@@ -13,26 +13,19 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
-import asyncio
 import json
 import logging
-import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 
 from mirage.concurrency.limiter import run_blocking
-from mirage.execution.base import ExecutionStore
+from mirage.execution.buffered import (
+    BufferedExecutionStore,
+    HistoryRow,
+    RecordKind,
+)
 from mirage.execution.constants import HISTORY_MAX_RECORDS, HISTORY_SECONDS
 from mirage.execution.job.constants import LEASE_SECONDS
-from mirage.execution.line.types import Line
-from mirage.execution.process.types import Process
-from mirage.execution.serde import (
-    line_from_fields,
-    line_to_fields,
-    process_from_fields,
-    process_to_fields,
-)
-from mirage.execution.types import LineId, ProcessId
 from mirage.shell.console.sql import SqlConsoleStore
 from mirage.utils.clock import Clock, SystemClock
 from mirage.vfs.sql.types import (
@@ -139,18 +132,7 @@ def _console_names(fields: RecordFields | None) -> set[str]:
     return listed | set(fields.get("disowned", {}))
 
 
-def _record_of(record: Line | Process) -> tuple[str, str, RecordFields]:
-    """A record's kind, its row's name and its fields.
-
-    Args:
-        record (Line | Process): the record.
-    """
-    if isinstance(record, Line):
-        return "line", record.id.value, line_to_fields(record)
-    return "process", str(record.pid), process_to_fields(record)
-
-
-class SqlExecutionStore(ExecutionStore):
+class SqlExecutionStore(BufferedExecutionStore):
     """ExecutionStore in a SQL database, SQLite or Postgres, shared by
     every process on it, as rows of two tables it makes on first use:
 
@@ -194,12 +176,6 @@ class SqlExecutionStore(ExecutionStore):
         self._clock: Clock = clock if clock is not None else SystemClock()
         self._ready = False
         self._consoles: dict[str, SqlConsoleStore] = {}
-        self._pending: dict[tuple[str, str], Line | Process] = {}
-        self._inflight: dict[tuple[str, str], Line | Process] = {}
-        self._pending_lock = threading.Lock()
-        self._writing = False
-        self._writer: asyncio.Task[None] | None = None
-        self._loop: asyncio.AbstractEventLoop | None = None
 
     async def _schema(self) -> None:
         """Make the tables once. Two processes making them at once can
@@ -397,170 +373,37 @@ class SqlExecutionStore(ExecutionStore):
             for pid, sig in (json.loads(str(row["fields"])) for row in ordered)
         ]
 
-    def note(self, record: Line | Process) -> None:
-        kind, name, _ = _record_of(record)
-        with self._pending_lock:
-            self._pending[(kind, name)] = record
-            if self._writing:
-                return
-            self._writing = True
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            if self._loop is None or self._loop.is_closed():
-                with self._pending_lock:
-                    self._writing = False
-                return
-            self._loop.call_soon_threadsafe(self._write_soon)
-            return
-        self._loop = loop
-        self._write_soon()
+    async def _records(self, kind: RecordKind) -> Iterable[RecordFields]:
+        rows = await self._query("kind", (kind,))
+        return (json.loads(str(row["fields"])) for row in rows)
 
-    def _write_soon(self) -> None:
-        self._writer = asyncio.ensure_future(self._write_pending())
-
-    async def _write_pending(self) -> None:
-        """Write the records noted since the last batch, until none are
-        left, trimming each kind's ended ones to the history; a batch
-        that fails is logged and dropped."""
-        while True:
-            with self._pending_lock:
-                batch, self._pending = self._pending, {}
-                self._inflight = batch
-                if not batch:
-                    self._writing = False
-                    return
-            statements: list[SqlStatement] = []
-            newest: dict[str, float] = {}
-            for record in batch.values():
-                kind, name, fields = _record_of(record)
-                statements.append(
-                    SqlStatement(
-                        EXECUTION_SQL["put"],
-                        (
-                            self._scope,
-                            kind,
-                            name,
-                            json.dumps(fields),
-                            0,
-                            record.ended_at,
-                        ),
-                    )
+    async def _write_records(self, rows: Iterable[HistoryRow]) -> None:
+        statements: list[SqlStatement] = []
+        newest: dict[RecordKind, float] = {}
+        for kind, name, body, ended in rows:
+            statements.append(
+                SqlStatement(
+                    EXECUTION_SQL["put"],
+                    (self._scope, kind, name, body, 0, ended),
                 )
-                if record.ended_at is not None:
-                    newest[kind] = max(
-                        newest.get(kind, record.ended_at), record.ended_at
-                    )
-            for kind, ended in newest.items():
-                statements.append(
-                    SqlStatement(
-                        EXECUTION_SQL["prune"],
-                        (
-                            self._scope,
-                            kind,
-                            ended - HISTORY_SECONDS,
-                            self._scope,
-                            kind,
-                            HISTORY_MAX_RECORDS,
-                        ),
-                    )
+            )
+            if ended is not None:
+                newest[kind] = max(newest.get(kind, ended), ended)
+        for kind, ended in newest.items():
+            statements.append(
+                SqlStatement(
+                    EXECUTION_SQL["prune"],
+                    (
+                        self._scope,
+                        kind,
+                        ended - HISTORY_SECONDS,
+                        self._scope,
+                        kind,
+                        HISTORY_MAX_RECORDS,
+                    ),
                 )
-            try:
-                await self._batch(statements)
-            except Exception as exc:
-                logger.debug("execution records not written: %s", exc)
-            finally:
-                with self._pending_lock:
-                    self._inflight = {}
-
-    async def _flush(self) -> None:
-        """Wait for the records noted so far to be written."""
-        writer = self._writer
-        if writer is not None and not writer.done():
-            await writer
-        with self._pending_lock:
-            if self._writing or not self._pending:
-                return
-            self._writing = True
-        await self._write_pending()
-
-    def _noted(self, kind: str) -> list[Line | Process]:
-        """The records noted but not written yet, of one kind.
-
-        Args:
-            kind (str): ``line`` or ``process``.
-        """
-        with self._pending_lock:
-            noted = {**self._inflight, **self._pending}
-        return [record for (one, _), record in noted.items() if one == kind]
-
-    def _noted_one(self, key: tuple[str, str]) -> Line | Process | None:
-        """One record noted but not written yet.
-
-        Args:
-            key (tuple[str, str]): its kind and name.
-        """
-        with self._pending_lock:
-            return self._pending.get(key) or self._inflight.get(key)
-
-    async def get_line(self, line_id: LineId) -> Line | None:
-        noted = self._noted_one(("line", line_id.value))
-        if isinstance(noted, Line):
-            return noted
-        fields = await self._fields("line", line_id.value)
-        return line_from_fields(fields) if fields is not None else None
-
-    async def get_process(self, process_id: ProcessId) -> Process | None:
-        name = str(process_id.pid)
-        noted = self._noted_one(("process", name))
-        if isinstance(noted, Process):
-            return noted
-        fields = await self._fields("process", name)
-        return process_from_fields(fields) if fields is not None else None
-
-    async def find_lines(self, session_id: str | None = None) -> list[Line]:
-        rows = await self._query("kind", ("line",))
-        found = {
-            line.id: line
-            for line in (
-                line_from_fields(json.loads(str(row["fields"])))
-                for row in rows
             )
-        }
-        for noted in self._noted("line"):
-            if isinstance(noted, Line):
-                found[noted.id] = noted
-        return sorted(
-            (
-                line
-                for line in found.values()
-                if session_id is None or line.session_id == session_id
-            ),
-            key=lambda line: line.started_at,
-        )
-
-    async def find_processes(
-        self, session_id: str | None = None
-    ) -> list[Process]:
-        rows = await self._query("kind", ("process",))
-        found = {
-            record.pid: record
-            for record in (
-                process_from_fields(json.loads(str(row["fields"])))
-                for row in rows
-            )
-        }
-        for noted in self._noted("process"):
-            if isinstance(noted, Process):
-                found[noted.pid] = noted
-        return sorted(
-            (
-                record
-                for record in found.values()
-                if session_id is None or record.session_id == session_id
-            ),
-            key=lambda record: record.pid,
-        )
+        await self._batch(statements)
 
     async def clear(self) -> None:
         await self._flush()

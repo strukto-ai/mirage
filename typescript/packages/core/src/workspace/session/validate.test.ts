@@ -200,9 +200,12 @@ describe('a workspace checks command trees against its grammars', () => {
       },
     )
     try {
+      const mount = ws.mount('/data')
       expect(() => {
-        ws.mount('/data').registerCommands([prog()])
+        mount.registerCommands([...answering(), prog()])
       }).toThrow('no subcommand walk')
+      expect(mount.resolveCommand('tool')).toBeNull()
+      expect(mount.specFor('tool')).toBeNull()
       const ran = await ws.shell('cd /data && prog run')
       expect(ran.exitCode).toBe(127)
     } finally {

@@ -38,14 +38,14 @@ export class ByteSpool {
   closed = false
   private memory: Uint8Array[] = []
   private store: SpoolStore | null = null
-  private lost: unknown = undefined
+  private lost: { cause: unknown } | null = null
   private pendingSize = 0
   private stored = 0
   private holders = 0
   private closing = false
   private cache: Uint8Array = new Uint8Array()
   private cacheOffset = 0
-  private turn: Promise<unknown> = Promise.resolve()
+  private turn: Promise<void> = Promise.resolve()
 
   constructor(
     readonly memoryLimit = MEMORY_LIMIT,
@@ -57,6 +57,11 @@ export class ByteSpool {
     if (!Number.isSafeInteger(bufferSize) || bufferSize <= 0) {
       throw new RangeError('spool buffer size must be positive')
     }
+  }
+
+  /** Whether every byte must stay in memory on this host. */
+  get memoryOnly(): boolean {
+    return this.store === null && factory === null
   }
 
   /** Run `fn` once every call before it has settled, as Python's lock holds them. */
@@ -75,7 +80,7 @@ export class ByteSpool {
       try {
         await this.appendNow(data)
       } catch (error) {
-        this.lost = error
+        this.lost = { cause: error }
         throw error
       }
     })
@@ -105,7 +110,7 @@ export class ByteSpool {
           }
         }
       } catch (error) {
-        this.lost = error
+        this.lost = { cause: error }
         throw error
       }
     })
@@ -113,8 +118,8 @@ export class ByteSpool {
 
   private usable(): void {
     if (this.closed) throw new Error('spool is closed')
-    if (this.lost !== undefined) {
-      throw Object.assign(new Error('spool lost a write', { cause: this.lost }), { code: 'EIO' })
+    if (this.lost !== null) {
+      throw Object.assign(new Error('spool lost a write', this.lost), { code: 'EIO' })
     }
   }
 
@@ -122,7 +127,7 @@ export class ByteSpool {
     this.cache = new Uint8Array()
     // With no store to spill to, the spool holds every byte in memory, which
     // the workspace's max_memory bounds as it does any object a command builds.
-    if (this.store === null && factory === null) checkMemory(this.size + data.length)
+    if (this.memoryOnly) checkMemory(this.size + data.length)
     if (this.store === null && this.size + data.length > this.memoryLimit && factory !== null) {
       this.store = await factory()
       for (const part of this.memory) {
@@ -131,6 +136,13 @@ export class ByteSpool {
       }
       this.memory = []
       this.pendingSize = 0
+    }
+    if (this.store !== null && this.pendingSize === 0 && data.length >= this.bufferSize) {
+      // A full batch can go straight to scratch without staging and joining blocks.
+      await this.store.write(this.stored, data)
+      this.stored += data.length
+      this.size += data.length
+      return
     }
     let offset = 0
     while (offset < data.length) {
@@ -197,11 +209,9 @@ export class ByteSpool {
       await this.flush()
       if (size > CHUNK_SIZE) return this.store.read(offset, size)
       if (!(this.cacheOffset <= offset && offset + size <= this.cacheOffset + this.cache.length)) {
-        this.cacheOffset = Math.floor(offset / IO_BUFFER_SIZE) * IO_BUFFER_SIZE
-        this.cache = await this.store.read(
-          this.cacheOffset,
-          Math.max(IO_BUFFER_SIZE, offset + size - this.cacheOffset),
-        )
+        const base = Math.floor(offset / IO_BUFFER_SIZE) * IO_BUFFER_SIZE
+        this.cache = await this.store.read(base, Math.max(IO_BUFFER_SIZE, offset + size - base))
+        this.cacheOffset = base
       }
       const start = offset - this.cacheOffset
       return this.cache.slice(start, start + size)

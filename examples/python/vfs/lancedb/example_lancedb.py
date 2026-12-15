@@ -19,7 +19,6 @@ from build_table import build_table
 
 from mirage import MountMode, Workspace
 from mirage.commands.cli.builtin.search import SEARCH
-from mirage.types import PathSpec
 from mirage.vfs.lancedb import LanceDBConfig, LanceDBVFS
 
 
@@ -59,25 +58,6 @@ async def main() -> None:
     print("\n=== stat /fashion/Men/Shoes/White/3.jpg (raw image bytes) ===")
     r = await ws.shell("stat -c '%s' /fashion/Men/Shoes/White/3.jpg")
     print(f"  image size: {(await r.stdout_str()).strip()} bytes")
-
-    # chmod/chown/touch never hit the LanceDB API: attrs land in the
-    # workspace namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print("=== metadata overlay on /fashion/Men/Shoes/White/3.md ===")
-    meta_res = await ws.shell(
-        'chmod 640 "/fashion/Men/Shoes/White/3.md"'
-        ' && chown 500:nogroup "/fashion/Men/Shoes/White/3.md"'
-        ' && touch -t 202601021530 "/fashion/Men/Shoes/White/3.md"'
-    )
-    print(f"  chmod/chown/touch exit={meta_res.exit_code}")
-    meta_st, _ = await ws.dispatch(
-        "stat", PathSpec.from_str_path("/fashion/Men/Shoes/White/3.md")
-    )
-    meta_mode = oct(meta_st.mode)[2:] if meta_st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={meta_mode} uid={meta_st.uid} "
-        f"gid={meta_st.gid} mtime={meta_st.modified}"
-    )
 
     await show(ws, 'search "white running sneakers" /fashion')
 

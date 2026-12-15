@@ -16,18 +16,17 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Channel } from '../shell/console/index.ts'
+import { onLog } from '../test-utils.ts'
 import { PathSpec } from '../types.ts'
+import { Channel } from '../shell/console/index.ts'
 import { type Clock, ManualClock } from '../utils/clock.ts'
 import type { SqlDriver } from '../vfs/sql/types.ts'
 import { fileDriver } from '../../tests/workspace/fixtures/sqlite_driver.ts'
-import { HISTORY_MAX_RECORDS, HISTORY_SECONDS } from './constants.ts'
+import { lineOf, persistentStoreCases, processOf } from '../../tests/fixtures/execution_store.ts'
+import { HISTORY_SECONDS } from './constants.ts'
 import type { JobHandle, JobRunner } from './job/handle.ts'
 import { JobTable } from './job/table.ts'
-import type { Line } from './line/types.ts'
-import type { Process } from './process/types.ts'
 import { SqlExecutionStore } from './sql.ts'
-import { LineId, MachineName, ProcessId } from './types.ts'
 
 const enc = new TextEncoder()
 
@@ -39,20 +38,6 @@ function pending(abort: AbortController): JobRunner {
         reject(new DOMException('aborted', 'AbortError'))
       })
     })
-}
-
-function lineOf(n: number, endedAt: number | null = null): Line {
-  return {
-    id: new LineId(`line_${String(n)}`),
-    sessionId: 's',
-    command: `echo ${String(n)}`,
-    startedAt: n,
-    state: endedAt === null ? 'running' : 'exited',
-    endedAt,
-    exit: endedAt === null ? null : 0,
-    signal: null,
-    error: null,
-  }
 }
 
 describe('SqlExecutionStore', () => {
@@ -69,6 +54,15 @@ describe('SqlExecutionStore', () => {
     return store
   }
 
+  async function openPair() {
+    const writer = open()
+    const reader = open()
+    const driver = drivers[0]
+    if (driver === undefined) throw new Error('missing writer driver')
+    await writer.load('s')
+    return { writer, reader, driver }
+  }
+
   afterEach(async () => {
     for (const store of opened.splice(0)) await store.close()
     for (const driver of drivers.splice(0)) await driver.close()
@@ -76,20 +70,7 @@ describe('SqlExecutionStore', () => {
     dir = ''
   })
 
-  it('writes a list under its generation', async () => {
-    const store = open()
-    expect(await store.load('s')).toBeNull()
-    expect(await store.casSet('s', { next: 2, generation: 1 }, 0)).toBe(true)
-    expect(await store.casSet('s', { next: 3, generation: 1 }, 0)).toBe(false)
-    expect(await store.load('s')).toEqual({ next: 2, generation: 1 })
-    expect(await store.sessions()).toEqual(['s'])
-    expect(await store.casSet('s', { next: 3, generation: 2 }, 1)).toBe(true)
-    expect(await store.casSet('s', { next: 4, generation: 3 }, 1)).toBe(false)
-    expect(await store.delete('s', 0)).toBe(false)
-    expect(await store.delete('s', 2)).toBe(true)
-    expect(await store.load('s')).toBeNull()
-    expect(await store.delete('s', 0)).toBe(true)
-  })
+  persistentStoreCases(open, PathSpec.fromStrPath('/m'))
 
   // A console is one stream every store on the database reaches by name; a
   // reader waiting on another store wakes once a chunk or the ending lands,
@@ -179,53 +160,91 @@ describe('SqlExecutionStore', () => {
     await a.close()
   })
 
-  // A record noted on one store reaches every store on the database once it
-  // is written, the newest of each winning, with every field it was noted
-  // with; ended ones are kept to the history.
-  it('brings noted records to every store and keeps the history', async () => {
-    const a = open()
-    const b = open()
-    const process: Process = {
-      id: new ProcessId('w', 7),
-      sessionId: 's',
-      line: new LineId('line_1'),
-      parent: 3,
-      group: 3,
-      command: 'sleep 30',
-      cwd: PathSpec.fromStrPath('/m'),
-      machine: new MachineName('docker', 'tools'),
-      startedAt: 1.5,
-      program: true,
-      machinePid: { pid: 4242, started: 1.25, exited: null },
-      state: 'stopping',
-      endedAt: null,
-      exit: null,
-      signal: null,
-      error: null,
-      ancestors: [1, 3],
-      machineInstance: 'tools-1',
-      stdin: 2,
-      fd: { 63: 4 },
-      argv: [5],
+  it('lists updates that commit on either side of the database read', async () => {
+    const { writer, reader, driver } = await openPair()
+    const query = driver.query.bind(driver)
+    const first = lineOf(1, 3)
+    const second = lineOf(2, 4)
+    vi.spyOn(driver, 'query').mockImplementationOnce(async (sql, params) => {
+      writer.note(first)
+      await vi.waitFor(async () => {
+        expect(await reader.getLine(first.id)).toEqual(first)
+      })
+      const rows = await query(sql, params)
+      writer.note(second)
+      await vi.waitFor(async () => {
+        expect(await reader.getLine(second.id)).toEqual(second)
+      })
+      return rows
+    })
+    writer.note(lineOf(1))
+    writer.note(lineOf(2))
+    expect(await writer.findLines()).toEqual([first, second])
+  })
+
+  it.each(['line', 'process'])('drops %s records pruned during a listing', async (kind) => {
+    const { writer, reader, driver } = await openPair()
+    const query = driver.query.bind(driver)
+    const make = kind === 'line' ? lineOf : processOf.bind(null, PathSpec.fromStrPath('/m'))
+    const find = (store: SqlExecutionStore) =>
+      kind === 'line' ? store.findLines() : store.findProcesses()
+    const expired = make(1, 1)
+    writer.note(expired)
+    await vi.waitFor(async () => {
+      expect(await find(reader)).toEqual([expired])
+    })
+    const late = make(2, 2)
+    const retained = make(3, HISTORY_SECONDS + 3)
+    const pending = make(4)
+    vi.spyOn(driver, 'query').mockImplementationOnce(async (sql, params) => {
+      const rows = await query(sql, params)
+      writer.note(late)
+      await vi.waitFor(async () => {
+        expect(await find(reader)).toEqual([expired, late])
+      })
+      writer.note(retained)
+      await vi.waitFor(async () => {
+        expect(await find(reader)).toEqual([retained])
+      })
+      writer.note(pending)
+      return rows
+    })
+    expect(await find(writer)).toEqual([retained, pending])
+  })
+
+  it('keeps the newest local update when the preceding batch fails', async () => {
+    const { writer, reader, driver } = await openPair()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const writes = vi.spyOn(driver, 'batch').mockImplementationOnce(async () => {
+      await gate
+      throw new Error('sensitive backend detail')
+    })
+    const first = lineOf(1)
+    const last = lineOf(1, 3)
+    const messages: [string, unknown][] = []
+    const stop = onLog('mirage.execution.buffered', 'debug', (message, error) =>
+      messages.push([message, error]),
+    )
+    try {
+      writer.note(first)
+      await vi.waitFor(() => {
+        expect(writes).toHaveBeenCalledOnce()
+      })
+      expect(await writer.getLine(first.id)).toEqual(first)
+      writer.note(lineOf(1, 2))
+      writer.note(last)
+      expect(await writer.findLines()).toEqual([last])
+    } finally {
+      release()
+      await writer.close()
+      stop()
     }
-    a.note(process)
-    a.note(lineOf(0))
-    for (let n = 1; n < HISTORY_MAX_RECORDS + 3; n++) a.note(lineOf(n, n))
-    const newest = `line_${String(HISTORY_MAX_RECORDS + 2)}`
-    await vi.waitFor(async () => {
-      expect((await b.findLines()).map((r) => r.id.value)).toContain(newest)
-    })
-    expect(await b.getProcess(new ProcessId('w', 7))).toEqual(process)
-    let kept = (await b.findLines()).map((r) => r.id.value)
-    expect(kept).toHaveLength(HISTORY_MAX_RECORDS + 1)
-    expect(kept.slice(0, 2)).toEqual(['line_0', 'line_3'])
-    a.note(lineOf(5000, HISTORY_SECONDS + 1000.5))
-    await vi.waitFor(async () => {
-      expect((await b.findLines()).map((r) => r.id.value)).toContain('line_5000')
-    })
-    kept = (await b.findLines()).map((r) => r.id.value)
-    expect(kept.slice(0, 3)).toEqual(['line_0', 'line_1001', 'line_1002'])
-    expect(kept).toHaveLength(28)
+    expect(writes).toHaveBeenCalledTimes(2)
+    expect(await reader.getLine(first.id)).toEqual(last)
+    expect(messages).toEqual([['execution records not written', undefined]])
   })
 
   it('clears its lists, consoles, records and the lease', async () => {

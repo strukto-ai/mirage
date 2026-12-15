@@ -2,10 +2,15 @@ import asyncio
 
 import pytest
 
+from mirage import LineExecutorMixin, Runtime, Workspace
 from mirage.commands.builtin.generic.wc import wc
 from mirage.commands.builtin.utils.limit import run_with_timeout
 from mirage.errors.types import CommandTimeoutError
 from mirage.io.async_line_iterator import AsyncLineIterator
+from mirage.io.cooperative import chunks
+from mirage.types import MountMode
+from mirage.utils.abort import MirageAbortError, run_cancellable
+from mirage.vfs.ram import RAMVFS
 
 
 @pytest.mark.asyncio
@@ -48,8 +53,6 @@ async def test_readline_allows_timer_progress():
 
 @pytest.mark.asyncio
 async def test_empty_chunks_allow_timer_progress():
-    from mirage.io.cooperative import chunks
-
     fired = asyncio.Event()
     produced = 0
 
@@ -72,8 +75,6 @@ async def test_empty_chunks_allow_timer_progress():
 
 @pytest.mark.asyncio
 async def test_caller_cancel_joins_producer():
-    from mirage.utils.abort import MirageAbortError, run_cancellable
-
     closed = False
     cancel = asyncio.Event()
 
@@ -119,8 +120,6 @@ async def test_wc_keeps_utf8_and_word_state_across_chunks():
 
 @pytest.mark.asyncio
 async def test_delimiter_spanning_chunk_boundary():
-    from mirage.io.async_line_iterator import AsyncLineIterator
-
     async def source():
         yield b"abc\r"
         yield b"\ndef"
@@ -132,8 +131,6 @@ async def test_delimiter_spanning_chunk_boundary():
 
 @pytest.mark.asyncio
 async def test_cancelled_read_chars_closes_source():
-    from mirage.io.async_line_iterator import AsyncLineIterator
-
     closed = False
 
     async def source():
@@ -149,12 +146,13 @@ async def test_cancelled_read_chars_closes_source():
     assert closed
 
 
+async def _assert_cancelled(ws: Workspace) -> None:
+    results = [e for e in await ws.observer.events() if e["type"] == "result"]
+    assert results[-1]["exit_code"] == 130
+
+
 @pytest.mark.asyncio
 async def test_aborted_execution_records_failure():
-    from mirage import Workspace
-    from mirage.utils.abort import MirageAbortError
-    from mirage.vfs.ram import RAMVFS
-
     ws = Workspace({"/data": RAMVFS()})
     cancel = asyncio.Event()
 
@@ -172,10 +170,7 @@ async def test_aborted_execution_records_failure():
             await ws.shell("wc -l", stdin=source(), cancel=cancel)
         events = await ws.observer.command_events()
         assert len(events) == 2
-        results = [
-            e for e in await ws.observer.events() if e["type"] == "result"
-        ]
-        assert results[-1]["exit_code"] == 130
+        await _assert_cancelled(ws)
         assert session.last_exit_code == 1
     finally:
         await ws.close()
@@ -183,10 +178,6 @@ async def test_aborted_execution_records_failure():
 
 @pytest.mark.asyncio
 async def test_cancel_during_cache_fill_aborts():
-    from mirage import Workspace
-    from mirage.utils.abort import MirageAbortError
-    from mirage.vfs.ram import RAMVFS
-
     ws = Workspace({"/data": RAMVFS()})
     cancel = asyncio.Event()
 
@@ -207,10 +198,7 @@ async def test_cancel_during_cache_fill_aborts():
         session = ws.get_session(ws.default_session_id)
         with pytest.raises(MirageAbortError):
             await ws.shell("echo hi", cancel=cancel)
-        results = [
-            e for e in await ws.observer.events() if e["type"] == "result"
-        ]
-        assert results[-1]["exit_code"] == 130
+        await _assert_cancelled(ws)
         assert session.last_exit_code == 1
     finally:
         await ws.close()
@@ -218,11 +206,6 @@ async def test_cancel_during_cache_fill_aborts():
 
 @pytest.mark.asyncio
 async def test_cancel_reaches_a_whole_line_runtime():
-    from mirage import LineExecutorMixin, Runtime, Workspace
-    from mirage.types import MountMode
-    from mirage.utils.abort import MirageAbortError
-    from mirage.vfs.ram import RAMVFS
-
     class Hanging(Runtime, LineExecutorMixin):
         name = "hanging"
         captures = ("hangcmd",)
@@ -236,9 +219,6 @@ async def test_cancel_reaches_a_whole_line_runtime():
     try:
         with pytest.raises(MirageAbortError):
             await ws.shell("hangcmd now", cancel=cancel)
-        results = [
-            e for e in await ws.observer.events() if e["type"] == "result"
-        ]
-        assert results[-1]["exit_code"] == 130
+        await _assert_cancelled(ws)
     finally:
         await ws.close()

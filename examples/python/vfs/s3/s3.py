@@ -19,33 +19,34 @@ import os
 import sys
 import tempfile
 import uuid
+from contextlib import AsyncExitStack
+from pathlib import Path
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.cache.file.config import CacheConfig
-from mirage.types import DriftPolicy, PathSpec
+from mirage.types import DriftPolicy
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.s3 import S3VFS, S3Config
 from mirage.workspace.snapshot import ContentDriftError
 
 load_dotenv(".env.development")
 
-config = S3Config(
-    bucket=os.environ["AWS_S3_BUCKET"],
-    region=os.environ.get("AWS_DEFAULT_REGION", "us-east-1"),
-    aws_access_key_id=os.environ["AWS_ACCESS_KEY_ID"],
-    aws_secret_access_key=os.environ["AWS_SECRET_ACCESS_KEY"],
-)
 
-deep_config = S3Config(
-    bucket=os.environ["AWS_S3_BUCKET"],
-    region=os.environ.get("AWS_DEFAULT_REGION", "us-east-1"),
-    aws_access_key_id=os.environ["AWS_ACCESS_KEY_ID"],
-    aws_secret_access_key=os.environ["AWS_SECRET_ACCESS_KEY"],
-    key_prefix="subdata/subsubdata/",
-)
+def build_config(key_prefix: str | None = None) -> S3Config:
+    return S3Config(
+        bucket=os.environ["AWS_S3_BUCKET"],
+        region=os.environ.get("AWS_DEFAULT_REGION", "us-east-1"),
+        aws_access_key_id=SecretStr(os.environ["AWS_ACCESS_KEY_ID"]),
+        aws_secret_access_key=SecretStr(os.environ["AWS_SECRET_ACCESS_KEY"]),
+        key_prefix=key_prefix,
+    )
 
+
+config = build_config()
+deep_config = build_config("subdata/subsubdata/")
 backend = S3VFS(config)
 deep_backend = S3VFS(deep_config)
 ws = Workspace(
@@ -75,7 +76,7 @@ async def run(cmd: str, label: str | None = None) -> str:
     return out
 
 
-async def main():
+async def key_prefix_mount() -> None:
     # ── key_prefix mount: multi-segment subpath scoping ──
     # Mounts the same bucket twice: /s3/ unscoped, /deep/ scoped to
     # subdata/subsubdata/. Every operation against /deep/X resolves
@@ -170,6 +171,8 @@ async def main():
     print(f"  config.key_prefix = {state['config'].get('key_prefix')!r}")
     print(f"  access key        = {state['config']['aws_access_key_id']}")
 
+
+async def execution() -> None:
     # ── root listing (tests stat on directory prefixes) ──
     print("\n=== ROOT LISTING ===\n")
 
@@ -332,6 +335,8 @@ async def main():
     print(f"  Files: {lines}")
     print(f"  Stats: {ops_summary()}")
 
+
+async def jq_queries() -> None:
     # ── jq: structured JSON queries ──
     print("\n=== JQ QUERIES ===\n")
 
@@ -406,6 +411,8 @@ async def main():
     result = await ws.shell("cat /s3/data/example.json | jq .metadata.version")
     print(f"  Version: {(await result.stdout_str()).strip()}")
 
+
+async def session_and_history() -> None:
     # ── session: cd + export ──
     print("\n=== SESSION: cd + export ===\n")
 
@@ -451,6 +458,8 @@ async def main():
     for e in events[-3:]:
         print(json.dumps(e, separators=(",", ":")))
 
+
+async def background_jobs() -> None:
     # ── background jobs: & operator ──
     print("\n=== BACKGROUND JOBS ===\n")
 
@@ -520,6 +529,8 @@ async def main():
     for e in bg_entries[-4:]:
         print(f"    {e['command'][:60]}  exit={exits.get(e['id'], 'running')}")
 
+
+async def glob_and_bash_history() -> None:
     # ── glob expansion ──
     print("\n=== GLOB EXPANSION ===\n")
 
@@ -551,6 +562,8 @@ async def main():
     for line in (await result.stdout_str()).strip().splitlines():
         print(f"  {line[:120]}")
 
+
+async def cross_mount_move() -> None:
     # ── cross-mount mv: RAM → S3 (with cleanup) ──────────────────────
     # Builds a fresh workspace with RAM at /local/ and S3 at /s3/ in
     # WRITE mode. Creates a unique a.txt in RAM via tee, mvs it to S3,
@@ -564,7 +577,7 @@ async def main():
         },
         mode=MountMode.WRITE,
     )
-    remote = f"/s3/_mv_test/{uuid.uuid4().hex[:8]}_a.txt"
+    remote = f"/s3/mv-test-{uuid.uuid4().hex}.txt"
     payload = "hello from RAM\n"
     print(f"  target: {remote}")
     try:
@@ -598,31 +611,36 @@ async def main():
             f" {remote}"
         )
         print(f"  chmod/chown/touch exit={r.exit_code}")
-        st, _ = await mv_ws.dispatch("stat", PathSpec.from_str_path(remote))
+        st = await mv_ws.vfs.stat(remote)
         st_mode = oct(st.mode)[2:] if st.mode is not None else "-"
         print(
             f"  dispatch stat: mode={st_mode} uid={st.uid} "
             f"gid={st.gid} mtime={st.modified}"
         )
     finally:
-        r = await mv_ws.shell(f"rm {remote}")
-        print(f"  cleanup rm exit={r.exit_code}")
-        r = await mv_ws.shell(f"cat {remote}")
-        print(f"  S3 read after rm: exit={r.exit_code} (expect non-zero)")
+        try:
+            r = await mv_ws.shell(f"rm {remote}")
+            print(f"  cleanup rm exit={r.exit_code}")
+            r = await mv_ws.shell(f"cat {remote}")
+            print(f"  S3 read after rm: exit={r.exit_code} (expect non-zero)")
+        finally:
+            await mv_ws.close()
 
+
+async def persistence() -> None:
     # ── persistence: save / load / copy / deepcopy ──────────────────
-    # S3 with inline creds has redacted config at save time; caller must
-    # re-supply a fresh S3VFS via mounts={...}.
+    # Credentials are redacted in snapshots. The original workspace
+    # owns the authenticated mounts and closes them after the replay.
     print("\n=== PERSISTENCE ===\n")
-    with tempfile.NamedTemporaryFile(suffix=".tar", delete=False) as f:
-        snap = f.name
-    try:
+    async with AsyncExitStack() as cleanup:
+        tmp = cleanup.enter_context(tempfile.TemporaryDirectory())
+        snap = os.path.join(tmp, "snapshot.tar")
         await ws.snapshot(snap)
         size = os.path.getsize(snap)
         print(f"  saved → {snap} ({size} bytes)")
 
         # Verify creds are NOT in the raw tar bytes
-        raw = open(snap, "rb").read()
+        raw = Path(snap).read_bytes()
         leaked = config.aws_access_key_id and (
             config.aws_access_key_id.get_secret_value().encode() in raw
         )
@@ -634,27 +652,25 @@ async def main():
 
         # Loading without mounts= must fail fast
         try:
-            await Workspace.load(snap)
+            unexpected = await Workspace.load(snap)
+            cleanup.push_async_callback(unexpected.close)
             print("  ✗ load() should have raised without mounts=")
         except ValueError as e:
             print(
                 f"  ✓ load() w/o mounts raises: {str(e).splitlines()[0][:70]}…"
             )
 
-        # Load with fresh creds (both mounts were redacted)
         loaded = await Workspace.load(
-            snap,
-            mounts={
-                "/s3/": S3VFS(config),
-                "/deep/": S3VFS(deep_config),
-            },
+            snap, mounts={"/s3/": backend, "/deep/": deep_backend}
         )
+        cleanup.push_async_callback(loaded.close)
         r = await loaded.shell("ls /s3/")
         print(f"  loaded ws ls /s3/: {(await r.stdout_str()).strip()[:60]}…")
 
         # copy(): in-process, reuses the same S3VFS; both copies
         # see the same bucket
         cp = await ws.copy()
+        cleanup.push_async_callback(cp.close)
         print(f"  copy() mounts: {[m.prefix for m in cp.mounts()]}")
 
         for op_name, op in (
@@ -666,9 +682,9 @@ async def main():
                 print(f"  ✗ {op_name} should have raised")
             except NotImplementedError as e:
                 print(f"  ✓ {op_name} raises: {str(e)[:60]}…")
-    finally:
-        os.unlink(snap)
 
+
+async def drift_and_pin() -> None:
     print("\n=== DRIFT + VERSION PIN ===\n")
     print("  requires bucket versioning enabled:")
     print(
@@ -676,12 +692,13 @@ async def main():
         "--versioning-configuration Status=Enabled\n"
     )
     probe = f"/s3/drift-probe-{uuid.uuid4().hex[:8]}.txt"
-    drift_ws = Workspace(
-        {"/s3/": (S3VFS(config), MountMode.WRITE)}, mode=MountMode.WRITE
-    )
-    with tempfile.NamedTemporaryFile(suffix=".tar", delete=False) as f:
-        drift_snap = f.name
-    try:
+    drift_backend = S3VFS(config)
+    drift_ws = Workspace({"/s3/": drift_backend}, mode=MountMode.WRITE)
+    async with AsyncExitStack() as cleanup:
+        cleanup.push_async_callback(drift_ws.close)
+        tmp = cleanup.enter_context(tempfile.TemporaryDirectory())
+        drift_snap = os.path.join(tmp, "drift.tar")
+        cleanup.push_async_callback(remove_probe, drift_ws, probe)
         await drift_ws.shell(f'echo "original" | tee {probe}')
         await drift_ws.shell(f"cat {probe}")
         s = await drift_ws.stat(probe)
@@ -702,10 +719,11 @@ async def main():
 
         loaded = await Workspace.load(
             drift_snap,
-            mounts={"/s3/": S3VFS(config)},
+            mounts={"/s3/": drift_backend},
             drift_policy=DriftPolicy.STRICT,
         )
-        await loaded._cache.remove(probe)
+        cleanup.push_async_callback(loaded.close)
+        await loaded.cache.remove(probe)
         try:
             r = await loaded.shell(f"cat {probe}")
             served = (await r.stdout_str()).strip()
@@ -722,14 +740,28 @@ async def main():
             print(
                 f"  STRICT load raised ContentDriftError as expected: {e.path}"
             )
+
+
+async def remove_probe(drift_ws: Workspace, probe: str) -> None:
+    result = await drift_ws.shell(f"rm {probe}")
+    if result.exit_code:
+        print(await result.stderr_str(), file=sys.stderr)
+
+
+async def main() -> None:
+    try:
+        await key_prefix_mount()
+        await execution()
+        await jq_queries()
+        await session_and_history()
+        await background_jobs()
+        await glob_and_bash_history()
+        await cross_mount_move()
+        await persistence()
+        await drift_and_pin()
     finally:
-        try:
-            await drift_ws.shell(f"rm {probe}")
-        except Exception as exc:
-            print(f"  cleanup: rm {probe} failed: {exc}", file=sys.stderr)
-        if os.path.exists(drift_snap):
-            os.unlink(drift_snap)
-    await ws.close()
+        await ws.close()
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())

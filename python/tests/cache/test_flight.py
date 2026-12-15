@@ -13,11 +13,15 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import gc
+import weakref
 from collections.abc import AsyncIterator
 
 import pytest
 
 from mirage.cache.flight import StreamFlight
+from mirage.io.cooperative import CHUNK_SIZE
+from mirage.io.spool import MEMORY_LIMIT, ByteSpool
 
 
 class _Source:
@@ -57,39 +61,126 @@ async def _drain(stream: AsyncIterator[bytes]) -> bytes:
 
 
 @pytest.mark.asyncio
-async def test_a_late_reader_replays_what_is_buffered_and_the_file_is_kept():
-    source = _Source(b"a", b"b")
-    flight, kept, left = _flight(source)
+async def test_a_late_reader_replays_what_is_buffered_and_the_file_is_kept() -> (
+    None
+):
+    block = b"a" * CHUNK_SIZE
+    source = _Source(b"", block, b"b")
+    flight, kept, left = _flight(source, budget=CHUNK_SIZE + 1)
     first = flight.reader()
     source.gates[0].set()
-    assert await anext(first) == b"a"
-    late = asyncio.create_task(_drain(flight.reader()))
+    assert await anext(first) == b""
     source.gates[1].set()
+    assert await anext(first) == block
+    late = asyncio.create_task(_drain(flight.reader()))
+    source.gates[2].set()
     assert await anext(first) == b"b"
     assert await _drain(first) == b""
-    assert await late == b"ab"
-    assert kept == [b"ab"]
+    assert await late == block + b"b"
+    assert kept == [block + b"b"]
     assert left
     assert not flight.joinable
 
 
 @pytest.mark.asyncio
-async def test_past_the_budget_it_takes_no_reader_and_keeps_nothing():
-    chunks = [bytes([c]) * 2 for c in b"abcdefgh"]
+async def test_past_the_budget_it_takes_no_reader_and_keeps_nothing() -> None:
+    chunks = [bytes([c]) * (MEMORY_LIMIT // 2 + 1) for c in b"abcdefgh"]
     source = _Source(*chunks)
-    flight, kept, left = _flight(source, budget=3)
+    flight, kept, left = _flight(source, budget=MEMORY_LIMIT)
     fast, slow = flight.reader(), flight.reader()
     for gate in source.gates:
         gate.set()
     assert await _drain(fast) == b"".join(chunks)
+    spools = [spool for _, spool in flight._replay]
+    assert 0 < len(spools) <= 2
+    assert any(spool.size > spool.memory_limit for spool in spools)
     assert await _drain(slow) == b"".join(chunks)
+    assert all(spool.closed for spool in spools)
     assert kept == []
     assert left
     assert not flight.joinable
 
 
 @pytest.mark.asyncio
-async def test_the_last_reader_leaving_closes_the_source_and_keeps_nothing():
+async def test_replay_retires_segments_while_both_readers_advance() -> None:
+    size = MEMORY_LIMIT + 1
+    chunks = [bytes([c]) * size for c in b"abcdef"]
+    source = _Source(*chunks)
+    flight, _, _ = _flight(source, budget=0)
+    fast, slow = flight.reader(), flight.reader()
+    received = bytearray()
+    for i, chunk in enumerate(chunks):
+        retired = flight._replay[0][1] if i >= 3 else None
+        source.gates[i].set()
+        assert await anext(fast) == chunk
+        if retired is not None:
+            assert retired.closed and not source.closed
+        assert sum(s.size for _, s in flight._replay) <= 2 * size
+        while len(received) < (i - 1) * size:
+            received.extend(await anext(slow))
+    assert await _drain(fast) == b""
+    received.extend(await _drain(slow))
+    assert received == b"".join(chunks)
+
+
+@pytest.mark.asyncio
+async def test_last_reader_cancellation_does_not_wait_for_replay_write(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started, resume = asyncio.Event(), asyncio.Event()
+    append = ByteSpool.append
+
+    async def blocked(spool: ByteSpool, data: bytes) -> None:
+        started.set()
+        await resume.wait()
+        await append(spool, data)
+
+    monkeypatch.setattr(ByteSpool, "append", blocked)
+    source = _Source(b"a" * (MEMORY_LIMIT + 1), b"b")
+    flight, _, _ = _flight(source, budget=0)
+    fast, slow = flight.reader(), flight.reader()
+    for gate in source.gates:
+        gate.set()
+    await anext(fast)
+    read = asyncio.create_task(anext(fast))
+    await started.wait()
+    spool = flight._replay[0][1]
+    await slow.aclose()
+    read.cancel()
+    try:
+        done, _ = await asyncio.wait([read], timeout=2)
+        assert read in done and read.cancelled()
+        assert not spool.closed
+    finally:
+        resume.set()
+        await asyncio.wait([flight._pump, read])
+    assert source.closed and spool.closed
+
+
+@pytest.mark.asyncio
+async def test_a_closed_reader_releases_the_flight_even_before_a_pull() -> (
+    None
+):
+    source = _Source(b"ab", b"cd")
+    flight, kept, _ = _flight(source)
+    first, idle = flight.reader(), flight.reader()
+    await idle.aclose()
+    for gate in source.gates:
+        gate.set()
+    assert await _drain(first) == b"abcd"
+    assert kept == [b"abcd"]
+    ref = weakref.ref(flight)
+    del flight
+    gc.collect()
+    assert ref() is None
+    assert await anext(first, None) is None
+    assert await anext(idle, None) is None
+
+
+@pytest.mark.asyncio
+async def test_the_last_reader_leaving_closes_the_source_and_keeps_nothing() -> (
+    None
+):
     source = _Source(b"a", b"b")
     flight, kept, left = _flight(source)
     stream = flight.reader()

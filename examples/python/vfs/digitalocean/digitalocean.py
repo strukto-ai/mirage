@@ -16,9 +16,9 @@ import asyncio
 import os
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
-from mirage.types import PathSpec
 from mirage.vfs.digitalocean import DigitalOceanConfig, DigitalOceanVFS
 
 load_dotenv(".env.development")
@@ -26,48 +26,26 @@ load_dotenv(".env.development")
 config = DigitalOceanConfig(
     bucket=os.environ["DO_SPACE"],
     region=os.environ["DO_REGION"],  # e.g. nyc3
-    access_key_id=os.environ["DO_ACCESS_KEY_ID"],
-    secret_access_key=os.environ["DO_SECRET_ACCESS_KEY"],
+    access_key_id=SecretStr(os.environ["DO_ACCESS_KEY_ID"]),
+    secret_access_key=SecretStr(os.environ["DO_SECRET_ACCESS_KEY"]),
 )
-vfs = DigitalOceanVFS(config)
-ws = Workspace({"/do/": vfs}, mode=MountMode.READ)
 
 
-def ops_summary() -> str:
-    records = ws.vfs.records
-    return f"{len(records)} ops, {sum(r.bytes for r in records)} bytes"
+async def main() -> None:
+    vfs = DigitalOceanVFS(config)
+    ws = Workspace({"/do/": vfs}, mode=MountMode.READ)
+    try:
+        print(
+            f"=== DigitalOcean Spaces at {config.resolved_endpoint_url()} ==="
+        )
 
+        r = await ws.shell("ls /do/")
+        print("ls /do/:\n" + await r.stdout_str())
 
-async def main():
-    print(f"=== DigitalOcean Spaces at {config.resolved_endpoint_url()} ===")
-
-    r = await ws.shell("ls /do/")
-    print("ls /do/:\n" + await r.stdout_str())
-
-    r = await ws.shell("find /do/ -name '*.json' | head -n 5")
-    print("find *.json:\n" + await r.stdout_str())
-
-    print(f"\nStats: {ops_summary()}")
-
-    # chmod/chown/touch never hit the Spaces API: attrs land in the
-    # workspace namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print("=== metadata overlay on /do/data/example.jsonl ===")
-    meta_res = await ws.shell(
-        'chmod 640 "/do/data/example.jsonl"'
-        ' && chown 500:nogroup "/do/data/example.jsonl"'
-        ' && touch -t 202601021530 "/do/data/example.jsonl"'
-    )
-    print(f"  chmod/chown/touch exit={meta_res.exit_code}")
-    meta_st, _ = await ws.dispatch(
-        "stat", PathSpec.from_str_path("/do/data/example.jsonl")
-    )
-    meta_mode = oct(meta_st.mode)[2:] if meta_st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={meta_mode} uid={meta_st.uid} "
-        f"gid={meta_st.gid} mtime={meta_st.modified}"
-    )
-    await ws.close()
+        r = await ws.shell("find /do/ -name '*.json' | head -n 5")
+        print("find *.json:\n" + await r.stdout_str())
+    finally:
+        await ws.close()
 
 
 if __name__ == "__main__":

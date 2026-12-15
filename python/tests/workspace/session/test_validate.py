@@ -166,8 +166,12 @@ async def test_a_mount_refuses_a_cli_a_profile_names_wrongly():
         profiles={"p": {"commands": {"prog": {"walk": "deny"}}}},
     )
     try:
+        mount = ws.mount("/data")
+        flat = command("tool", vfs=None, spec=CommandSpec())(_answer)
         with pytest.raises(PolicyError, match="no subcommand walk"):
-            ws.mount("/data").register_commands([_prog()])
+            mount.register_commands([flat, _prog()])
+        assert mount.resolve_command("tool") is None
+        assert mount.spec_for("tool") is None
         ran = await ws.shell("cd /data && prog run")
         assert ran.exit_code == 127
     finally:

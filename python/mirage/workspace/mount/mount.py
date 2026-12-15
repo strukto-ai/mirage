@@ -77,6 +77,7 @@ from mirage.commands.builtin.utils.paths import (
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.config import (
     Command,
+    CommandFn,
     CommandFnResult,
     Context,
 )
@@ -161,7 +162,7 @@ from mirage.vfs.base import BaseVFS
 from mirage.vfs.call import declared, declared_calls
 from mirage.vfs.constants import WRITE_EFFECTS
 from mirage.vfs.ram import RAMVFS
-from mirage.vfs.types import Effect
+from mirage.vfs.types import Effect, MountCommand, WriteResult
 from mirage.view.types import SessionAccess, StatPath
 from mirage.workspace.dispatcher.constants import CALLS
 from mirage.workspace.dispatcher.search_batch import BatchCollector
@@ -201,6 +202,7 @@ from mirage.workspace.mount.write_policy import (
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
+CmdKey = tuple[str, str | None]
 
 
 def _wrap_mount_streams(
@@ -750,11 +752,11 @@ class MountEntry:
         # Empty during normal runs; populated only by the snapshot
         # loader.
         self.revisions: dict[str, str] = {}
-        self._cmds: dict[tuple[Any, ...], Command] = {}
+        self._cmds: dict[CmdKey, Command] = {}
         # The (name, filetype) keys a user command holds: one registered
         # through ``register`` or ``register_commands`` rather than one of
         # mirage's own, which the registry registers privately.
-        self._user_keys: set[tuple[Any, ...]] = set()
+        self._user_keys: set[CmdKey] = set()
         self._general_cmds: dict[str, Command] = {}
         # name -> (the root command registered, the tree it walks)
         self._trees: dict[str, tuple[Command, CLI]] = {}
@@ -858,10 +860,9 @@ class MountEntry:
         Args:
             cmd (Command): the command.
         """
-        self._put(cmd)
-        self._user_keys.add((cmd.name, cmd.filetype))
+        self._user_keys.add(self._put(cmd))
 
-    def _put(self, cmd: Command) -> None:
+    def _put(self, cmd: Command) -> CmdKey:
         """Hold ``cmd`` under its name and filetype.
 
         Args:
@@ -872,8 +873,11 @@ class MountEntry:
         if cmd.spec is not None:
             self._cmd_specs[cmd.name] = cmd.spec
         self._prefix_index = None
+        return key
 
-    def _register_builtins(self, fns: Iterable[Any]) -> None:
+    def _register_builtins(
+        self, fns: Iterable[MountCommand | CommandFn]
+    ) -> None:
         """Register mirage's own commands for this mount's VFS (a builtin
         backend's command module), which run as builtins: the dispatcher
         gates each write they make, in their own GNU voice.
@@ -886,8 +890,7 @@ class MountEntry:
         """
         commands, _trees = self._accepted(fns)
         for rc in commands:
-            self._put(rc)
-            self._user_keys.discard((rc.name, rc.filetype))
+            self._user_keys.discard(self._put(rc))
 
     def _is_user_command(self, cmd: Command) -> bool:
         """Whether ``cmd`` is a user command: one a VFS was handed
@@ -930,9 +933,7 @@ class MountEntry:
             for name, extension in self._cmds
         ):
             return False
-        directory = self._resolve_cascade(
-            cmd_name, None, self._cmds, self._general_cmds
-        )
+        directory = self._resolve_cascade(cmd_name, None)
         return bool(directory) and all(
             is_builtin_grammar(cmd_name, cmd.spec) for cmd in directory
         )
@@ -992,9 +993,7 @@ class MountEntry:
         """
         return any(
             cmd.write and (builtins or self._is_user_command(cmd))
-            for cmd in self._resolve_cascade(
-                cmd_name, extension, self._cmds, self._general_cmds
-            )
+            for cmd in self._resolve_cascade(cmd_name, extension)
         )
 
     def longest_command_match(self, words: list[str]) -> int:
@@ -1055,7 +1054,9 @@ class MountEntry:
             out.append(rc)
         return out
 
-    def register_commands(self, fns: Iterable[Any]) -> None:
+    def register_commands(
+        self, fns: Iterable[MountCommand | CommandFn]
+    ) -> None:
         """Register decorated functions, command definitions or command
         trees as user commands.
 
@@ -1081,18 +1082,22 @@ class MountEntry:
             PolicyError: If a command rule names something a tree's
                 grammar lacks.
         """
+        if isinstance(fns, Sequence) and not fns:
+            return
         commands, trees = self._accepted(fns)
-        held = (
-            dict(self._cmds),
-            dict(self._cmd_specs),
-            set(self._user_keys),
-            dict(self._trees),
-        )
+        held = None
+        if trees and self.trees_changed is not None:
+            held = (
+                dict(self._cmds),
+                dict(self._cmd_specs),
+                set(self._user_keys),
+                dict(self._trees),
+            )
         for rc in commands:
             self.register(rc)
         for root, cli in trees:
             self._trees[root.name] = (root, cli)
-        if trees and self.trees_changed is not None:
+        if held is not None and self.trees_changed is not None:
             try:
                 self.trees_changed()
             except Exception:
@@ -1103,7 +1108,7 @@ class MountEntry:
                 raise
 
     def _accepted(
-        self, fns: Iterable[Any]
+        self, fns: Iterable[MountCommand | CommandFn]
     ) -> tuple[list[Command], list[tuple[Command, CLI]]]:
         """The registrations among ``fns`` that belong to this mount's VFS.
 
@@ -1242,9 +1247,7 @@ class MountEntry:
         self,
         name: str,
         extension: str | None,
-        table: dict[tuple[Any, ...], Any],
-        general: dict[str, Any] | None = None,
-    ) -> list[Any]:
+    ) -> list[Command]:
         """Resolve with cascade: try filetype, VFS, general.
 
         Returns list of matching entries to try in order.
@@ -1252,13 +1255,13 @@ class MountEntry:
         """
         levels = []
         if extension:
-            entry = table.get((name, extension))
+            entry = self._cmds.get((name, extension))
             if entry is not None:
                 levels.append(entry)
-        entry = table.get((name, None))
+        entry = self._cmds.get((name, None))
         if entry is not None:
             levels.append(entry)
-        entry = general.get(name) if general is not None else None
+        entry = self._general_cmds.get(name)
         if entry is not None:
             levels.append(entry)
         return levels
@@ -1529,9 +1532,7 @@ class MountEntry:
                     return None
                 if entry.type == FileType.DIRECTORY:
                     extension = None
-        return self._resolve_cascade(
-            cmd_name, extension, self._cmds, self._general_cmds
-        )
+        return self._resolve_cascade(cmd_name, extension)
 
     def _keyed_paths(
         self,
@@ -1981,7 +1982,7 @@ class MountEntry:
         index: IndexCacheStore = NULL_INDEX,
         entry: FileStat | None = None,
         parent: FileStat | None = None,
-    ) -> Any:
+    ) -> WriteResult:
         """A write of bytes or a stream, handed to the VFS's ``write`` as
         it came. An atomic write to a ``write`` that takes no ``atomic``
         is collected first, so it lands whole.
@@ -1995,7 +1996,7 @@ class MountEntry:
             parent (FileStat | None): its directory, if handed.
         """
         try:
-            write: Callable[..., Awaitable[Any]] = self.vfs.write
+            write: Callable[..., Awaitable[WriteResult]] = self.vfs.write
             staged: dict[str, bool] = {}
             if atomic:
                 names = _parameters(getattr(write, "__func__", write))
@@ -2019,7 +2020,7 @@ class MountEntry:
         index: IndexCacheStore = NULL_INDEX,
         entry: FileStat | None = None,
         parent: FileStat | None = None,
-    ) -> Any:
+    ) -> WriteResult:
         """An append of bytes or a stream, handed to the VFS's ``append``
         as it came, or by rewrite where the VFS has no append.
 
@@ -2033,7 +2034,7 @@ class MountEntry:
         try:
             if not self.vfs.supports("append"):
                 return await self._append_by_rewrite(path, data, index)
-            append: Callable[..., Awaitable[Any]] = self.vfs.append
+            append: Callable[..., Awaitable[WriteResult]] = self.vfs.append
             return await append(
                 path,
                 data,
@@ -2044,7 +2045,7 @@ class MountEntry:
 
     async def _replace(
         self, index: IndexCacheStore, request: ReplaceRequest
-    ) -> FileStat | None:
+    ) -> WriteResult:
         try:
             require_supported(
                 self.vfs.condition_support,
@@ -2058,9 +2059,7 @@ class MountEntry:
             ) and not self.vfs.supports("_replace"):
                 result = await self._write(index, request.path, request.body)
                 return result if isinstance(result, FileStat) else None
-            replace: Callable[..., Awaitable[FileStat | None]] = (
-                self.vfs._replace
-            )
+            replace: Callable[..., Awaitable[WriteResult]] = self.vfs._replace
             handed = await self._handed(replace, request.path, {}, index)
             return await replace(
                 request, **_handed_on(replace, NULL_INDEX, **handed)
@@ -2073,7 +2072,7 @@ class MountEntry:
         path: PathSpec,
         data: ByteSource,
         index: IndexCacheStore = NULL_INDEX,
-    ) -> FileStat | None:
+    ) -> WriteResult:
         return await append_by_spooled_rewrite(
             functools.partial(self._read_into, index),
             functools.partial(self._replace, index),
@@ -2167,7 +2166,7 @@ class MountEntry:
 
     async def _write(
         self, index: IndexCacheStore, path: PathSpec, data: ByteSource
-    ) -> Any:
+    ) -> WriteResult:
         """The VFS's write of a whole file, handed what is at its path
         and the directory it goes in.
 
@@ -2176,7 +2175,7 @@ class MountEntry:
             path (PathSpec): the file, keyed below the mount.
             data (ByteSource): its whole content, consumed once.
         """
-        write: Callable[..., Awaitable[Any]] = self.vfs.write
+        write: Callable[..., Awaitable[WriteResult]] = self.vfs.write
         handed = await self._handed(write, path, {}, index)
         return await write(
             path, data, **_handed_on(write, NULL_INDEX, **handed)
@@ -2189,7 +2188,7 @@ class MountEntry:
         offset: int,
         index: IndexCacheStore = NULL_INDEX,
         entry: FileStat | None = None,
-    ) -> Any:
+    ) -> WriteResult:
         """A pwrite handed to the VFS's ``pwrite``: bytes as they came, a
         stream a window at a time at increasing offsets, so memory holds
         one window whatever its length.
@@ -2202,7 +2201,7 @@ class MountEntry:
             entry (FileStat | None): what is at the path, if handed.
         """
         at = expect_offset(offset, path)
-        pwrite: Callable[..., Awaitable[Any]] = self.vfs.pwrite
+        pwrite: Callable[..., Awaitable[WriteResult]] = self.vfs.pwrite
         handed = _handed_on(pwrite, index, entry=entry)
         if isinstance(data, bytes):
             return await pwrite(path, data, at, **handed)
@@ -2221,12 +2220,12 @@ class MountEntry:
         parents: bool = False,
         index: IndexCacheStore = NULL_INDEX,
         parent: FileStat | None = None,
-    ) -> Any:
+    ) -> WriteResult:
         if not self.vfs.refuses_taken:
             await refuse_taken(
                 functools.partial(self._stat, index), path, parents
             )
-        mkdir: Callable[..., Awaitable[Any]] = self.vfs.mkdir
+        mkdir: Callable[..., Awaitable[WriteResult]] = self.vfs.mkdir
         if parents and "parent" in _wants(mkdir):
             return await self._mkdir_levels(path, index)
         made = await mkdir(
@@ -2241,7 +2240,7 @@ class MountEntry:
 
     async def _mkdir_levels(
         self, path: PathSpec, index: IndexCacheStore
-    ) -> Any:
+    ) -> WriteResult:
         """``mkdir -p`` on a backend that makes a directory inside its
         parent's entry: one level at a time, from the mount root down.
 
@@ -2258,8 +2257,8 @@ class MountEntry:
         """
         names = [n for n in path.vfs_path.strip("/").split("/") if n]
         root = self.prefix.rstrip("/")
-        mkdir: Callable[..., Awaitable[Any]] = self.vfs.mkdir
-        made: Any = None
+        mkdir: Callable[..., Awaitable[WriteResult]] = self.vfs.mkdir
+        made: WriteResult = None
         for depth in range(1, len(names) + 1):
             level = self._scope(f"{root}/{'/'.join(names[:depth])}")
             key = index_key(self.prefix, level)

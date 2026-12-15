@@ -42,7 +42,6 @@ import { DiskWorkspaceStateStore } from './workspace/store/disk.ts'
 import { RedisWorkspaceStateStore } from './workspace/store/redis.ts'
 import { RedisConsoleStore } from './shell/console/redis/index.ts'
 import { RedisExecutionStore } from './execution/redis.ts'
-import { RedisFileCacheStore } from './cache/file/redis.ts'
 import { Workspace } from './workspace.ts'
 import { DiskVFS } from './vfs/disk/disk.ts'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -845,15 +844,23 @@ describe('configToWorkspaceArgs', () => {
     // here would leave the redis client with no owner at shutdown.
     const cfg = loadWorkspaceConfig({
       mounts: { '/': { vfs: 'ram' } },
-      cache: { type: 'redis', key_prefix: 'c:', max_drain_bytes: 1024 },
+      cache: { type: 'redis', key_prefix: 'c:', limit: 4096, max_drain_bytes: 1024 },
     })
     const args = await configToWorkspaceArgs(cfg)
     expect(args.options.cache).toEqual({
       type: 'redis',
       keyPrefix: 'c:',
+      limit: 4096,
       maxDrainBytes: 1024,
     })
-    expect(buildFileCache(args.options.cache)).toBeInstanceOf(RedisFileCacheStore)
+    const store = buildFileCache(args.options.cache)
+    try {
+      expect(store.outlivesProcess).toBe(true)
+      expect(store.cacheLimit).toBe(4096)
+      expect(store.maxDrainBytes).toBe(1024)
+    } finally {
+      await store.close()
+    }
   })
 
   it('coerces the read policy and carries it onto the mount', async () => {

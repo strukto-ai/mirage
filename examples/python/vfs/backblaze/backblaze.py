@@ -16,9 +16,9 @@ import asyncio
 import os
 
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
-from mirage.types import PathSpec
 from mirage.vfs.backblaze import BackblazeConfig, BackblazeVFS
 
 load_dotenv(".env.development")
@@ -26,48 +26,26 @@ load_dotenv(".env.development")
 config = BackblazeConfig(
     bucket=os.environ["B2_BUCKET"],
     region=os.environ["B2_REGION"],  # e.g. us-west-004
-    access_key_id=os.environ["B2_ACCESS_KEY_ID"],  # keyID
-    secret_access_key=os.environ["B2_SECRET_ACCESS_KEY"],  # applicationKey
+    access_key_id=SecretStr(os.environ["B2_ACCESS_KEY_ID"]),  # keyID
+    secret_access_key=SecretStr(
+        os.environ["B2_SECRET_ACCESS_KEY"]
+    ),  # applicationKey
 )
-vfs = BackblazeVFS(config)
-ws = Workspace({"/b2/": vfs}, mode=MountMode.READ)
 
 
-def ops_summary() -> str:
-    records = ws.vfs.records
-    return f"{len(records)} ops, {sum(r.bytes for r in records)} bytes"
+async def main() -> None:
+    vfs = BackblazeVFS(config)
+    ws = Workspace({"/b2/": vfs}, mode=MountMode.READ)
+    try:
+        print(f"=== Backblaze B2 at {config.resolved_endpoint_url()} ===")
 
+        r = await ws.shell("ls /b2/")
+        print("ls /b2/:\n" + await r.stdout_str())
 
-async def main():
-    print(f"=== Backblaze B2 at {config.resolved_endpoint_url()} ===")
-
-    r = await ws.shell("ls /b2/")
-    print("ls /b2/:\n" + await r.stdout_str())
-
-    r = await ws.shell("find /b2/ -name '*.json' | head -n 5")
-    print("find *.json:\n" + await r.stdout_str())
-
-    print(f"\nStats: {ops_summary()}")
-
-    # chmod/chown/touch never hit the B2 API: attrs land in the
-    # workspace namespace (durable, snapshot-captured) and merge into
-    # dispatch-level stat.
-    print("=== metadata overlay on /b2/data/example.jsonl ===")
-    meta_res = await ws.shell(
-        'chmod 640 "/b2/data/example.jsonl"'
-        ' && chown 500:nogroup "/b2/data/example.jsonl"'
-        ' && touch -t 202601021530 "/b2/data/example.jsonl"'
-    )
-    print(f"  chmod/chown/touch exit={meta_res.exit_code}")
-    meta_st, _ = await ws.dispatch(
-        "stat", PathSpec.from_str_path("/b2/data/example.jsonl")
-    )
-    meta_mode = oct(meta_st.mode)[2:] if meta_st.mode is not None else "-"
-    print(
-        f"  dispatch stat: mode={meta_mode} uid={meta_st.uid} "
-        f"gid={meta_st.gid} mtime={meta_st.modified}"
-    )
-    await ws.close()
+        r = await ws.shell("find /b2/ -name '*.json' | head -n 5")
+        print("find *.json:\n" + await r.stdout_str())
+    finally:
+        await ws.close()
 
 
 if __name__ == "__main__":

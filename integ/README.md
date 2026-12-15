@@ -715,6 +715,7 @@ Their shared lifecycle cases cover ordered byte events, final status, session
 mutations, output before completion, cancellation and early consumer closure.
 Changes to the mirrored `workspace/executor/command/resolved` modules select
 the whole-host and runtime jobs through their existing source globs.
+The shared SQL and Redis writers in `execution/buffered` use the same filters.
 The mirrored `server/mcp/progress` modules also belong to those filters; the
 access corpus checks progress over HTTP SSE and the CLI's stdio relay.
 

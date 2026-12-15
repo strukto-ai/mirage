@@ -19,7 +19,6 @@ import {
   LangfuseVFS,
   MountMode,
   Workspace,
-  type FileStat,
   type LangfuseConfig,
 } from '@struktoai/mirage-node'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
@@ -86,20 +85,6 @@ async function main(): Promise<void> {
       await run(ws, `wc ${shellQuote(tracePath)}`)
       await run(ws, `stat ${shellQuote(tracePath)}`)
     }
-
-    // chmod/chown/touch never hit the Langfuse API: attrs land in the
-    // workspace namespace (durable, snapshot-captured) and merge into
-    // dispatch-level stat.
-    console.log(`=== metadata overlay on /langfuse/prompts/summarize ===`)
-    const metaRes = await ws.shell(
-      `chmod 640 "/langfuse/prompts/summarize" && chown 500:nogroup "/langfuse/prompts/summarize" && touch -t 202601021530 "/langfuse/prompts/summarize"`,
-    )
-    console.log(`  chmod/chown/touch exit=${String(metaRes.exitCode)}`)
-    const metaSt = (await ws.dispatch('stat', `/langfuse/prompts/summarize`)) as FileStat
-    const metaMode = metaSt.mode !== null ? metaSt.mode.toString(8) : '-'
-    console.log(
-      `  dispatch stat: mode=${metaMode} uid=${String(metaSt.uid)} gid=${String(metaSt.gid)} mtime=${String(metaSt.modified)}`,
-    )
 
     console.log('\n=== grep -r per scope ===')
     await run(ws, 'grep -r "a" /langfuse/traces/ | head -n 3')

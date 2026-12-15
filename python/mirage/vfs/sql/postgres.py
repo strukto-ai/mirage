@@ -15,8 +15,8 @@
 
 import asyncio
 import threading
-from collections.abc import Coroutine, Sequence
-from typing import Any, TypeVar
+from collections.abc import Callable, Coroutine, Sequence
+from typing import TypeVar
 from urllib.parse import urlsplit
 
 import asyncpg
@@ -90,12 +90,13 @@ class PostgresSqlDriver:
     def dialect(self) -> SqlDialect:
         return SqlDialect.POSTGRES
 
-    def _run(self, work: Coroutine[Any, Any, T]) -> T:
-        """Run one coroutine on the driver's loop and wait for it,
-        starting the loop and the pool first.
+    def _run(
+        self, work: Callable[[asyncpg.Pool], Coroutine[None, None, T]]
+    ) -> T:
+        """Create the statement coroutine only after the pool opens.
 
         Args:
-            work (Coroutine[Any, Any, T]): what to run.
+            work (Callable): build a statement for the connected pool.
         """
 
         async def connect() -> asyncpg.Pool:
@@ -118,30 +119,27 @@ class PostgresSqlDriver:
                     loop.call_soon_threadsafe(loop.stop)
                     raise
                 self._loop = loop
-            loop = self._loop
-        return asyncio.run_coroutine_threadsafe(work, loop).result()
-
-    def _connections(self) -> asyncpg.Pool:
-        """The pool, once ``_run`` started it."""
-        if self._pool is None:
-            raise RuntimeError("postgres driver is closed")
-        return self._pool
+            assert self._pool is not None
+            future = asyncio.run_coroutine_threadsafe(
+                work(self._pool), self._loop
+            )
+        return future.result()
 
     def query(self, sql: str, params: Sequence[SqlValue] = ()) -> list[SqlRow]:
-        async def run() -> list[SqlRow]:
-            rows = await self._connections().fetch(_numbered(sql), *params)
+        async def run(pool: asyncpg.Pool) -> list[SqlRow]:
+            rows = await pool.fetch(_numbered(sql), *params)
             return [dict(row) for row in rows]
 
-        return self._run(run())
+        return self._run(run)
 
     def batch(self, statements: Sequence[SqlStatement]) -> None:
-        async def run() -> None:
-            async with self._connections().acquire() as conn:
+        async def run(pool: asyncpg.Pool) -> None:
+            async with pool.acquire() as conn:
                 async with conn.transaction():
                     for s in statements:
                         await conn.execute(_numbered(s.sql), *s.params)
 
-        self._run(run())
+        self._run(run)
 
     def close(self) -> None:
         with self._lock:

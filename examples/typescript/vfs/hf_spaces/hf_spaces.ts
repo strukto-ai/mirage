@@ -14,7 +14,7 @@
 
 // Read-only Hugging Face Space demo against a public space repo.
 // No credentials required. Set HF_SPACE_REPO / HF_TOKEN for private repos.
-import { HfSpacesVFS, Workspace, MountMode, type FileStat, type HfRepoConfig } from '@struktoai/mirage-node'
+import { HfSpacesVFS, Workspace, MountMode, type HfRepoConfig } from '@struktoai/mirage-node'
 
 function configFromEnv(): HfRepoConfig {
   return {
@@ -75,20 +75,6 @@ async function main(): Promise<void> {
   // ── stat ────────────────────────────────────────────
   console.log('\n=== stat /s/README.md ===')
   console.log(`  ${(await out('stat /s/README.md')).trim()}`)
-
-  // chmod/chown/touch never hit the Hub API: attrs land in the
-  // workspace namespace (durable, snapshot-captured) and merge into
-  // dispatch-level stat.
-  console.log('=== metadata overlay on /s/README.md ===')
-  const metaRes = await ws.shell(
-    'chmod 640 "/s/README.md" && chown 500:nogroup "/s/README.md" && touch -t 202601021530 "/s/README.md"',
-  )
-  console.log(`  chmod/chown/touch exit=${String(metaRes.exitCode)}`)
-  const metaSt = (await ws.dispatch('stat', '/s/README.md')) as FileStat
-  const metaMode = metaSt.mode !== null ? metaSt.mode.toString(8) : '-'
-  console.log(
-    `  dispatch stat: mode=${metaMode} uid=${String(metaSt.uid)} gid=${String(metaSt.gid)} mtime=${String(metaSt.modified)}`,
-  )
 
   // ── find variants ───────────────────────────────────
   console.log('\n=== find /s/ -type d ===')
