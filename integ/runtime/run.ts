@@ -195,6 +195,7 @@ interface MountSpecJson {
   search_covers_tree?: boolean
   walk_limit?: number
   search_limit?: number
+  decline_search?: string
   inline_cap?: number
   generated_files?: number
   cache_reads?: boolean
@@ -846,6 +847,7 @@ class ShortcutRAMVFS extends RAMVFS {
 class IndexedRAMVFS extends RAMVFS {
   override readonly searchCoversTree = true
   override readonly searchLimit: number | null
+  private readonly declineSearch: string | undefined
   private readonly inlineCap: number
   readonly asked: string[] = []
   readonly results = { search_hits: 0, batch_files: 0, tree_entries: 0 }
@@ -854,6 +856,7 @@ class IndexedRAMVFS extends RAMVFS {
     super()
     this.walkLimit = spec.walk_limit ?? this.walkLimit
     this.searchLimit = spec.search_limit ?? null
+    this.declineSearch = spec.decline_search
     this.inlineCap = spec.inline_cap ?? Infinity
   }
 
@@ -911,7 +914,8 @@ class IndexedRAMVFS extends RAMVFS {
     const flags = (ignoreCase ? 'i' : '') + (wholeWord ? 'w' : '')
     const mode = flags ? ` -${flags}` : ''
     this.asked.push(`search_files ${scope.virtual}${mode} ${texts.join('|')}`)
-    if (texts.some((text) => [...text].length < 3)) return null
+    if (scope.virtual === this.declineSearch || texts.some((text) => [...text].length < 3))
+      return null
     const terms = texts.map(
       (text) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), ignoreCase ? 'iu' : 'u'),
     )

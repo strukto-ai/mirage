@@ -854,6 +854,7 @@ class IndexedRAMVFS(RAMVFS):
         super().__init__()
         self.walk_limit = spec.get("walk_limit", self.walk_limit)
         self.search_limit = spec.get("search_limit")
+        self.decline_search: str | None = spec.get("decline_search")
         self.inline_cap: int | None = spec.get("inline_cap")
         self.asked: list[str] = []
         self.results: Counter[str] = Counter()
@@ -919,7 +920,9 @@ class IndexedRAMVFS(RAMVFS):
         self.asked.append(
             f"search_files {scope.virtual}{mode} {'|'.join(texts)}"
         )
-        if any(len(text) < 3 for text in texts):
+        if scope.virtual == self.decline_search or any(
+            len(text) < 3 for text in texts
+        ):
             return None
         terms = tuple(t.casefold() if ignore_case else t for t in texts)
         if self.inline_cap is not None:

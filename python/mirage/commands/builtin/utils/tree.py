@@ -124,10 +124,13 @@ class WalkBudget:
     mounts: MountView | None
     spent: dict[str, int] = field(default_factory=dict)
     stopped: list[str] = field(default_factory=list)
+    _indexed_spent: dict[str, int] = field(
+        default_factory=dict, init=False, repr=False
+    )
     _stopped_owners: set[str] = field(
         default_factory=set, init=False, repr=False
     )
-    _reported_limits: set[tuple[str, int]] = field(
+    _reported_limits: set[tuple[str, int, bool]] = field(
         default_factory=set, init=False, repr=False
     )
     _last: tuple[str, int, str] | None = field(default=None, repr=False)
@@ -172,16 +175,21 @@ class WalkBudget:
         )
 
     def _stop(
-        self, owner: str, limit: int, stops_owner: bool = True
+        self,
+        owner: str,
+        limit: int,
+        stops_owner: bool = True,
+        *,
+        indexed: bool = False,
     ) -> WalkLimitError | None:
-        if stops_owner:
+        if stops_owner and not indexed:
             self._stopped_owners.add(owner)
         scope = self._limit_scope(owner)
-        key = (scope.raw_path or ".", limit)
+        key = (scope.raw_path or ".", limit, indexed)
         if key in self._reported_limits:
             return None
         self._reported_limits.add(key)
-        error = WalkLimitError(scope, limit)
+        error = WalkLimitError(scope, limit, indexed=indexed)
         self.stopped.append(str(error))
         return error
 
@@ -225,6 +233,7 @@ class WalkBudget:
         local_limit: int,
         read: int,
         stops_owner: bool = False,
+        separate: bool = False,
     ) -> None:
         """Charge a native directory read against this walk and its own cap.
 
@@ -234,19 +243,23 @@ class WalkBudget:
             local_limit (int): the native handler's resolved limit.
             read (int): files charged within this native run so far.
             stops_owner (bool): the configured bound applies to every handler.
+            separate (bool): this candidate has a distinct search limit.
         """
         _, owner = self._counted(directory, count_unlimited=True)
-        used = self.spent.get(owner, 0)
+        counts = self._indexed_spent if separate else self.spent
+        used = counts.get(owner, 0)
         if 0 <= local_limit <= used:
             if not stops_owner and used == read:
-                raise WalkLimitError(scope, local_limit)
-            error = self._stop(owner, local_limit, stops_owner)
-            raise (
-                error
-                if error is not None
-                else WalkLimitError(self._limit_scope(owner), local_limit)
+                raise WalkLimitError(scope, local_limit, indexed=separate)
+            error = self._stop(
+                owner, local_limit, stops_owner, indexed=separate
             )
-        self.spent[owner] = used + 1
+            if error is not None:
+                raise error
+            raise WalkLimitError(
+                self._limit_scope(owner), local_limit, indexed=separate
+            )
+        counts[owner] = used + 1
 
     def file_charge(self, virtual: str) -> WalkFileCharge:
         """Charge a walked file before its handler runs. A fallback uses the

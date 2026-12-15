@@ -29,12 +29,13 @@ import { OWN_OPTION_LOOP } from './spec/constants.ts'
 import { helpPage, versionLine } from './spec/standard.ts'
 import type { CommandSpec, FlagValue } from './spec/types.ts'
 
-export type WalkCharge = (scope: PathSpec, limit: number, read: number) => void
+export type WalkCharge = (scope: PathSpec, limit: number, read: number, separate: boolean) => void
 export type WalkScopeCharge = (
   scope: PathSpec,
   limit: number,
   read: number,
   stopsOwner: boolean,
+  separate: boolean,
 ) => void
 
 /**

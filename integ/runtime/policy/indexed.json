@@ -246,6 +246,104 @@
       ]
     },
     {
+      "id": "indexed_nested_grep_counts_scans_and_candidates_separately",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "walk_limit": 1,
+            "search_limit": 3,
+            "decline_search": "/db/two",
+            "files": {
+              "one/a.txt": "needle\n",
+              "one/b.txt": "needle\n",
+              "two/c.txt": "needle\n",
+              "two/d.tmp": "needle\n",
+              "updates/e.txt": "needle\n",
+              "updates/f.log": "needle\n"
+            }
+          },
+          "/db/nested": {"vfs": "ram"}
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -r --include='*.txt' needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/one/a.txt:needle\n/db/one/b.txt:needle\n/db/two/c.txt:needle\n/db/updates/e.txt:needle\n",
+            "stderr": "",
+            "backend_reads": {"/db/two/c.txt": 1, "/db/two/d.tmp": 0},
+            "backend_counts": {"search_files": 3, "search_hits": 4, "read_tree": 1, "read": 1}
+          }
+        },
+        {
+          "command": "grep -r --exclude-dir=one --exclude='*.tmp' needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/two/c.txt:needle\n/db/updates/e.txt:needle\n/db/updates/f.log:needle\n",
+            "stderr": "",
+            "backend_reads": {"/db/two/c.txt": 1, "/db/two/d.tmp": 0},
+            "backend_counts": {"search_files": 2, "search_hits": 2, "read_tree": 1, "read": 1}
+          }
+        },
+        {
+          "command": "grep -r --exclude-dir=updates needle /db",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/one/a.txt:needle\n/db/one/b.txt:needle\n/db/two/c.txt:needle\n",
+            "stderr": "grep: /db/two: stopped after 1 files (walk_limit); narrow the path\n",
+            "backend_reads": {"/db/two/c.txt": 1, "/db/two/d.tmp": 0},
+            "backend_counts": {"search_files": 2, "search_hits": 2, "read_tree": 1, "read": 1}
+          }
+        },
+        {
+          "command": "grep -r --exclude='*.tmp' needle /db",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/one/a.txt:needle\n/db/one/b.txt:needle\n/db/two/c.txt:needle\n/db/updates/e.txt:needle\n",
+            "stderr": "grep: /db: stopped after 3 files (search_limit); narrow the path\n",
+            "backend_reads": {"/db/two/c.txt": 1, "/db/two/d.tmp": 0},
+            "backend_counts": {"search_files": 3, "search_hits": 4, "read_tree": 1, "read": 1}
+          }
+        }
+      ]
+    },
+    {
+      "id": "indexed_nested_grep_obeys_one_explicit_command_limit",
+      "world": {
+        "track_reads": true,
+        "command_limits": {"grep": {"walk_limit": 2}},
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "walk_limit": 1,
+            "search_limit": 3,
+            "decline_search": "/db/two",
+            "files": {
+              "one/a.txt": "needle\n",
+              "two/b.txt": "needle\n",
+              "two/c.txt": "needle\n"
+            }
+          },
+          "/db/nested": {"vfs": "ram"}
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -r needle /db",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/one/a.txt:needle\n/db/two/b.txt:needle\n",
+            "stderr": "grep: /db: stopped after 2 files (walk_limit); narrow the path\n",
+            "backend_reads": {"/db/two/b.txt": 1, "/db/two/c.txt": 0},
+            "backend_counts": {"search_files": 2, "search_hits": 1, "read_tree": 1, "read": 1}
+          }
+        }
+      ]
+    },
+    {
       "id": "indexed_search_can_run_when_an_unfiltered_walk_is_disabled",
       "world": {
         "track_reads": true,

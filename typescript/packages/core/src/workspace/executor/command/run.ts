@@ -376,8 +376,8 @@ export async function runOnMount(
         ...(chargeRead === undefined
           ? {}
           : {
-              chargeWalkRead: (scope, limit, read) => {
-                chargeRead(scope, limit, read, ownerLimit >= 0)
+              chargeWalkRead: (scope, limit, read, separate) => {
+                chargeRead(scope, limit, read, ownerLimit >= 0, separate)
               },
             }),
       },

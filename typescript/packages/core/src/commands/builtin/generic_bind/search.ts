@@ -367,7 +367,7 @@ export function cappedReads(
       const limit = (separate ? indexedLimits : limits).get(d.virtual) ?? -1
       const counts = separate ? indexedTaken : taken
       const count = counts.get(d.virtual) ?? 0
-      if (chargeWalkRead !== undefined) chargeWalkRead(d, limit, count)
+      if (chargeWalkRead !== undefined) chargeWalkRead(d, limit, count, separate)
       else if (limit >= 0 && count >= limit) throw new WalkLimitError(d, limit, separate)
       counts.set(d.virtual, count + 1)
       charged.add(p.virtual)

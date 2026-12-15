@@ -339,7 +339,7 @@ def capped_reads(
                     d.virtual, -1
                 )
                 if charge_walk_read is not None:
-                    charge_walk_read(d, limit, count)
+                    charge_walk_read(d, limit, count, separate)
                 elif 0 <= limit <= count:
                     raise WalkLimitError(d, limit, indexed=separate)
                 taken[key] = count + 1

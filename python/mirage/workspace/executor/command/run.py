@@ -392,9 +392,13 @@ async def run_on_mount(
                     owner_limit if owner_limit >= 0 else limits(declared),
                 )
 
-        def charge_read(scope: PathSpec, limit: int, read: int) -> None:
+        def charge_read(
+            scope: PathSpec, limit: int, read: int, separate: bool
+        ) -> None:
             if charge_walk_read is not None:
-                charge_walk_read(scope, limit, read, owner_limit >= 0)
+                charge_walk_read(
+                    scope, limit, read, owner_limit >= 0, separate
+                )
 
         run = (
             functools.partial(
