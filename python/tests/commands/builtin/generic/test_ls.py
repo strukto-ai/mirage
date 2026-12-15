@@ -1,6 +1,6 @@
 import asyncio
 import errno
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import replace
 from functools import partial
 from operator import attrgetter
@@ -31,6 +31,7 @@ from mirage.errors.types import CommandTimeoutError
 from mirage.io.types import IOResult, materialize
 from mirage.types import (
     ContentType,
+    FileEntry,
     FileStat,
     FileType,
     LsFormat,
@@ -41,6 +42,7 @@ from mirage.types import (
     MountMode,
     PathSpec,
 )
+from mirage.utils.key_prefix import mounted_path
 from mirage.vfs.machine.config import MachineVFSConfig
 from mirage.vfs.machine.machine import MachineVFS
 from mirage.vfs.ram import RAMVFS
@@ -91,6 +93,74 @@ async def test_ls_hidden_only_listing_reads_the_directory_once():
         assert await run(ws, "ls /hidden") == (0, "", "")
         assert machine.exec_calls == 1, machine.lines
     finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("metadata", [False, True])
+async def test_ls_during_a_concurrent_indexed_search(metadata: bool) -> None:
+    entered, release = asyncio.Event(), asyncio.Event()
+    content = b"needle\n"
+
+    class SearchableRAM(RAMVFS):
+        index_ttl = 60
+        sole_writer = False
+        search_covers_tree = True
+        listings = 0
+
+        async def readdir(self, path: PathSpec) -> list[FileStat]:
+            self.listings += 1
+            rows = await super().readdir(path)
+            if self.listings == 1:
+                entered.set()
+                await release.wait()
+            return rows
+
+        async def search_files(
+            self,
+            scope: PathSpec,
+            *,
+            texts: tuple[str, ...],
+            ignore_case: bool,
+            whole_word: bool,
+            inline_bytes: int,
+        ) -> AsyncIterator[FileEntry]:
+            return self._candidate(mounted_path(scope, "/new"))
+
+        async def _candidate(self, path: PathSpec) -> AsyncIterator[FileEntry]:
+            yield FileEntry(path, await self.stat(path), content)
+
+    mount = SearchableRAM()
+    mount._store.files["/listed"] = b"old"
+    ws = Workspace({"/db": mount})
+    ws.create_session("search")
+    listing = asyncio.create_task(
+        run(ws, "ls -F /db" if metadata else "ls /db")
+    )
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        mount._store.files["/new"] = content
+        search = await asyncio.wait_for(
+            ws.shell("rg -i needle /db", session_id="search"), timeout=5
+        )
+        assert search.exit_code == 0
+        assert await search.stdout_str() == "/db/new:needle\n"
+        assert await search.stderr_str() == ""
+        release.set()
+        assert await listing == (
+            0,
+            "listed\nnew\n" if metadata else "listed\n",
+            "",
+        )
+        assert mount.listings == (2 if metadata else 1)
+        assert await ws.vfs.readdir(PathSpec.from_str_path("/db")) == [
+            "/db/listed",
+            "/db/new",
+        ]
+        assert mount.listings == 2
+    finally:
+        release.set()
+        await asyncio.gather(listing, return_exceptions=True)
         await ws.close()
 
 

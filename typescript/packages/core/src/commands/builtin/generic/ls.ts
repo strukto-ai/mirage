@@ -1355,7 +1355,7 @@ export function parseFlags(
 // stderr. The long format, time and size sorts, -i, -s, -Z and
 // --hyperlink read metadata. -R, indicators such as -F, and
 // --group-directories-first need the actual entry type.
-function statNeeded(flags: LsFlags): boolean {
+export function statNeeded(flags: LsFlags): boolean {
   return (
     flags.layout === 'verbose' ||
     flags.sortBy === 'time' ||

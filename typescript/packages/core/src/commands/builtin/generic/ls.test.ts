@@ -22,8 +22,8 @@ import { SessionProfile } from '../../../policy/profile.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
 import { FaultRAM, readers } from '../../../test-utils.ts'
 import type { LsIndicator, LsLinkMode } from '../../../types.ts'
-import { FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
-import { mountKey } from '../../../utils/key_prefix.ts'
+import { type FileEntry, FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
+import { mountedPath, mountKey } from '../../../utils/key_prefix.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { MachineVFS } from '../../../vfs/machine/machine.ts'
@@ -91,6 +91,70 @@ it('reads a hidden-only directory once', async () => {
     await ws.close()
   }
 })
+
+it.each([false, true])(
+  'lists while a concurrent indexed search expires its refill (metadata=%s)',
+  async (metadata) => {
+    let entered!: () => void
+    let release!: () => void
+    const started = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const encoder = new TextEncoder()
+    const content = encoder.encode('needle\n')
+
+    class SearchableRAM extends RAMVFS {
+      override readonly indexTtl = 60
+      override readonly soleWriter = false
+      override readonly searchCoversTree = true
+      listings = 0
+
+      override async readdir(path: PathSpec): Promise<FileStat[]> {
+        this.listings++
+        const rows = await super.readdir(path)
+        if (this.listings === 1) {
+          entered()
+          await held
+        }
+        return rows
+      }
+
+      override searchFiles(scope: PathSpec): Promise<AsyncIterable<FileEntry>> {
+        return Promise.resolve(this.candidate(mountedPath(scope, '/new')))
+      }
+
+      private async *candidate(path: PathSpec): AsyncIterable<FileEntry> {
+        yield { path, stat: await this.stat(path), content }
+      }
+    }
+
+    const mount = new SearchableRAM()
+    mount.store.files.set('/listed', encoder.encode('old'))
+    const ws = new Workspace({ '/db': mount })
+    ws.createSession('search')
+    const listing = run(ws, metadata ? 'ls -F /db' : 'ls /db')
+    try {
+      await started
+      mount.store.files.set('/new', content)
+      const search = await ws.shell('rg -i needle /db', { sessionId: 'search' })
+      expect(search.exitCode).toBe(0)
+      expect(DEC.decode(search.stdout)).toBe('/db/new:needle\n')
+      expect(DEC.decode(search.stderr)).toBe('')
+      release()
+      expect(await listing).toEqual([0, metadata ? 'listed\nnew\n' : 'listed\n', ''])
+      expect(mount.listings).toBe(metadata ? 2 : 1)
+      expect(await ws.vfs.readdir('/db')).toEqual(['/db/listed', '/db/new'])
+      expect(mount.listings).toBe(2)
+    } finally {
+      release()
+      await Promise.allSettled([listing])
+      await ws.close()
+    }
+  },
+)
 
 const MODIFIED: Record<string, string> = {
   'apple.txt': '2026-01-03T00:00:00Z',
