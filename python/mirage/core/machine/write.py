@@ -16,7 +16,12 @@ from collections.abc import AsyncIterator
 from uuid import uuid4
 
 from mirage.accessor.machine import MachineAccessor
-from mirage.core.machine.utils import in_folder, machine_path, run_checked
+from mirage.core.machine.utils import (
+    in_folder,
+    machine_path,
+    number_word,
+    run_checked,
+)
 from mirage.errors.fs import enotsup
 from mirage.io.cooperative import chunks
 from mirage.io.stream import close_quietly
@@ -43,7 +48,7 @@ def write_command(
             its end.
     """
     q = single_quote(target)
-    reader = "cat" if count is None else f"head -c {count}"
+    reader = "cat" if count is None else f"head -c {number_word(count)}"
     if append:
         return f"{reader} >> {q}"
     if not atomic:

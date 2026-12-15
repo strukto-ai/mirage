@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.accessor.machine import MachineAccessor
-from mirage.core.machine.utils import machine_path, run_checked
+from mirage.core.machine.utils import machine_path, number_word, run_checked
 from mirage.errors.fs import enotsup
 from mirage.observe.context import record, start_op
 from mirage.types import PathSpec
@@ -43,8 +43,10 @@ async def pwrite(
     if not accessor.handle(machine).takes_input:
         raise enotsup("machine", "pwrite", path)
     timer = start_op()
-    seek = f"seek={offset} oflag=seek_bytes conv=notrunc status=none"
+    seek = (
+        f"seek={number_word(offset)} oflag=seek_bytes conv=notrunc status=none"
+    )
     target = single_quote(machine_path(accessor, path))
-    line = f"head -c {len(data)} | dd of={target} {seek}"
+    line = f"head -c {number_word(len(data))} | dd of={target} {seek}"
     await run_checked(accessor, machine, line, path, data)
     record("pwrite", path.virtual, "machine", len(data), timer)

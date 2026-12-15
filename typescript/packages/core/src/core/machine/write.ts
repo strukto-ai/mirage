@@ -20,7 +20,7 @@ import type { ByteSource } from '../../io/types.ts'
 import { record, startOp } from '../../observe/context.ts'
 import { VFSName, type PathSpec } from '../../types.ts'
 import { singleQuote } from '../../utils/quote.ts'
-import { inFolder, runChecked, machinePath } from './utils.ts'
+import { inFolder, runChecked, machinePath, numberWord } from './utils.ts'
 
 /**
  * The line that writes what it is fed to a file: in place, at its end, or
@@ -41,7 +41,7 @@ export function writeCommand(
   count: number | null = null,
 ): string {
   const q = singleQuote(target)
-  const reader = count === null ? 'cat' : `head -c ${String(count)}`
+  const reader = count === null ? 'cat' : `head -c ${numberWord(count)}`
   if (append) return `${reader} >> ${q}`
   if (!atomic) return `${reader} > ${q}`
   const staged = singleQuote(`${target}.mirage-${crypto.randomUUID().replaceAll('-', '')}`)

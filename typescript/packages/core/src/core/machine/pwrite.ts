@@ -17,7 +17,7 @@ import { enotsup } from '../../errors/fs.ts'
 import { record, startOp } from '../../observe/context.ts'
 import { VFSName, type PathSpec } from '../../types.ts'
 import { singleQuote } from '../../utils/quote.ts'
-import { runChecked, machinePath } from './utils.ts'
+import { runChecked, machinePath, numberWord } from './utils.ts'
 
 /**
  * Write bytes at an offset, as pwrite(2): the rest of the file stays, a gap
@@ -41,9 +41,9 @@ export async function pwrite(
 ): Promise<void> {
   if (!accessor.handle(machine).takesInput) throw enotsup('machine', 'pwrite', path)
   const timer = startOp()
-  const seek = `seek=${String(offset)} oflag=seek_bytes conv=notrunc status=none`
+  const seek = `seek=${numberWord(offset)} oflag=seek_bytes conv=notrunc status=none`
   const target = singleQuote(machinePath(accessor, path))
-  const line = `head -c ${String(data.byteLength)} | dd of=${target} ${seek}`
+  const line = `head -c ${numberWord(data.byteLength)} | dd of=${target} ${seek}`
   await runChecked(accessor, machine, line, path, data)
   record('pwrite', path.virtual, VFSName.MACHINE, data.byteLength, timer)
 }

@@ -75,6 +75,21 @@ describe('lines and counts', () => {
   })
 })
 
+describe('a window or count that is not a number', () => {
+  it('never reaches the machine', async () => {
+    const machine = new ScriptedMachine('box', () => ok())
+    const accessor = bound([machine])
+    const path = spec('/x.txt')
+    const text = '1; touch /tmp/owned' as unknown as number
+    await expect(read(accessor, 'box', path, text)).rejects.toThrow(TypeError)
+    await expect(read(accessor, 'box', path, text, 3)).rejects.toThrow(TypeError)
+    await expect(read(accessor, 'box', path, 0, text)).rejects.toThrow(TypeError)
+    expect(() => firstLines(accessor, 'box', path, text)).toThrow(TypeError)
+    expect(() => lastLines(accessor, 'box', path, text)).toThrow(TypeError)
+    expect(machine.lines).toEqual([])
+  })
+})
+
 describe('readStream', () => {
   it('hands the file over in chunks', async () => {
     const machine = new ScriptedMachine('box', () => ok('x'.repeat(50_000)))

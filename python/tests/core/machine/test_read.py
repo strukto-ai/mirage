@@ -100,3 +100,20 @@ async def test_a_streamed_read_that_fails_raises_what_the_tool_said():
     with pytest.raises(FileNotFoundError):
         async for _ in read_stream(bound(box), "box", spec("/x.txt")):
             pass
+
+
+@pytest.mark.asyncio
+async def test_a_window_or_count_that_is_not_a_number_never_reaches_it():
+    box = ScriptedMachine("box", lambda line, data: ok())
+    accessor = bound(box)
+    path = spec("/x.txt")
+    text = "1; touch /tmp/owned"
+    for op in (
+        read(accessor, "box", path, text),
+        read(accessor, "box", path, 0, text),
+        first_lines(accessor, "box", path, text),
+        last_lines(accessor, "box", path, text),
+    ):
+        with pytest.raises(TypeError):
+            await op
+    assert box.lines == []

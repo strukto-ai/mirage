@@ -15,7 +15,7 @@
 import type { MachineAccessor } from '../../accessor/machine.ts'
 import type { PathSpec } from '../../types.ts'
 import { singleQuote } from '../../utils/quote.ts'
-import { runChecked, machinePath } from './utils.ts'
+import { runChecked, machinePath, numberWord } from './utils.ts'
 
 /**
  * Cut or extend a file to `length` bytes.
@@ -35,5 +35,5 @@ export async function truncate(
 ): Promise<void> {
   const target = singleQuote(machinePath(accessor, path))
   const keep = noCreate ? ' -c' : ''
-  await runChecked(accessor, machine, `truncate${keep} -s ${String(length)} -- ${target}`, path)
+  await runChecked(accessor, machine, `truncate${keep} -s ${numberWord(length)} -- ${target}`, path)
 }
