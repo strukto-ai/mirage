@@ -2648,7 +2648,6 @@ class Dispatcher:
                     and current()
                 ):
                     raise confirm_missing(call.typed, current) from None
-                raise enoent(call.typed) from None
             raise
         result = self._filter(call, ran)
         if settles:

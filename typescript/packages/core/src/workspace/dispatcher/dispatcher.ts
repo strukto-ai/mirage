@@ -2116,7 +2116,6 @@ export class Dispatcher {
         ) {
           throw confirmMissing(call.typed, current)
         }
-        throw enoent(call.typed)
       }
       throw err
     }

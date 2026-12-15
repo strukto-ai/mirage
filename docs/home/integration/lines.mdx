@@ -112,7 +112,8 @@ describes the whole file, even for previews.
 </Accordion>
 
 Omit any path to leave it to ordinary reads and errors. Use empty bytes for
-an empty file. Return `None` (`null`) before streaming to decline the batch.
+an empty file. To decline the batch, return `None` (`null`) instead of an
+iterator. An async generator can omit all rows by returning early.
 
 ### Confirm a missing path
 

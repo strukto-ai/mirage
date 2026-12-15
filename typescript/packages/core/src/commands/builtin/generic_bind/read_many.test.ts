@@ -14,7 +14,14 @@
 
 import { describe, expect, it } from 'vitest'
 import { enoent, MissingPathError } from '../../../errors/fs.ts'
-import { type FileRead, FileStat, FileType, MissingPath, PathSpec } from '../../../types.ts'
+import {
+  type FileRead,
+  FileStat,
+  FileType,
+  MissingPath,
+  MountMode,
+  PathSpec,
+} from '../../../types.ts'
 import { BaseVFS } from '../../../vfs/base.ts'
 import type { Handed } from '../../../vfs/types.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
@@ -231,7 +238,7 @@ describe('confirmed absence through Workspace.shell', () => {
   it.each(['preVfs', 'postVfs'] as const)(
     'defers missing batches with a live %s hook',
     async (hook) => {
-      const vfs = new GroupedVFS('missing')
+      const vfs = new ConfirmedVFS('missing')
       const ws = new Workspace({ '/db': vfs })
       ws.policies.add({ [hook]: () => Promise.resolve(null) })
       try {
@@ -248,6 +255,19 @@ describe('confirmed absence through Workspace.shell', () => {
       }
     },
   )
+
+  it('preserves the link target for an unconfirmed miss', async () => {
+    const ws = new Workspace({ '/db': [new ConfirmedVFS(), MountMode.WRITE] })
+    try {
+      await ws.vfs.symlink('/db/link', '/db/missing')
+      await expect(ws.stat('/db/link')).rejects.toMatchObject({
+        code: 'ENOENT',
+        virtualPath: '/db/missing',
+      })
+    } finally {
+      await ws.close()
+    }
+  })
 
   it('uses a definitive stat without listing parents for wc -c', async () => {
     const vfs = new ConfirmedVFS()

@@ -20,7 +20,7 @@ import pytest
 from mirage import MissingPath, MissingPathError
 from mirage.errors.fs import enoent
 from mirage.policy import Policy, VfsContext, VfsResultContext
-from mirage.types import FileRead, FileStat, FileType, PathSpec
+from mirage.types import FileRead, FileStat, FileType, MountMode, PathSpec
 from mirage.vfs.base import BaseVFS
 from mirage.workspace import Workspace
 
@@ -260,6 +260,17 @@ class ConfirmedVFS(GroupedVFS):
         pytest.fail(f"unexpected search of {scope}")
 
 
+async def test_unconfirmed_miss_preserves_the_link_target() -> None:
+    ws = Workspace({"/db": (ConfirmedVFS(), MountMode.WRITE)})
+    try:
+        await ws.vfs.symlink("/db/link", "/db/missing")
+        with pytest.raises(FileNotFoundError) as error:
+            await ws.stat("/db/link")
+        assert error.value.filename == "/db/missing"
+    finally:
+        await ws.close()
+
+
 async def test_wc_uses_definitive_stat_without_listing_parents() -> None:
     vfs = ConfirmedVFS()
     names = ["p/a", "q/b", "r/c"]
@@ -318,7 +329,7 @@ async def _observe_vfs(
 
 @pytest.mark.parametrize("hook", ["pre_vfs", "post_vfs"])
 async def test_missing_batch_defers_to_live_vfs_policy(hook: str) -> None:
-    vfs = GroupedVFS("missing")
+    vfs = ConfirmedVFS("missing")
     policy = type("ObservingPolicy", (Policy,), {hook: _observe_vfs})
     ws = Workspace({"/db": vfs})
     ws.policies.add(policy())
