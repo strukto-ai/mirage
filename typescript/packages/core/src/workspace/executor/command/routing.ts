@@ -339,14 +339,10 @@ export function routableScopes(cmdName: string, scopes: PathSpec[]): PathSpec[] 
   return routed.filter((s) => !isAssignment(s.rawPath))
 }
 
-/** Whether the already followed, visible search operands span owners. */
-export function followedSearchSpansMounts(
-  cmdName: string,
-  operands: PathSpec[],
-  reader: NamespaceReader,
-): boolean {
+/** Whether the followed, routable operands span visible owners. */
+export function operandsSpanMounts(operands: PathSpec[], reader: NamespaceReader): boolean {
   let firstOwner: string | null = null
-  for (const path of routableScopes(cmdName, operands)) {
+  for (const path of operands) {
     const owner = reader.mountOf(path)
     if (owner === null) continue
     if (firstOwner === null) firstOwner = owner

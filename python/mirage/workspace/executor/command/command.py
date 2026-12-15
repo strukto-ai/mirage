@@ -128,10 +128,10 @@ from mirage.workspace.executor.command.routing import (
     CWD_DEFAULT_RAW,
     STDIN_FOLLOWERS,
     default_cwd_operand,
-    followed_search_spans_mounts,
     followed_stdin,
     merge_scopes,
     operand_paths,
+    operands_span_mounts,
     option_loop_exits,
     path_flag_scopes,
     routable_scopes,
@@ -1454,7 +1454,9 @@ async def handle_command(
         search_grammar.mixed_search
         or (
             is_builtin_grammar(cmd_name, search_grammar.spec)
-            and followed_search_spans_mounts(cmd_name, operands, reader)
+            and operands_span_mounts(
+                routable_scopes(cmd_name, operands), reader
+            )
         )
     )
     own_mount = (
@@ -1522,29 +1524,38 @@ async def handle_command(
             cmd_name, cmd_str, cmd_spec, standard_out, parts, session
         )
 
-    # Operand following runs after admission. A retargeted link can
-    # move a canonical search to a different mount with a private spec.
+    # A followed link can retarget a local search. For a file command
+    # spanning mounts, check every owner before a native run or relay
+    # can consume the first operand under the wrong grammar.
+    grammar_targets: list[PathSpec] = []
     if (
         search_grammar is not None
         and search_grammar.search_mount is not None
         and not mixed_search
         and not overrides_builtin_grammar
     ):
-        for operand in operands:
-            if operand.walk_error is not None or is_stdin(operand):
-                continue
-            prefix = reader.mount_of(operand)
-            if prefix is None:
-                continue
-            owner = registry.try_mount_for_prefix(prefix)
-            if owner is None or owner is search_grammar.search_mount:
-                continue
-            spec = owner.spec_for(cmd_name)
-            if spec is not None and not is_builtin_grammar(cmd_name, spec):
-                error = IncompatibleSearchGrammar(
-                    cmd_name, operand.raw_path or operand.virtual
-                )
-                return _failed(cmd_str, 2, encode_text(f"{error}\n"))
+        grammar_targets = [p for p in operands if not is_stdin(p)]
+    elif cmd_name in {"cat", "ls", "stat"} and len(operands) > 1:
+        targets = routable_scopes(cmd_name, operands)
+        if operands_span_mounts(targets, reader):
+            grammar_targets = targets
+    for operand in grammar_targets:
+        if operand.walk_error is not None:
+            continue
+        prefix = reader.mount_of(operand)
+        if prefix is None:
+            continue
+        owner = registry.try_mount_for_prefix(prefix)
+        if owner is None or (
+            search_grammar is not None and owner is search_grammar.search_mount
+        ):
+            continue
+        spec = owner.spec_for(cmd_name)
+        if spec is not None and not is_builtin_grammar(cmd_name, spec):
+            error = IncompatibleSearchGrammar(
+                cmd_name, operand.raw_path or operand.virtual
+            )
+            return _failed(cmd_str, 2, encode_text(f"{error}\n"))
 
     prepared: ParsedCommand | None = None
     if not overrides_builtin_grammar and cmd_name in PROGRAM_FILE_COMMANDS:
