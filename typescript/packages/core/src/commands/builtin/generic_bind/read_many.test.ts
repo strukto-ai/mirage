@@ -106,6 +106,17 @@ class GroupedVFS extends BaseVFS {
         }
         const lines = body.split(/(?<=\n)/)
         const data = encoder.encode(lines.slice(last === undefined ? 0 : -last, first).join(''))
+        if (this.issue === 'bulky') {
+          const fingerprint = 'f'.repeat(64 * 1024)
+          const stat = new FileStat({
+            name: key,
+            type: FileType.FILE,
+            size: body.length,
+            fingerprint,
+          })
+          yield { path, data, stat }
+          continue
+        }
         if (key === 'b') {
           if (this.issue === 'omit') continue
           if (this.issue === 'duplicate') yield { path, data: encoder.encode('wrong') }
@@ -164,6 +175,29 @@ describe('grouped reads through Workspace.shell', () => {
       expect(vfs.closed).toBe(issue === 'decline' ? 0 : 1)
     },
   )
+
+  // A batch whose rows do not fit in what the workspace has left is
+  // declined, so each file is read on its own as without one.
+  it.each([
+    ['cat /db/a /db/b', 'one\ntwo\nthree\nfour'],
+    ['wc -c /db/a /db/b', ' 8 /db/a\n10 /db/b\n18 total\n'],
+  ] as const)('falls back when a batch passes max_memory (%s)', async (command, output) => {
+    const vfs = new GroupedVFS('bulky')
+    const workspace = new Workspace({ '/db': vfs }, { maxMemory: 32 * 1024 })
+    try {
+      const result = await workspace.shell(command)
+      const decoder = new TextDecoder()
+      expect([
+        decoder.decode(result.stdout),
+        decoder.decode(result.stderr),
+        result.exitCode,
+      ]).toEqual([output, '', 0])
+    } finally {
+      await workspace.close()
+    }
+    expect(vfs.groups).toHaveLength(1)
+    expect(vfs.closed).toBe(1)
+  })
 
   it('reports a missing path and reads a declined window', async () => {
     const vfs = new GroupedVFS('omit')

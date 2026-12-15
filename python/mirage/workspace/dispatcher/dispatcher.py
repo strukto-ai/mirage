@@ -101,6 +101,7 @@ from mirage.errors.fs import (
 )
 from mirage.errors.types import FsCondition
 from mirage.io import IOResult, OpReport
+from mirage.io.errors import MemoryExhausted
 from mirage.io.gateway import run_with_egress
 from mirage.io.memory import run_with_memory
 from mirage.io.stream import close_quietly, ensure_stream
@@ -2235,7 +2236,7 @@ class Dispatcher:
                 ),
                 explicit=True,
             )
-        except FS_ERRORS as exc:
+        except FS_ERRORS + (MemoryExhausted,) as exc:
             logger.debug("read-ahead on %s dropped: %s", mount.prefix, exc)
             return None
 

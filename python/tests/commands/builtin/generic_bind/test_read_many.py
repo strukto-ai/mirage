@@ -102,6 +102,18 @@ class GroupedVFS(BaseVFS):
                         data = b"".join(lines[:first_lines])
                     if last_lines is not None:
                         data = b"".join(lines[-last_lines:])
+                    if self.issue == "bulky":
+                        yield FileRead(
+                            path,
+                            data,
+                            FileStat(
+                                name=key,
+                                type=FileType.FILE,
+                                size=len(FILES[key]),
+                                fingerprint="f" * (64 * 1024),
+                            ),
+                        )
+                        continue
                     if key == "b":
                         if self.issue == "omit":
                             continue
@@ -167,6 +179,32 @@ async def test_dropped_rows_fall_back(issue: str) -> None:
     assert "b" in vfs.reads
     assert ("a" in vfs.reads) == (issue in {"decline", "fail"})
     assert vfs.closed == int(issue != "decline")
+
+
+@pytest.mark.parametrize(
+    ("line", "output"),
+    [
+        ("cat /db/a /db/b", "one\ntwo\nthree\nfour"),
+        ("wc -c /db/a /db/b", " 8 /db/a\n10 /db/b\n18 total\n"),
+    ],
+)
+async def test_a_batch_past_max_memory_falls_back(
+    line: str, output: str
+) -> None:
+    """A batch whose rows do not fit in what the workspace has left is
+    declined, so each file is read on its own as without one."""
+    vfs = GroupedVFS("bulky")
+    workspace = Workspace({"/db": vfs}, max_memory=32 * 1024)
+    try:
+        result = await workspace.shell(line)
+        assert (
+            await result.stdout_str(),
+            await result.stderr_str(),
+            result.exit_code,
+        ) == (output, "", 0)
+    finally:
+        await workspace.close()
+    assert len(vfs.groups) == 1 and vfs.closed == 1
 
 
 async def test_missing_path_and_declined_window() -> None:

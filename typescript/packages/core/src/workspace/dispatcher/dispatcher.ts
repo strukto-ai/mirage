@@ -99,6 +99,7 @@ import {
   WalkRefusal,
 } from '../../rs/namespace.ts'
 import { visibilityConfig } from '../../rs/policy.ts'
+import { MemoryExhausted } from '../../io/errors.ts'
 import { type Egress, liveEgress, runWithEgress } from '../../io/gateway.ts'
 import { ResponseTooLargeError } from '../../core/api/errors.ts'
 import { runWithMemory } from '../../io/memory.ts'
@@ -1783,7 +1784,7 @@ export class Dispatcher {
         true,
       )
     } catch (err) {
-      if (!isFsError(err)) throw err
+      if (!isFsError(err) && !(err instanceof MemoryExhausted)) throw err
       logger.debug?.('read-ahead on ' + mount.prefix + ' dropped', err)
       return null
     }
