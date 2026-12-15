@@ -22,7 +22,8 @@ import { Channel } from '../shell/console/index.ts'
 import { type Clock, ManualClock } from '../utils/clock.ts'
 import type { SqlDriver } from '../vfs/sql/types.ts'
 import { fileDriver } from '../../tests/workspace/fixtures/sqlite_driver.ts'
-import { lineOf, persistentStoreCases } from '../../tests/fixtures/execution_store.ts'
+import { lineOf, persistentStoreCases, processOf } from '../../tests/fixtures/execution_store.ts'
+import { HISTORY_SECONDS } from './constants.ts'
 import type { JobHandle, JobRunner } from './job/handle.ts'
 import { JobTable } from './job/table.ts'
 import { SqlExecutionStore } from './sql.ts'
@@ -181,6 +182,36 @@ describe('SqlExecutionStore', () => {
     expect(await writer.findLines()).toEqual([first, second])
   })
 
+  it.each(['line', 'process'])('drops %s records pruned during a listing', async (kind) => {
+    const { writer, reader, driver } = await openPair()
+    const query = driver.query.bind(driver)
+    const make = kind === 'line' ? lineOf : processOf.bind(null, PathSpec.fromStrPath('/m'))
+    const find = (store: SqlExecutionStore) =>
+      kind === 'line' ? store.findLines() : store.findProcesses()
+    const expired = make(1, 1)
+    writer.note(expired)
+    await vi.waitFor(async () => {
+      expect(await find(reader)).toEqual([expired])
+    })
+    const late = make(2, 2)
+    const retained = make(3, HISTORY_SECONDS + 3)
+    const pending = make(4)
+    vi.spyOn(driver, 'query').mockImplementationOnce(async (sql, params) => {
+      const rows = await query(sql, params)
+      writer.note(late)
+      await vi.waitFor(async () => {
+        expect(await find(reader)).toEqual([expired, late])
+      })
+      writer.note(retained)
+      await vi.waitFor(async () => {
+        expect(await find(reader)).toEqual([retained])
+      })
+      writer.note(pending)
+      return rows
+    })
+    expect(await find(writer)).toEqual([retained, pending])
+  })
+
   it('keeps the newest local update when the preceding batch fails', async () => {
     const { writer, reader, driver } = await openPair()
     let release!: () => void
@@ -193,8 +224,10 @@ describe('SqlExecutionStore', () => {
     })
     const first = lineOf(1)
     const last = lineOf(1, 3)
-    const messages: string[] = []
-    const stop = onLog('mirage.execution.buffered', 'debug', (message) => messages.push(message))
+    const messages: [string, unknown][] = []
+    const stop = onLog('mirage.execution.buffered', 'debug', (message, error) =>
+      messages.push([message, error]),
+    )
     try {
       writer.note(first)
       await vi.waitFor(() => {
@@ -211,7 +244,7 @@ describe('SqlExecutionStore', () => {
     }
     expect(writes).toHaveBeenCalledTimes(2)
     expect(await reader.getLine(first.id)).toEqual(last)
-    expect(messages).toEqual(['execution records not written'])
+    expect(messages).toEqual([['execution records not written', undefined]])
   })
 
   it('clears its lists, consoles, records and the lease', async () => {

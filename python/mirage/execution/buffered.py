@@ -43,8 +43,8 @@ class BufferedExecutionStore(ExecutionStore):
 
     Line names are strings and pids are integers, so the two can share a
     map. A batch stays visible to local readers until the write completes.
-    A listing tracks local updates until the query returns, including
-    records that finish writing while the query is running.
+    A listing that overlaps a commit reads storage again for the records
+    the backend kept after pruning, then overlays uncommitted updates.
 
     Args:
         lease_seconds (float | None): see ExecutionStore.
@@ -54,7 +54,8 @@ class BufferedExecutionStore(ExecutionStore):
         super().__init__(lease_seconds)
         self._pending: dict[str | int, Line | Process] = {}
         self._inflight: dict[str | int, Line | Process] = {}
-        self._listings: set[Callable[[Line | Process], None]] = set()
+        self._commits = 0
+        self._commit_lock = asyncio.Lock()
         self._pending_lock = threading.Lock()
         self._writing = False
         self._writer: asyncio.Task[None] | None = None
@@ -83,8 +84,6 @@ class BufferedExecutionStore(ExecutionStore):
         key = record.id.value if isinstance(record, Line) else record.pid
         with self._pending_lock:
             self._pending[key] = record
-            for collect in self._listings:
-                collect(record)
             if self._writing:
                 return
             self._writing = True
@@ -146,7 +145,9 @@ class BufferedExecutionStore(ExecutionStore):
                     self._writer = None
                     return
             try:
-                await self._write_records(self._rows())
+                async with self._commit_lock:
+                    await self._write_records(self._rows())
+                    self._commits += 1
             except Exception:
                 logger.debug("execution records not written")
 
@@ -180,16 +181,17 @@ class BufferedExecutionStore(ExecutionStore):
     async def _listed(
         self, kind: RecordKind, collect: Callable[[Line | Process], None]
     ) -> Iterable[RecordFields]:
+        commits = self._commits
+        rows = await self._records(kind)
+        if commits != self._commits:
+            # Serialize only the refresh so a busy writer cannot force retries.
+            async with self._commit_lock:
+                rows = await self._records(kind)
         with self._pending_lock:
             for batch in (self._inflight, self._pending):
                 for record in batch.values():
                     collect(record)
-            self._listings.add(collect)
-        try:
-            return await self._records(kind)
-        finally:
-            with self._pending_lock:
-                self._listings.remove(collect)
+        return rows
 
     async def find_lines(self, session_id: str | None = None) -> list[Line]:
         found: dict[LineId, Line] = {}

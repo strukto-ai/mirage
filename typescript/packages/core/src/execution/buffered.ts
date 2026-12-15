@@ -12,13 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { KeyLock } from '../cache/lock.ts'
 import { getLogger } from '../utils/log.ts'
 import type { RecordFields } from '../workspace/record/types.ts'
 import { ExecutionStore } from './base.ts'
 import type { Line } from './line/types.ts'
 import type { Process } from './process/types.ts'
 import { lineFromFields, lineToFields, processFromFields, processToFields } from './serde.ts'
-import type { LineId, ProcessId } from './types.ts'
+import { type LineId, ProcessId } from './types.ts'
 
 const logger = getLogger('mirage.execution.buffered')
 
@@ -28,30 +29,35 @@ export type HistoryRow = [kind: RecordKind, name: string, json: string, endedAt:
 /**
  * Batch line and process updates for a persistent store. Line names are strings
  * and pids are numbers, so the two can share a map. A batch stays visible to
- * local readers until the write completes. A listing tracks local updates until
- * the query returns, including records that finish writing during the query.
+ * local readers until the write completes. A listing that overlaps a commit
+ * reads storage again for the records the backend kept after pruning, then
+ * overlays uncommitted updates.
  */
 export abstract class BufferedExecutionStore extends ExecutionStore {
   private pending = new Map<string | number, Line | Process>()
   private inflight = new Map<string | number, Line | Process>()
-  private readonly listings = new Set<(record: Line | Process) => void>()
+  private commits = 0
+  private readonly commitLock = new KeyLock()
   private writing: Promise<void> | null = null
 
   protected abstract writeRecords(rows: Iterable<HistoryRow>): Promise<void>
   protected abstract fields(kind: RecordKind, name: string): Promise<RecordFields | null>
   protected abstract records(kind: RecordKind): Promise<Iterable<string>>
 
+  private isProcess(record: Line | Process): record is Process {
+    return record.id instanceof ProcessId
+  }
+
   note(record: Line | Process): void {
-    const key = 'group' in record ? record.id.pid : record.id.value
+    const key = this.isProcess(record) ? record.id.pid : record.id.value
     this.pending.set(key, record)
-    for (const collect of this.listings) collect(record)
     this.writing ??= Promise.resolve().then(() => this.writePending())
   }
 
   /** Serialize only the last update for each id in this batch. */
   private *rows(): Iterable<HistoryRow> {
     for (const record of this.inflight.values()) {
-      if ('group' in record) {
+      if (this.isProcess(record)) {
         yield [
           'process',
           String(record.id.pid),
@@ -68,13 +74,16 @@ export abstract class BufferedExecutionStore extends ExecutionStore {
     while (this.pending.size > 0) {
       this.inflight = this.pending
       this.pending = new Map()
-      try {
-        await this.writeRecords(this.rows())
-      } catch {
-        logger.debug?.('execution records not written')
-      } finally {
-        this.inflight.clear()
-      }
+      await this.commitLock.withLock('records', async () => {
+        try {
+          await this.writeRecords(this.rows())
+          this.commits++
+        } catch {
+          logger.debug?.('execution records not written')
+        } finally {
+          this.inflight.clear()
+        }
+      })
     }
     this.writing = null
   }
@@ -86,7 +95,7 @@ export abstract class BufferedExecutionStore extends ExecutionStore {
   async getLine(lineId: LineId): Promise<Line | null> {
     const key = lineId.value
     const noted = this.pending.get(key) ?? this.inflight.get(key)
-    if (noted !== undefined && !('group' in noted)) return noted
+    if (noted !== undefined && !this.isProcess(noted)) return noted
     const fields = await this.fields('line', key)
     return fields === null ? null : lineFromFields(fields)
   }
@@ -94,7 +103,7 @@ export abstract class BufferedExecutionStore extends ExecutionStore {
   async getProcess(processId: ProcessId): Promise<Process | null> {
     const key = processId.pid
     const noted = this.pending.get(key) ?? this.inflight.get(key)
-    if (noted !== undefined && 'group' in noted) return noted
+    if (noted !== undefined && this.isProcess(noted)) return noted
     const fields = await this.fields('process', String(key))
     return fields === null ? null : processFromFields(fields)
   }
@@ -103,21 +112,23 @@ export abstract class BufferedExecutionStore extends ExecutionStore {
     kind: RecordKind,
     collect: (record: Line | Process) => void,
   ): Promise<Iterable<string>> {
-    for (const batch of [this.inflight, this.pending]) {
-      for (const record of batch.values()) collect(record)
+    const overlay = (rows: Iterable<string>): Iterable<string> => {
+      for (const batch of [this.inflight, this.pending]) {
+        for (const record of batch.values()) collect(record)
+      }
+      return rows
     }
-    this.listings.add(collect)
-    try {
-      return await this.records(kind)
-    } finally {
-      this.listings.delete(collect)
-    }
+    const commits = this.commits
+    const rows = await this.records(kind)
+    if (commits === this.commits) return overlay(rows)
+    // Serialize only the refresh so a busy writer cannot force retries.
+    return this.commitLock.withLock('records', async () => overlay(await this.records(kind)))
   }
 
   async findLines(sessionId?: string): Promise<Line[]> {
     const found = new Map<string, Line>()
     const rows = await this.listed('line', (record) => {
-      if (!('group' in record)) found.set(record.id.value, record)
+      if (!this.isProcess(record)) found.set(record.id.value, record)
     })
     for (const row of rows) {
       const line = lineFromFields(JSON.parse(row) as RecordFields)
@@ -131,7 +142,7 @@ export abstract class BufferedExecutionStore extends ExecutionStore {
   async findProcesses(sessionId?: string): Promise<Process[]> {
     const found = new Map<number, Process>()
     const rows = await this.listed('process', (record) => {
-      if ('group' in record) found.set(record.id.pid, record)
+      if (this.isProcess(record)) found.set(record.id.pid, record)
     })
     for (const row of rows) {
       const record = processFromFields(JSON.parse(row) as RecordFields)

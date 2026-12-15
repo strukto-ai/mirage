@@ -246,3 +246,31 @@ async def test_cancelled_writer_releases_its_batch_to_the_next_flush(
     writer.note(line_of(2))
     await writer.close()
     assert await reader.find_lines() == [line_of(1), line_of(2)]
+
+
+@pytest.mark.asyncio
+async def test_cancelled_inflight_batch_preserves_newer_pending_updates(
+    stores: Open, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    writer, reader = stores(), stores()
+    started = asyncio.Event()
+
+    async def block(statements: Sequence[SqlStatement]) -> None:
+        started.set()
+        await asyncio.Event().wait()
+
+    unchanged, latest = line_of(1), line_of(2, 3.0)
+    with monkeypatch.context() as patch:
+        patch.setattr(writer, "_batch", block)
+        writer.note(unchanged)
+        writer.note(line_of(2))
+        async with asyncio.timeout(5):
+            await started.wait()
+        writer.note(latest)
+        task = writer._writer
+        assert task is not None
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    await writer.close()
+    assert await reader.find_lines() == [unchanged, latest]

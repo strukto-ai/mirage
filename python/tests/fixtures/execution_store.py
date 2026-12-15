@@ -43,6 +43,32 @@ def line_of(n: int, ended_at: float | None = None) -> Line:
     )
 
 
+def process_of(pid: int, ended_at: float | None = None) -> Process:
+    return Process(
+        id=ProcessId("w", pid),
+        session_id="s",
+        line=LineId("line_1"),
+        parent=3,
+        group=3,
+        command="sleep 30",
+        cwd=PathSpec.from_str_path("/m"),
+        machine=MachineName("docker", "tools"),
+        started_at=1.5,
+        program=True,
+        machine_pid=MachinePid(4242, 1.25),
+        state=ProcessState.STOPPING
+        if ended_at is None
+        else ProcessState.EXITED,
+        ended_at=ended_at,
+        exit=None if ended_at is None else 0,
+        ancestors=(1, 3),
+        machine_instance="tools-1",
+        stdin=2,
+        fd={63: 4},
+        argv=(5,),
+    )
+
+
 @pytest.mark.asyncio
 class PersistentStoreCases:
     """Shared behavior across independent stores on the same database."""
@@ -99,6 +125,7 @@ class PersistentStoreCases:
         async def overlapping_query(
             kind: RecordKind,
         ) -> Iterable[RecordFields]:
+            monkeypatch.setattr(store, "_records", records)
             store.note(first)
             await store._flush()
             rows = await records(kind)
@@ -111,29 +138,39 @@ class PersistentStoreCases:
         store.note(line_of(2))
         assert await store.find_lines() == [first, second]
 
+    @pytest.mark.parametrize("kind", ["line", "process"])
+    async def test_a_listing_drops_records_pruned_during_the_read(
+        self, stores: Open, monkeypatch: pytest.MonkeyPatch, kind: RecordKind
+    ) -> None:
+        store = stores()
+        records = store._records
+        make = line_of if kind == "line" else process_of
+        find = store.find_lines if kind == "line" else store.find_processes
+        store.note(make(1, 1.0))
+        await store._flush()
+        retained = make(3, HISTORY_SECONDS + 3)
+        pending = make(4)
+
+        async def overlapping_query(
+            kind: RecordKind,
+        ) -> Iterable[RecordFields]:
+            monkeypatch.setattr(store, "_records", records)
+            rows = await records(kind)
+            store.note(make(2, 2.0))
+            await store._flush()
+            store.note(retained)
+            await store._flush()
+            store.note(pending)
+            return rows
+
+        monkeypatch.setattr(store, "_records", overlapping_query)
+        assert await find() == [retained, pending]
+
     async def test_a_noted_record_reaches_every_store(
         self, stores: Open
     ) -> None:
         a, b = stores(), stores()
-        process = Process(
-            id=ProcessId("w", 7),
-            session_id="s",
-            line=LineId("line_1"),
-            parent=3,
-            group=3,
-            command="sleep 30",
-            cwd=PathSpec.from_str_path("/m"),
-            machine=MachineName("docker", "tools"),
-            started_at=1.5,
-            program=True,
-            machine_pid=MachinePid(4242, 1.25),
-            state=ProcessState.STOPPING,
-            ancestors=(1, 3),
-            machine_instance="tools-1",
-            stdin=2,
-            fd={63: 4},
-            argv=(5,),
-        )
+        process = process_of(7)
         a.note(line_of(1))
         a.note(line_of(1, ended_at=2.0))
         a.note(process)

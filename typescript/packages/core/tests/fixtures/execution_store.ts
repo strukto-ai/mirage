@@ -33,6 +33,36 @@ export function lineOf(n: number, endedAt: number | null = null): Line {
   }
 }
 
+export function processOf(
+  cwd: Process['cwd'],
+  pid: number,
+  endedAt: number | null = null,
+): Process {
+  return {
+    id: new ProcessId('w', pid),
+    sessionId: 's',
+    line: new LineId('line_1'),
+    parent: 3,
+    group: 3,
+    command: 'sleep 30',
+    cwd,
+    machine: new MachineName('docker', 'tools'),
+    startedAt: 1.5,
+    program: true,
+    machinePid: { pid: 4242, started: 1.25, exited: null },
+    state: endedAt === null ? 'stopping' : 'exited',
+    endedAt,
+    exit: endedAt === null ? null : 0,
+    signal: null,
+    error: null,
+    ancestors: [1, 3],
+    machineInstance: 'tools-1',
+    stdin: 2,
+    fd: { 63: 4 },
+    argv: [5],
+  }
+}
+
 /** Shared behavior across independent stores on the same database. */
 export function persistentStoreCases(open: () => ExecutionStore, cwd: Process['cwd']): void {
   it('writes a list under its generation', async () => {
@@ -62,42 +92,22 @@ export function persistentStoreCases(open: () => ExecutionStore, cwd: Process['c
   it('brings a noted record to every store', async () => {
     const a = open()
     const b = open()
-    const process: Process = {
-      id: new ProcessId('w', 7),
-      sessionId: 's',
-      line: new LineId('line_1'),
-      parent: 3,
-      group: 3,
-      command: 'sleep 30',
-      cwd,
-      machine: new MachineName('docker', 'tools'),
-      startedAt: 1.5,
-      program: true,
-      machinePid: { pid: 4242, started: 1.25, exited: null },
-      state: 'stopping',
-      endedAt: null,
-      exit: null,
-      signal: null,
-      error: null,
-      ancestors: [1, 3],
-      machineInstance: 'tools-1',
-      stdin: 2,
-      fd: { 63: 4 },
-      argv: [5],
-    }
+    const process = processOf(cwd, 7)
     a.note(lineOf(1))
     const listing = a.findLines()
-    a.note(lineOf(1, 2))
+    const decorated = { ...lineOf(1, 2), group: 1 }
+    a.note(decorated)
     a.note(process)
-    expect(await listing).toEqual([lineOf(1, 2)])
+    expect(await a.getLine(decorated.id)).toBe(decorated)
+    expect(await listing).toMatchObject([lineOf(1, 2)])
     expect(await a.findProcesses()).toEqual([process])
-    expect(await a.getLine(new LineId('line_1'))).toEqual(lineOf(1, 2))
     expect(await a.getProcess(process.id)).toEqual(process)
     await vi.waitFor(async () => {
       expect(await b.getProcess(process.id)).toEqual(process)
     })
     expect(await b.findProcesses()).toEqual([process])
     expect(await b.findProcesses('other')).toEqual([])
+    expect(await b.getLine(decorated.id)).toEqual(lineOf(1, 2))
     expect(await b.findLines()).toEqual([lineOf(1, 2)])
     expect(await b.findLines('other')).toEqual([])
   })
