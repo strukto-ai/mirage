@@ -87,7 +87,7 @@ export class BatchCollector {
       }
       const { data, stat: row } = answer
       if (rowsOnly) {
-        return row === undefined || row.type !== FileType.FILE ? null : { path, stat: row }
+        return row?.type !== FileType.FILE ? null : { path, stat: row }
       }
       const size = data.byteLength
       const stat =
