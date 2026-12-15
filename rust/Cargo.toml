@@ -4,7 +4,7 @@ members = ["fuse", "gh-wasm", "mirage-rs", "msync", "pdf-wasm", "python", "shell
 exclude = ["vendor/grep-regex", "vendor/imara-diff"]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/strukto-ai/mirage"
