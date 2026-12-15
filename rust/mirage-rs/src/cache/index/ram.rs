@@ -1,5 +1,6 @@
-use std::collections::VecDeque;
+use std::collections::BTreeMap;
 use std::hash::BuildHasher;
+use std::ops::Bound;
 
 use foldhash::fast::{FixedState, RandomState};
 use hashbrown::{HashMap, HashSet, HashTable};
@@ -430,17 +431,19 @@ fn bury<'n, R>(
     }
 }
 
-/// The paths observed to exist, each numbered as `RAMIndex::observation`
-/// counts it, so a listing fetched after a token was taken is refused only
-/// when an observation since then names a child it leaves out. A
-/// store-wide change refuses every earlier token.
+/// The paths observed to exist, each under the number
+/// `RAMIndex::observation` gave its latest observation, so a listing
+/// fetched after a token was taken is refused only when an observation
+/// since then names a child it leaves out. A store-wide change refuses
+/// every earlier token.
 #[derive(Debug, Default)]
 struct Observed {
-    /// Each path's newest number.
+    /// Each path's latest number.
     newest: Map<Held, u64>,
-    /// Every observation in the order numbered, a path observed again
-    /// left behind with its older number.
-    order: VecDeque<(u64, Held)>,
+    /// Each path under its latest number, so a path observed again moves
+    /// rather than counting twice against the bounds.
+    order: BTreeMap<u64, Held>,
+    /// The bytes the paths in `order` hold.
     bytes: usize,
     /// No token below this is checked: a store-wide change or a forgotten
     /// observation came after it.
@@ -449,18 +452,20 @@ struct Observed {
 
 impl Observed {
     fn note(&mut self, path: &[u8], number: u64) {
-        self.newest.insert(path.into(), number);
-        self.bytes += path.len();
-        self.order.push_back((number, path.into()));
+        match self.newest.insert(path.into(), number) {
+            Some(older) => {
+                self.order.remove(&older);
+            }
+            None => self.bytes += path.len(),
+        }
+        self.order.insert(number, path.into());
         while self.order.len() > OBSERVED_PATHS || self.bytes > OBSERVED_BYTES {
-            let Some((oldest, path)) = self.order.pop_front() else {
+            let Some((oldest, path)) = self.order.pop_first() else {
                 break;
             };
+            self.newest.remove(&path);
             self.bytes -= path.len();
-            if self.newest.get(&path) == Some(&oldest) {
-                self.newest.remove(&path);
-                self.refused_below = self.refused_below.max(oldest);
-            }
+            self.refused_below = self.refused_below.max(oldest);
         }
     }
 
@@ -479,12 +484,13 @@ impl Observed {
             return false;
         }
         let mut wanted: Set<&[u8]> = Set::default();
-        for (number, path) in self.order.iter().rev() {
-            if *number <= token {
-                break;
-            }
+        for path in self
+            .order
+            .range((Bound::Excluded(token), Bound::Unbounded))
+            .map(|(_, path)| path)
+        {
             let (parent, name) = split(path);
-            if parent == folder && !name.is_empty() && self.newest.get(path) == Some(number) {
+            if parent == folder && !name.is_empty() {
                 wanted.insert(name);
             }
         }
@@ -1483,6 +1489,18 @@ mod tests {
         let now = store.refill_token();
         assert!(refill(&mut store, "/d", &["a"], now, 1.0).is_some());
         assert!(refill(&mut store, "/d", &["a"], now + 1, 1.0).is_none());
+    }
+
+    #[test]
+    fn a_path_observed_again_counts_once_against_the_bound() {
+        let mut store = RAMIndex::new(10.0);
+        let token = store.refill_token();
+        store.invalidate_missing(&[b"/else/once"], 1.0);
+        for _ in 0..=OBSERVED_PATHS {
+            store.invalidate_missing(&[b"/hot/a"], 1.0);
+        }
+        assert!(refill(&mut store, "/d", &["a"], token, 1.0).is_some());
+        assert!(refill(&mut store, "/else", &["other"], token, 1.0).is_none());
     }
 
     #[test]
