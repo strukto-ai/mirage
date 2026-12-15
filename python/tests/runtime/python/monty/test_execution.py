@@ -198,8 +198,12 @@ async def test_a_sink_that_waits_takes_the_prints_in_order():
         run = asyncio.ensure_future(
             execution.run(Program(code=code), None, fs, output, _no_errors)
         )
-        while fs.asked != ["X"] or not taken:
-            await asyncio.sleep(0.01)
+
+        async def first_print_taken() -> None:
+            while fs.asked != ["X"] or not taken:
+                await asyncio.sleep(0.01)
+
+        await asyncio.wait_for(first_print_taken(), 30)
         assert taken == [b"1\n"]
         assert not run.done()
         gate.set()
