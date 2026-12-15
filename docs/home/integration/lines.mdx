@@ -111,12 +111,15 @@ describes the whole file, even for previews.
   ```
 </Accordion>
 
+Omit any path to leave it to ordinary reads and errors. Use empty bytes for
+an empty file. Return `None` (`null`) before streaming to decline the batch.
+
 ### Confirm a missing path
 
-If a database finds no file, directory or keys below `notes/a/`, it can
-confirm that `notes/a` is missing. Use the scoped path from the request.
-The workspace checks its own namespace and policy before skipping further
-probes. The shell reports the usual missing-file error.
+A database can confirm that `notes/a` is missing when it finds neither an
+exact entry at `notes/a` nor any keys under `notes/a/`. Use the `PathSpec`
+you received. The workspace checks its own namespace and policy before
+skipping further probes. The shell reports the usual missing-file error.
 
 <Tabs>
   <Tab title="Python" icon="/images/python-logo.svg">
@@ -132,15 +135,14 @@ probes. The shell reports the usual missing-file error.
     import { MissingPath, MissingPathError } from '@struktoai/mirage-node'
     ```
 
-    In `readMany`, use `yield new MissingPath(path)` and continue the batch.
-    In `read` or `stat`, use `throw new MissingPathError(path)`.
+    In `readMany`, declare the return type as `AsyncIterable<FileRead | MissingPath>`
+    and use `yield new MissingPath(path)` to continue the batch. In `read` or
+    `stat`, use `throw new MissingPathError(path)`.
   </Tab>
 </Tabs>
 
 If the database checked only the exact key, omit the batch row or raise
 the ordinary missing-file error so the workspace can check for a directory.
-Use empty bytes for an empty file. Return `None` (`null`) before streaming
-to decline the batch.
 
 ## One file
 
