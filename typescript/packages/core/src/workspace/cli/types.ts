@@ -13,8 +13,20 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { Accessor } from '../../accessor/base.ts'
+import type { MCPAccessor } from '../../accessor/mcp.ts'
+import type { MCPSource } from '../../commands/cli/mcp/types.ts'
 import type { CLI } from '../../commands/cli/types.ts'
+import type { MCPConfig } from '../../core/mcp/config.ts'
 import type { Activity } from '../../utils/activity.ts'
+
+export type CLIEntry =
+  | [spec: string | CLI, config: Record<string, unknown> | null, codeMode?: boolean]
+  | [
+      spec: string | CLI | MCPSource,
+      config: Record<string, unknown> | null,
+      codeMode: boolean,
+      mcp: boolean,
+    ]
 
 /**
  * One installed CLI: a head word bound to a program tree.
@@ -33,4 +45,19 @@ export interface CLIInstall {
   readonly config: unknown
   readonly accessor: Accessor
   readonly activity: Activity
+  /** Whether to expose this install as functions in code mode. Defaults to true. */
+  readonly codeMode?: boolean
+  /** Expose this install's operations as individual MCP tools. Defaults to false. */
+  readonly mcp?: boolean
+}
+
+/** A server whose tools are available independently of the shell. */
+export interface MCPInstall {
+  readonly name: string
+  readonly source: MCPSource
+  readonly config: MCPConfig
+  readonly accessor: MCPAccessor
+  readonly activity: Activity
+  readonly codeMode: boolean
+  readonly mcp: boolean
 }

@@ -30,6 +30,7 @@ the same document.
 | `mounts` | Virtual prefixes and their VFSs. See [Mount settings](#mount-settings). |
 | `mode` | Default mount access: `read`, `write` or `exec`. YAML defaults to `write`, the `Workspace` constructors to `read`. |
 | `read`, `write` | Default [read and write behavior](/home/setup/vfs#read-and-write-behavior) for every mount. |
+| `mcp_servers` | [MCP servers](/home/setup/cli/mcp) by name. Each takes `url`, optional `auth` and an optional `cli` name for the shell. Both `mcp` and `code_mode` default to `true`. |
 | `clis` | [Virtual CLIs](/home/setup/clis) by command name. See [CLI entries](#cli-entries). |
 | `machines` | The [machines](/home/setup/machine/overview) programs run on. |
 | `route_policy` | Which [machine](/home/policy/route-machine) a line runs on. |
@@ -151,6 +152,8 @@ machines:
 | Key | Sets |
 | --- | --- |
 | `cli` | A registered [CLI](/home/setup/clis). |
+| `code_mode` | Include this CLI in [code mode](/home/setup/cli/code-mode) and `tool_search`. Defaults to `true`. |
+| `mcp` | Expose this CLI’s operations as [individual MCP tools](/home/access/mcp#individual-cli-tools). Defaults to `false`. |
 | `script` | A `.py`, `.js` or `.mjs` program, as a custom CLI in [Python](/python/cli/new) or [TypeScript](/typescript/cli/new). |
 | `functions` | A Python file whose functions become the subcommands. See [Function files](/home/setup/cli/new#function-files). |
 | `machine` | Required. `in_process`, or `host` for a script. A script needs a `machines` entry that runs its language. |

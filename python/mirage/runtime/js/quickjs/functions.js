@@ -1,4 +1,4 @@
-;(function (fd, names, mode) {
+;(function (fd, names, mode, limit) {
   'use strict'
   const g = globalThis
   const define = (name, value) => {
@@ -16,8 +16,9 @@
   // file's.
   const asked = std.fdopen(fd, 'w')
   const answers = std.fdopen(fd, 'r')
-  const ask = (request) => {
-    asked.puts(JSON.stringify(request) + '\n')
+  const ask = (request) => send(JSON.stringify(request))
+  const send = (request) => {
+    asked.puts(request + '\n')
     asked.flush()
     const line = answers.getline()
     if (line === null) throw new RangeError('the host could not hold this request or its answer')
@@ -58,6 +59,13 @@
   if (mode === 'codex') {
     define('text', (value) => console.log(shown(value)))
     define('exit', () => std.exit(0))
+    // Fetch declarations only on first access, never in the program's argv.
+    let catalog
+    Object.defineProperty(g, 'ALL_TOOLS', {
+      get() {
+        return (catalog ??= ask(['catalog']).value)
+      },
+    })
   } else {
     define('log', (...values) => console.log(...values))
     define('self', g)
@@ -78,12 +86,52 @@
     return 'value' in answer ? answer.value : undefined
   })
 
+  // A descriptor write starts the host call. Read one completion per turn
+  // so a continuation can start more work while other calls are pending.
+  const pending = new Map()
+  const queued = []
+  const start = (item) => {
+    try {
+      const answer = send(item.line)
+      if (answer.error !== undefined) throw thrown(answer, item.name, start)
+      pending.set(answer.value, item)
+    } catch (error) {
+      item.reject(error)
+    }
+  }
+  const pump = () => {
+    try {
+      const reply = ask(['next'])
+      if (reply !== null) {
+        const [id, answer] = reply
+        const item = pending.get(id)
+        pending.delete(id)
+        if (answer.error === undefined) item.resolve(answer.value)
+        else item.reject(thrown(answer, item.name, pump))
+        while (queued.length && pending.size < limit) start(queued.shift())
+      }
+    } catch (error) {
+      for (const item of pending.values()) item.reject(error)
+      for (const item of queued) item.reject(error)
+      pending.clear()
+      queued.length = 0
+    }
+    if (pending.size) os.setTimeout(pump, 0)
+  }
   const tools = Object.create(null)
   for (const name of names) {
-    const call = async function (given) {
-      const answer = ask(['call', name, given === undefined ? {} : given])
-      if (answer.error === undefined) return answer.value
-      throw thrown(answer, name, call)
+    const call = function (given = {}) {
+      return new Promise((resolve, reject) => {
+        const line = JSON.stringify(['call', name, given])
+        const item = { line, name, resolve, reject }
+        if (pending.size >= limit) {
+          queued.push(item)
+          return
+        }
+        const idle = !pending.size
+        start(item)
+        if (idle && pending.size) os.setTimeout(pump, 0)
+      })
     }
     Object.defineProperty(call, 'name', { value: name })
     Object.defineProperty(tools, name, { value: call, enumerable: true })

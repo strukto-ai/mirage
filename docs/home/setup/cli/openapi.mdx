@@ -7,6 +7,9 @@ icon: code
 
 Point Mirage at an OpenAPI 3 spec and each API operation becomes a command
 the agent can run, passing each of its inputs as a flag.
+Each operation is available in [code mode](/home/setup/cli/code-mode)
+unless you set `code_mode: false` on the entry. Set `mcp: true` to offer
+each operation as an [individual MCP tool](/home/access/mcp#individual-cli-tools).
 
 Mirage skips an operation it can't turn into a working command. For
 example, it skips one that has no description (a one-line summary is not

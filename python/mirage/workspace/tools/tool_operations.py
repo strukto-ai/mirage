@@ -18,7 +18,7 @@ import posixpath
 import shlex
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, Concatenate, ParamSpec, Protocol, TypeVar
+from typing import Any, Concatenate, Literal, ParamSpec, Protocol, TypeVar
 
 from mirage.context import strongest_under_session
 from mirage.errors.types import StaleWriteError
@@ -28,19 +28,28 @@ from mirage.policy.match import closed, runs
 from mirage.runtime.types import CodeMode, CodeRuntime
 from mirage.shell.errors import TooManyMatches
 from mirage.shell.join import shell_join
-from mirage.types import MOUNT_MODE_RANK, MountMode
+from mirage.types import MOUNT_MODE_RANK, JsonValue, MountMode
 from mirage.utils.hidden import path_visible
 from mirage.utils.path import gnu_dirname
+from mirage.workspace.cli.functions import (
+    CLIFunction,
+    invoke_function,
+    mcp_text,
+)
 from mirage.workspace.files import Files
 from mirage.workspace.mount.registry import DEV_PREFIX, MountEntry
 from mirage.workspace.session.session import SessionState
-from mirage.workspace.tools.constants import INTERPRETERS
+from mirage.workspace.tools.constants import INTERPRETERS, TOOL_NAMES
 from mirage.workspace.tools.file_version import FileVersionTracker
 from mirage.workspace.tools.io_text import (
     decode,
     error_text,
     io_to_str,
     replace_text,
+)
+from mirage.workspace.tools.tool_descriptions import (
+    code_execute_description,
+    code_execute_input,
 )
 
 logger = logging.getLogger(__name__)
@@ -49,18 +58,6 @@ DEFAULT_READ_LIMIT = 2000
 
 P = ParamSpec("P")
 R = TypeVar("R")
-
-# Every tool, in the order the entry points list them.
-TOOL_NAMES = (
-    "shell",
-    "read",
-    "write",
-    "edit",
-    "ls",
-    "grep",
-    "glob",
-    "code_execute",
-)
 
 # The edit tool's fields for one edit, which its list form replaces.
 _ONE_EDIT = frozenset({"path", "old_string", "new_string", "replace_all"})
@@ -88,6 +85,14 @@ class SessionLike(Protocol):
     def code_mode(self) -> CodeMode: ...
 
     def code_runtimes(self) -> tuple[CodeRuntime, ...]: ...
+
+    async def _call_mcp(
+        self, function: CLIFunction, arguments: Mapping[str, JsonValue]
+    ) -> dict[str, JsonValue]: ...
+
+    def cli_functions(
+        self, target: Literal["code", "mcp"]
+    ) -> Mapping[str, CLIFunction]: ...
 
     def code_machine(self, runtime: CodeRuntime) -> str: ...
 
@@ -117,6 +122,26 @@ class ToolResult:
 
     text: str
     is_error: bool = False
+    mcp: dict[str, JsonValue] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MCPTool:
+    """One operation, with its MCP name, input schema and session-bound handler."""
+
+    description: str
+    input_schema: dict[str, JsonValue]
+    execute: Callable[[Mapping[str, Any]], Awaitable[ToolResult]]
+    name: str
+    definition: Mapping[str, JsonValue] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CodeTool(MCPTool):
+    """A session's code tool for SDKs that accept JSON Schema and a handler."""
+
+    name: str = "code_execute"
+    raw_js: bool = False
 
 
 def _io_result(io: IOResult) -> ToolResult:
@@ -330,9 +355,7 @@ class MirageToolOperations:
             "ls": runs("ls", rules),
             "grep": runs("grep", rules),
             "glob": True,
-            "code_execute": any(
-                runs(INTERPRETERS[sandbox], rules) for sandbox in sandboxes
-            ),
+            "code_execute": bool(sandboxes),
         }
         offered["edit"] = offered["write"]
         return tuple(name for name in TOOL_NAMES if offered[name])
@@ -641,15 +664,101 @@ class MirageToolOperations:
         io = await self._session.shell(" ".join(words))
         return ToolResult(io_to_str(io), io.exit_code > 1)
 
+    @property
+    def mcp(self) -> Mapping[str, MCPTool]:
+        """Individual tools visible to this session, even without
+        a sandbox. For a stored session await offered() first.
+        """
+        return {
+            name: MCPTool(
+                fn.description,
+                dict(fn.input_schema),
+                functools.partial(self._invoke_mcp, name),
+                name,
+                fn.definition,
+            )
+            for name, fn in self._session.cli_functions("mcp").items()
+        }
+
+    async def _invoke_mcp(
+        self, name: str, arguments: Mapping[str, Any]
+    ) -> ToolResult:
+        await self._session._loaded()
+        fn = self._session.cli_functions("mcp").get(name)
+        if fn is None:
+            return ToolResult(f"{name}: tool unavailable", True)
+        if not isinstance(arguments, Mapping):
+            return ToolResult(f"{name}: expected an object", True)
+        if fn.tool is not None:
+            result = await self._session._call_mcp(fn, arguments)
+            return ToolResult(
+                mcp_text(result), result.get("isError") is True, result
+            )
+        return ToolResult(
+            *await invoke_function(fn, arguments, self._session.shell)
+        )
+
+    def code_tool(self, runtime: CodeRuntime | None = None) -> CodeTool | None:
+        """Bind code execution to this session for an agent SDK.
+
+        With one available sandbox the agent supplies only code.
+        With both, pass a runtime here to fix the language, or leave the
+        choice to the agent. For a stored session await offered() first.
+
+        Args:
+            runtime (CodeRuntime | None): optionally pin Monty or QuickJS.
+
+        Returns:
+            CodeTool | None: the tool, or None if unavailable.
+        """
+        runtimes = tuple(
+            name
+            for name in self._session.code_runtimes()
+            if runtime is None or name == runtime
+        )
+        if not runtimes:
+            return None
+        pinned = runtimes[0] if len(runtimes) == 1 else None
+
+        async def execute(arguments: Mapping[str, Any]) -> ToolResult:
+            if not isinstance(arguments, Mapping) or not isinstance(
+                arguments.get("code"), str
+            ):
+                return ToolResult(
+                    "code_execute: code must be a string\n", True
+                )
+            if arguments.keys() - (
+                {"code"} if pinned else {"code", "runtime"}
+            ):
+                return ToolResult("code_execute: unexpected argument\n", True)
+            selected = pinned or arguments.get("runtime")
+            if selected not in runtimes:
+                return ToolResult(
+                    "code_execute: choose monty or quickjs\n", True
+                )
+            return await self.code_execute(selected, arguments["code"])
+
+        return CodeTool(
+            code_execute_description(
+                self._session.cli_functions("code"),
+                runtimes,
+                self._session.code_mode,
+            ),
+            code_execute_input(runtimes),
+            execute,
+            raw_js=pinned == "quickjs" and self._session.code_mode == "codex",
+        )
+
     async def code_execute(
-        self, runtime: CodeRuntime, code: str
+        self, runtime: CodeRuntime | None, code: str
     ) -> ToolResult:
         """Run a program in the session and answer what it printed.
 
         The program runs as the line an agent would type, ``python3 -c``
         on Monty or ``node`` on QuickJS, so the session's profile, the
-        policies, the limits and history treat it as that line, and each
-        function it calls runs as its command's own line. The line is
+        policies, the limits and history treat it as that line. CLI
+        functions run as commands. Native MCP tools receive their
+        original arguments through the server's client. The line is
         placed on the sandbox's own machine, so a route policy cannot move
         it off the sandbox, while a policy that refuses or asks about it
         still does. JavaScript answers the way the workspace's code mode
@@ -658,15 +767,20 @@ class MirageToolOperations:
         under ``codex``, which prints with ``text()``.
 
         Args:
-            runtime (CodeRuntime): the sandbox to run it on, ``monty``
-                for Python or ``quickjs`` for JavaScript.
+            runtime (CodeRuntime | None): Monty for Python or QuickJS
+                for JavaScript. None selects the only available sandbox.
             code (str): the program.
 
         Returns:
             ToolResult: what the program printed, its failure, or that
             the workspace runs no such sandbox.
         """
+        await self._session._loaded()
         sandboxes = self._session.code_runtimes()
+        if runtime is None and len(sandboxes) == 1:
+            runtime = sandboxes[0]
+        if runtime is None:
+            return ToolResult("code_execute: choose monty or quickjs\n", True)
         if runtime not in sandboxes:
             listed = ", ".join(sandboxes) or "none"
             return ToolResult(
@@ -822,6 +936,37 @@ class MirageToolOperations:
             )
         if name == "code_execute":
             return await self.code_execute(
-                arguments["runtime"], arguments["code"]
+                arguments.get("runtime"), arguments["code"]
             )
         raise KeyError(name)
+
+
+class ToolHost(Protocol):
+    """A workspace or session that provides agent tools."""
+
+    @property
+    def tools(self) -> MirageToolOperations: ...
+
+
+def code_mode(
+    session: ToolHost, runtime: CodeRuntime | None = None
+) -> CodeTool:
+    """Bind one code_execute tool for an agent SDK.
+
+    Register CLIs before building the tool. Give the model its name,
+    description and input schema. Pass the model's arguments to
+    ``await tool.execute(args)`` to run code in this session.
+
+    Args:
+        session (ToolHost): A loaded Session or a Workspace to use its
+            default session.
+        runtime (CodeRuntime | None): Pin ``monty`` or ``quickjs``, or let
+            the agent choose when both are available.
+
+    Raises:
+        ValueError: Code execution is unavailable for this session or runtime.
+    """
+    code = session.tools.code_tool(runtime)
+    if code is None:
+        raise ValueError("code_execute is unavailable for this session")
+    return code

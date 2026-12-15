@@ -886,13 +886,16 @@ class MountRegistry:
             [m for m in self.visible_mounts() if m is not entry], path
         )
 
-    def is_exec_allowed(self) -> bool:
+    def is_exec_allowed(self, access: SessionAccess | None = None) -> bool:
         for m in self._mounts:
             if m.prefix == DEV_PREFIX:
                 continue
             # strongest_mode_under, not effective_mode: a session whose
             # only x grant is a show entry still counts as having one.
-            if strongest_mode_under(m.prefix, m.mode) == MountMode.EXEC:
+            if (
+                strongest_mode_under(m.prefix, m.mode, access)
+                == MountMode.EXEC
+            ):
                 return True
         return False
 

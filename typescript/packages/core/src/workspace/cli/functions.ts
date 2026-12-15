@@ -12,19 +12,35 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { MCPAccessor } from '../../accessor/mcp.ts'
+import { guardOutput } from '../../commands/builtin/utils/limit.ts'
+import { runWithEgress } from '../../io/gateway.ts'
+import { opQuestion } from '../../policy/decisions.ts'
+import { postCommandGate, postExecuteGate } from '../../policy/policies.ts'
+import type { CommandContext } from '../../policy/types.ts'
+import { resolved } from '../node/admission.ts'
+import { ExecutionNode } from '../types.ts'
+import type { MCPTool } from '../../commands/cli/mcp/types.ts'
 import { flagLeaf, takesFlags } from '../../commands/cli/source.ts'
 import type { FlagInput, FlagKind } from '../../commands/cli/types.ts'
 import { ownsArgv } from '../../commands/cli/walk.ts'
 import { argumentDest } from '../../commands/spec/compile.ts'
 import { type Argument, CommandSpec, type CommandSpecInit } from '../../commands/spec/types.ts'
 import { compactJsonText } from '../../core/render/json.ts'
+import { type IOResult, materialize } from '../../io/types.ts'
 import { FunctionError } from '../../runtime/errors.ts'
 import type { CodeMode, FunctionCall, ShellFn } from '../../runtime/types.ts'
 import { shellJoin } from '../../shell/join.ts'
 import type { JsonValue } from '../../types.ts'
 import { getLogger } from '../../utils/log.ts'
+import { compareCodePoints } from '../../utils/sort.ts'
 import { entryNode, leaves } from '../documentation/entry.ts'
-import type { CLIInstall } from './types.ts'
+import { allowed } from '../documentation/render.ts'
+import type { MountRegistry } from '../mount/registry.ts'
+import type { SessionState } from '../session/session.ts'
+import { TOOL_NAMES } from '../tools/constants.ts'
+import { catalog, search } from './discovery.ts'
+import type { CLIInstall, MCPInstall } from './types.ts'
 
 const logger = getLogger('mirage.workspace.cli.functions')
 const DEC = new TextDecoder()
@@ -32,10 +48,7 @@ const DEC = new TextDecoder()
 /** The one property of a subcommand whose arguments no schema states: its words as typed. */
 export const WORDS_KEY = 'args'
 
-/**
- * What every function's name opens with, as a coding harness opens an MCP
- * server's tools: `mcp__<install>__<tool>`.
- */
+/** Prefix for generated names and disambiguated MCP tools. */
 export const PREFIX = 'mcp'
 
 const WORDS_SCHEMA: Readonly<Record<string, JsonValue>> = {
@@ -83,7 +96,20 @@ export class CLIFunction {
     readonly inputSchema: Readonly<Record<string, JsonValue>>,
     readonly lower: (given: Readonly<Record<string, JsonValue>>) => string[],
     readonly opening: ((given: Readonly<Record<string, JsonValue>>) => string[]) | null = null,
+    readonly tool?: MCPTool,
   ) {}
+
+  get definition(): Readonly<Record<string, JsonValue>> | undefined {
+    if (!this.tool) return undefined
+    return {
+      ...(this.tool.definition ?? {
+        description: this.description,
+        inputSchema: this.inputSchema,
+        annotations: this.tool.annotations,
+      }),
+      name: this.name,
+    }
+  }
 
   /** The shell line a call with `given` runs; throws for an argument the subcommand cannot take. */
   line(given: Readonly<Record<string, JsonValue>>): string {
@@ -426,32 +452,43 @@ function sourced(
   )
 }
 
-/**
- * Every subcommand of an installed CLI as a function.
- *
- * Each is `mcp__<install>__<tool>`, the name a coding harness gives an MCP
- * server's tool: an MCP server's tool, an OpenAPI operation and a script's
- * function keep their own name and take their own arguments object; a
- * subcommand of any other CLI is its verbs joined by `_`
- * (`mcp__gh__pr_list`), and a CLI with no subcommands repeats its install's
- * name (`mcp__pdftotext__pdftotext`). A subcommand whose arguments
- * properties cannot state (`takesProperties`) takes its words as typed,
- * under `args`. Mirrors Python's `functions_of`.
- */
-export function functionsOf(install: CLIInstall): CLIFunction[] {
-  const cli = install.cli
+/** The native tools or generated functions of one registration. */
+export function functionsOf(install: CLIInstall | MCPInstall): CLIFunction[] {
   const head = install.name
+  if ('source' in install)
+    return install.source.tools.map(
+      (tool) =>
+        new CLIFunction(
+          tool.name,
+          [head, tool.name],
+          tool.description,
+          tool.inputSchema,
+          jsonWords,
+          null,
+          tool,
+        ),
+    )
+  const cli = install.cli
   const mcp = cli.mcp
   if (mcp !== null)
-    return mcp.tools.map((tool) =>
-      sourced(
-        identifier(PREFIX, head, tool.name),
+    return mcp.tools.map((tool) => {
+      const fn = sourced(
+        tool.name,
         [head, tool.name.replaceAll('_', '-')],
         tool.description,
         tool.inputSchema,
         mcp.flags !== false && takesFlags(tool.inputSchema),
-      ),
-    )
+      )
+      return new CLIFunction(
+        fn.name,
+        fn.words,
+        fn.description,
+        fn.inputSchema,
+        fn.lower,
+        null,
+        tool,
+      )
+    })
   const openapi = cli.openapi
   if (openapi !== null)
     return openapi.operations.map((operation) =>
@@ -500,27 +537,95 @@ function parentsOf(root: CommandSpec, path: readonly string[]): CommandSpec[] {
 }
 
 /**
- * Every function the installed CLIs give a program, by name, in the order
- * of their installs' names. Of two that would share a name the first
- * stands. Mirrors Python's `installed_functions`.
+ * Resolve naming collisions before filtering. A name must never call
+ * different operations in a program and over MCP.
  */
 export function installedFunctions(
-  installs: ReadonlyMap<string, CLIInstall>,
+  installs: ReadonlyMap<string, CLIInstall | MCPInstall>,
+  target: 'code' | 'mcp' | 'codex' = 'code',
 ): Map<string, CLIFunction> {
   const table = new Map<string, CLIFunction>()
-  const names = [...installs.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-  for (const name of names) {
+  const taken = new Set<string>([
+    ...TOOL_NAMES,
+    'tool_search',
+    'store',
+    'load',
+    'text',
+    'exit',
+    'log',
+    'tools',
+  ])
+  const operations = [...installs.keys()].sort(compareCodePoints).flatMap((name) => {
     const install = installs.get(name)
-    if (install === undefined) continue
-    for (const one of functionsOf(install)) {
-      if (table.has(one.name)) {
-        logger.debug?.(`function ${one.name} of ${install.name} is taken by another install`)
-        continue
-      }
-      table.set(one.name, one)
+    return install === undefined ? [] : functionsOf(install).map((fn) => ({ install, fn }))
+  })
+  const seen = new Set<string>()
+  for (const { fn } of operations) {
+    if (target === 'codex' && fn.tool) continue
+    if (seen.has(fn.name)) taken.add(fn.name)
+    seen.add(fn.name)
+  }
+  const claimed = new Set<string>()
+  for (const { install, fn } of operations) {
+    const source = 'source' in install ? install.source : install.cli.mcp
+    const one =
+      fn.tool && (target === 'codex' || taken.has(fn.name))
+        ? qualified(fn, seen, target === 'codex' ? source?.server : undefined)
+        : fn
+    seen.add(one.name)
+    if (claimed.has(one.name)) {
+      logger.debug?.(`function ${one.name} of ${install.name} is already registered`)
+      continue
     }
+    claimed.add(one.name)
+    if (target === 'mcp' ? install.mcp === true : install.codeMode !== false)
+      table.set(one.name, one)
   }
   return table
+}
+
+const PYTHON_RESERVED = new Set(
+  `False None True and as assert async await break class continue def del elif else except
+finally for from global if import in is lambda nonlocal not or pass raise return try while
+with yield abs all any ascii bin bool breakpoint bytearray bytes callable chr classmethod
+compile complex delattr dict dir divmod enumerate eval exec filter float format frozenset
+getattr globals hasattr hash help hex id input int isinstance issubclass iter len list
+locals map max memoryview min next object oct open ord pow print property range repr
+reversed round set setattr slice sorted staticmethod str sum super tuple type vars zip
+__import__`.split(/\s+/),
+)
+
+function qualified(fn: CLIFunction, taken: ReadonlySet<string>, server?: string): CLIFunction {
+  const base = identifier(PREFIX, server ?? fn.words[0] ?? '', fn.name)
+  let name = base
+  let index = 1
+  while (taken.has(name)) name = `${base}__${String(++index)}`
+  return new CLIFunction(
+    name,
+    fn.words,
+    fn.description,
+    fn.inputSchema,
+    fn.lower,
+    fn.opening,
+    fn.tool,
+  )
+}
+
+/** Give tools that shadow builtins or lack a Python identifier a callable name. */
+export function pythonFunctions(
+  functions: ReadonlyMap<string, CLIFunction>,
+): Map<string, CLIFunction> {
+  const taken = new Set(functions.keys())
+  const result = new Map<string, CLIFunction>()
+  for (const fn of functions.values()) {
+    const one =
+      fn.tool && (PYTHON_RESERVED.has(fn.name) || identifier(fn.name) !== fn.name)
+        ? qualified(fn, taken)
+        : fn
+    taken.add(one.name)
+    result.set(one.name, one)
+  }
+  return result
 }
 
 function parsed(text: string): JsonValue {
@@ -549,42 +654,251 @@ export async function callFunction(
   given: Readonly<Record<string, JsonValue>>,
   shell: ShellFn,
   mode: CodeMode,
+  signal?: AbortSignal,
 ): Promise<JsonValue> {
-  let line: string
-  try {
-    line = one.line(given)
-  } catch (error) {
-    return answer(one, `${one.words.join(' ')}: ${(error as Error).message}`, true, mode)
-  }
-  const io = await shell(line)
-  const failed = io.exitCode !== 0
-  const out = DEC.decode(await io.materializeStdout())
-  const err = DEC.decode(await io.materializeStderr())
-  return answer(one, failed ? err || out : out, failed, mode)
-}
-
-function answer(one: CLIFunction, said: string, failed: boolean, mode: CodeMode): JsonValue {
-  const text = said.endsWith('\n') ? said.slice(0, -1) : said
+  const [text, failed] = await invokeFunction(one, given, (line) => shell(line, null, signal))
   if (mode === 'codex') return { content: [{ type: 'text', text }], isError: failed }
   if (failed) throw new FunctionError(one.name, text)
   return parsed(text)
 }
 
-/**
- * The calls a program may make, by function name, each bound to the
- * session's shell and the workspace's mode. Mirrors Python's
- * `bound_functions`.
- */
-export function boundFunctions(
-  installs: ReadonlyMap<string, CLIInstall>,
-  shell: ShellFn,
-  mode: CodeMode,
-): Record<string, FunctionCall> {
-  const calls = Object.create(null) as Record<string, FunctionCall>
-  for (const [name, one] of installedFunctions(installs)) calls[name] = bound(one, shell, mode)
-  return calls
+/** Run one operation and return its text and failure flag. */
+export async function invokeFunction(
+  one: CLIFunction,
+  given: Readonly<Record<string, JsonValue>>,
+  shell: (line: string) => Promise<Pick<IOResult, 'stdout' | 'stderr' | 'exitCode'>>,
+): Promise<[string, boolean]> {
+  let line: string
+  try {
+    line = one.line(given)
+  } catch (error) {
+    return [`${one.words.join(' ')}: ${(error as Error).message}`, true]
+  }
+  const io = await shell(line)
+  const out = DEC.decode(await materialize(io.stdout))
+  const err = DEC.decode(await materialize(io.stderr))
+  const failed = io.exitCode !== 0
+  const said = failed ? err || out : out
+  return [said.endsWith('\n') ? said.slice(0, -1) : said, failed]
 }
 
-function bound(one: CLIFunction, shell: ShellFn, mode: CodeMode): FunctionCall {
-  return (given) => callFunction(one, given, shell, mode)
+/** Render a text preview for clients that only consume text. */
+export function mcpText(result: Readonly<Record<string, JsonValue>>): string {
+  const parts: string[] = []
+  if (Array.isArray(result.content)) {
+    for (const item of result.content) {
+      if (
+        item &&
+        typeof item === 'object' &&
+        !Array.isArray(item) &&
+        item.type === 'text' &&
+        typeof item.text === 'string'
+      )
+        parts.push(item.text)
+    }
+  }
+  if (!parts.length && result.structuredContent !== undefined)
+    return compactJsonText(result.structuredContent)
+  return parts.join('\n').replace(/\n$/, '')
+}
+
+function failure(message: string): Record<string, JsonValue> {
+  return { content: [{ type: 'text', text: message }], isError: true }
+}
+
+/** Call the original tool without parsing its arguments as CLI options. */
+export async function callMcp(
+  registry: MountRegistry,
+  session: SessionState,
+  fn: CLIFunction,
+  args: Readonly<Record<string, JsonValue>>,
+  signal?: AbortSignal,
+): Promise<Record<string, JsonValue>> {
+  const [name = ''] = fn.words
+  const tool = fn.tool
+  const install = registry.clis.registration(name)
+  if (!install || !tool) return failure(`${fn.name}: tool unavailable`)
+  const source = 'source' in install ? install.source : install.cli.mcp
+  const accessor = install.accessor
+  if (!source?.tools.includes(tool) || !(accessor instanceof MCPAccessor))
+    return failure(`${fn.name}: tool unavailable`)
+  const denied = failure(`${fn.name}: Permission denied`)
+  if (!allowed(session, registry, session.cwd, fn.words, false, true)) return denied
+  const release = install.activity.acquire()
+  try {
+    const { policies } = registry
+    const { sessionId } = session
+    const views = policies.views?.(sessionId, session)
+    const tokens = [...fn.words, compactJsonText({ ...args })]
+    const line = shellJoin(tokens)
+    const ctx: CommandContext = {
+      command: name,
+      paths: [],
+      argv: tokens.slice(1),
+      cwd: session.cwd,
+      line,
+      sessionId,
+      tokens,
+      program: fn.words,
+      read: { path: fn.words, flags: [], operands: tokens.slice(-1) },
+      write: tool.annotations.readOnlyHint !== true,
+      ...views,
+    }
+    if (await resolved(ctx, await policies.preCommand(ctx), registry, signal, null)) return denied
+    const route = { line, commands: [ctx], sessionId, ...views }
+    const [action] = await policies.preExecute(route, true)
+    if (action?.kind === 'ask') {
+      if (await registry.decisions.resolve(...opQuestion(route, action), signal)) return denied
+    } else if (action) return denied
+    let result: Record<string, JsonValue>
+    try {
+      result = (await runWithEgress(
+        registry.networkOf(session.network),
+        policies,
+        () => accessor.callTool(tool.name, { ...args }, signal),
+        sessionId,
+      )) as Record<string, JsonValue>
+    } catch (error) {
+      if (signal?.aborted) throw error
+      logger.debug?.('MCP call failed', error instanceof Error ? error.name : 'Error')
+      return failure(`${fn.name}: MCP call failed`)
+    } finally {
+      if (ctx.write) await registry.dropCaches(accessor)
+    }
+    const exitCode = result.isError === true ? 1 : 0
+    const stderr = exitCode ? mcpText(result) : ''
+    if (await postCommandGate(policies, { ...ctx, exitCode, stderr, records: [] }, null, signal))
+      return denied
+    const output = new TextEncoder().encode(compactJsonText(result))
+    const [refused, limit] = await postExecuteGate(
+      policies,
+      {
+        ...route,
+        producer: { command: name, prefixes: [], declared: null },
+        exitCode,
+        output,
+        results: new ExecutionNode({
+          command: line,
+          stderr: new TextEncoder().encode(stderr),
+          exitCode,
+        }).toDict(),
+      },
+      null,
+      signal,
+    )
+    if (refused) return denied
+    if (limit) {
+      const [capped] = await guardOutput(output, null, exitCode, limit)
+      if (!(capped instanceof Uint8Array) || capped.length !== output.length)
+        return failure(`${fn.name}: MCP result exceeds output limit`)
+    }
+    return result
+  } finally {
+    release()
+  }
+}
+
+/** The same command paths as SKILL.md, filtered for this session. */
+export function visibleFunctions(
+  registry: MountRegistry,
+  session: SessionState,
+  functions: ReadonlyMap<string, CLIFunction>,
+): Map<string, CLIFunction> {
+  return new Map(
+    [...functions].filter(([, fn]) =>
+      allowed(session, registry, session.cwd, fn.words, false, true),
+    ),
+  )
+}
+
+function score(fn: CLIFunction, query: string, terms: string[]): number {
+  const name = fn.name.toLowerCase()
+  if (name === query) return 1 + 4 * terms.length
+  const description = fn.description.toLowerCase()
+  const properties = fn.inputSchema.properties
+  const keys =
+    properties && typeof properties === 'object' && !Array.isArray(properties)
+      ? Object.keys(properties).join(' ').toLowerCase()
+      : ''
+  return terms.reduce(
+    (n, term) =>
+      n +
+      (name.includes(term) || fn.words[0]?.toLowerCase().includes(term)
+        ? 4
+        : description.includes(term)
+          ? 2
+          : Number(keys.includes(term))),
+    0,
+  )
+}
+
+function toolSearch(
+  functions: ReadonlyMap<string, CLIFunction>,
+  args: Readonly<Record<string, JsonValue>>,
+): JsonValue {
+  const { query, limit = 8 } = args
+  if (Object.keys(args).some((key) => key !== 'query' && key !== 'limit'))
+    throw new FunctionError('tool_search', 'tool_search: unexpected argument')
+  if (typeof query !== 'string' || Array.from(query).length > 256)
+    throw new FunctionError(
+      'tool_search',
+      'tool_search: query must be a string of at most 256 characters',
+    )
+  if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 20)
+    throw new FunctionError('tool_search', 'tool_search: limit must be an integer from 1 to 20')
+  const normalized = query.trim().toLowerCase()
+  const terms = [...new Set(normalized.replace(/^mcp__/, '').match(/[\p{L}\p{N}]+/gu) ?? [])]
+  const ranked = [...functions.values()]
+    .map((fn) => ({ fn, rank: score(fn, normalized, terms) }))
+    .filter(({ rank }) => rank || !normalized)
+    .sort((a, b) => b.rank - a.rank || compareCodePoints(a.fn.name, b.fn.name))
+  return {
+    tools: ranked.slice(0, limit).map(
+      ({ fn }) =>
+        fn.definition ?? {
+          name: fn.name,
+          description: fn.description,
+          inputSchema: fn.inputSchema,
+        },
+    ),
+  }
+}
+
+/** Bind calls to the shell and discovery to the session's visible catalog. */
+export function boundFunctions(
+  registry: MountRegistry,
+  session: SessionState,
+  shell: ShellFn,
+  python: boolean,
+): { functions: Record<string, FunctionCall>; catalog?: () => JsonValue } {
+  const calls = Object.create(null) as Record<string, FunctionCall>
+  const codex = !python && registry.codeMode === 'codex'
+  const entries = visibleFunctions(
+    registry,
+    session,
+    installedFunctions(registry.clis.registrations(), codex ? 'codex' : 'code'),
+  )
+  const functions = python ? pythonFunctions(entries) : entries
+  for (const [name, one] of functions) calls[name] = bound(one, shell, registry, session)
+  const visible = () => visibleFunctions(registry, session, functions)
+  calls.tool_search = (given) =>
+    Promise.resolve(codex ? search(visible(), given) : toolSearch(visible(), given))
+  return { functions: calls, ...(codex ? { catalog: () => catalog(visible()) } : {}) }
+}
+
+function bound(
+  one: CLIFunction,
+  shell: ShellFn,
+  registry: MountRegistry,
+  session: SessionState,
+): FunctionCall {
+  return async (given, signal) => {
+    if (!one.tool) return callFunction(one, given, shell, registry.codeMode, signal)
+    const result = await callMcp(registry, session, one, given, signal)
+    if (registry.codeMode === 'codex') return { isError: false, ...result }
+    if (result.isError === true) throw new FunctionError(one.name, mcpText(result))
+    return result.structuredContent !== undefined
+      ? result.structuredContent
+      : parsed(mcpText(result))
+  }
 }

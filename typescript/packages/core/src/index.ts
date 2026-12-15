@@ -101,6 +101,7 @@ export { ContentDriftError } from './workspace/snapshot/drift.ts'
 export { toStateDict } from './workspace/snapshot/state.ts'
 export { RAMWorkspaceStateStore } from './workspace/store/ram.ts'
 export { S3WorkspaceStateStore } from './workspace/store/s3.ts'
+export { codeMode } from './workspace/tools/tool_operations.ts'
 export { Session, Workspace, type SessionExecuteOptions } from './workspace/workspace/workspace.ts'
 export type { MountSpec } from './workspace/workspace/workspace.ts'
 

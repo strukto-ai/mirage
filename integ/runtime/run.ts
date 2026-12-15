@@ -190,6 +190,7 @@ interface MountSpecJson {
 }
 
 interface CliSpecJson {
+  code_mode?: boolean
   script?: string
   /** A functions file's text, in place of `script`. */
   functions?: string
@@ -1052,8 +1053,9 @@ async function buildWorkspace(world: World, runId: string): Promise<Workspace> {
   // entry embeds a policy script here; cli.sh writes them back out to
   // files to drive the yaml path.
   for (const [name, entry] of Object.entries(world.clis ?? {})) {
+    const options = { codeMode: entry.code_mode ?? true }
     if (entry.functions !== undefined) {
-      ws.registerCli(name, functionsCli(entry.functions))
+      ws.registerCli(name, functionsCli(entry.functions), null, options)
       continue
     }
     const spec = new CLI({
@@ -1062,7 +1064,7 @@ async function buildWorkspace(world: World, runId: string): Promise<Workspace> {
       ...(entry.machine !== undefined ? { machine: entry.machine } : {}),
       ...(entry.runtime !== undefined ? { runtime: entry.runtime } : {}),
     })
-    ws.registerCli(name, spec, entry.config ?? null)
+    ws.registerCli(name, spec, entry.config ?? null, options)
   }
   const madeDirs = new Set<string>()
   for (const [prefix, name, content] of seeds) {

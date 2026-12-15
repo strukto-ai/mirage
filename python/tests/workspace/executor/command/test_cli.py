@@ -24,6 +24,7 @@ from mirage.cache.file.config import CacheConfig
 from mirage.commands.builtin.utils.limit import run_with_timeout
 from mirage.commands.cli.builtin.ast_grep import AST_GREP
 from mirage.commands.cli.types import CLI, CLIHandler
+from mirage.commands.cli.walk import reaches_service
 from mirage.commands.config import Context, command
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.parser import parse_command
@@ -46,7 +47,6 @@ from mirage.workspace.cli.types import CLIInstall
 from mirage.workspace.executor.command.cli import (
     CLIContext,
     handle_cli,
-    reaches_service,
 )
 from mirage.workspace.executor.command.flags import option_error, parse_flags
 from mirage.workspace.mount.mount import MountEntry

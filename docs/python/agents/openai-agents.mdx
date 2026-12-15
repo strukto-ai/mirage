@@ -19,11 +19,44 @@ The [OpenAI Agents SDK](https://openai.github.io/openai-agents-python/) gives an
   <img noZoom src="/images/agent-openai-agents-dark.svg" alt="The agent's shell and apply_patch tools run through MirageShellExecutor and MirageEditor in a workspace in the same process." className="hidden dark:block w-full" />
 </div>
 
+For a single tool that lets the agent search for workspace commands,
+call them and save results between turns, use [code mode](#code-mode).
+
 ## Install
 
 ```bash
 uv add 'mirage-ai[openai]'
 ```
+
+## Code mode
+
+Register your MCP servers, CLIs or OpenAPI operations once. For a
+JavaScript agent, enable [QuickJS](/home/setup/cli/code-mode#run-javascript)
+on the workspace and give each conversation its own session.
+
+```python
+from agents import Agent
+from mirage.agents.openai_agents import code_mode
+
+session = await ws.session("orders")
+agent = Agent(name="Orders", tools=[code_mode(session, "quickjs")])
+```
+
+With the default Codex mode and the Responses API, the model gets one
+custom tool named `exec`. It accepts raw JavaScript. The agent can
+[discover tools](/home/setup/cli/code-mode#find-tools-inside-a-program)
+without a tool list in its task prompt.
+[Try the local weather example](/home/examples/code-mode) to compare
+this setup with a direct MCP call.
+
+```javascript
+text(ALL_TOOLS.filter(t => t.name.includes("orders")))
+```
+
+If QuickJS is the only runtime, `code_mode(session)` selects it automatically.
+Use `"monty"` for Python. Monty, Claude mode and a choice of both runtimes
+use the JSON function `code_execute`. All of them share the session's
+`store` and `load` values.
 
 ## Usage
 
@@ -147,6 +180,7 @@ result = await MirageRunner(ws).run_with_attachments(
 | <code style={{ whiteSpace: 'nowrap' }}>MirageSandboxClient</code> | The OpenAI Agents SDK sandbox client over an in-process Mirage workspace. |
 | <code style={{ whiteSpace: 'nowrap' }}>MirageSandboxSession</code> | One SDK sandbox session, backed by its own Mirage shell session. |
 | <code style={{ whiteSpace: 'nowrap' }}>MirageShellExecutor</code> | ShellTool executor backed by a Mirage Workspace. |
+| <code style={{ whiteSpace: 'nowrap' }}>code_mode</code> | Give an OpenAI agent one tool for running code in a Mirage session. |
 | <code style={{ whiteSpace: 'nowrap' }}>MIRAGE_SYSTEM_PROMPT</code> | The default system prompt: how the Mirage filesystem differs from a plain one. |
 | <code style={{ whiteSpace: 'nowrap' }}>build_system_prompt</code> | Build a system prompt with optional mount info and extra instructions. |
 {/* generated: exports openai_agents end */}

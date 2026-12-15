@@ -13,13 +13,23 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from dataclasses import dataclass, field
+from typing import Any
 
 from pydantic import BaseModel
 
 from mirage.accessor.base import Accessor, NOOPAccessor
+from mirage.commands.cli import mcp
+from mirage.commands.cli.mcp.types import MCPSource
 from mirage.commands.cli.types import CLI
+from mirage.core.mcp.config import MCPConfig
 from mirage.types import JsonValue
 from mirage.utils.activity import Activity
+
+CLIEntry = (
+    tuple[str | CLI, dict[str, Any] | None]
+    | tuple[str | CLI, dict[str, Any] | None, bool]
+    | tuple[str | CLI | MCPSource, dict[str, Any] | None, bool, bool]
+)
 
 
 @dataclass(frozen=True)
@@ -45,6 +55,8 @@ class CLIInstall:
         activity (Activity): the lines running on this install and
             the output streams they handed back; removal waits for it
             before closing ``accessor``.
+        code_mode (bool): expose this install as functions in code mode.
+        mcp (bool): expose this install's operations as individual MCP tools.
     """
 
     name: str
@@ -54,3 +66,30 @@ class CLIInstall:
     activity: Activity = field(
         default_factory=Activity, compare=False, repr=False
     )
+    code_mode: bool = True
+    mcp: bool = False
+
+
+@dataclass(frozen=True)
+class MCPInstall:
+    """A server whose tools are available independently of the shell.
+
+    Args:
+        name (str): the server's registration name.
+        source (MCPSource): the original list of tools.
+        config (MCPConfig): the validated connection settings.
+        accessor (mcp.MCPAccessor): the client shared by the server's tools.
+        activity (Activity): active calls that hold the client open.
+        code_mode (bool): expose tools as functions in code mode.
+        mcp (bool): expose tools individually over MCP.
+    """
+
+    name: str
+    source: MCPSource
+    config: MCPConfig
+    accessor: "mcp.MCPAccessor"
+    activity: Activity = field(
+        default_factory=Activity, compare=False, repr=False
+    )
+    code_mode: bool = True
+    mcp: bool = True

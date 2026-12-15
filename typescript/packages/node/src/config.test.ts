@@ -1178,6 +1178,43 @@ describe('clis section', () => {
     })
   })
 
+  it('sets code mode and MCP independently per CLI install', async () => {
+    const git = { cli: 'git', machine: 'in_process' }
+    const cfg = loadWorkspaceConfig({
+      mounts: { '/': { vfs: 'ram' } },
+      clis: {
+        git: { ...git, code_mode: false, mcp: true },
+        other: git,
+        both: { ...git, mcp: true },
+        neither: { ...git, code_mode: false },
+      },
+    })
+    const args = await configToWorkspaceArgs(cfg)
+    const ws = new Workspace(args.mounts, args.options)
+    try {
+      const session = await ws.session('agent')
+      const functions = session.cliFunctions('code')
+      const tools = session.tools.mcp
+      for (const name of ['git', 'other', 'both', 'neither']) {
+        const status = `mcp__${name}__status`
+        expect(tools.has(status)).toBe(['git', 'both'].includes(name))
+        expect(functions.has(status)).toBe(['other', 'both'].includes(name))
+      }
+      expect((await session.shell('git --help')).exitCode).toBe(0)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it.each(['code_mode', 'mcp'])('requires a boolean for %s in a clis entry', (flag) => {
+    expect(() =>
+      loadWorkspaceConfig({
+        mounts: { '/': { vfs: 'ram' } },
+        clis: { git: { cli: 'git', machine: 'in_process', [flag]: 'false' } },
+      }),
+    ).toThrow(flag)
+  })
+
   it('refuses unknown keys in a clis entry', () => {
     expect(() =>
       loadWorkspaceConfig({
@@ -2308,7 +2345,7 @@ describe('workspace I/O config', () => {
 })
 
 // Mirrors test_loader.py's mcp entries; the fixture is outside rootDir, so it is imported by URL.
-describe('clis cli: mcp', () => {
+describe('MCP sources', () => {
   interface Fixture {
     TOKEN: string
     servedMcp: () => Promise<{ url: string; requests: unknown[]; close: () => Promise<void> }>
@@ -2317,7 +2354,7 @@ describe('clis cli: mcp', () => {
     resolve(fileURLToPath(import.meta.url), '../../../core/tests/fixtures/mcp_server.ts'),
   ).href
 
-  it('builds from its server with an env token', async () => {
+  it('clis cli: mcp builds from its server with an env token', async () => {
     const { TOKEN, servedMcp } = (await import(FIXTURE)) as Fixture
     vi.stubEnv('FX_TOKEN', TOKEN)
     const fake = await servedMcp()
@@ -2339,6 +2376,8 @@ describe('clis cli: mcp', () => {
       const args = await configToWorkspaceArgs(cfg)
       const ws = new Workspace(args.mounts, args.options)
       try {
+        expect(ws.clis().get('fx')?.mcp).toBe(false)
+        expect(ws.tools.mcp.has('list_items')).toBe(false)
         const result = await ws.shell('fx list-items')
         expect([result.exitCode, result.stdoutText]).toEqual([0, 'apple\nbanana\n'])
       } finally {
@@ -2350,7 +2389,103 @@ describe('clis cli: mcp', () => {
     }
   })
 
-  it('lists its server only where its network lets it', async () => {
+  it('mcp_servers discovers native tools without a shell command', async () => {
+    const { TOKEN, servedMcp } = (await import(FIXTURE)) as Fixture
+    vi.stubEnv('FX_TOKEN', TOKEN)
+    const fake = await servedMcp()
+    try {
+      const token = { from: 'env', key: 'FX_TOKEN' }
+      const server = { url: fake.url, auth: { type: 'bearer', token } }
+      const cfg = loadWorkspaceConfig({ mounts: {}, mcp_servers: { fruit: server } })
+      const args = await configToWorkspaceArgs(cfg)
+      const ws = new Workspace(args.mounts, args.options)
+      try {
+        const session = await ws.session('agent')
+        expect(ws.clis().has('fruit')).toBe(false)
+        expect((await session.shell('fruit list-items')).exitCode).toBe(127)
+        expect(session.cliFunctions('code').has('list_items')).toBe(true)
+        const tool = session.tools.mcp.get('list_items')
+        expect((await tool?.execute({}))?.content[0]?.text).toBe('apple\nbanana')
+      } finally {
+        await ws.close()
+      }
+    } finally {
+      vi.unstubAllEnvs()
+      await fake.close()
+    }
+  })
+
+  it('mcp_servers can add a CLI and limit each source', async () => {
+    const { TOKEN, servedMcp } = (await import(FIXTURE)) as Fixture
+    const fake = await servedMcp()
+    try {
+      const server = { url: fake.url, auth: { type: 'bearer', token: TOKEN } }
+      const cfg = loadWorkspaceConfig({
+        mounts: {},
+        mcp_servers: {
+          fruit: { ...server, code_mode: false },
+          store: { ...server, cli: 'fx', mcp: false },
+        },
+      })
+      const args = await configToWorkspaceArgs(cfg)
+      const ws = new Workspace(args.mounts, args.options)
+      try {
+        const session = await ws.session('agent')
+        expect([...ws.clis().keys()]).toEqual(['fx'])
+        expect(ws.clis().get('fx')?.cli.mcp?.server).toBe('store')
+        expect((await session.shell('fx list-items')).stdoutText).toBe('apple\nbanana\n')
+        const native = 'mcp__fruit__list_items'
+        const alias = 'mcp__fx__list_items'
+        const tools = session.tools.mcp
+        const functions = session.cliFunctions('code')
+        expect(tools.has(native)).toBe(true)
+        expect(tools.has(alias)).toBe(false)
+        expect(functions.has(alias)).toBe(true)
+        expect(functions.has(native)).toBe(false)
+      } finally {
+        await ws.close()
+      }
+    } finally {
+      await fake.close()
+    }
+  })
+
+  it.each(['flags', 'code_mode', 'mcp', 'auth', 'codeMode'])(
+    'mcp_servers rejects invalid %s before discovery',
+    (key) => {
+      const server = { url: 'http://x/mcp', [key]: 'false' }
+      expect(() => loadWorkspaceConfig({ mounts: {}, mcp_servers: { fx: server } })).toThrow(key)
+    },
+  )
+
+  it('mcp_servers rejects a CLI name already in use', () => {
+    expect(() =>
+      loadWorkspaceConfig({
+        mounts: {},
+        clis: { git: { cli: 'git', machine: 'in_process' } },
+        mcp_servers: { fx: { url: 'http://x/mcp', cli: 'git' } },
+      }),
+    ).toThrow(/duplicate registration name/)
+  })
+
+  it('mcp_servers obeys the workspace network during discovery', async () => {
+    const { TOKEN, servedMcp } = (await import(FIXTURE)) as Fixture
+    const fake = await servedMcp()
+    try {
+      const server = { url: fake.url, auth: { type: 'bearer', token: TOKEN } }
+      const cfg = loadWorkspaceConfig({
+        mounts: {},
+        network: false,
+        mcp_servers: { fx: server },
+      })
+      await expect(configToWorkspaceArgs(cfg)).rejects.toThrow(/cannot list/)
+      expect(fake.requests).toEqual([])
+    } finally {
+      await fake.close()
+    }
+  })
+
+  it('clis cli: mcp lists its server only where its network lets it', async () => {
     const { TOKEN, servedMcp } = (await import(FIXTURE)) as Fixture
     const fake = await servedMcp()
     try {

@@ -15,6 +15,7 @@
 import os
 import re
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -25,6 +26,7 @@ from pydantic import (
     Discriminator,
     Field,
     PrivateAttr,
+    StrictBool,
     StrictFloat,
     Tag,
     field_serializer,
@@ -38,6 +40,7 @@ from mirage.commands.cli import mcp, openapi
 from mirage.commands.cli.constants import SOURCE_CLIS
 from mirage.commands.cli.functions.build import functions_cli
 from mirage.commands.cli.mcp.constants import NAME as MCP_CLI
+from mirage.commands.cli.mcp.types import MCPSource
 from mirage.commands.cli.openapi.constants import NAME as OPENAPI_CLI
 from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.cli.types import CLI, placement_error
@@ -112,6 +115,7 @@ from mirage.vfs.history.history import HISTORY_PREFIX
 from mirage.vfs.machine.constants import MACHINE_MARK
 from mirage.vfs.registry import build_vfs
 from mirage.vfs.s3.config import S3Config
+from mirage.workspace.cli.types import CLIEntry
 from mirage.workspace.mount.read_policy import (
     coerce_read_policy,
     coerce_read_ttl,
@@ -290,6 +294,25 @@ class StoreBlock(BaseModel):
         return self
 
 
+class MCPServerBlock(BaseModel):
+    """An upstream MCP server and its optional virtual command name."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    url: str
+    auth: dict[str, Any] | None = None
+    flags: StrictBool = True
+    cli: str | None = None
+    code_mode: StrictBool = True
+    mcp: StrictBool = True
+
+    def connection(self) -> dict[str, Any]:
+        """Only the settings used to contact the upstream server."""
+        return self.model_dump(
+            include={"url", "auth", "flags"}, exclude_none=True
+        )
+
+
 class CLIBlock(BaseModel):
     """One ``clis:`` entry: install a named CLI with its own config.
 
@@ -303,9 +326,10 @@ class CLIBlock(BaseModel):
     script also ``host``; ``runtime`` names the runtime that runs a
     script there, else the first speaking its language.
     ``config`` validates through the spec's
-    ``config_model`` at install time (fail loud). A CLI never takes a
-    mode and never shares a mount's credentials: a binary has no mode,
-    the credential does.
+    ``config_model`` at install time. Set ``code_mode`` to false to
+    omit this CLI's functions from programs while keeping the command
+    available in the shell. Set ``mcp`` to true to offer its operations
+    as individual MCP tools.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -315,6 +339,8 @@ class CLIBlock(BaseModel):
     functions: str | None = None
     machine: str
     runtime: str | None = None
+    code_mode: StrictBool = True
+    mcp: StrictBool = False
     config: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
@@ -721,8 +747,8 @@ def _cli_entry(name: str, block: CLIBlock) -> str | CLI:
 
 def _build_cli_entries(
     blocks: Mapping[str, CLIBlock],
-    built: Mapping[str, CLI],
-) -> dict[str, tuple[str | CLI, dict[str, Any]]]:
+    built: Mapping[str, CLI | MCPSource],
+) -> dict[str, CLIEntry]:
     missing = [
         name
         for name, block in blocks.items()
@@ -733,15 +759,23 @@ def _build_cli_entries(
             f"clis entries {missing!r} are built from their server or "
             "spec: pass source_clis=await build_source_clis(config)"
         )
-    return {
-        name: (
+    entries: dict[str, CLIEntry] = {}
+    for name, block in blocks.items():
+        spec = (
             built[name]
             if block.cli in SOURCE_CLIS
-            else _cli_entry(name, block),
-            dict(block.config),
+            else _cli_entry(name, block)
         )
-        for name, block in blocks.items()
-    }
+        if isinstance(spec, MCPSource):
+            raise ValueError(f"expected a CLI for {name!r}")
+        config = dict(block.config)
+        if block.mcp:
+            entries[name] = (spec, config, block.code_mode, True)
+        elif not block.code_mode:
+            entries[name] = (spec, config, False)
+        else:
+            entries[name] = (spec, config)
+    return entries
 
 
 def expand_mounts(mounts: dict[str, Any]) -> dict[str, Any]:
@@ -834,6 +868,7 @@ class WorkspaceConfig(BaseModel):
     # Installed CLIs, fully separate from mounts: key = installed head
     # word, value names a registered CLI plus its own config.
     clis: dict[str, CLIBlock] | None = None
+    mcp_servers: dict[str, MCPServerBlock] | None = None
     # The machines commands run on, by name, in capture order: each a
     # provider, what it captures and how to reach it ({provider: docker,
     # container: tools, captures: ["@external"]}, {provider: in_process,
@@ -894,6 +929,18 @@ class WorkspaceConfig(BaseModel):
     # instance here, or a source directly when the deployment has one
     # account of it and nothing to configure.
     secrets: dict[str, SecretSource] | None = None
+
+    @model_validator(mode="after")
+    def _v_mcp_servers(self) -> "WorkspaceConfig":
+        names = set(self.clis or {})
+        for name, server in (self.mcp_servers or {}).items():
+            key = name if server.cli is None else server.cli
+            if not key or any(ch.isspace() for ch in key) or key in names:
+                raise ValueError(
+                    f"invalid or duplicate registration name: {key!r}"
+                )
+            names.add(key)
+        return self
 
     @field_validator("mounts", mode="before")
     @classmethod
@@ -1007,7 +1054,7 @@ class WorkspaceConfig(BaseModel):
             validate_sync_profile(name, profile, roots)
 
     def to_workspace_kwargs(
-        self, source_clis: Mapping[str, CLI] | None = None
+        self, source_clis: Mapping[str, CLI | MCPSource] | None = None
     ) -> dict[str, Any]:
         """Produce kwargs ready to splat into ``Workspace(**kwargs)``.
 
@@ -1019,13 +1066,11 @@ class WorkspaceConfig(BaseModel):
         the TypeScript ``configToWorkspaceArgs``, which is async.
 
         Args:
-            source_clis (Mapping[str, CLI] | None): the CLI each
-                ``cli: mcp`` or ``cli: openapi`` entry became, from
-                :func:`build_source_clis`.
+            source_clis (Mapping[str, CLI | MCPSource] | None): the discovered
+                servers and generated CLIs from :func:`build_source_clis`.
 
         Raises:
-            ValueError: a ``cli: mcp`` or ``cli: openapi`` entry has no
-                built CLI.
+            ValueError: an MCP server or OpenAPI entry needs discovery.
 
         Returns:
             dict[str, Any]: VFS instances, cache config, and
@@ -1117,8 +1162,23 @@ class WorkspaceConfig(BaseModel):
         if self.secrets is not None:
             kwargs["secrets"] = self.secrets
 
-        if self.clis is not None:
-            kwargs["clis"] = _build_cli_entries(self.clis, source_clis or {})
+        if self.clis is not None or self.mcp_servers:
+            built = source_clis or {}
+            entries = _build_cli_entries(self.clis or {}, built)
+            for name, server in (self.mcp_servers or {}).items():
+                key = name if server.cli is None else server.cli
+                if key not in built:
+                    raise ValueError(
+                        f"mcp_servers entry {name!r} needs discovery: "
+                        "pass source_clis=await build_source_clis(config)"
+                    )
+                entries[key] = (
+                    built[key],
+                    server.connection(),
+                    server.code_mode,
+                    server.mcp,
+                )
+            kwargs["clis"] = entries
         return kwargs
 
     def kernel_mounts(self) -> dict[str, tuple[MountBackend, str | None]]:
@@ -1262,6 +1322,9 @@ async def resolve_secrets(config: "WorkspaceConfig") -> "WorkspaceConfig":
     """
     configs = [block.config for block in config.mounts.values()]
     configs += [block.config for block in (config.clis or {}).values()]
+    configs += [
+        block.connection() for block in (config.mcp_servers or {}).values()
+    ]
     configs += list((config.machines or {}).values())
     sources = await resolve_sources_for(config.secrets, configs)
     mounts = {
@@ -1286,6 +1349,15 @@ async def resolve_secrets(config: "WorkspaceConfig") -> "WorkspaceConfig":
             )
             for name, block in config.clis.items()
         }
+    if config.mcp_servers is not None:
+        update["mcp_servers"] = {
+            name: block.model_copy(
+                update=await resolve_config_secrets(
+                    block.connection(), sources, f"mcp_servers.{name}"
+                )
+            )
+            for name, block in config.mcp_servers.items()
+        }
     held: dict[str, tuple[str, ...]] = {}
     if config.machines is not None:
         machines: dict[str, dict[str, Any]] = {}
@@ -1302,14 +1374,13 @@ async def resolve_secrets(config: "WorkspaceConfig") -> "WorkspaceConfig":
     return resolved
 
 
-async def build_source_clis(config: "WorkspaceConfig") -> dict[str, CLI]:
-    """The CLI each ``cli: mcp`` or ``cli: openapi`` entry becomes.
+async def build_source_clis(
+    config: "WorkspaceConfig",
+) -> dict[str, CLI | MCPSource]:
+    """Discover native MCP tools and build any requested command trees.
 
-    The second async step of the YAML loader, after
-    :func:`resolve_secrets`: an MCP CLI's subcommands are its server's
-    tools and an OpenAPI CLI's its spec's operations, so building one
-    reads them over the network (a spec given as a path is read from
-    disk), held to the config's ``network`` and any rule already bound.
+    Call after :func:`resolve_secrets`. Network access honors the workspace
+    and caller rules. An OpenAPI spec given as a path is read from disk.
     Mirrors the TypeScript ``configToWorkspaceArgs``.
 
     Args:
@@ -1327,13 +1398,22 @@ async def build_source_clis(config: "WorkspaceConfig") -> dict[str, CLI]:
         for name, block in (config.clis or {}).items()
         if block.cli in SOURCE_CLIS
     }
-    if not blocks:
+    if not blocks and not config.mcp_servers:
         return {}
     rule = narrowed(network_bound(), config.network)
-    return {
+    built: dict[str, CLI | MCPSource] = {
         name: await run_with_network(rule, _source_cli(block))
         for name, block in blocks.items()
     }
+    for name, server in (config.mcp_servers or {}).items():
+        source = await run_with_network(
+            rule, mcp.mcp_source(server.connection())
+        )
+        if server.cli is None:
+            built[name] = source
+        else:
+            built[server.cli] = mcp.build_cli(replace(source, server=name))
+    return built
 
 
 async def _source_cli(block: CLIBlock) -> CLI:

@@ -88,12 +88,14 @@ export const JobKey = Object.freeze({
 
 /** An MCP CLI's tool list as a snapshot carries it, spelled as Python's and as MCP spells it. */
 export const MCPKey = Object.freeze({
+  SERVER: 'server',
   TITLE: 'title',
   TOOLS: 'tools',
   NAME: 'name',
   DESCRIPTION: 'description',
   INPUT_SCHEMA: 'input_schema',
   ANNOTATIONS: 'annotations',
+  DEFINITION: 'definition',
   FLAGS: 'flags',
 } as const)
 
@@ -130,6 +132,9 @@ export const FingerprintKey = Object.freeze({
 
 export const CLIKey = Object.freeze({
   NAME: 'name',
+  CODE_MODE: 'code_mode',
+  MCP_ENABLED: 'mcp_enabled',
+  MCP_ONLY: 'mcp_only',
   SPEC: 'spec',
   CONFIG: 'config',
   SCRIPT: 'script',

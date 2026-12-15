@@ -32,7 +32,7 @@ import {
 } from '../../../commands/builtin/generic/program.ts'
 import { findIds, identityFrom } from '../../../commands/builtin/utils/identity.ts'
 import type { CLI } from '../../../commands/cli/types.ts'
-import { invokedEnvNames, suppliedEnvNames } from '../../../commands/cli/walk.ts'
+import { invokedEnvNames, reachesService, suppliedEnvNames } from '../../../commands/cli/walk.ts'
 import { IncompatibleSearchGrammar, UsageError } from '../../../commands/errors.ts'
 import {
   isBuiltinGrammar,
@@ -110,14 +110,7 @@ import { handleNproc } from '../builtins/resources/nproc.ts'
 import { handleTop } from '../builtins/resources/top.ts'
 import { handleUptime } from '../builtins/resources/uptime.ts'
 import { handleWait } from '../builtins/wait/wait.ts'
-import {
-  handleCli,
-  handleMountCli,
-  reachesService,
-  walkLeaf,
-  type CLIContext,
-  type LeafCall,
-} from './cli.ts'
+import { handleCli, handleMountCli, walkLeaf, type CLIContext, type LeafCall } from './cli.ts'
 import { dispatchStat } from '../../../commands/builtin/utils/paths.ts'
 import { loopOptionError, optionError, parseFlags } from './flags.ts'
 import { runShellFunction } from './functions.ts'

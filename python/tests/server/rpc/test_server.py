@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from mirage import MountMode, Workspace
+from mirage.runtime.python.monty import MontyRuntime
 from mirage.server.rpc.server import MirageRpcServer
 from mirage.vfs.ram import RAMVFS
 
@@ -82,6 +83,23 @@ async def test_vfs_methods_mirror_the_ops():
     assert (await call(rpc, "vfs/exists", {"path": "/d"}))["result"] == {
         "exists": False
     }
+
+
+@pytest.mark.asyncio
+async def test_code_tool_uses_the_session_schema():
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    try:
+        rpc = MirageRpcServer(ws)
+        code = (await call(rpc, "tools/list", {}))["result"]["tools"][-1]
+        assert code["name"] == "code_execute"
+        assert "print(value)" in code["description"]
+        assert code["inputSchema"]["required"] == ["code"]
+        result = await call(rpc, "tools/code_execute", {"code": "print(42)"})
+        assert result["result"] == {"text": "42\n", "is_error": False}
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio

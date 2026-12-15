@@ -13,11 +13,11 @@ iconType: solid
 <img noZoom src="/images/vercel-banner-light.svg" alt="Mirage and Vercel AI SDK" className="block dark:hidden w-full rounded-xl" />
 <img noZoom src="/images/vercel-banner-dark.svg" alt="Mirage and Vercel AI SDK" className="hidden dark:block w-full rounded-xl" />
 
-The [Vercel AI SDK](https://sdk.vercel.ai) (`ai`) drives tool-calling agents around any provider in its registry. Mirage ships an AI SDK 7 tool factory that gives `generateText`, `streamText` and agent loops a session's seven tools.
+Pass `mirageTools(ws)` to `generateText`, `streamText` or an agent loop in the [Vercel AI SDK](https://sdk.vercel.ai) to use the workspace's tools with any provider that supports tool calls.
 
 <div className="my-6">
-  <img noZoom src="/images/agent-vercel-light.svg" alt="An AI SDK agent calls Mirage's seven tools from mirageTools(ws), which run in a workspace in the same process." className="block dark:hidden w-full" />
-  <img noZoom src="/images/agent-vercel-dark.svg" alt="An AI SDK agent calls Mirage's seven tools from mirageTools(ws), which run in a workspace in the same process." className="hidden dark:block w-full" />
+  <img noZoom src="/images/agent-vercel-light.svg" alt="An AI SDK agent calls Mirage's tools from mirageTools(ws), which run in a workspace in the same process." className="block dark:hidden w-full" />
+  <img noZoom src="/images/agent-vercel-dark.svg" alt="An AI SDK agent calls Mirage's tools from mirageTools(ws), which run in a workspace in the same process." className="hidden dark:block w-full" />
 </div>
 
 ## Install
@@ -58,6 +58,8 @@ const { text } = await generateText({
 console.log(text)
 ```
 
+When the session can run Python on Monty or JavaScript on QuickJS, the same `tools` object includes [`code_execute`](/home/setup/cli/code-mode). To keep values across calls in one conversation, pass `mirageTools(ws, { sessionId })` with the same Mirage session ID on each turn.
+
 ## Exports
 
 {/* generated: exports vercel start */}
@@ -66,7 +68,7 @@ console.log(text)
 | <code style={{ whiteSpace: 'nowrap' }}>MIRAGE_SYSTEM_PROMPT</code> | The default system prompt: how the Mirage filesystem differs from a plain one. |
 | <code style={{ whiteSpace: 'nowrap' }}>buildSystemPrompt</code> | Returns `MIRAGE_SYSTEM_PROMPT` followed by a description of the mounted paths and any extra instructions, ready to use as an agent's system prompt. |
 | <code style={{ whiteSpace: 'nowrap' }}>BuildSystemPromptOptions</code> | Options for `buildSystemPrompt`: which mounts to describe and what to append. |
-| <code style={{ whiteSpace: 'nowrap' }}>mirageTools</code> | Returns Mirage's tools (`shell`, `read`, `write`, `edit`, `ls`, `grep`, `glob`) as AI SDK tools to spread into `tools`, limited to what the session's profile allows. |
+| <code style={{ whiteSpace: 'nowrap' }}>mirageTools</code> | Returns Mirage's shell and file tools as AI SDK tools to spread into `tools`, plus `code_execute` when the session can run a program on Monty or QuickJS. |
 {/* generated: exports vercel end */}
 
 `read` uses AI SDK 7's `toModelOutput`: text files come back as numbered lines, PDFs and supported images become file content parts, and other binary formats return a metadata note.

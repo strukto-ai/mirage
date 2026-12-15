@@ -1,6 +1,86 @@
 {
   "cases": [
     {
+      "id": "search_and_call_registered_commands_from_code",
+      "note": "One install supplies shell and code mode. A shell-only install stays callable from the shell. Both runtimes respect session permissions. JavaScript discovers typed declarations and shares saved results with Python.",
+      "world": {
+        "machines": {
+          "monty": {
+            "provider": "in_process",
+            "runtime": "monty"
+          },
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "clis": {
+          "orders": {
+            "functions": "def quote(weight: float, service: str = \"standard\") -> dict:\n    \"\"\"Price a shipment.\"\"\"\n    rate = {\"standard\": 5, \"express\": 15}[service]\n    return {\"service\": service, \"price\": round(weight * rate, 2)}\n\ndef cancel():\n    \"\"\"Cancel a shipment.\"\"\"\n    return \"cancelled\"\n",
+            "machine": "in_process",
+            "code_mode": true
+          },
+          "receipt": {
+            "script": "print('receipt')\n",
+            "machine": "in_process",
+            "code_mode": false
+          }
+        },
+        "profiles": {
+          "guest": {
+            "commands": {
+              "orders": {
+                "cancel": "deny"
+              }
+            }
+          }
+        },
+        "profile": "guest"
+      },
+      "steps": [
+        {
+          "command": "receipt",
+          "expect": {
+            "exit": 0,
+            "stdout": "receipt\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'found = await tool_search(query=\"shipment\")\nprint([t[\"name\"] for t in found[\"tools\"]])\nprint(found[\"tools\"][0][\"inputSchema\"][\"required\"])\nprint((await tool_search(query=\"receipt\"))[\"tools\"])'",
+          "expect": {
+            "exit": 0,
+            "stdout": "['mcp__orders__quote']\n['weight']\n[]\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -m -e 'text(ALL_TOOLS.map(t => t.name)); const [quote] = ALL_TOOLS.filter(t => t.name.endsWith(\"__quote\")); text(quote.description.includes(\"weight: number\")); text(quote.description === (await tools.tool_search({query: quote.name})).tools[0].description)'",
+          "expect": {
+            "exit": 0,
+            "stdout": "[\"mcp__orders__quote\",\"tool_search\"]\ntrue\ntrue\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -m -e 'const { tools: hits } = await tools.tool_search({query: \"quote\", limit: 1}); const r = await tools[hits[0].name]({weight: 5}); store(\"price\", JSON.parse(r.content[0].text).price); text(typeof tools.mcp__receipt__receipt)'",
+          "expect": {
+            "exit": 0,
+            "stdout": "undefined\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "python3 -c 'print(load(\"price\"))'",
+          "expect": {
+            "exit": 0,
+            "stdout": "25\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
       "id": "an_installed_cli_is_a_function_in_python",
       "note": "Under code_mode: claude_code. A CLI with no subcommands is the function mcp__<name>__<name>, and a script CLI takes its words as typed, under args. The call runs the CLI's own line, so it answers what the line prints and a line that fails raises its error text.",
       "world": {
@@ -88,7 +168,7 @@
           "command": "node -m -e 'console.log(await mcp__greet__greet({args: [\"kim\"]}), typeof text, Object.keys(tools))'",
           "expect": {
             "exit": 0,
-            "stdout": "hello kim undefined [ 'mcp__greet__greet' ]\n",
+            "stdout": "hello kim undefined [ 'mcp__greet__greet', 'tool_search' ]\n",
             "stderr": ""
           }
         },
@@ -105,6 +185,14 @@
           "expect": {
             "exit": 0,
             "stdout": "hello a|hello b|hello c\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -m -e 'const jobs = Array.from({length: 40}, (_, i) => tools.mcp__greet__greet(i === 2 ? {} : {args: [String(i)]})); const all = await Promise.allSettled(jobs); console.log(all.filter(x => x.status === \"fulfilled\").length, all[2].reason.name, all[39].value)'",
+          "expect": {
+            "exit": 0,
+            "stdout": "39 McpToolError hello 39\n",
             "stderr": ""
           }
         },
@@ -160,7 +248,7 @@
     },
     {
       "id": "a_function_obeys_the_profile_its_line_does",
-      "note": "The call is the CLI's own line in the session, so a profile that denies the command denies the function with the same words.",
+      "note": "A denied command is absent from the program's bindings and its search results.",
       "world": {
         "machines": {
           "monty": {
@@ -193,10 +281,10 @@
           }
         },
         {
-          "command": "python3 -c 'said = await mcp__greet__greet(args=[\"sam\"])\nprint(said[\"isError\"], said[\"content\"][0][\"text\"])'",
+          "command": "python3 -c 'try:\n    await mcp__greet__greet(args=[\"sam\"])\nexcept NameError:\n    print(\"unavailable\")\nprint((await tool_search(query=\"greet\"))[\"tools\"])'",
           "expect": {
             "exit": 0,
-            "stdout": "True greet: Permission denied\n",
+            "stdout": "unavailable\n[]\n",
             "stderr": ""
           }
         }

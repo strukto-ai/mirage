@@ -29,7 +29,7 @@ import { WasmView } from '../../wasm/view.ts'
 import { JsRuntime } from '../base.ts'
 import { QuickJsUnavailableError } from './errors.ts'
 import { cwdPreamble, printedSource } from './execution.ts'
-import { answer, functionsPreamble } from './functions.ts'
+import { FunctionCalls, functionsPreamble } from './functions.ts'
 import { nodePreamble } from './node.ts'
 
 export const QUICKJS_HOME_ENV = 'MIRAGE_QUICKJS_HOME'
@@ -180,6 +180,7 @@ export class QuickJsRuntime extends JsRuntime<WasmExecution> implements CodeMode
         : undefined
     const stop = mergeSignals(ctx.signal, deadline)
     const files = RuntimeFiles.of(ctx, this.binding)
+    const calls = new FunctionCalls(functions, stored, ctx.runtime?.catalog)
     try {
       const exitCode = await engine.run(
         argv,
@@ -190,7 +191,7 @@ export class QuickJsRuntime extends JsRuntime<WasmExecution> implements CodeMode
         errors,
         stop,
         memoryRoom(),
-        (request) => answer(functions, stored, request),
+        (request) => calls.answer(request),
       )
       return { exitCode }
     } catch (err) {
@@ -202,6 +203,8 @@ export class QuickJsRuntime extends JsRuntime<WasmExecution> implements CodeMode
       if (deadline?.aborted === true && ctx.timeoutSeconds !== undefined)
         throw new CommandTimeoutError(this.name, ctx.timeoutSeconds)
       throw err
+    } finally {
+      await calls.close()
     }
   }
 }

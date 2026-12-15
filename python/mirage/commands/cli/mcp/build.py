@@ -120,6 +120,55 @@ def build_cli(source: MCPSource) -> CLI:
     )
 
 
+async def mcp_source(
+    config: MCPConfig | Mapping[str, JsonValue],
+) -> MCPSource:
+    """Read the server's tool definitions before any CLI conversion.
+
+    Args:
+        config (MCPConfig | Mapping[str, JsonValue]): the server's URL
+            and auth.
+
+    Raises:
+        ValidationError: the config is not an MCPConfig.
+        MCPToolsError: the server could not be listed.
+    """
+    validated = MCPConfig.model_validate(config)
+    try:
+        title, tools = await MCPAccessor(validated).list_tools()
+    except Exception as error:
+        reason = refusal(error) or (
+            "MCP server timed out"
+            if timed_out(error)
+            else "; ".join(causes(error))
+        )
+        raise MCPToolsError(
+            f"cannot list the server's tools: {reason}"
+        ) from error
+    return MCPSource(
+        title=title,
+        tools=tuple(
+            MCPTool(
+                name=tool.name,
+                description=tool.description or "",
+                input_schema=tool.input_schema,
+                annotations=(
+                    tool.annotations.model_dump(
+                        by_alias=True, exclude_none=True
+                    )
+                    if tool.annotations
+                    else {}
+                ),
+                definition=tool.model_dump(
+                    mode="json", by_alias=True, exclude_unset=True
+                ),
+            )
+            for tool in tools
+        ),
+        flags=validated.flags,
+    )
+
+
 async def mcp_cli(config: MCPConfig | Mapping[str, JsonValue]) -> CLI:
     """Read a streamable-HTTP MCP server's tools and build its CLI.
 
@@ -134,36 +183,4 @@ async def mcp_cli(config: MCPConfig | Mapping[str, JsonValue]) -> CLI:
         MCPToolsError: the server could not be listed, or its tools
             cannot be made into a CLI.
     """
-    validated = MCPConfig.model_validate(config)
-    try:
-        title, tools = await MCPAccessor(validated).list_tools()
-    except Exception as error:
-        reason = refusal(error) or (
-            "MCP server timed out"
-            if timed_out(error)
-            else "; ".join(causes(error))
-        )
-        raise MCPToolsError(
-            f"cannot list the server's tools: {reason}"
-        ) from error
-    return build_cli(
-        MCPSource(
-            title=title,
-            tools=tuple(
-                MCPTool(
-                    name=tool.name,
-                    description=tool.description or "",
-                    input_schema=tool.input_schema,
-                    annotations=(
-                        tool.annotations.model_dump(
-                            by_alias=True, exclude_none=True
-                        )
-                        if tool.annotations
-                        else {}
-                    ),
-                )
-                for tool in tools
-            ),
-            flags=validated.flags,
-        )
-    )
+    return build_cli(await mcp_source(config))

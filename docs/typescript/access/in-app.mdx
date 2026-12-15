@@ -468,12 +468,16 @@ session.tools.edit(
 session.tools.ls(path, signal?): Promise<ToolResult>
 session.tools.grep(pattern, path, { ignoreCase?, ... }, signal?)
 session.tools.glob(pattern, path?): Promise<ToolResult>
+session.tools.mcp: ReadonlyMap<string, MCPTool>
+session.tools.codeTool(runtime?): CodeTool | undefined
 session.tools.codeExecute(runtime, code, signal?): Promise<ToolResult>
 session.tools.call(name, args, signal?): Promise<ToolResult>
 session.tools.names(): readonly string[]
 ```
 
-The agent tools, for a model rather than a program: every answer is text, and a failure is `isError`, never a throw. `call` takes a tool's name and its JSON input, the form an agent loop gets from the model. `write` and `edit` refuse a file the session has not read in full, or one that changed since it was read. Every caller of the session shares that record. `names()` is the tools the session's [profile](/home/policy/explain#which-tools-the-agent-gets) leaves it, which MCP, RPC and the agent adapters offer: `shell` needs a command its `commands` lets run, `ls` and `grep` those commands, `write` and `edit` a mount the session may write.
+`names()` lists the built-in tools the session's [profile](/home/policy/explain#which-tools-the-agent-gets) allows. Pass a name and the model's JSON arguments to `call`. The result carries the output in `content` and marks failures with `isError`.
+
+`write` and `edit` refuse an existing file until the session has read it in full. If the file changes, read it again. Every caller in the session shares that record.
 
 | Tool | Answers |
 | --- | --- |
@@ -483,7 +487,7 @@ The agent tools, for a model rather than a program: every answer is text, and a 
 | `edit` | Replaces `old_string` once, or everywhere with `replace_all`. |
 | `ls`, `grep` | `ls` and `grep -rn`, as text. |
 | `glob` | The files a pattern matches, one per line. |
-| `code_execute` | What a program prints, run on `monty` (Python) or `quickjs` (JavaScript). Offered when a machine runs either; see [Code mode](/home/setup/cli/code-mode). |
+| `code_execute` | Output from Python on Monty or JavaScript on QuickJS. With one available language, pass just `code` to `call`. |
 
 <Expandable title="ToolResult">
   <ResponseField name="content" type="{ type: 'text', text: string }[]">The text handed back to the agent.</ResponseField>
@@ -500,4 +504,40 @@ const result = await session.tools.call('edit', {
   new_string: 'hi',
 })
 console.log(result.content[0]?.text, result.isError === true)
+```
+
+### Code mode and individual tools
+
+Use `codeMode(ws)` to give an agent one `code_execute` tool on the default
+session. For a separate conversation, bind it to a named session. With
+the [Monty workspace](/home/setup/cli/code-mode#try-it), this prints `42`.
+
+```ts
+import { codeMode } from '@struktoai/mirage-node'
+
+const session = await ws.session('orders')
+const tool = codeMode(session)
+const result = await tool.execute({ code: 'print(6 * 7)' })
+console.log(result.content[0]?.text)
+```
+
+Give [your SDK](/home/setup/cli/code-mode#use-your-own-agent-sdk) the tool's
+`name`, `description`, `inputSchema` and async `execute` handler. To select
+one runtime, pass `codeMode(session, 'monty')` or `codeMode(session, 'quickjs')`.
+If unavailable, `codeMode` throws. Use `session.tools.codeTool()` to get
+`undefined` in that case.
+
+To expose just one installed operation, look it up by its MCP name.
+`session.tools.mcp` lists the individual tools enabled for this session.
+[Native MCP servers](/typescript/cli/mcp) publish them by default. For a CLI
+such as `orders`, pass `{ mcp: true }` as the fourth argument to `registerCli`.
+Access is independent of Code Mode. Calling a tool directly needs no sandbox
+unless the command itself requires one.
+
+```ts
+const quote = session.tools.mcp.get('mcp__orders__quote')
+if (quote) {
+  const answer = await quote.execute({ weight: 2 })
+  console.log(answer.content[0]?.text)
+}
 ```

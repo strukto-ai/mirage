@@ -18,13 +18,16 @@ from collections.abc import Callable, Iterable, Mapping
 from pydantic import BaseModel, ValidationError
 
 from mirage.accessor.base import Accessor
+from mirage.commands.cli import mcp as mcp_tools
+from mirage.commands.cli.mcp.types import MCPSource
 from mirage.commands.cli.types import CLI
 from mirage.commands.spec import SPECS
+from mirage.core.mcp.config import MCPConfig
 from mirage.secrets.summary import error_summary
 from mirage.types import JsonValue
 from mirage.utils.abort import ABORT_JOIN_SECONDS
 from mirage.utils.clock import Clock, SystemClock
-from mirage.workspace.cli.types import CLIInstall
+from mirage.workspace.cli.types import CLIInstall, MCPInstall
 from mirage.workspace.lookup.constants import (
     JOB_BUILTINS,
     KEYWORDS,
@@ -34,7 +37,7 @@ from mirage.workspace.lookup.constants import (
 
 
 class CLIRegistry:
-    """Installed CLIs, keyed by head word.
+    """Installed CLIs and MCP servers sharing one namespace and lifecycle.
 
     Fully separate from the mount registry: a CLI exists because it was
     installed (YAML ``clis:`` section or ``register_cli``), never
@@ -66,36 +69,37 @@ class CLIRegistry:
         peers: Callable[[], Iterable[Accessor]] = tuple,
         clock: Clock | None = None,
     ) -> None:
-        self._installs: dict[str, CLIInstall] = {}
+        self._installs: dict[str, CLIInstall | MCPInstall] = {}
         self._peers = peers
         self._clock: Clock = clock if clock is not None else SystemClock()
         self._clocks_bound = False
         self._retiring: dict[int, asyncio.Task[None]] = {}
         self._shutdown = asyncio.Event()
 
-    def check_name(self, name: str) -> None:
-        """Refuse a head word no CLI may be installed under.
+    def check_name(self, name: str, kind: str = "CLI") -> None:
+        """Check the shared namespace used by command policies.
 
         Args:
             name (str): the head word.
+            kind (str): the kind of registration in a diagnostic.
 
         Raises:
             ValueError: not a single word, or it collides with a shell
                 builtin, a keyword or a general command.
         """
         if not name or any(ch.isspace() for ch in name):
-            raise ValueError(f"CLI name {name!r} must be a single word")
+            raise ValueError(f"{kind} name {name!r} must be a single word")
         if name in SHELL_NAMES or name in JOB_BUILTINS:
             raise ValueError(
-                f"CLI name {name!r} collides with a shell builtin"
+                f"{kind} name {name!r} collides with a shell builtin"
             )
         # A reserved word never reaches dispatch (the parser consumes it),
         # so an install under one would be unreachable rather than wrong.
         if name in KEYWORDS:
-            raise ValueError(f"CLI name {name!r} is a shell keyword")
+            raise ValueError(f"{kind} name {name!r} is a shell keyword")
         if name in NAMESPACE_COMMANDS or name in SPECS:
             raise ValueError(
-                f"CLI name {name!r} collides with a general command"
+                f"{kind} name {name!r} collides with a general command"
             )
 
     def install(
@@ -103,6 +107,9 @@ class CLIRegistry:
         name: str,
         spec: CLI,
         config: Mapping[str, JsonValue] | BaseModel | None = None,
+        *,
+        code_mode: bool = True,
+        mcp: bool = False,
     ) -> CLIInstall:
         """Install a CLI under a head word.
 
@@ -116,22 +123,78 @@ class CLIRegistry:
                 installation config: a mapping, validated through the
                 spec's ``config_model``, or an instance of that model or
                 of a subclass of it, narrowed to the model's fields.
+            code_mode (bool): expose this install as functions in code mode.
+            mcp (bool): expose its operations as individual MCP tools.
         """
-        if name in self._installs:
-            raise ValueError(f"CLI name {name!r} is already installed")
-        self.check_name(name)
+        self._check_install(name, code_mode, mcp, native=False)
         validated = self._validate_config(name, spec, config)
-        accessor = spec.accessor(validated)
-        accessor.join(
+        install = CLIInstall(
+            name=name,
+            cli=spec,
+            config=validated,
+            accessor=spec.accessor(validated),
+            code_mode=code_mode,
+            mcp=mcp,
+        )
+        self._register(install)
+        return install
+
+    def install_mcp(
+        self,
+        name: str,
+        source: MCPSource,
+        config: Mapping[str, JsonValue] | MCPConfig | None,
+        *,
+        code_mode: bool = True,
+        mcp: bool = True,
+    ) -> MCPInstall:
+        """Register a server without adding a command to the shell.
+
+        Args:
+            name (str): the server's registration name.
+            source (MCPSource): its tool definitions.
+            config (Mapping[str, JsonValue] | MCPConfig | None): connection
+                settings, validated before creating the client.
+            code_mode (bool): expose tools as functions in code mode.
+            mcp (bool): expose tools individually over MCP.
+        """
+        self._check_install(name, code_mode, mcp, native=True)
+        try:
+            validated = MCPConfig.model_validate(config)
+        except ValidationError as exc:
+            raise ValueError(
+                f"MCP server {name!r}: {error_summary(exc)}"
+            ) from None
+        install = MCPInstall(
+            name=name,
+            source=source,
+            config=validated,
+            accessor=mcp_tools.MCPAccessor(validated),
+            code_mode=code_mode,
+            mcp=mcp,
+        )
+        self._register(install)
+        return install
+
+    def _check_install(
+        self, name: str, code_mode: bool, mcp: bool, *, native: bool
+    ) -> None:
+        kind = "MCP server" if native else "CLI"
+        if name in self._installs:
+            raise ValueError(f"{kind} name {name!r} is already installed")
+        self.check_name(name, kind)
+        if not isinstance(code_mode, bool):
+            raise ValueError(f"{kind} {name!r}: code_mode must be a boolean")
+        if not isinstance(mcp, bool):
+            raise ValueError(f"{kind} {name!r}: mcp must be a boolean")
+
+    def _register(self, install: CLIInstall | MCPInstall) -> None:
+        install.accessor.join(
             [*self._peers(), *(i.accessor for i in self._installs.values())]
         )
-        install = CLIInstall(
-            name=name, cli=spec, config=validated, accessor=accessor
-        )
         if self._clocks_bound:
-            accessor.bind_clock(self._clock, id(install))
-        self._installs[name] = install
-        return install
+            install.accessor.bind_clock(self._clock, id(install))
+        self._installs[install.name] = install
 
     def _validate_config(
         self,
@@ -299,18 +362,37 @@ class CLIRegistry:
         Args:
             name (str): candidate head word.
         """
+        install = self._installs.get(name)
+        return install if isinstance(install, CLIInstall) else None
+
+    def registration(self, name: str) -> CLIInstall | MCPInstall | None:
+        """Look up a command or a native server without copying the catalog.
+
+        Args:
+            name (str): registration name.
+        """
         return self._installs.get(name)
+
+    def registrations(self) -> dict[str, CLIInstall | MCPInstall]:
+        """Snapshot of all installed CLIs and MCP servers."""
+        return dict(self._installs)
 
     def items(self) -> dict[str, CLIInstall]:
         """Snapshot of the installed CLIs keyed by head word."""
-        return dict(self._installs)
+        return {
+            name: install
+            for name, install in self._installs.items()
+            if isinstance(install, CLIInstall)
+        }
 
     def names(self) -> frozenset[str]:
         """The installed head words."""
-        return frozenset(self._installs)
+        return frozenset(self.items())
 
 
-async def _retire(install: CLIInstall, shutdown: asyncio.Event) -> None:
+async def _retire(
+    install: CLIInstall | MCPInstall, shutdown: asyncio.Event
+) -> None:
     idle = asyncio.create_task(install.activity.wait())
     stopping = asyncio.create_task(shutdown.wait())
     try:
@@ -330,7 +412,7 @@ async def _retire(install: CLIInstall, shutdown: asyncio.Event) -> None:
         install.accessor.release_clock(id(install))
 
 
-async def _close_after_grace(install: CLIInstall) -> None:
+async def _close_after_grace(install: CLIInstall | MCPInstall) -> None:
     idle = asyncio.ensure_future(install.activity.wait())
     try:
         await asyncio.wait({idle}, timeout=ABORT_JOIN_SECONDS)

@@ -2762,12 +2762,11 @@ paths:
                   enum:
                     - monty
                     - quickjs
-                  description: 'The sandbox the program runs on: monty runs Python, quickjs runs JavaScript.'
+                  description: Choose monty for Python or quickjs for JavaScript when both are available.
                 code:
                   type: string
                   description: The program.
               required:
-                - runtime
                 - code
             example:
               runtime: monty
@@ -6754,6 +6753,17 @@ components:
             - type: string
             - type: 'null'
           title: Runtime
+        code_mode:
+          type: boolean
+          default: true
+          title: Code Mode
+          description: Let programs call this CLI's operations as functions.
+        mcp:
+          type: boolean
+          default: false
+          title: MCP
+          description: Offer this CLI's operations as individual MCP tools. This is opt-in
+            even when the CLI connects to an upstream MCP server.
         config:
           additionalProperties: true
           type: object
@@ -7179,6 +7189,49 @@ components:
       title: Limit
       description: Limits for command output, execution time, and directory traversal. Use `on_exceed`
         to truncate results or return an error. A `walk_limit` of `-1` allows unlimited entries.
+    MCPServerBlock:
+      type: object
+      title: MCPServerBlock
+      description: Connect an upstream MCP server. By default its tools are available
+        individually and as functions in code mode. Set `cli` to add a shell command.
+      additionalProperties: false
+      required:
+        - url
+      properties:
+        url:
+          type: string
+          title: URL
+          description: The server's Streamable HTTP endpoint.
+        auth:
+          anyOf:
+            - type: object
+              additionalProperties: true
+            - type: 'null'
+          title: Auth
+          description: Supply `type` and `token` for bearer authentication. For a
+            custom header, set `type` to `header` and include the header's `name`.
+        flags:
+          type: boolean
+          default: true
+          title: Flags
+          description: Give each CLI subcommand one flag per argument. Set to false
+            to pass the arguments as a single JSON object.
+        cli:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: CLI
+          description: Optional command name in the workspace shell.
+        code_mode:
+          type: boolean
+          default: true
+          title: Code Mode
+          description: Let programs call this server's tools as functions.
+        mcp:
+          type: boolean
+          default: true
+          title: MCP
+          description: Offer this server's tools individually over MCP.
     MountBackend:
       type: string
       enum:
@@ -8194,6 +8247,15 @@ components:
               type: object
             - type: 'null'
           title: Clis
+        mcp_servers:
+          anyOf:
+            - additionalProperties:
+                $ref: '#/components/schemas/MCPServerBlock'
+              type: object
+            - type: 'null'
+          title: MCP Servers
+          description: Upstream MCP servers by name. Each server can provide
+            individual tools, functions in code mode and an optional shell command.
         machines:
           anyOf:
             - additionalProperties:

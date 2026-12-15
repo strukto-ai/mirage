@@ -153,6 +153,8 @@ class CommandRuntime:
         code_mode (CodeMode): whose code mode the functions answer as.
         stored (StoredValues): what the session's programs keep for a
             later one, ``store(key, value)`` and ``load(key)``.
+        catalog (Callable[[], JsonValue] | None): builds the session's
+            visible tool declarations when a program reads ``ALL_TOOLS``.
     """
 
     bound: RuntimeIdentity | None = None
@@ -162,6 +164,7 @@ class CommandRuntime:
     functions: Mapping[str, FunctionCall] = field(default_factory=dict)
     code_mode: CodeMode = CODE_MODE
     stored: StoredValues = field(default_factory=StoredValues)
+    catalog: Callable[[], JsonValue] | None = None
 
 
 class ShellFn(Protocol):

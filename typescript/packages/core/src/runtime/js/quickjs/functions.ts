@@ -21,6 +21,7 @@ import type { CodeMode, FunctionCall } from '../../types.ts'
 import { HOST_FD } from '../../wasm/constants.ts'
 
 const logger = getLogger('mirage.runtime.js.quickjs.functions')
+const CALL_LIMIT = 32
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
 
@@ -39,68 +40,122 @@ export const FUNCTIONS_SHIM: string = shim
  *   each a global, and each has its own way to print.
  */
 export function functionsPreamble(names: readonly string[], mode: CodeMode): string {
-  return `std.evalScript(${JSON.stringify(FUNCTIONS_SHIM)})(${String(HOST_FD)}, ${JSON.stringify(names)}, ${JSON.stringify(mode)});`
+  return `std.evalScript(${JSON.stringify(FUNCTIONS_SHIM)})(${String(HOST_FD)}, ${JSON.stringify(names)}, ${JSON.stringify(mode)}, ${String(CALL_LIMIT)});`
 }
 
 function failed(name: string, message: string): Uint8Array {
   return ENC.encode(JSON.stringify({ error: { name, message } }))
 }
 
-/**
- * Answer one request a program wrote to its host descriptor, a JSON line:
- * `["call", name, arguments]` calls a function, `["store", key, value]` keeps
- * a value and `["load", key]` reads one. Out comes `{"value": ...}` (`{}` for
- * a key nothing is stored under), or `{"error": {"name": ..., "message": ...}}`
- * for the program to throw; a function fails as `McpToolError`, the name
- * Claude Code throws an MCP tool's failure by. Mirrors Python's `answer`.
- *
- * @param functions - the functions the program may call, by name.
- * @param stored - what the session's programs keep.
- * @param request - the line the program wrote.
+/** One QuickJS program's tool calls, delivered in completion order.
+ * A synchronous write starts a call and immediately returns its id.
  */
-export async function answer(
-  functions: Readonly<Record<string, FunctionCall>>,
-  stored: StoredValues,
-  request: Uint8Array,
-): Promise<Uint8Array> {
-  let read: unknown
-  try {
-    read = JSON.parse(DEC.decode(request))
-  } catch (error) {
-    logger.debug?.('a program wrote its host a line that is no JSON', error)
-    read = null
+export class FunctionCalls {
+  private readonly controller = new AbortController()
+  private readonly pending = new Map<number, Promise<{ result: Reply } | { failure: unknown }>>()
+  private readonly ready: number[] = []
+  private wake: (() => void) | undefined
+  private serial = 0
+
+  constructor(
+    private readonly functions: Readonly<Record<string, FunctionCall>>,
+    private readonly stored: StoredValues,
+    private readonly catalog?: () => JsonValue,
+  ) {}
+
+  /** Stop and drain calls left behind by exit, cancellation or a trap. */
+  async close(): Promise<void> {
+    this.controller.abort()
+    this.wake?.()
+    await Promise.all(this.pending.values())
+    this.pending.clear()
   }
-  if (!Array.isArray(read) || read.length === 0)
-    return failed('TypeError', 'a request is a JSON list')
-  const [kind, ...rest] = read as unknown[]
-  if (kind === 'store' && rest.length === 2) {
+
+  /** Answer one JSON line. Catalog, store and load stay synchronous. */
+  async answer(request: Uint8Array): Promise<Uint8Array> {
+    let read: unknown
     try {
-      stored.store(rest[0], rest[1])
+      read = JSON.parse(DEC.decode(request))
     } catch (error) {
-      if (!(error instanceof TypeError) && !(error instanceof RangeError)) throw error
-      return failed(error.name, error.message)
+      logger.debug?.('a program wrote its host a line that is no JSON', error)
+      read = null
     }
-    return ENC.encode('{}')
+    if (!Array.isArray(read) || read.length === 0)
+      return failed('TypeError', 'a request is a JSON list')
+    const [kind, ...rest] = read as unknown[]
+    if (kind === 'catalog' && !rest.length) return valued(this.catalog?.() ?? [])
+    if (kind === 'store' && rest.length === 2) {
+      try {
+        this.stored.store(rest[0], rest[1])
+      } catch (error) {
+        if (!(error instanceof TypeError) && !(error instanceof RangeError)) throw error
+        return failed(error.name, error.message)
+      }
+      return ENC.encode('{}')
+    }
+    if (kind === 'load' && rest.length === 1 && typeof rest[0] === 'string') {
+      return this.stored.has(rest[0]) ? valued(this.stored.load(rest[0])) : ENC.encode('{}')
+    }
+    if (kind === 'next' && !rest.length) return this.next()
+    if (kind !== 'call' || rest.length !== 2)
+      return failed('TypeError', 'a call is a name and one object')
+    const [name, given] = rest as [unknown, unknown]
+    const fn =
+      typeof name === 'string' && Object.hasOwn(this.functions, name) ? this.functions[name] : null
+    if (fn === null || fn === undefined)
+      return failed('ReferenceError', `${String(name)} is not defined`)
+    if (typeof given !== 'object' || given === null || Array.isArray(given))
+      return failed('TypeError', `${String(name)} takes one object of arguments`)
+    if (this.pending.size >= CALL_LIMIT) return failed('RangeError', 'too many pending calls')
+    const id = ++this.serial
+    const task = call(fn, given as Record<string, JsonValue>, this.controller.signal)
+      .then(
+        (result) => ({ result }),
+        (failure: unknown) => ({ failure }),
+      )
+      .finally(() => {
+        this.ready.push(id)
+        this.wake?.()
+      })
+    this.pending.set(id, task)
+    return valued(id)
   }
-  if (kind === 'load' && rest.length === 1 && typeof rest[0] === 'string') {
-    return stored.has(rest[0]) ? valued(stored.load(rest[0])) : ENC.encode('{}')
+
+  private async next(): Promise<Uint8Array> {
+    // Return control regularly for guest timers and promise continuations.
+    if (this.pending.size && !this.ready.length) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 25)
+        this.wake = () => {
+          clearTimeout(timer)
+          resolve()
+        }
+      })
+      this.wake = undefined
+    }
+    const id = this.ready.shift()
+    if (id === undefined) return ENC.encode('null')
+    const outcome = await this.pending.get(id)
+    this.pending.delete(id)
+    if (outcome === undefined) return ENC.encode('null')
+    if ('failure' in outcome) throw outcome.failure
+    return ENC.encode(JSON.stringify([id, outcome.result]))
   }
-  if (kind !== 'call' || rest.length !== 2)
-    return failed('TypeError', 'a call is a name and one object')
-  const [name, given] = rest as [unknown, unknown]
-  const call = typeof name === 'string' && Object.hasOwn(functions, name) ? functions[name] : null
-  if (call === null || call === undefined)
-    return failed('ReferenceError', `${String(name)} is not defined`)
-  if (typeof given !== 'object' || given === null || Array.isArray(given))
-    return failed('TypeError', `${String(name)} takes one object of arguments`)
-  let value: JsonValue
+}
+
+type Reply = { value: JsonValue } | { error: { name: string; message: string } }
+
+async function call(
+  fn: FunctionCall,
+  given: Readonly<Record<string, JsonValue>>,
+  signal: AbortSignal,
+): Promise<Reply> {
   try {
-    value = await call(given as Record<string, JsonValue>)
+    return { value: await fn(given, signal) }
   } catch (error) {
     if (!(error instanceof FunctionError)) throw error
-    return failed('McpToolError', error.message)
+    return { error: { name: 'McpToolError', message: error.message } }
   }
-  return valued(value)
 }
 
 function valued(value: JsonValue): Uint8Array {

@@ -1,0 +1,158 @@
+---
+title: "Direct MCP or Code Mode?"
+sidebarTitle: "MCP and Code Mode"
+description: "Compare direct tool calls with a JavaScript program that reads two temperatures in parallel. Try both with one MCP registration."
+icon: code
+---
+
+Use a **direct MCP tool** when the agent needs one result, such as the
+temperature in Tokyo. Use **Code Mode** when the agent can do useful work
+before returning an answer, such as checking ten cities and reporting only
+the warmest one.
+
+Both use the same [MCP registration](/home/setup/cli/mcp). You can offer
+either interface or both. The same choice applies to
+[CLIs and OpenAPI operations](/home/setup/cli/code-mode#what-becomes-a-function).
+
+## Try both with one local server
+
+The [weather example](https://github.com/strukto-ai/mirage/blob/main/examples/tools/code_mode.py)
+provides fixed readings of 23 °C in Tokyo and 17 °C in Paris.
+From the repository root, run this command to try the Python version
+without an API key. The [notebook](https://github.com/strukto-ai/mirage/blob/main/examples/tools/code_mode.ipynb)
+also shows how to connect to DeepWiki.
+
+```bash
+uv run --project python --extra monty python examples/tools/code_mode.py
+```
+
+To try JavaScript, [install QuickJS](/home/setup/runtime/quickjs#installation)
+and set `MIRAGE_QUICKJS_HOME` to the directory containing `qjs-wasi.wasm`.
+Save this file at the repository root. It runs the tools locally and
+builds an OpenAI agent without sending a model request.
+
+```python compare_weather.py
+import asyncio
+
+from agents import Agent
+from examples.tools.code_mode import serve, weather
+from mirage import MountMode, Workspace, code_mode
+from mirage.agents.openai_agents import code_mode as agent_code_mode
+from mirage.runtime.js import QuickJsRuntime
+
+compare = """
+const match = ALL_TOOLS.find(t => t.name.endsWith("__get_weather"))
+if (!match) throw new Error("Weather tool unavailable")
+const readings = await Promise.all(["Tokyo", "Paris"].map(async city => {
+  const result = await tools[match.name]({ city })
+  if (result.isError) throw new Error(result.content[0].text)
+  return result.structuredContent ?? JSON.parse(result.content[0].text)
+}))
+store("readings", readings)
+text(readings[0].celsius - readings[1].celsius)
+"""
+
+
+async def main():
+    async with serve(weather) as url:
+        ws = Workspace({}, mode=MountMode.EXEC, machines=[QuickJsRuntime()])
+        try:
+            await ws.register_mcp("weather", {"url": url})
+            session = await ws.session("trip")
+
+            print(list(session.tools.mcp))
+            direct = session.tools.mcp["get_weather"]
+            reply = await direct.execute({"city": "Tokyo"})
+            if reply.is_error:
+                raise RuntimeError(reply.text)
+            print(reply.text)
+
+            run = code_mode(session)
+            result = await run.execute({"code": compare})
+            if result.is_error:
+                raise RuntimeError(result.text)
+            print(result.text.strip())
+
+            agent = Agent(name="Travel", tools=[agent_code_mode(session)])
+            print([tool.name for tool in agent.tools])
+        finally:
+            await ws.close()
+
+
+asyncio.run(main())
+```
+
+```bash
+uv run --project python --extra monty --extra quickjs --extra openai python compare_weather.py
+```
+
+The direct call returns the Tokyo reading. The program looks up the tool
+in `ALL_TOOLS`, calls it twice in parallel and returns only `6`, the
+difference in degrees Celsius. The last line prints `['exec']`, the
+single tool the Python OpenAI Agents SDK exposes to the model in this
+configuration.
+
+## Keep intermediate results out of the conversation
+
+The program saved both readings. Before closing the workspace, the agent
+can run this second program in the same session to list the cities without
+calling the server again.
+
+```javascript
+const readings = load("readings")
+text(readings.map(r => r.city))
+```
+
+[Stored values](/home/setup/cli/code-mode#keep-a-value-for-a-later-program)
+live in the Mirage host's memory. Use a separate session per conversation.
+Closing the session or restarting the host clears them.
+
+To see the available tool names, run `text(ALL_TOOLS.map(t => t.name))`.
+Inspect only the declarations you need. Printing the whole catalog or an
+entire MCP response can cost more tokens than sending a few tools directly.
+Some servers return the same data in both `content` and `structuredContent`.
+
+## Compare costs on your workload
+
+We tested eight [MCP-Atlas questions](https://github.com/agentvfs/vfs-bench/tree/8b00837a3b7ced2c7ca7beaad6121f4dcabd917c/vfs-bench-1/task/mcpatlas)
+with ten read-only tools over eight CSVs. Each model ran each question
+once per interface at maximum reasoning. The two SDK configurations used
+the original question with no extra instructions. Codex CLI 0.165.0 kept
+its built-in instructions with shell and web search disabled.
+
+| Interface | GPT-6 Luna | GPT-6.2 Sol | Model requests | Estimated total |
+| --- | --- | --- | ---: | ---: |
+| Direct MCP in the Agents SDK | 5/8 | 7/8 | 71 | $0.1820 |
+| Mirage Code Mode in the Agents SDK | 4/8 | 7/8 | 97 | $0.2134 |
+| Codex CLI in Code Mode | 6/8 | 8/8 | 90 | $0.3953 |
+
+Both SDK configurations made 56 MCP calls. Mirage averaged 444 input
+tokens on the first request, compared with 946 for direct MCP. All 16
+Mirage runs began with tool discovery. The extra model requests and the
+results they carried made Mirage 17% more expensive on this small catalog.
+
+These are local checks of selected facts. Five questions also require
+general knowledge. For example, the medal question uses the presentation
+year, which differs from the award year. Review the saved answers alongside
+the scores. The [price estimates](https://developers.openai.com/api/docs/pricing/)
+include cache reads and writes and count reasoning as part of output.
+
+<Accordion title="Reproduce the comparison">
+  Install Git, Node.js, npm, uv and Codex CLI. Put `OPENAI_API_KEY` in
+  `.env.development` at the repository root. The first command downloads
+  the pinned test data, MCP server and QuickJS runtime. The second starts **48 billable trials**.
+
+  ```bash
+  bash examples/tools/setup_vfsbench.sh
+  uv run --project python --extra quickjs --extra openai --extra dotenv \
+    python examples/python/agents/openai_agents/code_mode_benchmark.py \
+    --all-tasks --arms direct mirage codex
+  ```
+
+  To start with three trials, replace `--all-tasks` with
+  `--models gpt-6-luna --tasks fantasy-sports-average`.
+  The [benchmark script](https://github.com/strukto-ai/mirage/blob/main/examples/python/agents/openai_agents/code_mode_benchmark.py)
+  writes answers, calls and per-request token counts to
+  `.cache/code-mode-benchmark.json`. A failed check returns exit code 1
+  after saving the results.
+</Accordion>

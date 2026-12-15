@@ -147,12 +147,15 @@ export function registerToolCommands(parent: Command): void {
     .argument('[path]', 'Directory a relative pattern is matched under', '/')
     .action(globCmd)
   toolCommand(program, 'code_execute', 'Run a program and read what it prints.')
-    .argument('<runtime>', 'The sandbox it runs on: monty (Python) or quickjs (JavaScript)')
-    .option('--code <text>', 'The program; stdin when absent')
+    .argument('[runtime]', 'Choose monty (Python) or quickjs (JavaScript) when both are available')
+    .option('--code <text>', 'Program text. Reads stdin if omitted')
     .action(codeExecuteCmd)
 }
 
-async function codeExecuteCmd(runtime: string, opts: Target & { code?: string }): Promise<void> {
+async function codeExecuteCmd(
+  runtime: string | undefined,
+  opts: Target & { code?: string },
+): Promise<void> {
   const code = opts.code ?? (await buffer(process.stdin)).toString('utf-8')
   await callTool(opts, 'code_execute', { runtime, code })
 }

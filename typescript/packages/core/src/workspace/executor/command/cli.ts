@@ -199,19 +199,6 @@ export interface CLIContext {
 }
 
 /**
- * Whether this CLI reaches a service past the dispatcher.
- *
- * Its write verbs then go past the dispatcher's per-path invalidation, so the
- * mounts its client may reach drop their caches after one
- * (`MountRegistry.dropCaches`). Configured VFS-only handlers write through
- * the dispatcher, which enforces path policy and invalidates the affected
- * mount itself. Account and script CLIs may also write directly to a service.
- */
-export function reachesService(spec: CLI): boolean {
-  return spec.script !== null || (spec.configModel !== null && !spec.vfsOnly)
-}
-
-/**
  * Execute a line whose head word is an installed CLI.
  *
  * Dispatch is by NAME: the install resolves the program tree and the

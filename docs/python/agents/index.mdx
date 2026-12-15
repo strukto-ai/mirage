@@ -26,19 +26,23 @@ connects to one the `mirage` CLI serves over MCP.
 
 | Framework | Install | Hand it | The agent gets |
 | --- | --- | --- | --- |
-| <img noZoom src="/images/claude-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Claude Agent SDK](/python/agents/claude-agent-sdk) | `mirage-ai[claude-agent-sdk]` | `MirageServer(ws)` | Mirage's seven tools |
-| <img noZoom src="/images/google-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Antigravity SDK](/python/agents/antigravity) | `google-antigravity` | `mirage_tools(ws)` | Mirage's seven tools |
-| <img noZoom src="/images/agno-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Agno](/python/agents/agno) | `mirage-ai[agno]` | `MirageToolkit(ws)` | Mirage's seven tools |
-| <img noZoom src="/images/openai-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[OpenAI Agents](/python/agents/openai-agents) | `mirage-ai[openai]` | `MirageShellExecutor(ws)`, `MirageEditor(ws)`, `MirageSandboxClient(ws)` | its shell, patch and sandbox tools, run in Mirage |
+| <img noZoom src="/images/claude-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Claude Agent SDK](/python/agents/claude-agent-sdk) | `mirage-ai[claude-agent-sdk]` | `MirageServer(ws)` | Mirage's session tools |
+| <img noZoom src="/images/google-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Antigravity SDK](/python/agents/antigravity) | `google-antigravity` | `mirage_tools(ws)` | Mirage's session tools |
+| <img noZoom src="/images/agno-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Agno](/python/agents/agno) | `mirage-ai[agno]` | `MirageToolkit(ws)` | Mirage's session tools |
+| <img noZoom src="/images/openai-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[OpenAI Agents](/python/agents/openai-agents) | `mirage-ai[openai]` | `code_mode(session)`, `MirageShellExecutor(ws)`, `MirageEditor(ws)`, `MirageSandboxClient(ws)` | code mode, shell, patch and sandbox tools |
 | <img noZoom src="/images/langchain-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[LangChain Deep Agents](/python/agents/langchain) | `mirage-ai[deepagents]` | `LangchainWorkspace(ws)` | its file and shell tools, run in Mirage |
 | <img noZoom src="/images/pydantic-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Pydantic AI](/python/agents/pydantic-ai) | `mirage-ai[pydantic-ai]` | `MirageWorkspace(ws)` | its file and shell tools, run in Mirage |
-| <img noZoom src="/images/haystack-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Haystack](/python/agents/haystack) | `mcp-haystack`, `mirage-ai` CLI | `MCPToolset(...)` running `mirage mcp -w ID` | Mirage's seven tools |
+| <img noZoom src="/images/haystack-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Haystack](/python/agents/haystack) | `mcp-haystack`, `mirage-ai` CLI | `MCPToolset(...)` running `mirage mcp -w ID` | Mirage's session tools |
 
-Mirage's seven tools are the session's
-[`session.tools`](/python/access/in-app#session-tools): `shell`, `read`,
-`write`, `edit`, `ls`, `grep` and `glob`. A session gets only the ones its
-[profile](/home/policy/explain#which-tools-the-agent-gets) leaves it, so an
-agent is never offered a tool whose every call would be refused.
+Mirage's [session tools](/python/access/in-app#session-tools) include
+`shell`, `read`, `write`, `edit`, `ls`, `grep` and `glob`, filtered by the
+session's [profile](/home/policy/explain#which-tools-the-agent-gets).
+When the session can run Python on Monty or JavaScript on QuickJS, it
+also gets [`code_execute`](/home/setup/cli/code-mode).
+
+For an SDK that accepts custom tools, use [`session.tools.code_tool()`](/home/setup/cli/code-mode#use-your-own-agent-sdk)
+to register just code execution. It supplies the description, JSON Schema
+and async handler.
 
 ## API & Environment
 
@@ -57,4 +61,4 @@ copy of the workspace.
 
 | Framework | Hand it | The agent gets |
 | --- | --- | --- |
-| <span style={{ whiteSpace: 'nowrap' }}><img noZoom src="/images/openenv-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[OpenEnv](/python/environments/openenv)</span> | `MirageOpenEnv(ws)` | Mirage's seven tools as structured actions, plus every `vfs_<call>` over MCP |
+| <span style={{ whiteSpace: 'nowrap' }}><img noZoom src="/images/openenv-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[OpenEnv](/python/environments/openenv)</span> | `MirageOpenEnv(ws)` | Mirage's session tools as structured actions, plus every `vfs_<call>` over MCP |

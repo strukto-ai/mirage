@@ -16,7 +16,7 @@ import type { CacheConfig, RedisCacheConfig } from './cache/file/config.ts'
 import type { IndexConfig, RedisIndexConfig } from './cache/index/config.ts'
 import { SOURCE_CLIS } from './commands/cli/constants.ts'
 import { functionsCli } from './commands/cli/functions/build.ts'
-import { mcpCli } from './commands/cli/mcp/build.ts'
+import { buildCli as buildMcpCli, mcpCli, mcpSource } from './commands/cli/mcp/build.ts'
 import { NAME as MCP_CLI } from './commands/cli/mcp/constants.ts'
 import { openapiCli } from './commands/cli/openapi/build.ts'
 import { OpenAPISpecError } from './core/openapi/errors.ts'
@@ -84,6 +84,7 @@ import { norm } from './utils/path.ts'
 import { isPlainObject } from './utils/records.ts'
 import { parseLimit } from './utils/size.ts'
 import { compareCodePoints } from './utils/sort.ts'
+import type { CLIEntry } from './workspace/cli/types.ts'
 import { coerceReadPolicy, resolveReadSpec } from './workspace/mount/read_policy.ts'
 import { Mount } from './workspace/mount/spec.ts'
 import { coerceWritePolicy } from './workspace/mount/write_policy.ts'
@@ -322,10 +323,36 @@ function validateConfigKeys(raw: Record<string, unknown>): ReadonlyMap<string, M
     isPlainObject(raw.mounts) ? Object.keys(raw.mounts) : [],
     synced,
   )
+  if (raw.mcp_servers != null) {
+    if (!isPlainObject(raw.mcp_servers)) throw new Error('mcp_servers must be a mapping')
+    const names = new Set(Object.keys(isPlainObject(raw.clis) ? raw.clis : {}))
+    for (const [name, server] of Object.entries(raw.mcp_servers)) {
+      if (!isPlainObject(server) || typeof server.url !== 'string')
+        throw new Error(`mcp_servers entry '${name}' requires a URL`)
+      if (server.auth != null && !isPlainObject(server.auth))
+        throw new Error(`mcp_servers entry '${name}': auth must be a mapping`)
+      for (const key of Object.keys(server)) {
+        if (!['url', 'auth', 'flags', 'cli', 'code_mode', 'mcp'].includes(key))
+          throw new Error(`mcp_servers entry '${name}': unknown key '${key}'`)
+        if (['flags', 'code_mode', 'mcp'].includes(key) && typeof server[key] !== 'boolean')
+          throw new Error(`mcp_servers entry '${name}': ${key} must be a boolean`)
+      }
+      const alias = server.cli ?? name
+      if (typeof alias !== 'string')
+        throw new Error(`mcp_servers entry '${name}': cli must be a string`)
+      if (!alias || /\s/.test(alias) || names.has(alias))
+        throw new Error(`invalid or duplicate registration name: '${alias}'`)
+      names.add(alias)
+    }
+  }
   if (isPlainObject(raw.clis)) {
     for (const [name, block] of Object.entries(raw.clis)) {
       if (!isPlainObject(block)) throw new Error(`cli \`${name}\` must be a mapping`)
       validateDocument('config', block, `cli \`${name}\``, { names: 'cli' })
+      for (const flag of ['code_mode', 'mcp']) {
+        if (block[flag] !== undefined && typeof block[flag] !== 'boolean')
+          throw new Error(`clis entry '${name}': ${flag} must be a boolean`)
+      }
       if (block.machine === undefined || block.machine === null)
         throw new Error(`clis entry '${name}': machine is required`)
       if (typeof block.machine !== 'string')
@@ -693,8 +720,9 @@ export interface StoreBlock {
  * the only one for a `cli` entry, or for a script also `host`; `runtime`
  * names the runtime that runs a script there, else the first speaking its
  * language. `config` validates through the spec's configModel at
- * install time (fail loud). A CLI never takes a mode and never shares
- * a mount's credentials: a binary has no mode, the credential does.
+ * install time. Set `code_mode` to false to omit this CLI's functions
+ * from programs while keeping the command available in the shell.
+ * Set `mcp` to true to offer its operations as individual MCP tools.
  */
 interface CLIBlock {
   cli?: string
@@ -702,6 +730,8 @@ interface CLIBlock {
   functions?: string
   machine: string
   runtime?: string | null
+  code_mode?: boolean
+  mcp?: boolean
   config?: Record<string, unknown>
 }
 
@@ -726,6 +756,15 @@ export interface ConfigHost {
   releaseNetwork(rule: NetworkRule): Promise<void>
 }
 
+interface MCPServerBlock {
+  url: string
+  auth?: Record<string, unknown> | null
+  flags?: boolean
+  cli?: string | null
+  code_mode?: boolean
+  mcp?: boolean
+}
+
 export interface WorkspaceConfig {
   io?: Partial<IOConfig>
   commandLimits?: unknown
@@ -742,6 +781,7 @@ export interface WorkspaceConfig {
   codeMode?: CodeMode | null
   mounts: Record<string, MountBlock>
   clis?: Record<string, CLIBlock> | null
+  mcpServers?: Record<string, MCPServerBlock> | null
   /** The machines commands run on, by name, in capture order: a `provider`, what it captures and how to reach it. */
   machines?: Record<string, Record<string, unknown>> | null
   /** The route policy program, `{script, runtime}`; validated by parseProgram. */
@@ -934,6 +974,7 @@ export async function configToWorkspaceArgs(
   const blocks = [...Object.values(cfg.mounts), ...Object.values(cfg.clis ?? {})]
   const sources = await resolveSourcesFor(cfg.secrets, [
     ...blocks.map((block) => block.config ?? {}),
+    ...Object.values(cfg.mcpServers ?? {}).map((server) => ({ ...server })),
     ...Object.values(cfg.machines ?? {}),
   ])
   for (const [prefix, block] of Object.entries(cfg.mounts)) {
@@ -978,7 +1019,7 @@ export async function configToWorkspaceArgs(
     )
   // An MCP or OpenAPI entry is read at load, under the config's network and any rule already bound.
   const bound = networkBound()
-  const rule = mcp ? narrowed(bound, cfg.network ?? true) : bound
+  const rule = mcp || cfg.mcpServers ? narrowed(bound, cfg.network ?? true) : bound
   if (rule !== null) host.watchNetwork()
   let cliEntries: Awaited<ReturnType<typeof buildCliEntries>> | undefined
   try {
@@ -986,6 +1027,23 @@ export async function configToWorkspaceArgs(
       clis !== undefined && clis !== null
         ? await runWithNetwork(rule, () => buildCliEntries(clis, sources, host))
         : undefined
+    for (const [name, server] of Object.entries(cfg.mcpServers ?? {})) {
+      const { cli, mcp: expose = true, code_mode: codeMode = true, ...connection } = server
+      const config = await resolveConfigSecrets(connection, sources, `mcp_servers.${name}`)
+      const source = await runWithNetwork(rule, () => mcpSource(config))
+      const key = cli ?? name
+      cliEntries ??= {}
+      if (Object.hasOwn(cliEntries, key)) throw new Error(`duplicate registration name: '${key}'`)
+      Object.defineProperty(cliEntries, key, {
+        value: [
+          cli == null ? source : buildMcpCli({ ...source, server: name }),
+          config,
+          codeMode,
+          expose,
+        ],
+        enumerable: true,
+      })
+    }
   } finally {
     if (rule !== null && rule !== bound) await host.releaseNetwork(rule)
   }
@@ -1160,17 +1218,16 @@ async function buildCliEntries(
   clis: Readonly<Record<string, unknown>>,
   sources: Readonly<Record<string, ResolvedSource>> | undefined,
   host: ConfigHost,
-): Promise<Record<string, [string | CLI, Record<string, unknown> | null]>> {
-  const out: Record<string, [string | CLI, Record<string, unknown> | null]> = {}
+): Promise<Record<string, CLIEntry>> {
+  const out: Record<string, CLIEntry> = {}
+  const fields = ['cli', 'script', 'functions', 'machine', 'runtime', 'code_mode', 'mcp', 'config']
   for (const [name, block] of Object.entries(clis)) {
     // The raw config arrives as unvalidated YAML: the CLIBlock type is
     // a claim, not a guarantee, so validate the shape here.
     if (!isPlainObject(block)) {
       throw new Error(`clis entry '${name}' must be a mapping`)
     }
-    const unknown = Object.keys(block).filter(
-      (k) => !['cli', 'script', 'functions', 'machine', 'runtime', 'config'].includes(k),
-    )
+    const unknown = Object.keys(block).filter((k) => !fields.includes(k))
     if (unknown.length > 0) {
       throw new Error(
         `clis entry '${name}': unknown keys: ${unknown.sort(compareCodePoints).join(', ')}`,
@@ -1198,7 +1255,10 @@ async function buildCliEntries(
     // account CLI's `config_model` is the same model a VFS
     // parses, so it must receive the credential, not the pointer.
     const config = await resolveConfigSecrets(block.config ?? {}, sources, `clis.${name}.config`)
-    out[name] = [entry ?? (await sourceCli(block.cli as string, config, host)), config]
+    const spec = entry ?? (await sourceCli(block.cli as string, config, host))
+    if (block.mcp === true) out[name] = [spec, config, block.code_mode !== false, true]
+    else if (block.code_mode === false) out[name] = [spec, config, false]
+    else out[name] = [spec, config]
   }
   return out
 }

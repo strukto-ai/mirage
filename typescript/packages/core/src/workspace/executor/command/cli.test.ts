@@ -41,7 +41,8 @@ import { MountEntry } from '../../mount/mount.ts'
 import { SessionState } from '../../session/session.ts'
 import type { ExecutionNode } from '../../types.ts'
 import { Workspace } from '../../workspace/workspace.ts'
-import { handleCli, reachesService } from './cli.ts'
+import { reachesService } from '../../../commands/cli/walk.ts'
+import { handleCli } from './cli.ts'
 import * as commands from './command.ts'
 
 // Mirrors python/tests/workspace/executor/command/test_cli.py.

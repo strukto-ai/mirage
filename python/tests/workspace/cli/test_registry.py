@@ -65,9 +65,20 @@ def tree(config_model=None, accessor=NOOPAccessor) -> CLI:
 def test_install_and_get_and_items():
     reg = CLIRegistry()
     install = reg.install("prog", tree())
+    assert install.code_mode is True
+    assert install.mcp is False
     assert reg.get("prog") is install
     assert reg.get("other") is None
     assert reg.items() == {"prog": install}
+
+
+def test_visibility_flags_require_booleans_before_install():
+    reg = CLIRegistry()
+    with pytest.raises(ValueError, match="mcp must be a boolean"):
+        reg.install("prog", tree(), mcp="false")
+    with pytest.raises(ValueError, match="code_mode must be a boolean"):
+        reg.install("prog", tree(), code_mode=1)
+    assert reg.items() == {}
 
 
 def test_two_installs_of_one_spec_hold_their_own_configs():

@@ -123,7 +123,8 @@
               "home/examples/secured-terminal",
               "home/examples/infra-agnostic-terminal",
               "home/examples/claude-code",
-              "home/examples/codex"
+              "home/examples/codex",
+              "home/examples/code-mode"
             ]
           },
           {

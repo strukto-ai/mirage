@@ -22,7 +22,10 @@ import {
 import { ListingCheckStore } from '../../cache/index/ram.ts'
 import { KeyLock } from '../../cache/lock.ts'
 import { cliSpecFor } from '../../commands/cli/specs.ts'
+import { buildCli as buildMcpCli, mcpSource } from '../../commands/cli/mcp/build.ts'
+import type { MCPSource } from '../../commands/cli/mcp/types.ts'
 import { CLI } from '../../commands/cli/types.ts'
+import { CommandSpec } from '../../commands/spec/types.ts'
 import {
   type Caller,
   currentCaller,
@@ -65,6 +68,7 @@ import {
   type CompiledProfile,
   type SessionProfile,
 } from '../../policy/profile.ts'
+import { runs } from '../../policy/match/allow.ts'
 import { unreadNames } from '../../policy/match/grammar.ts'
 import { ScriptPolicy } from '../../policy/script.ts'
 import {
@@ -138,7 +142,7 @@ import { literalTree } from '../../shell/literal.ts'
 import { ParseScope } from '../../shell/parse/scope.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
 import { makeVar, VarAttr } from '../../shell/variable.ts'
-import type { FileEvent, JsonObject, Visibility } from '../../types.ts'
+import type { FileEvent, JsonObject, JsonValue, Visibility } from '../../types.ts'
 import {
   DEFAULT_READ_SPEC,
   DriftPolicy,
@@ -172,7 +176,13 @@ import { RAMVFS } from '../../vfs/ram/ram.ts'
 import type { S3Config } from '../../vfs/s3/config.ts'
 import type { OpKwargs, SessionView } from '../../view/types.ts'
 import { runWithLineAbort } from '../abort.ts'
-import type { CLIInstall } from '../cli/types.ts'
+import {
+  type CLIFunction,
+  callMcp,
+  installedFunctions,
+  visibleFunctions,
+} from '../cli/functions.ts'
+import type { CLIInstall, MCPInstall } from '../cli/types.ts'
 import { Dispatcher } from '../dispatcher/index.ts'
 import { Documents } from '../documentation/documents.ts'
 import { LineHandle } from '../../execution/line/handle.ts'
@@ -266,12 +276,22 @@ const logger = getLogger('mirage.workspace.workspace.workspace')
 export { ExecuteResult } from './types.ts'
 export type { ExecuteOptions, MountSpec, SessionExecuteOptions, WorkspaceOptions } from './types.ts'
 
-/** A workspace's secret source declarations and its seed variables. Mirrors Python's _declared_sources. */
 /** The grammar a command tree reads a line with. Mirrors Python's `_tree_grammar`. */
 function treeGrammar(cli: CLI): Grammar {
   return { spec: cli.spec, tree: true, passthrough: ownsArgv(cli) }
 }
 
+/** Let profiles name the original tools without installing a command. */
+function addMcpGrammar(grammars: Map<string, Grammar>, name: string, source: MCPSource): void {
+  if (grammars.has(name)) throw new Error(`MCP server name '${name}' is already in use`)
+  const spec = new CommandSpec({
+    name,
+    subcommands: source.tools.map((tool) => new CommandSpec({ name: tool.name })),
+  })
+  grammars.set(name, { spec, tree: true, passthrough: false })
+}
+
+/** A workspace's secret source declarations and its seed variables. Mirrors Python's _declared_sources. */
 function declaredSources(options: WorkspaceOptions) {
   // The env block, translated once: a literal entry becomes an
   // exported var, a managed one becomes a pointer the fill step
@@ -642,9 +662,14 @@ export class Workspace {
     // Installed CLIs, fully separate from mounts: a spec name resolves
     // against the named registry and every entry installs through the
     // same fail-loud path as registerCli.
-    for (const [cliName, [specOrKey, cliConfig]] of Object.entries(options.clis ?? {})) {
+    for (const [cliName, entry] of Object.entries(options.clis ?? {})) {
+      const [specOrKey, cliConfig, codeMode, mcp] = entry
+      if (typeof specOrKey !== 'string' && 'tools' in specOrKey) {
+        this.registry.clis.installMcp(cliName, specOrKey, cliConfig ?? {}, codeMode, mcp)
+        continue
+      }
       const cliSpec = typeof specOrKey === 'string' ? cliSpecFor(specOrKey) : specOrKey
-      this.registry.clis.install(cliName, cliSpec, cliConfig)
+      this.registry.clis.install(cliName, cliSpec, cliConfig, codeMode, mcp)
     }
     // What the agent sees as now starts at system_time and ticks with the
     // workspace clock; credentials, ids and timeouts stay on that clock.
@@ -1231,16 +1256,57 @@ export class Workspace {
    * Install a CLI under a head word, fully separate from mounts. The
    * name is the dispatch key (two installs of one spec under different
    * names are two accounts); config validates through the spec's
-   * configModel, fail loud at install time.
+   * configModel, fail loud at install time. Set `options.codeMode` to
+   * false to omit its functions while keeping the command in the shell.
+   * Set `options.mcp` to true to expose its operations as individual MCP tools.
    */
-  registerCli(name: string, spec: CLI, config: Record<string, unknown> | null = null): CLIInstall {
+  registerCli(
+    name: string,
+    spec: CLI,
+    config: Record<string, unknown> | null = null,
+    options: { codeMode?: boolean; mcp?: boolean } = {},
+  ): CLIInstall {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
     const grammars = new Map(this.grammars())
     grammars.set(name, treeGrammar(spec))
     this.checkTrees(grammars)
-    const install = this.registry.clis.install(name, spec, config)
+    const install = this.registry.clis.install(name, spec, config, options.codeMode, options.mcp)
     this.restateTrees(grammars)
     return install
+  }
+
+  /** Connect an MCP server, optionally installing a virtual command.
+   * The connection uses the server name unless given a shell alias.
+   */
+  async registerMcp(
+    name: string,
+    config: Record<string, unknown>,
+    options: { cli?: string; codeMode?: boolean; mcp?: boolean } = {},
+  ): Promise<MCPInstall | CLIInstall> {
+    if (this.isShuttingDown()) throw new Error('Workspace is closed')
+    const { cli, codeMode = true, mcp = true } = options
+    if (cli === undefined) this.registry.clis.checkName(name, 'MCP server')
+    const source = await runWithNetwork(this.registry.network, () => mcpSource(config))
+    if (cli !== undefined)
+      return this.registerCli(cli, buildMcpCli({ ...source, server: name }), config, {
+        codeMode,
+        mcp,
+      })
+    if (this.isShuttingDown()) throw new Error('Workspace is closed')
+    const grammars = new Map(this.grammars())
+    addMcpGrammar(grammars, name, source)
+    this.checkTrees(grammars)
+    const install = this.registry.clis.installMcp(name, source, config, codeMode, mcp)
+    this.restateTrees(grammars)
+    return install
+  }
+
+  /** Disconnect an MCP server by its registered name or shell alias. */
+  async unregisterMcp(name: string): Promise<void> {
+    const install = this.registry.clis.registration(name)
+    if (!install || ('cli' in install && !install.cli.mcp))
+      throw new Error(`MCP server '${name}' is not registered`)
+    await this.unregisterCli(name)
   }
 
   /** Remove an installed CLI and close its accessor; its head word stops
@@ -1759,7 +1825,11 @@ export class Workspace {
    * serve.
    */
   private grammars(handed: readonly CLI[] = []): ReadonlyMap<string, Grammar> {
-    return new Map([...BUILTIN_GRAMMARS, ...this.cliGrammars(handed)])
+    const grammars = new Map([...BUILTIN_GRAMMARS, ...this.cliGrammars(handed)])
+    for (const [name, install] of this.registry.clis.registrations()) {
+      if ('source' in install) addMcpGrammar(grammars, name, install.source)
+    }
+    return grammars
   }
 
   /**
@@ -3627,9 +3697,57 @@ export class Session {
     return this.ws.codeMode
   }
 
-  /** The sandboxes `code_execute` runs a program on. */
+  /** @internal */
+  callMcp(
+    fn: CLIFunction,
+    args: Readonly<Record<string, JsonValue>>,
+    signal?: AbortSignal,
+  ): Promise<Record<string, JsonValue>> {
+    return callMcp(this.ws.registry, this.state, fn, args, signal)
+  }
+
+  /** The functions this session can discover, as in SKILL.md. */
+  cliFunctions(target: 'code' | 'mcp'): ReadonlyMap<string, CLIFunction> {
+    let session: SessionState
+    try {
+      session = this.state
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith('unknown session:')) return new Map()
+      throw err
+    }
+    return visibleFunctions(
+      this.ws.registry,
+      session,
+      installedFunctions(this.ws.registry.clis.registrations(), target),
+    )
+  }
+
+  /**
+   * The sandboxes this session can run inline code on. A stored session
+   * reports the workspace's bindings until loaded. A shell function or an
+   * active alias can replace an interpreter even on its own machine.
+   */
   codeRuntimes(): readonly CodeRuntime[] {
-    return this.ws.codeRuntimes()
+    const bound = this.ws.codeRuntimes()
+    if (bound.length === 0) return bound
+    let session: SessionState
+    try {
+      session = this.state
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('unknown session:')) return bound
+      throw error
+    }
+    const registry = this.ws.registry
+    if (!registry.isExecAllowed(sessionAccess(session))) return []
+    const aliases = expandingAliases(session)
+    return bound.filter((runtime) => {
+      const name = INTERPRETERS[runtime]
+      return (
+        !aliases.has(name) &&
+        lookup(name, session, registry) !== Consumer.FUNCTION &&
+        runs(name, session.commands)
+      )
+    })
   }
 
   /** The machine `code_execute` places a `runtime` program on. */

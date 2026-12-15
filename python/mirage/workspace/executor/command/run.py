@@ -440,6 +440,16 @@ async def run_on_mount(
             if builtin_search
             else mount.run_command
         )
+        functions, catalog = (
+            bound_functions(
+                registry,
+                session,
+                call_shell(execute_fn, session),
+                python=type(line_runtime).name == "monty",
+            )
+            if line_runtime is not None and execute_fn is not None
+            else ({}, None)
+        )
         return await run(
             cmd_name,
             paths,
@@ -468,15 +478,8 @@ async def run_on_mount(
                         if line_runtime is not None
                         else None
                     ),
-                    functions=(
-                        bound_functions(
-                            registry.clis.items(),
-                            call_shell(execute_fn, session),
-                            registry.code_mode,
-                        )
-                        if line_runtime is not None and execute_fn is not None
-                        else {}
-                    ),
+                    functions=functions,
+                    catalog=catalog,
                     code_mode=registry.code_mode,
                     stored=registry.stored.setdefault(
                         session.session_id, StoredValues(registry.max_env)

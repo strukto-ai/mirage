@@ -44,22 +44,93 @@ describe('codeExecuteDescription', () => {
     const table = new Map([[quote.name, quote]])
     const said = codeExecuteDescription(table, ['monty'], 'claude_code').split('\n')
     expect(said[0]).toBe(CODE_EXECUTE_DESCRIPTION)
-    expect(said[1]).toBe('Runtimes: monty (Python, a subset of it).')
-    expect(said[3]).toContain('raises when the command fails')
+    expect(said[1]).toContain('Python')
+    expect(said.join('\n')).not.toContain('JavaScript')
+    expect(said[2]).toContain('raises an exception')
+    expect(said[3]).toContain('await NAME')
     expect(said.slice(4, 6)).toEqual([
-      'Functions:',
+      'Functions (? marks an optional key):',
       '- mcp__orders__quote({weight, service?}): Price a shipment.',
     ])
     expect(said.at(-1)).toContain('`COMMAND --help`')
     const codex = codeExecuteDescription(table, ['monty', 'quickjs'], 'codex')
-    expect(codex).toContain('Runtimes: monty (Python, a subset of it), quickjs (JavaScript).')
+    expect(codex).toContain('monty runs Python')
+    expect(codex).toContain('quickjs runs JavaScript')
     expect(codex).toContain('isError')
   })
 
   it('names no function where none is installed', () => {
-    expect(codeExecuteDescription(new Map(), ['monty'], 'codex')).toBe(
-      `${CODE_EXECUTE_DESCRIPTION}\nRuntimes: monty (Python, a subset of it).`,
+    const python = codeExecuteDescription(new Map(), ['monty'], 'codex')
+    expect(python).toContain('print(value)')
+    expect(python).not.toContain('Functions')
+    const js = codeExecuteDescription(new Map(), ['quickjs'], 'codex')
+    expect(js).toContain('text(value)')
+    expect(js).not.toContain('Python')
+    expect(codeExecuteDescription(new Map(), ['quickjs'], 'claude_code')).toContain('log(...)')
+  })
+
+  it('defers Codex JavaScript declarations to the live catalog', () => {
+    const quote = functionOf('quote', 'A long description. '.repeat(100))
+    const makeTool = (name: string) =>
+      new CLIFunction(
+        name,
+        ['orders', name],
+        quote.description,
+        quote.inputSchema,
+        quote.lower,
+        null,
+        {
+          name,
+          description: quote.description,
+          inputSchema: quote.inputSchema,
+          annotations: {},
+        },
+      )
+    const table = new Map([[quote.name, makeTool(quote.name)]])
+    const js = codeExecuteDescription(table, ['quickjs'], 'codex')
+    for (const part of [
+      'ALL_TOOLS',
+      'text(value)',
+      'isError',
+      'Promise.all',
+      'tools.tool_search',
+      'tool_search(args:',
+      'query: string;',
+      'undefined',
+      'store(key, value)',
+      'load(key)',
+    ])
+      expect(js).toContain(part)
+    for (const part of [
+      'A long description',
+      'quote',
+      'CLI',
+      'shell',
+      'inputSchema',
+      'Functions (',
+    ])
+      expect(js).not.toContain(part)
+    const python = codeExecuteDescription(table, ['monty'], 'codex')
+    expect(python).toContain("result['content']")
+    expect(python).not.toContain('result.content')
+    const claude = codeExecuteDescription(table, ['quickjs'], 'claude_code')
+    expect(claude).toContain('log(...)')
+    expect(claude).not.toContain('isError')
+
+    const many = new Map<string, CLIFunction>()
+    for (let i = 0; i < 100; i++) {
+      const name = 'q' + String(i)
+      many.set(name, makeTool(name))
+    }
+    const long = codeExecuteDescription(many, ['quickjs'], 'codex')
+    expect(long).toBe(js)
+    expect(codeExecuteDescription(new Map(), ['quickjs'], 'codex')).toBe(js)
+    const mixed = codeExecuteDescription(
+      new Map([['ship', functionOf('ship', 'Ship now.')], ...table]),
+      ['quickjs'],
+      'codex',
     )
+    expect(mixed).toBe(js)
   })
 
   it('ends a long function list with a count of the rest', () => {

@@ -941,6 +941,51 @@ async def test_clis_section_parses_and_maps_to_kwargs():
     }
 
 
+@pytest.mark.asyncio
+async def test_code_mode_and_mcp_are_independent_per_cli_install():
+    git = {"cli": "git", "machine": "in_process"}
+    cfg = load_config(
+        {
+            "mounts": {"/": {"vfs": "ram"}},
+            "clis": {
+                "git": {**git, "code_mode": False, "mcp": True},
+                "other": git,
+                "both": {**git, "mcp": True},
+                "neither": {**git, "code_mode": False},
+            },
+        }
+    )
+    ws = Workspace(**cfg.to_workspace_kwargs())
+    try:
+        session = await ws.session("agent")
+        functions = session.cli_functions("code")
+        tools = session.tools.mcp
+        for name in ("git", "other", "both", "neither"):
+            status = f"mcp__{name}__status"
+            assert (status in tools) == (name in {"git", "both"})
+            assert (status in functions) == (name in {"other", "both"})
+        assert (await session.shell("git --help")).exit_code == 0
+    finally:
+        await ws.close()
+
+
+@pytest.mark.parametrize("flag", ["code_mode", "mcp"])
+def test_cli_visibility_requires_a_boolean(flag):
+    with pytest.raises(ValueError, match=flag):
+        load_config(
+            {
+                "mounts": {"/": {"vfs": "ram"}},
+                "clis": {
+                    "git": {
+                        "cli": "git",
+                        "machine": "in_process",
+                        flag: "false",
+                    }
+                },
+            }
+        )
+
+
 def test_clis_script_entry_refuses_a_secrets_pointer():
     """A script's config is opaque: nothing declares which key is a
     credential, so the snapshot captures it verbatim, and a pointer
@@ -2163,10 +2208,112 @@ async def test_an_mcp_entry_builds_from_its_server_with_an_env_token(
         )
         ws = Workspace(**kwargs)
         try:
+            assert not ws.clis()["fx"].mcp
+            assert "list_items" not in ws.tools.mcp
             result = await ws.shell("fx list-items")
         finally:
             await ws.close()
     assert (result.exit_code, result.stdout) == (0, b"apple\nbanana\n")
+
+
+@pytest.mark.asyncio
+async def test_mcp_servers_discovers_native_tools_without_a_shell_command(
+    monkeypatch,
+):
+    monkeypatch.setenv("FX_TOKEN", TOKEN)
+    async with served_mcp() as fake:
+        token = {"from": "env", "key": "FX_TOKEN"}
+        server = {"url": fake.url, "auth": {"type": "bearer", "token": token}}
+        cfg = load_config({"mounts": {}, "mcp_servers": {"fruit": server}})
+        with pytest.raises(ValueError, match="build_source_clis"):
+            cfg.to_workspace_kwargs()
+        cfg = await resolve_secrets(cfg)
+        kwargs = cfg.to_workspace_kwargs(
+            source_clis=await build_source_clis(cfg)
+        )
+        ws = Workspace(**kwargs)
+        try:
+            session = await ws.session("agent")
+            assert "fruit" not in ws.clis()
+            assert (await session.shell("fruit list-items")).exit_code == 127
+            assert "list_items" in session.cli_functions("code")
+            tool = session.tools.mcp["list_items"]
+            assert (await tool.execute({})).text == "apple\nbanana"
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_mcp_servers_can_add_a_cli_and_limit_each_source():
+    async with served_mcp() as fake:
+        cfg = load_config(
+            {
+                "mounts": {},
+                "mcp_servers": {
+                    "fruit": {**fake.bearer_config(), "code_mode": False},
+                    "store": {
+                        **fake.bearer_config(),
+                        "cli": "fx",
+                        "mcp": False,
+                    },
+                },
+            }
+        )
+        kwargs = cfg.to_workspace_kwargs(
+            source_clis=await build_source_clis(cfg)
+        )
+        ws = Workspace(**kwargs)
+        try:
+            session = await ws.session("agent")
+            assert set(ws.clis()) == {"fx"}
+            source = ws.clis()["fx"].cli.mcp
+            assert source is not None and source.server == "store"
+            assert (
+                await session.shell("fx list-items")
+            ).stdout == b"apple\nbanana\n"
+            native = "mcp__fruit__list_items"
+            alias = "mcp__fx__list_items"
+            tools = session.tools.mcp
+            functions = session.cli_functions("code")
+            assert native in tools and alias not in tools
+            assert alias in functions and native not in functions
+        finally:
+            await ws.close()
+
+
+@pytest.mark.parametrize(
+    "key", ["flags", "code_mode", "mcp", "auth", "codeMode"]
+)
+def test_mcp_servers_rejects_invalid_options_before_discovery(key):
+    server = {"url": "http://x/mcp", key: "false"}
+    with pytest.raises(ValueError, match=key):
+        load_config({"mounts": {}, "mcp_servers": {"fx": server}})
+
+
+def test_mcp_servers_rejects_a_cli_name_already_in_use():
+    with pytest.raises(ValueError, match="duplicate registration name"):
+        load_config(
+            {
+                "mounts": {},
+                "clis": {"git": {"cli": "git", "machine": "in_process"}},
+                "mcp_servers": {"fx": {"url": "http://x/mcp", "cli": "git"}},
+            }
+        )
+
+
+@pytest.mark.asyncio
+async def test_mcp_servers_obeys_the_workspace_network_during_discovery():
+    async with served_mcp() as fake:
+        cfg = load_config(
+            {
+                "mounts": {},
+                "network": False,
+                "mcp_servers": {"fx": fake.bearer_config()},
+            }
+        )
+        with pytest.raises(MCPToolsError):
+            await build_source_clis(cfg)
+        assert fake.requests == []
 
 
 @pytest.mark.asyncio

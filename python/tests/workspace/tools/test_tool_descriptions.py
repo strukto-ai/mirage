@@ -1,3 +1,7 @@
+from dataclasses import replace
+
+from mirage.commands.cli.mcp.types import MCPTool
+from mirage.types import JsonValue
 from mirage.workspace.cli.functions import CLIFunction
 from mirage.workspace.tools import tool_descriptions as shared
 
@@ -13,7 +17,7 @@ TOOLS = [
 ]
 
 
-def test_every_tool_has_a_description_and_an_input_schema():
+def test_every_tool_has_a_description_and_an_input_schema() -> None:
     names = [f"{t}_DESCRIPTION" for t in TOOLS] + [f"{t}_INPUT" for t in TOOLS]
     assert sorted(shared.__all__) == sorted(names)
     for tool in TOOLS:
@@ -25,7 +29,7 @@ def test_every_tool_has_a_description_and_an_input_schema():
             assert prop["description"]
 
 
-def test_edit_description_documents_the_stale_check():
+def test_edit_description_documents_the_stale_check() -> None:
     # The tools refuse an edit to a file that moved since it was read, so
     # the description has to say so or the agent cannot tell that failure
     # from a bad old_string.
@@ -34,7 +38,7 @@ def test_edit_description_documents_the_stale_check():
 
 
 def _function(name: str, description: str = "") -> CLIFunction:
-    schema = {
+    schema: dict[str, JsonValue] = {
         "type": "object",
         "properties": {"weight": {}, "service": {}},
         "required": ["weight"],
@@ -42,7 +46,9 @@ def _function(name: str, description: str = "") -> CLIFunction:
     return CLIFunction(name, (name,), description, schema, list)
 
 
-def test_a_function_is_listed_by_its_name_its_keys_and_its_first_line():
+def test_a_function_is_listed_by_its_name_its_keys_and_its_first_line() -> (
+    None
+):
     quote = _function("mcp__orders__quote", "Price a shipment.\nIn dollars.")
     assert (
         shared.signature(quote)
@@ -51,37 +57,91 @@ def test_a_function_is_listed_by_its_name_its_keys_and_its_first_line():
     assert shared.signature(_function("bare")) == "bare({weight, service?})"
 
 
-def test_code_execute_says_its_runtimes_its_mode_and_its_functions():
+def test_code_execute_says_its_runtimes_its_mode_and_its_functions() -> None:
     quote = _function("mcp__orders__quote", "Price a shipment.")
     said = shared.code_execute_description(
         {quote.name: quote}, ("monty",), "claude_code"
     ).split("\n")
     assert said[0] == shared.CODE_EXECUTE_DESCRIPTION
-    assert said[1] == "Runtimes: monty (Python, a subset of it)."
-    assert "raises when the command fails" in said[3]
+    assert "Python" in said[1]
+    assert "JavaScript" not in "\n".join(said)
+    assert "raises an exception" in said[2]
+    assert "await NAME" in said[3]
     assert said[4:6] == [
-        "Functions:",
+        "Functions (? marks an optional key):",
         "- mcp__orders__quote({weight, service?}): Price a shipment.",
     ]
     assert "`COMMAND --help`" in said[-1]
     codex = shared.code_execute_description(
         {quote.name: quote}, ("monty", "quickjs"), "codex"
     )
-    assert (
-        "Runtimes: monty (Python, a subset of it), quickjs (JavaScript)."
-        in codex
-    )
+    assert "monty runs Python" in codex
+    assert "quickjs runs JavaScript" in codex
     assert "isError" in codex
 
 
-def test_code_execute_names_no_function_where_none_is_installed():
-    assert shared.code_execute_description({}, ("monty",), "codex") == (
-        f"{shared.CODE_EXECUTE_DESCRIPTION}\n"
-        "Runtimes: monty (Python, a subset of it)."
+def test_code_execute_names_no_function_where_none_is_installed() -> None:
+    python = shared.code_execute_description({}, ("monty",), "codex")
+    assert "print(value)" in python
+    assert "Functions" not in python
+    js = shared.code_execute_description({}, ("quickjs",), "codex")
+    assert "text(value)" in js
+    assert "Python" not in js
+    assert "log(...)" in shared.code_execute_description(
+        {}, ("quickjs",), "claude_code"
     )
 
 
-def test_a_long_function_list_ends_with_a_count_of_the_rest():
+def test_codex_js_defers_declarations_to_the_live_catalog() -> None:
+    fn = _function("quote", "A long description. " * 100)
+    tool = MCPTool(fn.name, fn.description, fn.input_schema, {})
+    quote = replace(fn, words=("orders", fn.name), tool=tool)
+    table = {quote.name: quote}
+    js = shared.code_execute_description(table, ("quickjs",), "codex")
+    for part in (
+        "ALL_TOOLS",
+        "text(value)",
+        "isError",
+        "Promise.all",
+        "tools.tool_search",
+        "tool_search(args:",
+        "query: string;",
+        "store(key, value)",
+        "load(key)",
+        "undefined",
+    ):
+        assert part in js
+    for part in (
+        "A long description",
+        "quote",
+        "CLI",
+        "shell",
+        "inputSchema",
+        "Functions (",
+    ):
+        assert part not in js
+    assert js == shared.code_execute_description({}, ("quickjs",), "codex")
+    python = shared.code_execute_description(table, ("monty",), "codex")
+    assert "result['content']" in python
+    assert "result.content" not in python
+    claude = shared.code_execute_description(
+        table, ("quickjs",), "claude_code"
+    )
+    assert "log(...)" in claude
+    assert "isError" not in claude
+
+    many = {f"q{i}": replace(quote, name=f"q{i}") for i in range(100)}
+    long = shared.code_execute_description(many, ("quickjs",), "codex")
+    assert long == js
+    mixed = shared.code_execute_description(
+        {"ship": _function("ship", "Ship now."), **table},
+        ("quickjs",),
+        "codex",
+    )
+    assert mixed == js
+
+
+def test_a_long_function_list_ends_with_a_count_of_the_rest() -> None:
     many = {
         f"f{index}": _function(f"f{index}", "x" * 100) for index in range(100)
     }

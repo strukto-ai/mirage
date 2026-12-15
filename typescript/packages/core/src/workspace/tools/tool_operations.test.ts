@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { functionsCli } from '../../commands/cli/functions/index.ts'
 import { setCurrentSession } from '../../context/session_context.ts'
 import { MachineHandle } from '../../machine/handle.ts'
 import type { Policy } from '../../policy/base.ts'
@@ -27,7 +28,8 @@ import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Files } from '../files.ts'
 import { RAMWorkspaceStateStore } from '../store/ram.ts'
 import { Session, Workspace } from '../workspace/workspace.ts'
-import { MirageToolOperations, TOOL_NAMES } from './tool_operations.ts'
+import { TOOL_NAMES } from './constants.ts'
+import { codeMode, MirageToolOperations } from './tool_operations.ts'
 
 const DEC = new TextDecoder()
 const ENC = new TextEncoder()
@@ -609,6 +611,8 @@ describe('code_execute', () => {
     const session = new Session(own, profile === null ? null : 'agent')
     expect(own.codeRuntimes()).toEqual(['monty'])
     expect(session.tools.names().includes('code_execute')).toBe(offered)
+    expect(session.tools.codeTool() !== undefined).toBe(offered)
+    expect(session.tools.codeTool('quickjs')).toBeUndefined()
   })
 
   it('is not offered where python3 cannot call functions', () => {
@@ -619,6 +623,98 @@ describe('code_execute', () => {
     expect(own.codeRuntimes()).toEqual([])
     expect(own.tools.names()).not.toContain('code_execute')
   })
+
+  it('binds codeMode to a workspace or one session', async () => {
+    const own = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+    )
+    try {
+      const code = codeMode(own)
+      expect(code.name).toBe('code_execute')
+      expect(code.inputSchema.required).toEqual(['code'])
+      await code.execute({ code: "store('n', 42)" })
+      const read = { code: "print(load('n'))" }
+      expect(textOf(await codeMode(own, 'monty').execute(read))).toBe('42\n')
+      const other = codeMode(await own.session('other'))
+      expect(textOf(await other.execute(read))).toBe('None\n')
+      expect(() => codeMode(own, 'quickjs')).toThrow(/code_execute is unavailable/)
+    } finally {
+      await own.close()
+    }
+  })
+
+  it('describes and runs only the session commands for an SDK', async () => {
+    const own = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()], codeMode: 'claude_code' },
+    )
+    try {
+      own.registerCli(
+        'orders',
+        functionsCli(`
+def quote(weight: int):
+    """Price a shipment."""
+    return {"price": weight * 5}
+
+def cancel():
+    """Cancel a shipment."""
+    return "cancelled"
+`),
+      )
+      const session = await own.session('agent', {
+        profile: SessionProfile({ commands: { orders: { cancel: 'deny' } } }),
+      })
+      const code = session.tools.codeTool()
+      if (code === undefined) throw new Error('missing code tool')
+      expect(code.name).toBe('code_execute')
+      expect(code.inputSchema.required).toEqual(['code'])
+      expect(code.description).toContain('mcp__orders__quote')
+      expect(code.description).not.toContain('mcp__orders__cancel')
+      expect(code.description).toContain('await tool_search(')
+      const searched = await code.execute({
+        code: `
+rows = (await tool_search(query="shipment"))["tools"]
+print(len(rows), rows[0]["name"], rows[0]["inputSchema"]["required"])
+print((await tool_search(query="cancel"))["tools"])
+print((await tool_search(query="WEIGHT", limit=1))["tools"][0]["name"])
+for args in [
+    {"query": 1}, {"query": "", "limit": True},
+    {"query": "", "limit": 21}, {"query": "", "extra": True},
+]:
+    try:
+        await tool_search(args)
+    except RuntimeError as error:
+        print(str(error).split(":")[0])
+`,
+      })
+      expect(textOf(searched)).toBe(`1 mcp__orders__quote ['weight']
+[]
+mcp__orders__quote
+tool_search
+tool_search
+tool_search
+tool_search
+`)
+      expect(code.description).not.toContain('JavaScript')
+      expect((await code.execute({})).isError).toBe(true)
+      expect((await code.execute({ code: 'print(2)', runtime: 'quickjs' })).isError).toBe(true)
+      expect(
+        (
+          await code.execute({
+            code: "store('price', (await mcp__orders__quote(weight=3))['price'])",
+          })
+        ).isError,
+      ).not.toBe(true)
+      const args = { code: "print(load('price'))" }
+      expect(textOf(await session.tools.call('code_execute', args))).toBe('15\n')
+      expect(textOf(await own.tools.call('code_execute', args))).toBe('None\n')
+      await session.shell('python3() { echo replaced; }')
+      expect((await code.execute({ code: 'print(2)' })).isError).toBe(true)
+    } finally {
+      await own.close()
+    }
+  }, 30_000)
 
   it('runs a python program as the line an agent types', async () => {
     const own = new Workspace(

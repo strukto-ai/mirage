@@ -15,8 +15,8 @@ icon: /images/google-logo.svg
 The [Antigravity SDK](https://github.com/Google-Antigravity/antigravity-sdk-python) runs Gemini agents on Google's local harness. Mirage hands it a `Workspace` as tools, so every file and shell call the agent makes runs in the workspace, not on the host. To run the Antigravity app itself on a workspace, see [Antigravity](/home/agents/antigravity).
 
 <div className="my-6">
-  <img noZoom src="/images/agent-antigravity-sdk-light.svg" alt="An Antigravity agent calls Mirage's seven tools from mirage_tools(ws), which run in a workspace in the same process; of the harness's own tools only finish stays." className="block dark:hidden w-full" />
-  <img noZoom src="/images/agent-antigravity-sdk-dark.svg" alt="An Antigravity agent calls Mirage's seven tools from mirage_tools(ws), which run in a workspace in the same process; of the harness's own tools only finish stays." className="hidden dark:block w-full" />
+  <img noZoom src="/images/agent-antigravity-sdk-light.svg" alt="An Antigravity agent calls Mirage's tools from mirage_tools(ws), which run in a workspace in the same process. The harness keeps its finish tool." className="block dark:hidden w-full" />
+  <img noZoom src="/images/agent-antigravity-sdk-dark.svg" alt="An Antigravity agent calls Mirage's tools from mirage_tools(ws), which run in a workspace in the same process. The harness keeps its finish tool." className="hidden dark:block w-full" />
 </div>
 
 ## Install
@@ -60,7 +60,7 @@ asyncio.run(main())
 
 ## Tools
 
-The agent gets the session's seven tools, [`session.tools`](/python/access/in-app#session-tools): `shell`, `read`, `write`, `edit`, `ls`, `grep` and `glob`, only the ones the session's profile leaves it. A failed call comes back to the model as a tool error.
+`build_config` and `mirage_tools` expose the [session tools](/python/access/in-app#session-tools) the profile permits. They include [`code_execute`](/home/setup/cli/code-mode) when the session can run Python on Monty or JavaScript on QuickJS. A failed program comes back to the model as a tool error.
 
 Of the harness's own tools only `finish` stays, so the agent can still return structured output. Subagents are off, since a subagent would get the harness's file and shell tools back.
 

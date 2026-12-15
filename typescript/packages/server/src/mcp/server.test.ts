@@ -115,14 +115,14 @@ describe('createMirageMcpServer', () => {
     const tools = (await client.listTools()).tools
     expect(tools.at(-1)?.name).toBe('code_execute')
     const said = (tools.at(-1)?.description ?? '').split('\n')
-    expect(said[1]).toBe('Runtimes: monty (Python, a subset of it).')
+    expect(said[1]).toContain('Python')
+    expect(tools.at(-1)?.description).not.toContain('JavaScript')
     expect(said).toContain('- mcp__orders__quote({weight, service?}): Price a shipment.')
-    const runtime = tools.at(-1)?.inputSchema.properties?.runtime as { enum?: string[] }
-    expect(runtime.enum).toEqual(['monty', 'quickjs'])
+    expect(tools.at(-1)?.inputSchema.required).toEqual(['code'])
+    expect(Object.keys(tools.at(-1)?.inputSchema.properties ?? {})).toEqual(['code'])
     const result = await client.callTool({
       name: 'code_execute',
       arguments: {
-        runtime: 'monty',
         code: "said = await mcp__orders__quote(weight=2)\nprint(said['isError'], said['content'][0]['text'])",
       },
     })
@@ -131,6 +131,118 @@ describe('createMirageMcpServer', () => {
     await client.close()
     await server.close()
     await workspace.close()
+  })
+
+  it('serves only visible CLI operations and keeps their arguments', async () => {
+    const workspace = mkCodingWs()
+    workspace.registerCli(
+      'orders',
+      functionsCli(`
+def quote(weight: float, explain: bool = False) -> dict:
+    """Price a shipment."""
+    return {"price": weight * 5, "explain": explain}
+
+def cancel():
+    """Cancel a shipment."""
+    return "cancelled"
+`),
+      null,
+      { codeMode: false, mcp: true },
+    )
+    workspace.createSession('agent', {
+      profile: SessionProfile({ commands: { orders: { cancel: 'deny' } } }),
+    })
+    const server = createMirageMcpServer(workspace, {
+      sessionId: 'agent',
+      allCalls: true,
+    })
+    const client = new Client({ name: 'mirage-test', version: '1.0.0' })
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    try {
+      await server.connect(serverTransport)
+      await client.connect(clientTransport)
+      const tools = (await client.listTools()).tools
+      const visible = tools.filter((tool) => tool.name.startsWith('mcp__'))
+      expect(visible.map((tool) => tool.name)).toEqual(['mcp__orders__quote'])
+      expect(visible[0]?.description).toBe('Price a shipment.')
+      expect(visible[0]?.inputSchema.required).toEqual(['weight'])
+      expect(new Set(tools.map((tool) => tool.name)).size).toBe(tools.length)
+      const missing = await client.callTool({ name: 'mcp__orders__quote', arguments: {} })
+      expect(missing.isError).toBe(true)
+      expect(firstText(missing.content)).toContain('weight')
+      const result = await client.callTool({
+        name: 'mcp__orders__quote',
+        arguments: { weight: 2, explain: true },
+      })
+      expect(result.isError).not.toBe(true)
+      expect(JSON.parse(firstText(result.content))).toEqual({ price: 10, explain: true })
+      await expect(client.callTool({ name: 'mcp__orders__cancel', arguments: {} })).rejects.toThrow(
+        /not found/,
+      )
+      await workspace.unregisterCli('orders')
+      await expect(
+        client.callTool({ name: 'mcp__orders__quote', arguments: { weight: 2 } }),
+      ).rejects.toThrow(/not found/)
+    } finally {
+      await client.close()
+      await server.close()
+      await workspace.close()
+    }
+  })
+
+  it('preserves native MCP tool metadata and structured results', async () => {
+    const workspace = mkWs()
+    const operations = workspace.tools
+    const definition = {
+      name: 'list-items',
+      title: 'Items',
+      description: 'List items.',
+      inputSchema: { type: 'object', properties: { explain: { type: 'boolean' } } },
+      outputSchema: { type: 'object', properties: { ok: { type: 'boolean' } } },
+      annotations: { readOnlyHint: true },
+      _meta: { 'example.com/key': 'value' },
+    }
+    const response = {
+      content: [{ type: 'text' as const, text: 'OK' }],
+      structuredContent: { ok: true },
+      _meta: { 'example.com/cursor': 42 },
+    }
+    const execute = vi.fn(() =>
+      Promise.resolve({ content: [{ type: 'text' as const, text: 'flattened' }], mcp: response }),
+    )
+    const native = { ...definition, definition, execute }
+    const shadow = { ...definition, name: 'vfs_read', execute }
+    const broken = { ...shadow, name: 'broken', inputSchema: { type: 'object', $ref: '#/missing' } }
+    vi.spyOn(operations, 'mcp', 'get').mockReturnValue(
+      new Map([native, shadow, broken].map((tool) => [tool.name, tool] as const)),
+    )
+    const server = createMirageMcpServer(workspace, { operations, allCalls: true })
+    const client = new Client({ name: 'mirage-test', version: '1.0.0' })
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    try {
+      await server.connect(serverTransport)
+      await client.connect(clientTransport)
+      const tools = (await client.listTools()).tools
+      const reads = tools.filter((tool) => tool.name === 'vfs_read')
+      expect(reads).toHaveLength(1)
+      expect(reads[0]?.inputSchema.properties).toHaveProperty('path')
+      const invalid = await client.callTool({ name: 'vfs_read', arguments: {} })
+      expect(invalid.isError).toBe(true)
+      expect(firstText(invalid.content)).toContain('path')
+      const failed = await client.callTool({ name: broken.name, arguments: {} })
+      expect(failed.isError).toBe(true)
+      expect(firstText(failed.content)).toContain('Invalid input schema')
+      expect(execute).not.toHaveBeenCalled()
+      expect(tools.find((tool) => tool.name === native.name)).toEqual(definition)
+      const result = await client.callTool({ name: native.name, arguments: { explain: true } })
+      expect(execute).toHaveBeenCalledWith({ explain: true }, expect.anything())
+      expect(result).toMatchObject(response)
+      expect(result).not.toHaveProperty('mcp')
+    } finally {
+      await client.close()
+      await server.close()
+      await workspace.close()
+    }
   })
 
   it('takes code_execute from a profile that denies the interpreter', async () => {

@@ -236,7 +236,9 @@ async def test_a_modelless_cli_override_refuses_a_pointer():
 
 
 @pytest.mark.asyncio
-async def test_a_functions_cli_and_the_code_mode_come_back_from_a_snapshot():
+@pytest.mark.parametrize("mcp", [False, True])
+@pytest.mark.parametrize("code_mode", [False, True])
+async def test_a_functions_cli_and_its_visibility_round_trip(mcp, code_mode):
     """A functions install has no name to resolve and no file to read
     again, so its file's text rides in the state and the load rebuilds
     its subcommands from it; the workspace's code mode rides beside."""
@@ -246,17 +248,24 @@ async def test_a_functions_cli_and_the_code_mode_come_back_from_a_snapshot():
         "    return weight * 5\n"
     )
     ws = Workspace({"/": RAMVFS()}, code_mode="claude_code")
-    ws.register_cli("orders", functions_cli(source))
+    ws.register_cli(
+        "orders", functions_cli(source), code_mode=code_mode, mcp=mcp
+    )
     try:
         state = await to_state_dict(ws)
     finally:
         await ws.close()
     (saved,) = state[StateKey.CLIS]
     assert saved[CLIKey.FUNCTIONS] == source
+    assert saved.get(CLIKey.CODE_MODE, True) is code_mode
+    assert saved.get(CLIKey.MCP_ENABLED, False) is mcp
+    assert CLIKey.MCP not in saved
     assert state[StateKey.CODE_MODE] == "claude_code"
     restored = await Workspace._from_state(state)
     try:
         assert restored.code_mode == "claude_code"
+        assert restored.clis()["orders"].code_mode is code_mode
+        assert restored.clis()["orders"].mcp is mcp
         cli = restored.clis()["orders"].cli
         assert cli.functions is not None
         assert cli.functions.source == source

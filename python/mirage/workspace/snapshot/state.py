@@ -30,6 +30,7 @@ from mirage.cache.file.ram import RAMFileCacheStore
 from mirage.cache.file.utils import token_or_none
 from mirage.commands.cli import mcp, openapi
 from mirage.commands.cli.functions.build import functions_cli
+from mirage.commands.cli.mcp.constants import NAME as MCP_NAME
 from mirage.commands.cli.mcp.types import MCPSource, MCPTool
 from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.cli.types import CLI
@@ -121,7 +122,7 @@ from mirage.vfs.secrets import (
     revealed_config_dump,
     vfs_state_requires_override,
 )
-from mirage.workspace.cli.types import CLIInstall
+from mirage.workspace.cli.types import CLIEntry, CLIInstall, MCPInstall
 from mirage.workspace.documentation.documents import Documents
 from mirage.workspace.files import WorkspaceFiles
 from mirage.workspace.mount.errors import WritePolicyError
@@ -259,8 +260,10 @@ def cli_config_dump(
     return dict(config)
 
 
-def cli_snapshot(name: str, install: CLIInstall) -> dict[str, Any]:
-    """One installed CLI as snapshot state.
+def cli_snapshot(
+    name: str, install: CLIInstall | MCPInstall
+) -> dict[str, Any]:
+    """One installed CLI or MCP server as snapshot state.
 
     A registry-resolvable program is persisted by name, because the
     spec is code that the loading process imports. A script install has
@@ -271,13 +274,53 @@ def cli_snapshot(name: str, install: CLIInstall) -> dict[str, Any]:
 
     Args:
         name (str): installed head word.
-        install: the CLIInstall being captured.
+        install (CLIInstall | MCPInstall): the registration being captured.
     """
     entry: dict[str, Any] = {
         CLIKey.NAME: name,
-        CLIKey.SPEC: install.cli.spec.name,
+        CLIKey.SPEC: (
+            MCP_NAME
+            if isinstance(install, MCPInstall)
+            else install.cli.spec.name
+        ),
         CLIKey.CONFIG: cli_config_dump(install.config),
     }
+    if not install.code_mode:
+        entry[CLIKey.CODE_MODE] = False
+    if isinstance(install, MCPInstall):
+        entry[CLIKey.MCP_ONLY] = True
+        entry[CLIKey.MCP_ENABLED] = install.mcp
+    elif install.mcp:
+        entry[CLIKey.MCP_ENABLED] = True
+    source = (
+        install.source if isinstance(install, MCPInstall) else install.cli.mcp
+    )
+    if source is not None:
+        entry[CLIKey.MCP] = {
+            MCPKey.TITLE: source.title,
+            **(
+                {MCPKey.SERVER: source.server}
+                if source.server is not None
+                else {}
+            ),
+            MCPKey.TOOLS: [
+                {
+                    MCPKey.NAME: tool.name,
+                    MCPKey.DESCRIPTION: tool.description,
+                    MCPKey.INPUT_SCHEMA: dict(tool.input_schema),
+                    MCPKey.ANNOTATIONS: dict(tool.annotations),
+                    **(
+                        {MCPKey.DEFINITION: dict(tool.definition)}
+                        if tool.definition is not None
+                        else {}
+                    ),
+                }
+                for tool in source.tools
+            ],
+            MCPKey.FLAGS: source.flags,
+        }
+    if isinstance(install, MCPInstall):
+        return entry
     script = install.cli.script
     if script is not None:
         entry[CLIKey.SCRIPT] = {
@@ -287,21 +330,6 @@ def cli_snapshot(name: str, install: CLIInstall) -> dict[str, Any]:
         }
         entry[CLIKey.MACHINE] = install.cli.machine
         entry[CLIKey.RUNTIME] = install.cli.runtime
-    source = install.cli.mcp
-    if source is not None:
-        entry[CLIKey.MCP] = {
-            MCPKey.TITLE: source.title,
-            MCPKey.TOOLS: [
-                {
-                    MCPKey.NAME: tool.name,
-                    MCPKey.DESCRIPTION: tool.description,
-                    MCPKey.INPUT_SCHEMA: dict(tool.input_schema),
-                    MCPKey.ANNOTATIONS: dict(tool.annotations),
-                }
-                for tool in source.tools
-            ],
-            MCPKey.FLAGS: source.flags,
-        }
     described = install.cli.openapi
     if described is not None:
         entry[CLIKey.OPENAPI] = {
@@ -329,8 +357,8 @@ def cli_snapshot(name: str, install: CLIInstall) -> dict[str, Any]:
     return entry
 
 
-def cli_spec_from_entry(entry: dict[str, Any]) -> str | CLI:
-    """The spec a snapshot entry restores: a registry key or a program.
+def cli_spec_from_entry(entry: dict[str, Any]) -> str | CLI | MCPSource:
+    """Restore a registry key, a CLI or a server's tool definitions.
 
     Args:
         entry (dict[str, Any]): one captured ``clis`` entry.
@@ -343,21 +371,22 @@ def cli_spec_from_entry(entry: dict[str, Any]) -> str | CLI:
     """
     source = entry.get(CLIKey.MCP)
     if isinstance(source, dict):
-        return mcp.build_cli(
-            MCPSource(
-                title=str(source[MCPKey.TITLE]),
-                tools=tuple(
-                    MCPTool(
-                        name=str(tool[MCPKey.NAME]),
-                        description=str(tool[MCPKey.DESCRIPTION]),
-                        input_schema=tool[MCPKey.INPUT_SCHEMA],
-                        annotations=tool[MCPKey.ANNOTATIONS],
-                    )
-                    for tool in source[MCPKey.TOOLS]
-                ),
-                flags=source.get(MCPKey.FLAGS) is not False,
-            )
+        server = MCPSource(
+            title=str(source[MCPKey.TITLE]),
+            server=source.get(MCPKey.SERVER),
+            tools=tuple(
+                MCPTool(
+                    name=str(tool[MCPKey.NAME]),
+                    description=str(tool[MCPKey.DESCRIPTION]),
+                    input_schema=tool[MCPKey.INPUT_SCHEMA],
+                    annotations=tool[MCPKey.ANNOTATIONS],
+                    definition=tool.get(MCPKey.DEFINITION),
+                )
+                for tool in source[MCPKey.TOOLS]
+            ),
+            flags=source.get(MCPKey.FLAGS) is not False,
         )
+        return server if entry.get(CLIKey.MCP_ONLY) else mcp.build_cli(server)
     described = entry.get(CLIKey.OPENAPI)
     if isinstance(described, dict):
         return openapi.build_cli(
@@ -506,7 +535,7 @@ async def to_state_dict(ws: WorkspaceLike) -> dict[str, Any]:
 
     clis_state = [
         cli_snapshot(name, install)
-        for name, install in ws.registry.clis.items().items()
+        for name, install in ws.registry.clis.registrations().items()
     ]
 
     # The lists live in the job store, where other workspaces on it add
@@ -672,7 +701,7 @@ async def resolve_cli_overrides(
         cli = spec if spec is not None else cli_spec_from_entry(entries[name])
         if isinstance(cli, str):
             cli = cli_spec_for(cli)
-        if cli.config_model is None:
+        if isinstance(cli, CLI) and cli.config_model is None:
             opaque = (
                 "a script's config"
                 if cli.script is not None
@@ -854,21 +883,29 @@ def build_mount_args(
             ),
         )
 
-    cli_args: dict[str, tuple[str | CLI, dict[str, Any] | None]] = {}
+    cli_args: dict[str, CLIEntry] = {}
     for e in cli_entries:
         override = cli_overrides.get(e[CLIKey.NAME])
+        spec: str | CLI | MCPSource
         if isinstance(override, tuple):
             # copy() shares the live spec alongside the revealed config,
             # so a directly installed (never registry-named) spec
             # survives the round trip like a shared live VFS.
-            cli_args[e[CLIKey.NAME]] = override
-        elif override is not None:
-            cli_args[e[CLIKey.NAME]] = (cli_spec_from_entry(e), override)
+            spec, config = override
         else:
+            spec = cli_spec_from_entry(e)
+            config = override if override is not None else e[CLIKey.CONFIG]
+        if isinstance(spec, MCPSource) or CLIKey.MCP_ENABLED in e:
             cli_args[e[CLIKey.NAME]] = (
-                cli_spec_from_entry(e),
-                e[CLIKey.CONFIG],
+                spec,
+                config,
+                e.get(CLIKey.CODE_MODE, True),
+                e.get(CLIKey.MCP_ENABLED, True),
             )
+        elif CLIKey.CODE_MODE in e:
+            cli_args[e[CLIKey.NAME]] = (spec, config, e[CLIKey.CODE_MODE])
+        else:
+            cli_args[e[CLIKey.NAME]] = (spec, config)
 
     saved_cache = state.get(StateKey.CACHE) or {}
     saved_default = state.get(StateKey.WRITE)
@@ -1184,8 +1221,9 @@ async def _restore_sessions(
 ) -> None:
     default_sid = state.get(StateKey.DEFAULT_SESSION_ID)
     # Every session the snapshot restores is a new one to the agent
-    # tools, so none keeps what was read before.
+    # tools, so none keeps its previous reads or code mode values.
     ws._forget_reads()
+    ws.registry.stored.clear()
     if default_sid is not None:
         # The snapshot's default session identity wins over the live
         # one, and the discovery record's pointer follows it.
@@ -1476,11 +1514,14 @@ def reusable_clis(ws: WorkspaceLike) -> CLIOverrides:
         ws (WorkspaceLike): the origin workspace.
     """
     overrides: CLIOverrides = {}
-    for name, install in ws.registry.clis.items().items():
-        overrides[name] = (
-            install.cli,
-            cli_config_dump(install.config, reveal=True),
-        )
+    for name, install in ws.registry.clis.registrations().items():
+        if isinstance(install, MCPInstall):
+            overrides[name] = revealed_config_dump(install.config)
+        else:
+            overrides[name] = (
+                install.cli,
+                cli_config_dump(install.config, reveal=True),
+            )
     return overrides
 
 

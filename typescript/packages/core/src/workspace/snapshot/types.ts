@@ -104,6 +104,9 @@ export interface FingerprintEntrySnapshot {
 
 export interface CLISnapshot {
   name: string
+  code_mode?: boolean
+  mcp_enabled?: boolean
+  mcp_only?: boolean
   spec: string
   config: Record<string, unknown> | null
   /**
@@ -120,12 +123,14 @@ export interface CLISnapshot {
   runtime?: string | null
   /** The tool list an MCP install was built from, so a load rebuilds it without the server. */
   mcp?: {
+    server?: string
     title: string
     tools: {
       name: string
       description: string
       input_schema: Record<string, JsonValue>
       annotations: Record<string, JsonValue>
+      definition?: Record<string, JsonValue>
     }[]
     flags?: boolean
   }

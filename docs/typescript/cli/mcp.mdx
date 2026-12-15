@@ -1,50 +1,41 @@
 ---
-title: "MCP to CLI in TypeScript"
+title: "MCP servers in TypeScript"
 sidebarTitle: "From MCP"
-description: "Turn a remote streamable-HTTP MCP server into a CLI from TypeScript. Each tool becomes a subcommand that takes flags or one JSON object."
+description: "Register MCP tools for direct calls and Code Mode. Add an optional shell command for the same tools."
 icon: /images/mcp-icon.svg
 ---
 
-An MCP server's tools become one CLI: each tool is a subcommand that takes
-one flag per argument. Profiles, network rules and snapshots apply to it as
-to any CLI.
-
 ## Register a server
 
-`mcpCli` reads the server's tool list and returns a `CLI`; install it
-with `registerCli`, passing the same config:
-
 ```ts
-import { Workspace, mcpCli } from '@struktoai/mirage-node'
+import { Workspace } from '@struktoai/mirage-node'
 
 const config = {
   url: 'https://mcp.example.com/mcp',
   auth: { type: 'bearer', token: process.env.ISSUES_TOKEN! },
 }
 const ws = new Workspace({})
-ws.registerCli('issues', await mcpCli(config), config)
+await ws.registerMcp('tracker', config)
+const tool = ws.tools.mcp.get('search_issues')
+if (tool) console.log((await tool.execute({ query: 'login bug' })).mcp)
 ```
 
-```bash
-issues --help
-issues search-issues --help
-issues search-issues --query 'login bug'
-```
+The server’s tools are available individually and in
+[Code Mode](/home/setup/cli/code-mode) when a sandbox is configured.
+Use `{ mcp: false }` or `{ codeMode: false }` to disable either interface.
+The `mcp` field on a result carries the full upstream response.
 
-A tool named `search_issues` becomes the subcommand `search-issues`; its
-`--help` prints the tool's description and one option per argument. `mcpCli` rejects with `MCPToolsError` when the server cannot be
-listed within 5 minutes in all, it lists more than 1024 tools or more
-than 16 MiB of them, or its tools cannot all become distinct
-subcommands.
-
-The tool list is read once, at registration. To pick up tools the server
-added later, list them again, then remove the CLI and register the new one:
+To add a shell command called `issues`, pass `{ cli: "issues" }` at registration.
+Mirage reads the server’s tools once. To refresh the list and add this alias,
+disconnect and reconnect.
 
 ```ts
-const cli = await mcpCli(config)
-await ws.unregisterCli('issues')
-ws.registerCli('issues', cli, config)
+await ws.unregisterMcp('tracker')
+await ws.registerMcp('tracker', config, { cli: 'issues' })
 ```
+
+The alias becomes the registration name for profiles and removal.
+Only the shell requires tools to map to distinct subcommands.
 
 ## Authentication
 
@@ -62,30 +53,27 @@ with no leading or trailing space; any other is refused at registration.
 
 ## Register from YAML
 
-An MCP server is a `clis:` entry with `cli: mcp`. The token can come from
-`${VAR}` or a [credential pointer](/home/service-credentials):
+The token can come from an environment variable or a
+[credential pointer](/home/service-credentials).
 
 ```yaml workspace.yaml
 mounts:
-  /:
-    vfs: ram
-clis:
-  issues:
-    cli: mcp
-    machine: in_process
-    config:
-      url: https://mcp.example.com/mcp
-      auth:
-        type: bearer
-        token:
-          from: env
-          key: ISSUES_TOKEN
+  /: {vfs: ram, mode: exec}
+mcp_servers:
+  tracker:
+    cli: issues
+    url: https://mcp.example.com/mcp
+    auth:
+      type: bearer
+      token: {from: env, key: ISSUES_TOKEN}
 ```
 
 `mirage workspace create workspace.yaml` builds it on the server, and
 `configToWorkspaceArgs` lists each server as it loads the file.
 
 ## Call a tool
+
+With the optional `issues` alias, the shell accepts the following commands.
 
 | Call | Result |
 | --- | --- |
@@ -147,7 +135,9 @@ A snapshot keeps the setting.
 
 ## Profiles
 
-A profile names a tool the way it names any CLI subcommand:
+Without a shell alias, profiles use the server name and the upstream
+tool name, such as `tracker` and `delete_issue`. With `cli: issues`,
+use the shell names for all interfaces.
 
 ```yaml
 profiles:
@@ -162,35 +152,23 @@ counts as a write.
 
 ## On a server
 
-The [server](/typescript/access/server) takes `cli: mcp` entries in a
-workspace's create body. `${VAR}` is expanded only in files; over HTTP, send
-the token or a pointer.
-
-[`mirage cli`](/home/access/cli#saved-connections) saves a server's URL and
-token under a name, as a CLI of type `mcp`:
-
-```bash
-mirage cli create issues --type mcp --set url=https://mcp.example.com/mcp --set auth.type=bearer --secret auth.token
-```
-
-A create body or a template points at the saved fields:
+The [server](/typescript/access/server) accepts `mcp_servers` when creating a
+workspace. Over HTTP, send a token or a credential pointer. Environment
+variable substitution applies to files only.
 
 ```yaml
-clis:
-  issues:
-    cli: mcp
-    machine: in_process
-    config:
-      url: {from: strukto, ref: issues, key: url}
-      auth:
-        type: {from: strukto, ref: issues, key: auth.type}
-        token: {from: strukto, ref: issues, key: auth.token}
+mcp_servers:
+  tracker:
+    url: https://mcp.example.com/mcp
+    auth:
+      type: bearer
+      token: {from: strukto, ref: issues, key: auth.token}
 ```
 
 ## Snapshots
 
-A snapshot keeps the tool list, so loading one rebuilds the CLI without
-contacting the server. The token is redacted, so pass the config again as
+A snapshot keeps the tool list. Loading it restores the registration
+without contacting the server. The token is redacted, so pass the config again as
 the fourth argument:
 
 ```ts

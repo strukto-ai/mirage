@@ -80,11 +80,16 @@ function register(): void {
 // its file's text rides in the state and the load rebuilds its subcommands
 // from it; the workspace's code mode rides beside.
 describe('a functions CLI and the code mode', () => {
-  it('come back from a snapshot', async () => {
+  it.each([
+    { codeMode: true, mcp: false },
+    { codeMode: true, mcp: true },
+    { codeMode: false, mcp: false },
+    { codeMode: false, mcp: true },
+  ])('restore visibility from a snapshot: %j', async ({ codeMode, mcp }) => {
     const source =
       'def quote(weight: float) -> float:\n    """Price a shipment."""\n    return weight * 5\n'
     const src = new Workspace({ '/': new RAMVFS() }, { codeMode: 'claude_code' })
-    src.registerCli('orders', functionsCli(source))
+    src.registerCli('orders', functionsCli(source), null, { codeMode, mcp })
     let state: WorkspaceStateDict
     try {
       state = await toStateDict(src)
@@ -92,10 +97,15 @@ describe('a functions CLI and the code mode', () => {
       await src.close()
     }
     expect(state.clis?.[0]?.functions).toBe(source)
+    expect(state.clis?.[0]?.code_mode ?? true).toBe(codeMode)
+    expect(state.clis?.[0]?.mcp_enabled ?? false).toBe(mcp)
+    expect(state.clis?.[0]?.mcp).toBeUndefined()
     expect(state.code_mode).toBe('claude_code')
     const restored = await Workspace.fromState(state)
     try {
       expect(restored.codeMode).toBe('claude_code')
+      expect(restored.clis().get('orders')?.codeMode).toBe(codeMode)
+      expect(restored.clis().get('orders')?.mcp).toBe(mcp)
       const cli = restored.clis().get('orders')?.cli
       expect(cli?.functions?.source).toBe(source)
       expect(cli?.spec.subcommands.map((node) => node.name)).toEqual(['quote'])

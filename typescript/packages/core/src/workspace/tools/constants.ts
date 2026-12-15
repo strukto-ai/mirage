@@ -19,3 +19,15 @@ export const INTERPRETERS: Readonly<Record<CodeRuntime, string>> = {
   monty: 'python3',
   quickjs: 'node',
 }
+
+/** Every tool, in the order the entry points list them. */
+export const TOOL_NAMES = [
+  'shell',
+  'read',
+  'write',
+  'edit',
+  'ls',
+  'grep',
+  'glob',
+  'code_execute',
+] as const

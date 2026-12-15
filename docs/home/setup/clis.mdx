@@ -12,6 +12,13 @@ work on the files in the workspace's mounts. The
 [host `mirage` CLI](/home/access/cli) is a different program: it connects to
 a workspace from outside.
 
+Register a CLI, [MCP server](/home/setup/cli/mcp) or
+[OpenAPI spec](/home/setup/cli/openapi) once. With a supported sandbox,
+the same commands are functions in [code mode](/home/setup/cli/code-mode).
+Set `code_mode: false` on a CLI to exclude it from programs. Set `mcp: true`
+to [offer individual tools](/home/access/mcp#individual-cli-tools) through
+`mirage mcp`. An MCP server needs a `cli` name only if you want a shell command.
+
 ## Example: gh
 
 <Tabs>

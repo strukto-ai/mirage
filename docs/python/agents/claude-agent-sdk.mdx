@@ -15,8 +15,8 @@ icon: /images/claude-logo.svg
 The [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview) builds agents on the same loop as Claude Code. Mirage hands it a `Workspace` as an in-process MCP server, so every file and shell call the agent makes runs in the workspace, not on the host. To run the `claude` CLI itself on a workspace, see [Claude Code](/home/agents/claude-code).
 
 <div className="my-6">
-  <img noZoom src="/images/agent-claude-agent-sdk-light.svg" alt="The Claude Agent SDK calls Mirage's seven tools from MirageServer, an in-process MCP server over a workspace." className="block dark:hidden w-full" />
-  <img noZoom src="/images/agent-claude-agent-sdk-dark.svg" alt="The Claude Agent SDK calls Mirage's seven tools from MirageServer, an in-process MCP server over a workspace." className="hidden dark:block w-full" />
+  <img noZoom src="/images/agent-claude-agent-sdk-light.svg" alt="The Claude Agent SDK calls Mirage's tools from MirageServer, an in-process MCP server over a workspace." className="block dark:hidden w-full" />
+  <img noZoom src="/images/agent-claude-agent-sdk-dark.svg" alt="The Claude Agent SDK calls Mirage's tools from MirageServer, an in-process MCP server over a workspace." className="hidden dark:block w-full" />
 </div>
 
 ## Install
@@ -60,7 +60,9 @@ asyncio.run(main())
 
 ## Tools
 
-The server serves the session's seven tools, [`session.tools`](/python/access/in-app#session-tools): `shell`, `read`, `write`, `edit`, `ls`, `grep` and `glob`, named `mcp__mirage__<tool>` in the SDK. It carries only the ones the session's profile leaves it, so a read-only workspace gets no `write` or `edit`.
+The SDK names each [session tool](/python/access/in-app#session-tools) `mcp__mirage__<tool>`. The session's profile filters the list, so a read-only workspace gets no `write` or `edit`.
+
+When the session can run Python on Monty or JavaScript on QuickJS, `build_options` also allows [`mcp__mirage__code_execute`](/home/setup/cli/code-mode). Its description lists the workspace commands Claude can call as functions.
 
 ## Other MCP servers
 
@@ -125,4 +127,4 @@ options = ClaudeAgentOptions(
 
 ## Examples
 
-- [`all_tools.py`](https://github.com/strukto-ai/mirage/blob/main/examples/python/agents/claude_agent_sdk/all_tools.py) has a Sonnet agent call each of the seven tools on a RAM workspace and checks the file it leaves.
+- [`all_tools.py`](https://github.com/strukto-ai/mirage/blob/main/examples/python/agents/claude_agent_sdk/all_tools.py) runs each shell and file tool on a RAM workspace and prints the file the agent leaves behind.

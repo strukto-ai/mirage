@@ -41,7 +41,11 @@ from mirage.commands.builtin.utils.identity import find_ids, identity_from
 from mirage.commands.builtin.utils.paths import dispatch_stat, vfs_stat_path
 from mirage.commands.builtin.utils.stream import is_stdin
 from mirage.commands.cli.types import CLI
-from mirage.commands.cli.walk import invoked_env_names, supplied_env_names
+from mirage.commands.cli.walk import (
+    invoked_env_names,
+    reaches_service,
+    supplied_env_names,
+)
 from mirage.commands.config import Context
 from mirage.commands.errors import IncompatibleSearchGrammar, UsageError
 from mirage.commands.spec import SPECS
@@ -104,7 +108,6 @@ from mirage.workspace.executor.command.cli import (
     LeafCall,
     handle_cli,
     handle_mount_cli,
-    reaches_service,
     walk_leaf,
 )
 from mirage.workspace.executor.command.flags import (

@@ -104,6 +104,7 @@ describe('mirage workspace tools', () => {
     ],
     [['glob', '**/*.py'], 'glob', { pattern: '**/*.py', path: '/' }],
     [['glob', '*.md', '/d'], 'glob', { pattern: '*.md', path: '/d' }],
+    [['code_execute', '--code', 'print(1)'], 'code_execute', { code: 'print(1)' }],
     [
       ['code_execute', 'monty', '--code', 'print(1)'],
       'code_execute',
@@ -122,6 +123,14 @@ describe('mirage workspace tools', () => {
     expect((await tools(url, ['code_execute', 'quickjs'], '1 + 1')).code).toBe(0)
     expect(calls).toEqual([
       { url: '/v1/workspaces/w/tools/code_execute', body: { runtime: 'quickjs', code: '1 + 1' } },
+    ])
+  })
+
+  it('code_execute leaves the runtime to the session', async () => {
+    const { url, calls } = await toolRoute()
+    expect((await tools(url, ['code_execute', '-s', 'agent'], 'print(1)\n')).code).toBe(0)
+    expect(calls).toEqual([
+      { url: '/v1/workspaces/w/tools/code_execute?session_id=agent', body: { code: 'print(1)\n' } },
     ])
   })
 

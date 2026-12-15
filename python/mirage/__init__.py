@@ -126,6 +126,7 @@ if TYPE_CHECKING:
     from mirage.workspace.fuse import FuseManager
     from mirage.workspace.mount.spec import Mount
     from mirage.workspace.shell_execution import ShellExecution
+    from mirage.workspace.tools.tool_operations import code_mode
 
 _EXPORTS: dict[str, tuple[str, ...]] = {
     "mirage.io.config": ("IOConfig",),
@@ -191,6 +192,7 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
     ),
     "mirage.workspace.fuse": ("FuseManager",),
     "mirage.workspace.mount.spec": ("Mount",),
+    "mirage.workspace.tools.tool_operations": ("code_mode",),
     "mirage.utils.ids": ("new_session_id", "new_workspace_id", "uuid7"),
     "mirage.accessor.base": ("Accessor",),
     "mirage.accessor.responses": ("ResponseCache",),
@@ -269,6 +271,7 @@ __all__ = [
     "functions_cli",
     "mcp_cli",
     "openapi_cli",
+    "code_mode",
     "command",
     "new_session_id",
     "new_workspace_id",

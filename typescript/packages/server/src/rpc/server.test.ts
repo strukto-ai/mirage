@@ -136,6 +136,30 @@ describe('MirageRpcServer', () => {
     expect((await call(rpc, 'vfs/exists', { path: '/d' })).result).toEqual({ exists: false })
   })
 
+  it('lists and runs the session code tool', async () => {
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: { py: { provider: 'in_process', runtime: 'monty' } } },
+    )
+    try {
+      const rpc = new MirageRpcServer(ws)
+      const listed = (await call(rpc, 'tools/list', {})).result as {
+        tools: { description: string }[]
+      }
+      expect(listed.tools.at(-1)?.description).toContain('print(value)')
+      expect(listed.tools.at(-1)).toMatchObject({
+        name: 'code_execute',
+        inputSchema: { required: ['code'] },
+      })
+      expect((await call(rpc, 'tools/code_execute', { code: 'print(42)' })).result).toEqual({
+        text: '42\n',
+        is_error: false,
+      })
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('tools are the MCP tools', async () => {
     const rpc = server()
     const tools = ((await call(rpc, 'tools/list', {})).result as { tools: { name: string }[] })

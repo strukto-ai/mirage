@@ -55,9 +55,9 @@ function answer(result: ToolResult): Answer {
 }
 
 /**
- * Returns Mirage's tools (`shell`, `read`, `write`, `edit`, `ls`, `grep`,
- * `glob`) as AI SDK tools to spread into `tools`, limited to what the
- * session's profile allows.
+ * Returns Mirage's shell and file tools as AI SDK tools to spread into
+ * `tools`, plus `code_execute` when the session can run a program on
+ * Monty or QuickJS.
  *
  * The set is `MirageToolOperations.names`; `options` takes `sessionId` and
  * `staleWriteProtection`.
@@ -120,6 +120,14 @@ export function mirageTools(ws: Workspace, options: MirageToolOperationsOptions 
     ls: mirageTool('ls', LS_DESCRIPTION, LS_INPUT),
     grep: mirageTool('grep', GREP_DESCRIPTION, GREP_INPUT),
     glob: mirageTool('glob', GLOB_DESCRIPTION, GLOB_INPUT),
+  }
+  const code = operations.codeTool()
+  if (code !== undefined) {
+    all[code.name] = tool({
+      description: code.description,
+      inputSchema: jsonSchema<Record<string, unknown>>(code.inputSchema),
+      execute: async (args, { abortSignal }) => answer(await code.execute(args, abortSignal)),
+    })
   }
   const names = operations.names()
   return Object.fromEntries(Object.entries(all).filter(([name]) => names.includes(name)))

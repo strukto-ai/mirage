@@ -44,9 +44,11 @@ from mirage.cache.file.mixin import FileCacheMixin
 from mirage.cache.index import NULL_INDEX, IndexConfig
 from mirage.cache.staged.types import StagedLanding
 from mirage.commands.cli import CLI
+from mirage.commands.cli import mcp as mcp_tools
 from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.cli.walk import owns_argv
 from mirage.commands.config import Context
+from mirage.commands.spec.types import CommandSpec
 from mirage.concurrency.limiter import on_loop, run_blocking
 from mirage.context import (
     Caller,
@@ -61,7 +63,7 @@ from mirage.context import (
     set_explaining,
     set_program_invocation,
 )
-from mirage.context.session_context import run_as_process
+from mirage.context.session_context import run_as_process, session_access
 from mirage.core.history.constants import HISTFILESIZE
 from mirage.errors.fs import enoent
 from mirage.events.base import EventRuntime
@@ -138,6 +140,7 @@ from mirage.policy import (
 )
 from mirage.policy.builtin import RoutePolicy
 from mirage.policy.builtin.output_cap import check_command_limits
+from mirage.policy.match import runs
 from mirage.policy.match.grammar import unread_names
 from mirage.policy.profile import folder_mount_key
 from mirage.policy.types import (
@@ -223,7 +226,13 @@ from mirage.vfs.history import HISTORY_PREFIX, HistoryViewVFS
 from mirage.vfs.machine.machine import MachineVFS
 from mirage.vfs.s3.config import S3Config
 from mirage.view.types import SessionView
-from mirage.workspace.cli import CLIInstall
+from mirage.workspace.cli.functions import (
+    CLIFunction,
+    call_mcp,
+    installed_functions,
+    visible_functions,
+)
+from mirage.workspace.cli.types import CLIEntry, CLIInstall, MCPInstall
 from mirage.workspace.dispatcher.dispatcher import Dispatcher
 from mirage.workspace.documentation.documents import Documents
 from mirage.workspace.executor.builtins.alias.alias import expanding_aliases
@@ -345,6 +354,27 @@ def _tree_grammar(cli: CLI) -> Grammar:
     return Grammar(cli.spec, tree=True, passthrough=owns_argv(cli))
 
 
+def _add_mcp_grammar(
+    grammars: dict[str, Grammar], name: str, source: mcp_tools.MCPSource
+) -> None:
+    """Let profiles name the original tools without installing a command.
+
+    Args:
+        grammars (dict[str, Grammar]): the workspace's command grammars.
+        name (str): the server registration that heads the policy path.
+        source (MCPSource): its native tools, as discovered.
+    """
+    if name in grammars:
+        raise ValueError(f"MCP server name {name!r} is already in use")
+    spec = CommandSpec(
+        name=name,
+        subcommands=tuple(
+            CommandSpec(name=tool.name) for tool in source.tools
+        ),
+    )
+    grammars[name] = Grammar(spec, tree=True)
+
+
 def _declared_sources(
     secrets: Mapping[str, SecretSource | Mapping[str, Any]] | None,
     env: Mapping[str, str | EnvVar | Mapping[str, Any]] | None,
@@ -434,7 +464,7 @@ class Workspace:
         policies: list[Policy] | None = None,
         on_ask: AskHandler | None = None,
         policy_functions: Mapping[str, Callable[..., Any]] | None = None,
-        clis: dict[str, tuple[str | CLI, dict[str, Any] | None]] | None = None,
+        clis: Mapping[str, CLIEntry] | None = None,
         code_mode: CodeMode = CODE_MODE,
         env: Mapping[str, str | EnvVar | Mapping[str, Any]] | None = None,
         secrets: Mapping[str, SecretSource | Mapping[str, Any]] | None = None,
@@ -991,27 +1021,47 @@ class Workspace:
 
     def _start_installs(
         self,
-        clis: dict[str, tuple[str | CLI, dict[str, Any] | None]] | None,
+        clis: Mapping[str, CLIEntry] | None,
         specs: list[Any],
     ) -> None:
         """Install the CLIs, bind the clocks and start the kernel mounts.
 
         Args:
-            clis (dict | None): the CLI entries by installed name.
+            clis (Mapping[str, CLIEntry] | None): CLI entries by name.
             specs (list[Any]): the normalized mount specs.
         """
         # Installed CLIs, fully separate from mounts: the YAML `clis:`
-        # section arrives as {head: (spec key or tree, config)}; a spec
+        # section gives a spec, config and optional visibility flags. A spec
         # key resolves against the named registry and every entry
         # installs through the same fail-loud path as register_cli.
         try:
-            for cli_name, (spec_or_key, cli_config) in (clis or {}).items():
+            for cli_name, entry in (clis or {}).items():
+                spec_or_key, cli_config = entry[:2]
+                if isinstance(spec_or_key, mcp_tools.MCPSource):
+                    if len(entry) != 4:
+                        raise ValueError(
+                            "MCP registration requires exposure settings"
+                        )
+                    self._registry.clis.install_mcp(
+                        cli_name,
+                        spec_or_key,
+                        cli_config or {},
+                        code_mode=entry[2],
+                        mcp=entry[3],
+                    )
+                    continue
                 cli_spec = (
                     spec_or_key
                     if isinstance(spec_or_key, CLI)
                     else cli_spec_for(spec_or_key)
                 )
-                self._registry.clis.install(cli_name, cli_spec, cli_config)
+                self._registry.clis.install(
+                    cli_name,
+                    cli_spec,
+                    cli_config,
+                    code_mode=True if len(entry) == 2 else entry[2],
+                    mcp=entry[3] if len(entry) == 4 else False,
+                )
             self._registry.bind_clocks()
             for spec in specs:
                 if spec.backend in KERNEL_BACKENDS:
@@ -1596,6 +1646,9 @@ class Workspace:
         name: str,
         spec: CLI,
         config: Mapping[str, JsonValue] | BaseModel | None = None,
+        *,
+        code_mode: bool = True,
+        mcp: bool = False,
     ) -> CLIInstall:
         """Install a CLI under a head word, fully separate from mounts.
 
@@ -1610,6 +1663,9 @@ class Workspace:
                 an instance of that model or of a subclass of it (a
                 mount config on the same account) that sets none of the
                 subclass's own fields, narrowed to the model's fields.
+            code_mode (bool): expose this install as functions in code mode.
+                False keeps the CLI available in the shell.
+            mcp (bool): expose its operations as individual MCP tools.
         """
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
@@ -1618,9 +1674,68 @@ class Workspace:
             name: _tree_grammar(spec),
         }
         self._check_trees(grammars)
-        install = self._registry.clis.install(name, spec, config)
+        install = self._registry.clis.install(
+            name, spec, config, code_mode=code_mode, mcp=mcp
+        )
         self._restate_trees(grammars)
         return install
+
+    async def register_mcp(
+        self,
+        name: str,
+        config: Mapping[str, JsonValue],
+        *,
+        cli: str | None = None,
+        code_mode: bool = True,
+        mcp: bool = True,
+    ) -> MCPInstall | CLIInstall:
+        """Connect an MCP server, optionally installing a virtual command.
+
+        Args:
+            name (str): the server name used by Code Mode, independent of the CLI alias.
+            config (Mapping[str, JsonValue]): the server URL and credentials.
+            cli (str | None): optional command name.
+            code_mode (bool): make its tools available to programs.
+            mcp (bool): serve its individual tools over MCP.
+        """
+        if self._shutting_down:
+            raise RuntimeError("Workspace is closed")
+        if cli is None:
+            self._registry.clis.check_name(name, "MCP server")
+        source = await run_with_network(
+            self._registry.network, mcp_tools.mcp_source(config)
+        )
+        if cli is not None:
+            return self.register_cli(
+                cli,
+                mcp_tools.build_cli(replace(source, server=name)),
+                config,
+                code_mode=code_mode,
+                mcp=mcp,
+            )
+        if self._shutting_down:
+            raise RuntimeError("Workspace is closed")
+        grammars = self._grammars()
+        _add_mcp_grammar(grammars, name, source)
+        self._check_trees(grammars)
+        install = self._registry.clis.install_mcp(
+            name, source, config, code_mode=code_mode, mcp=mcp
+        )
+        self._restate_trees(grammars)
+        return install
+
+    async def unregister_mcp(self, name: str) -> None:
+        """Disconnect an MCP server and close its client.
+
+        Args:
+            name (str): the registered name or its configured shell alias.
+        """
+        install = self._registry.clis.registration(name)
+        if install is None or (
+            isinstance(install, CLIInstall) and install.cli.mcp is None
+        ):
+            raise KeyError(f"MCP server {name!r} is not registered")
+        await self.unregister_cli(name)
 
     async def unregister_cli(self, name: str) -> None:
         """Remove an installed CLI and close its accessor; its head word
@@ -3033,7 +3148,11 @@ class Workspace:
             handed (Sequence[CLI]): the trees a mount about to be added
                 will serve.
         """
-        return {**BUILTIN_GRAMMARS, **self._cli_grammars(handed)}
+        grammars = {**BUILTIN_GRAMMARS, **self._cli_grammars(handed)}
+        for name, install in self._registry.clis.registrations().items():
+            if isinstance(install, MCPInstall):
+                _add_mcp_grammar(grammars, name, install.source)
+        return grammars
 
     def _cli_grammars(self, handed: Sequence[CLI] = ()) -> dict[str, Grammar]:
         """The grammar of each command tree, keyed by head word: an
@@ -4647,9 +4766,58 @@ class Session:
         """Whose code mode a program's functions answer as."""
         return self._ws.code_mode
 
+    async def _call_mcp(
+        self, function: CLIFunction, arguments: Mapping[str, JsonValue]
+    ) -> dict[str, JsonValue]:
+        return await call_mcp(
+            self._ws.registry, self.state, function, arguments
+        )
+
+    def cli_functions(
+        self, target: Literal["code", "mcp"]
+    ) -> dict[str, CLIFunction]:
+        """The installed operations this session can discover.
+
+        Args:
+            target (Literal["code", "mcp"]): programs or individual MCP tools.
+        """
+        try:
+            session = self.state
+        except KeyError:
+            return {}
+        return visible_functions(
+            self._ws.registry,
+            session,
+            installed_functions(
+                self._ws.registry.clis.registrations(), target
+            ),
+        )
+
     def code_runtimes(self) -> tuple[CodeRuntime, ...]:
-        """The sandboxes ``code_execute`` runs a program on."""
-        return self._ws.code_runtimes()
+        """The sandboxes this session can run inline code on.
+
+        A stored session reports the workspace's bindings until loaded.
+        A shell function or an active alias can replace an interpreter
+        even when the tool selects its machine explicitly.
+        """
+        bound = self._ws.code_runtimes()
+        if not bound:
+            return ()
+        try:
+            session = self.state
+        except KeyError:
+            return bound
+        registry = self._ws.registry
+        if not registry.is_exec_allowed(session_access(session)):
+            return ()
+        aliases = expanding_aliases(session)
+        return tuple(
+            runtime
+            for runtime in bound
+            if (name := INTERPRETERS[runtime]) not in aliases
+            and lookup(name, session, registry) != Consumer.FUNCTION
+            and runs(name, session.commands)
+        )
 
     def code_machine(self, runtime: CodeRuntime) -> str:
         """The machine ``code_execute`` places a ``runtime`` program on.

@@ -878,7 +878,7 @@ async def test_an_mcp_cli_loads_offline_with_its_token_redacted(
     async with served_mcp() as fake:
         config = {"url": fake.url, "auth": auth}
         ws = Workspace({"/data": RAMVFS()})
-        ws.register_cli("fx", await mcp_cli(config), config)
+        await ws.register_mcp("fruit", config, cli="fx")
         await ws.snapshot(str(path))
         await ws.close()
         raw = path.read_bytes()
@@ -898,10 +898,14 @@ async def test_an_mcp_cli_loads_offline_with_its_token_redacted(
             "flags": True,
         }
         assert entry[CLIKey.MCP]["title"] == TITLE
+        assert entry[CLIKey.MCP]["server"] == "fruit"
         assert entry[CLIKey.MCP]["tools"][0]["input_schema"] == {
             "type": "object",
             "properties": {},
         }
+        definition = entry[CLIKey.MCP]["tools"][0]["definition"]
+        assert definition["name"] == "list_items"
+        assert definition["annotations"] == {"readOnlyHint": True}
         with pytest.raises(ValueError, match="clis= must include"):
             await Workspace.load(str(path))
         fake.requests.clear()
@@ -909,7 +913,11 @@ async def test_an_mcp_cli_loads_offline_with_its_token_redacted(
         try:
             help_io = await restored.shell("fx --help")
             offline = list(fake.requests)
-            handlers = restored.clis()["fx"].cli.handlers
+            cli = restored.clis()["fx"].cli
+            assert cli.mcp is not None
+            assert cli.mcp.server == "fruit"
+            assert cli.mcp.tools[0].definition == definition
+            handlers = cli.handlers
             writes = (handlers["list-items"].write, handlers["add-item"].write)
             listed = await restored.shell("fx list-items")
         finally:

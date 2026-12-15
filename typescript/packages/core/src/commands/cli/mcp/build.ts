@@ -94,14 +94,8 @@ export function buildCli(source: MCPSource): CLI {
   })
 }
 
-/**
- * Read a streamable-HTTP MCP server's tools and build its CLI. Install it
- * with `ws.registerCli(name, cli, config)`.
- *
- * Throws MCPToolsError when the server cannot be listed or its tools
- * cannot be made into a CLI, and ZodError for a config MCPConfig refuses.
- */
-export async function mcpCli(config: MCPConfig | Record<string, unknown>): Promise<CLI> {
+/** Read the server's tool definitions before any CLI conversion. */
+export async function mcpSource(config: MCPConfig | Record<string, unknown>): Promise<MCPSource> {
   const validated = parseMCPConfig(config as Record<string, unknown>)
   let listed: [string, Tool[]]
   try {
@@ -113,14 +107,26 @@ export async function mcpCli(config: MCPConfig | Record<string, unknown>): Promi
     throw new MCPToolsError(`cannot list the server's tools: ${reason}`, { cause: error })
   }
   const [title, tools] = listed
-  return buildCli({
+  return {
     title,
     tools: tools.map((tool) => ({
       name: tool.name,
       description: tool.description ?? '',
       inputSchema: tool.inputSchema as Record<string, JsonValue>,
       annotations: (tool.annotations ?? {}) as Record<string, JsonValue>,
+      definition: tool as Record<string, JsonValue>,
     })),
     flags: validated.flags,
-  })
+  }
+}
+
+/**
+ * Read a streamable-HTTP MCP server's tools and build its CLI. Install it
+ * with `ws.registerCli(name, cli, config)`.
+ *
+ * Throws MCPToolsError when the server cannot be listed or its tools
+ * cannot be made into a CLI, and ZodError for a config MCPConfig refuses.
+ */
+export async function mcpCli(config: MCPConfig | Record<string, unknown>): Promise<CLI> {
+  return buildCli(await mcpSource(config))
 }

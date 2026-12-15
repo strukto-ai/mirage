@@ -14,7 +14,9 @@
 
 import type { CodeMode, CodeRuntime } from '../../runtime/types.ts'
 import type { JsonValue } from '../../types.ts'
-import type { CLIFunction } from '../cli/functions.ts'
+import { compareCodePoints } from '../../utils/sort.ts'
+import { SEARCH_DESCRIPTION } from '../cli/discovery.ts'
+import { type CLIFunction, pythonFunctions } from '../cli/functions.ts'
 
 /**
  * The text a Mirage tool gives the model, shared by the MCP server and every
@@ -295,52 +297,70 @@ export const GLOB_INPUT = {
 
 /** This one describes `code_execute`, before a workspace's own sandboxes and functions. */
 export const CODE_EXECUTE_DESCRIPTION =
-  "Run a program on the Mirage virtual filesystem, in the session's " +
-  'working directory, and get back what it prints. Use it to chain ' +
-  'commands, loop over results, or cut a large result down before it ' +
-  'comes back. Files open as they do in the shell tool. Variables do ' +
-  'not outlive a call: store(key, value) keeps a JSON value for a later ' +
-  'program of the same session, and load(key) gives it back, or ' +
-  'None (undefined in js) when there is none.'
+  "Run code in this session's working directory. Use it to combine " +
+  'calls or filter large results before returning them. Files persist. ' +
+  'Use store(key, value) and load(key) to share JSON across calls.'
 
+const CODE = { type: 'string', description: 'The program.' } as const
+const RUNTIME = {
+  type: 'string',
+  description: 'Choose monty for Python or quickjs for JavaScript when both are available.',
+} as const
 export const CODE_EXECUTE_INPUT = {
   type: 'object',
   properties: {
-    runtime: {
-      type: 'string',
-      enum: ['monty', 'quickjs'],
-      description: 'The sandbox the program runs on: monty runs Python, quickjs runs JavaScript.',
-    },
-    code: {
-      type: 'string',
-      description: 'The program.',
-    },
+    runtime: { ...RUNTIME, enum: ['monty', 'quickjs'] },
+    code: CODE,
   },
-  required: ['runtime', 'code'],
+  required: ['code'],
 } as const
+
+/** Present a runtime choice only when the session offers both languages. */
+export function codeExecuteInput(runtimes: readonly CodeRuntime[]) {
+  const properties = {
+    code: { ...CODE },
+    ...(runtimes.length > 1 ? { runtime: { ...RUNTIME, enum: [...runtimes] } } : {}),
+  }
+  return {
+    type: 'object' as const,
+    properties,
+    required: Object.keys(properties),
+    additionalProperties: false as const,
+  }
+}
 
 // The characters of a workspace's function list a description shows; past
 // it the list is cut and says how many it left out.
-export const FUNCTION_LIST_LIMIT = 6000
+export const FUNCTION_LIST_LIMIT = 1500
 
-// What each sandbox runs, as the description names it.
+const CODEX_JS = `Run JavaScript code to orchestrate/compose tool calls
+- Each call evaluates an async module in a fresh QuickJS context.
+- Call nested tools with \`await tools.mcp__server__tool(args)\`.
+- Use \`Promise.all\` for independent calls.
+- MCP results include \`content\`, optional \`structuredContent\`, and \`isError\`.
+
+Global helpers
+- \`text(value)\` appends output. \`exit()\` ends the script.
+- \`store(key, value)\` saves a serializable value for later calls in this session.
+- \`load(key)\` returns the saved value or \`undefined\` for a missing key.
+- \`ALL_TOOLS\` lists the enabled tools as \`{ name, description }\` entries.
+
+Filter \`ALL_TOOLS\` by name or description to find deferred tools.
+
+### \`tool_search\`
+${SEARCH_DESCRIPTION}`
+
 const RUNS: Readonly<Record<CodeRuntime, string>> = {
-  monty: 'Python, a subset of it',
-  quickjs: 'JavaScript',
+  monty: 'Python (Monty subset). Use print(value) for output.',
+  quickjs: 'JavaScript (QuickJS).',
 }
 
 const ANSWERS: Readonly<Record<CodeMode, string>> = {
   claude_code:
-    'A call returns what the command prints, read as JSON when that is ' +
-    'an object or a list, and raises when the command fails. A js ' +
-    'program prints with log(...) and also returns the value of its ' +
-    'last expression; each function is a global too.',
+    'Calls return text or parsed JSON objects and arrays. ' + 'A failed call raises an exception.',
   codex:
-    "A call returns {content: [{type: 'text', text}], isError}, for a " +
-    'command that fails too; read a JSON answer with ' +
-    "json.loads(result['content'][0]['text']) in python and " +
-    'JSON.parse(result.content[0].text) in js. A js program prints ' +
-    'with text(value) and ends early with exit().',
+    "Calls return {content: [{type: 'text', text}], isError}. " +
+    'Check isError before parsing the text.',
 }
 
 /**
@@ -348,7 +368,7 @@ const ANSWERS: Readonly<Record<CodeMode, string>> = {
  * takes, each optional one marked `?`, and its description's first line.
  * Mirrors Python's `signature`.
  */
-export function signature(one: CLIFunction): string {
+export function signature(one: CLIFunction, describe = true): string {
   const properties = one.inputSchema.properties
   const wanted = one.inputSchema.required
   const required: readonly JsonValue[] = Array.isArray(wanted) ? wanted : []
@@ -357,8 +377,9 @@ export function signature(one: CLIFunction): string {
       ? properties
       : {},
   ).map((key) => (required.includes(key) ? key : `${key}?`))
-  const first = one.description.trim().split('\n', 1)[0] ?? ''
   const said = `${one.name}({${keys.join(', ')}})`
+  if (!describe) return said
+  const first = one.description.trim().split('\n', 1)[0] ?? ''
   return first === '' ? said : `${said}: ${first}`
 }
 
@@ -379,32 +400,76 @@ export function codeExecuteDescription(
   runtimes: readonly CodeRuntime[],
   mode: CodeMode,
 ): string {
-  const lines = [
-    CODE_EXECUTE_DESCRIPTION,
-    `Runtimes: ${runtimes.map((name) => `${name} (${RUNS[name]})`).join(', ')}.`,
+  if (mode === 'codex' && runtimes.includes('quickjs')) {
+    if (!runtimes.includes('monty')) return CODEX_JS
+    const python = codeExecuteDescription(functions, ['monty'], mode)
+    return 'monty runs Python\n' + python + '\n\nquickjs runs JavaScript\n' + CODEX_JS
+  }
+  const mcpOnly = functions.size > 0 && [...functions.values()].every((fn) => fn.tool)
+  const lines: string[] = [
+    mcpOnly
+      ? 'Run code with MCP tools. Use store(key, value) and load(key) to share JSON across calls.'
+      : CODE_EXECUTE_DESCRIPTION,
   ]
+  for (const runtime of runtimes) {
+    const prefix = runtimes.length > 1 ? runtime + ' runs ' : ''
+    lines.push(prefix + RUNS[runtime])
+    if (runtime === 'quickjs') {
+      lines.push('Return the last expression. Use log(...) for more output.')
+    }
+  }
   if (functions.size === 0) return lines.join('\n')
-  lines.push(
-    'Each command installed in the workspace is also an async function ' +
-      "that takes one object and runs that command's own line: " +
-      '`await tools.NAME({...})` in js, `await NAME({...})` in python.',
-    ANSWERS[mode],
-    'Functions:',
-  )
+  lines.push(ANSWERS[mode])
+  if ([...functions.values()].some((fn) => fn.tool)) {
+    if (mode === 'codex')
+      lines.push('MCP results can include structuredContent and multiple content blocks.')
+    if (runtimes.includes('quickjs'))
+      lines.push('For names with punctuation use tools[name](args).')
+    if (runtimes.includes('monty')) {
+      const names = pythonFunctions(functions)
+      if (!runtimes.includes('quickjs')) functions = names
+      else if ([...names.keys()].some((name) => !functions.has(name)))
+        lines.push(
+          'For Python aliases of reserved names or names with punctuation, use tool_search.',
+        )
+    }
+  }
+  if (runtimes.includes('monty')) {
+    lines.push(
+      'Python: await NAME(key=value). Use asyncio.gather for independent calls after import asyncio. Find tools with await tool_search(query="...", limit=8).' +
+        (mode === 'codex'
+          ? " Read JSON with json.loads(result['content'][0]['text']) after import json."
+          : ''),
+    )
+  }
+  if (runtimes.includes('quickjs')) {
+    let javascript =
+      'JavaScript: await tools.NAME({key: value}). Use Promise.all for independent calls. Find tools with await tools.tool_search({query: "...", limit: 8}).'
+    javascript += ' You can also call NAME directly.'
+    lines.push(javascript)
+  }
+  lines.push('Functions (? marks an optional key):')
   let shown = 0
   let count = 0
   for (const one of functions.values()) {
-    const line = `- ${signature(one)}`
+    const line = `- ${signature(one, !mcpOnly)}`
     shown += line.length + 1
     if (shown > FUNCTION_LIST_LIMIT) {
+      const sources = [...new Set([...functions.values()].map((fn) => fn.words[0] ?? ''))].sort(
+        compareCodePoints,
+      )
+      const names = sources.slice(0, 20).join(', ')
+      const subject = mcpOnly ? 'server' : 'CLI'
+      lines.splice(-count - 1, 0, `Search by keyword or ${subject} name, including ${names}.`)
       lines.push(`- and ${String(functions.size - count)} more`)
       break
     }
     lines.push(line)
     count += 1
   }
-  lines.push(
-    "The shell tool runs the same commands; `COMMAND --help` there gives a command's arguments in full.",
-  )
+  let search =
+    'Search returns {tools: [{name, description, inputSchema}]}. Use an empty query to browse.'
+  if (!mcpOnly) search += ' If shell is available, use `COMMAND --help` for full arguments.'
+  lines.push(search)
   return lines.join('\n')
 }

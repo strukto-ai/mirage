@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import functools
 import json
 from collections.abc import Sequence
 from pathlib import Path
@@ -28,7 +27,10 @@ from mirage.runtime.js.quickjs.execution import (
     cwd_preamble,
     printed_source,
 )
-from mirage.runtime.js.quickjs.functions import answer, functions_preamble
+from mirage.runtime.js.quickjs.functions import (
+    FunctionCalls,
+    functions_preamble,
+)
 from mirage.runtime.js.quickjs.node import node_preamble
 from mirage.runtime.mixin import CodeModeMixin
 from mirage.runtime.types import (
@@ -209,14 +211,18 @@ class QuickJsRuntime(JsRuntime[WasmExecution], CodeModeMixin):
             source = cwd_preamble(cwd) + source
         argv += ["-e", source, "--", *named, *program.args]
         fs = WasmView(files=RuntimeFiles.of(ctx, self._binding))
-        exit_code = await engine.run(
-            argv=argv,
-            stdin=program.stdin,
-            env=list((ctx.env or {}).items()),
-            fs=fs,
-            output=output,
-            errors=errors,
-            max_memory=memory_room(),
-            ask=functools.partial(answer, functions, placement.stored),
-        )
+        calls = FunctionCalls(functions, placement.stored, placement.catalog)
+        try:
+            exit_code = await engine.run(
+                argv=argv,
+                stdin=program.stdin,
+                env=list((ctx.env or {}).items()),
+                fs=fs,
+                output=output,
+                errors=errors,
+                max_memory=memory_room(),
+                ask=calls.answer,
+            )
+        finally:
+            await calls.close()
         return RunResult(exit_code=exit_code)

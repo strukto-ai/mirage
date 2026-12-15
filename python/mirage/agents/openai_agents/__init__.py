@@ -12,15 +12,34 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.agents.openai_agents.capability import MirageCapability
-from mirage.agents.openai_agents.editor import MirageEditor
-from mirage.agents.openai_agents.runner import MirageRunner
-from mirage.agents.openai_agents.sandbox import (
-    MirageSandboxClient,
-    MirageSandboxSession,
-)
-from mirage.agents.openai_agents.shell import MirageShellExecutor
-from mirage.agents.prompt import MIRAGE_SYSTEM_PROMPT, build_system_prompt
+from typing import TYPE_CHECKING
+
+from mirage.utils.loader import lazy_exports
+
+if TYPE_CHECKING:
+    from mirage.agents.openai_agents.capability import MirageCapability
+    from mirage.agents.openai_agents.editor import MirageEditor
+    from mirage.agents.openai_agents.runner import MirageRunner
+    from mirage.agents.openai_agents.sandbox import (
+        MirageSandboxClient,
+        MirageSandboxSession,
+    )
+    from mirage.agents.openai_agents.shell import MirageShellExecutor
+    from mirage.agents.openai_agents.tools import code_mode
+    from mirage.agents.prompt import MIRAGE_SYSTEM_PROMPT, build_system_prompt
+
+_EXPORTS: dict[str, tuple[str, ...]] = {
+    "mirage.agents.openai_agents.capability": ("MirageCapability",),
+    "mirage.agents.openai_agents.editor": ("MirageEditor",),
+    "mirage.agents.openai_agents.runner": ("MirageRunner",),
+    "mirage.agents.openai_agents.sandbox": (
+        "MirageSandboxClient",
+        "MirageSandboxSession",
+    ),
+    "mirage.agents.openai_agents.shell": ("MirageShellExecutor",),
+    "mirage.agents.openai_agents.tools": ("code_mode",),
+    "mirage.agents.prompt": ("MIRAGE_SYSTEM_PROMPT", "build_system_prompt"),
+}
 
 __all__ = [
     "MirageCapability",
@@ -29,6 +48,9 @@ __all__ = [
     "MirageSandboxClient",
     "MirageSandboxSession",
     "MirageShellExecutor",
+    "code_mode",
     "MIRAGE_SYSTEM_PROMPT",
     "build_system_prompt",
 ]
+
+__getattr__ = lazy_exports(__name__, _EXPORTS)

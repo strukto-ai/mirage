@@ -988,7 +988,11 @@ def _install_clis(ws: Workspace, clis: dict[str, Any]) -> None:
     """
     for name, entry in clis.items():
         if "functions" in entry:
-            ws.register_cli(name, functions_cli(entry["functions"]))
+            ws.register_cli(
+                name,
+                functions_cli(entry["functions"]),
+                code_mode=entry.get("code_mode", True),
+            )
             continue
         spec = CLI(
             spec=CommandSpec(name=name),
@@ -998,7 +1002,12 @@ def _install_clis(ws: Workspace, clis: dict[str, Any]) -> None:
             machine=entry.get("machine", IN_PROCESS),
             runtime=entry.get("runtime"),
         )
-        ws.register_cli(name, spec, entry.get("config"))
+        ws.register_cli(
+            name,
+            spec,
+            entry.get("config"),
+            code_mode=entry.get("code_mode", True),
+        )
 
 
 def _track_reads(vfs: BaseVFS) -> None:

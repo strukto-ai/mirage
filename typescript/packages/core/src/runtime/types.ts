@@ -23,7 +23,10 @@ import type { StoredValues } from './stored.ts'
 export type CodeMode = 'codex' | 'claude_code'
 
 /** One function a program may call: its one arguments object in, its answer out. */
-export type FunctionCall = (given: Readonly<Record<string, JsonValue>>) => Promise<JsonValue>
+export type FunctionCall = (
+  given: Readonly<Record<string, JsonValue>>,
+  signal?: AbortSignal,
+) => Promise<JsonValue>
 
 /** The runtime metadata shared by routing and capability checks. */
 export interface RuntimeIdentity {
@@ -94,6 +97,8 @@ export interface CommandRuntime {
    * and `load(key)`; absent outside a workspace, where a run keeps its own.
    */
   readonly stored?: StoredValues
+  /** Build the session's visible tool declarations when a program reads `ALL_TOOLS`. */
+  readonly catalog?: () => JsonValue
 }
 
 /**
@@ -160,7 +165,11 @@ export type DispatchFn = (
  * and system() do. Defined beside DispatchFn for the same reason: the
  * consumer receives it, the workspace provides it.
  */
-export type ShellFn = (line: string, stdin?: ByteSource | null) => Promise<IOResult>
+export type ShellFn = (
+  line: string,
+  stdin?: ByteSource | null,
+  signal?: AbortSignal,
+) => Promise<IOResult>
 
 /**
  * Per-op modifiers riding the bridge's attrs slot: setattr's fields,

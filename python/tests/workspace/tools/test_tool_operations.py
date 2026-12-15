@@ -2,7 +2,16 @@ import errno
 
 import pytest
 
-from mirage import RAMVFS, Deny, MountMode, Policy, Session, Workspace
+from mirage import (
+    RAMVFS,
+    Deny,
+    MountMode,
+    Policy,
+    Session,
+    Workspace,
+    code_mode,
+    functions_cli,
+)
 from mirage.context.session_context import (
     reset_caller,
     set_current_session,
@@ -17,8 +26,8 @@ from mirage.types import Limit, PathSpec
 from mirage.vfs.disk import DiskVFS
 from mirage.workspace.files import Files
 from mirage.workspace.store.ram import RAMWorkspaceStateStore
+from mirage.workspace.tools.constants import TOOL_NAMES
 from mirage.workspace.tools.tool_operations import (
-    TOOL_NAMES,
     ToolResult,
     number_lines,
 )
@@ -787,6 +796,8 @@ def test_code_execute_is_offered_where_a_program_can_run(profile, offered):
     session = Session(ws, "agent" if profile is not None else None)
     assert ws.code_runtimes() == ("monty",)
     assert ("code_execute" in session.tools.names()) is offered
+    assert (session.tools.code_tool() is not None) is offered
+    assert session.tools.code_tool("quickjs") is None
 
 
 def test_code_execute_is_not_offered_where_python3_cannot_call_functions():
@@ -795,6 +806,105 @@ def test_code_execute_is_not_offered_where_python3_cannot_call_functions():
     )
     assert ws.code_runtimes() == ()
     assert "code_execute" not in ws.tools.names()
+
+
+@pytest.mark.asyncio
+async def test_code_mode_binds_a_workspace_or_one_session() -> None:
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    try:
+        default = code_mode(ws)
+        assert default.name == "code_execute"
+        assert default.input_schema["required"] == ["code"]
+        await default.execute({"code": "store('n', 42)"})
+        read = {"code": "print(load('n'))"}
+        assert (await code_mode(ws, "monty").execute(read)).text == "42\n"
+        other = code_mode(await ws.session("other"))
+        assert (await other.execute(read)).text == "None\n"
+        with pytest.raises(ValueError, match="code_execute is unavailable"):
+            code_mode(ws, "quickjs")
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_sdk_code_tool_describes_and_runs_only_the_sessions_commands():
+    ws = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines=[MontyRuntime()],
+        code_mode="claude_code",
+    )
+    try:
+        ws.register_cli(
+            "orders",
+            functions_cli('''
+def quote(weight: int):
+    """Price a shipment."""
+    return {"price": weight * 5}
+
+def cancel():
+    """Cancel a shipment."""
+    return "cancelled"
+'''),
+        )
+        session = await ws.session(
+            "agent", profile={"commands": {"orders": {"cancel": "deny"}}}
+        )
+        code = session.tools.code_tool()
+        assert code is not None
+        assert code.name == "code_execute"
+        assert code.input_schema["required"] == ["code"]
+        assert "mcp__orders__quote" in code.description
+        assert "mcp__orders__cancel" not in code.description
+        assert "await tool_search(" in code.description
+        searched = await code.execute(
+            {
+                "code": """
+rows = (await tool_search(query="shipment"))["tools"]
+print(len(rows), rows[0]["name"], rows[0]["inputSchema"]["required"])
+print((await tool_search(query="cancel"))["tools"])
+print((await tool_search(query="WEIGHT", limit=1))["tools"][0]["name"])
+for args in [
+    {"query": 1}, {"query": "", "limit": True},
+    {"query": "", "limit": 21}, {"query": "", "extra": True},
+]:
+    try:
+        await tool_search(args)
+    except RuntimeError as error:
+        print(str(error).split(":")[0])
+"""
+            }
+        )
+        assert (
+            searched.text
+            == """
+1 mcp__orders__quote ['weight']
+[]
+mcp__orders__quote
+tool_search
+tool_search
+tool_search
+tool_search
+""".lstrip()
+        )
+        assert "JavaScript" not in code.description
+        assert (await code.execute({})).is_error
+        assert (
+            await code.execute({"code": "print(2)", "runtime": "quickjs"})
+        ).is_error
+        program = (
+            "store('price', (await mcp__orders__quote(weight=3))['price'])"
+        )
+        assert not (await code.execute({"code": program})).is_error
+        read = {"code": "print(load('price'))"}
+        assert (await session.tools.call("code_execute", read)).text == "15\n"
+        assert (await ws.tools.call("code_execute", read)).text == "None\n"
+        await session.shell("python3() { echo replaced; }")
+        assert (await code.execute({"code": "print(2)"})).is_error
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio

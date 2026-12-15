@@ -38,6 +38,7 @@ from mirage.execution.ram import RAMExecutionStore
 from mirage.execution.types import LineId, MachineName, MachinePid, ProcessId
 from mirage.machine import MachineHandle
 from mirage.policy.errors import PolicyError
+from mirage.runtime.python.monty import MontyRuntime
 from mirage.types import (
     FileChangeKind,
     FileEvent,
@@ -59,6 +60,7 @@ from mirage.workspace.mount.spec import Mount
 from mirage.workspace.shell_execution import ShellExecution
 from mirage.workspace.snapshot import apply_state_dict, read_tar, to_state_dict
 from mirage.workspace.store import RAMWorkspaceStateStore
+from tests.fixtures.mcp_server import served_mcp
 
 SEED_5_IDS = [
     "00000000-0000-709b-a78b-37e02557f3ef",
@@ -324,6 +326,136 @@ async def test_a_handle_forwards_per_call_options():
 
 
 @pytest.mark.asyncio
+async def test_native_mcp_profiles_limit_individual_tools():
+    async with served_mcp() as server:
+        ws = Workspace({"/": RAMVFS()})
+        try:
+            await ws.register_mcp("fruit", server.bearer_config())
+            agent = await ws.session("agent")
+            saved = agent.tools.mcp["add_item"]
+            await ws.set_session_profile(
+                "agent",
+                {"commands": {"fruit": {"add_item": "deny"}}},
+            )
+            assert "add_item" not in agent.tools.mcp
+            assert "add_item" not in agent.cli_functions("code")
+            assert (await saved.execute({"name": "pear"})).is_error
+            assert (await agent.tools.mcp["list_items"].execute({})).text == (
+                "apple\nbanana"
+            )
+            assert server.started == ["list_items"]
+            assert (await agent.shell("fruit list-items")).exit_code == 127
+            with pytest.raises(PolicyError, match="takes a subcommand"):
+                ws.create_session(
+                    "mistake",
+                    profile={
+                        "commands": {
+                            "fruit": {"operands": {"add_item": "deny"}}
+                        }
+                    },
+                )
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_native_mcp_checks_existing_profiles_before_install():
+    async with served_mcp() as server:
+        ws = Workspace(
+            {"/": RAMVFS()},
+            profiles={"reviewer": {"commands": {"fruit": {"typo": "deny"}}}},
+        )
+        try:
+            with pytest.raises(PolicyError, match="no subcommand typo"):
+                await ws.register_mcp("fruit", server.bearer_config())
+            assert not ws.tools.mcp
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_native_mcp_cannot_take_a_builtin_policy_name():
+    ws = Workspace({"/": RAMVFS()}, network=False)
+    try:
+        with pytest.raises(ValueError, match="MCP server name 'ls' collides"):
+            await ws.register_mcp("ls", {"url": "http://x/mcp"})
+        assert (await ws.shell("ls /")).exit_code == 0
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_code_runtimes_follow_the_sessions_execute_grants():
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    try:
+        reader = await ws.session("reader", mounts={"/": "read"})
+        runner = await ws.session(
+            "runner",
+            profile={
+                "mounts": {"/": "read"},
+                "paths": {"show": {"/run": "rwx"}},
+            },
+        )
+        denied = await ws.session(
+            "denied", profile={"commands": {"python3": "deny"}}
+        )
+        assert reader.code_runtimes() == denied.code_runtimes() == ()
+        assert "code_execute" not in reader.tools.names()
+        assert runner.code_runtimes() == ws.code_runtimes() == ("monty",)
+        assert "code_execute" in runner.tools.names()
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_code_runtimes_exclude_shadowed_interpreters():
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    try:
+        agent = await ws.session("agent")
+        await agent.shell("python3() { echo shadowed; }")
+        assert agent.code_runtimes() == ()
+        assert "code_execute" not in agent.tools.names()
+        assert (await agent.tools.code_execute("monty", "print(1)")).is_error
+        assert "code_execute" in ws.tools.names()
+        await agent.shell("unset -f python3; alias python3='echo shadowed'")
+        assert agent.code_runtimes() == ("monty",)
+        await agent.shell("shopt -s expand_aliases")
+        assert agent.code_runtimes() == ()
+        await agent.shell("unalias python3")
+        assert agent.code_runtimes() == ("monty",)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_stored_code_runtimes_narrow_when_the_session_loads():
+    store = RAMNamespaceStore()
+    first = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, session_store=store
+    )
+    second = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines=[MontyRuntime()],
+        session_store=store,
+    )
+    try:
+        await first.session("reader", mounts={"/": "read"})
+        await first.flush_sessions()
+        reader = Session(second, "reader")
+        assert reader.code_runtimes() == ("monty",)
+        assert "code_execute" not in await reader.tools.offered()
+        assert reader.code_runtimes() == ()
+    finally:
+        await first.close()
+        await second.close()
+
+
+@pytest.mark.asyncio
 async def test_a_session_has_one_tool_table_every_caller_shares():
     ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
     await ws.shell("echo one > /a.txt")
@@ -438,6 +570,25 @@ async def test_default_tables_share_one_read_history():
     finally:
         await ws.close()
     assert not written.is_error, written.text
+
+
+@pytest.mark.asyncio
+async def test_a_restored_session_drops_previous_code_values():
+    source = Workspace({"/": RAMVFS()}, mode=MountMode.EXEC)
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    try:
+        await source.session("agent")
+        agent = await ws.session("agent")
+        kept = await agent.tools.code_execute("monty", "store('rows', [1])")
+        assert not kept.is_error, kept.text
+        await apply_state_dict(ws, await to_state_dict(source))
+        read = await agent.tools.code_execute("monty", "print(load('rows'))")
+        assert read.text == "None\n"
+    finally:
+        await ws.close()
+        await source.close()
 
 
 @pytest.mark.asyncio

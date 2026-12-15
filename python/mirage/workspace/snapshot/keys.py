@@ -107,6 +107,9 @@ class FingerprintKey(StrEnum):
 
 class CLIKey(StrEnum):
     NAME = "name"
+    CODE_MODE = "code_mode"
+    MCP_ENABLED = "mcp_enabled"
+    MCP_ONLY = "mcp_only"
     SPEC = "spec"
     CONFIG = "config"
     SCRIPT = "script"
@@ -118,12 +121,14 @@ class CLIKey(StrEnum):
 
 
 class MCPKey(StrEnum):
+    SERVER = "server"
     TITLE = "title"
     TOOLS = "tools"
     NAME = "name"
     DESCRIPTION = "description"
     INPUT_SCHEMA = "input_schema"
     ANNOTATIONS = "annotations"
+    DEFINITION = "definition"
     FLAGS = "flags"
 
 

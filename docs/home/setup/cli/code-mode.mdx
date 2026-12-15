@@ -1,465 +1,491 @@
 ---
 title: "Code Mode: Call CLIs and MCP Tools as Functions"
 sidebarTitle: "Code mode"
-description: "Let an AI agent write one Python or JavaScript program that calls a workspace's CLIs, MCP tools and API operations as functions, and get back only what the program prints."
+description: "Call MCP tools and workspace commands from Python or JavaScript. Run a program from the CLI, an application or an agent SDK."
 icon: terminal
 ---
 
-In code mode an agent writes one program in place of many tool calls. Every
-command installed in a workspace is also a function inside `python3` and
-`node`, so a program can loop over results, filter them and hand one
-command's output to the next. Only what the program prints goes back to the
-agent.
+Register a [CLI](/home/setup/clis), [functions file](/home/setup/cli/new#function-files),
+[OpenAPI spec](/home/setup/cli/openapi) or [MCP server](/home/setup/cli/mcp)
+once. Choose how the agent uses it.
 
-A function runs its command's own shell line. [Session profiles](/home/configuration/session),
-[policy](/home/policy/overview) and [limits](/home/limits) apply to a call as
-they apply to the same line typed in the shell.
+| Interface | How the agent gets a shipping quote |
+| --- | --- |
+| Virtual terminal | `orders quote --weight 2` |
+| Individual MCP tool | `mcp__orders__quote` with `{"weight": 2}` |
+| JavaScript program | `await tools.mcp__orders__quote({ weight: 2 })` |
+| Python program | `await mcp__orders__quote(weight=2)` |
+
+A program can [discover tools](#find-tools-inside-a-program), combine
+calls and [save results](#keep-a-value-for-a-later-program). The model
+sees only what the program prints or returns.
+
+[Compare direct MCP and Code Mode](/home/examples/code-mode) with the
+same local weather server, or follow the setup below.
 
 ## Try it
 
-This example needs no account. One Python file defines two functions:
+### Connect an MCP server
+
+Use [DeepWiki](https://docs.devin.ai/work-with-devin/deepwiki-mcp) to read
+the outline of a public repository. This Python example needs the Monty
+extra and runs in an async function or notebook. It uses an empty workspace
+with no CLI registrations.
+
+```python
+from mirage import MountMode, Workspace, code_mode
+from mirage.runtime.python.monty import MontyRuntime
+
+ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+try:
+    await ws.register_mcp("deepwiki", {"url": "https://mcp.deepwiki.com/mcp"})
+    print(list(ws.tools.mcp))
+    tool = code_mode(ws)
+    result = await tool.execute({"code": """
+reply = await read_wiki_structure(repoName="openai/openai-agents-python")
+body = reply["content"][0]["text"]
+if reply["isError"]:
+    raise RuntimeError(body)
+print(body.splitlines()[:5])
+"""})
+    print(result.text)
+finally:
+    await ws.close()
+```
+
+### Register a local function
+
+Save these two files together. The first defines a local command so you
+can try the example without an API key.
 
 ```python orders.py
-import json
-
-RATES = {"standard": 5, "express": 15}
-
-
 def quote(weight: float, service: str = "standard") -> dict:
-    """Price a shipment.
-
-    Args:
-        weight: Kilograms.
-        service: standard or express.
-    """
-    return {"service": service, "price": round(weight * RATES[service], 2)}
-
-
-async def cheapest(weights: list[float]) -> str:
-    """Name the cheapest of several shipments, priced as standard."""
-    prices = []
-    for weight in weights:
-        said = await mcp__orders__quote(weight=weight)
-        prices.append(json.loads(said["content"][0]["text"])["price"])
-    return f"cheapest is {min(prices)}"
+    """Price a shipment."""
+    rate = {"standard": 5, "express": 15}[service]
+    return {"service": service, "price": round(weight * rate, 2)}
 ```
 
-The workspace installs the file as the `orders` CLI and declares a
-[machine](/home/setup/machine/overview) that runs Python on
-[Monty](/home/setup/runtime/monty):
-
-```yaml workspace.yaml
-mounts:
-  /:
-    vfs: ram
-    mode: exec
-machines:
-  py:
-    provider: in_process
-    runtime: monty
-clis:
-  orders:
-    functions: ./orders.py
-    machine: in_process
-```
-
-```bash
-pip install 'mirage-ai[monty]'
-mirage workspace create workspace.yaml --id demo
-```
-
-Each function is a subcommand:
-
-```bash
-mirage shell -w demo -c 'orders quote --weight 2.5'
-```
-
-```text
-{"service": "standard", "price": 12.5}
-```
-
-Each is also a function a program calls, `mcp__orders__quote`. A call
-answers as an MCP tool does, with the command's output in `content`. This
-program prices three orders and prints one line:
+The second calls `orders quote` twice and prints the total.
 
 ```python program.py
 import json
 
-weights = {"A1": 2.5, "B7": 0.4, "C3": 12}
-dear = []
-for order, weight in weights.items():
-    said = await mcp__orders__quote(weight=weight, service="express")
-    if json.loads(said["content"][0]["text"])["price"] > 30:
-        dear.append(order)
-print(len(weights), "priced;", "over 30:", ", ".join(dear))
+total = 0
+for weight in [2, 3]:
+    result = await mcp__orders__quote(weight=weight)
+    if result["isError"]:
+        raise RuntimeError(result["content"][0]["text"])
+    total += json.loads(result["content"][0]["text"])["price"]
+print(total)
 ```
 
-```bash
-mirage workspace tools code_execute monty -w demo < program.py
-```
+Choose how you run Mirage. All three examples print `25`.
 
-```json
-{
-  "text": "3 priced; over 30: A1, C3\n",
-  "is_error": false
-}
-```
+<Tabs>
+  <Tab title="CLI" icon="terminal">
+    Save this file alongside `orders.py`.
 
-Three commands ran inside the workspace, and one line came back.
+    ```yaml workspace.yaml
+    mounts:
+      /: {vfs: ram, mode: exec}
+    machines:
+      py: {provider: in_process, runtime: monty}
+    clis:
+      orders: {functions: ./orders.py, machine: in_process, mcp: true}
+    ```
+
+    ```bash
+    pip install 'mirage-ai[monty]'
+    mirage workspace create workspace.yaml -w demo
+    mirage shell -w demo -c python3 < program.py
+    ```
+
+    Set the agent’s MCP command to `mirage mcp -w demo`. This workspace
+    offers both `code_execute` and `mcp__orders__quote`. Remove `mcp: true`
+    to keep the quote available only through the shell and Code Mode.
+  </Tab>
+  <Tab title="Python" icon="/images/python-logo.svg">
+    ```bash
+    pip install 'mirage-ai[monty]'
+    ```
+
+    ```python
+    import asyncio
+    from pathlib import Path
+
+    from mirage import MountMode, RAMVFS, Workspace, code_mode, functions_cli
+    from mirage.runtime.python.monty import MontyRuntime
+
+    async def main():
+        ws = Workspace({"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+        try:
+            ws.register_cli("orders", functions_cli(Path("orders.py").read_text()), mcp=True)
+            tool = code_mode(ws)
+            result = await tool.execute({"code": Path("program.py").read_text()})
+            print(result.text, end="")
+        finally:
+            await ws.close()
+
+    asyncio.run(main())
+    ```
+  </Tab>
+  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
+    ```bash
+    pnpm add @struktoai/mirage-node @pydantic/monty
+    ```
+
+    ```typescript
+    import { readFile } from 'node:fs/promises'
+    import { MountMode, MontyRuntime, RAMVFS, Workspace, codeMode, functionsCli } from '@struktoai/mirage-node'
+
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+    )
+    try {
+      ws.registerCli('orders', functionsCli(await readFile('orders.py', 'utf8')), null, { mcp: true })
+      const tool = codeMode(ws)
+      const result = await tool.execute({ code: await readFile('program.py', 'utf8') })
+      process.stdout.write(result.content[0]?.text ?? '')
+    } finally {
+      await ws.close()
+    }
+    ```
+  </Tab>
+</Tabs>
 
 ## The code_execute tool
 
-An agent runs a program with the `code_execute` tool. Mirage offers it over
-[MCP](/home/access/mcp#code_execute), HTTP, RPC and `session.tools` once
-`python3` runs on Monty or `node` on [QuickJS](/home/setup/runtime/quickjs),
-the two sandboxes that hand a program the functions. The host's own Python,
-WASI and Pyodide do not.
+An agent can run the same program by sending its source to `code_execute`.
+The [MCP server](/home/access/mcp#code_execute) and the Mirage tool sets
+for Claude Agent SDK, Agno, Antigravity, OpenAI Agents (TypeScript),
+Mastra and Vercel AI SDK offer it automatically when the session can run
+code. You can also [register it with another SDK](#use-your-own-agent-sdk).
 
-<ParamField body="runtime" type="string" required>The sandbox the program runs on: `monty` runs Python, `quickjs` runs JavaScript. One that no machine of the workspace runs is refused. The program stays on that sandbox when a route policy would place the line elsewhere; a policy that denies the line or asks about it still applies.</ParamField>
-<ParamField body="code" type="string" required>The program.</ParamField>
+If you connect [Codex](/home/agents/codex#mcp) or
+[Claude Code](/home/agents/claude-code#mcp) to `mirage mcp`, the client
+sees `code_execute` alongside `shell`. A program inside Mirage sees the
+functions installed in that workspace. Tools you connect only to the
+client stay in the client.
 
-The tool's description names the workspace's runtimes and lists its
-functions, so the agent knows what it can call before it writes a line. For
-the workspace above it reads:
+With a single language the agent sends just `code`. With both, it adds
+`runtime` (`monty` or `quickjs`).
 
-```text
-Run a program on the Mirage virtual filesystem, in the session's working directory, and get back what it prints. Use it to chain commands, loop over results, or cut a large result down before it comes back. Files open as they do in the shell tool. Variables do not outlive a call: store(key, value) keeps a JSON value for a later program of the same session, and load(key) gives it back, or None (undefined in js) when there is none.
-Runtimes: monty (Python, a subset of it).
-Each command installed in the workspace is also an async function that takes one object and runs that command's own line: `await tools.NAME({...})` in js, `await NAME({...})` in python.
-A call returns {content: [{type: 'text', text}], isError}, for a command that fails too; read a JSON answer with json.loads(result['content'][0]['text']) in python and JSON.parse(result.content[0].text) in js. A js program prints with text(value) and ends early with exit().
-Functions:
-- mcp__orders__quote({weight, service?}): Price a shipment.
-- mcp__orders__cheapest({weights}): Name the cheapest of several shipments, priced as standard.
-The shell tool runs the same commands; `COMMAND --help` there gives a command's arguments in full.
+```json
+{"code": "result = await mcp__orders__quote(weight=2)\nprint(result['content'][0]['text'])"}
 ```
 
-Each function's line is its name, the keys it takes, and the first line of
-the MCP tool's, operation's or function's own description. A `?` marks an
-optional key. Past 6,000 characters the list ends with a count of the
-functions left out; each one can still be called.
+With QuickJS in the default Codex mode, each program can inspect the
+live `ALL_TOOLS` catalog. The initial description stays the same as you add
+tools. Python and Claude mode show a short preview and provide JSON schemas
+through `tool_search`.
 
-The tool runs the program as one shell line, such as `python3 -c '...'`, so
-it shows in `history` and a profile that denies `python3` takes `monty`
-away. The functions are there when a line names the interpreter itself:
+Run `mirage workspace tools code_execute -w demo < program.py` to test
+the agent interface. It pins the interpreter to the selected sandbox.
+The regular shell follows your routing policy. Both paths apply the
+[session profile](/home/configuration/session), [policies](/home/policy/overview)
+and [limits](/home/limits) to each command.
 
-```bash
-mirage shell -w demo -c "python3 -c 'print(await mcp__orders__quote(weight=1))'"
+## Find tools inside a program
+
+In the default JavaScript mode, filter `ALL_TOOLS` to see the callable names,
+descriptions and TypeScript declarations. This reads local metadata and
+respects the session's permissions.
+
+```javascript
+text(ALL_TOOLS.filter(t => t.name.includes("orders")))
 ```
 
-```text
-{'content': [{'type': 'text', 'text': '{"service": "standard", "price": 5}'}], 'isError': False}
+For ranked matches, use `await tools.tool_search({query: "shipment"})`.
+It returns up to eight entries by default. Each entry has the same `name`
+and `description` as the catalog. Inspect the signature before calling
+a tool. Use the returned name directly with `tools[match.name](args)`.
+
+For example, after finding `mcp__orders__quote`, save the price for a later call.
+
+```javascript
+const result = await tools.mcp__orders__quote({ weight: 5 })
+if (result.isError) throw new Error(result.content[0].text)
+store("quote", JSON.parse(result.content[0].text))
+text("Quote saved")
 ```
 
-### In JavaScript
+A later call in the same session can run `text(load('quote').price)`
+to print `25`. [Stored values](#keep-a-value-for-a-later-program) work
+across both languages.
 
-Add a machine that runs QuickJS and `quickjs` joins the tool's runtimes:
+Python's `tool_search` returns MCP definitions with `inputSchema`.
+
+```python
+matches = await tool_search(query="shipment", limit=3)
+for match in matches["tools"]:
+    print(match["name"], match["inputSchema"])
+```
+
+In the host application, `session.tools.mcp.items()` lists the individual
+MCP tools. A registration can be available in Code Mode even when it
+doesn't expose an individual tool.
+
+## Use your own agent SDK
+
+Use `code_mode(ws)` or `codeMode(ws)` for the default session. To keep
+one conversation's files, permissions and saved values together, pass
+a named session. The examples use the [orders workspace](#register-a-local-function).
+
+<CodeGroup>
+```python Python
+from mirage import code_mode
+
+session = await ws.session("orders")
+tool = code_mode(session)
+print(list(session.tools.mcp))  # ['mcp__orders__quote']
+```
+```typescript TypeScript
+import { codeMode } from '@struktoai/mirage-node'
+
+const session = await ws.session('orders')
+const tool = codeMode(session)
+console.log([...session.tools.mcp.keys()])  // ['mcp__orders__quote']
+```
+</CodeGroup>
+
+Give the SDK just `tool` to let the agent discover and call tools from code.
+To also offer individual operations, select entries by name from
+`session.tools.mcp`. Each provides a name, description, input schema (`input_schema` in
+Python, `inputSchema` in TypeScript) and async `execute` handler.
+SDKs that require their own tool class need a small adapter.
+
+<Accordion title="Examples for OpenAI Agents and Vercel AI SDK">
+
+<Tabs>
+  <Tab title="Python · OpenAI Agents">
+    ```bash
+    pip install 'mirage-ai[quickjs,openai]'
+    ```
+
+    ```python
+    from agents import Agent
+    from mirage.agents.openai_agents import code_mode
+
+    session = await ws.session("orders")
+    agent = Agent(name="Orders", tools=[code_mode(session, "quickjs")])
+    ```
+
+    With [QuickJS](#run-javascript) and the default Codex mode, the Python
+    Responses adapter gives the model one `exec` tool that accepts raw
+    JavaScript. Use `"monty"` for Python through `code_execute`.
+  </Tab>
+  <Tab title="TypeScript · OpenAI Agents">
+    ```bash
+    pnpm add @openai/agents @struktoai/mirage-openai-agents
+    ```
+
+    ```typescript
+    import { Agent } from '@openai/agents'
+    import { codeMode } from '@struktoai/mirage-openai-agents'
+
+    const session = await ws.session('orders')
+    const agent = new Agent({ name: 'Orders', tools: [codeMode(session, 'monty')] })
+    ```
+  </Tab>
+  <Tab title="TypeScript · Vercel AI SDK">
+    ```bash
+    pnpm add ai
+    ```
+
+    ```typescript
+    import { jsonSchema, tool } from 'ai'
+    import { codeMode } from '@struktoai/mirage-node'
+
+    const code = codeMode(ws)
+    const tools = {
+      [code.name]: tool({
+        description: code.description,
+        inputSchema: jsonSchema<Record<string, unknown>>(code.inputSchema),
+        execute: (args, { abortSignal }) => code.execute(args, abortSignal),
+      }),
+    }
+    ```
+  </Tab>
+</Tabs>
+
+</Accordion>
+
+To pin one language, use `code_mode(session, "monty")` or
+`codeMode(session, 'quickjs')`. An unavailable runtime raises an error.
+JavaScript refreshes `ALL_TOOLS` on each execution. Rebuild the tool to refresh a Python signature preview.
+Mirage checks permissions at call time.
+
+## Run JavaScript
+
+To run JavaScript, keep the Monty machine for `orders.py`.
+[Install QuickJS](/home/setup/runtime/quickjs#installation) and add it
+to the configuration before creating the workspace.
 
 ```yaml
 machines:
-  js:
-    provider: in_process
-    runtime: quickjs
+  py: {provider: in_process, runtime: monty}
+  js: {provider: in_process, runtime: quickjs}
 ```
 
 ```javascript program.js
-const weights = { A1: 2.5, B7: 0.4, C3: 12 }
-const dear = []
-for (const [order, weight] of Object.entries(weights)) {
-  const said = await tools.mcp__orders__quote({ weight, service: 'express' })
-  if (JSON.parse(said.content[0].text).price > 30) dear.push(order)
+const quotes = await Promise.all(
+  [2, 3].map(weight => tools.mcp__orders__quote({ weight }))
+)
+let total = 0
+for (const quote of quotes) {
+  if (quote.isError) throw new Error(quote.content[0].text)
+  total += JSON.parse(quote.content[0].text).price
 }
-text(dear)
+text(total)
 ```
 
 ```bash
 mirage workspace tools code_execute quickjs -w demo < program.js
 ```
 
-```json
-{
-  "text": "[\"A1\",\"C3\"]\n",
-  "is_error": false
-}
-```
+Use `Promise.all` for independent calls. QuickJS starts up to 32 at
+once and queues the rest. `Promise.race` can return a fast result while
+other calls are running. Await calls in sequence when order matters.
 
-Functions are on `tools`. `text(value)` prints a string as it is and
-anything else as JSON, and `exit()` ends the program early.
+Python on Monty also supports concurrent calls.
+
+```python
+import asyncio
+
+quotes = await asyncio.gather(
+    mcp__orders__quote(weight=2),
+    mcp__orders__quote(weight=3),
+)
+```
 
 ## What becomes a function
 
-Every subcommand of every installed CLI, whatever it was built from:
+Choose access for each registration. A program needs Monty or QuickJS.
+Individual MCP tools work without a sandbox.
+
+| Registration | Virtual shell | `code_mode` | `mcp` |
+| --- | --- | --- | --- |
+| `mcp_servers` | Optional `cli` name | `true` | `true` |
+| `clis` including OpenAPI and scripts | Always | `true` | `false` |
+
+`code_mode: false` removes the functions from programs and `tool_search`.
+`mcp: false` removes the individual tools from `mirage mcp` and
+`session.tools.mcp`. Use a [session profile](/home/configuration/session)
+to restrict the underlying operations.
 
 | Installed from | A subcommand | Its function | Takes |
 | --- | --- | --- | --- |
-| An [MCP server](/home/setup/cli/mcp), as `issues` | `issues search-issues` | `mcp__issues__search_issues` | The tool's arguments |
+| An [MCP server](/home/setup/cli/mcp) named `tracker` | Optional `issues search-issues` | `mcp__tracker__search_issues` in Codex JavaScript | The original MCP arguments |
 | An [OpenAPI spec](/home/setup/cli/openapi), as `github` | `github licenses-get` | `mcp__github__licenses_get` | The operation's inputs |
 | A [functions file](/home/setup/cli/new#function-files), as `orders` | `orders quote` | `mcp__orders__quote` | The function's parameters |
 | Any other [CLI](/home/setup/clis), such as `gh` | `gh pr list` | `mcp__gh__pr_list` | One key per option and operand |
 
-- A name is `mcp__`, the installed name, two underscores, then the MCP
-  tool's, operation's or function's own name. Codex and Claude Code name an
-  MCP server's tools the same way, so a model writes these names as it
-  writes any tool's.
-- For any other CLI that last part is the subcommand's words joined by one
-  underscore: `gh repo deploy-key list` is `mcp__gh__repo_deploy_key_list`.
-  A CLI with no subcommands, such as `pdftotext`, repeats its name:
-  `mcp__pdftotext__pdftotext`.
-- A character that is not a letter, a digit or an underscore becomes an
-  underscore.
-- A function takes one object. In Python the keys can also be keyword
-  arguments, as in `mcp__orders__quote(weight=2.5)`.
+Codex JavaScript calls `tools.mcp__tracker__search_issues({ query: "login" })`.
+The server name stays `tracker` if you rename its shell command. The
+underlying MCP call keeps the original tool name and arguments. For
+generated operations, `gh pr list` becomes `mcp__gh__pr_list`.
 
-A call to an MCP tool, an operation or a function sends its arguments as
-given: an empty list goes as the option's `--no-` spelling, such as
-`--no-labels`, and `None` (`null` in JavaScript) as a JSON option's `null`.
-A key left out is not sent. In Python, an argument JSON cannot hold as it
-is, such as a set, `NaN` or a key that is not a string, raises `TypeError`
-before the call runs.
+Individual MCP tools, Python and Claude mode keep upstream names when
+possible. Use discovery for names with punctuation, reserved words or
+collisions.
 
-For a hand-written CLI, an option's key is its long name with underscores
-and an operand's is its name in lower case. An option of a parent command
-is a key too, and the line gives it before that command's next word. A
-boolean option takes `true` or `false`, and one that repeats takes a list:
+<Accordion title="How arguments map to flags">
+  For OpenAPI operations and functions, an empty list uses
+  the option's `--no-` spelling. A JSON option preserves `None` or `null`.
+  For a scalar option the same value omits the flag, so the default
+  applies or a required flag fails. Non-JSON input raises `TypeError`.
 
-```python
-await mcp__gh__pr_list(state="open", draft=False, json="number,title", limit=5)
-```
+  For hand-written commands, use long option names with underscores and
+  lowercase operand names. Parent options go before the subcommand.
+  Use a boolean for a switch and a list for a repeated option. Commands
+  with more complex syntax, such as `git log`, take an `args` list.
 
-runs `gh pr list --json=number,title --limit=5 --state=open --draft=false`.
-
-A subcommand whose options one key each cannot state, such as `git log`,
-takes its words as typed, under `args`:
-
-```python
-await mcp__git__log(args=["--oneline", "-5"])
-```
-
-### A real API
-
-The [OpenAPI example](/home/setup/cli/openapi) installs two parts of
-GitHub's public API with no token. With a `monty` machine beside it and
-`mode: exec` on its mount, one program makes three API calls and answers
-one line:
-
-```python licenses.py
-import json
-
-names = []
-for key in ("mit", "apache-2.0", "bsd-3-clause"):
-    said = await mcp__github__licenses_get(license=key)
-    names.append(json.loads(said["content"][0]["text"])["name"])
-print("; ".join(names))
-```
-
-```json
-{
-  "text": "MIT License; Apache License 2.0; BSD 3-Clause \"New\" or \"Revised\" License\n",
-  "is_error": false
-}
-```
+  ```python
+  await mcp__gh__pr_list(state="open", draft=False, limit=5)
+  await mcp__git__log(args=["--oneline", "-5"])
+  ```
+</Accordion>
 
 ## What a call returns
 
-Codex and Claude Code each hand a program its tools in their own way, and a
-model writes the style it knows. The workspace key `code_mode` picks one:
-`codex`, the default, or `claude_code`.
+The optional `code_mode` workspace setting chooses how Mirage presents
+results. The choice affects JavaScript discovery and how programs read results.
+Both modes run in Mirage.
 
-```yaml workspace.yaml
-code_mode: claude_code
-```
-
-| | `codex` | `claude_code` |
+| | `codex` (default) | `claude_code` |
 | --- | --- | --- |
-| A call returns | `{content: [{type: "text", text}], isError}`, as an MCP tool answers | What the command prints, parsed when it is a JSON object or list |
-| A command that fails | Returns, with `isError: true` | Raises `RuntimeError` in Python and throws `McpToolError` in JavaScript, with the command's error text |
-| In `js`, functions are | On `tools` | On `tools`, and bare |
-| In `js`, the answer is | What `text(value)` prints; `exit()` ends the program | The last expression's value; `log(...)` prints more, and `self` is the global object |
+| Success | `{content: [{type: "text", text}], isError: false}` | Text, with JSON objects and arrays parsed |
+| Failure | `isError: true` with the error in `content` | Python raises `RuntimeError`. JavaScript throws `McpToolError` with `toolName`. |
+| JavaScript discovery | `ALL_TOOLS` or ranked `tools.tool_search` with typed declarations | `tools.tool_search` with JSON schemas |
+| JavaScript calls | `tools.NAME({...})` | `tools.NAME({...})` or `NAME({...})` |
+| JavaScript output | `text(value)` prints, `exit()` stops early | The last expression and anything printed by `log(...)` |
 
-Under `codex` nothing raises, and the program reads the result:
+For native MCP tools, `codex` keeps all content blocks and any
+`structuredContent`. `claude_code` uses the structured value when available.
 
-```python
-said = await mcp__orders__quote(weight=2.5)
-print(said["isError"], said["content"][0]["text"])
-bad = await mcp__orders__quote(weight=2.5, service="air")
-print(bad["isError"], bad["content"][0]["text"].splitlines()[-1])
+For example, add `code_mode: claude_code` at the top level of
+`workspace.yaml` before creating the workspace to work directly with
+the price from `orders quote`.
+
+<CodeGroup>
+```python Python
+quote = await mcp__orders__quote(weight=2.5)
+print(quote["price"])
 ```
-
-```text
-False {"service": "standard", "price": 12.5}
-True KeyError: air
+```javascript JavaScript
+const quote = await mcp__orders__quote({ weight: 2.5 })
+quote.price
 ```
-
-Under `claude_code` a call is the value itself, and a failure is an
-exception to catch:
-
-<Tabs>
-  <Tab title="Python" icon="/images/python-logo.svg">
-    ```python
-    said = await mcp__orders__quote(weight=2.5)
-    print(said["price"])
-    try:
-        await mcp__orders__quote(weight=1, service="air")
-    except RuntimeError as error:
-        print("failed:", str(error).splitlines()[-1])
-    ```
-
-    ```text
-    12.5
-    failed: KeyError: air
-    ```
-  </Tab>
-  <Tab title="JavaScript" icon="js">
-    ```javascript
-    try {
-      await tools.mcp__orders__quote({ weight: 1, service: 'air' })
-    } catch (error) {
-      log(error.name, error.toolName)
-      log(error.message.split('\n').pop())
-    }
-    (await mcp__orders__quote({ weight: 2.5 })).price
-    ```
-
-    ```text
-    McpToolError mcp__orders__quote
-    KeyError: air
-    12.5
-    ```
-  </Tab>
-</Tabs>
-
-A failed call throws an `McpToolError` in JavaScript, as Claude Code throws
-one for a failed MCP tool, with the function's name in `toolName`.
+</CodeGroup>
 
 ## Keep a value for a later program
 
-A program's variables end with it. `store(key, value)` keeps a JSON value
-for a later program of the same session, and `load(key)` gives back a copy,
-or `None` (`undefined` in JavaScript) when nothing is stored under the key.
-They are Codex's helpers of the same names, offered in both runtimes under
-either code mode, and a program in one runtime loads what the other stored:
+Each program starts with fresh variables. `store(key, value)` saves a JSON
+copy **in the memory of the process hosting the Mirage workspace**. The
+key belongs to one Mirage session. Both the `codex` and `claude_code`
+settings use this same store. A Python program can save a result and a
+JavaScript program in that session can pick it up.
 
-```python first.py
-import json
-
-prices = {}
-for weight in (2.5, 0.4, 12):
-    said = await mcp__orders__quote(weight=weight, service="express")
-    prices[str(weight)] = json.loads(said["content"][0]["text"])["price"]
-store("prices", prices)
-print(len(prices), "prices stored")
+```python First call (Monty)
+store("prices", [10, 15])
 ```
 
-```javascript second.js
-const prices = load('prices')
-text(Object.values(prices).reduce((sum, price) => sum + price, 0))
+```javascript Next call (QuickJS, codex)
+text(load("prices").reduce((a, b) => a + b, 0))  // 25
 ```
 
-```bash
-mirage workspace tools code_execute monty -w demo < first.py
-mirage workspace tools code_execute quickjs -w demo < second.js
-```
+`load` returns a fresh copy. Store it again to save changes. A missing
+key gives `None` in Python and `undefined` in JavaScript. Closing the
+session, restarting the host or restoring a snapshot clears the values.
+For results that need to survive a restart, write a file on a persistent mount.
 
-```json
-{
-  "text": "3 prices stored\n",
-  "is_error": false
-}
-{
-  "text": "223.5\n",
-  "is_error": false
-}
-```
+Use a distinct Mirage session for each conversation that needs its own
+values. Agents sharing the default session share its keys too. A source
+literal can appear in command history, and printed results may enter the
+conversation. Keep secrets out of both.
 
-- A value is kept as JSON, so changing the copy a program loaded leaves the
-  stored one as it was, and a tuple comes back as a list. A value JSON
-  cannot hold as it is, such as a function, `NaN` or a key that is not a
-  string, is refused with a `TypeError`.
-- A session's keys and values hold at most the workspace's `max_env` bytes
-  of JSON, 2 MiB by default. Past it `store` raises `ValueError` in Python
-  and throws `RangeError` in JavaScript.
-- Each session keeps its own. Closing the session drops them, and a
-  snapshot does not keep them.
+The combined JSON keys and values have their own `max_env` limit
+(2 MiB by default). Non-JSON values raise `TypeError`. Exceeding the
+limit raises `ValueError` in Python or `RangeError` in JavaScript.
 
-## In code
+### Where the client keeps values
 
-`code_mode` (`codeMode`) is a `Workspace` option, and `session.tools` runs
-the tool in the same process:
+When an agent calls Mirage’s `code_execute`, the program uses Mirage’s
+store. A client running its own code has separate state.
 
-<Tabs>
-  <Tab title="Python" icon="/images/python-logo.svg">
-    ```python
-    from pathlib import Path
-
-    from mirage import MountMode, RAMVFS, Workspace, functions_cli
-    from mirage.runtime.python.monty import MontyRuntime
-
-    PROGRAM = """
-    import json
-    total = 0
-    for weight in (2.5, 0.4, 12):
-        said = await mcp__orders__quote(weight=weight, service="express")
-        total += json.loads(said["content"][0]["text"])["price"]
-    print(total)
-    """
-
-    ws = Workspace(
-        {"/": RAMVFS()},
-        mode=MountMode.EXEC,
-        machines={"py": MontyRuntime()},
-    )
-    ws.register_cli("orders", functions_cli(Path("orders.py").read_text()))
-    result = await ws.tools.code_execute("monty", PROGRAM)
-    print(result.text, end="")
-    ```
-  </Tab>
-  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
-    ```typescript
-    import { readFileSync } from 'node:fs'
-    import { MountMode, RAMVFS, Workspace, functionsCli } from '@struktoai/mirage-node'
-
-    const PROGRAM = `
-    import json
-    total = 0
-    for weight in (2.5, 0.4, 12):
-        said = await mcp__orders__quote(weight=weight, service="express")
-        total += json.loads(said["content"][0]["text"])["price"]
-    print(total)
-    `
-
-    const ws = new Workspace(
-      { '/': new RAMVFS() },
-      {
-        mode: MountMode.EXEC,
-        machines: { py: { provider: 'in_process', runtime: 'monty' } },
-      },
-    )
-    ws.registerCli('orders', functionsCli(readFileSync('orders.py', 'utf-8')))
-    const result = await ws.tools.codeExecute('monty', PROGRAM)
-    process.stdout.write(result.content[0]?.text ?? '')
-    ```
-  </Tab>
-</Tabs>
-
-```text
-223.5
-```
+| Where the code runs | What a later call can use |
+| --- | --- |
+| [Codex Code Mode](https://github.com/openai/codex/blob/main/codex-rs/code-mode-runtime/src/session_runtime/mod.rs) | `store("prices", [10, 15])` and `load("prices")` use the live Codex session’s in-memory map. |
+| [Claude Code’s experimental Code Mode](https://code.claude.com/docs/en/code-mode) | [Claude Code 2.1.330](https://arindamm.dev/blog/how-claude-codes-code-mode-works-4107) kept ordinary JavaScript variables in its live REPL. Anthropic does not document a `store` / `load` API or guarantee persistence on resume. |
+| Mirage via either client, an SDK or the CLI | `store` and `load` use the same Mirage session across calls and languages. There is no backing file for these keys. |
 
 ## Limits
 
-- A `js` program is JavaScript. A TypeScript type annotation is a syntax
-  error.
-- Calls inside one `node` program run one at a time, in the order made.
-  `Promise.all` over several still resolves.
-- Each call runs one process deeper than the program that made it. A call
-  past 16 levels, such as one from a functions file's function that keeps
-  calling itself, fails with `process nesting limit (16) reached`.
-- Of Codex's helpers, `text`, `exit`, `store` and `load` are offered;
-  `image`, `audio`, `generatedImage`, `notify` and `yield_control` are not.
-  Claude Code's variables that outlive a call are not either: `store` keeps
-  a value, and a file a program writes stays for the next call.
-- On Cloudflare Workers the tool offers `monty` only, since QuickJS does
-  not run there.
-- The [agent adapters](/home/agents) offer the shell and file tools, not
-  `code_execute`.
-- Each sandbox keeps its own limits: Monty is a Python subset, and neither
-  it nor QuickJS reaches the network except through a function.
+- Programs need execute permission and [Monty](/home/setup/runtime/monty)
+  for Python or [QuickJS](/home/setup/runtime/quickjs) for JavaScript.
+  Cloudflare Workers support Monty only.
+- Each `code_execute` call returns when the program finishes. For progress
+  between batches, run each batch in a separate call and use `store` and `load`.
+- Programs reach the network through installed functions. Each nested
+  command counts toward the process nesting limit of 16.

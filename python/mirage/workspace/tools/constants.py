@@ -16,3 +16,15 @@ from mirage.runtime.types import CodeRuntime
 
 # The command ``code_execute`` runs a program through on each sandbox.
 INTERPRETERS: dict[CodeRuntime, str] = {"monty": "python3", "quickjs": "node"}
+
+# Every tool, in the order the entry points list them.
+TOOL_NAMES = (
+    "shell",
+    "read",
+    "write",
+    "edit",
+    "ls",
+    "grep",
+    "glob",
+    "code_execute",
+)

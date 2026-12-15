@@ -31,9 +31,10 @@ import '../../clis/slack.ts'
 import '../../clis/trello.ts'
 import '../../clis/tvly.ts'
 import { NOOPAccessor } from '../../accessor/base.ts'
-import { SPEC as OPENAPI_SPEC } from '../../../tests/fixtures/openapi_server.ts'
+import { TOOLS, bearerConfig, servedMcp } from '../../../tests/fixtures/mcp_server.ts'
+import { SPEC as OPENAPI_SPEC, servedOpenapi } from '../../../tests/fixtures/openapi_server.ts'
 import { buildCli } from '../../commands/cli/mcp/build.ts'
-import { buildCli as openapiCliOf } from '../../commands/cli/openapi/build.ts'
+import { buildCli as openapiCliOf, openapiCli } from '../../commands/cli/openapi/build.ts'
 import { cliSpecFor, knownCliNames } from '../../commands/cli/specs.ts'
 import { buildSource } from '../../core/openapi/spec.ts'
 import { CLI, CLIHandler } from '../../commands/cli/types.ts'
@@ -42,7 +43,9 @@ import type { CommandFnResult, Context } from '../../commands/config.ts'
 import { FlagView } from '../../commands/spec/flag_view.ts'
 import { Argument, CommandSpec } from '../../commands/spec/types.ts'
 import { IOResult } from '../../io/types.ts'
+import { SessionProfile } from '../../policy/profile.ts'
 import { FunctionError } from '../../runtime/errors.ts'
+import { QuickJsRuntime } from '../../runtime/js/quickjs/runtime.ts'
 import { MontyRuntime } from '../../runtime/python/monty/index.ts'
 import type { CodeMode, ShellFn } from '../../runtime/types.ts'
 import { type JsonValue, MountMode, type PathSpec } from '../../types.ts'
@@ -147,15 +150,15 @@ function sample(schema: Readonly<Record<string, JsonValue>>): JsonValue {
 }
 
 describe('functionsOf', () => {
-  it('names a subcommand after its install and verbs, and an MCP tool as a harness does', () => {
+  it('names a CLI function after its install and verbs and keeps the MCP tool name', () => {
     expect(functionsOf(installOf('pager-eng', PAGER)).map((one) => one.name)).toEqual([
       'mcp__pager_eng__ack',
       'mcp__pager_eng__list',
       'mcp__pager_eng__raw',
     ])
     expect(functionsOf(installOf('items', ITEMS)).map((one) => one.name)).toEqual([
-      'mcp__items__add_item',
-      'mcp__items__any_of',
+      'add_item',
+      'any_of',
     ])
   })
 
@@ -314,6 +317,199 @@ describe('functionsOf', () => {
     }
   })
 
+  it('uses one registration for the shell, search and calls', async () => {
+    const [mcp, api] = await Promise.all([servedMcp(), servedOpenapi()])
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+    )
+    try {
+      const fruit = bearerConfig(mcp)
+      const catalog = { spec: api.specUrl, base_url: api.url }
+      await ws.registerMcp('fruit', fruit, { cli: 'market' })
+      ws.registerCli('catalog', await openapiCli(catalog), catalog, { mcp: true })
+      expect((await ws.shell('market list-items')).stdoutText).toBe('apple\nbanana\n')
+      const direct = ws.tools.mcp
+      const list = direct.get('list_items')
+      expect(list?.name).toBe('list_items')
+      expect(list?.definition?.annotations).toEqual({ readOnlyHint: true })
+      expect((await list?.execute({}))?.mcp?.content).toEqual([
+        { type: 'text', text: 'apple\nbanana' },
+      ])
+      const items = direct.get('mcp__catalog__list_items')
+      expect(items?.inputSchema.properties).toHaveProperty('limit')
+      const reply = await items?.execute({ limit: 3 })
+      expect(JSON.parse(reply?.content[0]?.text ?? '{}')).toMatchObject({ query: 'limit=3' })
+      const out = await ws.tools.codeExecute(
+        'monty',
+        `
+import json
+
+matches = await tool_search(query="list items")
+names = [hit["name"] for hit in matches["tools"]]
+print("mcp__catalog__list_items" in names, "list_items" in names)
+rows = await list_items()
+count = sum(len(block["text"].splitlines()) for block in rows["content"])
+reply = await mcp__catalog__list_items(limit=count)
+print(json.loads(reply["content"][0]["text"])["query"])
+`,
+      )
+      expect(out.content[0]?.text).toBe('True True\nlimit=2\n')
+      await ws.unregisterMcp('market')
+      expect(ws.tools.mcp.has('list_items')).toBe(false)
+      expect(ws.clis().has('market')).toBe(false)
+    } finally {
+      await ws.close()
+      await Promise.all([mcp.close(), api.close()])
+    }
+  }, 30_000)
+
+  it('keeps native tool metadata and results without a CLI', async () => {
+    const mcp = await servedMcp([...TOOLS, { name: 'items-echo', inputSchema: { type: 'object' } }])
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+    )
+    try {
+      await ws.registerMcp('fruit', bearerConfig(mcp))
+      expect(ws.clis().has('fruit')).toBe(false)
+      expect((await ws.shell('fruit list-items')).exitCode).toBe(127)
+      expect(mcp.started).toEqual([])
+      const direct = ws.tools.mcp
+      expect(direct.has('list_items')).toBe(true)
+      expect(direct.has('items-echo')).toBe(true)
+      expect(direct.has('mcp__fruit__list_items')).toBe(false)
+      const failed = await direct.get('fail_always')?.execute({ quiet: true })
+      expect(failed?.isError).toBe(true)
+      expect(failed?.mcp).toMatchObject({ isError: true, content: [] })
+      const out = await ws.tools.codeExecute(
+        'monty',
+        `
+hit = (await tool_search(query="list_items", limit=1))["tools"][0]
+print(hit["name"], hit["annotations"]["readOnlyHint"])
+print((await list_items())["content"][0]["text"])
+print((await tool_search(query="items-echo", limit=1))["tools"][0]["name"])
+print((await mcp__fruit__items_echo(item="pear"))["content"][0]["text"])
+failed = await fail_always(quiet=True)
+print(failed["isError"], failed["content"])
+`,
+      )
+      expect(out.content[0]?.text).toBe(
+        'list_items True\napple\nbanana\nmcp__fruit__items_echo\n{"item": "pear"}\nTrue []\n',
+      )
+      expect(mcp.started).toEqual(['fail_always', 'list_items', 'items-echo', 'fail_always'])
+      expect(() => ws.registerCli('fruit', PAGER)).toThrow('already installed')
+      await ws.unregisterMcp('fruit')
+      expect(ws.tools.mcp.has('list_items')).toBe(false)
+      expect((await direct.get('list_items')?.execute({}))?.isError).toBe(true)
+    } finally {
+      await ws.close()
+      await mcp.close()
+    }
+  }, 30_000)
+
+  it.skipIf(!process.env.MIRAGE_QUICKJS_HOME)(
+    'discovers qualified names in QuickJS while another call waits',
+    async () => {
+      const mcp = await servedMcp([
+        ...TOOLS,
+        { name: 'items-echo', inputSchema: { type: 'object' } },
+      ])
+      const ws = new Workspace(
+        { '/': new RAMVFS() },
+        { mode: MountMode.EXEC, machines: [new QuickJsRuntime()] },
+      )
+      try {
+        await ws.registerMcp('fruit', bearerConfig(mcp), { cli: 'market' })
+        const result = await ws.tools.codeExecute(
+          'quickjs',
+          `
+const [hit] = (await tools.tool_search({query: 'items-echo', limit: 1})).tools
+text(hit.name)
+text(ALL_TOOLS.find(t => t.name === hit.name).description === hit.description)
+const blocked = tools.mcp__fruit__wait_forever()
+const batch = Promise.all([
+  tools.mcp__fruit__list_items(),
+  tools[hit.name]({item: 'pear'}),
+])
+const [items, echo] = await Promise.race([blocked, batch])
+store('items', items.content[0].text)
+text(JSON.parse(echo.content[0].text).item)
+exit()
+`,
+          AbortSignal.timeout(15_000),
+        )
+        expect(result.content[0]?.text).toBe('mcp__fruit__items_echo\ntrue\npear\n')
+        expect([...mcp.started].sort()).toEqual(['items-echo', 'list_items', 'wait_forever'])
+        const loaded = await ws.tools.codeExecute('quickjs', "text(load('items'))")
+        expect(loaded.content[0]?.text).toBe('apple\nbanana\n')
+      } finally {
+        await ws.close()
+        await mcp.close()
+      }
+    },
+    30_000,
+  )
+
+  it('keeps a denied native server out of search and rejects direct program calls', async () => {
+    const mcp = await servedMcp()
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+    )
+    try {
+      await ws.registerMcp('fruit', bearerConfig(mcp))
+      const session = await ws.session('restricted', {
+        profile: SessionProfile({ commands: { fruit: 'deny' } }),
+      })
+      expect(session.tools.mcp.has('list_items')).toBe(false)
+      const out = await session.tools.codeExecute(
+        'monty',
+        'print((await tool_search(query="list_items"))["tools"])',
+      )
+      expect(out.content[0]?.text).toBe('[]\n')
+      const denied = await session.tools.codeExecute('monty', 'await list_items()')
+      expect(denied.isError).toBe(true)
+      expect(denied.content[0]?.text).toContain('NameError')
+      expect(mcp.started).toEqual([])
+    } finally {
+      await ws.close()
+      await mcp.close()
+    }
+  }, 30_000)
+
+  it('keeps duplicate names distinct across code and direct MCP', async () => {
+    const [east, west] = await Promise.all([servedMcp(), servedMcp()])
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+    )
+    try {
+      await ws.registerMcp('east', bearerConfig(east), { codeMode: false })
+      await ws.registerMcp('west', bearerConfig(west), { mcp: false })
+      const direct = ws.tools.mcp
+      expect(direct.has('list_items')).toBe(false)
+      expect(direct.has('mcp__west__list_items')).toBe(false)
+      expect(await direct.get('mcp__east__list_items')?.execute({})).toMatchObject({
+        mcp: { content: [{ type: 'text', text: 'apple\nbanana' }] },
+      })
+      const out = await ws.tools.codeExecute(
+        'monty',
+        `
+hits = (await tool_search(query="list_items"))["tools"]
+print([hit["name"] for hit in hits])
+print((await mcp__west__list_items())["content"][0]["text"])
+`,
+      )
+      expect(out.content[0]?.text).toBe("['mcp__west__list_items']\napple\nbanana\n")
+      expect(east.started).toEqual(['list_items'])
+      expect(west.started).toEqual(['list_items'])
+    } finally {
+      await ws.close()
+      await Promise.all([east.close(), west.close()])
+    }
+  }, 30_000)
+
   it('names an OpenAPI operation as a function of its own', () => {
     const functions = functionsOf(installOf('items', openapiCliOf(buildSource(OPENAPI_SPEC))))
     expect(functions.map((one) => [one.name, one.words])).toEqual([
@@ -370,6 +566,15 @@ describe('functionsOf', () => {
     )
     expect([...table.keys()]).toEqual(['mcp__pa_ger__ack', 'mcp__pa_ger__list', 'mcp__pa_ger__raw'])
     expect(table.get('mcp__pa_ger__ack')?.words).toEqual(['pa-ger', 'ack'])
+    const aliases = new Map([
+      ['pa_ger', installOf('pa_ger', PAGER)],
+      ['pa-ger', { ...installOf('pa-ger', PAGER), codeMode: false, mcp: true }],
+    ])
+    expect(installedFunctions(aliases, 'code').size).toBe(0)
+    expect(installedFunctions(aliases, 'mcp').get('mcp__pa_ger__ack')?.words).toEqual([
+      'pa-ger',
+      'ack',
+    ])
   })
 
   it('repeats the install name for a CLI with no subcommands', () => {

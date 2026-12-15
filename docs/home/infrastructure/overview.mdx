@@ -168,7 +168,7 @@ argument, as each store's page shows.
 
     async def main():
         # resolve_secrets fetches credential pointers, such as `from: env`.
-        # build_source_clis connects any `cli: mcp` entries.
+        # Discover MCP servers and load OpenAPI operations.
         config = await resolve_secrets(load_config("workspace.yaml"))
         ws = Workspace(**config.to_workspace_kwargs(source_clis=await build_source_clis(config)))
 

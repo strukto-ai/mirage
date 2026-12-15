@@ -40,6 +40,7 @@ import { configuredWalkBound, walkBound } from '../../../policy/builtin/output_c
 import type { FindExpr } from '../../../rs/find.ts'
 import type { Runtime } from '../../../runtime/base.ts'
 import { boundFunctions } from '../../cli/functions.ts'
+import { CODE_MODE_RUNTIME, isCodeModeRuntime } from '../../../runtime/mixin.ts'
 import { StoredValues } from '../../../runtime/stored.ts'
 import type { DispatchFn, RouteDecision, ShellFn } from '../../../runtime/types.ts'
 import { WorkspaceRuntime } from '../../../runtime/workspace.ts'
@@ -113,16 +114,17 @@ export function callShell(
   session: SessionState,
   signal: AbortSignal | undefined,
 ): ShellFn {
-  return (line: string, stdin: ByteSource | null = null) => {
+  return (line: string, stdin: ByteSource | null = null, child?: AbortSignal) => {
     if (session.processDepth >= PROCESS_DEPTH_LIMIT) {
       const said = `process nesting limit (${String(PROCESS_DEPTH_LIMIT)}) reached\n`
       return Promise.resolve(new IOResult({ exitCode: 1, stderr: encodeText(said) }))
     }
+    const stop = mergeSignals(signal, child)
     return executeFn(line, {
       sessionId: session.sessionId,
       session: session.fork({ processDepth: session.processDepth + 1 }),
       stdin,
-      ...(signal !== undefined ? { signal } : {}),
+      ...(stop !== undefined ? { signal: stop } : {}),
     })
   }
 }
@@ -402,13 +404,12 @@ export async function runOnMount(
             ? { bound: lineRuntime, settle: () => registry.settle(lineRuntime) }
             : {}),
           ...(lineRuntime !== undefined && ctx.executeFn !== undefined
-            ? {
-                functions: boundFunctions(
-                  registry.clis.items(),
-                  callShell(ctx.executeFn, session, signal),
-                  registry.codeMode,
-                ),
-              }
+            ? boundFunctions(
+                registry,
+                session,
+                callShell(ctx.executeFn, session, signal),
+                isCodeModeRuntime(lineRuntime) && lineRuntime[CODE_MODE_RUNTIME] === 'monty',
+              )
             : {}),
           codeMode: registry.codeMode,
           stored,

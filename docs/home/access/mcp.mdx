@@ -11,10 +11,10 @@ Every workspace on the Mirage server is an [MCP](https://modelcontextprotocol.io
 http://127.0.0.1:8765/v1/workspaces/{id}/mcp
 ```
 
-An agent connected to it gets a shell and six file tools over the workspace's
-files, and [`code_execute`](#code_execute) when the workspace runs Python on
-Monty or JavaScript on QuickJS. To run another MCP server's tools as
-commands inside the workspace, see [MCP to CLI](/home/setup/cli/mcp).
+An agent gets a shell and six file tools. Register [another MCP server](#individual-tools)
+to offer its tools through the same connection. If the session can run Python
+on Monty or JavaScript on QuickJS, the agent also gets [`code_execute`](#code_execute)
+to combine calls in a program.
 
 ## Connect
 
@@ -117,7 +117,7 @@ header itself; the endpoint does not start an OAuth sign-in.
 
 ## Tools
 
-Every tool answers text, with `isError` set when it fails.
+Mirage's built-in tools return text and set `isError` on failure.
 
 | Tool | Does | Read-only |
 | --- | --- | --- |
@@ -133,10 +133,50 @@ Every tool answers text, with `isError` set when it fails.
 A session sees only the tools its [session profile](/home/policy/explain#which-tools-the-agent-gets)
 allows: `shell` needs a command its `commands` lets run, `ls` and `grep` need
 those commands, and `write` and `edit` need a mount the session may write.
-`code_execute` needs `python3` on Monty or `node` on QuickJS, the
-[sandboxes](/home/setup/cli/code-mode#the-code_execute-tool) that hand a
-program the functions, and a profile that lets that command run. A tool it
-does not see answers `not found`.
+`code_execute` requires execute permission and an available
+[sandbox](/home/setup/cli/code-mode#the-code_execute-tool). The session must
+be able to run `python3` on Monty or `node` on QuickJS. A tool outside the
+list answers `not found`.
+
+### Individual tools
+
+Add an upstream server to `workspace.yaml`. Replace the example URL with
+your server's MCP endpoint.
+
+```yaml
+mcp_servers:
+  travel:
+    url: https://travel.example.com/mcp
+    cli: trip         # Optional shell command
+    mcp: true         # Default
+    code_mode: true   # Default
+```
+
+Call `search_flights` directly over MCP or use `tools.mcp__travel__search_flights`
+in [Codex JavaScript](/home/setup/cli/code-mode). Mirage preserves
+the tool's schemas, annotations and structured results. A name collision
+can add a server prefix. The optional [shell command](/home/setup/cli/mcp)
+makes the same tool available as `trip search-flights`.
+
+Set `mcp: false` to hide the individual tools from MCP clients or
+`code_mode: false` to exclude them from programs and `tool_search`.
+These settings apply to both `mirage mcp -w demo` and HTTP.
+Calling a tool directly requires no code sandbox.
+
+### Individual CLI tools
+
+Entries under `clis` default to `code_mode: true` and `mcp: false`.
+Set `mcp: true` on a CLI, OpenAPI spec or [functions file](/home/setup/cli/new#function-files)
+to offer its operations individually.
+
+```yaml
+clis:
+  orders: {functions: ./orders.py, machine: in_process, mcp: true}
+```
+
+With the [example functions file](/home/setup/cli/code-mode#try-it),
+`orders quote --weight 2` becomes `mcp__orders__quote` with input
+`{"weight": 2}`. The same name and arguments work in a program.
 
 ### shell
 
@@ -242,17 +282,16 @@ names the limit.
 
 ### code_execute
 
-Runs a program and answers what it prints. Inside the program every command
-installed in the workspace is a function, so one call can loop over results
-and return only what matters. The tool's description lists those functions.
-[Code mode](/home/setup/cli/code-mode) covers their names, what a call
-returns and a full example.
+Run Python or JavaScript in the session. Programs can [find tools](/home/setup/cli/code-mode#find-tools-inside-a-program)
+with `tool_search`, call MCP tools and CLI operations, and keep intermediate
+results [in the Mirage session’s memory](/home/setup/cli/code-mode#keep-a-value-for-a-later-program)
+with `store` and `load`. Clients using the same session share its keys.
 
-<ParamField body="runtime" type="string" required>The sandbox the program runs on: `monty` runs Python, `quickjs` runs JavaScript. One that no machine of the workspace runs is refused.</ParamField>
-<ParamField body="code" type="string" required>The program.</ParamField>
+<ParamField body="code" type="string" required>The program. If the session offers one language, this is the only field.</ParamField>
+<ParamField body="runtime" type="string">Required when both languages are available. Choose `monty` for Python or `quickjs` for JavaScript.</ParamField>
 
-With the `orders` CLI of that page installed, this program makes three
-calls and answers one line:
+This program calls the [`orders` CLI](#individual-cli-tools) three times
+and prints one line.
 
 ```python
 import json
@@ -308,6 +347,6 @@ take `explain: true`, which reports what the call would do without running it; s
 
 Calls run in the workspace's default session. To use another, add
 `?session_id=<id>` to the URL, or `-s <id>` to `mirage mcp`. The session's
-[session profile](/home/configuration/session) applies as it does to a shell line: a path
-hidden from `cat` is hidden from `read`. Command rules apply only to `shell`,
-`ls` and `grep`.
+[session profile](/home/configuration/session) applies to discovery and calls.
+A path hidden from `cat` is hidden from `read`. A denied operation is also
+unavailable through MCP and code mode.

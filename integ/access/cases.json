@@ -170,6 +170,8 @@
    "setup": ["printf '3\\n4\\n' > /numbers.txt"],
    "cases": [
     {"id": "runs_a_program", "input": {"tool": "code_execute", "arguments": {"runtime": "monty", "code": "print(1 + 1)"}}, "expect": {"text": "2\n", "is_error": false}},
+    {"id": "searches_from_the_sandbox", "input": {"tool": "code_execute", "arguments": {"code": "print((await tool_search(query='orders'))['tools'])"}}, "expect": {"text": "[]\n", "is_error": false}},
+    {"id": "uses_the_only_available_runtime", "input": {"tool": "code_execute", "arguments": {"code": "print(6 * 7)"}}, "expect": {"text": "42\n", "is_error": false}},
     {"id": "reads_a_file", "input": {"tool": "code_execute", "arguments": {"runtime": "monty", "code": "total = 0\nfor line in open('/numbers.txt'):\n    total += int(line)\nprint(total)"}}, "expect": {"text": "7\n", "is_error": false}},
     {"id": "keeps_a_file_it_writes", "input": {"tool": "code_execute", "arguments": {"runtime": "monty", "code": "open('/kept.txt', 'w').write('kept')"}}, "expect": {"text": "", "is_error": false}},
     {"id": "shell_sees_that_file", "input": {"tool": "shell", "arguments": {"command": "cat /kept.txt"}}, "expect": {"text": "kept", "is_error": false}},

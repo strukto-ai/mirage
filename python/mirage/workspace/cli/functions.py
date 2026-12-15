@@ -17,20 +17,43 @@ import json
 import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
+from typing import Literal
 
+from mirage.commands.builtin.utils.limit import guard_output
+from mirage.commands.cli import mcp
+from mirage.commands.cli.mcp.types import MCPTool
 from mirage.commands.cli.source import flag_leaf, takes_flags
 from mirage.commands.cli.types import FlagInput, FlagKind
 from mirage.commands.cli.walk import owns_argv
 from mirage.commands.spec.compile import argument_dest
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.core.render.json import compact_json_text
+from mirage.io.gateway import run_with_egress
+from mirage.io.types import IOResult
+from mirage.policy.decisions import op_question
+from mirage.policy.policies import post_command_gate, post_execute_gate
+from mirage.policy.types import (
+    Ask,
+    CommandContext,
+    CommandRead,
+    CommandResultContext,
+    ExecuteResultContext,
+    RouteContext,
+)
 from mirage.runtime.errors import FunctionError
 from mirage.runtime.types import CodeMode, FunctionCall, ShellFn
 from mirage.shell.join import shell_join
-from mirage.types import JsonValue
-from mirage.workspace.cli.types import CLIInstall
+from mirage.types import JsonValue, Producer
+from mirage.workspace.cli.discovery import catalog, search
+from mirage.workspace.cli.types import CLIInstall, MCPInstall
 from mirage.workspace.documentation.entry import entry_node, leaves
+from mirage.workspace.documentation.render import allowed
+from mirage.workspace.mount.registry import MountRegistry
+from mirage.workspace.node.admission import resolved
+from mirage.workspace.session.session import SessionState
+from mirage.workspace.tools.constants import TOOL_NAMES
+from mirage.workspace.types import ExecutionNode
 
 logger = logging.getLogger(__name__)
 
@@ -38,8 +61,7 @@ logger = logging.getLogger(__name__)
 # words as typed.
 WORDS_KEY = "args"
 
-# What every function's name opens with, as a coding harness opens an MCP
-# server's tools: ``mcp__<install>__<tool>``.
+# Prefix for generated names and disambiguated MCP tools.
 PREFIX = "mcp"
 
 _WORDS_SCHEMA: dict[str, JsonValue] = {
@@ -91,6 +113,25 @@ class CLIFunction:
     input_schema: Mapping[str, JsonValue]
     lower: Callable[[Mapping[str, JsonValue]], list[str]]
     opening: Callable[[Mapping[str, JsonValue]], list[str]] | None = None
+
+    tool: MCPTool | None = None
+
+    @property
+    def definition(self) -> dict[str, JsonValue] | None:
+        """Preserve the provider's original tool metadata through discovery."""
+        if self.tool is None:
+            return None
+        return {
+            **(
+                self.tool.definition
+                or {
+                    "description": self.description,
+                    "inputSchema": dict(self.input_schema),
+                    "annotations": dict(self.tool.annotations),
+                }
+            ),
+            "name": self.name,
+        }
 
     def line(self, arguments: Mapping[str, JsonValue]) -> str:
         """The shell line a call with ``arguments`` runs.
@@ -482,31 +523,37 @@ def _sourced(
     return CLIFunction(name, words, description, schema, lower)
 
 
-def functions_of(install: CLIInstall) -> list[CLIFunction]:
-    """Every subcommand of an installed CLI as a function.
-
-    Each is ``mcp__<install>__<tool>``, the name a coding harness gives
-    an MCP server's tool: an MCP server's tool, an OpenAPI operation and
-    a script's function keep their own name and take their own arguments
-    object; a subcommand of any other CLI is its verbs joined by ``_``
-    (``mcp__gh__pr_list``), and a CLI with no subcommands repeats its
-    install's name (``mcp__pdftotext__pdftotext``). A subcommand whose
-    arguments properties cannot state (``takes_properties``) takes its
-    words as typed, under ``args``.
+def functions_of(install: CLIInstall | MCPInstall) -> list[CLIFunction]:
+    """The native tools or generated functions of one registration.
 
     Args:
-        install (CLIInstall): the installed CLI.
+        install (CLIInstall | MCPInstall): the installed source.
     """
-    cli = install.cli
     head = install.name
-    if cli.mcp is not None:
+    if isinstance(install, MCPInstall):
         return [
-            _sourced(
-                identifier(PREFIX, head, tool.name),
-                (head, tool.name.replace("_", "-")),
+            CLIFunction(
+                tool.name,
+                (head, tool.name),
                 tool.description,
                 tool.input_schema,
-                cli.mcp.flags and takes_flags(tool.input_schema),
+                json_words,
+                tool=tool,
+            )
+            for tool in install.source.tools
+        ]
+    cli = install.cli
+    if cli.mcp is not None:
+        return [
+            replace(
+                _sourced(
+                    tool.name,
+                    (head, tool.name.replace("_", "-")),
+                    tool.description,
+                    tool.input_schema,
+                    cli.mcp.flags and takes_flags(tool.input_schema),
+                ),
+                tool=tool,
             )
             for tool in cli.mcp.tools
         ]
@@ -563,27 +610,112 @@ def _parents_of(root: CommandSpec, path: tuple[str, ...]) -> list[CommandSpec]:
 
 
 def installed_functions(
-    installs: Mapping[str, CLIInstall],
+    installs: Mapping[str, CLIInstall | MCPInstall],
+    target: Literal["code", "mcp", "codex"] = "code",
 ) -> dict[str, CLIFunction]:
-    """Every function the installed CLIs give a program, by name, in the
-    order of their installs' names. Of two that would share a name the
-    first stands.
+    """The operations available to programs or individual MCP clients.
+
+    Resolve name collisions before filtering. An alias must never call
+    different operations in a program and over MCP.
 
     Args:
-        installs (Mapping[str, CLIInstall]): the workspace's installs.
+        installs (Mapping[str, CLIInstall | MCPInstall]): workspace registrations.
+        target (Literal["code", "mcp", "codex"]): the interface to expose.
     """
     table: dict[str, CLIFunction] = {}
-    for _, install in sorted(installs.items()):
-        for function in functions_of(install):
-            if function.name in table:
-                logger.debug(
-                    "function %s of %s is taken by another install",
-                    function.name,
-                    install.name,
-                )
-                continue
-            table[function.name] = function
+    taken = {
+        *TOOL_NAMES,
+        "tool_search",
+        "store",
+        "load",
+        "text",
+        "exit",
+        "log",
+        "tools",
+    }
+    operations = [
+        (install, fn)
+        for _, install in sorted(installs.items())
+        for fn in functions_of(install)
+    ]
+    seen: set[str] = set()
+    for _, fn in operations:
+        if target == "codex" and fn.tool is not None:
+            continue
+        if fn.name in seen:
+            taken.add(fn.name)
+        seen.add(fn.name)
+    claimed: set[str] = set()
+    for install, fn in operations:
+        if fn.tool is not None and (target == "codex" or fn.name in taken):
+            source = (
+                install.source
+                if isinstance(install, MCPInstall)
+                else install.cli.mcp
+            )
+            server = source.server if target == "codex" and source else None
+            fn = _qualified(fn, seen, server)
+            seen.add(fn.name)
+        if fn.name in claimed:
+            logger.debug(
+                "function %s of %s is already registered",
+                fn.name,
+                install.name,
+            )
+            continue
+        claimed.add(fn.name)
+        enabled = install.mcp if target == "mcp" else install.code_mode
+        if enabled:
+            table[fn.name] = fn
     return table
+
+
+_PYTHON_RESERVED = frozenset(
+    (
+        "False None True and as assert async await break class continue def del "
+        "elif else except finally for from global if import in is lambda nonlocal "
+        "not or pass raise return try while with yield abs all any ascii bin bool "
+        "breakpoint bytearray bytes callable chr classmethod compile complex "
+        "delattr dict dir divmod enumerate eval exec filter float format "
+        "frozenset getattr globals hasattr hash help hex id input int isinstance "
+        "issubclass iter len list locals map max memoryview min next object oct "
+        "open ord pow print property range repr reversed round set setattr slice "
+        "sorted staticmethod str sum super tuple type vars zip __import__ "
+    ).split()
+)
+
+
+def _qualified(
+    fn: CLIFunction, taken: set[str], server: str | None = None
+) -> CLIFunction:
+    base = identifier(
+        PREFIX, server if server is not None else fn.words[0], fn.name
+    )
+    name, index = base, 1
+    while name in taken:
+        index += 1
+        name = f"{base}__{index}"
+    return replace(fn, name=name)
+
+
+def python_functions(
+    functions: Mapping[str, CLIFunction],
+) -> dict[str, CLIFunction]:
+    """Give tools that shadow builtins or lack a Python identifier a callable name.
+
+    Args:
+        functions (Mapping[str, CLIFunction]): the visible catalog.
+    """
+    taken = set(functions)
+    result = {}
+    for fn in functions.values():
+        if fn.tool is not None and (
+            fn.name in _PYTHON_RESERVED or identifier(fn.name) != fn.name
+        ):
+            fn = _qualified(fn, taken)
+            taken.add(fn.name)
+        result[fn.name] = fn
+    return result
 
 
 def _parsed(text: str) -> JsonValue:
@@ -632,21 +764,7 @@ async def call_function(
     Raises:
         FunctionError: the call failed, under ``claude_code``.
     """
-    try:
-        line = function.line(arguments)
-    except ValueError as error:
-        said = f"{' '.join(function.words)}: {error}"
-        return _answer(function, said, True, mode)
-    io = await shell(line)
-    failed = io.exit_code != 0
-    out, err = await io.stdout_str(), await io.stderr_str()
-    return _answer(function, (err or out) if failed else out, failed, mode)
-
-
-def _answer(
-    function: CLIFunction, said: str, failed: bool, mode: CodeMode
-) -> JsonValue:
-    text = said.removesuffix("\n")
+    text, failed = await invoke_function(function, arguments, shell)
     if mode == "codex":
         return {
             "content": [{"type": "text", "text": text}],
@@ -657,29 +775,333 @@ def _answer(
     return _parsed(text)
 
 
-def bound_functions(
-    installs: Mapping[str, CLIInstall], shell: ShellFn, mode: CodeMode
-) -> dict[str, FunctionCall]:
-    """The calls a program may make, by function name, each bound to the
-    session's shell and the workspace's mode.
+async def invoke_function(
+    function: CLIFunction,
+    arguments: Mapping[str, JsonValue],
+    shell: Callable[[str], Awaitable[IOResult]],
+) -> tuple[str, bool]:
+    """Run one operation and return its text and failure flag.
 
     Args:
-        installs (Mapping[str, CLIInstall]): the workspace's installs.
-        shell (ShellFn): runs a line in the calling session.
-        mode (CodeMode): whose answer each call gives.
+        function (CLIFunction): the installed operation.
+        arguments (Mapping[str, JsonValue]): the call's input.
+        shell (Callable): the caller's session or a program's child.
+    """
+    try:
+        line = function.line(arguments)
+    except ValueError as error:
+        said = f"{' '.join(function.words)}: {error}"
+        return said, True
+    io = await shell(line)
+    out, err = await io.stdout_str(), await io.stderr_str()
+    failed = io.exit_code != 0
+    return ((err or out) if failed else out).removesuffix("\n"), failed
+
+
+def mcp_text(result: Mapping[str, JsonValue]) -> str:
+    """Render a text preview for clients that only consume text.
+
+    Args:
+        result (Mapping[str, JsonValue]): the upstream MCP response.
+    """
+    content = result.get("content")
+    parts = (
+        [
+            value
+            for item in content
+            if isinstance(item, dict)
+            and item.get("type") == "text"
+            and isinstance(value := item.get("text"), str)
+        ]
+        if isinstance(content, list)
+        else []
+    )
+    if not parts and "structuredContent" in result:
+        return compact_json_text(result["structuredContent"])
+    return "\n".join(parts).removesuffix("\n")
+
+
+def _failure(message: str) -> dict[str, JsonValue]:
+    return {"content": [{"type": "text", "text": message}], "isError": True}
+
+
+async def call_mcp(
+    registry: MountRegistry,
+    session: SessionState,
+    function: CLIFunction,
+    arguments: Mapping[str, JsonValue],
+) -> dict[str, JsonValue]:
+    """Call the original tool without parsing its arguments as CLI options.
+
+    Args:
+        registry (MountRegistry): workspace registrations and policies.
+        session (SessionState): the caller.
+        function (CLIFunction): tool from the visible catalog.
+        arguments (Mapping[str, JsonValue]): native MCP arguments.
+    """
+    name, tool = function.words[0], function.tool
+    install = registry.clis.registration(name)
+    if install is None or tool is None:
+        return _failure(f"{function.name}: tool unavailable")
+    source = (
+        install.source if isinstance(install, MCPInstall) else install.cli.mcp
+    )
+    accessor = install.accessor
+    if (
+        source is None
+        or not any(item is tool for item in source.tools)
+        or not isinstance(accessor, mcp.MCPAccessor)
+    ):
+        return _failure(f"{function.name}: tool unavailable")
+    denied = _failure(f"{function.name}: Permission denied")
+    if not allowed(session, registry, session.cwd, function.words, node=True):
+        return denied
+    release = install.activity.acquire()
+    try:
+        policies = registry.policies
+        sid = session.session_id
+        views = policies.views
+        view, vfs, caller = (views(sid, session) if views else None) or (
+            None,
+            None,
+            None,
+        )
+        tokens = (*function.words, compact_json_text(dict(arguments)))
+        line = shell_join(tokens)
+        ctx = CommandContext(
+            command=name,
+            paths=(),
+            argv=tokens[1:],
+            cwd=session.cwd,
+            line=line,
+            session_id=sid,
+            tokens=tokens,
+            program=function.words,
+            read=CommandRead(function.words, operands=tokens[-1:]),
+            write=tool.annotations.get("readOnlyHint") is not True,
+            session=view,
+            vfs=vfs,
+            caller=caller,
+        )
+        if (
+            await resolved(
+                ctx, await policies.pre_command(ctx), registry, None, None
+            )
+            is not None
+        ):
+            return denied
+        route = RouteContext(line, (ctx,), sid, view, vfs, caller)
+        action, _ = await policies.pre_execute(route, placed=True)
+        if isinstance(action, Ask):
+            if (
+                await registry.decisions.resolve(*op_question(route, action))
+                is not None
+            ):
+                return denied
+        elif action is not None:
+            return denied
+        try:
+            answer = await run_with_egress(
+                registry.network_of(session.network),
+                policies,
+                accessor.call_tool(tool.name, dict(arguments)),
+                sid,
+            )
+        except Exception as error:
+            logger.debug("MCP call failed: %s", type(error).__name__)
+            return _failure(f"{function.name}: MCP call failed")
+        finally:
+            if ctx.write:
+                await registry.drop_caches(accessor)
+        result = answer.model_dump(
+            mode="json", by_alias=True, exclude_unset=True
+        )
+        code = int(result.get("isError") is True)
+        error_text = mcp_text(result) if code else ""
+        if (
+            await post_command_gate(
+                policies,
+                CommandResultContext(
+                    **{f.name: getattr(ctx, f.name) for f in fields(ctx)},
+                    exit_code=code,
+                    stderr=error_text,
+                ),
+            )
+            is not None
+        ):
+            return denied
+        data = compact_json_text(result).encode()
+        refused, limit = await post_execute_gate(
+            policies,
+            ExecuteResultContext(
+                **{f.name: getattr(route, f.name) for f in fields(route)},
+                producer=Producer(command=name),
+                exit_code=code,
+                output=data,
+                results=ExecutionNode(
+                    command=line, stderr=error_text.encode(), exit_code=code
+                ).to_dict(),
+            ),
+        )
+        if refused is not None:
+            return denied
+        if limit is not None:
+            capped, _, _ = await guard_output(data, None, code, limit)
+            if capped != data:
+                return _failure(
+                    f"{function.name}: MCP result exceeds output limit"
+                )
+        return result
+    finally:
+        release()
+
+
+def visible_functions(
+    registry: MountRegistry,
+    session: SessionState,
+    functions: Mapping[str, CLIFunction],
+) -> dict[str, CLIFunction]:
+    """Filter the catalog by the same command paths as SKILL.md.
+
+    Args:
+        registry (MountRegistry): the workspace's live mounts and CLIs.
+        session (SessionState): the calling session.
+        functions (Mapping[str, CLIFunction]): installed functions.
     """
     return {
-        name: functools.partial(
-            _bound, function=function, shell=shell, mode=mode
-        )
-        for name, function in installed_functions(installs).items()
+        name: fn
+        for name, fn in functions.items()
+        if allowed(session, registry, session.cwd, fn.words, node=True)
     }
 
 
-def _bound(
+def _score(fn: CLIFunction, query: str, terms: list[str]) -> int:
+    name = fn.name.lower()
+    if name == query:
+        return 1 + 4 * len(terms)
+    name += " " + fn.words[0].lower()
+    description = fn.description.lower()
+    properties = fn.input_schema.get("properties")
+    keys = " ".join(properties).lower() if isinstance(properties, dict) else ""
+    return sum(
+        4 if term in name else 2 if term in description else int(term in keys)
+        for term in terms
+    )
+
+
+async def _tool_search(
+    registry: MountRegistry,
+    session: SessionState,
+    functions: Mapping[str, CLIFunction],
+    arguments: Mapping[str, JsonValue],
+) -> JsonValue:
+    query = arguments.get("query")
+    limit = arguments.get("limit", 8)
+    if arguments.keys() - {"query", "limit"}:
+        raise FunctionError("tool_search", "tool_search: unexpected argument")
+    if not isinstance(query, str) or len(query) > 256:
+        raise FunctionError(
+            "tool_search",
+            "tool_search: query must be a string of at most 256 characters",
+        )
+    if (
+        isinstance(limit, bool)
+        or not isinstance(limit, int)
+        or not 1 <= limit <= 20
+    ):
+        raise FunctionError(
+            "tool_search", "tool_search: limit must be an integer from 1 to 20"
+        )
+    query = query.strip().lower()
+    terms = list(
+        dict.fromkeys(re.findall(r"[^\W_]+", query.removeprefix("mcp__")))
+    )
+    ranked = [
+        (score, fn)
+        for fn in visible_functions(registry, session, functions).values()
+        if (score := _score(fn, query, terms)) or not query
+    ]
+    ranked.sort(key=lambda pair: (-pair[0], pair[1].name))
+    return {
+        "tools": [
+            fn.definition
+            or {
+                "name": fn.name,
+                "description": fn.description,
+                "inputSchema": dict(fn.input_schema),
+            }
+            for _, fn in ranked[:limit]
+        ]
+    }
+
+
+def bound_functions(
+    registry: MountRegistry,
+    session: SessionState,
+    shell: ShellFn,
+    *,
+    python: bool,
+) -> tuple[dict[str, FunctionCall], Callable[[], JsonValue] | None]:
+    """Bind calls to the shell and discovery to the session's visible catalog.
+
+    Args:
+        registry (MountRegistry): the workspace's live mounts and CLIs.
+        session (SessionState): the program's session.
+        shell (ShellFn): runs a line in the calling session.
+        python (bool): use callable Python names for native MCP tools.
+    """
+    codex = not python and registry.code_mode == "codex"
+    functions = visible_functions(
+        registry,
+        session,
+        installed_functions(
+            registry.clis.registrations(), "codex" if codex else "code"
+        ),
+    )
+    if python:
+        functions = python_functions(functions)
+    calls: dict[str, FunctionCall] = {
+        name: functools.partial(
+            _bound,
+            function=function,
+            shell=shell,
+            registry=registry,
+            session=session,
+        )
+        for name, function in functions.items()
+    }
+    if codex:
+
+        def visible() -> dict[str, CLIFunction]:
+            return visible_functions(registry, session, functions)
+
+        async def find(arguments: Mapping[str, JsonValue]) -> JsonValue:
+            return search(visible(), arguments)
+
+        calls["tool_search"] = find
+        return calls, lambda: catalog(visible())
+    calls["tool_search"] = functools.partial(
+        _tool_search, registry, session, functions
+    )
+    return calls, None
+
+
+async def _bound(
     arguments: Mapping[str, JsonValue],
     function: CLIFunction,
     shell: ShellFn,
-    mode: CodeMode,
-) -> Awaitable[JsonValue]:
-    return call_function(function, arguments, shell, mode)
+    registry: MountRegistry,
+    session: SessionState,
+) -> JsonValue:
+    if function.tool is None:
+        return await call_function(
+            function, arguments, shell, registry.code_mode
+        )
+    result = await call_mcp(registry, session, function, arguments)
+    if registry.code_mode == "codex":
+        return {"isError": False, **result}
+    if result.get("isError") is True:
+        raise FunctionError(function.name, mcp_text(result))
+    if "structuredContent" in result:
+        return result["structuredContent"]
+    return _parsed(mcp_text(result))

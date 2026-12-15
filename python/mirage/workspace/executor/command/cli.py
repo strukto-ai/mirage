@@ -223,24 +223,6 @@ class CLIContext:
     ids: IdSource = field(default_factory=SystemIdSource)
 
 
-def reaches_service(spec: CLI) -> bool:
-    """Whether this CLI reaches a service past the dispatcher.
-
-    Its write verbs then go past the dispatcher's per-path invalidation,
-    so the mounts its client may reach drop their caches after one
-    (``MountRegistry.drop_caches``). A configured CLI can declare that
-    it writes exclusively through the session VFS, where the dispatcher
-    enforces path policy and invalidates the affected mount itself.
-    Account and script CLIs may also write to a service directly.
-
-    Args:
-        spec (CLI): the installed root.
-    """
-    return spec.script is not None or (
-        spec.config_model is not None and not spec.vfs_only
-    )
-
-
 async def handle_cli(
     install: CLIInstall,
     parts: list[str | PathSpec],

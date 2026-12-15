@@ -293,24 +293,24 @@ def glob_cmd(
 
 
 def code_execute_cmd(
-    runtime: str = typer.Argument(
-        ...,
-        help="The sandbox it runs on: monty (Python) or quickjs (JavaScript).",
+    runtime: str | None = typer.Argument(
+        None,
+        help=(
+            "Choose monty (Python) or quickjs (JavaScript) when both "
+            "are available."
+        ),
     ),
     workspace_id: str | None = WORKSPACE,
     session_id: str | None = SESSION,
     code: str | None = typer.Option(
-        None, "--code", help="The program; stdin when absent."
+        None, "--code", help="Program text. Reads stdin if omitted."
     ),
 ) -> None:
     """Run a program and read what it prints."""
-    text = code if code is not None else sys.stdin.read()
-    call_tool(
-        workspace_id,
-        session_id,
-        "code_execute",
-        {"runtime": runtime, "code": text},
-    )
+    arguments = {"code": code if code is not None else sys.stdin.read()}
+    if runtime is not None:
+        arguments["runtime"] = runtime
+    call_tool(workspace_id, session_id, "code_execute", arguments)
 
 
 def shell_cmd(

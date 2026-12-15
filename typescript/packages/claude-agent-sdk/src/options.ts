@@ -36,6 +36,7 @@ export async function buildOptions(
   workspace: Workspace,
   opts: BuildOptionsOptions = {},
 ): Promise<Options> {
+  await workspace.ensureSessionsLoaded()
   return {
     mcpServers: {
       mirage: MirageServer(

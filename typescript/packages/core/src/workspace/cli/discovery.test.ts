@@ -1,0 +1,95 @@
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import { expect, it } from 'vitest'
+import { FunctionError } from '../../runtime/errors.ts'
+import type { JsonValue } from '../../types.ts'
+import { declaration } from './declarations.ts'
+import { catalog, search } from './discovery.ts'
+import { CLIFunction, jsonWords } from './functions.ts'
+
+function order(verb: string, schema: Record<string, JsonValue> = { type: 'object' }): CLIFunction {
+  return new CLIFunction(
+    `mcp__orders__${verb}`,
+    ['orders', verb],
+    'Manage a shipment.',
+    schema,
+    jsonWords,
+  )
+}
+
+it('searches nested argument docs and returns catalog entries', () => {
+  const quote = order('quote', {
+    type: 'object',
+    properties: {
+      packages: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            weight: { type: 'number', description: 'Used to calculate freight.' },
+          },
+        },
+      },
+    },
+  })
+  const cancel = order('cancel')
+  const functions = new Map([quote, cancel].map((fn) => [fn.name, fn]))
+  const expected = [cancel, quote].map((fn) => ({ name: fn.name, description: declaration(fn) }))
+  const entries = catalog(functions)
+  expect(entries.slice(0, -1)).toEqual(expected)
+  const helper = entries.at(-1)
+  if (!helper || typeof helper !== 'object' || Array.isArray(helper))
+    throw new Error('Missing tool_search declaration')
+  expect(Object.keys(helper).sort()).toEqual(['description', 'name'])
+  expect(helper.name).toBe('tool_search')
+  expect(helper.description).toContain('tool_search(args:')
+  for (const query of ['FREIGHT', 'weight', 'orders freight']) {
+    expect(search(functions, { query, limit: 1 })).toEqual({ tools: [expected[1]] })
+  }
+})
+
+it('resolves an exact name without returning siblings from the same server', () => {
+  const quote = order('quote')
+  const cancel = order('cancel')
+  const functions = new Map([quote, cancel].map((fn) => [fn.name, fn]))
+  expect(search(functions, { query: quote.name })).toEqual({
+    tools: [{ name: quote.name, description: declaration(quote) }],
+  })
+  expect(search(functions, { query: 'mcp__orders__missing' })).toEqual({ tools: [] })
+  expect(search(new Map(), { query: 'shipment' })).toEqual({ tools: [] })
+})
+
+it('defaults to eight matches and can return more than twenty', () => {
+  const tools = Array.from({ length: 25 }, (_, i) => order(`op${String(24 - i).padStart(2, '0')}`))
+  const functions = new Map(tools.map((fn) => [fn.name, fn]))
+  const entries = catalog(functions)
+  expect(entries).toHaveLength(26)
+  expect(search(functions, { query: 'shipment' })).toEqual({ tools: entries.slice(0, 8) })
+  expect(search(functions, { query: 'shipment', limit: 25 })).toEqual({
+    tools: entries.slice(0, -1),
+  })
+})
+
+it.each<[Record<string, JsonValue>, string]>([
+  [{}, 'query must not be empty'],
+  [{ query: 1 }, 'query must not be empty'],
+  [{ query: '  ' }, 'query must not be empty'],
+  [{ query: 'a', limit: true }, 'limit must be greater than zero'],
+  [{ query: 'a', limit: 1.5 }, 'limit must be greater than zero'],
+  [{ query: 'a', limit: 0 }, 'limit must be greater than zero'],
+  [{ query: 'a', extra: true }, 'unexpected argument'],
+])('rejects invalid search arguments %j', (args, message) => {
+  expect(() => search(new Map(), args)).toThrow(new FunctionError('tool_search', message))
+})

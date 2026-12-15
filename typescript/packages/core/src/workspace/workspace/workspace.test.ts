@@ -13,10 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
+import { bearerConfig, servedMcp } from '../../../tests/fixtures/mcp_server.ts'
 import { stdoutStr } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { setCurrentSession } from '../../context/session_context.ts'
 import { SessionProfile } from '../../policy/profile.ts'
 import { MachineHandle } from '../../machine/handle.ts'
+import { MontyRuntime } from '../../runtime/python/monty/index.ts'
 import type { RunResult } from '../../runtime/types.ts'
 import { RAMExecutionStore } from '../../execution/ram.ts'
 import type { Process } from '../../execution/process/types.ts'
@@ -271,6 +273,118 @@ describe('session tools', () => {
     return ws
   }
 
+  it('limits individual native MCP tools under a profile', async () => {
+    const server = await servedMcp()
+    const ws = new Workspace({ '/': new RAMVFS() })
+    try {
+      await ws.registerMcp('fruit', bearerConfig(server))
+      const agent = await ws.session('agent')
+      const saved = agent.tools.mcp.get('add_item')
+      await ws.setSessionProfile(
+        'agent',
+        SessionProfile({ commands: { fruit: { add_item: 'deny' } } }),
+      )
+      expect(agent.tools.mcp.has('add_item')).toBe(false)
+      expect(agent.cliFunctions('code').has('add_item')).toBe(false)
+      expect((await saved?.execute({ name: 'pear' }))?.isError).toBe(true)
+      const list = agent.tools.mcp.get('list_items')
+      expect((await list?.execute({}))?.content[0]?.text).toBe('apple\nbanana')
+      expect(server.started).toEqual(['list_items'])
+      expect((await agent.shell('fruit list-items')).exitCode).toBe(127)
+      expect(() =>
+        ws.createSession('mistake', {
+          profile: SessionProfile({ commands: { fruit: { operands: { add_item: 'deny' } } } }),
+        }),
+      ).toThrow(/takes a subcommand/)
+    } finally {
+      await ws.close()
+      await server.close()
+    }
+  })
+
+  it('checks existing profiles before installing a native MCP server', async () => {
+    const server = await servedMcp()
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { profiles: { reviewer: SessionProfile({ commands: { fruit: { typo: 'deny' } } }) } },
+    )
+    try {
+      await expect(ws.registerMcp('fruit', bearerConfig(server))).rejects.toThrow(
+        /no subcommand typo/,
+      )
+      expect(ws.tools.mcp.size).toBe(0)
+    } finally {
+      await ws.close()
+      await server.close()
+    }
+  })
+
+  it('prevents native MCP servers from taking builtin policy names', async () => {
+    const ws = new Workspace({ '/': new RAMVFS() }, { network: false })
+    open.push(ws)
+    await expect(ws.registerMcp('ls', { url: 'http://x/mcp' })).rejects.toThrow(
+      /MCP server name 'ls' collides/,
+    )
+    expect((await ws.shell('ls /')).exitCode).toBe(0)
+  })
+
+  it('offers code runtimes according to session execute grants', async () => {
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+    )
+    open.push(ws)
+    const reader = await ws.session('reader', { mounts: { '/': 'read' } })
+    const runner = await ws.session('runner', {
+      profile: SessionProfile({ mounts: { '/': 'read' }, paths: { show: { '/run': 'rwx' } } }),
+    })
+    const denied = await ws.session('denied', {
+      profile: SessionProfile({ commands: { python3: 'deny' } }),
+    })
+    expect(reader.codeRuntimes()).toEqual([])
+    expect(denied.codeRuntimes()).toEqual([])
+    expect(reader.tools.names()).not.toContain('code_execute')
+    expect(ws.codeRuntimes()).toEqual(['monty'])
+    expect(runner.codeRuntimes()).toEqual(['monty'])
+    expect(runner.tools.names()).toContain('code_execute')
+  })
+
+  it('excludes shadowed interpreters from code runtimes', async () => {
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+    )
+    open.push(ws)
+    const agent = await ws.session('agent')
+    await agent.shell('python3() { echo shadowed; }')
+    expect(agent.codeRuntimes()).toEqual([])
+    expect(agent.tools.names()).not.toContain('code_execute')
+    expect((await agent.tools.codeExecute('monty', 'print(1)')).isError).toBe(true)
+    expect(ws.tools.names()).toContain('code_execute')
+    await agent.shell("unset -f python3; alias python3='echo shadowed'")
+    expect(agent.codeRuntimes()).toEqual(['monty'])
+    await agent.shell('shopt -s expand_aliases')
+    expect(agent.codeRuntimes()).toEqual([])
+    await agent.shell('unalias python3')
+    expect(agent.codeRuntimes()).toEqual(['monty'])
+  })
+
+  it('narrows stored code runtimes when the session loads', async () => {
+    const sessionStore = new RAMNamespaceStore()
+    const first = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.EXEC, sessionStore })
+    const second = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()], sessionStore },
+    )
+    open.push(first, second)
+    await first.session('reader', { mounts: { '/': 'read' } })
+    await first.flushSessions()
+    const reader = new Session(second, 'reader')
+    expect(reader.codeRuntimes()).toEqual(['monty'])
+    expect(await reader.tools.offered()).not.toContain('code_execute')
+    expect(reader.codeRuntimes()).toEqual([])
+  })
+
   it('has one table per session that every caller shares', async () => {
     const ws = await plain()
     const agent = await ws.session('agent')
@@ -342,6 +456,22 @@ describe('session tools', () => {
       content: 'two\n',
     })
     expect(written.isError, written.content[0]?.text).toBeUndefined()
+  })
+
+  it('drops previous code values when restoring a session', async () => {
+    const source = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.EXEC })
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+    )
+    open.push(source, ws)
+    await source.session('agent')
+    const agent = await ws.session('agent')
+    const kept = await agent.tools.codeExecute('monty', "store('rows', [1])")
+    expect(kept.isError, kept.content[0]?.text).toBeUndefined()
+    await applyStateDict(ws, await toStateDict(source))
+    const read = await agent.tools.codeExecute('monty', "print(load('rows'))")
+    expect(read.content[0]?.text).toBe('None\n')
   })
 
   it('starts a restored session with no read history', async () => {

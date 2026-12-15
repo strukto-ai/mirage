@@ -1,82 +1,91 @@
 ---
-title: "MCP to CLI: Turn a Remote MCP Server into a CLI"
+title: "Connect an MCP Server"
 sidebarTitle: "From MCP"
-description: "Turn a remote MCP server into a CLI your AI agent runs from bash. Each tool becomes a subcommand with its own --help and one flag per argument."
+description: "Call a remote MCP server’s tools directly, from Code Mode or with an optional shell command."
 icon: /images/mcp-icon.svg
 ---
 
-An MCP server's tools become one CLI: each tool is a subcommand that takes one
-flag per argument. To connect an agent to Mirage itself over MCP instead, see
-[Mirage as an MCP server](/home/access/mcp).
-
-Mirage connects to the server's streamable-HTTP URL and sends one fixed header
-to authenticate. An MCP server that runs as a local program (stdio), or that
-needs each user to sign in, stays in the agent's own MCP settings, where
-Mirage's profiles, network rules and command logs do not cover it.
+Add the server under `mcp_servers`. Mirage reads its tool definitions once
+and keeps the original arguments, annotations and results. The server
+needs a Streamable HTTP endpoint. Omit `auth` for a public server.
 
 ```yaml workspace.yaml
 mounts:
-  /:
-    vfs: ram
-clis:
-  issues:
-    cli: mcp
-    machine: in_process
-    config:
-      url: https://mcp.example.com/mcp
-      auth:
-        type: bearer
-        token:
-          from: env
-          key: ISSUES_TOKEN
+  /: {vfs: ram, mode: exec}
+machines:
+  js: {provider: in_process, runtime: quickjs}
+mcp_servers:
+  tracker:
+    url: https://mcp.example.com/mcp
+    auth:
+      type: bearer
+      token: {from: env, key: ISSUES_TOKEN}
 ```
 
-`mirage workspace create workspace.yaml` builds it on the server. In code,
-read the server's tools and register them on an existing `ws`:
-
-<Tabs>
-  <Tab title="Python" icon="/images/python-logo.svg">
-    ```python
-    import os
-
-    from mirage import mcp_cli
-
-    config = {
-        "url": "https://mcp.example.com/mcp",
-        "auth": {"type": "bearer", "token": os.environ["ISSUES_TOKEN"]},
-    }
-    ws.register_cli("issues", await mcp_cli(config), config)
-    ```
-  </Tab>
-  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
-    ```typescript
-    import { mcpCli } from '@struktoai/mirage-node'
-
-    const config = {
-      url: 'https://mcp.example.com/mcp',
-      auth: { type: 'bearer', token: process.env.ISSUES_TOKEN! },
-    }
-    ws.registerCli('issues', await mcpCli(config), config)
-    ```
-  </Tab>
-</Tabs>
-
-A tool named `search_issues` becomes the subcommand `search-issues`:
+[Install QuickJS](/home/setup/runtime/quickjs#installation), replace the URL
+and set `ISSUES_TOKEN`. Configure your agent to launch
+the second command as its [MCP server](/home/access/mcp).
 
 ```bash
-issues --help
-issues search-issues --help
-issues search-issues --query 'login bug'
+mirage workspace create workspace.yaml -w demo
+mirage mcp -w demo
 ```
 
-The SDK guides list how each schema type becomes a flag. With `flags: false`
-in the config, each subcommand takes one JSON string instead:
-`issues search-issues '{"query": "login bug"}'` rather than
-`issues search-issues --query 'login bug'`.
+If the server offers `search_issues`, the agent can call it directly
+or use its qualified name in [Code Mode](/home/setup/cli/code-mode).
+Use `text(ALL_TOOLS.map(t => t.name))` to list names. The
+[weather example](/home/examples/code-mode) shows how to choose between
+a direct tool call and a program.
 
-[SKILL.md](/home/setup/cli/skill-md) lists each subcommand with its arguments
-for the agent, or the CLI's `--help` pages when one line each cannot state
-them, so a subcommand's usage is at most one `--help` away.
+```javascript
+const result = await tools.mcp__tracker__search_issues({ query: "login bug" })
+text(result.structuredContent ?? result.content)
+```
+
+Set `mcp: false` on `tracker` to hide its individual tools. Set
+`code_mode: false` to exclude them from programs and `tool_search`.
+If you only need direct calls, omit `machines`.
+
+## Add a shell command
+
+Add `cli: issues` under `tracker` to make `issues` a command in the
+virtual terminal. Choose any available command name. The MCP tool
+keeps the name `search_issues`. Configure the alias before creating
+the workspace.
+
+```bash
+mirage shell -w demo -c 'issues search-issues --query "login bug"'
+```
+
+Use `issues --help` to list commands. With `flags: false`, each
+subcommand accepts a JSON object as a single shell argument.
+
+## Control access
+
+The two settings on a registration control how agents discover it.
+Use a [session profile](/home/configuration/session) to restrict access.
+Without a shell alias, a profile can name `tracker` and the original
+tool name. With `cli: issues`, use the shell path `issues search-issues`
+for all three interfaces.
+
+## Register in an application
+
+Given an existing workspace and the server’s connection settings,
+use the same registration with or without the optional `cli` argument.
+
+<CodeGroup>
+```python Python
+await ws.register_mcp("tracker", config, cli="issues")
+tool = ws.tools.mcp["search_issues"]
+result = await tool.execute({"query": "login bug"})
+print(result.mcp)
+```
+```typescript TypeScript
+await ws.registerMcp('tracker', config, { cli: 'issues' })
+const tool = ws.tools.mcp.get('search_issues')
+if (tool) console.log((await tool.execute({ query: 'login bug' })).mcp)
+```
+</CodeGroup>
 
 ## SDK guides
 

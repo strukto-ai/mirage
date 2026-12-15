@@ -127,6 +127,11 @@ def _tools(*args: str, stdin: str | None = None):
         (("glob", "**/*.py"), "glob", {"pattern": "**/*.py", "path": "/"}),
         (("glob", "*.md", "/d"), "glob", {"pattern": "*.md", "path": "/d"}),
         (
+            ("code_execute", "--code", "print(1)"),
+            "code_execute",
+            {"code": "print(1)"},
+        ),
+        (
             ("code_execute", "monty", "--code", "print(1)"),
             "code_execute",
             {"runtime": "monty", "code": "print(1)"},
@@ -161,6 +166,15 @@ def test_code_execute_reads_its_program_from_stdin_without_code(client):
     assert client.calls[0][2] == {
         "json": {"runtime": "quickjs", "code": "1 + 1"},
         "params": None,
+    }
+
+
+def test_code_execute_leaves_the_runtime_to_the_session(client):
+    result = _tools("code_execute", "-s", "agent", stdin="print(1)\n")
+    assert result.exit_code == 0, result.output
+    assert client.calls[0][2] == {
+        "json": {"code": "print(1)\n"},
+        "params": {"session_id": "agent"},
     }
 
 
