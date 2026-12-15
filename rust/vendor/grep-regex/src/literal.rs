@@ -12,15 +12,46 @@ use crate::{config::ConfiguredHIR, error::Error};
 const LOOKUP_CLASS_LIMIT: usize = 10;
 const LOOKUP_TERM_LIMIT: usize = 16;
 
-type LookupTerms = (Vec<String>, bool, bool);
+type LiteralTexts = (Vec<String>, bool, bool);
+
+#[derive(PartialEq)]
+enum LookupTarget {
+    Legacy,
+    Grouped,
+}
+
+/// A complete set of texts for a backend lookup.
+pub struct LookupTerms {
+    texts: Vec<String>,
+    whole_word: bool,
+    ignore_case: bool,
+    target: LookupTarget,
+}
+
+impl LookupTerms {
+    fn new((texts, whole_word, ignore_case): LiteralTexts, target: LookupTarget) -> Self {
+        Self {
+            texts,
+            whole_word,
+            ignore_case,
+            target,
+        }
+    }
+
+    /// Whether only the grouped whole-file index may use these terms.
+    pub fn grouped_only(&self) -> bool {
+        self.target == LookupTarget::Grouped
+    }
+
+    /// The texts, whole-word flag, and case-insensitive flag.
+    pub fn into_parts(self) -> (Vec<String>, bool, bool) {
+        (self.texts, self.whole_word, self.ignore_case)
+    }
+}
 
 /// Keep the prefix lookup for legacy hooks. Only a grouped index can use
 /// the fallback fragments of the same normalized pattern.
-pub(crate) fn lookup_terms(
-    hir: &Hir,
-    word: bool,
-    lines: bool,
-) -> (Option<LookupTerms>, Option<LookupTerms>) {
+pub(crate) fn lookup_terms(hir: &Hir, word: bool, lines: bool) -> Option<LookupTerms> {
     let folded = fold_lookup_classes(hir);
     let edges = |hir: &Hir, kind| {
         hir::literal::Extractor::new()
@@ -36,11 +67,10 @@ pub(crate) fn lookup_terms(
             Some(hir),
         )
     });
-    if prefix
-        .as_ref()
-        .is_some_and(|(texts, _, _)| texts.iter().all(|text| !text.contains('\n')))
+    if let Some(prefix) =
+        prefix.filter(|(texts, _, _)| texts.iter().all(|text| !text.contains('\n')))
     {
-        return (prefix, None);
+        return Some(LookupTerms::new(prefix, LookupTarget::Legacy));
     }
     let suffix = lookup_with_folds(hir, folded.as_ref(), |hir, fold| {
         lookup_literals(
@@ -57,20 +87,20 @@ pub(crate) fn lookup_terms(
     } else {
         None
     };
-    let shortest = |(texts, _, _): &LookupTerms| texts.iter().map(String::len).min();
+    let shortest = |(texts, _, _): &LiteralTexts| texts.iter().map(String::len).min();
     let fragments = if inner.as_ref().and_then(shortest) > suffix.as_ref().and_then(shortest) {
         inner
     } else {
         suffix
     };
-    (prefix, fragments)
+    fragments.map(|texts| LookupTerms::new(texts, LookupTarget::Grouped))
 }
 
 fn lookup_with_folds(
     hir: &Hir,
     folded: Option<&Hir>,
-    extract: impl Fn(&Hir, bool) -> Option<LookupTerms>,
-) -> Option<LookupTerms> {
+    extract: impl Fn(&Hir, bool) -> Option<LiteralTexts>,
+) -> Option<LiteralTexts> {
     folded
         .and_then(|folded| extract(folded, true))
         .or_else(|| extract(hir, false))
@@ -83,7 +113,7 @@ fn lookup_literals(
     word: bool,
     fold: bool,
     prefix_of: Option<&Hir>,
-) -> Option<LookupTerms> {
+) -> Option<LiteralTexts> {
     let literals = seq.literals()?;
     let mut whole_word = word && literals.iter().all(|literal| literal.is_exact());
     let mut texts: Vec<String> = literals

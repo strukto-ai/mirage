@@ -3068,8 +3068,7 @@ impl Rg {
         // A line index cannot rule out a match spanning a line boundary.
         let mut legacy = self
             .program
-            .required_terms
-            .as_ref()
+            .legacy_terms()
             .filter(|hints| !hints.texts.iter().any(|text| text.contains('\n')))
             .cloned();
         if pcre {
@@ -3089,7 +3088,7 @@ impl Rg {
         } else {
             None
         };
-        let grouped = grouped.or_else(|| self.program.grouped_terms.clone());
+        let grouped = grouped.or_else(|| self.program.grouped_terms().cloned());
         SearchMetadata::for_index(grouped, legacy, unicode_word)
     }
 
@@ -3796,7 +3795,7 @@ mod tests {
             json!({"pattern": "no.show|"}),
             json!({"pattern": "needle|no"}),
             json!({"pattern": "no.show|.*"}),
-            json!({"pattern": r"no.show|ab.(?-u:ÿ)"}),
+            json!({"pattern": r"no.show|ab.(?-u:\xFF)xyz"}),
             json!({"pattern": "no.show|needle.xy", "multiline": true}),
             json!({"pattern": "no.show|needle.xy", "null_data": true}),
         ] {
