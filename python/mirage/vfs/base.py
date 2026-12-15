@@ -12,9 +12,15 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Mapping,
+    Sequence,
+)
 from types import MappingProxyType
-from typing import Any
+from typing import Any, Protocol
 
 from pydantic import BaseModel
 
@@ -44,6 +50,13 @@ from mirage.vfs.types import (
     Effect,
     Target,
 )
+
+
+class MountCommand(Protocol):
+    """A command or CLI tree a backend hands to the mount for registration."""
+
+    @property
+    def spec(self) -> Any: ...
 
 
 class BaseVFS:
@@ -245,7 +258,7 @@ class BaseVFS:
         name: str | None = None,
         accessor: Accessor | None = None,
         vfs_md: str | None = None,
-        commands: list[Any] | None = None,
+        commands: Sequence[MountCommand | Callable[..., Any]] | None = None,
         caches_reads: bool | None = None,
         sizes_always_known: bool | None = None,
         supports_snapshot: bool | None = None,
@@ -266,11 +279,10 @@ class BaseVFS:
                 Markdown: its layout and file formats, ``{prefix}``
                 standing for the mount path. None keeps the class
                 attribute.
-            commands (list[Any] | None): extra ``@command`` functions,
-                ``Command`` values or ``CLI`` trees: bespoke verbs, a
-                program's verbs as one command tree under its root's
-                name, or replacements that win over the generic command
-                of the same name.
+            commands (Sequence[MountCommand | Callable] | None): extra
+                ``@command`` functions, ``Command`` values or ``CLI`` trees.
+                A CLI serves its verbs under its root name. A custom
+                command takes precedence over a generic one of the same name.
             caches_reads (bool | None): serve repeat reads from the file
                 cache; enable only for stable, read-mostly content.
             sizes_always_known (bool | None): whether ``stat`` sizes every
@@ -325,7 +337,7 @@ class BaseVFS:
         fn = getattr(own, "__func__", own)
         return callable(own) and fn is not getattr(BaseVFS, name, None)
 
-    def commands(self) -> list[Any]:
+    def commands(self) -> list[MountCommand | Callable[..., Any]]:
         """The ``@command`` functions, ``Command`` values and ``CLI``
         trees this VFS was handed."""
         return list(self._commands)

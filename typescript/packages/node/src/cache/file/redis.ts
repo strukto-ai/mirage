@@ -12,7 +12,6 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { CacheType } from '@struktoai/mirage-core/cache/file/config'
 import { DEFAULT_KEY_PREFIX } from '@struktoai/mirage-core/cache/file/constants'
 import { Invalidation, withFillGuard } from '@struktoai/mirage-core/cache/file/invalidation'
 import type { FileCacheMixin } from '@struktoai/mirage-core/cache/file/mixin'
@@ -23,7 +22,6 @@ import type { PathSpec } from '@struktoai/mirage-core/types'
 import { underPath } from '@struktoai/mirage-core/utils/key_prefix'
 import { parseLimit } from '@struktoai/mirage-core/utils/size'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
-import { registerFileCacheStore } from '@struktoai/mirage-core/workspace/workspace/cache'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import type { RedisClientType } from 'redis'
@@ -379,15 +377,3 @@ export class RedisFileCacheStore extends RedisVFS implements FileCacheMixin {
     await this.deleteWithClient((client) => this.dropMatching(client, ''))
   }
 }
-
-// Registered on import so a declarative `cache: {type: redis}` resolves
-// here: core owns buildFileCache but cannot import this package. Same
-// seam the runtimes use (`registerRuntime`).
-registerFileCacheStore(CacheType.REDIS, (config) => {
-  return new RedisFileCacheStore({
-    ...(config.limit !== undefined ? { cacheLimit: config.limit } : {}),
-    ...(config.maxDrainBytes !== undefined ? { maxDrainBytes: config.maxDrainBytes } : {}),
-    ...(config.url !== undefined ? { url: config.url } : {}),
-    ...(config.keyPrefix !== undefined ? { keyPrefix: config.keyPrefix } : {}),
-  })
-})

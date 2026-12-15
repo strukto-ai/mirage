@@ -115,7 +115,7 @@ import { norm } from '../../utils/path.ts'
 import { isUnsatisfiableRange, sliceWindow } from '../../utils/ranges.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
-import type { BaseVFS } from '../../vfs/base.ts'
+import type { BaseVFS, MountCommand } from '../../vfs/base.ts'
 import { declared, declaredCalls, methodName } from '../../vfs/call.ts'
 import { WRITE_EFFECTS } from '../../vfs/constants.ts'
 import { DevVFS } from '../../vfs/dev/dev.ts'
@@ -696,11 +696,15 @@ export class MountEntry {
   // ── command registration ──────────────────────────
 
   register(cmd: Command): void {
+    this.userKeys.add(this.put(cmd))
+  }
+
+  private put(cmd: Command): CmdKey {
     const key = cmdKey(cmd.name, cmd.filetype)
     this.cmds.set(key, cmd)
-    this.userKeys.add(key)
     this.cmdSpecs.set(cmd.name, cmd.spec)
     this.prefixIndex = null
+    return key
   }
 
   registerGeneral(cmd: Command): void {
@@ -746,7 +750,7 @@ export class MountEntry {
    * Mirrors Python's MountEntry.may_write.
    */
   mayWrite(cmdName: string, extension: string | null = null, builtins = true): boolean {
-    return this.resolveCascade(cmdName, extension, this.cmds, this.generalCmds).some(
+    return this.resolveCascade(cmdName, extension).some(
       (cmd) => cmd.write && (builtins || this.isUserCommand(cmd)),
     )
   }
@@ -814,7 +818,7 @@ export class MountEntry {
   requiresFileScopes(cmdName: string): boolean {
     for (const cmd of this.cmds.values()) {
       if (cmd.name === cmdName && cmd.filetype !== null && cmd.filetype !== '') {
-        const directory = this.resolveCascade(cmdName, null, this.cmds, this.generalCmds)
+        const directory = this.resolveCascade(cmdName, null)
         return (
           directory.length > 0 &&
           directory.every((handler) => isBuiltinGrammar(cmdName, handler.spec))
@@ -908,17 +912,21 @@ export class MountEntry {
    * grammar as it arrives (`treesChanged`); one a rule no longer fits
    * throws `PolicyError` and is not served.
    */
-  registerCommands(items: readonly (Command | CLI)[]): void {
+  registerCommands(items: readonly MountCommand[]): void {
+    if (items.length === 0) return
     const [commands, trees] = this.ownCommands(items)
-    const held = {
-      cmds: new Map(this.cmds),
-      cmdSpecs: new Map(this.cmdSpecs),
-      userKeys: new Set(this.userKeys),
-      trees: new Map(this.trees),
-    }
+    const held =
+      trees.length > 0 && this.treesChanged !== null
+        ? {
+            cmds: new Map(this.cmds),
+            cmdSpecs: new Map(this.cmdSpecs),
+            userKeys: new Set(this.userKeys),
+            trees: new Map(this.trees),
+          }
+        : null
     for (const cmd of commands) this.register(cmd)
     for (const [root, cli] of trees) this.trees.set(root.name, [root, cli])
-    if (trees.length === 0 || this.treesChanged === null) return
+    if (held === null || this.treesChanged === null) return
     try {
       this.treesChanged()
     } catch (err) {
@@ -938,11 +946,7 @@ export class MountEntry {
    */
   registerBuiltinCommands(items: readonly Command[]): void {
     for (const cmd of this.ownCommands(items)[0]) {
-      const key = cmdKey(cmd.name, cmd.filetype)
-      this.cmds.set(key, cmd)
-      this.userKeys.delete(key)
-      this.cmdSpecs.set(cmd.name, cmd.spec)
-      this.prefixIndex = null
+      this.userKeys.delete(this.put(cmd))
     }
   }
 
@@ -951,7 +955,7 @@ export class MountEntry {
    * the same name across mounts) are filtered to this mount's VFS kind; if a
    * name has entries but none match this mount, throw.
    */
-  private ownCommands(items: readonly (Command | CLI)[]): [Command[], [Command, CLI][]] {
+  private ownCommands(items: readonly MountCommand[]): [Command[], [Command, CLI][]] {
     const kind = this.vfs.name
     interface Group {
       toRegister: Command[]
@@ -1968,20 +1972,15 @@ export class MountEntry {
     ) as AsyncIterable<Uint8Array>
   }
 
-  private resolveCascade<T>(
-    name: string,
-    extension: string | null,
-    table: Map<string, T>,
-    general: Map<string, T>,
-  ): T[] {
-    const levels: T[] = []
+  private resolveCascade(name: string, extension: string | null): Command[] {
+    const levels: Command[] = []
     if (extension !== null && extension !== '') {
-      const specific = table.get(cmdKey(name, extension))
+      const specific = this.cmds.get(cmdKey(name, extension))
       if (specific !== undefined) levels.push(specific)
     }
-    const byVfs = table.get(cmdKey(name, null))
+    const byVfs = this.cmds.get(cmdKey(name, null))
     if (byVfs !== undefined) levels.push(byVfs)
-    const generalEntry = general.get(name)
+    const generalEntry = this.generalCmds.get(name)
     if (generalEntry !== undefined) levels.push(generalEntry)
     return levels
   }
@@ -2203,7 +2202,7 @@ export class MountEntry {
         : null
     if (admit !== undefined && !admit(entry)) return null
     if (entry?.type === FileType.DIRECTORY) extension = null
-    return this.resolveCascade(cmdName, extension, this.cmds, this.generalCmds)
+    return this.resolveCascade(cmdName, extension)
   }
 
   /** `p` with this mount's backend key stamped on. */

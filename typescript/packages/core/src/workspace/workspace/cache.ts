@@ -27,7 +27,7 @@ import type { BaseVFS } from '../../vfs/base.ts'
 export type FileCacheStore = FileCacheMixin & BaseVFS
 export type FileCacheFactory = (config: RedisCacheConfig) => FileCacheStore
 
-const FACTORIES: Record<string, FileCacheFactory> = {}
+const FACTORIES = new Map<CacheType, FileCacheFactory>()
 
 /**
  * Register the store that backs a `type:` in {@link buildFileCache}.
@@ -39,7 +39,7 @@ const FACTORIES: Record<string, FileCacheFactory> = {}
  * `build_file_cache` imports it when a redis cache is built.
  */
 export function registerFileCacheStore(type: CacheType, factory: FileCacheFactory): void {
-  FACTORIES[type] = factory
+  FACTORIES.set(type, factory)
 }
 
 /**
@@ -80,7 +80,7 @@ export function buildFileCache(
   const normalized = normalizeCacheConfig(cache)
   const type = normalized.type ?? CacheType.RAM
   if (type !== CacheType.RAM) {
-    const factory = FACTORIES[type]
+    const factory = FACTORIES.get(type)
     if (factory === undefined) {
       throw new Error(
         `no '${type}' file cache is registered; import '@struktoai/mirage-node' ` +

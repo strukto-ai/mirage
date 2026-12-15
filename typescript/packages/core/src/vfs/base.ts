@@ -52,6 +52,9 @@ const NO_ACCESSOR = new NOOPAccessor()
  */
 export const VFS_BRAND: unique symbol = Symbol.for('mirage.BaseVFS')
 
+/** The two registration forms a backend hands to a mount. */
+export type MountCommand = Command | CLI
+
 /**
  * The facts a subclass that does not declare them as members hands the
  * constructor. Every field is optional, so a class that declares its facts
@@ -77,7 +80,7 @@ export interface VFSOptions<A extends Accessor = Accessor> {
    * program's verbs as one command tree under its root's name, or
    * replacements that win over the generic command of the same name.
    */
-  commands?: readonly (Command | CLI)[]
+  commands?: readonly MountCommand[]
   /** Serve repeat reads from the file cache. Read-mostly content only. */
   cachesReads?: boolean
   /**
@@ -314,7 +317,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
    */
   readonly accessor: A = NO_ACCESSOR as unknown as A
 
-  readonly #commands: readonly (Command | CLI)[]
+  readonly #commands: readonly MountCommand[]
   #closed = false
 
   /**
@@ -357,7 +360,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
   }
 
   /** The bespoke commands and command trees this VFS was handed. */
-  commands(): readonly (Command | CLI)[] {
+  commands(): readonly MountCommand[] {
     return this.#commands
   }
 

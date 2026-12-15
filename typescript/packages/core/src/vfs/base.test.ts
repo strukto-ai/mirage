@@ -14,7 +14,7 @@
 
 import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, expectTypeOf, it } from 'vitest'
 import { stdoutStr } from '../../tests/workspace/fixtures/workspace_fixture.ts'
 import { Accessor, NOOPAccessor } from '../accessor/base.ts'
 import { RAMAccessor } from '../accessor/ram.ts'
@@ -223,6 +223,7 @@ describe('BaseVFS contract', () => {
   it('serves nothing', () => {
     const r = new Probe()
     expect(served(r)).toEqual(new Set())
+    expectTypeOf(r.commands()).toEqualTypeOf<readonly (Command | CLI)[]>()
     expect(r.commands()).toEqual([])
   })
 

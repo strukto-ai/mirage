@@ -197,6 +197,7 @@ class MountRegistry:
         self.observer: Observer | None = None
         self.diff: DiffComputer | None = None
         self._mounts: list[MountEntry] = []
+        self._ram_stores: list[RAMVFS] | None = None
         # Moves with every change to the mount table, so a copy of it
         # knows when to take it again; and whether any mount's callback
         # decides who is told of it.
@@ -721,7 +722,6 @@ class MountRegistry:
         for i, m in enumerate(self._mounts):
             if m.prefix == norm_prefix:
                 del self._mounts[i]
-                self._rows = None
                 self._table_changed()
                 self.changes.note(norm_prefix)
                 if m is self._root:
@@ -1290,10 +1290,17 @@ class MountRegistry:
     def held_in_memory(self) -> int:
         """The bytes the workspace's RAM mounts hold, each store counted
         once, as a remount's retiring entry shares its store."""
-        stores = {
-            id(m.vfs): m.vfs for m in self._mounts if isinstance(m.vfs, RAMVFS)
-        }
-        return sum(store.held for store in stores.values())
+        if self._ram_stores is None:
+            stores = {
+                id(m.vfs): m.vfs
+                for m in self._mounts
+                if isinstance(m.vfs, RAMVFS)
+            }
+            self._ram_stores = list(stores.values())
+        held = 0
+        for store in self._ram_stores:
+            held += store.held
+        return held
 
     def visible_mounts(
         self, session_id: str | None = None
@@ -1312,6 +1319,8 @@ class MountRegistry:
 
     def _table_changed(self) -> None:
         self._version += 1
+        self._rows = None
+        self._ram_stores = None
         self._viewed = any(m.visible is not None for m in self._mounts)
 
     def hidden_views(self) -> list[int]:
@@ -1329,7 +1338,6 @@ class MountRegistry:
     def rows_changed(self) -> None:
         """Say a mount's row changed in place (its mode, who is told of
         it), so ``mount_rows`` builds afresh."""
-        self._rows = None
         self._table_changed()
 
     def mount_rows(self) -> list[MountRow]:
