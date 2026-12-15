@@ -241,6 +241,7 @@ import { QUIESCE_SECONDS } from '../snapshot/utils.ts'
 import type { WorkspaceStateStore } from '../store/base.ts'
 import { FileVersionTracker } from '../tools/file_version.ts'
 import { INTERPRETERS } from '../tools/constants.ts'
+import { ToolNotFoundError } from '../tools/errors.ts'
 import { type ToolEntry, toolCatalog } from '../tools/catalog.ts'
 import { MirageToolOperations } from '../tools/tool_operations.ts'
 import { resolveControlStores } from './build.ts'
@@ -1252,7 +1253,7 @@ export class Workspace {
   }
 
   /** Add a workspace document's tools map to existing and future sessions. */
-  async registerTools(
+  async addTools(
     tools: Readonly<Record<string, ToolBlock>>,
     options: { secrets?: Readonly<Record<string, SecretSource>> } = {},
   ): Promise<void> {
@@ -1268,6 +1269,14 @@ export class Workspace {
     await this.registry.clis.extend(entries, () => {
       this.treesChanged()
     })
+  }
+
+  /** Remove a source by its tools key, including every exposed interface. */
+  async removeTool(name: string): Promise<void> {
+    if (this.isShuttingDown()) throw new Error('Workspace is closed')
+    const install = this.registry.clis.bySource(name)
+    if (!install) throw new ToolNotFoundError(`tool '${name}' is not installed`)
+    await this.registry.clis.uninstall(install.name)
   }
 
   /**
@@ -1328,12 +1337,12 @@ export class Workspace {
     return install
   }
 
-  /** Disconnect an MCP server by its registered name or shell alias. */
+  /** Disconnect an MCP server by its original source name. */
   async unregisterMcp(name: string): Promise<void> {
-    const install = this.registry.clis.registration(name)
+    const install = this.registry.clis.bySource(name)
     if (!install || ('cli' in install && !install.cli.mcp))
       throw new Error(`MCP server '${name}' is not registered`)
-    await this.unregisterCli(name)
+    await this.unregisterCli(install.name)
   }
 
   /** Remove an installed CLI and close its accessor; its head word stops

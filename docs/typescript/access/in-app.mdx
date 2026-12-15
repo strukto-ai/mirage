@@ -118,10 +118,10 @@ const ws = new Workspace(
   ```
 </Accordion>
 
-## Register tools
+## Add tools
 
 Pass the map under [`tools`](/home/configuration/workspace#tools) to
-`await ws.registerTools(tools)` on an open workspace. The map keeps
+`await ws.addTools(tools)` on an open workspace. The map keeps
 the YAML field names, including `expose.code_mode`. Keep just the entries
 you need. For example, `deepwiki` alone adds native MCP tools and a
 `wiki` command. With [Code Mode](/home/setup/cli/code-mode) enabled,
@@ -142,9 +142,13 @@ const tools = {
   hello: { source: { script: './hello.py' }, config: { greeting: 'hi' } },
   reports: { source: { program: '/usr/bin/reports' }, machine: 'sandbox' },
 }
-await ws.registerTools(tools)
+await ws.addTools(tools)
 console.log(await ws.tools.list())
 ```
+
+Use `await ws.removeTool('deepwiki')` to remove that source from all
+sessions. The `wiki` shell alias and the source’s MCP and Code Mode
+operations disappear together.
 
 This Node.js example reads local files. [`orders.py`](/home/setup/cli/new#function-files)
 and [`hello.py`](/home/setup/cli/new#script-clis)
@@ -156,7 +160,8 @@ For a CLI you already built in TypeScript, use [`ws.registerCli`](/typescript/cl
 | Method | Does |
 | --- | --- |
 | `ws.session` | Create a session, or adopt one that exists. |
-| [`ws.registerTools`](#register-tools) | Add tools to a running workspace. |
+| [`ws.addTools`](#add-tools) | Add tools to a running workspace. |
+| [`ws.removeTool`](#add-tools) | Remove one source by its key under `tools`. |
 | `ws.setProfile`, `ws.setSessionProfile` | Change a profile's rules, or move a session to another profile. |
 | `ws.listSessions`, `ws.closeSession` | List the sessions, or close one. |
 | `ws.cancel`, `ws.kill` | Stop running lines, or background jobs and the programs they started. |
@@ -503,7 +508,7 @@ session.tools.edit(
 session.tools.ls(path, signal?): Promise<ToolResult>
 session.tools.grep(pattern, path, { ignoreCase?, ... }, signal?)
 session.tools.glob(pattern, path?): Promise<ToolResult>
-session.tools.list(): Promise<ToolSource[]>
+session.tools.list(): Promise<ToolSourceSummary[]>
 session.tools.search(query, { cli?, mcp?, code_mode?, limit? }?): Promise<ToolMatch[]>
 session.tools.mcp: ReadonlyMap<string, MCPTool>
 session.tools.codeTool(runtime?): CodeTool | undefined

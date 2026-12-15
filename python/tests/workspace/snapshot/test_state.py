@@ -256,11 +256,20 @@ async def test_a_modelless_cli_override_refuses_a_pointer():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mcp", [False, True])
-@pytest.mark.parametrize("code_mode", [False, True])
-@pytest.mark.parametrize("shell", [False, True])
+@pytest.mark.parametrize(
+    "code_mode,mcp,shell",
+    [
+        (True, False, True),
+        (True, True, True),
+        (False, False, True),
+        (False, True, True),
+        (True, False, False),
+        (True, True, False),
+        (False, True, False),
+    ],
+)
 async def test_a_functions_cli_and_its_visibility_round_trip(
-    mcp, code_mode, shell
+    code_mode, mcp, shell
 ):
     """A functions install has no name to resolve and no file to read
     again, so its file's text rides in the state and the load rebuilds

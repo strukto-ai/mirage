@@ -807,8 +807,8 @@ def _build_cli_entries(
         else:
             spec = _cli_entry(key, block)
         config = tool_settings(block)
-        if not shell and not isinstance(spec, MCPSource):
-            entries[key] = (spec, config, code, individual, False)
+        if shell is not True and not isinstance(spec, MCPSource):
+            entries[name] = (spec, config, code, individual, shell)
         elif individual or isinstance(spec, MCPSource):
             entries[key] = (spec, config, code, individual)
         elif not code or "program" in block.source:
@@ -902,6 +902,8 @@ def check_tools(tools: Mapping[str, ToolBlock], machines: Set[str]) -> None:
     for name, block in tools.items():
         shell, code, individual = _tool_exposure(block)
         key = shell if isinstance(shell, str) else name
+        if name in (".", "..") or "/" in name:
+            raise ValueError(f"invalid tool source name: {name!r}")
         if (
             not name
             or not key

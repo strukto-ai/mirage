@@ -23,32 +23,41 @@ import httpx
 import typer
 
 from mirage.cli.client import make_client
-from mirage.cli.output import emit, format_table, handle_list, handle_response
+from mirage.cli.output import (
+    emit,
+    fail,
+    format_table,
+    handle_list,
+    handle_response,
+)
 from mirage.cli.settings import resolve_workspace
 from mirage.cli.vfs import SESSION, WORKSPACE
-from mirage.workspace.tools.types import ToolMatch, ToolSource
+from mirage.cli.workspace import load_config_argument
+from mirage.workspace.tools.types import ToolMatch, ToolSourceSummary
 
 app = typer.Typer(
-    help="Find and run tools in a session.", no_args_is_help=True
+    help="Manage workspace tools and run them in a session.",
+    no_args_is_help=True,
 )
 
 
 def _tool_request(
+    method: str,
     workspace_id: str | None,
-    session_id: str | None,
+    session_id: str | None = None,
     route: str = "",
     body: dict[str, Any] | None = None,
 ) -> httpx.Response:
     workspace_id = resolve_workspace(workspace_id)
     path = f"/v1/workspaces/{quote(workspace_id, safe='')}/tools"
+    if route:
+        path += f"/{quote(route, safe='')}"
     params = {"session_id": session_id} if session_id else None
     with make_client() as client:
         client.ensure_running(allow_spawn=False)
         if body is None:
-            return client.request("GET", path, params=params)
-        return client.request(
-            "POST", f"{path}/{route}", json=body, params=params
-        )
+            return client.request(method, path, params=params)
+        return client.request(method, path, json=body, params=params)
 
 
 def call_tool(
@@ -70,7 +79,7 @@ def call_tool(
         arguments (dict[str, Any]): the tool's input.
     """
     result = handle_response(
-        _tool_request(workspace_id, session_id, name, arguments)
+        _tool_request("POST", workspace_id, session_id, name, arguments)
     )
     emit(result, human=lambda r: r["text"])
     if isinstance(result, dict) and result.get("is_error"):
@@ -111,13 +120,13 @@ def json_list(source: str, option: str) -> list[Any]:
     return value
 
 
-def _format_sources(items: list[ToolSource]) -> str:
+def _format_sources(items: list[ToolSourceSummary]) -> str:
     return format_table(
-        ["NAME", "SOURCE", "CLI", "MCP", "CODE MODE"],
+        ["NAME", "KIND", "CLI", "MCP", "CODE MODE"],
         [
             [
                 item["name"],
-                item["source"],
+                item["kind"],
                 item["cli"] or "-",
                 "yes" if item["mcp"] else "-",
                 "yes" if item["code_mode"] else "-",
@@ -148,13 +157,44 @@ def _format_matches(items: list[ToolMatch]) -> str:
     return "\n\n".join(matches) or "No matching tools."
 
 
+def add_cmd(
+    file: Path = typer.Option(
+        ...,
+        "--file",
+        "-f",
+        exists=True,
+        readable=True,
+        dir_okay=False,
+        metavar="FILE",
+        help="YAML or JSON file containing a tools mapping.",
+    ),
+    workspace_id: str | None = WORKSPACE,
+) -> None:
+    """Add tools to a running workspace."""
+    body = load_config_argument(file)
+    tools = body.get("tools")
+    if len(body) != 1 or not isinstance(tools, dict) or not tools:
+        fail("expected a file with only a nonempty tools mapping", 2)
+    handle_response(_tool_request("POST", workspace_id, body=body))
+
+
+def remove_cmd(
+    name: str = typer.Argument(..., help="Source name shown by tools list."),
+    workspace_id: str | None = WORKSPACE,
+) -> None:
+    """Remove a tool source from a running workspace."""
+    if name in ("", ".", "..") or "/" in name:
+        raise typer.BadParameter("invalid tool source name", param_hint="NAME")
+    handle_response(_tool_request("DELETE", workspace_id, route=name))
+
+
 def list_cmd(
     workspace_id: str | None = WORKSPACE,
     session_id: str | None = SESSION,
 ) -> None:
     """List tool sources available to this session."""
     emit(
-        handle_list(_tool_request(workspace_id, session_id)),
+        handle_list(_tool_request("GET", workspace_id, session_id)),
         human=_format_sources,
     )
 
@@ -186,7 +226,7 @@ def search_cmd(
         body["code_mode"] = True
     if limit is not None:
         body["limit"] = limit
-    response = _tool_request(workspace_id, session_id, "search", body)
+    response = _tool_request("POST", workspace_id, session_id, "search", body)
     emit(handle_list(response), human=_format_matches)
 
 
@@ -445,6 +485,8 @@ def shell_cmd(
     call_tool(workspace_id, session_id, "shell", {"command": command})
 
 
+app.command("add")(add_cmd)
+app.command("remove")(remove_cmd)
 app.command("list")(list_cmd)
 app.command("search")(search_cmd)
 app.command("call")(call_cmd)

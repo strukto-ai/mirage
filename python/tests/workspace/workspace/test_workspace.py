@@ -327,7 +327,7 @@ async def test_a_handle_forwards_per_call_options():
 
 
 @pytest.mark.asyncio
-async def test_register_tools_adds_a_batch_to_existing_sessions():
+async def test_add_tools_publishes_a_batch_to_existing_sessions():
     async with served_mcp() as server:
         ws = Workspace({})
         block = {
@@ -337,12 +337,12 @@ async def test_register_tools_adds_a_batch_to_existing_sessions():
         try:
             session = await ws.session("existing")
             assert not session.tools.mcp
-            await ws.register_tools({"fruit": block})
+            await ws.add_tools({"fruit": block})
             assert (
                 await session.tools.mcp["list_items"].execute({})
             ).text == "apple\nbanana"
             with pytest.raises(ValueError, match="already installed"):
-                await ws.register_tools(
+                await ws.add_tools(
                     {
                         "other": {**block, "expose": {"cli": "shop"}},
                         "fruit": block,
@@ -354,7 +354,7 @@ async def test_register_tools_adds_a_batch_to_existing_sessions():
         finally:
             await ws.close()
         with pytest.raises(RuntimeError, match="closed"):
-            await ws.register_tools({"fruit": block})
+            await ws.add_tools({"fruit": block})
 
 
 @pytest.mark.asyncio
@@ -498,7 +498,7 @@ async def test_native_mcp_checks_existing_profiles_before_install():
                 "config": {"auth": server.bearer_config()["auth"]},
             }
             with pytest.raises(PolicyError, match="no subcommand typo"):
-                await ws.register_tools({"spare": block, "fruit": block})
+                await ws.add_tools({"spare": block, "fruit": block})
             assert not ws.tools.mcp
         finally:
             await ws.close()

@@ -46,6 +46,7 @@ import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
 import { TOOL_NAMES } from '../tools/constants.ts'
 import { catalog, search } from './discovery.ts'
+import { toolName } from './registry.ts'
 import type { Activity } from '../../utils/activity.ts'
 import type { CLIInstall, CLIInvocation, CLIShell, MCPInstall } from './types.ts'
 
@@ -84,6 +85,11 @@ const SCALARS: Readonly<Record<Exclude<FlagKind, 'json'>, string>> = {
  * Mirrors Python's `CLIFunction`.
  */
 export class CLIFunction {
+  readonly hidden: Activity | undefined
+  readonly owner: Activity | undefined
+  readonly sourceName: string | undefined
+  readonly pythonContainers: boolean
+
   /**
    * @param name what a program calls it by, `mcp__gh__pr_list`.
    * @param words the words its line opens with: the installed name, then
@@ -95,8 +101,7 @@ export class CLIFunction {
    * @param opening the words the line opens with in place of `words`, each
    *   command's own options after its word, for a subcommand under commands
    *   that take options; null when none does.
-   * @param hidden identity of a tool-only registration, without retaining
-   *   its accessor or credentials in the catalog.
+   * @param options registration identities and Python container conversions.
    */
   constructor(
     readonly name: string,
@@ -106,8 +111,15 @@ export class CLIFunction {
     readonly lower: (given: Readonly<Record<string, JsonValue>>) => string[],
     readonly opening: ((given: Readonly<Record<string, JsonValue>>) => string[]) | null = null,
     readonly tool?: MCPTool,
-    readonly hidden?: Activity,
-  ) {}
+    options: Partial<
+      Pick<CLIFunction, 'hidden' | 'owner' | 'sourceName' | 'pythonContainers'>
+    > = {},
+  ) {
+    this.hidden = options.hidden
+    this.owner = options.owner
+    this.sourceName = options.sourceName
+    this.pythonContainers = options.pythonContainers ?? false
+  }
 
   get definition(): Readonly<Record<string, JsonValue>> | undefined {
     if (!this.tool) return undefined
@@ -459,17 +471,20 @@ function sourced(
   description: string,
   schema: Readonly<Record<string, JsonValue>>,
   flags: boolean,
+  options: { tool?: MCPTool; sourceName?: string; pythonContainers?: boolean } = {},
 ): CLIFunction {
-  if (!flags) return new CLIFunction(name, words, description, schema, jsonWords)
-  const inputs = flagLeaf('', '', schema)[1]
-  return new CLIFunction(name, words, description, schema, (given) =>
-    flagWords(inputs, {}, [], given),
-  )
+  const inputs = flags ? flagLeaf('', '', schema)[1] : null
+  const lower =
+    inputs === null
+      ? jsonWords
+      : (given: Readonly<Record<string, JsonValue>>) => flagWords(inputs, {}, [], given)
+  return new CLIFunction(name, words, description, schema, lower, null, options.tool, options)
 }
 
 /** The native tools or generated functions of one registration. */
 export function functionsOf(install: CLIInstall | MCPInstall): CLIFunction[] {
   const head = install.name
+  const key = toolName(install)
   if ('source' in install)
     return install.source.tools.map(
       (tool) =>
@@ -481,34 +496,27 @@ export function functionsOf(install: CLIInstall | MCPInstall): CLIFunction[] {
           jsonWords,
           null,
           tool,
+          { sourceName: key },
         ),
     )
   const cli = install.cli
   const mcp = cli.mcp
   if (mcp !== null)
-    return mcp.tools.map((tool) => {
-      const fn = sourced(
+    return mcp.tools.map((tool) =>
+      sourced(
         tool.name,
         [head, tool.name.replaceAll('_', '-')],
         tool.description,
         tool.inputSchema,
         mcp.flags !== false && takesFlags(tool.inputSchema),
-      )
-      return new CLIFunction(
-        fn.name,
-        fn.words,
-        fn.description,
-        fn.inputSchema,
-        fn.lower,
-        null,
-        tool,
-      )
-    })
+        { tool, sourceName: key },
+      ),
+    )
   const openapi = cli.openapi
   if (openapi !== null)
     return openapi.operations.map((operation) =>
       sourced(
-        identifier(PREFIX, head, operation.name),
+        identifier(PREFIX, key, operation.name),
         [head, operation.name],
         operation.description,
         operation.inputSchema,
@@ -519,16 +527,17 @@ export function functionsOf(install: CLIInstall | MCPInstall): CLIFunction[] {
   if (functions !== null)
     return functions.functions.map((one) =>
       sourced(
-        identifier(PREFIX, head, one.name),
+        identifier(PREFIX, key, one.name),
         [head, one.name.replaceAll('_', '-')],
         one.description,
         one.inputSchema,
         true,
+        { pythonContainers: Boolean(one.conversions?.size) },
       ),
     )
   const found: CLIFunction[] = []
   for (const [path, leaf] of leaves(cli.spec)) {
-    const name = identifier(PREFIX, head, path.length > 0 ? path.join('_') : head)
+    const name = identifier(PREFIX, key, path.length > 0 ? path.join('_') : key)
     const words = [head, ...path]
     found.push(
       ownsArgv(cli) || !takesProperties(leaf)
@@ -592,21 +601,18 @@ export function resolveFunctions(
   }
   const claimed = new Set<string>()
   for (const { install, fn } of operations) {
-    const source = 'source' in install ? install.source : install.cli.mcp
-    const one =
-      fn.tool && (target === 'codex' || taken.has(fn.name))
-        ? qualified(fn, seen, target === 'codex' ? source?.server : undefined)
-        : fn
+    const one = fn.tool && (target === 'codex' || taken.has(fn.name)) ? qualified(fn, seen) : fn
     seen.add(one.name)
     if (claimed.has(one.name)) {
       logger.debug?.(`function ${one.name} of ${install.name} is already registered`)
       continue
     }
     claimed.add(one.name)
+    const hidden = 'cli' in install && install.shellEnabled === false
     if (target === 'mcp' ? install.mcp === true : install.codeMode !== false)
       table.set(
         one.name,
-        'cli' in install && install.shellEnabled === false
+        hidden || target === 'mcp'
           ? new CLIFunction(
               one.name,
               one.words,
@@ -615,7 +621,12 @@ export function resolveFunctions(
               one.lower,
               one.opening,
               one.tool,
-              install.activity,
+              {
+                hidden: hidden ? install.activity : undefined,
+                owner: install.activity,
+                sourceName: one.sourceName,
+                pythonContainers: one.pythonContainers,
+              },
             )
           : one,
       )
@@ -634,8 +645,8 @@ reversed round set setattr slice sorted staticmethod str sum super tuple type va
 __import__`.split(/\s+/),
 )
 
-function qualified(fn: CLIFunction, taken: ReadonlySet<string>, server?: string): CLIFunction {
-  const base = identifier(PREFIX, server ?? fn.words[0] ?? '', fn.name)
+function qualified(fn: CLIFunction, taken: ReadonlySet<string>): CLIFunction {
+  const base = identifier(PREFIX, fn.sourceName ?? fn.words[0] ?? '', fn.name)
   let name = base
   let index = 1
   while (taken.has(name)) name = `${base}__${String(++index)}`
@@ -647,7 +658,7 @@ function qualified(fn: CLIFunction, taken: ReadonlySet<string>, server?: string)
     fn.lower,
     fn.opening,
     fn.tool,
-    fn.hidden,
+    fn,
   )
 }
 
@@ -702,6 +713,16 @@ export async function callFunction(
   return parsed(text)
 }
 
+/** Python set and frozenset constructors deduplicate their inputs. */
+function allowSetDuplicates(schema: JsonValue): void {
+  if (Array.isArray(schema)) {
+    for (const item of schema) allowSetDuplicates(item)
+  } else if (schema && typeof schema === 'object') {
+    if (schema.type === 'array') delete schema.uniqueItems
+    for (const child of Object.values(schema)) allowSetDuplicates(child)
+  }
+}
+
 /** Validate structured inputs before dispatch or conversion to flags. */
 async function validateArguments(
   one: CLIFunction,
@@ -717,9 +738,9 @@ async function validateArguments(
     await import('@modelcontextprotocol/client/validators/cf-worker')
   let valid
   try {
-    const check = new CfWorkerJsonSchemaValidator().getValidator(
-      structuredClone(one.inputSchema) as JsonSchemaType,
-    )
+    const schema = structuredClone(one.inputSchema)
+    if (one.pythonContainers) allowSetDuplicates(schema)
+    const check = new CfWorkerJsonSchemaValidator().getValidator(schema as JsonSchemaType)
     valid = check(given).valid
   } catch (error) {
     const reason = error instanceof Error ? error.name : 'Error'

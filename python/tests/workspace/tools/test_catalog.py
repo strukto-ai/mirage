@@ -15,7 +15,6 @@
 import pytest
 
 from mirage import MountMode, Workspace, functions_cli
-from mirage.runtime.js.quickjs import QuickJsRuntime
 from mirage.runtime.python.monty import MontyRuntime
 from tests.fixtures.mcp_server import served_mcp
 
@@ -26,7 +25,7 @@ async def test_search_returns_callable_names_and_schemas():
     try:
         with pytest.raises(ValueError, match="expose at least one"):
             await ws.register_mcp("unused", {}, mcp=False, code_mode=False)
-        await ws.register_tools(
+        await ws.add_tools(
             {
                 "repo": {
                     "source": {"cli": "git"},
@@ -36,41 +35,71 @@ async def test_search_returns_callable_names_and_schemas():
         )
         assert await ws.tools.list() == [
             {
-                "name": "vcs",
-                "source": "cli",
+                "name": "repo",
+                "kind": "cli",
                 "cli": "vcs",
                 "mcp": True,
                 "code_mode": False,
             }
         ]
-        name = "mcp__vcs__version"
+        name = "mcp__repo__version"
         tool = ws.tools.mcp[name]
         expected = {
-            "source": "vcs",
+            "source": "repo",
             "description": tool.description,
             "inputSchema": tool.input_schema,
             "mcp": name,
         }
         assert await ws.tools.search(name, mcp=True, limit=1) == [expected]
+        assert await ws.tools.search("vcs version", mcp=True, limit=1) == [
+            expected
+        ]
         assert (await ws.tools.search("vcs version", limit=1)) == [
             {**expected, "cli": "vcs version"}
         ]
         assert "git version" in (await ws.tools.call(name, {})).text
         assert await ws.tools.search("vcs", code_mode=True) == []
         assert len(await ws.tools.search("vcs")) == 8
-        await ws.unregister_cli("vcs")
+        with pytest.raises(KeyError):
+            await ws.remove_tool("vcs")
+        with pytest.raises(ValueError, match="already installed"):
+            await ws.add_tools(
+                {
+                    "repo": {
+                        "source": {"cli": "git"},
+                        "expose": {"cli": "other"},
+                    }
+                }
+            )
+        copied = await ws.copy()
+        try:
+            assert await copied.tools.list() == await ws.tools.list()
+            assert name in copied.tools.mcp
+            await copied.remove_tool("repo")
+            assert (await copied.shell("vcs version")).exit_code == 127
+        finally:
+            await copied.close()
+        await ws.remove_tool("repo")
         assert await ws.tools.list() == []
         with pytest.raises(KeyError):
             await ws.tools.call(name, {})
+        await ws.add_tools(
+            {
+                "repo": {
+                    "source": {"cli": "git"},
+                    "expose": {"cli": "new", "mcp": True},
+                }
+            }
+        )
+        assert name in ws.tools.mcp
+        assert (await tool.execute({})).is_error
     finally:
         await ws.close()
 
 
 @pytest.mark.asyncio
 async def test_search_uses_the_active_profile_and_interpreters():
-    ws = Workspace(
-        {}, mode=MountMode.EXEC, machines=[MontyRuntime(), QuickJsRuntime()]
-    )
+    ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
     try:
         tree = functions_cli('''
 def quote(weight: int):
@@ -92,7 +121,7 @@ def cancel():
         assert await agent.tools.list() == [
             {
                 "name": "orders",
-                "source": "functions",
+                "kind": "functions",
                 "cli": None,
                 "mcp": False,
                 "code_mode": True,
@@ -100,7 +129,7 @@ def cancel():
         ]
         (hit,) = await agent.tools.search("weight")
         name = "mcp__orders__quote"
-        assert hit["code_mode"] == {"monty": name, "quickjs": name}
+        assert hit["code_mode"] == {"monty": name}
         assert "mcp" not in hit and "cli" not in hit
         assert await agent.tools.search("price", cli=True, mcp=True) == []
         assert await agent.tools.search("cancel") == []
@@ -126,7 +155,7 @@ async def test_native_search_keeps_qualified_names_and_rechecks_access():
         ws = Workspace(
             {},
             mode=MountMode.EXEC,
-            machines=[QuickJsRuntime()],
+            machines=[MontyRuntime()],
             code_mode="codex",
         )
         try:
@@ -136,14 +165,14 @@ async def test_native_search_keeps_qualified_names_and_rechecks_access():
             (hit,) = await ws.tools.search("list_items", limit=1)
             assert hit["mcp"] == "list_items"
             assert hit["cli"] == "market list-items"
-            assert hit["code_mode"] == {"quickjs": "mcp__fruit__list_items"}
+            assert hit["code_mode"] == {"monty": "list_items"}
             invalid = await ws.tools.call("add_item", {})
             assert invalid.is_error and "invalid MCP arguments" in invalid.text
             await ws.register_mcp("other", server.bearer_config())
             agent = await ws.session(
                 "agent", profile={"commands": {"other": "deny"}}
             )
-            name = "mcp__market__list_items"
+            name = "mcp__fruit__list_items"
             (hit,) = await agent.tools.search(name, mcp=True, limit=1)
             assert hit["mcp"] == name
             assert hit["inputSchema"] == agent.tools.mcp[name].input_schema

@@ -20,7 +20,7 @@ The [Python](https://github.com/strukto-ai/mirage/blob/main/examples/tools/code_
 and [TypeScript](https://github.com/strukto-ai/mirage/blob/main/examples/typescript/tools/code_mode.ts)
 examples serve fixed readings of 23 °C in Tokyo and 17 °C in Paris.
 Both scripts also connect to DeepWiki to read a public repository outline.
-Mirage discovers each server’s tools when you register it. Run either
+Mirage discovers each server’s tools when you add it. Run either
 script from the repository root with an internet connection. No API key
 is required. To run offline, set `USE_DEEPWIKI = False` in the
 [notebook](https://github.com/strukto-ai/mirage/blob/main/examples/tools/code_mode.ipynb).
@@ -43,7 +43,7 @@ node --experimental-strip-types examples/typescript/tools/code_mode.ts
 
 Save `compare_weather.py` at the repository root or `compare_weather.ts`
 in `examples/typescript/tools/` beside the weather script. Both examples
-register one server, try both interfaces and build an OpenAI agent
+add one server, try both interfaces and build an OpenAI agent
 without sending a model request.
 
 <CodeGroup>
@@ -75,12 +75,12 @@ async def main():
     async with serve(weather) as url:
         ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
         try:
-            await ws.register_tools({"weather": {"source": {"mcp": url}}})
+            await ws.add_tools({"weather": {"source": {"mcp": url}}})
             session = await ws.session("trip")
 
-            print(list(session.tools.mcp))
-            direct = session.tools.mcp["get_weather"]
-            reply = await direct.execute({"city": "Tokyo"})
+            matches = await session.tools.search("weather", mcp=True)
+            name = matches[0]["mcp"]
+            reply = await session.tools.call(name, {"city": "Tokyo"})
             if reply.is_error:
                 raise RuntimeError(reply.text)
             print(reply.text)
@@ -122,13 +122,13 @@ const ws = new Workspace({}, {
 })
 const weather = await serveWeather()
 try {
-  await ws.registerTools({ weather: { source: { mcp: weather.url } } })
+  await ws.addTools({ weather: { source: { mcp: weather.url } } })
   const session = await ws.session('trip')
 
-  console.log([...session.tools.mcp.keys()])
-  const direct = session.tools.mcp.get('get_weather')
-  if (!direct) throw new Error('Weather tool unavailable')
-  const reply = await direct.execute({ city: 'Tokyo' })
+  const matches = await session.tools.search('weather', { mcp: true })
+  const name = matches[0]?.mcp
+  if (!name) throw new Error('Weather tool unavailable')
+  const reply = await session.tools.call(name, { city: 'Tokyo' })
   if (reply.isError) throw new Error(reply.content[0]?.text)
   console.log(reply.content[0]?.text)
 

@@ -32,7 +32,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import httpx
 import httpx2
@@ -63,6 +63,7 @@ CLI_GROUPS = (
 NESTED_GROUPS = (
     ("daemon", "config"),
     ("workspace", "session"),
+    ("workspace", "tools"),
     ("workspace", "vfs"),
 )
 WAITED = "the line waited for all of its input"
@@ -806,9 +807,34 @@ class HttpSteps:
             json={"profile": profile},
         )
 
-    async def register_tools(self, wid: str, tools: dict[str, Any]) -> None:
+    async def add_tools(self, wid: str, tools: dict[str, Any]) -> None:
         await self._ok(
             "POST", f"/v1/workspaces/{wid}/tools", json={"tools": tools}
+        )
+
+    async def remove_tool(self, wid: str, name: str) -> None:
+        await self._ok(
+            "DELETE", f"/v1/workspaces/{wid}/tools/{quote(name, safe='')}"
+        )
+
+    async def list_tools(self, wid: str) -> list[Answer]:
+        return (await self._ok("GET", f"/v1/workspaces/{wid}/tools"))["items"]
+
+    async def search_tools(self, wid: str, query: str) -> list[Answer]:
+        response = await self._ok(
+            "POST",
+            f"/v1/workspaces/{wid}/tools/search",
+            json={"query": query, "mcp": True, "limit": 1},
+        )
+        return response["items"]
+
+    async def call_tool(self, wid: str, name: str) -> Answer:
+        return tool_answer(
+            await self._ok(
+                "POST",
+                f"/v1/workspaces/{wid}/tools/call",
+                json={"name": name, "arguments": {}},
+            )
         )
 
     async def set_profile(
@@ -1077,10 +1103,36 @@ class CliSteps:
             "workspace", "session", "update", "-w", wid, "-s", session, *chosen
         )
 
-    async def register_tools(self, wid: str, tools: dict[str, Any]) -> None:
+    async def add_tools(self, wid: str, tools: dict[str, Any]) -> None:
         path = self.scratch / "tools.json"
         path.write_text(json.dumps({"tools": tools}))
-        await self._json("workspace", "register-tools", str(path), "-w", wid)
+        await self._json(
+            "workspace", "tools", "add", "-f", str(path), "-w", wid
+        )
+
+    async def remove_tool(self, wid: str, name: str) -> None:
+        await self._json("workspace", "tools", "remove", name, "-w", wid)
+
+    async def list_tools(self, wid: str) -> list[Answer]:
+        return await self._json("workspace", "tools", "list", "-w", wid)
+
+    async def search_tools(self, wid: str, query: str) -> list[Answer]:
+        return await self._json(
+            "workspace",
+            "tools",
+            "search",
+            query,
+            "--mcp",
+            "--limit",
+            "1",
+            "-w",
+            wid,
+        )
+
+    async def call_tool(self, wid: str, name: str) -> Answer:
+        return tool_answer(
+            await self._json("workspace", "tools", "call", name, "-w", wid)
+        )
 
     async def set_profile(
         self, wid: str, name: str, profile: dict[str, Any]
@@ -1271,8 +1323,23 @@ class InAppSteps:
     ) -> None:
         self.workspaces[wid].set_profile(name, profile)
 
-    async def register_tools(self, wid: str, tools: dict[str, Any]) -> None:
-        await self.workspaces[wid].register_tools(tools)
+    async def add_tools(self, wid: str, tools: dict[str, Any]) -> None:
+        await self.workspaces[wid].add_tools(tools)
+
+    async def remove_tool(self, wid: str, name: str) -> None:
+        await self.workspaces[wid].remove_tool(name)
+
+    async def list_tools(self, wid: str) -> list[Answer]:
+        return await self.workspaces[wid].tools.list()
+
+    async def search_tools(self, wid: str, query: str) -> list[Answer]:
+        return await self.workspaces[wid].tools.search(
+            query, mcp=True, limit=1
+        )
+
+    async def call_tool(self, wid: str, name: str) -> Answer:
+        result = await self.workspaces[wid].tools.call(name, {})
+        return {"text": result.text, "is_error": result.is_error}
 
     async def stop_workspace(self, wid: str) -> None:
         await self.workspaces.pop(wid).close()
@@ -1447,9 +1514,32 @@ async def run_steps(
                     wid, step["session"], step.get("profile")
                 )
                 answer = {"text": step["session"]}
-            elif kind == "register_tools":
-                await steps.register_tools(wid, step["tools"])
-                answer = {"text": "registered"}
+            elif kind == "add_tools":
+                await steps.add_tools(wid, step["tools"])
+                answer = {"text": "added"}
+            elif kind == "remove_tool":
+                await steps.remove_tool(wid, step["name"])
+                answer = {"text": "removed"}
+            elif kind == "list_tools":
+                answer = {"items": await steps.list_tools(wid)}
+            elif kind == "search_tools":
+                matches = await steps.search_tools(wid, step["query"])
+                answer = {
+                    "items": [
+                        {
+                            "source": m["source"],
+                            "mcp": m["mcp"],
+                            "input_type": m["inputSchema"]["type"],
+                        }
+                        for m in matches
+                    ]
+                }
+            elif kind == "call_tool":
+                result = await steps.call_tool(wid, step["name"])
+                answer = {
+                    "starts_with": result["text"].startswith(step["prefix"]),
+                    "is_error": result["is_error"],
+                }
             elif kind == "set_profile":
                 await steps.set_profile(wid, step["name"], step["profile"])
                 answer = {"text": step["name"]}

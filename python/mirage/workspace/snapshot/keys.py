@@ -107,6 +107,7 @@ class FingerprintKey(StrEnum):
 
 class CLIKey(StrEnum):
     NAME = "name"
+    ALIAS = "alias"
     CODE_MODE = "code_mode"
     MCP_ENABLED = "mcp_enabled"
     SHELL_ENABLED = "shell_enabled"

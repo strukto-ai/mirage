@@ -87,7 +87,6 @@ describe('a functions CLI and the code mode', () => {
     { codeMode: false, mcp: true, shell: true },
     { codeMode: true, mcp: false, shell: false },
     { codeMode: true, mcp: true, shell: false },
-    { codeMode: false, mcp: false, shell: false },
     { codeMode: false, mcp: true, shell: false },
   ])('restore visibility from a snapshot: %j', async ({ codeMode, mcp, shell }) => {
     const source =

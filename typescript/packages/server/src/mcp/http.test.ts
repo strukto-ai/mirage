@@ -161,6 +161,10 @@ describe('the MCP endpoint over HTTP', () => {
     expect((await client.listTools()).tools.map((tool) => tool.name)).toContain(name)
     const result = await client.callTool({ name, arguments: {} })
     expect((result.content as { text: string }[])[0]?.text).toMatch(/^git version /)
+    const removed = await fetch(`${root}/tools/repo`, { method: 'DELETE' })
+    expect(removed.status).toBe(204)
+    expect((await client.listTools()).tools.map((tool) => tool.name)).not.toContain(name)
+    await expect(client.callTool({ name, arguments: {} })).rejects.toThrow(/not found/)
   })
 
   it('exposes MCP tools per install without requiring a sandbox', async () => {

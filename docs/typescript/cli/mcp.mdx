@@ -1,46 +1,41 @@
 ---
 title: "MCP servers in TypeScript"
 sidebarTitle: "From MCP"
-description: "Register MCP tools for direct calls and Code Mode. Add an optional shell command for the same tools."
+description: "Add MCP tools for direct calls and Code Mode. Add an optional shell command for the same tools."
 icon: /images/mcp-icon.svg
 ---
 
-## Register a server
+## Add a server
 
-To use a [`tools` map](/typescript/access/in-app#register-tools), set
-`source.mcp` to the endpoint and `config.auth` to the credentials.
-For a single server, `registerMcp` also accepts the connection settings
-directly.
+Use the same [`tools` map](/typescript/access/in-app#add-tools) as in YAML.
+Here `tracker` identifies the server and `issues` runs it in the shell.
 
 ```ts
 import { Workspace } from '@struktoai/mirage-node'
 
-const config = {
-  url: 'https://mcp.example.com/mcp',
-  auth: { type: 'bearer', token: process.env.ISSUES_TOKEN! },
+const url = 'https://mcp.example.com/mcp'
+const auth = { type: 'bearer', token: process.env.ISSUES_TOKEN! }
+const tools = {
+  tracker: {
+    source: { mcp: url },
+    config: { auth },
+    expose: { cli: 'issues' },
+  },
 }
 const ws = new Workspace({})
-await ws.registerMcp('tracker', config)
-const tool = ws.tools.mcp.get('search_issues')
-if (tool) console.log((await tool.execute({ query: 'login bug' })).mcp)
+await ws.addTools(tools)
+const matches = await ws.tools.search('search_issues', { mcp: true })
+const name = matches[0]?.mcp
+if (name) console.log((await ws.tools.call(name, { query: 'login bug' })).mcp)
 ```
 
-The server’s tools are available individually and in
-[Code Mode](/home/setup/cli/code-mode) when a sandbox is configured.
-Use `{ mcp: false }` or `{ codeMode: false }` to disable either interface.
 The `mcp` field on a result carries the full upstream response.
+Omit `expose` for direct MCP calls and [Code Mode](/home/setup/cli/code-mode)
+without a shell command. Only the shell needs distinct subcommand names.
 
-To add a shell command called `issues`, pass `{ cli: "issues" }` at registration.
-Mirage reads the server’s tools once. To refresh the list and add this alias,
-disconnect and reconnect.
-
-```ts
-await ws.unregisterMcp('tracker')
-await ws.registerMcp('tracker', config, { cli: 'issues' })
-```
-
-The alias becomes the registration name for profiles and removal.
-Only the shell requires tools to map to distinct subcommands.
+To disconnect the server, use `await ws.removeTool('tracker')`. Add it again
+to refresh its tool list. The single-server method `ws.registerMcp` also
+uses the original server name for removal.
 
 ## Authentication
 
@@ -56,7 +51,7 @@ The token is redacted in snapshots. The URL is saved as written, so keep
 credentials in `auth`, not in the URL. A token must be printable ASCII
 with no leading or trailing space; any other is refused at registration.
 
-## Register from YAML
+## Add from YAML
 
 The token can come from an environment variable or a
 [credential pointer](/home/service-credentials).
@@ -174,12 +169,11 @@ tools:
 
 ## Snapshots
 
-A snapshot keeps the tool list. Loading it restores the registration
-without contacting the server. Supply the full config in the fourth
-argument because the snapshot redacts the token. Use the shell alias
-`issues` as the key if you set one, or `tracker` for the original
-registration without an alias.
+A snapshot keeps the tool list and shell alias. Loading it restores both
+without contacting the server. Supply the full config under the original
+source name because the snapshot redacts the token.
 
 ```ts
-const ws = await Workspace.load('snap.tar', {}, {}, { issues: config })
+const config = { url, auth }
+const ws = await Workspace.load('snap.tar', {}, {}, { tracker: config })
 ```

@@ -17,6 +17,7 @@ from typing import Any
 
 import httpx
 import pytest
+from click import unstyle
 from typer.testing import CliRunner
 
 from mirage.cli import tools as tools_cli
@@ -42,7 +43,9 @@ class _Client:
 
     def request(self, method: str, path: str, **kwargs: Any):
         self.calls.append((method, path, kwargs))
-        return httpx.Response(self.status, json=self.answer)
+        return httpx.Response(
+            self.status, json=None if self.status == 204 else self.answer
+        )
 
 
 @pytest.fixture()
@@ -61,14 +64,103 @@ def _tools(*args: str, stdin: str | None = None):
 def test_workspace_help_includes_tools():
     result = CliRunner().invoke(app, ["workspace", "--help"])
     assert result.exit_code == 0
-    assert "Find and run tools" in result.output
+    assert "Manage workspace tools" in result.output
+
+
+def test_add_rebases_paths_and_interpolates_env(client, tmp_path, monkeypatch):
+    path = tmp_path / "tools.yaml"
+    path.write_text(
+        "tools:\n"
+        "  orders:\n"
+        "    source: {functions: ./orders.py}\n"
+        "    expose: {cli: shop, mcp: true, code_mode: false}\n"
+        "  catalog:\n"
+        "    source: {openapi: ./spec.yaml}\n"
+        "    config: {base_url: '${MIRAGE_CATALOG_URL}'}\n"
+    )
+    monkeypatch.setenv("MIRAGE_CATALOG_URL", "https://example.com")
+    client.status = 204
+    result = CliRunner().invoke(
+        app, ["workspace", "tools", "add", "-f", str(path), "-w", "a/b"]
+    )
+    assert (result.exit_code, result.output) == (0, "")
+    (request,) = client.calls
+    assert request[:2] == ("POST", "/v1/workspaces/a%2Fb/tools")
+    assert request[2]["json"] == {
+        "tools": {
+            "orders": {
+                "source": {"functions": str(tmp_path.resolve() / "orders.py")},
+                "expose": {"cli": "shop", "mcp": True, "code_mode": False},
+            },
+            "catalog": {
+                "source": {"openapi": str(tmp_path.resolve() / "spec.yaml")},
+                "config": {"base_url": "https://example.com"},
+            },
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    "text, message",
+    [
+        ("mounts: {}", "tools mapping"),
+        ("tools: []", "tools mapping"),
+        ("tools: {}", "tools mapping"),
+        ("tools: {git: {source: {cli: git}}}\nmounts: {}", "tools mapping"),
+        (
+            "tools: {api: {source: {mcp: '${MIRAGE_UNSET_URL}'}}}",
+            "MIRAGE_UNSET_URL",
+        ),
+    ],
+)
+def test_add_refuses_invalid_files_before_posting(
+    client, tmp_path, monkeypatch, text, message
+):
+    path = tmp_path / "tools.yaml"
+    path.write_text(text)
+    monkeypatch.delenv("MIRAGE_UNSET_URL", raising=False)
+    result = _tools("add", "-f", str(path))
+    assert result.exit_code == 2
+    assert message in result.output
+    assert not client.calls
+
+
+def test_add_reports_the_current_workspaces_refusal(
+    client, tmp_path, monkeypatch
+):
+    path = tmp_path / "tools.json"
+    path.write_text('{"tools":{"git":{"source":{"cli":"git"}}}}')
+    monkeypatch.setenv("MIRAGE_WORKSPACE", "demo")
+    client.status = 400
+    client.answer = {
+        "error": {"code": "invalid_request", "message": "already installed"}
+    }
+    result = CliRunner().invoke(
+        app, ["workspace", "tools", "add", "--file", str(path)]
+    )
+    assert result.exit_code == 2
+    assert "already installed" in result.output
+    assert client.calls[0][:2] == ("POST", "/v1/workspaces/demo/tools")
+
+
+def test_remove_uses_the_source_name_and_never_a_parent_path(client):
+    client.status = 204
+    result = _tools("remove", "a#b")
+    assert (result.exit_code, result.output) == (0, "")
+    assert client.calls == [
+        ("DELETE", "/v1/workspaces/w/tools/a%23b", {"params": None})
+    ]
+    for name in ("", ".", "..", "a/b"):
+        assert _tools("remove", name).exit_code == 2
+    assert _tools("add", "tools.yaml").exit_code == 2
+    assert len(client.calls) == 1
 
 
 def test_list_shows_the_sessions_sources(client):
     items = [
         {
-            "name": "wiki",
-            "source": "mcp",
+            "name": "deepwiki",
+            "kind": "mcp",
             "cli": "wiki",
             "mcp": True,
             "code_mode": False,
@@ -82,7 +174,7 @@ def test_list_shows_the_sessions_sources(client):
         ("GET", "/v1/workspaces/w/tools", {"params": {"session_id": "alice"}})
     ]
     assert tools_cli._format_sources(items).splitlines()[1].split() == [
-        "wiki",
+        "deepwiki",
         "mcp",
         "wiki",
         "yes",
@@ -92,12 +184,12 @@ def test_list_shows_the_sessions_sources(client):
 
 def test_search_only_sends_requested_filters_and_prints_the_names(client):
     match = {
-        "source": "wiki",
+        "source": "deepwiki",
         "cli": "wiki read-wiki-structure",
         "mcp": "read_wiki_structure",
         "code_mode": {
             "monty": "read_wiki_structure",
-            "quickjs": "mcp__wiki__read_wiki_structure",
+            "quickjs": "mcp__deepwiki__read_wiki_structure",
         },
         "description": "List pages",
         "inputSchema": {"required": ["repoName"]},
@@ -133,11 +225,11 @@ def test_search_only_sends_requested_filters_and_prints_the_names(client):
         )
     ]
     assert tools_cli._format_matches([match]).splitlines() == [
-        "wiki  List pages",
+        "deepwiki  List pages",
         "  CLI  wiki read-wiki-structure",
         "  MCP  read_wiki_structure",
         "  Monty  read_wiki_structure",
-        "  QuickJS  mcp__wiki__read_wiki_structure",
+        "  QuickJS  mcp__deepwiki__read_wiki_structure",
         '  Input  {"required":["repoName"]}',
     ]
     client.answer = {"items": []}
@@ -193,7 +285,7 @@ def test_invalid_input_and_filters_fail_before_any_request(client):
     for text in ("[]", "null", "bad json", '{"x":NaN}', '{"x":1e999}'):
         result = _tools("call", "wiki.read", "--input", "-", stdin=text)
         assert result.exit_code == 2
-        assert "--input" in result.output
+        assert "--input" in unstyle(result.output)
     for limit in ("0", "101", "1.5", "bad"):
         assert _tools("search", "wiki", "--limit", limit).exit_code == 2
     assert _tools("search", " ").exit_code == 2

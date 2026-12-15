@@ -123,6 +123,7 @@ from mirage.vfs.secrets import (
     revealed_config_dump,
     vfs_state_requires_override,
 )
+from mirage.workspace.cli.registry import tool_name
 from mirage.workspace.cli.types import CLIEntry, CLIInstall, MCPInstall
 from mirage.workspace.documentation.documents import Documents
 from mirage.workspace.files import WorkspaceFiles
@@ -261,9 +262,7 @@ def cli_config_dump(
     return dict(config)
 
 
-def cli_snapshot(
-    name: str, install: CLIInstall | MCPInstall
-) -> dict[str, Any]:
+def cli_snapshot(install: CLIInstall | MCPInstall) -> dict[str, Any]:
     """One installed CLI or MCP server as snapshot state.
 
     A registry-resolvable program is persisted by name, because the
@@ -274,11 +273,10 @@ def cli_snapshot(
     the registry and fail.
 
     Args:
-        name (str): installed head word.
         install (CLIInstall | MCPInstall): the registration being captured.
     """
     entry: dict[str, Any] = {
-        CLIKey.NAME: name,
+        CLIKey.NAME: tool_name(install),
         CLIKey.SPEC: (
             MCP_NAME
             if isinstance(install, MCPInstall)
@@ -288,6 +286,8 @@ def cli_snapshot(
     }
     if isinstance(install, CLIInstall) and not install.shell_enabled:
         entry[CLIKey.SHELL_ENABLED] = False
+    if isinstance(install, CLIInstall) and install.source_name is not None:
+        entry[CLIKey.ALIAS] = install.name
     if not install.code_mode or (
         isinstance(install, CLIInstall) and install.cli.program is not None
     ):
@@ -548,8 +548,8 @@ async def to_state_dict(ws: WorkspaceLike) -> dict[str, Any]:
     ]
 
     clis_state = [
-        cli_snapshot(name, install)
-        for name, install in ws.registry.clis.registrations().items()
+        cli_snapshot(install)
+        for install in ws.registry.clis.registrations().values()
     ]
 
     # The lists live in the job store, where other workspaces on it add
@@ -920,13 +920,15 @@ def build_mount_args(
         else:
             spec = cli_spec_from_entry(e)
             config = override if override is not None else e[CLIKey.CONFIG]
-        if not isinstance(spec, MCPSource) and CLIKey.SHELL_ENABLED in e:
+        if not isinstance(spec, MCPSource) and (
+            CLIKey.SHELL_ENABLED in e or CLIKey.ALIAS in e
+        ):
             cli_args[e[CLIKey.NAME]] = (
                 spec,
                 config,
                 e.get(CLIKey.CODE_MODE, True),
                 e.get(CLIKey.MCP_ENABLED, False),
-                e[CLIKey.SHELL_ENABLED],
+                e.get(CLIKey.SHELL_ENABLED, e.get(CLIKey.ALIAS, True)),
             )
         elif isinstance(spec, MCPSource) or CLIKey.MCP_ENABLED in e:
             cli_args[e[CLIKey.NAME]] = (
@@ -1547,7 +1549,8 @@ def reusable_clis(ws: WorkspaceLike) -> CLIOverrides:
         ws (WorkspaceLike): the origin workspace.
     """
     overrides: CLIOverrides = {}
-    for name, install in ws.registry.clis.registrations().items():
+    for install in ws.registry.clis.registrations().values():
+        name = tool_name(install)
         if isinstance(install, MCPInstall):
             overrides[name] = revealed_config_dump(install.config)
         else:

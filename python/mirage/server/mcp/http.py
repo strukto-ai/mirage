@@ -51,7 +51,7 @@ from mirage.types import JsonValue
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.tools.io_text import io_to_str
 from mirage.workspace.tools.tool_operations import ToolResult
-from mirage.workspace.tools.types import ToolMatch, ToolSource
+from mirage.workspace.tools.types import ToolMatch, ToolSourceSummary
 from mirage.workspace.workspace import Session
 
 MCP_PATH = "/v1/workspaces/{workspace_id}/mcp"
@@ -180,7 +180,7 @@ class DaemonToolOperations(McpToolOperations):
             )
         )
 
-    async def list(self) -> list[ToolSource]:
+    async def list(self) -> list[ToolSourceSummary]:
         """Read the session's visible sources on the workspace loop."""
         return await self._entry.runner.call(super().list())
 

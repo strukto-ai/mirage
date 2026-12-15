@@ -280,12 +280,12 @@ describe('session tools', () => {
     try {
       const session = await ws.session('existing')
       expect(session.tools.mcp.size).toBe(0)
-      await ws.registerTools({ fruit: block })
+      await ws.addTools({ fruit: block })
       expect((await session.tools.mcp.get('list_items')?.execute({}))?.content[0]?.text).toBe(
         'apple\nbanana',
       )
       await expect(
-        ws.registerTools({ other: { ...block, expose: { cli: 'shop' } }, fruit: block }),
+        ws.addTools({ other: { ...block, expose: { cli: 'shop' } }, fruit: block }),
       ).rejects.toThrow(/already installed/)
       expect(ws.clis().size).toBe(0)
       expect(session.tools.mcp.has('list_items')).toBe(true)
@@ -294,7 +294,7 @@ describe('session tools', () => {
       await ws.close()
       await server.close()
     }
-    await expect(ws.registerTools({ fruit: block })).rejects.toThrow(/closed/)
+    await expect(ws.addTools({ fruit: block })).rejects.toThrow(/closed/)
   })
 
   it('limits individual native MCP tools under a profile', async () => {
@@ -425,7 +425,7 @@ describe('session tools', () => {
         /no subcommand typo/,
       )
       const block = { source: { mcp: server.url }, config: { auth: bearerConfig(server).auth } }
-      await expect(ws.registerTools({ spare: block, fruit: block })).rejects.toThrow(
+      await expect(ws.addTools({ spare: block, fruit: block })).rejects.toThrow(
         /no subcommand typo/,
       )
       expect(ws.tools.mcp.size).toBe(0)

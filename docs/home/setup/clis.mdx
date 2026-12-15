@@ -20,8 +20,8 @@ Add `expose: {mcp: true}` to offer the CLI’s operations as
 [individual MCP tools](/home/access/mcp#individual-cli-tools).
 For an MCP server, add `expose: {cli: true}` to create a shell command.
 To add tools to a running workspace, use the
-[host CLI](/home/access/cli#register-tools), [Python](/python/access/in-app#register-tools),
-[TypeScript](/typescript/access/in-app#register-tools) or [HTTP](/home/access/http#register-tools).
+[host CLI](/home/access/cli#add-tools), [Python](/python/access/in-app#add-tools),
+[TypeScript](/typescript/access/in-app#add-tools) or [HTTP](/home/access/http#add-tools).
 
 ## Example: gh
 
@@ -52,7 +52,7 @@ environment of the process running Mirage.
     from mirage import Workspace
 
     ws = Workspace({})
-    await ws.register_tools({
+    await ws.add_tools({
         "gh": {
             "source": {"cli": "gh"},
             "config": {"token": {"from": "env", "key": "GITHUB_TOKEN"}, "repo": "acme/tools"},
@@ -68,7 +68,7 @@ environment of the process running Mirage.
     import { Workspace } from '@struktoai/mirage-node'
 
     const ws = new Workspace({})
-    await ws.registerTools({
+    await ws.addTools({
       gh: {
         source: { cli: 'gh' },
         config: { token: { from: 'env', key: 'GITHUB_TOKEN' }, repo: 'acme/tools' },

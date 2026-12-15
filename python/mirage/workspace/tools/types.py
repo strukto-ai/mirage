@@ -17,9 +17,9 @@ from typing import NotRequired, TypedDict
 from mirage.types import JsonValue
 
 
-class ToolSource(TypedDict):
+class ToolSourceSummary(TypedDict):
     name: str
-    source: str
+    kind: str
     cli: str | None
     mcp: bool
     code_mode: bool

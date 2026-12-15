@@ -22,11 +22,12 @@ import {
   pythonFunctions,
   resolveFunctions,
 } from '../cli/functions.ts'
+import { toolName } from '../cli/registry.ts'
 import type { CLIInstall, MCPInstall } from '../cli/types.ts'
 import { allowed } from '../documentation/render.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
-import type { ToolMatch, ToolSource } from './types.ts'
+import type { ToolMatch, ToolSourceSummary } from './types.ts'
 
 export interface ToolEntry {
   source: string
@@ -57,7 +58,7 @@ export function toolCatalog(
   const entries = new Map<readonly string[], ToolEntry>()
   for (const { install, fn } of operations) {
     if (allowed(session, registry, session.cwd, fn.words, false, true)) {
-      const entry: ToolEntry = { source: install.name, kind: kind(install), fn, codeMode: {} }
+      const entry: ToolEntry = { source: toolName(install), kind: kind(install), fn, codeMode: {} }
       if ('cli' in install && install.shellEnabled !== false) entry.cli = shellJoin(fn.words)
       entries.set(fn.words, entry)
     }
@@ -89,15 +90,15 @@ export function toolCatalog(
   return [...entries.values()]
 }
 
-export function sources(entries: ToolEntry[]): ToolSource[] {
-  const rows = new Map<string, ToolSource>()
+export function sources(entries: ToolEntry[]): ToolSourceSummary[] {
+  const rows = new Map<string, ToolSourceSummary>()
   for (const entry of entries) {
     const codeMode = Object.keys(entry.codeMode).length > 0
     if (!entry.cli && !entry.mcp && !codeMode) continue
     const row = rows.get(entry.source) ?? {
       name: entry.source,
-      source: entry.kind,
-      cli: entry.cli ? entry.source : null,
+      kind: entry.kind,
+      cli: entry.cli ? (entry.fn.words[0] ?? null) : null,
       mcp: false,
       code_mode: false,
     }
@@ -142,6 +143,7 @@ export function searchTools(
       names.push(...Object.values(entry.codeMode))
     }
     if (!names.length) continue
+    if (entry.cli && !all && !cli) names.push(entry.cli)
     const key = [entry.source, ...new Set(names)].join('\n')
     rows.set(key, row)
     if (names.includes(term)) exact.push(row)

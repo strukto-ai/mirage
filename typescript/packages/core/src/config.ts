@@ -744,6 +744,8 @@ export function checkTools(tools: unknown, machines: ReadonlySet<string>): void 
     }
     const { shell, code, individual } = toolExposure(source, expose)
     const key = typeof shell === 'string' ? shell : name
+    if (name === '.' || name === '..' || name.includes('/'))
+      throw new Error(`invalid tool source name: '${name}'`)
     if (!name || !key || /\s/.test(name + key) || names.has(key))
       throw new Error(`invalid or duplicate registration name: '${key}'`)
     names.add(key)
@@ -1256,7 +1258,7 @@ async function buildCliEntries(
     } else {
       spec = await cliEntry(key, block, host)
     }
-    if (!shell) out[key] = [spec, config, code, individual, false]
+    if (shell !== true) out[name] = [spec, config, code, individual, shell]
     else if (individual) out[key] = [spec, config, code, individual]
     else if (!code || source.program !== undefined) out[key] = [spec, config, code]
     else out[key] = [spec, config]

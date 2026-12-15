@@ -4,6 +4,13 @@ from mirage.config import WorkspaceConfig
 from mirage.workspace.workspace import Workspace
 
 
+@pytest.mark.parametrize("name", [".", "..", "a/b"])
+def test_tool_source_name_must_fit_the_removal_path(name):
+    tools = {name: {"source": {"cli": "git"}, "expose": {"cli": "vcs"}}}
+    with pytest.raises(ValueError, match="invalid tool source name"):
+        WorkspaceConfig.model_validate({"mounts": {}, "tools": tools})
+
+
 @pytest.mark.parametrize(
     "tool",
     [
@@ -30,7 +37,7 @@ async def test_tool_exposure_is_checked_before_discovery(tool):
     ws = Workspace({})
     try:
         with pytest.raises(ValueError, match="expose at least one"):
-            await ws.register_tools(tools)
+            await ws.add_tools(tools)
     finally:
         await ws.close()
 

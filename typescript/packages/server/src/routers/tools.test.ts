@@ -169,7 +169,7 @@ describe('the tool routes', () => {
     }>().items
     expect(entries).toContainEqual({
       name: 'repo',
-      source: 'cli',
+      kind: 'cli',
       cli: null,
       mcp: true,
       code_mode: false,
@@ -251,6 +251,52 @@ describe('the tool routes', () => {
     expect(
       await tool(app, id, 'call', { name: 'shell', arguments: { command: 'echo hi' } }),
     ).toEqual({ text: 'hi\n', is_error: false })
+  })
+
+  it('keeps the source name for search and calls when the CLI has an alias', async () => {
+    const { app, id } = await workspace()
+    const url = `/v1/workspaces/${id}/tools`
+    const repo = { source: { cli: 'git' }, expose: { cli: 'vcs', mcp: true, code_mode: false } }
+    const added = await app.inject({ method: 'POST', url, payload: { tools: { repo } } })
+    expect(added.statusCode, added.body).toBe(204)
+    const [source] = (await app.inject({ method: 'GET', url })).json<{
+      items: { name: string }[]
+    }>().items
+    expect(source).toEqual({ name: 'repo', kind: 'cli', cli: 'vcs', mcp: true, code_mode: false })
+    const found = await app.inject({
+      method: 'POST',
+      url: `${url}/search`,
+      payload: { query: 'vcs version', limit: 1 },
+    })
+    const [match] = found.json<{ items: { mcp: string }[] }>().items
+    expect(match).toMatchObject({
+      source: source?.name,
+      cli: 'vcs version',
+      mcp: 'mcp__repo__version',
+    })
+    const result = await tool(app, id, 'call', { name: match?.mcp, arguments: {} })
+    expect(result.text).toMatch(/^git version /)
+    expect((await app.inject({ method: 'DELETE', url: `${url}/vcs` })).statusCode).toBe(404)
+    const removed = await app.inject({ method: 'DELETE', url: `${url}/repo` })
+    expect([removed.statusCode, removed.body]).toEqual([204, ''])
+    expect((await app.inject({ method: 'GET', url })).json()).toEqual({ items: [] })
+    const empty = await app.inject({
+      method: 'POST',
+      url: `${url}/search`,
+      payload: { query: 'version' },
+    })
+    expect(empty.json()).toEqual({ items: [] })
+    const stale = await app.inject({
+      method: 'POST',
+      url: `${url}/call`,
+      payload: { name: match?.mcp, arguments: {} },
+    })
+    expect(stale.statusCode).toBe(404)
+    const missing = await app.inject({ method: 'DELETE', url: `${url}/repo` })
+    expect(missing.statusCode).toBe(404)
+    expect(missing.json()).toEqual({
+      error: { code: 'not_found', message: 'tool source not found' },
+    })
   })
 
   it('validates the discovery and call requests', async () => {

@@ -40,7 +40,7 @@ from mirage.cli.workspace import (
     _format_workspace_detail,
     _format_workspace_explanation,
     _format_workspace_list,
-    _load_config_argument,
+    load_config_argument,
 )
 
 OVERRIDE = """
@@ -65,7 +65,7 @@ tools:
 
 
 @pytest.mark.parametrize(
-    "resolve", [workspace_cli.resolve_config, _load_config_argument]
+    "resolve", [workspace_cli.resolve_config, load_config_argument]
 )
 def test_exponent_ttl_reaches_the_daemon_as_a_number(tmp_path, resolve):
     path = tmp_path / "workspace.yaml"
@@ -83,7 +83,7 @@ def test_a_load_override_rebases_relative_code_refs_onto_its_dir(
     deploy.mkdir()
     path = deploy / "override.yaml"
     path.write_text(OVERRIDE)
-    resolved = _load_config_argument(path)
+    resolved = load_config_argument(path)
     mounts = resolved["mounts"]
     assert mounts["/wiki"]["vfs"] == (f"{deploy}/backends/wiki.py:WikiVFS")
     # A module dotpath is importlib's to resolve, and a builtin name is
@@ -170,85 +170,6 @@ def fake(monkeypatch):
 
 def _invoke(*args: str):
     return CliRunner().invoke(workspace_cli.app, list(args))
-
-
-def test_register_tools_rebases_paths_and_interpolates_env(
-    fake, tmp_path, monkeypatch
-):
-    path = tmp_path / "tools.yaml"
-    path.write_text(
-        "tools:\n"
-        "  orders:\n"
-        "    source: {functions: ./orders.py}\n"
-        "    expose: {cli: shop, mcp: true, code_mode: false}\n"
-        "  catalog:\n"
-        "    source: {openapi: ./spec.yaml}\n"
-        "    config: {base_url: '${MIRAGE_CATALOG_URL}'}\n"
-    )
-    monkeypatch.setenv("MIRAGE_CATALOG_URL", "https://example.com")
-    fake.answer = httpx.Response(204)
-    result = _invoke("register-tools", str(path), "-w", "a/b")
-    assert (result.exit_code, result.output) == (0, "")
-    (request,) = fake.calls
-    assert request[:2] == ("POST", "/v1/workspaces/a%2Fb/tools")
-    assert request[2]["json"] == {
-        "tools": {
-            "orders": {
-                "source": {"functions": str(tmp_path.resolve() / "orders.py")},
-                "expose": {"cli": "shop", "mcp": True, "code_mode": False},
-            },
-            "catalog": {
-                "source": {"openapi": str(tmp_path.resolve() / "spec.yaml")},
-                "config": {"base_url": "https://example.com"},
-            },
-        }
-    }
-
-
-@pytest.mark.parametrize(
-    "text, message",
-    [
-        ("mounts: {}", "tools mapping"),
-        ("tools: []", "tools mapping"),
-        ("tools: {}", "tools mapping"),
-        ("tools: {git: {source: {cli: git}}}\nmounts: {}", "tools mapping"),
-        (
-            "tools: {api: {source: {mcp: '${MIRAGE_UNSET_URL}'}}}",
-            "MIRAGE_UNSET_URL",
-        ),
-    ],
-)
-def test_register_tools_refuses_invalid_files_before_posting(
-    fake, tmp_path, monkeypatch, text, message
-):
-    path = tmp_path / "tools.yaml"
-    path.write_text(text)
-    monkeypatch.delenv("MIRAGE_UNSET_URL", raising=False)
-    result = _invoke("register-tools", str(path), "-w", "demo")
-    assert result.exit_code == 2
-    assert message in result.output
-    assert not fake.calls
-
-
-def test_register_tools_reports_the_current_workspaces_refusal(
-    fake, tmp_path, monkeypatch
-):
-    path = tmp_path / "tools.json"
-    path.write_text('{"tools":{"git":{"source":{"cli":"git"}}}}')
-    monkeypatch.setenv("MIRAGE_WORKSPACE", "demo")
-    fake.answer = httpx.Response(
-        400,
-        json={
-            "error": {
-                "code": "invalid_request",
-                "message": "already installed",
-            }
-        },
-    )
-    result = _invoke("register-tools", str(path))
-    assert result.exit_code == 2
-    assert "already installed" in result.output
-    assert fake.calls[0][:2] == ("POST", "/v1/workspaces/demo/tools")
 
 
 @pytest.mark.parametrize("existing", [False, True])

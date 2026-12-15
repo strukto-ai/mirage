@@ -343,7 +343,7 @@ describe('functionsOf', () => {
         const fruit = bearerConfig(mcp)
         const catalog = { spec: api.specUrl, base_url: api.url }
         if (batch) {
-          await ws.registerTools({
+          await ws.addTools({
             fruit: {
               source: { mcp: fruit.url },
               config: { auth: fruit.auth },
@@ -387,7 +387,8 @@ print(json.loads(reply["content"][0]["text"])["query"])
 `,
         )
         expect(out.content[0]?.text).toBe('True True\nlimit=2\n')
-        await ws.unregisterMcp('market')
+        await expect(ws.unregisterMcp('market')).rejects.toThrow('not registered')
+        await ws.unregisterMcp('fruit')
         expect(ws.tools.mcp.has('list_items')).toBe(false)
         expect(ws.clis().has('market')).toBe(false)
       } finally {
@@ -657,6 +658,34 @@ except RuntimeError as error:
     } finally {
       await ws.close()
       await api.close()
+    }
+  }, 30_000)
+
+  it('accepts repeated values in Python set parameters', async () => {
+    const ws = new Workspace({}, { mode: MountMode.EXEC, machines: [new MontyRuntime()] })
+    try {
+      const parcels = functionsCli(
+        'def count(tags: set[str], groups: list[set[int]]) -> int:\n' +
+          '    "Count distinct values."\n' +
+          '    return len(tags) + len(groups[0])\n',
+      )
+      ws.registerCli('parcels', parcels, null, { shell: false, mcp: true })
+      const count = ws.tools.mcp.get('mcp__parcels__count')
+      const result = await count?.execute({ tags: ['a', 'a'], groups: [[1, 1]] })
+      expect(result?.content[0]?.text).toBe('2')
+      expect(count?.inputSchema.properties).toMatchObject({
+        tags: { type: 'array', items: { type: 'string' }, uniqueItems: true },
+      })
+      const invalid = await count?.execute({ tags: ['a'], groups: [['1']] })
+      expect(invalid?.isError).toBe(true)
+      const program = await ws.tools.codeExecute(
+        'monty',
+        'reply = await mcp__parcels__count(tags=["a", "a"], groups=[[1, 1]])\n' +
+          'print(reply["content"][0]["text"])',
+      )
+      expect(program.content[0]?.text).toBe('2\n')
+    } finally {
+      await ws.close()
     }
   }, 30_000)
 
@@ -945,6 +974,20 @@ describe('callFunction', () => {
     (exitCode: number, out: string, err: string): CLIShell =>
     () =>
       Promise.resolve(new IOResult({ exitCode, stdout: ENC.encode(out), stderr: ENC.encode(err) }))
+
+  it('still enforces uniqueItems on OpenAPI operations', async () => {
+    const spec = structuredClone(OPENAPI_SPEC)
+    const body = spec.paths['/items'].post.requestBody
+    const schema = body.content['application/json'].schema
+    Object.assign(schema.properties.tags, { uniqueItems: true })
+    const cli = openapiCliOf(buildSource(spec))
+    const create = functionsOf(installOf('items', cli))[1]
+    if (create === undefined) throw new Error('no function')
+    const args = { name: 'pear', tags: ['a', 'a'] }
+    await expect(callFunction(create, args, shellOf(0, '', ''), 'claude_code')).rejects.toThrow(
+      'do not match the input schema',
+    )
+  })
 
   it('does not fetch remote references in a generated input schema', async () => {
     if (ack === undefined) throw new Error('no function')

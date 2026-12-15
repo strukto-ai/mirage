@@ -91,7 +91,7 @@ async def main() -> None:
     ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
     try:
         async with serve(weather) as url:
-            await ws.register_tools(
+            await ws.add_tools(
                 {
                     "weather": {"source": {"mcp": url}},
                     "deepwiki": {"source": {"mcp": DEEPWIKI}},

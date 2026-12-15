@@ -483,8 +483,9 @@ paths:
       summary: List tool sources
       operationId: list_tools_v1_workspaces__workspace_id__tools_get
       description: |
-        List the registered sources visible to this session. Each entry shows the
-        command name, if any, and whether the session can use individual MCP tools
+        List the sources visible to this session. The `name` is the key under
+        `tools`. The `kind` identifies the source type. Each entry shows the CLI
+        name, if enabled, and whether the session can use individual MCP tools
         or Code Mode functions. Use `tools/search` to find operations.
       parameters:
         - $ref: '#/components/parameters/workspaceId'
@@ -505,7 +506,7 @@ paths:
               example:
                 items:
                   - name: weather
-                    source: mcp
+                    kind: mcp
                     cli: null
                     mcp: true
                     code_mode: false
@@ -524,8 +525,8 @@ paths:
       x-hosts:
         - daemon
     post:
-      summary: Register tools
-      operationId: register_tools_v1_workspaces__workspace_id__tools_post
+      summary: Add tools
+      operationId: add_tools_v1_workspaces__workspace_id__tools_post
       description: |
         Add tools to a running workspace. Use the same named entries as
         `config.tools` at creation. Existing and future sessions see the tools
@@ -538,15 +539,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              additionalProperties: false
-              required: [tools]
-              properties:
-                tools:
-                  type: object
-                  minProperties: 1
-                  additionalProperties:
-                    $ref: '#/components/schemas/ToolBlock'
+              $ref: '#/components/schemas/AddToolsRequest'
             example:
               tools:
                 deepwiki:
@@ -554,7 +547,7 @@ paths:
                   expose: {cli: wiki}
       responses:
         '204':
-          description: Registered all tools.
+          description: Added all tools to the running workspace.
         '400':
           $ref: '#/components/responses/400'
         '401':
@@ -590,19 +583,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              additionalProperties: false
-              required: [query]
-              properties:
-                query:
-                  type: string
-                  minLength: 1
-                  maxLength: 256
-                  pattern: '\S'
-                cli: {type: boolean, default: false}
-                mcp: {type: boolean, default: false}
-                code_mode: {type: boolean, default: false}
-                limit: {type: integer, minimum: 1, maximum: 100, default: 8}
+              $ref: '#/components/schemas/SearchToolsRequest'
             example:
               query: weather
               mcp: true
@@ -646,7 +627,7 @@ paths:
   /v1/workspaces/{workspace_id}/tools/call:
     post:
       summary: Call a tool
-      operationId: call_named_tool_v1_workspaces__workspace_id__tools_call_post
+      operationId: call_tool_v1_workspaces__workspace_id__tools_call_post
       description: |
         Call a built-in tool or an individual MCP operation by name.
         Pass an empty object for a tool with no arguments. For a tool exposed
@@ -660,14 +641,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              additionalProperties: false
-              required: [name, arguments]
-              properties:
-                name: {type: string, minLength: 1}
-                arguments:
-                  type: object
-                  additionalProperties: true
+              $ref: '#/components/schemas/CallToolRequest'
             example:
               name: get_weather
               arguments:
@@ -695,6 +669,41 @@ paths:
           $ref: '#/components/responses/403'
         '404':
           $ref: '#/components/responses/404'
+        '429':
+          $ref: '#/components/responses/429'
+      tags:
+        - Workspaces
+      x-hosts:
+        - daemon
+  /v1/workspaces/{workspace_id}/tools/{name}:
+    delete:
+      summary: Remove a tool source
+      operationId: remove_tool_v1_workspaces__workspace_id__tools__name__delete
+      description: |
+        Remove a source and its CLI, MCP tools and Code Mode functions from
+        all sessions of the running workspace. Pass the source `name` from
+        `GET /tools`. For example, if `deepwiki` exposes a CLI named `wiki`,
+        remove `deepwiki`. The saved workspace configuration stays unchanged.
+      parameters:
+        - $ref: '#/components/parameters/workspaceId'
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Source name under `tools`.
+          example: deepwiki
+      responses:
+        '204':
+          description: Removed the source.
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '409':
+          $ref: '#/components/responses/409'
         '429':
           $ref: '#/components/responses/429'
       tags:
@@ -6951,12 +6960,45 @@ components:
         - children
       title: ProcessTreeResponse
       type: object
+    AddToolsRequest:
+      type: object
+      additionalProperties: false
+      required: [tools]
+      properties:
+        tools:
+          type: object
+          minProperties: 1
+          additionalProperties:
+            $ref: '#/components/schemas/ToolBlock'
+    SearchToolsRequest:
+      type: object
+      additionalProperties: false
+      required: [query]
+      properties:
+        query:
+          type: string
+          minLength: 1
+          maxLength: 256
+          pattern: '\S'
+        cli: {type: boolean, default: false}
+        mcp: {type: boolean, default: false}
+        code_mode: {type: boolean, default: false}
+        limit: {type: integer, minimum: 1, maximum: 100, default: 8}
+    CallToolRequest:
+      type: object
+      additionalProperties: false
+      required: [name, arguments]
+      properties:
+        name: {type: string, minLength: 1}
+        arguments:
+          type: object
+          additionalProperties: true
     ToolBlock:
       type: object
       title: ToolBlock
       additionalProperties: false
       required: [source]
-      description: Register a provider once and choose how agents can call its operations.
+      description: Add a source once and choose how agents can call its operations.
       properties:
         source:
           $ref: '#/components/schemas/ToolSource'
@@ -7051,7 +7093,7 @@ components:
             - type: 'null'
           title: Override
           description: Configuration overrides for the clone, including the mounts to swap, the
-            full `tools` registrations with fresh credentials and the initial `system_time`.
+            full `tools` entries with fresh credentials and the initial `system_time`.
       additionalProperties: false
       type: object
       title: CloneWorkspaceRequest
@@ -8329,12 +8371,12 @@ components:
       title: TemplateResponse
     ToolSourceSummary:
       type: object
-      required: [name, source, cli, mcp, code_mode]
+      required: [name, kind, cli, mcp, code_mode]
       properties:
         name:
           type: string
-          description: Installed name of the source.
-        source:
+          description: Key under `tools` in the workspace configuration.
+        kind:
           type: string
           enum: [cli, script, functions, openapi, mcp, program]
         cli:
@@ -8348,7 +8390,7 @@ components:
       properties:
         source:
           type: string
-          description: Installed name of the source.
+          description: The `name` returned by `GET /tools`, even when the CLI has an alias.
         description: {type: string}
         inputSchema:
           type: object
@@ -8891,7 +8933,7 @@ components:
         override:
           type: object
           description: Configuration overrides for the restored workspace, including credentials
-            redacted from the snapshot (`secrets` and full `tools` registrations) and the
+            redacted from the snapshot (`secrets` and full `tools` entries) and the
             `system_time` its clock starts at.
     Explanation:
       type: object

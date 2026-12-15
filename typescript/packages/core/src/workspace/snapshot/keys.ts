@@ -135,6 +135,7 @@ export const CLIKey = Object.freeze({
   CODE_MODE: 'code_mode',
   MCP_ENABLED: 'mcp_enabled',
   SHELL_ENABLED: 'shell_enabled',
+  ALIAS: 'alias',
   MCP_ONLY: 'mcp_only',
   SPEC: 'spec',
   CONFIG: 'config',

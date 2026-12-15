@@ -2232,7 +2232,7 @@ async def test_start_of_an_unknown_id_is_not_found(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_register_tools_is_atomic_and_only_changes_the_live_workspace(
+async def test_add_tools_is_atomic_and_only_changes_the_live_workspace(
     tmp_path,
 ):
     app = build_app(idle_grace_seconds=10.0, state_root=tmp_path / "state")
@@ -2265,6 +2265,7 @@ async def test_register_tools_is_atomic_and_only_changes_the_live_workspace(
         )
         assert (await client.post(f"{base}/stop")).status_code == 200
         assert (await client.post(route, json=body)).status_code == 409
+        assert (await client.delete(f"{route}/repo")).status_code == 409
         assert (await client.post(f"{base}/start")).status_code == 200
         assert (await _run(client, "w", "repo version"))["exit_code"] == 127
     await app.state.registry.close_all()
@@ -2611,6 +2612,8 @@ async def test_native_mcp_metadata_and_results_survive_http_and_rpc():
             }
             sources = await client.get(f"{root}/tools")
             assert TOKEN not in sources.text and fake.url not in sources.text
+            [source] = sources.json()["items"]
+            assert (source["name"], source["kind"]) == ("fruit", "mcp")
             found = await client.post(
                 f"{root}/tools/search",
                 json={"query": "echo_structured", "mcp": True},

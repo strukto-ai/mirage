@@ -15,9 +15,9 @@
 import type { CodeRuntime } from '../../runtime/types.ts'
 import type { JsonValue } from '../../types.ts'
 
-export interface ToolSource {
+export interface ToolSourceSummary {
   name: string
-  source: string
+  kind: string
   cli: string | null
   mcp: boolean
   code_mode: boolean

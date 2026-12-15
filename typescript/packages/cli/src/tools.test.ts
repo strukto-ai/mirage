@@ -79,27 +79,111 @@ describe('mirage workspace tools', () => {
   it('appears in workspace help', async () => {
     const result = await runCli(['workspace', '--help'], { MIRAGE_HOME: home })
     expect(result.code).toBe(0)
-    expect(result.stdout).toContain('Find and run tools')
+    expect(result.stdout).toContain('Manage workspace tools')
+  })
+
+  it('rebases paths and interpolates env, sending only the tools map', async () => {
+    const dir = home
+    const file = join(dir, 'tools.yaml')
+    writeFileSync(
+      file,
+      'tools:\n' +
+        '  orders:\n' +
+        '    source: {functions: ./orders.py}\n' +
+        '    expose: {cli: shop, mcp: true, code_mode: false}\n' +
+        '  catalog:\n' +
+        '    source: {openapi: ./spec.yaml}\n' +
+        "    config: {base_url: '${MIRAGE_CATALOG_URL}'}\n",
+    )
+    const { url, calls } = await toolRoute({}, 204)
+    const result = await runCli(['workspace', 'tools', 'add', '-f', file, '-w', 'a/b'], {
+      MIRAGE_HOME: dir,
+      MIRAGE_DAEMON_URL: url,
+      MIRAGE_CATALOG_URL: 'https://example.com',
+    })
+    expect(result).toMatchObject({ code: 0, stdout: '' })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatchObject({ method: 'POST', url: '/v1/workspaces/a%2Fb/tools' })
+    expect(calls[0]?.body).toEqual({
+      tools: {
+        orders: {
+          source: { functions: join(dir, 'orders.py') },
+          expose: { cli: 'shop', mcp: true, code_mode: false },
+        },
+        catalog: {
+          source: { openapi: join(dir, 'spec.yaml') },
+          config: { base_url: 'https://example.com' },
+        },
+      },
+    })
+  })
+
+  it.each([
+    ['mounts: {}', 'tools mapping'],
+    ['tools: []', 'tools mapping'],
+    ['tools: {}', 'tools mapping'],
+    ['tools: {git: {source: {cli: git}}}\nmounts: {}', 'tools mapping'],
+    ["tools: {api: {source: {mcp: '${MIRAGE_UNSET_URL}'}}}", 'MIRAGE_UNSET_URL'],
+  ])('refuses %j before posting', async (text, message) => {
+    const dir = home
+    const file = join(dir, 'tools.yaml')
+    writeFileSync(file, text)
+    const { url, calls } = await toolRoute({}, 204)
+    const result = await runCli(['workspace', 'tools', 'add', '-f', file, '-w', 'demo'], {
+      MIRAGE_HOME: dir,
+      MIRAGE_DAEMON_URL: url,
+      MIRAGE_UNSET_URL: undefined,
+    })
+    expect(result.code).toBe(2)
+    expect(result.stderr).toContain(message)
+    expect(calls).toEqual([])
+  })
+
+  it('reports the current workspace’s refusal', async () => {
+    const dir = home
+    const file = join(dir, 'tools.json')
+    writeFileSync(file, '{"tools":{"git":{"source":{"cli":"git"}}}}')
+    const { url, calls } = await toolRoute({ error: { message: 'already installed' } }, 400)
+    const result = await runCli(['workspace', 'tools', 'add', '--file', file], {
+      MIRAGE_HOME: dir,
+      MIRAGE_DAEMON_URL: url,
+      MIRAGE_WORKSPACE: 'existing',
+    })
+    expect(result.code).toBe(2)
+    expect(result.stderr).toContain('already installed')
+    expect(calls[0]).toMatchObject({ method: 'POST', url: '/v1/workspaces/existing/tools' })
+  })
+
+  it('removes by source name and refuses path shortcuts before a request', async () => {
+    const { url, calls } = await toolRoute({}, 204)
+    const result = await tools(url, ['remove', 'a#b'])
+    expect(result).toMatchObject({ code: 0, stdout: '' })
+    expect(calls).toEqual([{ method: 'DELETE', url: '/v1/workspaces/w/tools/a%23b' }])
+    for (const name of ['', '.', '..', 'a/b']) {
+      expect((await tools(url, ['remove', name])).code).not.toBe(0)
+    }
+    expect((await tools(url, ['add', 'tools.yaml'])).code).not.toBe(0)
+    expect(calls).toHaveLength(1)
   })
 
   it('lists the session’s sources in JSON or a terminal table', async () => {
-    const items = [{ name: 'wiki', source: 'mcp', cli: 'wiki', mcp: true, code_mode: false }]
+    const items = [{ name: 'deepwiki', kind: 'mcp', cli: 'wiki', mcp: true, code_mode: false }]
     const { url, calls } = await toolRoute({ items })
     const result = await tools(url, ['list', '-s', 'alice'])
     expect(result.code).toBe(0)
     expect(JSON.parse(result.stdout)).toEqual(items)
     expect(calls).toEqual([{ method: 'GET', url: '/v1/workspaces/w/tools?session_id=alice' }])
     const tty = await tools(url, ['list'], '', true)
-    expect(tty.stdout).toMatch(/wiki\s+mcp\s+wiki\s+yes\s+-/)
+    expect(tty.stdout).toMatch(/deepwiki\s+mcp\s+wiki\s+yes\s+-/)
   })
 
   it('sends the requested filters and shows each available name and input schema', async () => {
     const items = [
       {
-        source: 'wiki',
+        source: 'deepwiki',
         cli: 'wiki read-wiki-structure',
         mcp: 'read_wiki_structure',
-        code_mode: { monty: 'read_wiki_structure', quickjs: 'mcp__wiki__read_wiki_structure' },
+        code_mode: { monty: 'read_wiki_structure', quickjs: 'mcp__deepwiki__read_wiki_structure' },
         description: 'List pages',
         inputSchema: { required: ['repoName'] },
       },
@@ -128,11 +212,11 @@ describe('mirage workspace tools', () => {
     const tty = await tools(url, ['search', 'wiki'], '', true)
     expect(calls[1]?.body).toEqual({ query: 'wiki' })
     expect(tty.stdout.trim().split('\n')).toEqual([
-      'wiki  List pages',
+      'deepwiki  List pages',
       '  CLI  wiki read-wiki-structure',
       '  MCP  read_wiki_structure',
       '  Monty  read_wiki_structure',
-      '  QuickJS  mcp__wiki__read_wiki_structure',
+      '  QuickJS  mcp__deepwiki__read_wiki_structure',
       '  Input  {"required":["repoName"]}',
     ])
   })

@@ -29,6 +29,10 @@ import { SystemClock, type Clock } from '../../utils/clock.ts'
 import type { CLIEntry, CLIInstall, MCPInstall } from './types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 
+export function toolName(install: CLIInstall | MCPInstall): string {
+  return 'cli' in install ? (install.sourceName ?? install.name) : install.name
+}
+
 export function checkExposure(
   name: string,
   shell: string | boolean,
@@ -98,13 +102,21 @@ export class CLIRegistry {
   /** Install prepared entries synchronously during setup or a live update. */
   installEntries(entries: Readonly<Record<string, CLIEntry>>): void {
     for (const [cliName, entry] of Object.entries(entries)) {
-      const [specOrKey, cliConfig, codeMode, mcp, shellEnabled] = entry
+      const [specOrKey, cliConfig, codeMode, mcp, shell] = entry
       if (typeof specOrKey !== 'string' && 'tools' in specOrKey) {
         this.installMcp(cliName, specOrKey, cliConfig ?? {}, codeMode, mcp)
         continue
       }
       const cliSpec = typeof specOrKey === 'string' ? cliSpecFor(specOrKey) : specOrKey
-      this.install(cliName, cliSpec, cliConfig, codeMode, mcp, shellEnabled)
+      this.install(
+        typeof shell === 'string' ? shell : cliName,
+        cliSpec,
+        cliConfig,
+        codeMode,
+        mcp,
+        typeof shell === 'string' ? true : shell,
+        cliName,
+      )
     }
   }
 
@@ -139,8 +151,9 @@ export class CLIRegistry {
     codeMode = spec.program === null,
     mcp = false,
     shellEnabled = true,
+    sourceName: string | undefined = spec.mcp?.server,
   ): CLIInstall {
-    this.checkInstall(name, codeMode, mcp, false)
+    this.checkInstall(name, codeMode, mcp, false, sourceName)
     if (typeof shellEnabled !== 'boolean') throw new Error(`CLI '${name}': shell must be a boolean`)
     checkExposure(name, shellEnabled, codeMode, mcp)
     const validated = this.validateConfig(name, spec, config)
@@ -150,6 +163,7 @@ export class CLIRegistry {
       config: validated,
       accessor: spec.accessor(validated),
       shellEnabled,
+      ...(sourceName !== undefined && sourceName !== name ? { sourceName } : {}),
       activity: new Activity(),
       codeMode,
       mcp,
@@ -189,9 +203,24 @@ export class CLIRegistry {
     return install
   }
 
-  private checkInstall(name: string, codeMode: boolean, mcp: boolean, native: boolean): void {
+  bySource(name: string): CLIInstall | MCPInstall | undefined {
+    for (const install of this.installs.values()) {
+      if (toolName(install) === name) return install
+    }
+    return undefined
+  }
+
+  private checkInstall(
+    name: string,
+    codeMode: boolean,
+    mcp: boolean,
+    native: boolean,
+    sourceName?: string,
+  ): void {
     const kind = native ? 'MCP server' : 'CLI'
     if (this.installs.has(name)) throw new Error(`${kind} name '${name}' is already installed`)
+    const key = sourceName ?? name
+    if (this.bySource(key)) throw new Error(`tool '${key}' is already installed`)
     this.checkName(name, kind)
     if (typeof codeMode !== 'boolean')
       throw new Error(`${kind} '${name}': codeMode must be a boolean`)

@@ -6,7 +6,7 @@ icon: /images/mcp-icon.svg
 ---
 
 Give Mirage a Streamable HTTP endpoint under [`tools`](/home/configuration/workspace#tools).
-Mirage reads the server’s tool definitions when you register it. Native
+Mirage reads the server’s tool definitions when you add it. Native
 calls preserve the original arguments, annotations and results.
 
 ```yaml workspace.yaml
@@ -62,29 +62,30 @@ tools:
     expose: {mcp: false}
 ```
 
-Set `expose.code_mode` to `false` to hide the server from programs and
-tool search. Use a [session profile](/home/configuration/session) to
+To hide the server from programs and their search results, set
+`expose.code_mode` to `false` and keep MCP or the CLI enabled.
+Use a [session profile](/home/configuration/session) to
 restrict the operations themselves. Without a shell alias, use `tracker`
 and the original tool name in rules. With `expose: {cli: issues}`, use
 the shell path, such as `issues search-issues`, for all three interfaces.
 
-## Register in an application
+## Add tools in an application
 
-Pass the same map to a running workspace, then list the tools Mirage
-discovered. The [Python](/python/access/in-app#register-tools) and
-[TypeScript](/typescript/access/in-app#register-tools) SDKs accept all
+Pass the same map to a running workspace, then search for an operation
+by name or description. The [Python](/python/access/in-app#add-tools) and
+[TypeScript](/typescript/access/in-app#add-tools) SDKs accept all
 six source types together.
 
 <CodeGroup>
 ```python Python
 tools = {"deepwiki": {"source": {"mcp": "https://mcp.deepwiki.com/mcp"}}}
-await ws.register_tools(tools)
-print(list(ws.tools.mcp))
+await ws.add_tools(tools)
+print(await ws.tools.search("structure", mcp=True))
 ```
 ```typescript TypeScript
 const tools = { deepwiki: { source: { mcp: 'https://mcp.deepwiki.com/mcp' } } }
-await ws.registerTools(tools)
-console.log([...ws.tools.mcp.keys()])
+await ws.addTools(tools)
+console.log(await ws.tools.search('structure', { mcp: true }))
 ```
 </CodeGroup>
 

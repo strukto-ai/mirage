@@ -30,7 +30,7 @@ CLIEntry = (
     tuple[str | CLI, dict[str, Any] | None]
     | tuple[str | CLI, dict[str, Any] | None, bool]
     | tuple[str | CLI | MCPSource, dict[str, Any] | None, bool, bool]
-    | tuple[str | CLI, dict[str, Any] | None, bool, bool, bool]
+    | tuple[str | CLI, dict[str, Any] | None, bool, bool, bool | str]
 )
 
 
@@ -44,8 +44,8 @@ class CLIInstall:
     attribute to their installed head.
 
     Args:
-        name (str): installed head word (the YAML ``tools:`` key or the
-            first argument of ``register_cli``).
+        name (str): installed command name, including any shell alias.
+        source_name (str | None): original tool key if the command has an alias.
         cli (CLI): the program tree the head dispatches into.
         config (BaseModel | dict[str, JsonValue] | None): the
             installation's validated ``config_model`` instance; a script
@@ -72,6 +72,7 @@ class CLIInstall:
     code_mode: bool = True
     mcp: bool = False
     shell_enabled: bool = True
+    source_name: str | None = None
 
 
 @dataclass(frozen=True)

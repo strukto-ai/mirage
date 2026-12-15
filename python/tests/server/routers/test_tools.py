@@ -236,7 +236,7 @@ async def test_discovery_and_calls_follow_live_registrations_and_profiles():
         entries = (await client.get(tools)).json()["items"]
         assert {
             "name": "repo",
-            "source": "cli",
+            "kind": "cli",
             "cli": None,
             "mcp": True,
             "code_mode": False,
@@ -314,6 +314,59 @@ async def test_discovery_and_calls_follow_live_registrations_and_profiles():
             {"name": "shell", "arguments": {"command": "echo hi"}},
         )
         assert answer == {"text": "hi\n", "is_error": False}
+    await app.state.registry.close_all()
+
+
+@pytest.mark.asyncio
+async def test_cli_alias_keeps_the_source_name_for_search_and_calls():
+    app = build_app()
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        wid = await _create_workspace(client)
+        route = f"/v1/workspaces/{wid}/tools"
+        repo = {
+            "source": {"cli": "git"},
+            "expose": {"cli": "vcs", "mcp": True, "code_mode": False},
+        }
+        added = await client.post(route, json={"tools": {"repo": repo}})
+        assert added.status_code == 204, added.text
+        [source] = (await client.get(route)).json()["items"]
+        assert source == {
+            "name": "repo",
+            "kind": "cli",
+            "cli": "vcs",
+            "mcp": True,
+            "code_mode": False,
+        }
+        found = await _tool(
+            client, wid, "search", {"query": "vcs version", "limit": 1}
+        )
+        [match] = found["items"]
+        assert match["source"] == source["name"]
+        assert match["cli"] == "vcs version"
+        assert match["mcp"] == "mcp__repo__version"
+        result = await _tool(
+            client, wid, "call", {"name": match["mcp"], "arguments": {}}
+        )
+        assert result["text"].startswith("git version ")
+        assert (await client.delete(f"{route}/vcs")).status_code == 404
+        removed = await client.delete(f"{route}/repo")
+        assert (removed.status_code, removed.content) == (204, b"")
+        assert (await client.get(route)).json() == {"items": []}
+        assert (await _tool(client, wid, "search", {"query": "version"}))[
+            "items"
+        ] == []
+        stale = await client.post(
+            f"{route}/call", json={"name": match["mcp"], "arguments": {}}
+        )
+        assert stale.status_code == 404
+        missing = await client.delete(f"{route}/repo")
+        assert missing.status_code == 404
+        assert missing.json()["error"] == {
+            "code": "not_found",
+            "message": "tool source not found",
+        }
     await app.state.registry.close_all()
 
 

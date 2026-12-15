@@ -1792,7 +1792,7 @@ describe('workspace cancel, kill, stop and start', () => {
   const post = (app: App, url: string, payload: Record<string, JsonValue> = {}) =>
     app.inject({ method: 'POST', url, payload })
 
-  it('registers tools atomically on the live workspace only', async () => {
+  it('adds tools atomically on the live workspace only', async () => {
     const root = mkdtempSync(join(tmpdir(), 'ws-register-'))
     const app = buildApp({ stateRoot: join(root, 'state') })
     try {
@@ -1811,6 +1811,7 @@ describe('workspace cancel, kill, stop and start', () => {
       expect((await run(app, 'w', 'repo version')).stdout).toMatch(/^git version /)
       expect((await post(app, '/v1/workspaces/w/stop')).statusCode).toBe(200)
       expect((await post(app, route, body)).statusCode).toBe(409)
+      expect((await app.inject({ method: 'DELETE', url: `${route}/repo` })).statusCode).toBe(409)
       expect((await post(app, '/v1/workspaces/w/start')).statusCode).toBe(200)
       expect((await run(app, 'w', 'repo version')).exit_code).toBe(127)
     } finally {
@@ -2309,6 +2310,7 @@ describe('MCP CLIs in a create', () => {
         url: `${root}/tools/search`,
         payload: { query: 'echo_structured', mcp: true },
       })
+      expect(sources.json()).toMatchObject({ items: [{ name: 'fruit', kind: 'mcp' }] })
       expect(found.json<{ items: { mcp: string }[] }>().items[0]?.mcp).toBe('echo_structured')
       for (const response of [sources, found]) {
         expect(response.body).not.toContain(TOKEN)

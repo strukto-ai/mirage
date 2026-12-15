@@ -31,7 +31,7 @@ the CLI needs, then register it on an existing `ws`.
   </Tab>
   <Tab title="Python" icon="/images/python-logo.svg">
     ```python
-    await ws.register_tools({
+    await ws.add_tools({
         "airtable": {
             "source": {"cli": "airtable"},
             "config": {"token": {"from": "env", "key": "AIRTABLE_TOKEN"}},
@@ -41,7 +41,7 @@ the CLI needs, then register it on an existing `ws`.
   </Tab>
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
     ```typescript
-    await ws.registerTools({
+    await ws.addTools({
       airtable: {
         source: { cli: 'airtable' },
         config: { token: { from: 'env', key: 'AIRTABLE_TOKEN' } },

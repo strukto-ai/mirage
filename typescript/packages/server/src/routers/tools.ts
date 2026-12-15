@@ -23,7 +23,7 @@ import { jsonBody } from './vfs.ts'
 
 const logger = getLogger('mirage.server.routers.tools')
 
-const ToolSearchRequest = z.strictObject({
+const SearchToolsRequest = z.strictObject({
   query: z
     .string()
     .regex(/\S/)
@@ -34,7 +34,7 @@ const ToolSearchRequest = z.strictObject({
   limit: z.number().int().min(1).max(100).default(8),
 })
 
-const ToolCallRequest = z.strictObject({
+const CallToolRequest = z.strictObject({
   name: z.string().min(1),
   arguments: z.record(z.string(), z.unknown()),
 })
@@ -55,7 +55,7 @@ async function toolsFor(
 }
 
 /** Run a validated call on the MCP session and cancel on disconnect. */
-async function callTool(
+async function invokeTool(
   mcp: McpEndpoint,
   req: RouteRequest<RouterOptions>,
   name: string,
@@ -87,20 +87,17 @@ async function listTools(mcp: McpEndpoint, req: RouteRequest<RouterOptions>) {
 }
 
 async function searchTools(mcp: McpEndpoint, req: RouteRequest<RouterOptions>) {
-  const parsed = ToolSearchRequest.safeParse(jsonBody(req.body))
+  const parsed = SearchToolsRequest.safeParse(jsonBody(req.body))
   if (!parsed.success) throw validationError(parsed.error, req.body)
   const { query, ...options } = parsed.data
   const tools = await toolsFor(mcp, req)
   return { items: await tools.search(query, options) }
 }
 
-async function callNamedTool(
-  mcp: McpEndpoint,
-  req: RouteRequest<RouterOptions>,
-): Promise<ToolResponse> {
-  const parsed = ToolCallRequest.safeParse(jsonBody(req.body))
+async function callTool(mcp: McpEndpoint, req: RouteRequest<RouterOptions>): Promise<ToolResponse> {
+  const parsed = CallToolRequest.safeParse(jsonBody(req.body))
   if (!parsed.success) throw validationError(parsed.error, req.body)
-  return callTool(mcp, req, parsed.data.name, parsed.data.arguments)
+  return invokeTool(mcp, req, parsed.data.name, parsed.data.arguments)
 }
 
 /** Tool discovery and calls share the session the MCP endpoint serves. */
@@ -114,10 +111,10 @@ export function router(
   const config = { bodyLimit: DEFAULT_MAX_REQUEST_BODY_SIZE }
   app.get<RouterOptions>(root, listTools.bind(undefined, deps.mcp))
   app.post<RouterOptions>(`${root}/search`, config, searchTools.bind(undefined, deps.mcp))
-  app.post<RouterOptions>(`${root}/call`, config, callNamedTool.bind(undefined, deps.mcp))
+  app.post<RouterOptions>(`${root}/call`, config, callTool.bind(undefined, deps.mcp))
   for (const { name } of TOOLS) {
     app.post<RouterOptions>(`${root}/${name}`, config, async (req) =>
-      callTool(deps.mcp, req, name, jsonBody(req.body)),
+      invokeTool(deps.mcp, req, name, jsonBody(req.body)),
     )
   }
 }

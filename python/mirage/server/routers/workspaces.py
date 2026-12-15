@@ -91,12 +91,12 @@ from mirage.server.routers.templates import (
 )
 from mirage.server.routers.vfs import require_entry
 from mirage.server.schemas import (
+    AddToolsRequest,
     CancelLinesResponse,
     CloneWorkspaceRequest,
     CreateWorkspaceRequest,
     KillJobsResponse,
     LoadWorkspaceRequest,
-    RegisterToolsRequest,
     SnapshotWorkspaceRequest,
     SnapshotWorkspaceResponse,
     StopWorkspaceResponse,
@@ -119,6 +119,7 @@ from mirage.workspace.store import DiskWorkspaceStateStore
 from mirage.workspace.store.base import WorkspaceStateStore
 from mirage.workspace.store.disk import DOT_IDS
 from mirage.workspace.store.ram import RAMWorkspaceStateStore
+from mirage.workspace.tools.errors import ToolNotFoundError
 
 logger = logging.getLogger(__name__)
 
@@ -999,14 +1000,14 @@ async def kill_workspace_jobs(
 
 
 @router.post("/{workspace_id}/tools", status_code=204, response_model=None)
-async def register_tools(
-    workspace_id: str, req: RegisterToolsRequest, request: Request
+async def add_tools(
+    workspace_id: str, req: AddToolsRequest, request: Request
 ) -> Response:
-    """Register a batch on the live workspace and leave its saved config alone.
+    """Add tools to the running workspace without changing its saved config.
 
     Args:
         workspace_id (str): the workspace to update.
-        req (RegisterToolsRequest): the tools to install.
+        req (AddToolsRequest): the tools to install.
         request (Request): the HTTP request, for the caller and raw config.
     """
     entry = require_entry(request, workspace_id)
@@ -1028,7 +1029,7 @@ async def register_tools(
             inlined, secrets = await open_entries(
                 request.app.state.resources, written, refs
             )
-            tools = RegisterToolsRequest.model_validate(inlined).tools
+            tools = AddToolsRequest.model_validate(inlined).tools
         except ValidationError as exc:
             raise loader_error(exc) from exc
         except ResourceError as exc:
@@ -1036,15 +1037,43 @@ async def register_tools(
     if not entry.accepting_jobs:
         raise HttpError(ErrorCode.NOT_FOUND, "workspace not found")
 
-    async def register() -> None:
+    async def add() -> None:
         await run_with_network(
-            ws.registry.network, ws.register_tools(tools, secrets=secrets)
+            ws.registry.network, ws.add_tools(tools, secrets=secrets)
         )
 
     try:
-        await entry.runner.call(register())
+        await entry.runner.call(add())
     except Exception as exc:
-        raise refused_build(exc, "tools could not be registered") from exc
+        raise refused_build(exc, "tools could not be added") from exc
+    return Response(status_code=204)
+
+
+@router.delete(
+    "/{workspace_id}/tools/{name}", status_code=204, response_model=None
+)
+async def remove_tool(
+    workspace_id: str, name: str, request: Request
+) -> Response:
+    """Remove one source from the running workspace.
+
+    Args:
+        workspace_id (str): the workspace to update.
+        name (str): the source key under ``tools``.
+        request (Request): the HTTP request, for the caller and registry.
+    """
+    entry = require_entry(request, workspace_id)
+    if not entry.accepting_jobs:
+        raise HttpError(ErrorCode.NOT_FOUND, "workspace not found")
+    ws = entry.runner.ws
+
+    async def remove() -> None:
+        await run_with_network(ws.registry.network, ws.remove_tool(name))
+
+    try:
+        await entry.runner.call(remove())
+    except ToolNotFoundError as exc:
+        raise HttpError(ErrorCode.NOT_FOUND, "tool source not found") from exc
     return Response(status_code=204)
 
 

@@ -15,11 +15,13 @@
 import { readFile } from 'node:fs/promises'
 import { buffer } from 'node:stream/consumers'
 import { isRecord } from '@struktoai/mirage-core/utils/records'
-import type { ToolMatch, ToolSource } from '@struktoai/mirage-core/workspace/tools/types'
+import type { ToolMatch, ToolSourceSummary } from '@struktoai/mirage-core/workspace/tools/types'
 import type { Command } from 'commander'
 import { makeClient } from './client.ts'
 import { resolveWorkspace } from './settings.ts'
-import { emit, formatTable, handleList, handleResponse } from './output.ts'
+import { emit, fail, formatTable, handleList, handleResponse } from './output.ts'
+import { WORKSPACE_FLAGS, WORKSPACE_HELP } from './vfs.ts'
+import { loadConfigArgument } from './workspace.ts'
 
 interface Target {
   /** The workspace; the current one when left out. */
@@ -28,6 +30,7 @@ interface Target {
 }
 
 async function toolRequest(
+  method: 'GET' | 'POST' | 'DELETE',
   target: Target,
   route = '',
   body?: Record<string, unknown>,
@@ -37,9 +40,9 @@ async function toolRequest(
   await c.ensureRunning({ allowSpawn: false })
   const query =
     target.session === undefined ? '' : `?session_id=${encodeURIComponent(target.session)}`
-  const path = `/v1/workspaces/${encodeURIComponent(workspace)}/tools`
-  if (body === undefined) return c.request('GET', path + query)
-  return c.request('POST', `${path}/${route}${query}`, { body: JSON.stringify(body) })
+  const suffix = route === '' ? '' : `/${encodeURIComponent(route)}`
+  const path = `/v1/workspaces/${encodeURIComponent(workspace)}/tools${suffix}${query}`
+  return c.request(method, path, body === undefined ? {} : { body: JSON.stringify(body) })
 }
 
 /**
@@ -51,7 +54,7 @@ async function callTool(
   name: string,
   args: Record<string, unknown>,
 ): Promise<void> {
-  const response = (await handleResponse(await toolRequest(target, name, args))) as {
+  const response = (await handleResponse(await toolRequest('POST', target, name, args))) as {
     text: string
     is_error: boolean
   }
@@ -94,12 +97,12 @@ export async function jsonList(
   return value as unknown[]
 }
 
-function formatSources(items: ToolSource[]): string {
+function formatSources(items: ToolSourceSummary[]): string {
   return formatTable(
-    ['NAME', 'SOURCE', 'CLI', 'MCP', 'CODE MODE'],
+    ['NAME', 'KIND', 'CLI', 'MCP', 'CODE MODE'],
     items.map((item) => [
       item.name,
-      item.source,
+      item.kind,
       item.cli ?? '-',
       item.mcp ? 'yes' : '-',
       item.code_mode ? 'yes' : '-',
@@ -126,12 +129,26 @@ function toolCommand(program: Command, name: string, description: string): Comma
   return program
     .command(name)
     .description(description)
-    .option('-w, --workspace <id>', 'Workspace id; the current workspace when left out')
+    .option(WORKSPACE_FLAGS, WORKSPACE_HELP)
     .option('-s, --session <id>', 'Session id')
 }
 
 export function registerToolCommands(parent: Command): void {
-  const program = parent.command('tools').description('Find and run tools in a session.')
+  const program = parent
+    .command('tools')
+    .description('Manage workspace tools and run them in a session.')
+  program
+    .command('add')
+    .description('Add tools to a running workspace.')
+    .requiredOption('-f, --file <file>', 'YAML or JSON file containing a tools mapping')
+    .option(WORKSPACE_FLAGS, WORKSPACE_HELP)
+    .action(addCmd)
+  program
+    .command('remove')
+    .description('Remove a tool source from a running workspace.')
+    .argument('<name>', 'Source name shown by tools list')
+    .option(WORKSPACE_FLAGS, WORKSPACE_HELP)
+    .action(removeCmd)
   toolCommand(program, 'list', 'List tool sources available to this session.').action(listCmd)
   toolCommand(
     program,
@@ -206,8 +223,25 @@ export function registerToolCommands(parent: Command): void {
     .action(codeExecuteCmd)
 }
 
+async function addCmd(opts: Target & { file: string }): Promise<void> {
+  const body = await loadConfigArgument(opts.file)
+  if (
+    Object.keys(body).length !== 1 ||
+    !isRecord(body.tools) ||
+    Object.keys(body.tools).length === 0
+  )
+    fail('expected a file with only a nonempty tools mapping', 2)
+  await handleResponse(await toolRequest('POST', opts, '', body))
+}
+
+async function removeCmd(name: string, opts: Target): Promise<void> {
+  if (name === '' || name === '.' || name === '..' || name.includes('/'))
+    fail('invalid tool source name', 2)
+  await handleResponse(await toolRequest('DELETE', opts, name))
+}
+
 async function listCmd(opts: Target): Promise<void> {
-  emit((await handleList(await toolRequest(opts))) as ToolSource[], formatSources)
+  emit((await handleList(await toolRequest('GET', opts))) as ToolSourceSummary[], formatSources)
 }
 
 async function searchCmd(
@@ -226,7 +260,7 @@ async function searchCmd(
       command.error('error: --limit: use an integer from 1 to 100', { exitCode: 2 })
     }
   }
-  const response = await toolRequest(opts, 'search', { query, cli, mcp, code_mode, limit })
+  const response = await toolRequest('POST', opts, 'search', { query, cli, mcp, code_mode, limit })
   emit((await handleList(response)) as ToolMatch[], formatMatches)
 }
 

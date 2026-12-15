@@ -109,7 +109,7 @@ async function main() {
   )
   const weather = await serveWeather()
   try {
-    await ws.registerTools({
+    await ws.addTools({
       weather: { source: { mcp: weather.url } },
       deepwiki: { source: { mcp: 'https://mcp.deepwiki.com/mcp' } },
     })

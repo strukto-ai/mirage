@@ -105,11 +105,11 @@ For workspace creation and command execution, see
 [Run shell command](/api/operations/shell/run-shell-command).
 Replace the example API host with your server's base URL.
 
-## Register tools
+## Add tools
 
 Include [`tools`](/home/configuration/workspace#tools) in `config` when
 you [create a workspace](/api/operations/workspaces/create-workspace).
-To add tools later, call [Register tools](/api/operations/workspaces/register-tools)
+To add tools later, call [Add tools](/api/operations/workspaces/add-tools)
 with `POST /v1/workspaces/{workspace_id}/tools` and the same map.
 This request adds DeepWiki to a running workspace named `demo`.
 
@@ -127,6 +127,11 @@ allow. If any entry fails, Mirage adds none of them.
 The daemon reads any files the entries name. Use paths it can access.
 Live registration leaves the saved configuration unchanged. To keep the
 tools after a stop and start, include them in the workspace config.
+
+To [remove a source](/api/operations/workspaces/remove-a-tool-source), send
+`DELETE /v1/workspaces/demo/tools/deepwiki`. Use the `name` from
+`GET /v1/workspaces/demo/tools`. A `204` response confirms removal from
+all sessions. The saved workspace configuration stays unchanged.
 
 ### Find and call a tool
 

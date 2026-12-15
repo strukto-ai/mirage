@@ -157,6 +157,13 @@ async def test_an_existing_mcp_session_sees_live_registrations(tmp_path):
             assert name in [t.name for t in (await client.list_tools()).tools]
             result = await client.call_tool(name, {})
             assert result.content[0].text.startswith("git version ")
+            removed = await http.delete(f"{root}/tools/repo")
+            assert removed.status_code == 204
+            assert name not in [
+                t.name for t in (await client.list_tools()).tools
+            ]
+            with pytest.raises(MCPError, match="not found"):
+                await client.call_tool(name, {})
 
 
 @pytest.mark.asyncio

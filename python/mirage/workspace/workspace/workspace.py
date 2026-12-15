@@ -313,6 +313,7 @@ from mirage.workspace.snapshot.utils import QUIESCE_SECONDS
 from mirage.workspace.store import WorkspaceStateStore
 from mirage.workspace.tools.catalog import ToolEntry, tool_catalog
 from mirage.workspace.tools.constants import INTERPRETERS
+from mirage.workspace.tools.errors import ToolNotFoundError
 from mirage.workspace.tools.file_version import FileVersionTracker
 from mirage.workspace.tools.tool_operations import MirageToolOperations
 from mirage.workspace.workspace.build import resolve_control_stores
@@ -1624,7 +1625,7 @@ class Workspace:
     def kernel_backends(self) -> dict[str, MountBackend]:
         return self._kernel_mounts.backends
 
-    async def register_tools(
+    async def add_tools(
         self,
         tools: Mapping[str, Any],
         *,
@@ -1653,6 +1654,19 @@ class Workspace:
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
         await self._registry.clis.extend(entries, self._trees_changed)
+
+    async def remove_tool(self, name: str) -> None:
+        """Remove one source and all its interfaces from every session.
+
+        Args:
+            name (str): the original key in the workspace tools map.
+        """
+        if self._shutting_down:
+            raise RuntimeError("Workspace is closed")
+        install = self._registry.clis.by_source(name)
+        if install is None:
+            raise ToolNotFoundError(f"tool {name!r} is not installed")
+        await self._registry.clis.uninstall(install.name)
 
     def register_cli(
         self,
@@ -1749,14 +1763,14 @@ class Workspace:
         """Disconnect an MCP server and close its client.
 
         Args:
-            name (str): the registered name or its configured shell alias.
+            name (str): the original MCP server name.
         """
-        install = self._registry.clis.registration(name)
+        install = self._registry.clis.by_source(name)
         if install is None or (
             isinstance(install, CLIInstall) and install.cli.mcp is None
         ):
             raise KeyError(f"MCP server {name!r} is not registered")
-        await self.unregister_cli(name)
+        await self.unregister_cli(install.name)
 
     async def unregister_cli(self, name: str) -> None:
         """Remove an installed CLI and close its accessor; its head word

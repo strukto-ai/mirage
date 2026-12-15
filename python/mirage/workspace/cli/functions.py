@@ -58,6 +58,7 @@ from mirage.shell.join import shell_join
 from mirage.types import JsonValue, Limit, Producer, under_ceiling
 from mirage.utils.activity import Activity
 from mirage.workspace.cli.discovery import catalog, search
+from mirage.workspace.cli.registry import tool_name
 from mirage.workspace.cli.types import (
     CLIInstall,
     CLIInvocation,
@@ -125,6 +126,10 @@ class CLIFunction:
             commands that take options; None when none does.
         hidden (Activity | None): identity of a tool-only registration,
             without retaining its accessor or credentials in the catalog.
+        owner (Activity | None): identity captured by direct MCP handlers.
+        source_name (str | None): source key for qualifying native names.
+        python_containers (bool): the Python function restores containers
+            from their JSON arrays before running.
     """
 
     name: str
@@ -136,6 +141,9 @@ class CLIFunction:
 
     tool: MCPTool | None = None
     hidden: Activity | None = None
+    owner: Activity | None = None
+    source_name: str | None = None
+    python_containers: bool = False
 
     @property
     def definition(self) -> dict[str, JsonValue] | None:
@@ -531,6 +539,8 @@ def _sourced(
     description: str,
     schema: Mapping[str, JsonValue],
     flags: bool,
+    *,
+    python_containers: bool = False,
 ) -> CLIFunction:
     """A subcommand built from a schema (an MCP tool, an OpenAPI operation,
     a script's function), which takes that schema's object: as one option
@@ -543,13 +553,21 @@ def _sourced(
         description (str): what it does.
         schema (Mapping[str, JsonValue]): the JSON schema of its object.
         flags (bool): its line takes options.
+        python_containers (bool): the function converts JSON containers.
     """
     lower = (
         functools.partial(flag_words, flag_leaf("", "", schema)[1], {}, ())
         if flags
         else json_words
     )
-    return CLIFunction(name, words, description, schema, lower)
+    return CLIFunction(
+        name,
+        words,
+        description,
+        schema,
+        lower,
+        python_containers=python_containers,
+    )
 
 
 def functions_of(install: CLIInstall | MCPInstall) -> list[CLIFunction]:
@@ -559,6 +577,7 @@ def functions_of(install: CLIInstall | MCPInstall) -> list[CLIFunction]:
         install (CLIInstall | MCPInstall): the installed source.
     """
     head = install.name
+    key = tool_name(install)
     if isinstance(install, MCPInstall):
         return [
             CLIFunction(
@@ -568,6 +587,7 @@ def functions_of(install: CLIInstall | MCPInstall) -> list[CLIFunction]:
                 tool.input_schema,
                 json_words,
                 tool=tool,
+                source_name=key,
             )
             for tool in install.source.tools
         ]
@@ -583,13 +603,14 @@ def functions_of(install: CLIInstall | MCPInstall) -> list[CLIFunction]:
                     cli.mcp.flags and takes_flags(tool.input_schema),
                 ),
                 tool=tool,
+                source_name=key,
             )
             for tool in cli.mcp.tools
         ]
     if cli.openapi is not None:
         return [
             _sourced(
-                identifier(PREFIX, head, operation.name),
+                identifier(PREFIX, key, operation.name),
                 (head, operation.name),
                 operation.description,
                 operation.input_schema,
@@ -600,17 +621,18 @@ def functions_of(install: CLIInstall | MCPInstall) -> list[CLIFunction]:
     if cli.functions is not None:
         return [
             _sourced(
-                identifier(PREFIX, head, function.name),
+                identifier(PREFIX, key, function.name),
                 (head, function.name.replace("_", "-")),
                 function.description,
                 function.input_schema,
                 True,
+                python_containers=bool(function.conversions),
             )
             for function in cli.functions.functions
         ]
     found: list[CLIFunction] = []
     for path, leaf in leaves(cli.spec):
-        name = identifier(PREFIX, head, "_".join(path) if path else head)
+        name = identifier(PREFIX, key, "_".join(path) if path else key)
         words = (head, *path)
         if owns_argv(cli) or not takes_properties(leaf):
             found.append(
@@ -689,13 +711,7 @@ def resolve_functions(
     claimed: set[str] = set()
     for install, fn in operations:
         if fn.tool is not None and (target == "codex" or fn.name in taken):
-            source = (
-                install.source
-                if isinstance(install, MCPInstall)
-                else install.cli.mcp
-            )
-            server = source.server if target == "codex" and source else None
-            fn = _qualified(fn, seen, server)
+            fn = _qualified(fn, seen)
             seen.add(fn.name)
         if fn.name in claimed:
             logger.debug(
@@ -707,8 +723,15 @@ def resolve_functions(
         claimed.add(fn.name)
         enabled = install.mcp if target == "mcp" else install.code_mode
         if enabled:
-            if isinstance(install, CLIInstall) and not install.shell_enabled:
-                fn = replace(fn, hidden=install.activity)
+            hidden = (
+                isinstance(install, CLIInstall) and not install.shell_enabled
+            )
+            if hidden or target == "mcp":
+                fn = replace(
+                    fn,
+                    hidden=install.activity if hidden else None,
+                    owner=install.activity,
+                )
             table[fn.name] = fn
     return table
 
@@ -728,12 +751,8 @@ _PYTHON_RESERVED = frozenset(
 )
 
 
-def _qualified(
-    fn: CLIFunction, taken: set[str], server: str | None = None
-) -> CLIFunction:
-    base = identifier(
-        PREFIX, server if server is not None else fn.words[0], fn.name
-    )
+def _qualified(fn: CLIFunction, taken: set[str]) -> CLIFunction:
+    base = identifier(PREFIX, fn.source_name or fn.words[0], fn.name)
     name, index = base, 1
     while name in taken:
         index += 1
@@ -818,6 +837,18 @@ async def call_function(
     return _parsed(text)
 
 
+def _allow_set_duplicates(schema: JsonValue) -> None:
+    """Python set and frozenset constructors deduplicate their inputs."""
+    if isinstance(schema, dict):
+        if schema.get("type") == "array":
+            schema.pop("uniqueItems", None)
+        for child in schema.values():
+            _allow_set_duplicates(child)
+    elif isinstance(schema, list):
+        for item in schema:
+            _allow_set_duplicates(item)
+
+
 def _validate_arguments(
     function: CLIFunction, arguments: Mapping[str, JsonValue]
 ) -> None:
@@ -830,9 +861,12 @@ def _validate_arguments(
         if unknown:
             raise ValueError(f"unknown argument: {', '.join(unknown)}")
     try:
-        jsonschema.validate(
-            dict(arguments), function.input_schema, registry=Registry()
-        )
+        schema = function.input_schema
+        if function.python_containers:
+            converted = copy.deepcopy(dict(schema))
+            _allow_set_duplicates(converted)
+            schema = converted
+        jsonschema.validate(dict(arguments), schema, registry=Registry())
     except jsonschema.ValidationError:
         raise ValueError("arguments do not match the input schema") from None
     except (jsonschema.SchemaError, Unresolvable, RecursionError) as exc:

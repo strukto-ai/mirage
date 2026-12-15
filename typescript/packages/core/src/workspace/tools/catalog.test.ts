@@ -28,30 +28,47 @@ it('returns callable names and schemas from search', async () => {
     await expect(ws.registerMcp('unused', {}, { mcp: false, codeMode: false })).rejects.toThrow(
       'expose at least one',
     )
-    await ws.registerTools({
+    await ws.addTools({
       repo: { source: { cli: 'git' }, expose: { cli: 'vcs', mcp: true, code_mode: false } },
     })
     expect(await ws.tools.list()).toEqual([
-      { name: 'vcs', source: 'cli', cli: 'vcs', mcp: true, code_mode: false },
+      { name: 'repo', kind: 'cli', cli: 'vcs', mcp: true, code_mode: false },
     ])
-    const name = 'mcp__vcs__version'
+    const name = 'mcp__repo__version'
     const tool = ws.tools.mcp.get(name)
     const expected = {
-      source: 'vcs',
+      source: 'repo',
       description: tool?.description,
       inputSchema: tool?.inputSchema,
       mcp: name,
     }
     expect(await ws.tools.search(name, { mcp: true, limit: 1 })).toEqual([expected])
+    expect(await ws.tools.search('vcs version', { mcp: true, limit: 1 })).toEqual([expected])
     expect(await ws.tools.search('vcs version', { limit: 1 })).toEqual([
       { ...expected, cli: 'vcs version' },
     ])
     expect((await ws.tools.call(name, {})).content[0]?.text).toContain('git version')
     expect(await ws.tools.search('vcs', { code_mode: true })).toEqual([])
     expect(await ws.tools.search('vcs')).toHaveLength(8)
-    await ws.unregisterCli('vcs')
+    await expect(ws.removeTool('vcs')).rejects.toThrow('not installed')
+    await expect(
+      ws.addTools({ repo: { source: { cli: 'git' }, expose: { cli: 'other' } } }),
+    ).rejects.toThrow('already installed')
+    const copied = await ws.copy()
+    try {
+      expect(await copied.tools.list()).toEqual(await ws.tools.list())
+      expect(copied.tools.mcp.has(name)).toBe(true)
+      await copied.removeTool('repo')
+      expect((await copied.shell('vcs version')).exitCode).toBe(127)
+    } finally {
+      await copied.close()
+    }
+    await ws.removeTool('repo')
     expect(await ws.tools.list()).toEqual([])
     await expect(ws.tools.call(name, {})).rejects.toThrow('unknown tool')
+    await ws.addTools({ repo: { source: { cli: 'git' }, expose: { cli: 'new', mcp: true } } })
+    expect(ws.tools.mcp.has(name)).toBe(true)
+    expect((await tool?.execute({}))?.isError).toBe(true)
   } finally {
     await ws.close()
   }
@@ -78,7 +95,7 @@ def cancel():
       profile: SessionProfile({ commands: { orders: { cancel: 'deny' }, shop: 'deny' } }),
     })
     expect(await agent.tools.list()).toEqual([
-      { name: 'orders', source: 'functions', cli: null, mcp: false, code_mode: true },
+      { name: 'orders', kind: 'functions', cli: null, mcp: false, code_mode: true },
     ])
     const [hit] = await agent.tools.search('weight')
     const name = 'mcp__orders__quote'
@@ -119,7 +136,7 @@ it('keeps qualified native names and rechecks access', async () => {
     const agent = await ws.session('agent', {
       profile: SessionProfile({ commands: { other: 'deny' } }),
     })
-    const name = 'mcp__market__list_items'
+    const name = 'mcp__fruit__list_items'
     const [hit] = await agent.tools.search(name, { mcp: true, limit: 1 })
     expect(hit?.mcp).toBe(name)
     expect(hit?.inputSchema).toEqual(agent.tools.mcp.get(name)?.inputSchema)

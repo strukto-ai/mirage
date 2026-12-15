@@ -27,7 +27,7 @@ export type CLIEntry =
       config: Record<string, unknown> | null,
       codeMode: boolean,
       mcp: boolean,
-      shellEnabled?: boolean,
+      shell?: boolean | string,
     ]
 
 /**
@@ -53,6 +53,8 @@ export interface CLIInstall {
   readonly mcp?: boolean
   /** Expose the head word in the virtual shell. Defaults to true. */
   readonly shellEnabled?: boolean
+  /** Original tool key when the command has a different name. */
+  readonly sourceName?: string
 }
 
 /** One tool call to an install that has no public shell command. */

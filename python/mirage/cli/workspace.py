@@ -69,7 +69,7 @@ def resolve_config(path: Path) -> dict[str, Any]:
     from mirage.config import WorkspaceConfig  # noqa: PLC0415 - cold start
 
     try:
-        resolved = _load_config_argument(path)
+        resolved = load_config_argument(path)
         WorkspaceConfig.model_validate(resolved)
     except ValueError as e:
         fail(str(e), exit_code=2)
@@ -83,7 +83,7 @@ def _read_document(path: Path, kind: str) -> Any:
         fail(f"invalid {kind} YAML/JSON at {path}: {exc}", exit_code=2)
 
 
-def _load_config_argument(path: Path) -> dict[str, Any]:
+def load_config_argument(path: Path) -> dict[str, Any]:
     """Read a workspace YAML/JSON config and interpolate ``${VAR}`` from
     the CLI's env, then rebase its relative script paths and code refs
     onto the file's directory, exactly as ``create`` does: a
@@ -436,31 +436,6 @@ def create_cmd(
     )
 
 
-@app.command("register-tools")
-def register_tools_cmd(
-    path: Path = typer.Argument(
-        ...,
-        exists=True,
-        readable=True,
-        dir_okay=False,
-        help="YAML/JSON file with a tools mapping.",
-    ),
-    workspace_id: str | None = WORKSPACE,
-) -> None:
-    """Add tools to a running workspace."""
-    wid = resolve_workspace(workspace_id)
-    body = _load_config_argument(path)
-    tools = body.get("tools")
-    if len(body) != 1 or not isinstance(tools, dict) or not tools:
-        fail("expected a file with only a nonempty tools mapping", 2)
-    with make_client() as client:
-        client.ensure_running(allow_spawn=False)
-        response = client.request(
-            "POST", f"/v1/workspaces/{quote(wid, safe='')}/tools", json=body
-        )
-    handle_response(response)
-
-
 @app.command("list")
 def list_cmd() -> None:
     """List active workspaces."""
@@ -764,7 +739,7 @@ def load_cmd(
     if new_id:
         body["id"] = new_id
     if config_path:
-        body["override"] = _load_config_argument(config_path)
+        body["override"] = load_config_argument(config_path)
     with make_client() as client:
         client.ensure_running()
         if tar_path is None:

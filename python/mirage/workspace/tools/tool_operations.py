@@ -29,6 +29,7 @@ from mirage.runtime.types import CodeMode, CodeRuntime
 from mirage.shell.errors import TooManyMatches
 from mirage.shell.join import shell_join
 from mirage.types import MOUNT_MODE_RANK, JsonValue, MountMode
+from mirage.utils.activity import Activity
 from mirage.utils.hidden import path_visible
 from mirage.utils.path import gnu_dirname
 from mirage.workspace.cli.functions import (
@@ -53,7 +54,7 @@ from mirage.workspace.tools.tool_descriptions import (
     code_execute_description,
     code_execute_input,
 )
-from mirage.workspace.tools.types import ToolMatch, ToolSource
+from mirage.workspace.tools.types import ToolMatch, ToolSourceSummary
 
 logger = logging.getLogger(__name__)
 
@@ -682,7 +683,7 @@ class MirageToolOperations:
             name: MCPTool(
                 fn.description,
                 dict(fn.input_schema),
-                functools.partial(self._invoke_mcp, name),
+                functools.partial(self._invoke_mcp, name, fn.owner),
                 name,
                 fn.definition,
             )
@@ -690,11 +691,11 @@ class MirageToolOperations:
         }
 
     async def _invoke_mcp(
-        self, name: str, arguments: Mapping[str, Any]
+        self, name: str, owner: Activity | None, arguments: Mapping[str, Any]
     ) -> ToolResult:
         await self._session._loaded()
         fn = self._session.cli_functions("mcp").get(name)
-        if fn is None:
+        if fn is None or fn.owner is not owner:
             return ToolResult(f"{name}: tool unavailable", True)
         return await self._execute_mcp(fn, arguments)
 
@@ -985,7 +986,7 @@ class MirageToolOperations:
             limit=limit,
         )
 
-    async def list(self) -> list[ToolSource]:
+    async def list(self) -> list[ToolSourceSummary]:
         """List installed sources visible to this session, one per source."""
         await self._session._loaded()
         return sources(self._session._tool_catalog())

@@ -30,14 +30,14 @@ from mirage.server.mcp.server import (
     tool_response,
 )
 from mirage.server.routers.vfs import json_body
-from mirage.workspace.tools.types import ToolMatch, ToolSource
+from mirage.workspace.tools.types import ToolMatch, ToolSourceSummary
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/v1/workspaces/{workspace_id}")
 
 
-class ToolSearchRequest(BaseModel):
+class SearchToolsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     query: str = Field(max_length=256, pattern=r"\S")
@@ -47,7 +47,7 @@ class ToolSearchRequest(BaseModel):
     limit: int = Field(default=8, ge=1, le=100)
 
 
-class ToolCallRequest(BaseModel):
+class CallToolRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     name: str = Field(min_length=1)
@@ -75,7 +75,7 @@ async def _tools_for(
 @router.get("/tools", response_model=None)
 async def list_tools(
     workspace_id: str, request: Request, session_id: str | None = None
-) -> dict[str, list[ToolSource]]:
+) -> dict[str, list[ToolSourceSummary]]:
     tools = await _tools_for(request, workspace_id, session_id)
     return {"items": await tools.list()}
 
@@ -85,7 +85,7 @@ async def search_tools(
     workspace_id: str, request: Request, session_id: str | None = None
 ) -> dict[str, list[ToolMatch]]:
     try:
-        search = ToolSearchRequest.model_validate(await json_body(request))
+        search = SearchToolsRequest.model_validate(await json_body(request))
     except ValidationError as exc:
         raise validation_error(exc.errors()) from exc
     tools = await _tools_for(request, workspace_id, session_id)
@@ -100,19 +100,19 @@ async def search_tools(
 
 
 @router.post("/tools/call", response_model_exclude_none=True)
-async def call_named_tool(
+async def call_tool(
     workspace_id: str, request: Request, session_id: str | None = None
 ) -> ToolResponse:
     try:
-        call = ToolCallRequest.model_validate(await json_body(request))
+        call = CallToolRequest.model_validate(await json_body(request))
     except ValidationError as exc:
         raise validation_error(exc.errors()) from exc
-    return await call_tool(
+    return await _invoke_tool(
         request, workspace_id, call.name, session_id, call.arguments
     )
 
 
-async def call_tool(
+async def _invoke_tool(
     request: Request,
     workspace_id: str,
     name: str,
@@ -181,7 +181,7 @@ def tool_route(name: str) -> Callable[..., Awaitable[ToolResponse]]:
     async def endpoint(
         workspace_id: str, request: Request, session_id: str | None = None
     ) -> ToolResponse:
-        return await call_tool(
+        return await _invoke_tool(
             request, workspace_id, name, session_id, await json_body(request)
         )
 

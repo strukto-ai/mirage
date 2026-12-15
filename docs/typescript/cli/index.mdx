@@ -41,7 +41,7 @@ limits and its licenses; see
 
 ## Register a CLI
 
-Use the [same map as YAML](/typescript/access/in-app#register-tools) on a
+Use the [same map as YAML](/typescript/access/in-app#add-tools) on a
 running workspace. Account CLIs need credentials and work without a
 service mount.
 
@@ -49,7 +49,7 @@ service mount.
 import { Workspace } from '@struktoai/mirage-node'
 
 const ws = new Workspace({})
-await ws.registerTools({
+await ws.addTools({
   slack: {
     source: { cli: 'slack' },
     config: { token: { from: 'env', key: 'SLACK_TOKEN' } },

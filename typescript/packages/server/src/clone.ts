@@ -53,7 +53,7 @@ export interface OverrideShape {
   system_time?: string
 }
 
-/** Restore redacted tool settings without replacing the saved handlers. */
+/** Restore redacted tool settings by source name, preserving saved handlers. */
 export function overrideClis(override: OverrideShape | null | undefined): CLIOverrides {
   const tools: unknown = override?.tools
   if (tools == null) return {}
@@ -72,12 +72,10 @@ export function overrideClis(override: OverrideShape | null | undefined): CLIOve
     const { source = {}, expose = {} } = entry
     if (!isPlainObject(source) || !isPlainObject(expose))
       throw new Error('override tool source and expose must be mappings')
-    const key = typeof expose.cli === 'string' ? expose.cli : name
     const config: Record<string, unknown> = { ...entry.config }
     if ('mcp' in source) config.url = source.mcp
     if ('openapi' in source) config.spec = source.openapi
-    if (Object.hasOwn(out, key)) throw new Error(`duplicate registration name: '${key}'`)
-    out[key] = config
+    out[name] = config
   }
   return out
 }

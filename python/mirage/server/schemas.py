@@ -118,7 +118,7 @@ class TemplateList(BaseModel):
     items: list[TemplateResponse]
 
 
-class RegisterToolsRequest(BaseModel):
+class AddToolsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     tools: dict[str, ToolBlock] = Field(min_length=1)

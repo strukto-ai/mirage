@@ -365,8 +365,15 @@ describe('AuthMiddleware integration', () => {
           payload: registration,
         })
         expect(r.statusCode, r.body).toBe(501)
+        const repo = { tools: { repo: { source: { cli: 'git' } } } }
+        r = await app.inject({ method: 'POST', url: endpoint, headers: alice, payload: repo })
+        expect(r.statusCode, r.body).toBe(204)
         const denied: [string, string, Record<string, unknown> | undefined][] = [
           ['POST', endpoint, registration],
+          ['GET', endpoint, undefined],
+          ['POST', `${endpoint}/search`, { query: 'version' }],
+          ['POST', `${endpoint}/call`, { name: 'shell', arguments: { command: 'echo denied' } }],
+          ['DELETE', `${endpoint}/repo`, undefined],
           ['GET', '/v1/workspaces/a', undefined],
           ['DELETE', '/v1/workspaces/a', undefined],
           ['POST', '/v1/workspaces/a/shell', { command: 'echo x' }],
@@ -393,6 +400,8 @@ describe('AuthMiddleware integration', () => {
           })
           expect(r.statusCode, `${method} ${url}`).toBe(404)
         }
+        r = await app.inject({ method: 'DELETE', url: `${endpoint}/repo`, headers: alice })
+        expect(r.statusCode, r.body).toBe(204)
         // The id is taken, whoever asks; bob learns no more than that.
         r = await app.inject({
           method: 'POST',

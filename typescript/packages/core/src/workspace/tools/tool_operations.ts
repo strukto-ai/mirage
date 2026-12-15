@@ -35,7 +35,7 @@ import type { SessionState } from '../session/session.ts'
 import type { ExecuteResult, SessionExecuteOptions } from '../workspace/types.ts'
 import { INTERPRETERS, TOOL_NAMES } from './constants.ts'
 import { type ToolEntry, searchTools, sources } from './catalog.ts'
-import type { ToolMatch, ToolSource } from './types.ts'
+import type { ToolMatch, ToolSourceSummary } from './types.ts'
 import { codeExecuteDescription, codeExecuteInput } from './tool_descriptions.ts'
 import { FileVersionTracker } from './file_version.ts'
 import { decode, errorText, ioToStr, replaceText } from './io_text.ts'
@@ -337,7 +337,8 @@ export class MirageToolOperations {
         execute: async (args, signal) => {
           await this.session.loaded()
           const current = this.session.cliFunctions('mcp').get(name)
-          if (!current) return errorResult(`${name}: tool unavailable`)
+          if (!current || current.owner !== fn.owner)
+            return errorResult(`${name}: tool unavailable`)
           return this.executeMcp(current, args, signal)
         },
       })
@@ -369,7 +370,7 @@ export class MirageToolOperations {
   }
 
   /** List visible installed sources, one per source. */
-  async list(): Promise<ToolSource[]> {
+  async list(): Promise<ToolSourceSummary[]> {
     await this.session.loaded()
     return sources(this.session.toolCatalog())
   }

@@ -75,7 +75,6 @@ describe('mirage CLI program', () => {
         'list-machines',
         'list-processes',
         'load',
-        'register-tools',
         'session',
         'set-profile',
         'shell',

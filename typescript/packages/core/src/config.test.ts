@@ -16,6 +16,11 @@ import { SessionProfile } from './policy/profile.ts'
 import { SqlVFS } from './vfs/sql/sql.ts'
 import { Workspace } from './workspace/workspace/workspace.ts'
 
+it.each(['.', '..', 'a/b'])('rejects source name %s that cannot be removed by path', (name) => {
+  const tools = { [name]: { source: { cli: 'git' }, expose: { cli: 'vcs' } } }
+  expect(() => loadWorkspaceConfig({ mounts: {}, tools })).toThrow('invalid tool source name')
+})
+
 it.each([
   { source: { cli: 'git' }, expose: { cli: false, code_mode: false } },
   { source: { mcp: 'https://example.test/mcp' }, expose: { mcp: false, code_mode: false } },
@@ -25,7 +30,7 @@ it.each([
   expect(() => loadWorkspaceConfig({ mounts: {}, tools })).toThrow('expose at least one')
   const ws = new Workspace({})
   try {
-    await expect(ws.registerTools(tools)).rejects.toThrow('expose at least one')
+    await expect(ws.addTools(tools)).rejects.toThrow('expose at least one')
   } finally {
     await ws.close()
   }

@@ -38,6 +38,12 @@ from mirage.workspace.lookup.constants import (
 )
 
 
+def tool_name(install: CLIInstall | MCPInstall) -> str:
+    if isinstance(install, CLIInstall) and install.source_name is not None:
+        return install.source_name
+    return install.name
+
+
 def check_exposure(
     name: str, shell: str | bool, code_mode: bool, mcp: bool
 ) -> None:
@@ -140,13 +146,15 @@ class CLIRegistry:
                 if isinstance(spec_or_key, CLI)
                 else cli_spec_for(spec_or_key)
             )
+            shell = entry[4] if len(entry) == 5 else True
             self.install(
-                cli_name,
+                shell if isinstance(shell, str) else cli_name,
                 cli_spec,
                 cli_config,
                 code_mode=None if len(entry) == 2 else entry[2],
                 mcp=entry[3] if len(entry) >= 4 else False,
-                shell_enabled=entry[4] if len(entry) == 5 else True,
+                shell_enabled=True if isinstance(shell, str) else shell,
+                source_name=cli_name,
             )
 
     async def extend(
@@ -180,6 +188,7 @@ class CLIRegistry:
         code_mode: bool | None = None,
         mcp: bool = False,
         shell_enabled: bool = True,
+        source_name: str | None = None,
     ) -> CLIInstall:
         """Install a CLI under a head word.
 
@@ -197,10 +206,15 @@ class CLIRegistry:
                 require opt-in. Other CLIs are available by default.
             mcp (bool): expose its operations as individual MCP tools.
             shell_enabled (bool): make its command available in the shell.
+            source_name (str | None): original tool key for an aliased command.
         """
         if code_mode is None:
             code_mode = spec.program is None
-        self._check_install(name, code_mode, mcp, native=False)
+        if source_name is None and spec.mcp is not None:
+            source_name = spec.mcp.server
+        self._check_install(
+            name, code_mode, mcp, native=False, source_name=source_name
+        )
         if not isinstance(shell_enabled, bool):
             raise ValueError(f"CLI {name!r}: shell must be a boolean")
         check_exposure(name, shell_enabled, code_mode, mcp)
@@ -211,6 +225,7 @@ class CLIRegistry:
             config=validated,
             accessor=spec.accessor(validated),
             shell_enabled=shell_enabled,
+            source_name=source_name if source_name != name else None,
             code_mode=code_mode,
             mcp=mcp,
         )
@@ -256,11 +271,20 @@ class CLIRegistry:
         return install
 
     def _check_install(
-        self, name: str, code_mode: bool, mcp: bool, *, native: bool
+        self,
+        name: str,
+        code_mode: bool,
+        mcp: bool,
+        *,
+        native: bool,
+        source_name: str | None = None,
     ) -> None:
         kind = "MCP server" if native else "CLI"
         if name in self._installs:
             raise ValueError(f"{kind} name {name!r} is already installed")
+        key = source_name if source_name is not None else name
+        if self.by_source(key) is not None:
+            raise ValueError(f"tool {key!r} is already installed")
         self.check_name(name, kind)
         if not isinstance(code_mode, bool):
             raise ValueError(f"{kind} {name!r}: code_mode must be a boolean")
@@ -457,6 +481,11 @@ class CLIRegistry:
         ):
             return install
         return None
+
+    def by_source(self, name: str) -> CLIInstall | MCPInstall | None:
+        return next(
+            (i for i in self._installs.values() if tool_name(i) == name), None
+        )
 
     def registration(self, name: str) -> CLIInstall | MCPInstall | None:
         """Look up a command or a native server without copying the catalog.

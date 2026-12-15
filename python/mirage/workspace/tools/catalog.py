@@ -25,11 +25,12 @@ from mirage.workspace.cli.functions import (
     python_functions,
     resolve_functions,
 )
+from mirage.workspace.cli.registry import tool_name
 from mirage.workspace.cli.types import CLIInstall, MCPInstall
 from mirage.workspace.documentation.render import allowed
 from mirage.workspace.mount.registry import MountRegistry
 from mirage.workspace.session.session import SessionState
-from mirage.workspace.tools.types import ToolMatch, ToolSource
+from mirage.workspace.tools.types import ToolMatch, ToolSourceSummary
 
 
 @dataclass(slots=True)
@@ -73,7 +74,7 @@ def tool_catalog(
     entries = {}
     for install, fn in operations:
         if allowed(session, registry, session.cwd, fn.words, node=True):
-            entry = ToolEntry(install.name, _kind(install), fn)
+            entry = ToolEntry(tool_name(install), _kind(install), fn)
             if isinstance(install, CLIInstall) and install.shell_enabled:
                 entry.cli = shell_join(fn.words)
             entries[fn.words] = entry
@@ -101,8 +102,8 @@ def tool_catalog(
     return list(entries.values())
 
 
-def sources(entries: Sequence[ToolEntry]) -> list[ToolSource]:
-    rows: dict[str, ToolSource] = {}
+def sources(entries: Sequence[ToolEntry]) -> list[ToolSourceSummary]:
+    rows: dict[str, ToolSourceSummary] = {}
     for entry in entries:
         if not (entry.cli or entry.mcp or entry.code_mode):
             continue
@@ -110,8 +111,8 @@ def sources(entries: Sequence[ToolEntry]) -> list[ToolSource]:
             entry.source,
             {
                 "name": entry.source,
-                "source": entry.kind,
-                "cli": entry.source if entry.cli else None,
+                "kind": entry.kind,
+                "cli": entry.fn.words[0] if entry.cli else None,
                 "mcp": False,
                 "code_mode": False,
             },
@@ -166,6 +167,8 @@ def search_tools(
             names.extend(entry.code_mode.values())
         if not names:
             continue
+        if entry.cli and not cli:
+            names.append(entry.cli)
         key = "\n".join([entry.source, *dict.fromkeys(names)])
         rows[key] = row
         if query in names:

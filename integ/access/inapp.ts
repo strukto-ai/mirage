@@ -319,9 +319,30 @@ async function steps(
       } else if (kind === 'set_profile') {
         get(wid).setProfile(step.name as string, SessionProfile(step.profile))
         answers.push({ text: step.name })
-      } else if (kind === 'register_tools') {
-        await get(wid).registerTools(step.tools as Record<string, ToolBlock>)
-        answers.push({ text: 'registered' })
+      } else if (kind === 'add_tools') {
+        await get(wid).addTools(step.tools as Record<string, ToolBlock>)
+        answers.push({ text: 'added' })
+      } else if (kind === 'remove_tool') {
+        await get(wid).removeTool(step.name as string)
+        answers.push({ text: 'removed' })
+      } else if (kind === 'list_tools') {
+        answers.push({ items: await get(wid).tools.list() })
+      } else if (kind === 'search_tools') {
+        const matches = await get(wid).tools.search(step.query as string, { mcp: true, limit: 1 })
+        answers.push({
+          items: matches.map((m) => ({
+            source: m.source,
+            mcp: m.mcp,
+            input_type: m.inputSchema.type,
+          })),
+        })
+      } else if (kind === 'call_tool') {
+        const result = await get(wid).tools.call(step.name as string, {})
+        const text = result.content[0]?.text ?? ''
+        answers.push({
+          starts_with: text.startsWith(step.prefix as string),
+          is_error: result.isError === true,
+        })
       } else if (kind === 'stop_workspace') {
         await get(wid).close()
         workspaces.delete(wid)

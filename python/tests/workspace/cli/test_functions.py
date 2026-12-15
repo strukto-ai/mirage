@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import copy
 import json
 import os
 from collections.abc import Mapping
@@ -213,12 +214,13 @@ def test_an_object_is_spelled_as_the_line_its_subcommand_takes() -> None:
     assert "args" in raw.input_schema["properties"]
     assert raw.line({"args": ["-vv", "a b"]}) == "pager raw -vv 'a b'"
     assert raw.line({}) == "pager raw"
-    for invalid in (
+    invalid_inputs: tuple[dict[str, JsonValue], ...] = (
         {"args": None},
         {"args": "x"},
         {"args": ["a", 2]},
         {"argv": []},
-    ):
+    )
+    for invalid in invalid_inputs:
         with pytest.raises(ValueError, match="takes args, a list of strings"):
             raw.line(invalid)
 
@@ -428,7 +430,7 @@ async def test_one_registration_serves_the_shell_search_and_calls(
             fruit = mcp.bearer_config()
             catalog = {"spec": api.spec_url, "base_url": api.url}
             if batch:
-                await ws.register_tools(
+                await ws.add_tools(
                     {
                         "fruit": {
                             "source": {"mcp": mcp.url},
@@ -487,7 +489,9 @@ print(json.loads(reply["content"][0]["text"])["query"])
 """,
             )
             assert result.text == "True True\nlimit=2\n"
-            await ws.unregister_mcp("market")
+            with pytest.raises(KeyError, match="not registered"):
+                await ws.unregister_mcp("market")
+            await ws.unregister_mcp("fruit")
             assert "list_items" not in ws.tools.mcp
             assert "market" not in ws.clis()
         finally:
@@ -563,6 +567,10 @@ async def test_quickjs_discovers_qualified_names_while_another_call_waits() -> (
         )
         try:
             await ws.register_mcp("fruit", mcp.bearer_config(), cli="market")
+            (hit,) = await ws.tools.search("list_items", limit=1)
+            assert hit["source"] == "fruit"
+            assert hit["cli"] == "market list-items"
+            assert hit["code_mode"] == {"quickjs": "mcp__fruit__list_items"}
             async with asyncio.timeout(15):
                 result = await ws.tools.code_execute(
                     "quickjs",
@@ -768,6 +776,38 @@ async def test_structured_calls_validate_before_lowering_to_cli_words() -> (
             assert api.requests == []
         finally:
             await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_python_set_parameters_accept_repeated_values() -> None:
+    ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+    try:
+        parcels = functions_cli(
+            "def count(tags: set[str], groups: list[set[int]]) -> int:\n"
+            '    "Count distinct values."\n'
+            "    return len(tags) + len(groups[0])\n"
+        )
+        ws.register_cli("parcels", parcels, shell=False, mcp=True)
+        count = ws.tools.mcp["mcp__parcels__count"]
+        result = await count.execute({"tags": ["a", "a"], "groups": [[1, 1]]})
+        assert result.text == "2"
+        properties = count.input_schema["properties"]
+        assert isinstance(properties, dict)
+        assert properties["tags"] == {
+            "type": "array",
+            "items": {"type": "string"},
+            "uniqueItems": True,
+        }
+        invalid = await count.execute({"tags": ["a"], "groups": [["1"]]})
+        assert invalid.is_error
+        program = await ws.tools.code_execute(
+            "monty",
+            'reply = await mcp__parcels__count(tags=["a", "a"], groups=[[1, 1]])\n'
+            'print(reply["content"][0]["text"])',
+        )
+        assert program.text == "2\n"
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio
@@ -1081,6 +1121,23 @@ def _shell_of(exit_code: int, out: str, err: str) -> CLIShell:
 
 
 GIVEN = {"incident_id": "INC-1", "by": "sam"}
+
+
+@pytest.mark.asyncio
+async def test_openapi_still_enforces_unique_items() -> None:
+    spec = copy.deepcopy(OPENAPI_SPEC)
+    body = spec["paths"]["/items"]["post"]["requestBody"]
+    schema = body["content"]["application/json"]["schema"]
+    schema["properties"]["tags"]["uniqueItems"] = True
+    cli = openapi_cli_of(build_source(spec))
+    create = functions_of(CLIInstall("items", cli))[1]
+    with pytest.raises(FunctionError, match="do not match the input schema"):
+        await call_function(
+            create,
+            {"name": "pear", "tags": ["a", "a"]},
+            _shell_of(0, "", ""),
+            "claude_code",
+        )
 
 
 @pytest.mark.asyncio

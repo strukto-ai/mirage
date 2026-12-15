@@ -480,7 +480,7 @@ async def test_program_cli_runs_argv_on_its_own_machine() -> None:
             machine="sandbox",
         )
         ws.register_cli("private", spec)
-        await ws.register_tools(
+        await ws.add_tools(
             {
                 "sales": {
                     "source": {"program": "/usr/bin/reports"},

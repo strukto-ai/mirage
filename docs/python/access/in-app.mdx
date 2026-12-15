@@ -114,10 +114,10 @@ ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
   ```
 </Accordion>
 
-## Register tools
+## Add tools
 
 Pass the map under [`tools`](/home/configuration/workspace#tools) to
-`await ws.register_tools(tools)` on an open workspace. Keep just the
+`await ws.add_tools(tools)` on an open workspace. Keep just the
 entries you need. For example, `deepwiki` alone adds native MCP tools and
 a `wiki` command. With [Code Mode](/home/setup/cli/code-mode) enabled,
 programs can call the same tools.
@@ -137,9 +137,13 @@ tools = {
     "hello": {"source": {"script": "./hello.py"}, "config": {"greeting": "hi"}},
     "reports": {"source": {"program": "/usr/bin/reports"}, "machine": "sandbox"},
 }
-await ws.register_tools(tools)
+await ws.add_tools(tools)
 print(await ws.tools.list())
 ```
+
+Use `await ws.remove_tool("deepwiki")` to remove that source from all
+sessions. The `wiki` shell alias and the source’s MCP and Code Mode
+operations disappear together.
 
 The file entries need local files. [`orders.py`](/home/setup/cli/new#function-files)
 and [`hello.py`](/home/setup/cli/new#script-clis)
@@ -151,7 +155,8 @@ For a CLI you already built in Python, use [`ws.register_cli`](/python/cli/new#i
 | Method | Does |
 | --- | --- |
 | `ws.session` | Create a session, or adopt one that exists. |
-| [`ws.register_tools`](#register-tools) | Add tools to a running workspace. |
+| [`ws.add_tools`](#add-tools) | Add tools to a running workspace. |
+| [`ws.remove_tool`](#add-tools) | Remove one source by its key under `tools`. |
 | `ws.set_profile`, `ws.set_session_profile` | Change a profile's rules, or move a session to another profile. |
 | `ws.list_sessions`, `ws.close_session` | List the sessions, or close one. |
 | `ws.cancel`, `ws.kill` | Stop running lines, or background jobs and the programs they started. |
@@ -492,7 +497,7 @@ await session.tools.edit(
 await session.tools.ls(path) -> ToolResult
 await session.tools.grep(pattern, path, ignore_case=False, ...)
 await session.tools.glob(pattern, path="/") -> ToolResult
-await session.tools.list() -> list[ToolSource]
+await session.tools.list() -> list[ToolSourceSummary]
 await session.tools.search(query, *, cli=False, mcp=False, code_mode=False, limit=8) -> list[ToolMatch]
 session.tools.mcp: Mapping[str, MCPTool]
 session.tools.code_tool(runtime=None) -> CodeTool | None

@@ -34,6 +34,7 @@ import { SharedStorageError, WritePolicyError } from '@struktoai/mirage-core/wor
 import type { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
 import { isSafeBlobPath } from '@struktoai/mirage-core/workspace/snapshot/utils'
 import type { MountSpec } from '@struktoai/mirage-core/workspace/workspace/workspace'
+import { ToolNotFoundError } from '@struktoai/mirage-core/workspace/tools/errors'
 import { checkTools, type WorkspaceConfig } from '@struktoai/mirage-core/config'
 import type { WorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/base'
 import { RAMWorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/ram'
@@ -60,11 +61,11 @@ import { refused } from '../metrics.ts'
 import { MAX_REQUEST_PART, MAX_SNAPSHOT_PART, partEvents } from '../multipart.ts'
 import { Claim, Forget, type WorkspaceEntry, type WorkspaceRegistry } from '../registry.ts'
 import {
+  AddToolsRequest,
   checkConfig,
   CloneWorkspaceRequest,
   CreateWorkspaceRequest,
   LoadWorkspaceRequest,
-  RegisterToolsRequest,
   SnapshotWorkspaceRequest,
   type SnapshotWorkspaceResponse,
   type StopWorkspaceResponse,
@@ -1039,13 +1040,13 @@ async function killWorkspaceJobs(
   return { killed: await entry.runner.ws.kill() }
 }
 
-/** Register a batch on the live workspace and leave its saved config alone. */
-async function registerTools(
+/** Add tools to the running workspace without changing its saved config. */
+async function addTools(
   deps: WorkspaceRoutesDeps,
   req: RouteRequest<{ Params: WorkspaceIdParams; Body: unknown }>,
   reply: RouteReply,
 ) {
-  const parsed = RegisterToolsRequest.safeParse(req.body)
+  const parsed = AddToolsRequest.safeParse(req.body)
   if (!parsed.success) throw validationError(parsed.error, req.body)
   const entry = requireEntry(deps.registry, req.params.id, req.account)
   const ws = entry.runner.ws
@@ -1066,7 +1067,7 @@ async function registerTools(
     }
     try {
       const { inlined, sources } = await openEntries(deps.resources, written, refs)
-      tools = RegisterToolsRequest.parse(inlined).tools
+      tools = AddToolsRequest.parse(inlined).tools
       secrets = sources
     } catch (e) {
       if (e instanceof z.ZodError) throw validationError(e, req.body)
@@ -1076,9 +1077,30 @@ async function registerTools(
   }
   if (!entry.acceptingJobs) throw new HttpError('not_found', 'workspace not found')
   try {
-    await runWithNetwork(ws.registry.network, () => ws.registerTools(tools, { secrets }))
+    await runWithNetwork(ws.registry.network, () => ws.addTools(tools, { secrets }))
   } catch (e) {
-    throw refusedBuild(e, 'tools could not be registered')
+    throw refusedBuild(e, 'tools could not be added')
+  }
+  return reply.status(204).send()
+}
+
+/** Remove one source by its key in the running workspace. */
+async function removeTool(
+  deps: WorkspaceRoutesDeps,
+  req: RouteRequest<{ Params: { id: string; name: string } }>,
+  reply: RouteReply,
+) {
+  const { id, name } = req.params
+  const entry = requireEntry(deps.registry, id, req.account)
+  if (!entry.acceptingJobs) throw new HttpError('not_found', 'workspace not found')
+  const ws = entry.runner.ws
+  try {
+    await runWithNetwork(ws.registry.network, () => ws.removeTool(name))
+  } catch (error) {
+    if (error instanceof ToolNotFoundError) {
+      throw new HttpError('not_found', 'tool source not found')
+    }
+    throw error
   }
   return reply.status(204).send()
 }
@@ -1222,7 +1244,8 @@ export function router(app: RouteApp, deps: WorkspaceRoutesDeps): void {
   /** Kill every session's background jobs and runners. */
   app.post('/v1/workspaces/:id/kill', killWorkspaceJobs.bind(undefined, deps))
 
-  app.post('/v1/workspaces/:id/tools', registerTools.bind(undefined, deps))
+  app.post('/v1/workspaces/:id/tools', addTools.bind(undefined, deps))
+  app.delete('/v1/workspaces/:id/tools/:name', removeTool.bind(undefined, deps))
 
   /**
    * Define a named profile on the live workspace, or replace it. Only the

@@ -1461,7 +1461,7 @@ describe('an MCP CLI snapshot', () => {
       expect(definition?.annotations).toEqual({ readOnlyHint: true })
       await expect(Workspace.load(path)).rejects.toThrow(/clis= must include/)
       fake.requests.length = 0
-      const restored = await Workspace.load(path, {}, {}, { fx: config })
+      const restored = await Workspace.load(path, {}, {}, { fruit: config })
       try {
         const help = await restored.shell('fx --help')
         expect(help.exitCode).toBe(0)
@@ -1478,6 +1478,9 @@ describe('an MCP CLI snapshot', () => {
         ])
         const listed = await restored.shell('fx list-items')
         expect([listed.exitCode, listed.stdoutText]).toEqual([0, 'apple\nbanana\n'])
+        expect(await restored.tools.list()).toMatchObject([{ name: 'fruit', cli: 'fx' }])
+        await restored.removeTool('fruit')
+        expect(await restored.tools.list()).toEqual([])
       } finally {
         await restored.close()
       }
