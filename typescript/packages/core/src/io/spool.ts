@@ -45,7 +45,7 @@ export class ByteSpool {
   private closing = false
   private cache: Uint8Array = new Uint8Array()
   private cacheOffset = 0
-  private turn: Promise<unknown> = Promise.resolve()
+  private turn: Promise<void> = Promise.resolve()
 
   constructor(
     readonly memoryLimit = MEMORY_LIMIT,
@@ -204,11 +204,9 @@ export class ByteSpool {
       await this.flush()
       if (size > CHUNK_SIZE) return this.store.read(offset, size)
       if (!(this.cacheOffset <= offset && offset + size <= this.cacheOffset + this.cache.length)) {
-        this.cacheOffset = Math.floor(offset / IO_BUFFER_SIZE) * IO_BUFFER_SIZE
-        this.cache = await this.store.read(
-          this.cacheOffset,
-          Math.max(IO_BUFFER_SIZE, offset + size - this.cacheOffset),
-        )
+        const base = Math.floor(offset / IO_BUFFER_SIZE) * IO_BUFFER_SIZE
+        this.cache = await this.store.read(base, Math.max(IO_BUFFER_SIZE, offset + size - base))
+        this.cacheOffset = base
       }
       const start = offset - this.cacheOffset
       return this.cache.slice(start, start + size)

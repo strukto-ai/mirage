@@ -163,12 +163,13 @@ class ByteSpool:
                 self._cache_offset <= offset
                 and offset + size <= self._cache_offset + len(self._cache)
             ):
-                self._cache_offset = offset // IO_BUFFER_SIZE * IO_BUFFER_SIZE
+                base = offset // IO_BUFFER_SIZE * IO_BUFFER_SIZE
                 self._cache = await run_blocking(
                     self._read,
-                    self._cache_offset,
-                    max(IO_BUFFER_SIZE, offset + size - self._cache_offset),
+                    base,
+                    max(IO_BUFFER_SIZE, offset + size - base),
                 )
+                self._cache_offset = base
             start = offset - self._cache_offset
             return self._cache[start : start + size]
 

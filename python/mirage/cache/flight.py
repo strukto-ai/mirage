@@ -124,7 +124,7 @@ class StreamFlight:
             self._over or self._done or self._closed or self._error is not None
         )
 
-    def reader(self) -> AsyncIterator[bytes]:
+    def reader(self) -> "_Reader":
         """Attach at byte zero, even before the first pull."""
         me = self._readers
         self._readers += 1
