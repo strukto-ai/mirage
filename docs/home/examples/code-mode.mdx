@@ -19,8 +19,10 @@ either interface or both. The same choice applies to
 The [Python](https://github.com/strukto-ai/mirage/blob/main/examples/tools/code_mode.py)
 and [TypeScript](https://github.com/strukto-ai/mirage/blob/main/examples/typescript/tools/code_mode.ts)
 examples serve fixed readings of 23 °C in Tokyo and 17 °C in Paris.
-Run either from the repository root. No API key is required.
-Add `--deepwiki` to read a public repository outline, or follow the
+Both scripts also connect to DeepWiki to read a public repository outline.
+Mirage discovers each server’s tools when you register it. Run either
+script from the repository root with an internet connection. No API key
+is required. To run offline, set `USE_DEEPWIKI = False` in the
 [notebook](https://github.com/strukto-ai/mirage/blob/main/examples/tools/code_mode.ipynb).
 
 For TypeScript, use Node.js 24, [install QuickJS](/home/setup/runtime/quickjs#installation)

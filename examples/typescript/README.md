@@ -29,7 +29,7 @@ repository root, run
 node --experimental-strip-types examples/typescript/tools/code_mode.ts
 ```
 
-Add `--deepwiki` to read a public repository outline. The
+The script also connects to DeepWiki to read a public repository outline. The
 [Python script](../tools/code_mode.py) and [notebook](../tools/code_mode.ipynb)
 use the same weather data. No API key is required.
 

@@ -12,13 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-"""Discover native MCP tools and call them from Code Mode.
-
-Run with uv run --project python --extra monty python examples/tools/code_mode.py.
-Add --deepwiki to read a public wiki over the network.
-"""
-
-import argparse
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -95,23 +88,16 @@ print("\\n".join(body.splitlines()[:5]))
 
 
 async def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--deepwiki", action="store_true")
-    args = parser.parse_args()
     ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
     try:
         async with serve(weather) as url:
             await ws.register_mcp("weather", {"url": url})
-            if args.deepwiki:
-                await ws.register_mcp("deepwiki", {"url": DEEPWIKI})
+            await ws.register_mcp("deepwiki", {"url": DEEPWIKI})
             session = await ws.session("demo")
             for name, tool in session.tools.mcp.items():
                 print(name, list(tool.input_schema["properties"]))
             code = code_mode(session)
-            programs = [COLLECT, COMPARE]
-            if args.deepwiki:
-                programs.append(WIKI)
-            for program in programs:
+            for program in (COLLECT, COMPARE, WIKI):
                 result = await code.execute({"code": program})
                 if result.is_error:
                     raise RuntimeError(result.text)

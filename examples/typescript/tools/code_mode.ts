@@ -16,7 +16,6 @@ import { once } from 'node:events'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { text } from 'node:stream/consumers'
 import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
 
 import { createMcpHandler, McpServer } from '@modelcontextprotocol/server'
 import { MountMode, Workspace, codeMode } from '@struktoai/mirage-node'
@@ -98,7 +97,6 @@ text(body.split('\\n').slice(0, 5).join('\\n'))
 `
 
 async function main() {
-  const { values } = parseArgs({ options: { deepwiki: { type: 'boolean' } } })
   const home =
     process.env.MIRAGE_QUICKJS_HOME ??
     fileURLToPath(new URL('../../../.cache/quickjs', import.meta.url))
@@ -112,15 +110,13 @@ async function main() {
   const weather = await serveWeather()
   try {
     await ws.registerMcp('weather', { url: weather.url })
-    if (values.deepwiki) await ws.registerMcp('deepwiki', { url: 'https://mcp.deepwiki.com/mcp' })
+    await ws.registerMcp('deepwiki', { url: 'https://mcp.deepwiki.com/mcp' })
     const session = await ws.session('demo')
     for (const [name, tool] of session.tools.mcp) {
       console.log(name, Object.keys(tool.inputSchema.properties ?? {}))
     }
     const tool = codeMode(session)
-    const programs = [COLLECT, COMPARE]
-    if (values.deepwiki) programs.push(WIKI)
-    for (const code of programs) {
+    for (const code of [COLLECT, COMPARE, WIKI]) {
       const result = await tool.execute({ code })
       const output = result.content[0]?.text ?? ''
       if (result.isError) throw new Error(output)
