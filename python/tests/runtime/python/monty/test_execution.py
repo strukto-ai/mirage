@@ -193,13 +193,16 @@ async def test_a_sink_that_waits_takes_the_prints_in_order():
         taken.append(data)
         await gate.wait()
 
-    code = "import os\nprint(1)\nos.getenv('X')\nprint(2)\n"
-    try:
-        run = asyncio.ensure_future(
-            execution.run(Program(code=code), None, fs, output, _no_errors)
-        )
-        while fs.asked != ["X"]:
+    async def first_print_taken() -> None:
+        while fs.asked != ["X"] or not taken:
             await asyncio.sleep(0.01)
+
+    code = "import os\nprint(1)\nos.getenv('X')\nprint(2)\n"
+    run = asyncio.ensure_future(
+        execution.run(Program(code=code), None, fs, output, _no_errors)
+    )
+    try:
+        await asyncio.wait_for(first_print_taken(), 30)
         assert taken == [b"1\n"]
         assert not run.done()
         gate.set()
@@ -207,6 +210,8 @@ async def test_a_sink_that_waits_takes_the_prints_in_order():
         assert result.exit_code == 0
         assert b"".join(taken) == b"1\n2\n"
     finally:
+        run.cancel()
+        await asyncio.gather(run, return_exceptions=True)
         await execution.close()
 
 
