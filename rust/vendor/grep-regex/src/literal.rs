@@ -90,11 +90,49 @@ pub(crate) fn lookup_prefixes(hir: &Hir, word: bool) -> Option<(Vec<String>, boo
                 ignore_case = true;
             }
         }
+        if !whole_word && texts.len() > 1 {
+            let shortest = texts.iter().map(String::len).min()?;
+            if let Some(term) = shared_required_literal(hir, shortest) {
+                return Some((vec![term], false, ignore_case));
+            }
+        }
         (texts.len() <= LOOKUP_TERM_LIMIT).then_some((texts, whole_word, ignore_case))
     };
     fold_lookup_classes(hir)
         .and_then(|folded| extract(&folded, true))
         .or_else(|| extract(hir, false))
+}
+
+// Each direct literal of a concatenation must occur in a match. A longer
+// literal shared across all alternatives can avoid fetching every file
+// containing a short prefix of just one branch. Never descend into optional
+// groups, repetitions or nested alternatives to infer a required literal.
+fn shared_required_literal(hir: &Hir, shortest: usize) -> Option<String> {
+    use hir::HirKind;
+
+    fn literals(branch: &Hir) -> impl Iterator<Item = &[u8]> {
+        let nodes = match branch.kind() {
+            HirKind::Concat(parts) => parts.as_slice(),
+            _ => std::slice::from_ref(branch),
+        };
+        nodes.iter().filter_map(|node| match node.kind() {
+            HirKind::Literal(literal) => Some(literal.0.as_ref()),
+            _ => None,
+        })
+    }
+
+    let HirKind::Alternation(branches) = hir.kind() else {
+        return None;
+    };
+    let (first, rest) = branches.split_first()?;
+    let term = literals(first)
+        .filter(|bytes| bytes.is_ascii() && !bytes.contains(&0))
+        .filter_map(|bytes| std::str::from_utf8(bytes).ok())
+        .filter(|part| part.len() >= 3 && part.len() > shortest && part.len() <= 100)
+        .max_by_key(|part| part.len())?;
+    rest.iter()
+        .all(|branch| literals(branch).any(|bytes| bytes == term.as_bytes()))
+        .then(|| term.to_owned())
 }
 
 // Collapse ASCII case choices before the extractor budgets their cross
