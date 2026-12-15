@@ -1,3 +1,4 @@
+pub mod cache;
 pub mod commands;
 mod constants;
 mod core;

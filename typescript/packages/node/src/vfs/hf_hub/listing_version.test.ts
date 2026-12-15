@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { LookupStatus } from '@struktoai/mirage-core/cache/index/config'
 import { LISTING_TRUST_WINDOW } from '@struktoai/mirage-core/cache/index/constants'
 import { ListingCheckStore, RAMIndexCacheStore } from '@struktoai/mirage-core/cache/index/ram'
+import { Stored } from '@struktoai/mirage-core/rs/ram_index'
 import { RedisIndexCacheStore } from '@struktoai/mirage-core/cache/index/redis'
 import { commandScope } from '@struktoai/mirage-core/cache/index/scope'
 import type { IndexCacheStore } from '@struktoai/mirage-core/cache/index/store'
@@ -161,10 +161,24 @@ function countListDirs(store: IndexCacheStore): string[] {
 
 // Keep one row missing however often it is refilled.
 function rowStaysMissing(store: RAMIndexCacheStore, key: string): void {
-  const get = store.get.bind(store)
-  vi.spyOn(store, 'get').mockImplementation(async (path: string) =>
-    path === key ? { status: LookupStatus.NOT_FOUND } : get(path),
-  )
+  const rs = store.rs
+  const get = rs.get.bind(rs)
+  vi.spyOn(rs, 'get').mockImplementation((path) => (path === key ? undefined : get(path)))
+  const storedStat = rs.storedStat.bind(rs)
+  vi.spyOn(rs, 'storedStat').mockImplementation((path, terms, served, now) => {
+    const answer = storedStat(path, terms, served, now)
+    return path === key && answer[0] === Stored.ROW ? [Stored.PASS, null] : answer
+  })
+  const storedTree = rs.storedTree.bind(rs)
+  vi.spyOn(rs, 'storedTree').mockImplementation((path, terms, served, now) => {
+    const answer = storedTree(path, terms, served, now)
+    const stem = path === '/' ? '' : path
+    const hidden =
+      answer[0] === Stored.ROW &&
+      key.startsWith(`${stem}/`) &&
+      answer[1].has(key.slice(stem.length + 1))
+    return hidden ? [Stored.PASS, null] : answer
+  })
 }
 
 async function stored(w: Workspace, key = '/m'): Promise<string | null> {

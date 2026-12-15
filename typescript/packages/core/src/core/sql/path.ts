@@ -53,6 +53,11 @@ interface Folder {
 // last name alone, as a kernel's dentry cache answers the names above.
 const FOLDERS = new WeakMap<SqlDriver, Folder>()
 
+// A stat and a read can share the last walk. A series of PATH probes
+// under a missing directory can share the same miss. Hold just one chain
+// per mount, never file bytes, and only until the driver sees a write.
+const WALKS = new WeakMap<SqlAccessor, readonly [number, Walk, number]>()
+
 /** The names a normalized mount path walks from the root. */
 export function namesOf(p: string): string[] {
   const bare = stripSlash(p)
@@ -73,15 +78,13 @@ const NAMES_PER_QUERY = Math.min(
   MAX_PARAMS,
 )
 
-// The inode `from` and the inode each of `names` reaches below it in turn,
-// null from the first miss, in one query: each level joins the entry under
-// the inode above it.
-async function walkFrom(
-  accessor: SqlAccessor,
-  from: number,
-  names: readonly string[],
-): Promise<(Inode | null)[]> {
-  const levels = names.length + 1
+// One statement per depth (at most NAMES_PER_QUERY + 1), shared by
+// every folder so a prepared statement can serve another starting inode.
+const WALK_SQL = new Map<number, string>()
+
+function walkSql(levels: number): string {
+  const held = WALK_SQL.get(levels)
+  if (held !== undefined) return held
   const select: string[] = []
   const joins: string[] = []
   for (let i = 0; i < levels; i++) {
@@ -96,8 +99,21 @@ async function walkFrom(
     }
   }
   const sql = `SELECT ${select.join(', ')} FROM fs_inode n0 ${joins.join(' ')}
-    WHERE n0.ino = ${byIno(from).sql}`
-  const row = (await accessor.query(sql, names))[0]
+    WHERE n0.ino = ?`
+  WALK_SQL.set(levels, sql)
+  return sql
+}
+
+// The inode `from` and the inode each of `names` reaches below it in turn,
+// null from the first miss, in one query: each level joins the entry under
+// the inode above it.
+async function walkFrom(
+  accessor: SqlAccessor,
+  from: number,
+  names: readonly string[],
+): Promise<(Inode | null)[]> {
+  const levels = names.length + 1
+  const row = (await accessor.query(walkSql(levels), [...names, from]))[0]
   return Array.from({ length: levels }, (_, i) => inodeOf(row, `l${String(i)}_`))
 }
 
@@ -109,6 +125,29 @@ async function walkFrom(
  */
 export async function walk(accessor: SqlAccessor, path: PathSpec | string): Promise<Walk> {
   const p = norm(typeof path === 'string' ? path : path.mountPath)
+  const { driver } = accessor
+  const version = driver.exclusive ? driver.readVersion : undefined
+  if (version === undefined) return resolveWalk(accessor, p)
+  const held = WALKS.get(accessor)
+  if (held?.[0] === version) {
+    const [, last, missing] = held
+    if (last.p === p) return last
+    if (missing > 0) {
+      const names = namesOf(p)
+      if (last.names.slice(0, missing).every((name, i) => names[i] === name)) {
+        const chain = [...last.chain.slice(0, missing), ...names.slice(missing - 1).map(() => null)]
+        return { p, names, chain }
+      }
+    }
+  }
+  const result = await resolveWalk(accessor, p)
+  const missing = result.chain.indexOf(null)
+  if (missing !== 0 && driver.readVersion === version && driver.exclusive)
+    WALKS.set(accessor, [version, result, missing])
+  return result
+}
+
+async function resolveWalk(accessor: SqlAccessor, p: string): Promise<Walk> {
   const names = namesOf(p)
   const all = [...accessor.rootNames, ...names]
   const skip = accessor.rootNames.length

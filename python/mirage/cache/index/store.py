@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime
 
 from mirage.cache.index.config import (
@@ -21,7 +21,8 @@ from mirage.cache.index.config import (
     ListResult,
     LookupResult,
 )
-from mirage.types import FileStat
+from mirage.errors.fs import enoent
+from mirage.types import FileStat, FileType
 from mirage.utils.clock import Clock, SystemClock
 
 
@@ -351,6 +352,92 @@ class IndexCacheStore:
             folder (str): mount-absolute listing key.
         """
         return False
+
+    async def stored_listing(
+        self, key: str, glob: bool = False
+    ) -> list[str] | None:
+        """A directory's listing as the index holds it, None when the index
+        holds no complete, live listing for it.
+
+        The mount's read policy rides the index: a listing past its bound,
+        or one a ``fresh`` mount's check refuses, answers None here. A
+        window (the newest messages, the last days) answers no glob: the
+        backend moves its window to the span the glob asks for.
+
+        Args:
+            key (str): the directory's key.
+            glob (bool): the listing answers a glob word.
+        """
+        listing = await self.list_dir(key)
+        if glob and listing.window:
+            return None
+        return listing.entries
+
+    async def stored_stat(
+        self, key: str, proves: Callable[[str], bool] | None = None
+    ) -> FileStat | None:
+        """A stat the stored listings answer, None when none does.
+
+        The row the parent's listing holds answers it, so a listing costs
+        one request and the stat of each child after it none. A complete
+        listing that does not name the path answers ENOENT the same way,
+        where ``proves`` says its folder's listing proves a name absent; a
+        window that does not answers nothing, and neither does a listing
+        that proves nothing. A directory whose own listing is held answers
+        with the row a subtree read kept for it.
+
+        Args:
+            key (str): the path's key, below the mount root.
+            proves (Callable[[str], bool] | None): whether a folder's
+                complete listing proves a name it leaves out absent; None
+                for every one.
+
+        Raises:
+            FileNotFoundError: a complete, live listing of the parent does
+                not name the path.
+        """
+        folder = key.rsplit("/", 1)[0] or "/"
+        listing = await self.list_dir(folder, key)
+        if listing.entries is not None:
+            if key not in listing.entries:
+                if listing.window or (
+                    proves is not None and not proves(folder)
+                ):
+                    return None
+                raise enoent(key)
+        elif key not in (listing.partial_entries or []):
+            if await self.stored_listing(key) is None:
+                return None
+        row = (await self.get(key)).entry
+        return row if isinstance(row, FileStat) else None
+
+    async def stored_tree(self, key: str) -> dict[str, FileStat] | None:
+        """A subtree read the stored listings answer, None when one does not.
+
+        Every entry below the directory as its parent's listing holds it,
+        keyed by its path below ``key``: what a walk of ``readdir`` and
+        ``stat`` over the same listings would see. None while any directory
+        under it has no complete, live listing; a window is not one.
+
+        Args:
+            key (str): the directory's key.
+        """
+        found: dict[str, FileStat] = {}
+        base = "" if key == "/" else key
+        pending = [key]
+        while pending:
+            listing = await self.list_dir(pending.pop())
+            children = None if listing.window else listing.entries
+            if children is None:
+                return None
+            for child in children:
+                row = (await self.get(child)).entry
+                if not isinstance(row, FileStat):
+                    return None
+                found[child[len(base) + 1 :]] = row
+                if row.type is FileType.DIRECTORY:
+                    pending.append(child)
+        return found
 
     async def holds_subtree(self, vfs_path: str) -> bool:
         """Whether a listing is cached at ``vfs_path`` or anywhere under it.

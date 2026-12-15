@@ -37,6 +37,9 @@ const logger = getLogger('mirage.accessor.sql')
 // How many times each driver's tree lost or moved an entry, through any
 // mount on it.
 const STRUCTURE = new WeakMap<SqlDriver, number>()
+// Driver version last accounted for by the accessor. A write outside it
+// can move any ancestor and must retire the remembered folder too.
+const OBSERVED = new WeakMap<SqlDriver, number>()
 // The last time each driver's writes landed at, in nanoseconds, through
 // any mount on it.
 const STAMPS = new WeakMap<SqlDriver, bigint>()
@@ -155,7 +158,14 @@ export class SqlAccessor extends Accessor {
     await this.chunkSize()
     const reshapes = statements.some((statement) => RESHAPES.test(statement.sql))
     if (!reshapes) {
+      const before = this.driver.readVersion
       await this.driver.batch(statements)
+      if (
+        before !== undefined &&
+        OBSERVED.get(this.driver) === before &&
+        this.driver.readVersion === before + 1
+      )
+        OBSERVED.set(this.driver, before + 1)
       return
     }
     this.reshaped()
@@ -171,7 +181,12 @@ export class SqlAccessor extends Accessor {
    * what a path resolved to is as it was only while this reads the same.
    */
   structure(): number {
-    return STRUCTURE.get(this.driver) ?? 0
+    const mark = STRUCTURE.get(this.driver) ?? 0
+    const version = this.driver.readVersion
+    if (version === undefined || OBSERVED.get(this.driver) === version) return mark
+    OBSERVED.set(this.driver, version)
+    STRUCTURE.set(this.driver, mark + 1)
+    return mark + 1
   }
 
   /** Mark the tree as having lost or moved an entry. */

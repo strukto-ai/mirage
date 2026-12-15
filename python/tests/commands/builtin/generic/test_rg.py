@@ -324,14 +324,17 @@ async def test_rg_stdin_is_never_read_past_the_answer(
 
 
 @pytest.mark.asyncio
-async def test_rg_no_operand_cancellation_closes_stdin():
+async def test_rg_no_operand_cancellation_closes_stdin(monkeypatch):
+    # Let the search yield between blocks even when this host can finish
+    # the entire line before the normal time budget expires.
+    monkeypatch.setattr("mirage.io.yield_budget.YIELD_CALLS", 3)
     closed = False
     task = asyncio.current_task()
 
     async def source():
         nonlocal closed
         try:
-            asyncio.get_running_loop().call_later(0.01, task.cancel)
+            asyncio.get_running_loop().call_soon(task.cancel)
             yield b"needle " * 100000 + b"\n"
             raise AssertionError("read beyond the matching line")
         finally:
