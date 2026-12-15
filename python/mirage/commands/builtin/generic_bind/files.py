@@ -103,6 +103,9 @@ class CommandFiles:
         is_warm (Callable): whether the read cache holds a copy a read
             would be served from; it fetches neither the copy nor
             anything from the backend.
+        batch_stat (Callable): the stat the command's batch read took
+            from the backend for a path, None for one it holds none of;
+            ENOENT for a path it found missing. It sends nothing.
         write (Callable): ``write(path, data)``.
         append (Callable): ``append(path, data)``.
         pwrite (Callable): ``pwrite(path, data, offset)``.
@@ -118,7 +121,8 @@ class CommandFiles:
             ENOTSUP before writing.
         set_attrs (Callable): ``set_attrs(path, fields)``.
         read_many (Callable): offer resolved files together before their
-            individual opens, optionally for a line window alone.
+            individual opens, optionally for a line window alone, or for
+            each file's stat alone (``first_lines=0``).
         first_lines (Callable): the first ``n`` lines; None when the file
             is to be read, as it is when the read cache holds it.
         last_lines (Callable): the last ``n`` lines; None when the file
@@ -151,6 +155,7 @@ class CommandFiles:
     readdir: ReaddirFn
     read: ReadStreamFn
     is_warm: Callable[[PathSpec], Awaitable[bool]]
+    batch_stat: Callable[[PathSpec], Awaitable[FileStat | None]]
     write: Callable[[PathSpec, ByteSource], Awaitable[None]]
     append: Callable[[PathSpec, ByteSource], Awaitable[None]]
     pwrite: Callable[[PathSpec, ByteSource, int], Awaitable[None]]
@@ -897,7 +902,7 @@ async def _stat_refusing_dirs(
     except FileNotFoundError as exc:
         if is_confirmed_missing(exc, path):
             raise
-        if await is_implicit_dir(files.readdir, path):
+        if await is_implicit_dir(files.readdir, path, exc):
             st = await _landed_or_dir(files, path)
         elif _is_namespace_dir(ctx, path):
             raise eisdir(path) from None
@@ -988,7 +993,8 @@ def file_size(
     asks the backend now (``fresh``), and a file whose size moved since
     the listing is read: whether that read serves the listed version (a
     GitHub blob the listing named) or the current one, it is what the
-    command counts.
+    command counts. A stat the command's batch read took from the
+    backend (``batch_stat``) is that check already.
 
     Args:
         files (CommandFiles): the command's files.
@@ -1008,14 +1014,19 @@ def file_size(
             return None
         if await files.is_warm(path):
             return None
-        st = await _stat_refusing_dirs(files, ctx, path)
+        held = await files.batch_stat(path)
+        st = (
+            held
+            if held is not None
+            else await _stat_refusing_dirs(files, ctx, path)
+        )
         if (
             st.type != FileType.FILE
             or st.size is None
             or (st.mode is not None and (not opened or st.size == 0))
         ):
             return None
-        if ctx.vfs is None:
+        if held is not None or ctx.vfs is None:
             return st.size
         now, _ = await ctx.vfs.dispatch("stat", path, fresh=True)
         if not isinstance(now, FileStat) or now.size != st.size:
@@ -1226,12 +1237,17 @@ def command_files(
             return False
         if (
             offered is not None
+            and prefix is None
+            and suffix is None
             and path.virtual in offered.paths
             and offered.candidates_current(path)
         ):
             return True
         held, _ = await dispatch("read", path, filetype=None, warm=True)
         return held is True
+
+    async def batch_stat(path: PathSpec) -> FileStat | None:
+        return None if offered is None else await offered.stat(path)
 
     def read(
         path: PathSpec, offset: int = 0, size: int | None = None
@@ -1444,6 +1460,7 @@ def command_files(
         readdir=raw_readdir,
         read=read,
         is_warm=is_warm,
+        batch_stat=batch_stat,
         write=write,
         append=append,
         pwrite=pwrite,

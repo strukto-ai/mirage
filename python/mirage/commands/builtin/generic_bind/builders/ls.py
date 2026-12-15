@@ -49,6 +49,8 @@ def _listing(program: str) -> CommandFn:
                 )
             ]
         resolved = await files.resolve_glob(paths)
+        if len(resolved) > 1:
+            await files.read_many(resolved, first_lines=0)
         readdir, stat = tree_walk(
             files.read_tree if stat_needed(flags) else None,
             files.readdir,
@@ -63,6 +65,7 @@ def _listing(program: str) -> CommandFn:
             stat,
             flags.keyword_args(),
             program,
+            files.batch_stat,
         )
 
     return listing

@@ -724,10 +724,16 @@ function parseFlags(bag: Record<string, FlagValue>): StatFlags {
 
 const CACHED_WORDS = ['default', 'never', 'always']
 
+/**
+ * Run stat over resolved operands, GNU semantics. Several operands ask
+ * `readMany` for their stats together (`firstLines: 0`) before each is
+ * stat'ed. Mirrors Python's `stat_generic`.
+ */
 export async function statGeneric(
   paths: PathSpec[],
   ctx: Context,
   stat: (p: PathSpec) => Promise<FileStat>,
+  readMany?: (paths: readonly PathSpec[], options?: { firstLines?: number }) => Promise<void>,
 ): Promise<CommandFnResult> {
   const cached = new FlagView(ctx.flags, specOf('stat')).asStr('cached')
   if (cached !== undefined) {
@@ -737,6 +743,7 @@ export async function statGeneric(
   }
   const parsed = parseFlags(ctx.flags)
   if (paths.length === 0) throw missingOperandError('stat', null)
+  if (!parsed.fileSystem && paths.length > 1) await readMany?.(paths, { firstLines: 0 })
   const fmt = parsed.format ?? (parsed.terse ? (parsed.fileSystem ? TERSE_FS : TERSE) : null)
   const warnings: [number, string][] | null = parsed.printf ? [] : null
   const statPath = vfsStatPath(ctx.vfs)

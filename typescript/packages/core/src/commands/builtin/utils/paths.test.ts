@@ -14,6 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 
+import { confirmMissing } from '../../../errors/fs.ts'
 import { IOResult } from '../../../io/types.ts'
 import { FileStat, FileType, PathSpec } from '../../../types.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
@@ -81,6 +82,16 @@ describe('resolvePathStat', () => {
     expect(await resolvePathStat(fn, spec('/data/nope'))).toBeNull()
   })
 
+  // The store said the key holds no directory either, so the listing a plain
+  // miss needs is not asked.
+  it('reads a confirmed miss as absence without a listing', async () => {
+    const path = spec('/data/nope')
+    const missing = confirmMissing(path, () => true) as Error
+    const { fn, ops } = dispatcher(missing, new Error('readdir must not be reached'))
+    expect(await resolvePathStat(fn, path)).toBeNull()
+    expect(ops).toEqual(['stat'])
+  })
+
   it('treats a raising readdir as absence too', async () => {
     const { fn } = dispatcher(enoent('/data/nope'), enoent('/data/nope'))
     expect(await resolvePathStat(fn, spec('/data/nope'))).toBeNull()
@@ -114,10 +125,24 @@ it('reads a mount root as a directory by its own listing', async () => {
   const root = new PathSpec({ virtual: '/data', directory: '/data', vfsPath: '' })
   const listing = (answer: string[] | Error) => () =>
     answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer)
-  expect(await isImplicitDir(listing(['/data/a']), root)).toBe(true)
-  expect(await isImplicitDir(listing([]), root)).toBe(false)
-  expect(await isImplicitDir(listing(MISSING), root)).toBe(false)
-  await expect(isImplicitDir(listing(DENIED), root)).rejects.toThrow('permission denied')
+  expect(await isImplicitDir(listing(['/data/a']), root, MISSING)).toBe(true)
+  expect(await isImplicitDir(listing([]), root, MISSING)).toBe(false)
+  expect(await isImplicitDir(listing(MISSING), root, MISSING)).toBe(false)
+  await expect(isImplicitDir(listing(DENIED), root, MISSING)).rejects.toThrow('permission denied')
+})
+
+// A read probe whose stat the dispatcher confirmed missing lists no parent:
+// the listing could only find a directory that is not there.
+it('ends a read probe at a confirmed miss', async () => {
+  const path = spec('/data/d/f')
+  const listed: string[] = []
+  const stat = (probed: PathSpec) => Promise.reject(confirmMissing(probed, () => true))
+  const readdir = (parentPath: PathSpec) => {
+    listed.push(parentPath.virtual)
+    return Promise.resolve([path.virtual])
+  }
+  expect(await readHitADir(stat, readdir, path, MISSING)).toBe(false)
+  expect(listed).toEqual([])
 })
 
 // A probe after a failed read never surfaces its own failure: a parent

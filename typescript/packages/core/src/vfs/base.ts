@@ -547,7 +547,8 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * `new MissingPathError(path)` for a key that holds no file or explicit or
    * implicit directory.
    * firstLines or lastLines requests just that many lines, preserving
-   * line endings and counting a final unterminated line.
+   * line endings and counting a final unterminated line. `firstLines: 0`
+   * asks for each file's stat alone: a row without a stat answers nothing.
    */
   readMany(
     _paths: readonly PathSpec[],

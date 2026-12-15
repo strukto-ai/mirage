@@ -439,11 +439,17 @@ async function closeRun(stream: OpenStream, inputs: JqInputs, io: IOResult): Pro
   }
 }
 
+/**
+ * Run one jq invocation. `readMany` offers the input files together once the
+ * program compiles, unless -n leaves them to its program. Mirrors Python's
+ * `jq_generic`.
+ */
 export async function jqGeneric(
   paths: PathSpec[],
   texts: string[],
   ctx: Context,
   stream: ReadStreamFn,
+  readMany?: (paths: readonly PathSpec[]) => Promise<void>,
 ): Promise<CommandFnResult> {
   const readInput = stdinStream(stream, ctx.stdin)
   const fl = new FlagView(ctx.flags, specOf('jq'))
@@ -537,6 +543,7 @@ export async function jqGeneric(
   const config = runConfig(expression.trim(), options, env, zone, origin, names)
   // Each input opens when the loop first reads it, as jq opens its files one
   // after another, so -n never opens one its program does not read.
+  if (paths.length > 0 && options.null_input !== true) await readMany?.(paths)
   const inputs = new JqInputs(
     operands.map((path) => readInput(path)),
     ctx.signal,

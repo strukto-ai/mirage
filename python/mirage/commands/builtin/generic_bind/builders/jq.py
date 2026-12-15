@@ -32,12 +32,7 @@ async def jq(
 ) -> tuple[ByteSource | None, IOResult]:
     files = command_files(ctx, paths)
     paths = await resolve_or_empty(files, paths)
-    return await jq_generic(
-        paths,
-        texts,
-        ctx,
-        files.read,
-    )
+    return await jq_generic(paths, texts, ctx, files.read, files.read_many)
 
 
 BUILDER = GenericCommand("jq", jq, read=True, streams=True)

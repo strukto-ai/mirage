@@ -73,6 +73,7 @@ class BatchCollector:
         scopes: Mapping[str, PathSpec],
         limit: int,
         whole: bool,
+        rows_only: bool,
     ) -> list[FileEntry | MissingPathError]:
         """Keep only unambiguous answers for the requested files.
 
@@ -82,6 +83,8 @@ class BatchCollector:
             scopes (Mapping[str, PathSpec]): requested files by virtual path.
             limit (int): maximum bytes to retain.
             whole (bool): whether the answer must cover the whole file.
+            rows_only (bool): the request asked for no lines, so a file
+                answers with the stat the backend gave and no bytes.
         """
         seen: set[str] = set()
         duplicates: set[str] = set()
@@ -102,6 +105,11 @@ class BatchCollector:
             seen.add(virtual)
             if isinstance(answer, MissingPathError):
                 return MissingPathError(path)
+            if rows_only:
+                row = answer.stat
+                if row is None or row.type is not FileType.FILE:
+                    return None
+                return FileEntry(path, stat=row)
             size = len(answer.data)
             stat = answer.stat or FileStat(
                 name=virtual.rsplit("/", 1)[-1],

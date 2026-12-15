@@ -262,42 +262,119 @@ describe('confirmed absence through Workspace.shell', () => {
     }
   })
 
-  it('uses a definitive stat without listing parents for wc -c', async () => {
-    const vfs = new ConfirmedVFS()
-    const names = ['p/a', 'q/b', 'r/c']
-    expect(await run(vfs, 'wc -c ' + names.map((name) => '/db/' + name).join(' '))).toEqual([
-      '0 total\n',
-      names.map((name) => `wc: /db/${name}: No such file or directory\n`).join(''),
-      1,
+  it.each([
+    ['missing', []],
+    ['', ['p/a', 'q/b', 'r/c']],
+  ] as const)(
+    'uses a definitive stat without listing parents for wc -c (%s)',
+    async (issue, stats) => {
+      const vfs = new ConfirmedVFS(issue)
+      const names = ['p/a', 'q/b', 'r/c']
+      expect(await run(vfs, 'wc -c ' + names.map((name) => '/db/' + name).join(' '))).toEqual([
+        '0 total\n',
+        names.map((name) => `wc: /db/${name}: No such file or directory\n`).join(''),
+        1,
+      ])
+      expect(vfs.groups).toEqual([[names, 0, undefined]])
+      expect(vfs.stats).toEqual(stats)
+      expect(vfs.reads).toEqual([])
+      expect(vfs.listings).toEqual([])
+    },
+  )
+
+  it('takes wc -c sizes from the stat batch', async () => {
+    const vfs = new GroupedVFS()
+    expect(await run(vfs, 'wc -c /db/a /db/b /db/empty')).toEqual([
+      ' 8 /db/a\n10 /db/b\n 0 /db/empty\n18 total\n',
+      '',
+      0,
     ])
-    expect(vfs.stats).toEqual(names)
+    expect(vfs.groups).toEqual([[['a', 'b', 'empty'], 0, undefined]])
+    expect(vfs.stats).toEqual(['b', 'b'])
     expect(vfs.reads).toEqual([])
-    expect(vfs.groups).toEqual([])
     expect(vfs.listings).toEqual([])
   })
 
   it.each([
-    ['jq . /db/p/a /db/q/b /db/r/c', ['p/a', 'q/b', 'r/c']],
-    ['jq -n 1 /db/missing', []],
-    ["jq -n 'first(inputs)' /db/value /db/missing", ['value']],
-  ] as const)('lets jq learn absence from demanded reads (%s)', async (command, reads) => {
-    const vfs = new ConfirmedVFS()
-    const result = await run(vfs, command)
-    if (reads.length === 3) {
-      expect(result).toEqual([
-        '',
-        reads
-          .map((name) => `jq: error: Could not open file /db/${name}: No such file or directory\n`)
-          .join(''),
-        2,
-      ])
-    } else {
-      expect(result).toEqual(['1\n', '', 0])
-    }
-    expect(vfs.reads).toEqual(reads)
-    expect(vfs.stats).toEqual([])
+    [
+      "stat -c '%n %s' /db/a /db/missing /db/empty",
+      '/db/a 8\n/db/empty 0\n',
+      "stat: cannot statx '/db/missing': No such file or directory\n",
+      1,
+    ],
+    [
+      'ls /db/a /db/missing /db/empty',
+      '/db/a\n/db/empty\n',
+      "ls: cannot access '/db/missing': No such file or directory\n",
+      2,
+    ],
+    [
+      'ls -d /db/a /db/missing /db/empty',
+      '/db/a\n/db/empty\n',
+      "ls: cannot access '/db/missing': No such file or directory\n",
+      2,
+    ],
+  ] as const)(
+    'shares one stat batch across operands (%s)',
+    async (command, output, error, code) => {
+      const vfs = new ConfirmedVFS('missing')
+      expect(await run(vfs, command)).toEqual([output, error, code])
+      expect(vfs.groups).toEqual([[['a', 'missing', 'empty'], 0, undefined]])
+      expect(vfs.stats).toEqual([])
+      expect(vfs.listings).toEqual([])
+      expect(vfs.reads).toEqual([])
+    },
+  )
+
+  it('leaves listed paths out of a stat batch', async () => {
+    const vfs = new GroupedVFS()
+    expect(await run(vfs, 'ls /db >/dev/null; stat -c %s /db/a /db/empty')).toEqual([
+      '8\n0\n',
+      '',
+      0,
+    ])
+    expect(vfs.listings).toEqual([''])
     expect(vfs.groups).toEqual([])
+    expect(vfs.stats).toEqual([])
+  })
+
+  it.each([
+    ['', 'jq . /db/p/a /db/q/b /db/r/c', ['p/a', 'q/b', 'r/c'], true],
+    ['missing', 'jq . /db/p/a /db/q/b /db/r/c', [], true],
+    ['missing', 'jq -n 1 /db/missing', [], false],
+    ['', "jq -n 'first(inputs)' /db/value /db/missing", ['value'], false],
+  ] as const)(
+    'lets jq learn absence from demanded reads (%s, %s)',
+    async (issue, command, reads, batched) => {
+      const vfs = new ConfirmedVFS(issue)
+      const result = await run(vfs, command)
+      if (command.startsWith('jq . ')) {
+        expect(result).toEqual([
+          '',
+          ['p/a', 'q/b', 'r/c']
+            .map(
+              (name) => `jq: error: Could not open file /db/${name}: No such file or directory\n`,
+            )
+            .join(''),
+          2,
+        ])
+      } else {
+        expect(result).toEqual(['1\n', '', 0])
+      }
+      expect(vfs.reads).toEqual(reads)
+      expect(vfs.groups.length > 0).toBe(batched)
+      expect(vfs.stats).toEqual([])
+      expect(vfs.listings).toEqual([])
+    },
+  )
+
+  it('lets a file test use the definitive stat', async () => {
+    const vfs = new ConfirmedVFS()
+    expect(await run(vfs, 'test -e /db/missing; echo $?')).toEqual(['1\n', '', 0])
+    expect(vfs.stats).toEqual(['missing'])
     expect(vfs.listings).toEqual([])
+    expect(vfs.reads).toEqual([])
+    expect(vfs.groups).toEqual([])
   })
 
   it.each(['rg needle', 'grep -r needle'])('shares the definitive stat for %s', async (command) => {

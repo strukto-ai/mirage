@@ -51,12 +51,17 @@ export class BatchCollector {
     return this.collect(stream, allowance, candidate) as Promise<FileEntry[]>
   }
 
-  /** Keep only unambiguous answers for the requested files. */
+  /**
+   * Keep only unambiguous answers for the requested files. `whole` says the
+   * answer must cover the whole file; `rowsOnly` says the request asked for no
+   * lines, so a file answers with the stat the backend gave and no bytes.
+   */
   async reads(
     stream: AsyncIterable<FileRead | MissingPathError>,
     scopes: ReadonlyMap<string, PathSpec>,
     limit: number,
     whole: boolean,
+    rowsOnly: boolean,
   ): Promise<(FileEntry | MissingPathError)[]> {
     const seen = new Set<string>()
     const duplicates = new Set<string>()
@@ -81,6 +86,9 @@ export class BatchCollector {
         return answer.name === 'MissingPathError' ? new MissingPathError(path) : null
       }
       const { data, stat: row } = answer
+      if (rowsOnly) {
+        return row === undefined || row.type !== FileType.FILE ? null : { path, stat: row }
+      }
       const size = data.byteLength
       const stat =
         row ??
@@ -104,7 +112,8 @@ export class BatchCollector {
     if (duplicates.size === 0 && !batch.malformed) return entries
     return entries.filter(
       (entry) =>
-        !duplicates.has(entry.path.virtual) && !(batch.malformed && entry instanceof MissingPathError),
+        !duplicates.has(entry.path.virtual) &&
+        !(batch.malformed && entry instanceof MissingPathError),
     )
   }
 

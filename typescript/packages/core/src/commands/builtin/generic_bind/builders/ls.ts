@@ -28,6 +28,7 @@ const listing =
     const flags = parseProgramFlags(fl, ctx.env ?? {}, program)
     const files = commandFiles(ctx, paths)
     const resolved = await resolveOrEmpty(files, paths)
+    if (resolved.length > 1) await files.readMany(resolved, { firstLines: 0 })
     const [readdir, stat] = treeWalk<string[], FileStat>(
       statNeeded(flags) ? files.readTree : undefined,
       files.readdir,
@@ -35,7 +36,7 @@ const listing =
       flags.recursive && files.answers('read_tree'),
       files.signal,
     )
-    return lsGeneric(resolved, ctx, readdir, stat, undefined, flags, program)
+    return lsGeneric(resolved, ctx, readdir, stat, undefined, flags, program, files.batchStat)
   }
 
 export const BUILDER: GenericCommand = {

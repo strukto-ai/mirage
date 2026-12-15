@@ -20,6 +20,7 @@ import {
   dotWalkError,
   eexist,
   enoent,
+  isConfirmedMissing,
   isDotWalkError,
   isMissError,
   isMissingPath,
@@ -61,7 +62,9 @@ const logger = getLogger('mirage.commands.builtin.utils.paths')
 //
 // A link loop in the path is absence too: the walk reaches nothing there,
 // which is the question this answers, and a diagnostic that has to name
-// the errno asks missCondition. Mirrors Python's resolve_path_stat.
+// the errno asks missCondition. A miss the dispatcher confirmed needs no
+// listing: the store said the key holds no directory either. Mirrors
+// Python's resolve_path_stat.
 export async function resolvePathStat(
   dispatch: DispatchFn,
   path: PathSpec,
@@ -74,6 +77,7 @@ export async function resolvePathStat(
   } catch (exc) {
     if (!isMissError(exc) && !(loopsMissing && (exc as { code?: string }).code === 'ELOOP'))
       throw exc
+    if (isConfirmedMissing(exc, path)) return null
   }
   if (stat !== null) return stat
   let entries: unknown
@@ -237,11 +241,15 @@ export async function nearestAncestor(stat: StatFn, path: PathSpec): Promise<[st
 // mount root there is no parent to list, so its own readdir decides (root
 // listings are real in every backend). A listing that misses is a negative
 // probe (the original ENOENT stands); any other failure propagates, as
-// Python's MISS_ERRORS catch lets it. Mirrors Python's `is_implicit_dir`.
+// Python's MISS_ERRORS catch lets it. A miss the dispatcher confirmed lists
+// nothing: the store said the key holds no directory either. `miss` is the
+// stat's failure. Mirrors Python's `is_implicit_dir`.
 export async function isImplicitDir(
   readdir: (path: PathSpec) => Promise<string[]>,
   path: PathSpec,
+  miss: unknown,
 ): Promise<boolean> {
+  if (isConfirmedMissing(miss, path)) return false
   const target = norm(path.virtual)
   const key = stripSlash(path.vfsPath)
   if (!key) {
@@ -306,20 +314,19 @@ export async function readHitADir(
   // The path did not resolve at all, which no reading turns into a
   // directory; its parent may well list the name it simplifies to.
   if (isDotWalkError(err)) return false
-  let st: FileStat | null = null
+  let missed: unknown
   try {
-    st = await stat(path)
+    return (await stat(path)).type === FileType.DIRECTORY
   } catch (probe) {
     logger.debug?.(`read probe: stat ${path.virtual} failed: ${String(probe)}`)
     // Only a stat that finds nothing leaves room for a directory of deeper
     // keys. One that fails otherwise (an upstream error) proves nothing, and
     // the parent listing would name the file whose backend failed.
     if (!isMissError(probe) && !isMissingPath(probe)) return false
-    st = null
+    missed = probe
   }
-  if (st !== null) return st.type === FileType.DIRECTORY
   try {
-    if (await isImplicitDir(readdir, path)) return true
+    if (await isImplicitDir(readdir, path, missed)) return true
   } catch (probe) {
     logger.debug?.(`read probe: listing ${path.virtual} failed: ${String(probe)}`)
   }

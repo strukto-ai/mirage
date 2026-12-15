@@ -8,6 +8,7 @@ from collections import deque
 from collections.abc import (
     AsyncGenerator,
     AsyncIterator,
+    Awaitable,
     Callable,
     Mapping,
     Sequence,
@@ -1203,6 +1204,7 @@ async def probe_operand(
     budget: WalkBudget | None = None,
     ignore: Sequence[str] = (),
     stdin: ByteSource | None = None,
+    batch_stat: Callable[[PathSpec], Awaitable[FileStat | None]] | None = None,
 ) -> tuple[Operand, list[LsWarning]]:
     """List one directory and report whether it turned out to be one.
 
@@ -1240,6 +1242,10 @@ async def probe_operand(
             by.
         stdin (ByteSource | None): standard input, which the links
             naming it lead to.
+        batch_stat (Callable | None): the stat the command's batch read
+            holds for a path, asked before its listing: a file there
+            needs none, and a path the batch found missing fails as the
+            listing would.
     """
     # The operand is quoted as typed; a directory below it as the operand
     # spelled it.
@@ -1260,6 +1266,9 @@ async def probe_operand(
             return Operand(path, link_row, []), warnings
     limit = None if budget is None else budget.listing_limit(path.virtual)
     try:
+        held = None if batch_stat is None else await batch_stat(path)
+        if held is not None:
+            return Operand(path, _as_operand(held, path), []), warnings
         names = await (
             readdir(path) if limit is None else readdir(path, limit=limit)
         )
@@ -1777,6 +1786,7 @@ async def ls(
     zero: bool = False,
     dired: bool = False,
     stdin: ByteSource | None = None,
+    batch_stat: Callable[[PathSpec], Awaitable[FileStat | None]] | None = None,
 ) -> tuple[ByteSource, IOResult]:
     results: list[str] = []
     warnings: list[LsWarning] = []
@@ -1874,6 +1884,7 @@ async def ls(
         quote=quote,
         ignore=ignore,
         stdin=stdin,
+        batch_stat=batch_stat,
     )
     operands: list[Operand] = []
     budgets: dict[int, WalkBudget] = {}
@@ -2177,6 +2188,7 @@ async def ls_generic(
     stat: StatFn,
     options: Mapping[str, Any] | None = None,
     program: str = "ls",
+    batch_stat: Callable[[PathSpec], Awaitable[FileStat | None]] | None = None,
 ) -> tuple[ByteSource, IOResult]:
     """Run ls over resolved operands, GNU semantics; mirrors lsGeneric.
 
@@ -2199,6 +2211,8 @@ async def ls_generic(
         options (Mapping[str, Any] | None): ``ls_options`` the caller read
             before it resolved the operands; None reads them here.
         program (str): the name it was run under (``dir``, ``vdir``).
+        batch_stat (Callable | None): the stat the command's batch read
+            holds for an operand, asked before its listing.
     """
     return await ls(
         paths,
@@ -2215,6 +2229,7 @@ async def ls_generic(
         identity=identity_of(ctx),
         program=program,
         stdin=ctx.stdin,
+        batch_stat=batch_stat,
         **(ls_options(ctx.flags, ctx.env) if options is None else options),
     )
 

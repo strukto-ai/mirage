@@ -392,7 +392,8 @@ async function formatMulti(
  * operands its size is asked of `statSize` for the column width, and where a
  * row has none the columns are as wide as the printed numbers. Bytes counted
  * alone are asked of `sizeOf` first, as GNU takes a regular file's size from
- * its stat. Mirrors Python's `wc_generic` and `format_multi`.
+ * its stat, and several operands ask `readMany` for their stats together
+ * (`firstLines: 0`). Mirrors Python's `wc_generic` and `format_multi`.
  */
 export async function wcGeneric(
   paths: PathSpec[],
@@ -402,7 +403,7 @@ export async function wcGeneric(
   lineCount?: (p: PathSpec) => Promise<number | null>,
   sizeOf?: (p: PathSpec) => Promise<number | null>,
   statSize?: (p: PathSpec) => Promise<number | null>,
-  readMany?: (paths: readonly PathSpec[]) => Promise<void>,
+  readMany?: (paths: readonly PathSpec[], options?: { firstLines?: number }) => Promise<void>,
 ): Promise<CommandFnResult> {
   const parsed = parseFlags(ctx.flags)
   if (typeof parsed === 'string') {
@@ -411,7 +412,10 @@ export async function wcGeneric(
   const shortcut =
     shownCounts(parsed) === 1 &&
     ((parsed.lines && lineCount !== undefined) || (parsed.bytes && sizeOf !== undefined))
-  if (paths.length > 0 && parsed.files0From === null && !shortcut) await readMany?.(paths)
+  if (paths.length > 0 && parsed.files0From === null) {
+    if (!shortcut) await readMany?.(paths)
+    else if (parsed.bytes && paths.length > 1) await readMany?.(paths, { firstLines: 0 })
+  }
   stream = stdinStream(stream, ctx.stdin)
   let listedFrom: string | null = null
   if (parsed.files0From !== null) {

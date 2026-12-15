@@ -352,6 +352,7 @@ export async function keepAttributes(
 /** Whether -r walks into `path`: a directory, or a prefix a keyed backend
  * lists; a path that cannot be told is opened as a file, which reports why. */
 async function isDirectory(stat: StatFn, readdir: ReaddirFn, path: PathSpec): Promise<boolean> {
+  let miss: unknown
   try {
     return (await stat(path)).type === FileType.DIRECTORY
   } catch (err) {
@@ -360,9 +361,10 @@ async function isDirectory(stat: StatFn, readdir: ReaddirFn, path: PathSpec): Pr
       logger.debug?.(`gzip: no stat for ${path.virtual}: ${String(err)}`)
       return false
     }
+    miss = err
   }
   try {
-    return await isImplicitDir(readdir, path)
+    return await isImplicitDir(readdir, path, miss)
   } catch (err) {
     if (!isFsError(err)) throw err
     logger.debug?.(`gzip: no listing for ${path.virtual}: ${String(err)}`)

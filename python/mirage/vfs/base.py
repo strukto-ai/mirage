@@ -573,6 +573,8 @@ class BaseVFS:
         that holds no file or explicit or implicit directory. Only return
         a line window when requested.
         Preserve line endings and count a final unterminated line.
+        ``first_lines=0`` asks for each file's stat alone: a row without
+        a stat answers nothing.
 
         Args:
             paths (Sequence[PathSpec]): requested files on this mount.

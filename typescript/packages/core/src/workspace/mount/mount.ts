@@ -2679,7 +2679,11 @@ export class MountEntry {
     })
   }
 
-  /** Collect only requested answers while the mount is held. */
+  /**
+   * Collect only requested answers while the mount is held. A request for no
+   * lines asks for each file's stat alone, so it leaves out a path whose stat
+   * the stored listings answer, and is not sent when they answer every one.
+   */
   async readMany(
     paths: readonly string[],
     limit: number,
@@ -2687,13 +2691,34 @@ export class MountEntry {
   ): Promise<(FileEntry | MissingPathError)[] | null> {
     const scopes = new Map(paths.map((p) => [p, this.scope(p)]))
     const whole = options.firstLines === undefined && options.lastLines === undefined
-    return this.use(() =>
-      this.framed(async () => {
+    const rowsOnly = options.firstLines === 0
+    return this.use(async () => {
+      if (rowsOnly) {
+        for (const [path, scope] of [...scopes]) {
+          if (await this.indexed(scope)) scopes.delete(path)
+        }
+        if (scopes.size === 0) return null
+      }
+      return this.framed(async () => {
         const stream = await this.vfs.readMany([...scopes.values()], options)
         if (stream === null) return null
-        return new BatchCollector().reads(stream, scopes, limit, whole)
-      }),
-    )
+        return new BatchCollector().reads(stream, scopes, limit, whole, rowsOnly)
+      })
+    })
+  }
+
+  /**
+   * Whether the stored listings answer a stat of `scope`: with a row, or with
+   * a miss they prove. Mirrors Python's `_indexed`.
+   */
+  private async indexed(scope: PathSpec): Promise<boolean> {
+    if (!this.lists) return false
+    try {
+      return (await this.stored('stat', scope, this.index)) !== null
+    } catch (err) {
+      if ((err as { code?: string } | null)?.code !== 'ENOENT') throw err
+      return true
+    }
   }
 
   /**

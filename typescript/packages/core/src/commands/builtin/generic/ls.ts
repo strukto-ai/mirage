@@ -146,6 +146,10 @@ interface WalkOpts {
   budget?: WalkBudget
   // Standard input, which the links naming it lead to.
   stdin: ByteSource | null
+  // The stat the command's batch read holds for a path, asked before its
+  // listing: a file there needs none, and a path the batch found missing
+  // fails as the listing would.
+  batchStat: ((path: PathSpec) => Promise<FileStat | null>) | null
 }
 
 // One ls operand once its kind is known. `row` is set when the operand is not
@@ -868,6 +872,8 @@ async function probeOperand(
   let structureOnly = false
   let empty = false
   try {
+    const held = ctx.batchStat === null ? null : await ctx.batchStat(path)
+    if (held !== null) return { path, row: asOperand(held, path), groups: [] }
     const listed = await statEntries(readdir, stat, path, ctx, warnings, spelled)
     stats = listed.stats
     structureOnly = listed.structureOnly
@@ -1399,6 +1405,7 @@ function finish(
 }
 
 // `statPath` stats a mount root or a dot entry on the listed mount; the cross-mount relay passes none.
+// `batchStat` is the stat the command's batch read holds for an operand, asked before its listing.
 export async function lsGeneric(
   paths: PathSpec[],
   ctx: Context,
@@ -1407,6 +1414,7 @@ export async function lsGeneric(
   statPath: StatPath | null = vfsStatPath(ctx.vfs) ?? null,
   flags: LsFlags = parseFlags(new FlagView(ctx.flags, specOf('ls')), ctx.env),
   program = 'ls',
+  batchStat: ((path: PathSpec) => Promise<FileStat | null>) | null = null,
 ): Promise<CommandFnResult> {
   const targets: PathSpec[] =
     paths.length > 0
@@ -1512,6 +1520,7 @@ export async function lsGeneric(
     statPath,
     statNeeded: statNeeded(flags),
     stdin: ctx.stdin ?? null,
+    batchStat,
   }
   const probed: Operand[] = []
   const budgets = new Map<Operand, WalkBudget>()

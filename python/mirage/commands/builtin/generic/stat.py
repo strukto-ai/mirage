@@ -1115,7 +1115,19 @@ async def stat_generic(
     texts: list[str],
     ctx: Context,
     stat_fn: StatFn,
+    read_many: Callable[..., Awaitable[None]] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
+    """Run stat over resolved operands, GNU semantics; mirrors
+    statGeneric. Several operands ask for their stats together.
+
+    Args:
+        paths (list[PathSpec]): Glob-resolved operands.
+        texts (list[str]): Non-path words, unused by stat.
+        ctx (Context): Flags and namespace facts from the dispatcher.
+        stat_fn (StatFn): Bound stat called as ``stat_fn(path)``.
+        read_many (Callable | None): offers the operands' stats together
+            (``first_lines=0``) before each is stat'ed.
+    """
     cached = FlagView(ctx.flags, spec=SPECS["stat"]).as_str("cached")
     if cached is not None:
         match = match_word(cached, CACHED_WORDS)
@@ -1124,6 +1136,8 @@ async def stat_generic(
                 "stat", "--cached", cached, CACHED_WORDS, None, match.kind
             )
     parsed = parse_flags(ctx.flags)
+    if read_many is not None and not parsed.file_system and len(paths) > 1:
+        await read_many(paths, first_lines=0)
     statfs = (
         partial(_dispatched_statfs, ctx.vfs.dispatch)
         if ctx.vfs is not None

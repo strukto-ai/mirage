@@ -271,8 +271,13 @@ async def test_unconfirmed_miss_preserves_the_link_target() -> None:
         await ws.close()
 
 
-async def test_wc_uses_definitive_stat_without_listing_parents() -> None:
-    vfs = ConfirmedVFS()
+@pytest.mark.parametrize(
+    ("issue", "stats"), [("missing", []), ("", ["p/a", "q/b", "r/c"])]
+)
+async def test_wc_uses_definitive_stat_without_listing_parents(
+    issue: str, stats: list[str]
+) -> None:
+    vfs = ConfirmedVFS(issue)
     names = ["p/a", "q/b", "r/c"]
     paths = " ".join(f"/db/{n}" for n in names)
     out = await _run(vfs, f"wc -c {paths}")
@@ -281,33 +286,96 @@ async def test_wc_uses_definitive_stat_without_listing_parents() -> None:
         "".join(f"wc: /db/{n}: No such file or directory\n" for n in names),
         1,
     )
-    assert vfs.stats == names
-    assert not vfs.reads and not vfs.groups and not vfs.listings
+    assert vfs.groups == [(names, 0, None)]
+    assert vfs.stats == stats
+    assert not vfs.reads and not vfs.listings
+
+
+async def test_wc_takes_sizes_from_the_stat_batch() -> None:
+    vfs = GroupedVFS()
+    result = await _run(vfs, "wc -c /db/a /db/b /db/empty")
+    assert result == (
+        " 8 /db/a\n10 /db/b\n 0 /db/empty\n18 total\n",
+        "",
+        0,
+    )
+    assert vfs.groups == [(["a", "b", "empty"], 0, None)]
+    assert vfs.stats == ["b", "b"]
+    assert not vfs.reads and not vfs.listings
 
 
 @pytest.mark.parametrize(
-    ("command", "reads"),
+    ("command", "output", "error", "code"),
     [
-        ("jq . /db/p/a /db/q/b /db/r/c", ["p/a", "q/b", "r/c"]),
-        ("jq -n 1 /db/missing", []),
-        ("jq -n 'first(inputs)' /db/value /db/missing", ["value"]),
+        (
+            "stat -c '%n %s' /db/a /db/missing /db/empty",
+            "/db/a 8\n/db/empty 0\n",
+            "stat: cannot statx '/db/missing': No such file or directory\n",
+            1,
+        ),
+        (
+            "ls /db/a /db/missing /db/empty",
+            "/db/a\n/db/empty\n",
+            "ls: cannot access '/db/missing': No such file or directory\n",
+            2,
+        ),
+        (
+            "ls -d /db/a /db/missing /db/empty",
+            "/db/a\n/db/empty\n",
+            "ls: cannot access '/db/missing': No such file or directory\n",
+            2,
+        ),
+    ],
+)
+async def test_several_operands_share_one_stat_batch(
+    command: str, output: str, error: str, code: int
+) -> None:
+    vfs = ConfirmedVFS("missing")
+    assert await _run(vfs, command) == (output, error, code)
+    assert vfs.groups == [(["a", "missing", "empty"], 0, None)]
+    assert not vfs.stats and not vfs.listings and not vfs.reads
+
+
+async def test_stat_batch_leaves_out_listed_paths() -> None:
+    vfs = GroupedVFS()
+    result = await _run(vfs, "ls /db >/dev/null; stat -c %s /db/a /db/empty")
+    assert result == ("8\n0\n", "", 0)
+    assert vfs.listings == [""]
+    assert not vfs.groups and not vfs.stats
+
+
+@pytest.mark.parametrize(
+    ("issue", "command", "reads", "batched"),
+    [
+        ("", "jq . /db/p/a /db/q/b /db/r/c", ["p/a", "q/b", "r/c"], True),
+        ("missing", "jq . /db/p/a /db/q/b /db/r/c", [], True),
+        ("missing", "jq -n 1 /db/missing", [], False),
+        ("", "jq -n 'first(inputs)' /db/value /db/missing", ["value"], False),
     ],
 )
 async def test_jq_learns_absence_only_from_demanded_reads(
-    command: str, reads: list[str]
+    issue: str, command: str, reads: list[str], batched: bool
 ) -> None:
-    vfs = ConfirmedVFS()
+    vfs = ConfirmedVFS(issue)
     out = await _run(vfs, command)
-    if len(reads) == 3:
+    if command.startswith("jq . "):
         assert out[0] == "" and out[2] == 2
         assert out[1] == "".join(
             f"jq: error: Could not open file /db/{n}: No such file or directory\n"
-            for n in reads
+            for n in ["p/a", "q/b", "r/c"]
         )
     else:
         assert out == ("1\n", "", 0)
     assert vfs.reads == reads
-    assert not vfs.stats and not vfs.groups and not vfs.listings
+    assert bool(vfs.groups) == batched
+    assert not vfs.stats and not vfs.listings
+
+
+async def test_file_test_uses_definitive_stat() -> None:
+    vfs = ConfirmedVFS()
+    assert await _run(vfs, "test -e /db/missing; echo $?") == ("1\n", "", 0)
+    assert vfs.stats == ["missing"]
+    assert not vfs.listings and not vfs.reads and not vfs.groups
 
 
 @pytest.mark.parametrize("command", ["rg needle", "grep -r needle"])
