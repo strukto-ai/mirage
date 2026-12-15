@@ -39,38 +39,43 @@ Each page lists the subset Mirage implements, its limits and its licenses; see
 
 ## Register a CLI
 
-Account CLIs need credentials but do not need a service mount:
+Use the [same map as YAML](/python/access/in-app#register-tools) on a
+running workspace. Account CLIs need credentials and work without a
+service mount.
 
 ```python
 from mirage import Workspace
-from mirage.commands.cli.builtin.slack import SLACK
-from mirage.core.slack.config import SlackConfig
 
 ws = Workspace({})
-ws.register_cli("slack", SLACK, SlackConfig(token="xoxb-..."))
+await ws.register_tools({
+    "slack": {
+        "source": {"cli": "slack"},
+        "config": {"token": {"from": "env", "key": "SLACK_TOKEN"}},
+    }
+})
 await ws.shell("slack --help")
 ```
 
-- `register_cli(name, spec, config)` takes `config` as a dict or an instance
-  of the CLI's config model. `git`, `officecli`, `pdfinfo` and `pdftotext` take no
-  config; register them without the third argument.
+- For a typed spec, `ws.register_cli(name, spec, config)` takes a dict or
+  an instance of the CLI's config model. `git`, `officecli`, `pdfinfo` and
+  `pdftotext` take no config.
 - Register the same CLI twice under different names for two accounts.
 - Only your code can register a CLI. An agent cannot install one from the
   shell.
 
-The equivalent YAML entry is:
+The equivalent YAML entry uses the same credential pointer.
 
 ```yaml
-clis:
+tools:
   slack:
-    cli: slack
-    machine: in_process
+    source: {cli: slack}
     config:
-      token: ${SLACK_TOKEN}
+      token: {from: env, key: SLACK_TOKEN}
 ```
 
-`machine: in_process` runs the CLI inside Mirage. YAML config fields use snake_case in both languages. [Setup pages](/home/setup/clis)
-cover credentials and imports for every program.
+The CLI runs inside Mirage by default. Both SDKs read snake_case YAML
+fields. See [tools](/home/configuration/workspace#tools) to change the
+shell name, enable individual MCP tools or opt out of Code Mode.
 
 ## Discover functionality
 

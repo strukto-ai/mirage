@@ -19,3 +19,21 @@ export class UnsupportedExecutionError extends Error {
     this.name = 'UnsupportedExecutionError'
   }
 }
+
+/**
+ * A function a program called failed: its line exited non-zero, or its
+ * arguments could not be spelled as one. Mirrors Python's `FunctionError`.
+ */
+export class FunctionError extends Error {
+  /**
+   * @param tool the function.
+   * @param message what the line said, or why there was none.
+   */
+  constructor(
+    readonly tool: string,
+    message: string,
+  ) {
+    super(message)
+    this.name = 'FunctionError'
+  }
+}

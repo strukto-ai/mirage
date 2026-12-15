@@ -6,6 +6,7 @@ from google.antigravity.tools.tool_runner import ToolRunner  # noqa: E402
 
 from mirage import RAMVFS, MountMode, Workspace  # noqa: E402
 from mirage.agents.antigravity.tools import mirage_tools  # noqa: E402
+from mirage.runtime.python.monty import MontyRuntime  # noqa: E402
 
 
 @pytest.fixture
@@ -30,6 +31,26 @@ async def test_shell_runs_in_the_workspace(tools, workspace):
     await workspace.vfs.write("/pipe.txt", b"aaa\nbbb\naaa\n")
     out = await tools["shell"](command="sort -u /pipe.txt | wc -l")
     assert out.strip() == "2"
+
+
+@pytest.mark.asyncio
+async def test_code_execute_runs_in_the_same_session_as_the_file_tools():
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    try:
+        tools = {tool.__name__: tool for tool in mirage_tools(ws)}
+        execute = tools["code_execute"]
+        assert "Python" in execute.__doc__
+        assert set(execute.input_schema["properties"]) == {"code"}
+        await tools["write"](path="/total", content="42")
+        assert await execute(code="print(open('/total').read())") == "42\n"
+        with pytest.raises(antigravity.ToolExecutionError) as failed:
+            await execute(code="1 / 0")
+        assert failed.value.tool_name == "code_execute"
+        assert "ZeroDivisionError" in str(failed.value)
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio

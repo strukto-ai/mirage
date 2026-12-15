@@ -235,6 +235,68 @@
           }
         }
       ]
+    },
+    {
+      "id": "print_evaluates_a_script_and_prints_its_result",
+      "note": "node -p prints the value of the script's last expression as console.log does, and nothing for undefined. Past Node's own, the script may use await and a promise it ends on is awaited. What it throws ends the run as an uncaught error does.",
+      "world": {
+        "machines": {
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "node -p '1 + 1'; node --print '\"text\"'; node -p '({a: [1, 2], b: \"x\"})'; node -p 'null'",
+          "expect": {
+            "exit": 0,
+            "stdout": "2\ntext\n{ a: [ 1, 2 ], b: 'x' }\nnull\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -p 'console.log(\"logged\"); undefined'; node -p 'const n = await Promise.resolve(41); n + 1'; node -p 'Promise.resolve(7)'",
+          "expect": {
+            "exit": 0,
+            "stdout": "logged\n42\n7\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -p 'process.argv.length' a b",
+          "expect": {
+            "exit": 0,
+            "stdout": "3\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -p 'throw new Error(\"boom\")'; echo \"exit $?\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "exit 1\n",
+            "stderr": "Error: boom\n    at <eval> (<evalScript>:1:11)\n\n"
+          }
+        },
+        {
+          "command": "node -p 'await Promise.reject(new Error(\"late\"))'; echo \"exit $?\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "exit 1\n",
+            "stderr": "Error: late\n    at <eval> (<evalScript>:1:26)\n\n"
+          }
+        },
+        {
+          "command": "node -p; echo \"exit $?\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "exit 1\n",
+            "stderr": "node: option requires an argument -- 'p'\nTry 'node --help' for more information.\n"
+          }
+        }
+      ]
     }
   ]
 }

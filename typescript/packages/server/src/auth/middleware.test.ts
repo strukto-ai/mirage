@@ -355,7 +355,18 @@ describe('AuthMiddleware integration', () => {
         expect(r.json<{ items: unknown[] }>().items).toHaveLength(1)
         r = await app.inject({ method: 'GET', url: '/v1/workspaces', headers: bob })
         expect(r.json()).toEqual({ items: [] })
+        const endpoint = '/v1/workspaces/a/tools'
+        const saved = { from: 'strukto', ref: 'saved', key: 'url' }
+        const registration = { tools: { items: { source: { mcp: saved } } } }
+        r = await app.inject({
+          method: 'POST',
+          url: endpoint,
+          headers: alice,
+          payload: registration,
+        })
+        expect(r.statusCode, r.body).toBe(501)
         const denied: [string, string, Record<string, unknown> | undefined][] = [
+          ['POST', endpoint, registration],
           ['GET', '/v1/workspaces/a', undefined],
           ['DELETE', '/v1/workspaces/a', undefined],
           ['POST', '/v1/workspaces/a/shell', { command: 'echo x' }],

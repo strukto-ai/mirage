@@ -17,8 +17,8 @@ import { compareCodePoints } from '../../utils/sort.ts'
 import { NAME as MCP_CLI } from './mcp/constants.ts'
 import { NAME as OPENAPI_CLI } from './openapi/constants.ts'
 
-// Named CLI trees the YAML `clis:` section resolves against
-// (`cli: slack` looks up "slack" here). No built-in is seeded: a CLI is
+// Named CLI trees the YAML `tools:` section resolves against
+// (`source: {cli: slack}` looks up "slack" here). A CLI is
 // a program a host adds to its terminal, so the host installs each by
 // importing its `clis/` entry, and a bundle holds only the CLIs its host
 // asked for. Node's entry points import every entry. Runtime packages

@@ -12,15 +12,20 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from typing import Any
+
 import pytest
 
 from mirage.accessor.base import Accessor
 from mirage.cache.file.config import CacheConfig
+from mirage.execution.constants import PROCESS_DEPTH_LIMIT
+from mirage.io import IOResult
 from mirage.runtime.types import RouteDecision
 from mirage.types import MountMode
 from mirage.vfs.disk import DiskVFS
 from mirage.workspace import Workspace
-from mirage.workspace.executor.command.run import line_runtime_for
+from mirage.workspace.executor.command.run import call_shell, line_runtime_for
+from mirage.workspace.session.session import SessionState
 
 
 class _RuntimeDescription:
@@ -95,3 +100,21 @@ async def test_a_write_drops_only_the_mounts_its_client_reaches(tmp_path):
     body, listing, other = await _cli_write_case(tmp_path, _ReachesOne())
     assert (body, "new.txt" in listing) == ("v2\n", True)
     assert other == "v1\n"
+
+
+@pytest.mark.asyncio
+async def test_a_call_past_the_nesting_limit_fails_and_runs_nothing():
+    ran: list[str] = []
+
+    async def execute(command: str, **given: Any) -> IOResult:
+        ran.append(command)
+        return IOResult()
+
+    deep = SessionState(session_id="s", process_depth=PROCESS_DEPTH_LIMIT)
+    said = await call_shell(execute, deep)("echo hi")
+    assert said.exit_code == 1
+    assert await said.stderr_str() == "process nesting limit (16) reached\n"
+    assert ran == []
+    near = SessionState(session_id="s", process_depth=PROCESS_DEPTH_LIMIT - 1)
+    assert (await call_shell(execute, near)("echo hi")).exit_code == 0
+    assert ran == ["echo hi"]

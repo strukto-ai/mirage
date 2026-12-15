@@ -23,7 +23,7 @@ from mirage.commands.cli.constants import (
 from mirage.commands.cli.types import FlagInput, FlagKind
 from mirage.commands.spec.constants import flag_kwarg_name
 from mirage.commands.spec.types import Argument, CommandSpec, ValueType
-from mirage.core.render.json import compact_json_text
+from mirage.core.render.json import ecma_json_text
 from mirage.types import JsonValue
 from mirage.utils.naming import slug
 
@@ -55,7 +55,7 @@ def _epilog(
     first, _, rest = description.strip().partition("\n")
     if schema is None:
         return first, rest.strip()
-    text = compact_json_text(schema)
+    text = ecma_json_text(schema)
     label = f"{heading} (schema):"
     if limit is not None and len(text) > limit:
         label = (
@@ -297,7 +297,7 @@ def _flag_help(schema: JsonValue) -> str | None:
         else ""
     )
     if "default" in schema:
-        default = compact_json_text(schema["default"])
+        default = ecma_json_text(schema["default"])
         text = f"{text} (default: {default})".strip()
     return text or None
 
@@ -316,8 +316,9 @@ def flag_leaf(
     one option, each its own name. A boolean also takes ``--no-<name>``,
     or ``true`` or ``false`` where another property holds that name; a
     list of scalars repeats, as does a scalar that may also come as a list
-    of it, and an object or any other union takes JSON text, whose schemas
-    the epilog shows. Long options are never abbreviated.
+    of it, and its ``--no-<name>``, where no other property holds that
+    name, sends it empty; an object or any other union takes JSON text,
+    whose schemas the epilog shows. Long options are never abbreviated.
 
     Args:
         name (str): the subcommand.
@@ -377,6 +378,13 @@ def flag_leaf(
             choices = ("true", "false")
         if kind == "json":
             shown[option] = prop
+        emptied = many and flag_kwarg_name(negation) not in taken
+        if emptied:
+            taken.add(flag_kwarg_name(negation))
+            if key in required:
+                text = (
+                    f"{text or ''} (required: {option} or {negation})".strip()
+                )
         value_type: ValueType = kind if kind in ("int", "float") else "str"
         arguments.append(
             Argument(
@@ -384,14 +392,28 @@ def flag_leaf(
                 type=value_type,
                 action="append" if many else "store",
                 choices=choices,
-                required=key in required,
+                required=key in required and not emptied,
                 metavar="JSON" if kind == "json" else None,
                 help=text,
             )
         )
+        if emptied:
+            arguments.append(
+                Argument(
+                    negation,
+                    action="store_true",
+                    help=f"set {option} to an empty list",
+                )
+            )
         inputs.append(
             FlagInput(
-                option, key, kind, many, bare_when_one=either is not None
+                option,
+                key,
+                kind,
+                many,
+                bare_when_one=either is not None,
+                negation=negation if emptied else None,
+                required=key in required and emptied,
             )
         )
     for defs in ("$defs", "definitions"):

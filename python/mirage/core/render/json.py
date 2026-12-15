@@ -14,10 +14,14 @@
 
 import json
 import math
+import re
 from collections.abc import Mapping, Sequence
+from json.encoder import encode_basestring
 from typing import Any
 
 import orjson
+
+_SURROGATE = re.compile("[\ud800-\udfff]")
 
 
 def json_text(value: Any) -> str:
@@ -95,6 +99,54 @@ def number_text(value: float) -> str:
         return f"{sign}0.{'0' * -n}{stripped}"
     head = stripped if k == 1 else f"{stripped[0]}.{stripped[1:]}"
     return f"{sign}{head}e{'+' if n > 1 else '-'}{abs(n - 1)}"
+
+
+def ecma_json_text(value: Any) -> str:
+    """Render a value as one line of JSON, byte for byte as ECMAScript's
+    ``JSON.stringify`` writes it: no spaces, each float as
+    ``number_text`` spells it, a tuple as a list and a lone surrogate
+    escaped. The typescript twin is ``JSON.stringify`` itself.
+
+    Args:
+        value (Any): the value.
+
+    Raises:
+        TypeError: a key that is not a string, a value JSON has no type
+            for, such as a set or bytes, or one inside itself.
+        ValueError: a number that is not finite.
+    """
+    text = _ecma_text(value, ())
+    return _SURROGATE.sub(lambda one: f"\\u{ord(one.group()):04x}", text)
+
+
+def _ecma_text(value: Any, inside: tuple[int, ...]) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return int.__repr__(value)
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(f"{value!r} is not a JSON number")
+        return number_text(value)
+    if isinstance(value, str):
+        return encode_basestring(value)
+    if id(value) in inside:
+        raise TypeError("a value inside itself is not JSON serializable")
+    within = (*inside, id(value))
+    if isinstance(value, (list, tuple)):
+        return "[" + ",".join(_ecma_text(item, within) for item in value) + "]"
+    if not isinstance(value, dict):
+        raise TypeError(f"{type(value).__name__} is not JSON serializable")
+    parts = []
+    for key, item in value.items():
+        if not isinstance(key, str):
+            raise TypeError(
+                f"a key must be a string, not {type(key).__name__}"
+            )
+        parts.append(f"{encode_basestring(key)}:{_ecma_text(item, within)}")
+    return "{" + ",".join(parts) + "}"
 
 
 def _compact_value_text(value: Any) -> str:

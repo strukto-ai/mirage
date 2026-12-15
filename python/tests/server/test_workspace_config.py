@@ -175,12 +175,11 @@ async def test_a_yaml_mcp_entry_builds_its_cli(tmp_path, monkeypatch):
         path = tmp_path / "ws.yaml"
         path.write_text(
             "mounts: {}\n"
-            "clis:\n"
+            "tools:\n"
             "  fx:\n"
-            "    cli: mcp\n"
-            "    machine: in_process\n"
+            f"    source: {{mcp: {fake.url}}}\n"
+            "    expose: {cli: true}\n"
             "    config:\n"
-            f"      url: {fake.url}\n"
             "      auth: {type: bearer, token: {from: env, key: FX_TOKEN}}\n"
         )
         ws = await build_workspace_from_config(path)

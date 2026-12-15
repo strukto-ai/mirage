@@ -120,9 +120,9 @@ SEARCH_FLAGS = (
         "search_depth",
         "--depth",
         "value",
-        "Search strategy: basic for quick retrieval, advanced for deeper "
-        "coverage, fast for lower latency, or ultra-fast for the lowest "
-        "latency.",
+        "Search strategy and credits per search: basic (1) for quick "
+        "retrieval, advanced (2) for deeper coverage, fast (1) for lower "
+        "latency, or ultra-fast (1) for the lowest latency.",
         choices=("basic", "advanced", "fast", "ultra-fast"),
     ),
     SearchFlag(
@@ -163,10 +163,14 @@ SEARCH_FLAGS = (
         "include_domains",
         "--include-domains",
         "list",
-        "Domains to include or prefer.",
+        "Domains to include or prefer, comma-separated; one search takes "
+        "up to 300, so one call can cover many sites.",
     ),
     SearchFlag(
-        "exclude_domains", "--exclude-domains", "list", "Domains to omit."
+        "exclude_domains",
+        "--exclude-domains",
+        "list",
+        "Domains to omit, comma-separated (up to 150).",
     ),
     SearchFlag(
         "country", "--country", "value", "Country preference for results."
@@ -204,7 +208,8 @@ SEARCH_FLAGS = (
         "chunks_per_source",
         "--chunks-per-source",
         "integer",
-        "Content chunks per source for advanced search.",
+        "Content chunks per source at basic, fast or advanced depth (not "
+        "ultra-fast); --depth sets the cost.",
         minimum=1,
         maximum=3,
     ),
@@ -212,7 +217,8 @@ SEARCH_FLAGS = (
         "auto_parameters",
         "--auto-parameters",
         "switch",
-        "Let Tavily choose search settings from the query.",
+        "Let Tavily choose search settings from the query; it may pick "
+        "advanced depth, which costs 2 credits.",
     ),
     SearchFlag(
         "cache_fallback",
@@ -252,7 +258,8 @@ SEARCH_FLAGS = (
         "include_domains_mode",
         "--include-domains-mode",
         "value",
-        "How to apply includeDomains.",
+        "How to apply --include-domains: restrict (default) returns only "
+        "those domains, prefer also searches the rest of the web.",
         choices=("restrict", "prefer"),
     ),
     SearchFlag(
@@ -262,7 +269,8 @@ SEARCH_FLAGS = (
         "include_published_date",
         "--include-published-date",
         "switch",
-        "Request detected publication dates.",
+        "Request Tavily's estimate of when each result was published or "
+        "last updated (metadata, not page text; may be null).",
     ),
     SearchFlag(
         "include_usage",

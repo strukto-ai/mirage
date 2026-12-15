@@ -14,6 +14,7 @@
 
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { MemoryBudget, runWithMemory } from '../../../io/memory.ts'
 import { NODE_SHIM } from './node.ts'
 import { QuickJsRuntime } from './runtime.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
@@ -43,6 +44,30 @@ it('embeds the QuickJS guest shipped in the Python package', () => {
     import.meta.url,
   )
   expect(NODE_SHIM).toBe(readFileSync(path, 'utf8'))
+})
+
+it('rejects only the promise whose reply exceeds the run budget', async () => {
+  const limit = 4 << 20
+  const rt = new QuickJsRuntime()
+  const code = `
+Promise.allSettled([true, false].map(big => tools.read({big}))).then(
+  ([a, b]) => text([a.reason instanceof RangeError, a.reason.toolName, b.value])
+)
+`
+  try {
+    const result = await runWithMemory(new MemoryBudget(limit, () => 0), () =>
+      execute(rt, code, {
+        runtime: {
+          execAllowed: true,
+          functions: { read: ({ big }) => Promise.resolve(big ? 'x'.repeat(limit) : 'ok') },
+        },
+      }),
+    )
+    expect(new TextDecoder().decode(result.stdout)).toBe('[true,"read","ok"]\n')
+    expect(result.exitCode).toBe(0)
+  } finally {
+    await rt.close()
+  }
 })
 
 describe('QuickJS cwd', () => {

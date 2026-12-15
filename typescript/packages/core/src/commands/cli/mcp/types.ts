@@ -25,6 +25,8 @@ export interface MCPTool {
   /** The JSON schema of its arguments object. */
   readonly inputSchema: Readonly<Record<string, JsonValue>>
   readonly annotations: Readonly<Record<string, JsonValue>>
+  /** The complete tool definition from `tools/list`, when supplied by a server. */
+  readonly definition?: Readonly<Record<string, JsonValue>>
 }
 
 /** What a CLI is built from: the server's title, the root's description, and its tools in order. */
@@ -33,4 +35,6 @@ export interface MCPSource {
   readonly tools: readonly MCPTool[]
   /** Each subcommand takes one option per argument unless false, which takes one JSON object instead. */
   readonly flags?: boolean
+  /** Server name when a CLI alias is installed. */
+  readonly server?: string
 }

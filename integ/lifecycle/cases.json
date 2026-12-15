@@ -7204,10 +7204,9 @@
             }
           }
         },
-        "clis": {
+        "tools": {
           "git": {
-            "cli": "git",
-            "machine": "in_process"
+            "source": { "cli": "git" }
           }
         }
       },

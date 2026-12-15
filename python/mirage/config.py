@@ -14,9 +14,10 @@
 
 import os
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Set
+from dataclasses import replace
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, TypedDict
 
 import aiofiles
 from pydantic import (
@@ -25,8 +26,10 @@ from pydantic import (
     Discriminator,
     Field,
     PrivateAttr,
+    StrictBool,
     StrictFloat,
     Tag,
+    TypeAdapter,
     field_serializer,
     field_validator,
     model_validator,
@@ -36,8 +39,8 @@ from mirage.cache.file.config import CacheConfig, RedisCacheConfig
 from mirage.cache.index.config import IndexConfig, RedisIndexConfig
 from mirage.commands.cli import mcp, openapi
 from mirage.commands.cli.constants import SOURCE_CLIS
-from mirage.commands.cli.mcp.constants import NAME as MCP_CLI
-from mirage.commands.cli.openapi.constants import NAME as OPENAPI_CLI
+from mirage.commands.cli.functions.build import functions_cli
+from mirage.commands.cli.mcp.types import MCPSource
 from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.cli.types import CLI, placement_error
 from mirage.commands.spec.types import CommandSpec
@@ -73,19 +76,22 @@ from mirage.policy.profile import (
     parse_program,
 )
 from mirage.policy.types import ProfileScript, ProfileScripts
+from mirage.resources.constants import STRUKTO
 from mirage.rs.document import validate_document
 from mirage.runtime.base import Runtime
 from mirage.runtime.constants import HOST, IN_PROCESS, REMOTE
 from mirage.runtime.table import build_entry
-from mirage.runtime.types import Language, ScriptSource
+from mirage.runtime.types import CodeMode, Language, ScriptSource
 from mirage.secrets.config import EnvVar, SecretSource
 from mirage.secrets.sources import (
     config_holds_pointer,
     fetched_values,
+    is_config_pointer,
     resolve_config_secrets,
     resolve_sources_for,
 )
 from mirage.secrets.summary import mask_values
+from mirage.secrets.types import ResolvedSource
 from mirage.shell.constants import BIN_PREFIX
 from mirage.types import (
     KERNEL_BACKENDS,
@@ -111,6 +117,7 @@ from mirage.vfs.history.history import HISTORY_PREFIX
 from mirage.vfs.machine.constants import MACHINE_MARK
 from mirage.vfs.registry import build_vfs
 from mirage.vfs.s3.config import S3Config
+from mirage.workspace.cli.types import CLIEntry
 from mirage.workspace.mount.read_policy import (
     coerce_read_policy,
     coerce_read_ttl,
@@ -289,53 +296,116 @@ class StoreBlock(BaseModel):
         return self
 
 
-class CLIBlock(BaseModel):
-    """One ``clis:`` entry: install a named CLI with its own config.
+class ToolSource(TypedDict, total=False):
+    """Exactly one provider and its reference."""
 
-    The section key is the installed head word. Exactly one handler
-    source: ``cli`` names a registered spec tree; ``script`` references
-    a program file whose content is embedded at load (the docker
-    build-context model). ``machine``, required, is the machine it runs
-    on: ``in_process``, the only one for a ``cli`` entry, or for a
-    script also ``host``; ``runtime`` names the runtime that runs a
-    script there, else the first speaking its language.
-    ``config`` validates through the spec's
-    ``config_model`` at install time (fail loud). A CLI never takes a
-    mode and never shares a mount's credentials: a binary has no mode,
-    the credential does.
-    """
+    cli: str
+    script: str
+    functions: str
+    mcp: str | dict[str, Any]
+    openapi: str | dict[str, Any]
+    program: str
 
-    model_config = ConfigDict(extra="forbid")
 
-    cli: str | None = None
-    script: str | None = None
-    machine: str
+class ToolExposure(TypedDict, total=False):
+    cli: str | StrictBool
+    mcp: StrictBool
+    code_mode: StrictBool
+
+
+class ToolBlock(BaseModel):
+    """One registration shared by shell commands, MCP and Code Mode."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    source: ToolSource
+    expose: ToolExposure = Field(default_factory=ToolExposure)
+    machine: str = IN_PROCESS
     runtime: str | None = None
     config: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
-    def _v_handler(self) -> "CLIBlock":
-        if (self.cli is None) == (self.script is None):
-            raise ValueError("a clis entry takes exactly one of cli or script")
+    def _v_source(self) -> "ToolBlock":
+        source = self.source
+        ref = next(iter(source.values()), None)
+        if len(source) != 1 or not (
+            isinstance(ref, str)
+            and ref.strip()
+            or isinstance(ref, dict)
+            and is_config_pointer(ref)
+            and ref["from"] == STRUKTO
+            and ref.get("ref")
+        ):
+            raise ValueError(
+                "source takes exactly one nonempty tool reference. "
+                "Keep credentials in config"
+            )
+        if source.get("cli") in SOURCE_CLIS:
+            raise ValueError("use source.mcp or source.openapi directly")
+        if "program" in source:
+            if not self.machine.strip() or self.machine in (HOST, IN_PROCESS):
+                raise ValueError("program requires a named sandbox machine")
+            if self.runtime is not None or self.config:
+                raise ValueError("program takes no runtime or config")
+            return self
         refused = placement_error(
-            self.machine, self.runtime, self.script is not None
+            self.machine, self.runtime, "script" in source
         )
         if refused is not None:
             raise ValueError(refused)
-        # A pointer may only fill a config that a model validates,
-        # because the model is what a snapshot redacts by. A script's
-        # config is opaque: nothing declares which key is a credential,
-        # so the snapshot captures it verbatim, and a pointer resolved
-        # into it would be written out as the value it fetched. The
-        # block refuses rather than the dump, so every loader that reads
-        # a config inherits the rule.
-        if self.script is not None and config_holds_pointer(self.config):
+        if "script" in source and config_holds_pointer(self.config):
             raise ValueError(
                 "a script's config is opaque and a pointer in it would be "
                 "written into every snapshot; read the credential from a "
                 "managed env var instead"
             )
+        if "mcp" in source:
+            for key in self.config:
+                if key not in ("auth", "flags"):
+                    raise ValueError(f"unknown MCP config key {key!r}")
+            if "flags" in self.config and not isinstance(
+                self.config["flags"], bool
+            ):
+                raise ValueError("flags must be a boolean")
+            if self.config.get("auth") is not None and not isinstance(
+                self.config["auth"], dict
+            ):
+                raise ValueError("auth must be a mapping")
+        if "openapi" in source and "spec" in self.config:
+            raise ValueError("set the spec once in source.openapi")
         return self
+
+    async def resolved(
+        self, name: str, sources: Mapping[str, ResolvedSource] | None
+    ) -> "ToolBlock":
+        settings = await resolve_config_secrets(
+            self.config, sources, f"tools.{name}.config"
+        )
+        return self.model_copy(update={"config": settings})
+
+    @property
+    def shell(self) -> str | bool:
+        return self.expose.get("cli", "mcp" not in self.source)
+
+
+def tool_settings(block: ToolBlock) -> dict[str, Any]:
+    """Return provider settings, including the endpoint or spec.
+
+    Args:
+        block (ToolBlock): one tool registration.
+    """
+    if config_holds_pointer(block.source) or (
+        "openapi" in block.source
+        and is_config_pointer(block.config.get("base_url"))
+    ):
+        raise ValueError(
+            "tool source must be public. Put credentials in config.auth"
+        )
+    if "mcp" in block.source:
+        return {**block.config, "url": block.source["mcp"]}
+    if "openapi" in block.source:
+        return {**block.config, "spec": block.source["openapi"]}
+    return dict(block.config)
 
 
 class MountBlock(BaseModel):
@@ -461,6 +531,25 @@ def _load_script_source(value: str) -> ScriptSource:
     )
 
 
+def _load_functions_source(value: str) -> str:
+    """Read the Python file a ``functions`` entry references, as
+    ``_load_script_source`` reads a script's.
+
+    Args:
+        value (str): the yaml ``functions`` value.
+
+    Raises:
+        ValueError: the value is not a path to a ``.py`` file.
+        FileNotFoundError: the referenced file does not exist.
+    """
+    if "\n" in value or not value.strip().endswith(".py"):
+        raise ValueError(
+            "a config functions must reference a .py file "
+            f"(e.g. functions: orders.py), got {value!r}"
+        )
+    return Path(value.strip()).read_text()
+
+
 def _load_program(program: ProfilePolicy) -> ProfilePolicy:
     """Embed a path-form policy program as source.
 
@@ -511,13 +600,14 @@ def _absolutize_scripts(raw: dict[str, Any], base: Path) -> None:
         for block in machines.values():
             if isinstance(block, dict):
                 _absolutize_code_ref(block, "runtime", base)
-    clis = raw.get("clis")
-    if isinstance(clis, dict):
-        for block in clis.values():
-            if isinstance(block, dict):
-                _absolutize_script_key(block, base)
-                _absolutize_code_ref(block, "cli", base)
-                _absolutize_spec(block, base)
+    tools = raw.get("tools")
+    if isinstance(tools, dict):
+        for block in tools.values():
+            source = block.get("source") if isinstance(block, dict) else None
+            if isinstance(source, dict):
+                _absolutize_script_key(source, base)
+                _absolutize_code_ref(source, "cli", base)
+                _absolutize_spec(source, base)
     mounts = raw.get("mounts")
     if isinstance(mounts, dict):
         for block in mounts.values():
@@ -527,7 +617,7 @@ def _absolutize_scripts(raw: dict[str, Any], base: Path) -> None:
     if isinstance(profiles, dict):
         for block in profiles.values():
             # A profile's policy programs carry their scripts the way a
-            # clis entry does, so each rebases the same way.
+            # tool entry does, so each rebases the same way.
             policy = block.get("policy") if isinstance(block, dict) else None
             if isinstance(policy, dict):
                 for programs in policy.values():
@@ -539,10 +629,11 @@ def _absolutize_scripts(raw: dict[str, Any], base: Path) -> None:
 
 
 def _absolutize_script_key(entry: dict[str, Any], base: Path) -> None:
-    """Rebase one mapping's relative ``script`` path onto ``base``.
+    """Rebase one mapping's relative ``script`` path, and a ``tools``
+    entry's ``functions`` file, onto ``base``.
 
     Args:
-        entry (dict[str, Any]): a ``clis`` entry, a profile ``policy``
+        entry (dict[str, Any]): a ``tools`` entry, a profile ``policy``
             program or the ``route_policy`` block, mutated in place.
         base (Path): directory containing the config file.
     """
@@ -553,25 +644,29 @@ def _absolutize_script_key(entry: dict[str, Any], base: Path) -> None:
         and not Path(script.strip()).is_absolute()
     ):
         entry["script"] = str(base / script.strip())
+    functions = entry.get("functions")
+    if (
+        isinstance(functions, str)
+        and "\n" not in functions
+        and not Path(functions.strip()).is_absolute()
+    ):
+        entry["functions"] = str(base / functions.strip())
 
 
 def _absolutize_spec(entry: dict[str, Any], base: Path) -> None:
-    """Rebase a ``cli: openapi`` entry's relative spec path onto ``base``.
+    """Resolve a relative OpenAPI spec beside the workspace file.
 
     Args:
-        entry (dict[str, Any]): a ``clis`` entry, mutated in place.
+        entry (dict[str, Any]): tool source, mutated in place.
         base (Path): directory containing the config file.
     """
-    config = entry.get("config")
-    if entry.get("cli") != OPENAPI_CLI or not isinstance(config, dict):
-        return
-    spec = config.get("spec")
+    spec = entry.get("openapi")
     if (
         isinstance(spec, str)
         and not spec.startswith(("http://", "https://"))
         and not Path(spec).is_absolute()
     ):
-        config["spec"] = str(base / spec)
+        entry["openapi"] = str(base / spec)
 
 
 def _absolutize_code_ref(entry: dict[str, Any], key: str, base: Path) -> None:
@@ -587,7 +682,7 @@ def _absolutize_code_ref(entry: dict[str, Any], key: str, base: Path) -> None:
     what a path is.
 
     Args:
-        entry (dict[str, Any]): a ``clis``, ``mounts`` or ``machines``
+        entry (dict[str, Any]): a ``tools``, ``mounts`` or ``machines``
             mapping entry, mutated in place.
         key (str): the field holding the reference, ``cli``,
             ``vfs`` or ``runtime``.
@@ -650,61 +745,70 @@ def _build_machines(
     return out
 
 
-def _cli_entry(name: str, block: CLIBlock) -> str | CLI:
-    """Resolve one ``clis:`` entry to a spec key or synthesized spec.
-
-    A ``cli`` entry naming a registered CLI stays that name for the
-    workspace to resolve; a ``source:ATTR`` reference becomes the CLI it
-    loads, so its file runs once. Either is first checked to run on the
-    entry's machine. A ``script`` entry becomes a single-node CLI carrying
-    the embedded source, so the install is self-contained (the docker
-    build-context model).
+def _cli_entry(name: str, block: ToolBlock) -> str | CLI:
+    """Build a local CLI from a tool source.
 
     Args:
-        name (str): the section key, the installed head word.
-        block (CLIBlock): the validated entry.
+        name (str): the installed command name.
+        block (ToolBlock): validated registration.
     """
-    if block.script is not None:
+    source = block.source
+    if "program" in source:
         return CLI(
             spec=CommandSpec(name=name),
-            script=_load_script_source(block.script),
+            program=source["program"],
+            machine=block.machine,
+        )
+    if "script" in source:
+        return CLI(
+            spec=CommandSpec(name=name),
+            script=_load_script_source(source["script"]),
             machine=block.machine,
             runtime=block.runtime,
         )
-    if block.cli is None:
-        raise ValueError(f"clis entry {name!r} takes cli or script")
-    resolved = cli_spec_for(block.cli)
+    if "functions" in source:
+        return functions_cli(_load_functions_source(source["functions"]))
+    ref = source["cli"]
+    resolved = cli_spec_for(ref)
     if resolved.machine != block.machine:
         raise ValueError(
-            f"clis entry {name!r}: cli {block.cli!r} runs on "
+            f"tools entry {name!r}: cli {ref!r} runs on "
             f"{resolved.machine!r}, not {block.machine!r}"
         )
-    return resolved if ":" in block.cli else block.cli
+    return resolved if ":" in ref else ref
 
 
 def _build_cli_entries(
-    blocks: Mapping[str, CLIBlock],
-    built: Mapping[str, CLI],
-) -> dict[str, tuple[str | CLI, dict[str, Any]]]:
-    missing = [
-        name
-        for name, block in blocks.items()
-        if block.cli in SOURCE_CLIS and name not in built
-    ]
-    if missing:
-        raise ValueError(
-            f"clis entries {missing!r} are built from their server or "
-            "spec: pass source_clis=await build_source_clis(config)"
-        )
-    return {
-        name: (
-            built[name]
-            if block.cli in SOURCE_CLIS
-            else _cli_entry(name, block),
-            dict(block.config),
-        )
-        for name, block in blocks.items()
-    }
+    blocks: Mapping[str, ToolBlock],
+    built: Mapping[str, CLI | MCPSource],
+) -> dict[str, CLIEntry]:
+    entries: dict[str, CLIEntry] = {}
+    for name, block in blocks.items():
+        shell = block.shell
+        key = shell if isinstance(shell, str) else name
+        native = "mcp" in block.source
+        spec: str | CLI | MCPSource
+        if native or "openapi" in block.source:
+            if name not in built:
+                raise ValueError(
+                    f"tools entry {name!r} needs discovery: "
+                    "pass source_clis=await build_source_clis(config)"
+                )
+            spec = built[name]
+        else:
+            spec = _cli_entry(key, block)
+        config = tool_settings(block)
+        code = block.expose.get("code_mode", "program" not in block.source)
+        individual = block.expose.get("mcp", native)
+        if not shell and not isinstance(spec, MCPSource):
+            entries[key] = (spec, config, code, individual, False)
+        elif individual or isinstance(spec, MCPSource):
+            entries[key] = (spec, config, code, individual)
+        elif not code or "program" in block.source:
+            entries[key] = (spec, config, code)
+        else:
+            entries[key] = (spec, config)
+    return entries
 
 
 def expand_mounts(mounts: dict[str, Any]) -> dict[str, Any]:
@@ -772,6 +876,40 @@ def check_mount_machines(
                 )
 
 
+def _sandbox_names(machines: Mapping[str, dict[str, Any]]) -> set[str]:
+    return {
+        name
+        for name, entry in machines.items()
+        if entry.get("provider") not in (None, IN_PROCESS, HOST, REMOTE)
+    }
+
+
+def check_tools(tools: Mapping[str, ToolBlock], machines: Set[str]) -> None:
+    """Reject colliding names and programs without a sandbox before discovery.
+
+    Args:
+        tools (Mapping[str, ToolBlock]): registrations by name.
+        machines (Set[str]): machines that run their own programs.
+    """
+    names: set[str] = set()
+    for name, block in tools.items():
+        key = block.shell if isinstance(block.shell, str) else name
+        if (
+            not name
+            or not key
+            or any(ch.isspace() for ch in name + key)
+            or key in names
+        ):
+            raise ValueError(
+                f"invalid or duplicate registration name: {key!r}"
+            )
+        names.add(key)
+        if "program" in block.source and block.machine not in machines:
+            raise ValueError(
+                f"program {name!r} requires a named sandbox machine"
+            )
+
+
 class WorkspaceConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -791,9 +929,10 @@ class WorkspaceConfig(BaseModel):
     # The workspace's time when it starts, an ISO 8601 instant with an
     # offset (2026-03-02T09:00:00Z); unset is the host's time.
     system_time: str | None = None
-    # Installed CLIs, fully separate from mounts: key = installed head
-    # word, value names a registered CLI plus its own config.
-    clis: dict[str, CLIBlock] | None = None
+    # Whose code mode a program's functions answer as: what a call
+    # returns and how one that fails says so. Unset = codex.
+    code_mode: CodeMode | None = None
+    tools: dict[str, ToolBlock] | None = None
     # The machines commands run on, by name, in capture order: each a
     # provider, what it captures and how to reach it ({provider: docker,
     # container: tools, captures: ["@external"]}, {provider: in_process,
@@ -854,6 +993,11 @@ class WorkspaceConfig(BaseModel):
     # instance here, or a source directly when the deployment has one
     # account of it and nothing to configure.
     secrets: dict[str, SecretSource] | None = None
+
+    @model_validator(mode="after")
+    def _v_tools(self) -> "WorkspaceConfig":
+        check_tools(self.tools or {}, _sandbox_names(self.machines or {}))
+        return self
 
     @field_validator("mounts", mode="before")
     @classmethod
@@ -967,7 +1111,7 @@ class WorkspaceConfig(BaseModel):
             validate_sync_profile(name, profile, roots)
 
     def to_workspace_kwargs(
-        self, source_clis: Mapping[str, CLI] | None = None
+        self, source_clis: Mapping[str, CLI | MCPSource] | None = None
     ) -> dict[str, Any]:
         """Produce kwargs ready to splat into ``Workspace(**kwargs)``.
 
@@ -979,13 +1123,11 @@ class WorkspaceConfig(BaseModel):
         the TypeScript ``configToWorkspaceArgs``, which is async.
 
         Args:
-            source_clis (Mapping[str, CLI] | None): the CLI each
-                ``cli: mcp`` or ``cli: openapi`` entry became, from
-                :func:`build_source_clis`.
+            source_clis (Mapping[str, CLI | MCPSource] | None): the discovered
+                servers and generated CLIs from :func:`build_source_clis`.
 
         Raises:
-            ValueError: a ``cli: mcp`` or ``cli: openapi`` entry has no
-                built CLI.
+            ValueError: an MCP server or OpenAPI entry needs discovery.
 
         Returns:
             dict[str, Any]: VFS instances, cache config, and
@@ -1042,6 +1184,8 @@ class WorkspaceConfig(BaseModel):
             kwargs["network"] = self.network
         if self.system_time is not None:
             kwargs["system_time"] = self.system_time
+        if self.code_mode is not None:
+            kwargs["code_mode"] = self.code_mode
         if self.cache is not None:
             kwargs["cache"] = self.cache.model_copy()
         if self.index is not None:
@@ -1075,8 +1219,8 @@ class WorkspaceConfig(BaseModel):
         if self.secrets is not None:
             kwargs["secrets"] = self.secrets
 
-        if self.clis is not None:
-            kwargs["clis"] = _build_cli_entries(self.clis, source_clis or {})
+        if self.tools is not None:
+            kwargs["clis"] = _build_cli_entries(self.tools, source_clis or {})
         return kwargs
 
     def kernel_mounts(self) -> dict[str, tuple[MountBackend, str | None]]:
@@ -1195,7 +1339,7 @@ async def resolve_secrets(config: "WorkspaceConfig") -> "WorkspaceConfig":
 
     The async half of the YAML loader, and the reason
     :meth:`WorkspaceConfig.to_workspace_kwargs` can stay sync: a
-    `{from, ref, key}` in `mounts.*.config`, `clis.*.config` or a
+    `{from, ref, key}` in `mounts.*.config`, `tools.*.config` or a
     `machines` entry is fetched here, so `build_vfs` and `build_entry`
     receive the credential itself and no VFS config, engine, machine,
     client or
@@ -1219,7 +1363,9 @@ async def resolve_secrets(config: "WorkspaceConfig") -> "WorkspaceConfig":
             the wanted field.
     """
     configs = [block.config for block in config.mounts.values()]
-    configs += [block.config for block in (config.clis or {}).values()]
+    configs += [
+        tool_settings(block) for block in (config.tools or {}).values()
+    ]
     configs += list((config.machines or {}).values())
     sources = await resolve_sources_for(config.secrets, configs)
     mounts = {
@@ -1233,16 +1379,10 @@ async def resolve_secrets(config: "WorkspaceConfig") -> "WorkspaceConfig":
         for prefix, block in config.mounts.items()
     }
     update: dict[str, Any] = {"mounts": mounts}
-    if config.clis is not None:
-        update["clis"] = {
-            name: block.model_copy(
-                update={
-                    "config": await resolve_config_secrets(
-                        block.config, sources, f"clis.{name}.config"
-                    )
-                }
-            )
-            for name, block in config.clis.items()
+    if config.tools is not None:
+        update["tools"] = {
+            name: await tool.resolved(name, sources)
+            for name, tool in config.tools.items()
         }
     held: dict[str, tuple[str, ...]] = {}
     if config.machines is not None:
@@ -1260,14 +1400,13 @@ async def resolve_secrets(config: "WorkspaceConfig") -> "WorkspaceConfig":
     return resolved
 
 
-async def build_source_clis(config: "WorkspaceConfig") -> dict[str, CLI]:
-    """The CLI each ``cli: mcp`` or ``cli: openapi`` entry becomes.
+async def build_source_clis(
+    config: "WorkspaceConfig",
+) -> dict[str, CLI | MCPSource]:
+    """Discover native MCP tools and build any requested command trees.
 
-    The second async step of the YAML loader, after
-    :func:`resolve_secrets`: an MCP CLI's subcommands are its server's
-    tools and an OpenAPI CLI's its spec's operations, so building one
-    reads them over the network (a spec given as a path is read from
-    disk), held to the config's ``network`` and any rule already bound.
+    Call after :func:`resolve_secrets`. Network access honors the workspace
+    and caller rules. An OpenAPI spec given as a path is read from disk.
     Mirrors the TypeScript ``configToWorkspaceArgs``.
 
     Args:
@@ -1280,32 +1419,77 @@ async def build_source_clis(config: "WorkspaceConfig") -> dict[str, CLI]:
         OpenAPISpecError: a spec could not be read, its network refused
             it, or it cannot be made into a CLI.
     """
+    return await _discover_tools(config.tools or {}, config.network)
+
+
+async def build_tool_entries(
+    tools: Mapping[str, Any],
+    *,
+    machines: Set[str],
+    secrets: Mapping[str, SecretSource],
+    network: NetworkSetting,
+) -> dict[str, CLIEntry]:
+    """Build a live workspace's tools using the YAML registration rules.
+
+    Args:
+        tools (Mapping[str, Any]): tool blocks keyed by registration name.
+        machines (Set[str]): machines that run their own programs.
+        secrets (Mapping[str, SecretSource]): workspace secret declarations.
+        network (NetworkSetting): workspace discovery restrictions.
+    """
+    blocks = TypeAdapter(
+        dict[str, ToolBlock], config=ConfigDict(hide_input_in_errors=True)
+    ).validate_python(tools)
+    if not blocks:
+        raise ValueError("tools must be a nonempty mapping")
+    check_tools(blocks, machines)
+    sources = await resolve_sources_for(
+        secrets, [tool_settings(block) for block in blocks.values()]
+    )
+    resolved = {
+        name: await block.resolved(name, sources)
+        for name, block in blocks.items()
+    }
+    return _build_cli_entries(
+        resolved, await _discover_tools(resolved, network)
+    )
+
+
+async def _discover_tools(
+    tools: Mapping[str, ToolBlock], network: NetworkSetting
+) -> dict[str, CLI | MCPSource]:
     blocks = {
         name: block
-        for name, block in (config.clis or {}).items()
-        if block.cli in SOURCE_CLIS
+        for name, block in tools.items()
+        if "mcp" in block.source or "openapi" in block.source
     }
     if not blocks:
         return {}
-    rule = narrowed(network_bound(), config.network)
+    rule = narrowed(network_bound(), network)
     return {
-        name: await run_with_network(rule, _source_cli(block))
+        name: await run_with_network(rule, _source_cli(name, block))
         for name, block in blocks.items()
     }
 
 
-async def _source_cli(block: CLIBlock) -> CLI:
-    if block.cli == MCP_CLI:
-        return await mcp.mcp_cli(block.config)
-    spec = block.config.get("spec")
-    if not isinstance(spec, str) or spec.startswith(("http://", "https://")):
-        return await openapi.openapi_cli(block.config)
+async def _source_cli(name: str, block: ToolBlock) -> CLI | MCPSource:
+    config = tool_settings(block)
+    if "mcp" in block.source:
+        source = await mcp.mcp_source(config)
+        return (
+            mcp.build_cli(replace(source, server=name))
+            if block.shell
+            else source
+        )
+    spec = config["spec"]
+    if spec.startswith(("http://", "https://")):
+        return await openapi.openapi_cli(config)
     try:
         async with aiofiles.open(spec, encoding="utf-8") as file:
             text = await file.read()
     except OSError as error:
         raise OpenAPISpecError(f"cannot read the spec: {error}") from error
-    return await openapi.openapi_cli(block.config, load_document(text))
+    return await openapi.openapi_cli(config, load_document(text))
 
 
 def load_config(

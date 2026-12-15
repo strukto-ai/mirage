@@ -726,7 +726,7 @@ describe('the server API in workerd', () => {
           '/pg': { vfs: 'postgres', config: { dsn: 'postgres://u:p@db.test:5432/x' } },
           '/mail': { vfs: 'email', config: account },
         },
-        clis: { himalaya: { cli: 'himalaya', config: account, machine: 'in_process' } },
+        tools: { himalaya: { source: { cli: 'himalaya' }, config: account } },
         network: { denied_domains: ['db.test', 'mail.test'] },
       },
     })
@@ -807,11 +807,11 @@ describe('the server API in workerd', () => {
         id: 'mcp-cli',
         config: {
           mounts: { '/': { vfs: 'ram' } },
-          clis: {
+          tools: {
             wiki: {
-              cli: 'mcp',
-              machine: 'in_process',
-              config: { url: base, auth: { type: 'bearer', token: 'mcp-cloudflare' } },
+              source: { mcp: base },
+              expose: { cli: true },
+              config: { auth: { type: 'bearer', token: 'mcp-cloudflare' } },
             },
           },
         },

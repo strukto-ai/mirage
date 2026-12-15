@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import { describe, expect, it, vi } from 'vitest'
+import { ScriptedMachine, captured, failed, ok, on } from '../../../../tests/fixtures/machine.ts'
 import { NOOPAccessor } from '../../../accessor/base.ts'
 import type { RAMAccessor } from '../../../accessor/ram.ts'
 import { AST_GREP } from '../../../commands/cli/builtin/ast_grep/index.ts'
@@ -25,6 +26,7 @@ import { StreamRefusal } from '../../../rs/errors.ts'
 import type { Runtime } from '../../../runtime/base.ts'
 import { LanguageRuntime } from '../../../runtime/language.ts'
 import { PythonRuntime } from '../../../runtime/python/base.ts'
+import { MontyRuntime } from '../../../runtime/python/monty/index.ts'
 import { noWorker } from '../../../runtime/python/pyodide/errors.ts'
 import type { Language, OutputFn, Program, RunAnswer, RunResult } from '../../../runtime/types.ts'
 import { ScriptSource } from '../../../runtime/types.ts'
@@ -41,7 +43,8 @@ import { MountEntry } from '../../mount/mount.ts'
 import { SessionState } from '../../session/session.ts'
 import type { ExecutionNode } from '../../types.ts'
 import { Workspace } from '../../workspace/workspace.ts'
-import { handleCli, reachesService } from './cli.ts'
+import { reachesService } from '../../../commands/cli/walk.ts'
+import { handleCli } from './cli.ts'
 import * as commands from './command.ts'
 
 // Mirrors python/tests/workspace/executor/command/test_cli.py.
@@ -416,6 +419,93 @@ async function drained(
   const [stdout, io, node] = await handleCli(...args)
   return [await materialize(stdout), io, node]
 }
+
+it('runs a program CLI with verbatim argv on its own machine', async () => {
+  const box = captured(new ScriptedMachine('sandbox', (_, data) => ok(data ?? 'done\n')), [])
+  const ws = new Workspace(
+    { '/': new RAMVFS() },
+    { mode: MountMode.EXEC, machines: { monty: new MontyRuntime(), ...on(box).machines } },
+  )
+  try {
+    const spec = new CLI({
+      spec: new CommandSpec({ name: 'reports' }),
+      program: '/usr/bin/reports',
+      machine: 'sandbox',
+    })
+    ws.registerCli('private', spec)
+    await ws.registerTools({
+      sales: {
+        source: { program: '/usr/bin/reports' },
+        machine: 'sandbox',
+        expose: { code_mode: true, mcp: true },
+      },
+    })
+    expect([...ws.tools.mcp.keys()]).toEqual(['mcp__sales__sales'])
+    expect(reachesService(spec)).toBe(true)
+    const said = await ws.shell("printf input | sales --help 'two words' '; false' -- '*'")
+    expect([said.exitCode, said.stdoutText]).toEqual([0, 'input'])
+    expect(box.lines).toEqual(["/usr/bin/reports --help 'two words' '; false' -- '*'"])
+    const blocked = await ws.session('blocked', {
+      profile: SessionProfile({ commands: { sales: 'deny' } }),
+    })
+    expect((await blocked.shell('sales denied')).exitCode).toBe(126)
+    const reply = await ws.tools.mcp
+      .get('mcp__sales__sales')
+      ?.execute({ args: ['--month', 'March 2026'] })
+    expect(reply?.isError).not.toBe(true)
+    expect(reply?.content[0]?.text).toBe('done')
+    expect(box.lines).toHaveLength(2)
+    expect(box.lines.at(-1)).toBe("/usr/bin/reports --month 'March 2026'")
+    const called = await ws.tools.codeExecute(
+      'monty',
+      'print((await tool_search(query="private"))["tools"])\n' +
+        'print((await mcp__sales__sales(args=["--year", "2026"]))["content"][0]["text"])',
+    )
+    expect(called.content[0]?.text).toBe('[]\ndone\n')
+    expect(box.lines.at(-1)).toBe('/usr/bin/reports --year 2026')
+  } finally {
+    await ws.close()
+  }
+})
+
+it('preserves the exact machine of a program CLI across snapshots', async () => {
+  const cli = new CLI({
+    spec: new CommandSpec({ name: 'reports' }),
+    program: '/opt/report',
+    machine: 'sandbox',
+  })
+  const ws = new Workspace(
+    { '/': new RAMVFS() },
+    { mode: MountMode.EXEC, clis: { reports: [cli, null], yearly: [cli, null, true] } },
+  )
+  let tar: Uint8Array
+  try {
+    expect(ws.clis().get('reports')?.codeMode).toBe(false)
+    tar = await ws.snapshot()
+  } finally {
+    await ws.close()
+  }
+  const other = new ScriptedMachine('other', () => ok())
+  const box = new ScriptedMachine('sandbox', () => failed('missing\n', 7))
+  for (const machine of [other, box]) {
+    const loaded = await Workspace.load(tar, on(machine))
+    try {
+      expect(loaded.clis().get('reports')?.codeMode).toBe(false)
+      expect(loaded.clis().get('yearly')?.codeMode).toBe(true)
+      const result = await loaded.shell('reports --check')
+      if (machine === other) {
+        expect(result.exitCode).toBe(127)
+        expect(result.stderrText).toContain('sandbox')
+        expect(other.lines).toEqual([])
+      } else {
+        expect([result.exitCode, result.stderrText]).toEqual([7, 'missing\n'])
+        expect(box.lines).toEqual(['/opt/report --check'])
+      }
+    } finally {
+      await loaded.close()
+    }
+  }
+})
 
 describe('handleCli script arm', () => {
   it('selects by language and runs with verbatim argv', async () => {

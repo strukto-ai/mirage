@@ -338,7 +338,7 @@ def parse_spec_for(
     style: UsageStyle = UsageStyle.ARGPARSE,
     passthrough: bool = False,
 ) -> tuple[CommandSpec, bool]:
-    """Add help or the script's pass-through grammar before parsing.
+    """Add help or the CLI's pass-through grammar before parsing.
 
     The grammar rides on the leaf, as its compiled tables do, so each
     parse of the leaf reuses one spec object and hits the parse cache.
@@ -346,7 +346,7 @@ def parse_spec_for(
     Args:
         leaf (CommandSpec): selected grammar.
         style (UsageStyle): root help dialect.
-        passthrough (bool): whether a script owns raw argv.
+        passthrough (bool): whether the CLI owns raw argv.
     """
     stored = leaf.__dict__.get("_parse_specs")
     kept: dict[tuple[UsageStyle, bool], tuple[CommandSpec, bool]] = (
@@ -395,7 +395,7 @@ def leaf_parse(
             speaks.
         leaf (CommandSpec): the leaf its walk resolved.
         path (Sequence[str]): the canonical verb path to the leaf.
-        passthrough (bool): whether a script owns the leaf's raw argv
+        passthrough (bool): whether the CLI owns the leaf's raw argv
             (``owns_argv``).
     """
     spec, mirage_help = parse_spec_for(leaf, root.usage_style, passthrough)
@@ -467,13 +467,35 @@ def leaf_options(
     )
 
 
+def reaches_service(spec: CLI) -> bool:
+    """Whether this CLI reaches a service past the dispatcher.
+
+    Its write verbs then go past the dispatcher's per-path invalidation,
+    so the mounts its client may reach drop their caches after one
+    (``MountRegistry.drop_caches``). A configured CLI can declare that
+    it writes exclusively through the session VFS, where the dispatcher
+    enforces path policy and invalidates the affected mount itself.
+    Accounts, scripts and machine programs can also write to services.
+
+    Args:
+        spec (CLI): the installed root.
+    """
+    return (
+        spec.script is not None
+        or spec.program is not None
+        or (spec.config_model is not None and not spec.vfs_only)
+    )
+
+
 def owns_argv(cli: CLI) -> bool:
-    """Whether a script installation owns its complete argument list.
+    """Whether a program or script owns its complete argument list.
 
     Args:
         cli (CLI): registered execution and grammar.
     """
-    return cli.script is not None and not cli.spec.arguments
+    return (
+        cli.script is not None or cli.program is not None
+    ) and not cli.spec.arguments
 
 
 def node_help(

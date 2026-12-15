@@ -65,6 +65,18 @@ def test_names_and_pointers_read_the_profile_and_route_to_hermes():
     assert config.env["TOKEN"].provider == "hermes"
 
 
+def test_tool_credentials_read_the_hermes_profile():
+    config, secrets = read(
+        "tools:\n  api:\n    source: {mcp: https://example.test/mcp}\n"
+        "    config: {auth: {type: bearer, token: {from: env, key: TOKEN}}}\n"
+    )
+    assert config.tools["api"].config["auth"]["token"] == {
+        "from": "hermes",
+        "key": "TOKEN",
+    }
+    assert dict(secrets) == {"TOKEN": "t"}
+
+
 def test_a_session_profile_env_entry_routes_to_hermes():
     config, secrets = read(
         "profiles:\n  dev:\n    env:\n      T: {from: env, key: TOKEN}\n"
@@ -82,6 +94,11 @@ REFUSED = {
     "a secrets block": (
         "secrets:\n  vault: {source: dotenv}\n",
         "secrets:",
+    ),
+    "tool credentials outside Hermes": (
+        "tools:\n  api:\n    source: {mcp: https://example.test/mcp}\n"
+        "    config: {auth: {type: bearer, token: {from: dotenv, key: TOKEN}}}\n",
+        "tools.api",
     ),
     "a dotenv pointer": (
         "  /s:\n    vfs: slack\n"
@@ -159,10 +176,10 @@ REFUSED = {
         "outside Mirage's own list",
     ),
     "a CLI named by its class": (
-        "clis:\n  g:\n    cli: 'mirage.commands.cli.builtin.gws:GWS'\n"
+        "tools:\n  g:\n    source: {cli: 'mirage.commands.cli.builtin.gws:GWS'}\n"
         "    machine: in_process\n"
         "    config: {client_id: c, refresh_token: '${TOKEN}'}\n",
-        "clis.g",
+        "tools.g",
     ),
     "a runtime named by its class": (
         "machines:\n  p: {provider: in_process, runtime: 'pkg.mod:Runtime'}\n",
@@ -240,7 +257,7 @@ ALLOWED = {
     "aws_secret_access_key: '${SECRET}'}}}\n",
     "chroma with a key": "  /c: {vfs: chroma, config: "
     "{collection_name: c, api_key: '${KEY}'}}\n",
-    "a built-in CLI": "clis:\n  gh: {cli: gh, machine: in_process, "
+    "a built-in CLI": "tools:\n  gh: {source: {cli: gh}, "
     "config: {token: '${TOKEN}'}}\n",
     "a docker machine": "machines:\n  d: {provider: docker, container: c}\n",
     "ssh with a key alone": "  /h: {vfs: ssh, config: "

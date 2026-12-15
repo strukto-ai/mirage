@@ -19,7 +19,19 @@ from typing import Any, Generic, Literal, Protocol, TypeAlias, TypeVar
 from mirage.execution.types import MachineName
 from mirage.io import IOResult, OpReport
 from mirage.io.types import ByteSource
-from mirage.types import FileStat, PathSpec
+from mirage.runtime.constants import CODE_MODE
+from mirage.runtime.stored import StoredValues
+from mirage.types import FileStat, JsonValue, PathSpec
+
+# Whose code mode a program's functions answer as: what a call returns
+# and how one that fails says so.
+CodeMode = Literal["codex", "claude_code"]
+
+# One function a program may call: its one arguments object in, its
+# answer out.
+FunctionCall: TypeAlias = Callable[
+    [Mapping[str, JsonValue]], Awaitable[JsonValue]
+]
 
 
 class RuntimeIdentity(Protocol):
@@ -70,6 +82,11 @@ class RouteDecision(Generic[_R]):
 # a type error instead of a selector that silently matches nothing and
 # reports "no runtime".
 Language: TypeAlias = Literal["python", "js"]
+
+# The sandboxes ``code_execute`` runs a program on, by the name a machine's
+# ``runtime:`` gives them: Monty runs Python, QuickJS JavaScript. Each hands
+# a program the workspace's functions (``CodeModeMixin``).
+CodeRuntime: TypeAlias = Literal["monty", "quickjs"]
 
 # Which entry points code executed by a runtime has to the outside world. The
 # workspace dispatch is a gate: it checks mount modes, session grants,
@@ -130,12 +147,24 @@ class CommandRuntime:
         settle (Callable[[], Awaitable[None]] | None): what the workspace
             does once the program's run ends, since the program may have
             written past the dispatcher; None outside a workspace.
+        functions (Mapping[str, FunctionCall]): the functions the code
+            may call by name, each an installed CLI's subcommand run as
+            its own line in the session.
+        code_mode (CodeMode): whose code mode the functions answer as.
+        stored (StoredValues): what the session's programs keep for a
+            later one, ``store(key, value)`` and ``load(key)``.
+        catalog (Callable[[], JsonValue] | None): builds the session's
+            visible tool declarations when a program reads ``ALL_TOOLS``.
     """
 
     bound: RuntimeIdentity | None = None
     exec_allowed: bool = True
     exec_path_allowed: Callable[[str], bool] | None = None
     settle: Callable[[], Awaitable[None]] | None = None
+    functions: Mapping[str, FunctionCall] = field(default_factory=dict)
+    code_mode: CodeMode = CODE_MODE
+    stored: StoredValues = field(default_factory=StoredValues)
+    catalog: Callable[[], JsonValue] | None = None
 
 
 class ShellFn(Protocol):

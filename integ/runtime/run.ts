@@ -24,6 +24,7 @@ import { constants as osConstants } from 'node:os'
 import { MountCore } from '@struktoai/mirage-core/mount/core'
 import { MirageFS } from '@struktoai/mirage-node/fuse/fs'
 import { classify } from '@struktoai/mirage-core/errors/index'
+import { functionsCli } from '@struktoai/mirage-core/commands/cli/functions/build'
 import { cliSpecFor } from '@struktoai/mirage-core/commands/cli/specs'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -208,7 +209,10 @@ interface MountSpecJson {
 }
 
 interface CliSpecJson {
-  script: string
+  code_mode?: boolean
+  script?: string
+  /** A functions file's text, in place of `script`. */
+  functions?: string
   language?: Language
   machine?: string
   runtime?: string
@@ -225,6 +229,7 @@ interface World {
   session_id?: string
   command_limits?: unknown
   max_memory?: string | number | null
+  code_mode?: 'codex' | 'claude_code'
   network?: NetworkSetting
   register_runtimes?: Record<string, string>
   machines?: Record<string, Record<string, unknown>>
@@ -1183,6 +1188,7 @@ async function buildWorkspace(world: World, runId: string): Promise<Workspace> {
   }
   if (world.session_id !== undefined) options.sessionId = world.session_id
   if (world.max_memory !== undefined) options.maxMemory = world.max_memory
+  if (world.code_mode !== undefined) options.codeMode = world.code_mode
   if (world.network !== undefined) options.network = world.network
   if (world.machines !== undefined) {
     options.machines = Object.fromEntries(
@@ -1212,18 +1218,23 @@ async function buildWorkspace(world: World, runId: string): Promise<Workspace> {
   }
   for (const name of world.builtin_clis ?? []) ws.registerCli(name, cliSpecFor(name))
   if (world.vfs_md !== undefined) await ws.vfsMd(world.vfs_md)
-  // The world's script CLIs, the yaml `clis:` shape inline: each entry
+  // The world's script CLIs, with inline source: each entry
   // embeds its program instead of naming a file, the same way a runtime
   // entry embeds a policy script here; cli.sh writes them back out to
   // files to drive the yaml path.
   for (const [name, entry] of Object.entries(world.clis ?? {})) {
+    const options = { codeMode: entry.code_mode ?? true }
+    if (entry.functions !== undefined) {
+      ws.registerCli(name, functionsCli(entry.functions), null, options)
+      continue
+    }
     const spec = new CLI({
       spec: new CommandSpec({ name }),
-      script: new ScriptSource(entry.script, entry.language ?? 'python'),
+      script: new ScriptSource(entry.script ?? '', entry.language ?? 'python'),
       ...(entry.machine !== undefined ? { machine: entry.machine } : {}),
       ...(entry.runtime !== undefined ? { runtime: entry.runtime } : {}),
     })
-    ws.registerCli(name, spec, entry.config ?? null)
+    ws.registerCli(name, spec, entry.config ?? null, options)
   }
   const madeDirs = new Set<string>()
   for (const [prefix, name, content] of seeds) {

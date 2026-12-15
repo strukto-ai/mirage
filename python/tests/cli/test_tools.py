@@ -126,6 +126,16 @@ def _tools(*args: str, stdin: str | None = None):
         ),
         (("glob", "**/*.py"), "glob", {"pattern": "**/*.py", "path": "/"}),
         (("glob", "*.md", "/d"), "glob", {"pattern": "*.md", "path": "/d"}),
+        (
+            ("code_execute", "--code", "print(1)"),
+            "code_execute",
+            {"code": "print(1)"},
+        ),
+        (
+            ("code_execute", "monty", "--code", "print(1)"),
+            "code_execute",
+            {"runtime": "monty", "code": "print(1)"},
+        ),
     ],
 )
 def test_each_tool_posts_its_input_to_its_route(client, args, tool, body):
@@ -147,6 +157,24 @@ def test_write_reads_stdin_without_content_and_a_session_is_a_param(client):
     assert client.calls[0][2] == {
         "json": {"path": "/a", "content": "from stdin"},
         "params": {"session_id": "s1"},
+    }
+
+
+def test_code_execute_reads_its_program_from_stdin_without_code(client):
+    result = _tools("code_execute", "quickjs", stdin="1 + 1")
+    assert result.exit_code == 0, result.output
+    assert client.calls[0][2] == {
+        "json": {"runtime": "quickjs", "code": "1 + 1"},
+        "params": None,
+    }
+
+
+def test_code_execute_leaves_the_runtime_to_the_session(client):
+    result = _tools("code_execute", "-s", "agent", stdin="print(1)\n")
+    assert result.exit_code == 0, result.output
+    assert client.calls[0][2] == {
+        "json": {"code": "print(1)\n"},
+        "params": {"session_id": "agent"},
     }
 
 

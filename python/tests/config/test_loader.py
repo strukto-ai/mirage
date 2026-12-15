@@ -35,6 +35,7 @@ from mirage.config import (
     WorkspaceConfig,
     _build_machines,
     build_source_clis,
+    build_tool_entries,
     load_config,
     resolve_secrets,
 )
@@ -42,6 +43,7 @@ from mirage.core.openapi.errors import OpenAPISpecError
 from mirage.execution.ram import RAMExecutionStore
 from mirage.execution.redis import RedisExecutionStore
 from mirage.io.memory import MAX_MEMORY
+from mirage.io.network import network_rule, run_with_network
 from mirage.policy.profile import (
     PathsBlock,
     ProfileMount,
@@ -51,7 +53,7 @@ from mirage.policy.profile import (
     command_tree,
 )
 from mirage.runtime.types import ScriptSource
-from mirage.secrets.config import EnvVar, SecretRef
+from mirage.secrets.config import EnvVar, SecretRef, SecretSource
 from mirage.secrets.errors import SecretsError
 from mirage.shell.console.redis import RedisConsoleStore
 from mirage.types import ReadPolicy, ReadSpec, WritePolicy
@@ -738,9 +740,9 @@ async def test_js_script_path_stamps_the_language(tmp_path):
 mounts:
   /data:
     vfs: ram
-clis:
-  pager: {script: pager.js, machine: in_process, runtime: quickjs}
-  modpager: {script: pager.mjs, machine: in_process, runtime: quickjs}
+tools:
+  pager: {source: {script: pager.js}, machine: in_process, runtime: quickjs}
+  modpager: {source: {script: pager.mjs}, machine: in_process, runtime: quickjs}
 """)
     cfg = load_config(cfg_file)
     kwargs = cfg.to_workspace_kwargs()
@@ -920,17 +922,17 @@ def test_a_named_default_profile_must_exist(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_clis_section_parses_and_maps_to_kwargs():
+async def test_tools_section_parses_and_maps_to_kwargs():
     cfg = load_config(
         {
             "mounts": {"/data": {"vfs": "ram"}},
-            "clis": {
+            "tools": {
                 "sl": {
-                    "cli": "slack",
+                    "source": {"cli": "slack"},
                     "machine": "in_process",
                     "config": {"token": "x"},
                 },
-                "bare": {"cli": "gws", "machine": "in_process"},
+                "bare": {"source": {"cli": "gws"}, "machine": "in_process"},
             },
         }
     )
@@ -941,7 +943,157 @@ async def test_clis_section_parses_and_maps_to_kwargs():
     }
 
 
-def test_clis_script_entry_refuses_a_secrets_pointer():
+@pytest.mark.asyncio
+async def test_code_mode_and_mcp_are_independent_per_cli_install():
+    git = {"source": {"cli": "git"}}
+    cfg = load_config(
+        {
+            "mounts": {"/": {"vfs": "ram"}},
+            "tools": {
+                "git": {**git, "expose": {"code_mode": False, "mcp": True}},
+                "other": git,
+                "private": {**git, "expose": {"cli": False, "mcp": True}},
+                "repository": {
+                    **git,
+                    "expose": {"cli": "repo", "code_mode": False},
+                },
+            },
+        }
+    )
+    ws = Workspace(**cfg.to_workspace_kwargs())
+    try:
+        session = await ws.session("agent")
+        functions = session.cli_functions("code")
+        tools = session.tools.mcp
+        for name in ("git", "other", "private", "repo"):
+            status = f"mcp__{name}__status"
+            assert (status in tools) == (name in {"git", "private"})
+            assert (status in functions) == (name in {"other", "private"})
+        assert (await session.shell("git --help")).exit_code == 0
+        assert (await session.shell("repo --help")).exit_code == 0
+        assert (await session.shell("private --help")).exit_code == 127
+    finally:
+        await ws.close()
+
+
+@pytest.mark.parametrize("flag", ["code_mode", "mcp"])
+def test_cli_visibility_requires_a_boolean(flag):
+    with pytest.raises(ValueError, match=flag):
+        load_config(
+            {
+                "mounts": {"/": {"vfs": "ram"}},
+                "tools": {
+                    "git": {
+                        "source": {"cli": "git"},
+                        "machine": "in_process",
+                        "expose": {flag: "false"},
+                    }
+                },
+            }
+        )
+
+
+def test_sandbox_program_requires_explicit_code_mode():
+    tool = {"source": {"program": "/opt/bin/reports"}, "machine": "box"}
+    config = load_config(
+        {
+            "mounts": {},
+            "machines": {"box": {"provider": "docker", "container": "test"}},
+            "tools": {
+                "reports": tool,
+                "enabled": {**tool, "expose": {"code_mode": True}},
+            },
+        }
+    )
+    entries = config.to_workspace_kwargs()["clis"]
+    for name in ("reports", "enabled"):
+        cli, settings, code = entries[name]
+        assert (cli.program, cli.machine, settings) == (
+            "/opt/bin/reports",
+            "box",
+            {},
+        )
+        assert code is (name == "enabled")
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        {"source": {"program": "reports"}},
+        {"source": {"program": "reports"}, "machine": "missing"},
+        {
+            "source": {"program": "reports"},
+            "machine": "box",
+            "runtime": "monty",
+        },
+        {
+            "source": {"program": "reports"},
+            "machine": "box",
+            "config": {"arg": 1},
+        },
+        {"source": {"cli": "mcp"}},
+        {"source": {"mcp": {"from": "env", "key": "SECRET"}}},
+        {"source": {"mcp": "http://example.test"}, "config": {"url": "x"}},
+        {"source": {"openapi": "api.yaml"}, "config": {"spec": "x"}},
+        {"source": {"cli": "git"}, "expose": {"cli": "bad name"}},
+        {"source": {"unknown": "x"}},
+    ],
+)
+def test_bad_tool_is_rejected_before_discovery(block):
+    with pytest.raises(ValueError):
+        load_config(
+            {
+                "mounts": {},
+                "machines": {
+                    "box": {"provider": "docker", "container": "test"}
+                },
+                "tools": {"tool": block},
+            }
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["mcp", "openapi"])
+async def test_tool_source_requires_a_public_connection_field(kind):
+    pointer = {"from": "strukto", "ref": "items", "key": "sealed"}
+    config = load_config(
+        {"mounts": {}, "tools": {"items": {"source": {kind: pointer}}}}
+    )
+    with pytest.raises(ValueError, match="public"):
+        await resolve_secrets(config)
+
+
+@pytest.mark.asyncio
+async def test_live_tools_use_named_machines_and_literal_values(tmp_path):
+    file = tmp_path / "pager.py"
+    file.write_text("print('page')")
+    tools = {
+        "reports": {
+            "source": {"program": "/opt/report"},
+            "machine": "box",
+            "expose": {"cli": "sales"},
+        },
+        "pager": {
+            "source": {"script": str(file)},
+            "config": {"title": "${HOST_SECRET}"},
+        },
+    }
+    for raw in ({}, tools, {"tool": {"source": {"cli": "git"}, "other": 1}}):
+        with pytest.raises(ValueError):
+            await build_tool_entries(
+                raw, machines=set(), secrets={}, network=True
+            )
+    entries = await build_tool_entries(
+        tools, machines={"box"}, secrets={}, network=True
+    )
+    assert entries["sales"][0].program == "/opt/report"
+    assert entries["sales"][2] is False
+    script, settings = entries["pager"]
+    assert script.script.source == "print('page')"
+    assert settings == {"title": "${HOST_SECRET}"}
+
+
+def test_tools_script_entry_refuses_a_secrets_pointer():
     """A script's config is opaque: nothing declares which key is a
     credential, so the snapshot captures it verbatim, and a pointer
     resolved into it would be written out as the value it fetched. A
@@ -950,9 +1102,9 @@ def test_clis_script_entry_refuses_a_secrets_pointer():
         load_config(
             {
                 "mounts": {},
-                "clis": {
+                "tools": {
                     "pager": {
-                        "script": "pager.py",
+                        "source": {"script": "pager.py"},
                         "machine": "in_process",
                         "config": {
                             "token": {"from": "env", "key": "PAGER_TOKEN"}
@@ -965,31 +1117,31 @@ def test_clis_script_entry_refuses_a_secrets_pointer():
     cfg = load_config(
         {
             "mounts": {},
-            "clis": {
+            "tools": {
                 "pager": {
-                    "script": "pager.py",
+                    "source": {"script": "pager.py"},
                     "machine": "in_process",
                     "config": {"verbose": True},
                 }
             },
         }
     )
-    assert cfg.clis is not None and cfg.clis["pager"].config == {
+    assert cfg.tools is not None and cfg.tools["pager"].config == {
         "verbose": True
     }
 
 
 @pytest.mark.asyncio
-async def test_clis_script_entry_synthesizes_a_spec(tmp_path):
+async def test_tools_script_entry_synthesizes_a_spec(tmp_path):
     (tmp_path / "pager.py").write_text("print('page')")
     cfg_file = tmp_path / "ws.yaml"
     cfg_file.write_text("""\
 mounts:
   /data:
     vfs: ram
-clis:
+tools:
   pager:
-    script: pager.py
+    source: {script: pager.py}
     machine: in_process
     config:
       page_size: 20
@@ -1005,16 +1157,16 @@ clis:
 
 
 @pytest.mark.asyncio
-async def test_clis_js_script_stamps_the_language(tmp_path):
+async def test_tools_js_script_stamps_the_language(tmp_path):
     (tmp_path / "pager.mjs").write_text("console.log('page')")
     cfg_file = tmp_path / "ws.yaml"
     cfg_file.write_text("""\
 mounts:
   /data:
     vfs: ram
-clis:
+tools:
   pager:
-    script: pager.mjs
+    source: {script: pager.mjs}
     machine: in_process
 """)
     cfg = load_config(cfg_file)
@@ -1029,16 +1181,16 @@ clis:
 
 
 @pytest.mark.asyncio
-async def test_clis_plain_js_script_is_not_a_module(tmp_path):
+async def test_tools_plain_js_script_is_not_a_module(tmp_path):
     (tmp_path / "pager.js").write_text("console.log('page')")
     cfg_file = tmp_path / "ws.yaml"
     cfg_file.write_text("""\
 mounts:
   /data:
     vfs: ram
-clis:
+tools:
   pager:
-    script: pager.js
+    source: {script: pager.js}
     machine: in_process
 """)
     spec, _ = load_config(cfg_file).to_workspace_kwargs()["clis"]["pager"]
@@ -1047,7 +1199,7 @@ clis:
 
 
 @pytest.mark.asyncio
-async def test_clis_path_form_reference_rebases_on_the_config_dir(
+async def test_tools_path_form_reference_rebases_on_the_config_dir(
     tmp_path, monkeypatch
 ):
     # `cli: ./tool.py:TREE` means "next to the config file", the same
@@ -1068,9 +1220,9 @@ async def test_clis_path_form_reference_rebases_on_the_config_dir(
 mounts:
   /data:
     vfs: ram
-clis:
+tools:
   tool:
-    cli: ./tool.py:TREE
+    source: {cli: ./tool.py:TREE}
     machine: in_process
 """)
     monkeypatch.chdir(tmp_path.parent)
@@ -1210,7 +1362,7 @@ mounts:
 
 
 @pytest.mark.asyncio
-async def test_clis_module_dotpath_reference_is_left_alone(
+async def test_tools_module_dotpath_reference_is_left_alone(
     tmp_path, monkeypatch
 ):
     # importlib resolves a dotpath, not the filesystem, so rebasing it
@@ -1234,9 +1386,9 @@ async def test_clis_module_dotpath_reference_is_left_alone(
 mounts:
   /data:
     vfs: ram
-clis:
+tools:
   tool:
-    cli: mypkg.clis:TREE
+    source: {cli: mypkg.clis:TREE}
     machine: in_process
 """)
     cfg = load_config(cfg_file)
@@ -1245,7 +1397,7 @@ clis:
 
 
 @pytest.mark.asyncio
-async def test_clis_reference_file_runs_once(tmp_path):
+async def test_tools_reference_file_runs_once(tmp_path):
     # The config loads the file to check its machine; the workspace must
     # take that CLI, not load the file again, or a file that registers
     # its own spec fails as already registered.
@@ -1266,9 +1418,9 @@ async def test_clis_reference_file_runs_once(tmp_path):
 mounts:
   /data:
     vfs: ram
-clis:
+tools:
   tool:
-    cli: ./tool.py:TREE
+    source: {cli: ./tool.py:TREE}
     machine: in_process
 """)
     try:
@@ -1283,15 +1435,15 @@ clis:
 
 
 @pytest.mark.asyncio
-async def test_clis_registered_name_reference_is_left_alone(tmp_path):
+async def test_tools_registered_name_reference_is_left_alone(tmp_path):
     cfg_file = tmp_path / "ws.yaml"
     cfg_file.write_text("""\
 mounts:
   /data:
     vfs: ram
-clis:
+tools:
   sl:
-    cli: slack
+    source: {cli: slack}
     machine: in_process
 """)
     cfg = load_config(cfg_file)
@@ -1300,15 +1452,15 @@ clis:
 
 
 @pytest.mark.asyncio
-async def test_clis_script_file_must_exist(tmp_path):
+async def test_tools_script_file_must_exist(tmp_path):
     cfg_file = tmp_path / "ws.yaml"
     cfg_file.write_text("""\
 mounts:
   /data:
     vfs: ram
-clis:
+tools:
   pager:
-    script: pager.py
+    source: {script: pager.py}
     machine: in_process
 """)
     cfg = load_config(cfg_file)
@@ -1316,33 +1468,117 @@ clis:
         cfg.to_workspace_kwargs()
 
 
-def test_clis_entry_takes_exactly_one_of_cli_or_script():
-    mounts = {"/data": {"vfs": "ram"}}
-    with pytest.raises(ValueError, match="exactly one of cli or script"):
-        load_config(
+def test_tools_functions_file_becomes_the_cli_its_functions_make(tmp_path):
+    source = (
+        "def quote(weight: float) -> float:\n"
+        '    """Price a shipment."""\n'
+        "    return weight * 5\n"
+    )
+    (tmp_path / "orders.py").write_text(source)
+    cfg = load_config(
+        {
+            "mounts": {"/data": {"vfs": "ram"}},
+            "tools": {
+                "orders": {
+                    "source": {"functions": str(tmp_path / "orders.py")},
+                    "machine": "in_process",
+                }
+            },
+        }
+    )
+    built, config = cfg.to_workspace_kwargs()["clis"]["orders"]
+    assert isinstance(built, CLI)
+    assert [node.name for node in built.spec.subcommands] == ["quote"]
+    assert built.functions is not None
+    assert built.functions.source == source
+    assert config == {}
+
+
+def test_tools_functions_path_rebases_on_the_config_dir(tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "orders.py").write_text(
+        'def quote(weight: float) -> float:\n    """Price."""\n    return 1\n'
+    )
+    (project / "workspace.yaml").write_text(
+        "mounts:\n"
+        "  /data:\n"
+        "    vfs: ram\n"
+        "tools:\n"
+        "  orders:\n"
+        "    source: {functions: ./orders.py}\n"
+        "    machine: in_process\n"
+    )
+    monkeypatch.chdir(tmp_path)
+    cfg = load_config(project / "workspace.yaml")
+    built, _ = cfg.to_workspace_kwargs()["clis"]["orders"]
+    assert [node.name for node in built.spec.subcommands] == ["quote"]
+
+
+def test_tools_functions_must_reference_a_python_file(tmp_path):
+    for value in ("orders.js", "def f():\n    pass\n"):
+        cfg = load_config(
             {
-                "mounts": mounts,
-                "clis": {
-                    "sl": {
-                        "cli": "slack",
-                        "script": "pager.py",
+                "mounts": {"/data": {"vfs": "ram"}},
+                "tools": {
+                    "orders": {
+                        "source": {"functions": value},
                         "machine": "in_process",
                     }
                 },
             }
         )
-    with pytest.raises(ValueError, match="exactly one of cli or script"):
+        with pytest.raises(ValueError, match="must reference a .py file"):
+            cfg.to_workspace_kwargs()
+    missing = load_config(
+        {
+            "mounts": {"/data": {"vfs": "ram"}},
+            "tools": {
+                "orders": {
+                    "source": {"functions": str(tmp_path / "none.py")},
+                    "machine": "in_process",
+                }
+            },
+        }
+    )
+    with pytest.raises(FileNotFoundError):
+        missing.to_workspace_kwargs()
+
+
+def test_tools_entry_takes_exactly_one_of_cli_or_script():
+    mounts = {"/data": {"vfs": "ram"}}
+    with pytest.raises(
+        ValueError, match="exactly one nonempty tool reference"
+    ):
         load_config(
             {
                 "mounts": mounts,
-                "clis": {
-                    "sl": {"machine": "in_process", "config": {"token": "x"}}
+                "tools": {
+                    "sl": {
+                        "source": {"cli": "slack", "script": "pager.py"},
+                        "machine": "in_process",
+                    }
+                },
+            }
+        )
+    with pytest.raises(
+        ValueError, match="exactly one nonempty tool reference"
+    ):
+        load_config(
+            {
+                "mounts": mounts,
+                "tools": {
+                    "sl": {
+                        "source": {},
+                        "machine": "in_process",
+                        "config": {"token": "x"},
+                    }
                 },
             }
         )
 
 
-def test_a_clis_cli_entry_refuses_a_cli_on_another_machine():
+def test_a_tool_cli_entry_refuses_a_cli_on_another_machine():
     register_cli_spec(
         CLI(
             spec=CommandSpec(name="hostpager"),
@@ -1354,7 +1590,12 @@ def test_a_clis_cli_entry_refuses_a_cli_on_another_machine():
         cfg = load_config(
             {
                 "mounts": {"/data": {"vfs": "ram"}},
-                "clis": {"p": {"cli": "hostpager", "machine": "in_process"}},
+                "tools": {
+                    "p": {
+                        "source": {"cli": "hostpager"},
+                        "machine": "in_process",
+                    }
+                },
             }
         )
         with pytest.raises(
@@ -1365,28 +1606,32 @@ def test_a_clis_cli_entry_refuses_a_cli_on_another_machine():
         unregister_cli_spec("hostpager")
 
 
-def test_a_clis_cli_entry_runs_in_process_only():
+def test_a_tool_cli_entry_runs_in_process_only():
     mounts = {"/data": {"vfs": "ram"}}
     load_config(
         {
             "mounts": mounts,
-            "clis": {"sl": {"cli": "slack", "machine": "in_process"}},
+            "tools": {
+                "sl": {"source": {"cli": "slack"}, "machine": "in_process"}
+            },
         }
     )
     with pytest.raises(ValueError, match="runs on in_process only"):
         load_config(
             {
                 "mounts": mounts,
-                "clis": {"sl": {"cli": "slack", "machine": "host"}},
+                "tools": {
+                    "sl": {"source": {"cli": "slack"}, "machine": "host"}
+                },
             }
         )
     with pytest.raises(ValueError, match="it takes script"):
         load_config(
             {
                 "mounts": mounts,
-                "clis": {
+                "tools": {
                     "sl": {
-                        "cli": "slack",
+                        "source": {"cli": "slack"},
                         "runtime": "monty",
                         "machine": "in_process",
                     }
@@ -1395,22 +1640,20 @@ def test_a_clis_cli_entry_runs_in_process_only():
         )
 
 
-@pytest.mark.parametrize(
-    "entry",
-    [
-        {"cli": "slack"},
-        {"cli": "slack", "machine": None},
-        {"script": "pager.py"},
-    ],
-)
-def test_a_clis_entry_names_its_machine(entry):
-    with pytest.raises(ValueError, match="clis.sl.machine"):
-        load_config(
-            {"mounts": {"/data": {"vfs": "ram"}}, "clis": {"sl": entry}}
-        )
+def test_tool_defaults_to_in_process():
+    for source in ({"cli": "slack"}, {"script": "pager.py"}):
+        cfg = load_config({"mounts": {}, "tools": {"sl": {"source": source}}})
+        assert cfg.tools and cfg.tools["sl"].machine == "in_process"
+        with pytest.raises(ValueError, match="tools.sl.machine"):
+            load_config(
+                {
+                    "mounts": {},
+                    "tools": {"sl": {"source": source, "machine": None}},
+                }
+            )
 
 
-def test_a_clis_script_entry_refuses_a_machine_it_cannot_run_on(tmp_path):
+def test_a_tool_script_entry_refuses_a_machine_it_cannot_run_on(tmp_path):
     (tmp_path / "pager.py").write_text("print(1)")
     mounts = {"/data": {"vfs": "ram"}}
     script = str(tmp_path / "pager.py")
@@ -1418,16 +1661,18 @@ def test_a_clis_script_entry_refuses_a_machine_it_cannot_run_on(tmp_path):
         load_config(
             {
                 "mounts": mounts,
-                "clis": {"p": {"script": script, "machine": "py"}},
+                "tools": {
+                    "p": {"source": {"script": script}, "machine": "py"}
+                },
             }
         )
     with pytest.raises(ValueError, match="a host runs its own programs"):
         load_config(
             {
                 "mounts": mounts,
-                "clis": {
+                "tools": {
                     "p": {
-                        "script": script,
+                        "source": {"script": script},
                         "machine": "host",
                         "runtime": "wasi",
                     }
@@ -1436,14 +1681,14 @@ def test_a_clis_script_entry_refuses_a_machine_it_cannot_run_on(tmp_path):
         )
 
 
-def test_clis_block_refuses_unknown_keys():
+def test_tools_block_refuses_unknown_keys():
     with pytest.raises(ValueError, match="mode"):
         load_config(
             {
                 "mounts": {"/data": {"vfs": "ram"}},
-                "clis": {
+                "tools": {
                     "sl": {
-                        "cli": "slack",
+                        "source": {"cli": "slack"},
                         "mode": "write",
                         "machine": "in_process",
                     }
@@ -2043,13 +2288,7 @@ def test_an_mcp_entry_needs_its_cli_built_first():
     cfg = load_config(
         {
             "mounts": {},
-            "clis": {
-                "fx": {
-                    "cli": "mcp",
-                    "machine": "in_process",
-                    "config": {"url": "http://x/mcp"},
-                }
-            },
+            "tools": {"fx": {"source": {"mcp": "http://x/mcp"}}},
         }
     )
     with pytest.raises(ValueError, match="build_source_clis"):
@@ -2067,14 +2306,13 @@ async def test_an_mcp_entry_builds_from_its_server_with_an_env_token(
             load_config(
                 {
                     "mounts": {},
-                    "clis": {
+                    "tools": {
                         "fx": {
-                            "cli": "mcp",
-                            "machine": "in_process",
+                            "source": {"mcp": fake.url},
                             "config": {
-                                "url": fake.url,
-                                "auth": {"type": "bearer", "token": token},
+                                "auth": {"type": "bearer", "token": token}
                             },
+                            "expose": {"cli": True, "mcp": False},
                         }
                     },
                 }
@@ -2085,10 +2323,153 @@ async def test_an_mcp_entry_builds_from_its_server_with_an_env_token(
         )
         ws = Workspace(**kwargs)
         try:
+            assert not ws.clis()["fx"].mcp
+            assert "list_items" not in ws.tools.mcp
             result = await ws.shell("fx list-items")
         finally:
             await ws.close()
     assert (result.exit_code, result.stdout) == (0, b"apple\nbanana\n")
+
+
+@pytest.mark.asyncio
+async def test_mcp_source_discovers_native_tools_without_a_shell_command(
+    monkeypatch,
+):
+    monkeypatch.setenv("FX_TOKEN", TOKEN)
+    async with served_mcp() as fake:
+        token = {"from": "env", "key": "FX_TOKEN"}
+        server = {
+            "source": {"mcp": fake.url},
+            "config": {"auth": {"type": "bearer", "token": token}},
+        }
+        cfg = load_config({"mounts": {}, "tools": {"fruit": server}})
+        with pytest.raises(ValueError, match="build_source_clis"):
+            cfg.to_workspace_kwargs()
+        cfg = await resolve_secrets(cfg)
+        kwargs = cfg.to_workspace_kwargs(
+            source_clis=await build_source_clis(cfg)
+        )
+        ws = Workspace(**kwargs)
+        try:
+            session = await ws.session("agent")
+            assert "fruit" not in ws.clis()
+            assert (await session.shell("fruit list-items")).exit_code == 127
+            assert "list_items" in session.cli_functions("code")
+            tool = session.tools.mcp["list_items"]
+            assert (await tool.execute({})).text == "apple\nbanana"
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_mcp_source_can_add_a_cli_and_limit_each_source():
+    async with served_mcp() as fake:
+        cfg = load_config(
+            {
+                "mounts": {},
+                "tools": {
+                    "fruit": {
+                        "source": {"mcp": fake.url},
+                        "config": {"auth": fake.bearer_config()["auth"]},
+                        "expose": {"code_mode": False},
+                    },
+                    "store": {
+                        "source": {"mcp": fake.url},
+                        "config": {"auth": fake.bearer_config()["auth"]},
+                        "expose": {"cli": "fx", "mcp": False},
+                    },
+                },
+            }
+        )
+        kwargs = cfg.to_workspace_kwargs(
+            source_clis=await build_source_clis(cfg)
+        )
+        ws = Workspace(**kwargs)
+        try:
+            session = await ws.session("agent")
+            assert set(ws.clis()) == {"fx"}
+            source = ws.clis()["fx"].cli.mcp
+            assert source is not None and source.server == "store"
+            assert (
+                await session.shell("fx list-items")
+            ).stdout == b"apple\nbanana\n"
+            native = "mcp__fruit__list_items"
+            alias = "mcp__fx__list_items"
+            tools = session.tools.mcp
+            functions = session.cli_functions("code")
+            assert native in tools and alias not in tools
+            assert alias in functions and native not in functions
+        finally:
+            await ws.close()
+
+
+@pytest.mark.parametrize(
+    "key", ["flags", "code_mode", "mcp", "auth", "codeMode"]
+)
+def test_mcp_source_rejects_invalid_options_before_discovery(key):
+    part = "config" if key in ("auth", "flags") else "expose"
+    server = {"source": {"mcp": "http://x/mcp"}, part: {key: "false"}}
+    with pytest.raises(ValueError, match=key):
+        load_config({"mounts": {}, "tools": {"fx": server}})
+
+
+def test_mcp_source_rejects_a_cli_name_already_in_use():
+    with pytest.raises(ValueError, match="duplicate registration name"):
+        load_config(
+            {
+                "mounts": {},
+                "tools": {
+                    "git": {"source": {"cli": "git"}},
+                    "fx": {
+                        "source": {"mcp": "http://x/mcp"},
+                        "expose": {"cli": "git"},
+                    },
+                },
+            }
+        )
+
+
+@pytest.mark.asyncio
+async def test_live_discovery_uses_workspace_secrets_and_network(monkeypatch):
+    monkeypatch.setenv("FX_TOKEN", TOKEN)
+    secrets = {"team": SecretSource(source="env")}
+    async with served_mcp() as fake:
+        token = {"from": "team", "key": "FX_TOKEN"}
+        tools = {
+            "fx": {
+                "source": {"mcp": fake.url},
+                "config": {"auth": {"type": "bearer", "token": token}},
+            }
+        }
+
+        async def discover(network):
+            return await build_tool_entries(
+                tools, machines=set(), secrets=secrets, network=network
+            )
+
+        with pytest.raises(MCPToolsError):
+            await discover(False)
+        with pytest.raises(MCPToolsError):
+            await run_with_network(network_rule(False), discover(True))
+        assert fake.requests == []
+        entries = await discover(True)
+        assert entries["fx"][0].tools
+        assert tools["fx"]["config"]["auth"]["token"] == token
+
+
+@pytest.mark.asyncio
+async def test_mcp_source_obeys_the_workspace_network_during_discovery():
+    async with served_mcp() as fake:
+        cfg = load_config(
+            {
+                "mounts": {},
+                "network": False,
+                "tools": {"fx": {"source": {"mcp": fake.url}}},
+            }
+        )
+        with pytest.raises(MCPToolsError):
+            await build_source_clis(cfg)
+        assert fake.requests == []
 
 
 @pytest.mark.asyncio
@@ -2098,11 +2479,10 @@ async def test_an_mcp_entry_is_listed_only_where_its_network_lets_it():
             {
                 "mounts": {},
                 "network": False,
-                "clis": {
+                "tools": {
                     "fx": {
-                        "cli": "mcp",
-                        "config": fake.bearer_config(),
-                        "machine": "in_process",
+                        "source": {"mcp": fake.url},
+                        "expose": {"cli": True},
                     }
                 },
             }
@@ -2179,15 +2559,11 @@ def test_a_profile_mounts_key_that_is_a_mount_or_under_none_loads():
 
 
 def _openapi_block(config):
+    config = dict(config)
+    spec = config.pop("spec")
     return {
         "mounts": {},
-        "clis": {
-            "items": {
-                "cli": "openapi",
-                "machine": "in_process",
-                "config": config,
-            }
-        },
+        "tools": {"items": {"source": {"openapi": spec}, "config": config}},
     }
 
 

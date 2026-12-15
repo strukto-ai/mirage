@@ -1927,11 +1927,11 @@ class MCPService:
                 load_config(
                     {
                         "mounts": {},
-                        "clis": {
+                        "tools": {
                             name: {
-                                "cli": "mcp",
-                                "machine": "in_process",
-                                "config": {"url": url, "auth": auth, **flags},
+                                "source": {"mcp": url},
+                                "expose": {"cli": True, "mcp": False},
+                                "config": {"auth": auth, **flags},
                             }
                             for name in names
                         },
@@ -1993,12 +1993,10 @@ class OpenAPIService:
                 load_config(
                     {
                         "mounts": {},
-                        "clis": {
+                        "tools": {
                             name: {
-                                "cli": "openapi",
-                                "machine": "in_process",
+                                "source": {"openapi": spec},
                                 "config": {
-                                    "spec": spec,
                                     "base_url": url,
                                     "auth": auth,
                                     **flags,
@@ -3514,7 +3512,7 @@ def cli_install(
     repository out of a mount, search asks a mount's own search, office
     edits workbooks on one and the PDF tools read files on one, which is
     what makes them installable from a bare name, so they
-    resolve through the registry the YAML ``clis:`` section uses and
+    resolve through the registry the YAML ``tools:`` section uses and
     install with no config at all.
 
     Args:

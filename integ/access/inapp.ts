@@ -20,6 +20,7 @@
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { buffer } from 'node:stream/consumers'
+import type { ToolBlock } from '@struktoai/mirage-core/config'
 import { classify } from '@struktoai/mirage-core/errors/classify'
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import type { JsonValue } from '@struktoai/mirage-core/types'
@@ -318,6 +319,9 @@ async function steps(
       } else if (kind === 'set_profile') {
         get(wid).setProfile(step.name as string, SessionProfile(step.profile))
         answers.push({ text: step.name })
+      } else if (kind === 'register_tools') {
+        await get(wid).registerTools(step.tools as Record<string, ToolBlock>)
+        answers.push({ text: 'registered' })
       } else if (kind === 'stop_workspace') {
         await get(wid).close()
         workspaces.delete(wid)

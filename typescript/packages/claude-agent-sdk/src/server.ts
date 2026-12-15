@@ -60,6 +60,8 @@ export function MirageServer(workspace: Workspace, options: MirageToolOperations
   const change = edit.edits.items.properties
   const grep = GREP_INPUT.properties
   const names = operations.names()
+  const code = operations.codeTool()
+  const runtime = code?.inputSchema.properties.runtime
   return createSdkMcpServer({
     name: 'mirage',
     version: VERSION,
@@ -158,6 +160,21 @@ export function MirageServer(workspace: Workspace, options: MirageToolOperations
         (args) => operations.call('glob', args),
         { annotations: { readOnlyHint: true } },
       ),
+      ...(code === undefined
+        ? []
+        : [
+            tool(
+              code.name,
+              code.description,
+              {
+                code: z.string().describe(code.inputSchema.properties.code.description),
+                ...(runtime === undefined
+                  ? {}
+                  : { runtime: z.enum(runtime.enum).describe(runtime.description) }),
+              },
+              (args) => code.execute(args),
+            ),
+          ]),
     ].filter((entry) => names.includes(entry.name)),
   })
 }

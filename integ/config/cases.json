@@ -798,17 +798,19 @@
           }
         },
         "max_memory": "100MB",
-        "clis": {
+        "tools": {
           "sg": {
-            "cli": "ast-grep",
-            "machine": "in_process"
+            "source": {
+              "cli": "ast-grep"
+            }
           },
           "large": {
-            "cli": "ast-grep",
+            "source": {
+              "cli": "ast-grep"
+            },
             "config": {
               "max_memory": "32MB"
-            },
-            "machine": "in_process"
+            }
           }
         }
       },
@@ -826,13 +828,14 @@
       "vfs": "workspace",
       "config": {
         "mounts": {},
-        "clis": {
+        "tools": {
           "sg": {
-            "cli": "ast-grep",
+            "source": {
+              "cli": "ast-grep"
+            },
             "config": {
               "max_memory": "5MB"
-            },
-            "machine": "in_process"
+            }
           }
         }
       },
@@ -851,13 +854,14 @@
           }
         },
         "max_memory": "12MB",
-        "clis": {
+        "tools": {
           "large": {
-            "cli": "ast-grep",
+            "source": {
+              "cli": "ast-grep"
+            },
             "config": {
               "max_memory": "32MB"
-            },
-            "machine": "in_process"
+            }
           }
         }
       },

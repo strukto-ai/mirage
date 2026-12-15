@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import Awaitable, Callable
+from functools import partial
 from typing import Any
 
 import jsonschema
@@ -41,12 +43,15 @@ from mirage.workspace.tools.tool_descriptions import (
     WRITE_DESCRIPTION,
     WRITE_INPUT,
 )
-from mirage.workspace.tools.tool_operations import MirageToolOperations
+from mirage.workspace.tools.tool_operations import (
+    MirageToolOperations,
+    ToolResult,
+)
 from mirage.workspace.workspace import Session, Workspace
 
 
 def _tool(
-    ops: MirageToolOperations,
+    execute: Callable[[dict[str, Any]], Awaitable[ToolResult]],
     name: str,
     description: str,
     schema: dict[str, Any],
@@ -58,7 +63,7 @@ def _tool(
     checked against the schema here, as the MCP server checks it.
 
     Args:
-        ops (MirageToolOperations): the session's tool operations.
+        execute (Callable): the tool bound to the session.
         name (str): the tool's name, as the agent calls it.
         description (str): what the agent is told the tool does.
         schema (dict[str, Any]): the tool's input as JSON schema.
@@ -74,7 +79,7 @@ def _tool(
                 tool_name=name,
             ) from exc
         try:
-            result = await ops.call(name, args)
+            result = await execute(args)
         except KeyError as exc:
             raise ToolExecutionError(
                 f"Tool {name} not found", tool_name=name
@@ -114,8 +119,8 @@ def mirage_tools(
         else MirageToolOperations(session, stale_write_protection=False)
     )
     names = ops.names()
-    return [
-        _tool(ops, name, description, schema)
+    tools = [
+        _tool(partial(ops.call, name), name, description, schema)
         for name, description, schema in (
             ("shell", SHELL_DESCRIPTION, SHELL_INPUT),
             ("read", READ_DESCRIPTION, READ_INPUT),
@@ -127,3 +132,9 @@ def mirage_tools(
         )
         if name in names
     ]
+    code = ops.code_tool()
+    if code is not None:
+        tools.append(
+            _tool(code.execute, code.name, code.description, code.input_schema)
+        )
+    return tools

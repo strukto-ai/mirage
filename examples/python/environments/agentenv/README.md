@@ -6,13 +6,13 @@ An [agent-env](https://github.com/scaleapi/agentenv-framework) env, `vfs`, that 
 
 | agent-env                                           | Mirage                                                                                                                                                |
 | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| the gateway's MCP tools                             | an MCP CLI (`cli: mcp`) in the workspace's `clis`, each tool a subcommand taking one option per argument                                              |
+| the gateway's MCP tools                             | `tools.gateway` with `source.mcp` set to the endpoint and `expose.cli` enabled, one subcommand per tool                                               |
 | the caller's role (`AgentEnv-Role`)                 | the CLI's auth header, one workspace per user the CLI calls as                                                                                        |
 | `urn:agentenv:set-acting-user/v1`                   | the user the CLI calls as, and whose workspace the data plane works on                                                                                |
 | `urn:agentenv:clock/v1` (`sync_time`)               | `system_time` and `env.TZ`, read from the gateway on each call; a workspace the gateway's clock moved away from is cloned with `override.system_time` |
 | `urn:agentenv:skill/v1` (`@agent_skill`)            | the workspace's `/SKILL.md`, with its `/VFS.md` beside it                                                                                             |
 | `data/add`, `data/get` with `data-objects/v1` paths | the workspace's files                                                                                                                                 |
-| `data/add`, `data/get` with no paths                | a Mirage snapshot of the workspace, loaded with `override.system_time` and `override.clis`                                                            |
+| `data/add`, `data/get` with no paths                | a Mirage snapshot of the workspace, loaded with `override.system_time` and `override.tools`                                                           |
 | `data/reset`                                        | the workspaces deleted                                                                                                                                |
 | the gateway's host                                  | `network.allowed_domains`                                                                                                                             |
 

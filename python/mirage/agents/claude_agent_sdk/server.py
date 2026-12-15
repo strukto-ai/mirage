@@ -70,8 +70,14 @@ def MirageServer(
         else MirageToolOperations(session, stale_write_protection=False)
     )
 
+    code = ops.code_tool()
+
     async def call(name: str, args: dict[str, Any]) -> dict[str, Any]:
-        result = await ops.call(name, args)
+        result = (
+            await code.execute(args)
+            if code is not None and name == code.name
+            else await ops.call(name, args)
+        )
         payload: dict[str, Any] = {
             "content": [{"type": "text", "text": result.text}]
         }
@@ -81,22 +87,27 @@ def MirageServer(
 
     read_only = ToolAnnotations(read_only_hint=True)
     names = ops.names()
+    tools = [
+        tool(name, description, schema, annotations=hint)(partial(call, name))
+        for name, description, schema, hint in (
+            ("shell", SHELL_DESCRIPTION, SHELL_INPUT, None),
+            ("read", READ_DESCRIPTION, READ_INPUT, read_only),
+            ("write", WRITE_DESCRIPTION, WRITE_INPUT, None),
+            ("edit", EDIT_DESCRIPTION, EDIT_INPUT, None),
+            ("ls", LS_DESCRIPTION, LS_INPUT, read_only),
+            ("grep", GREP_DESCRIPTION, GREP_INPUT, read_only),
+            ("glob", GLOB_DESCRIPTION, GLOB_INPUT, read_only),
+        )
+        if name in names
+    ]
+    if code is not None:
+        tools.append(
+            tool(code.name, code.description, code.input_schema)(
+                partial(call, code.name)
+            )
+        )
     return create_sdk_mcp_server(
         name="mirage",
         version=__version__,
-        tools=[
-            tool(name, description, schema, annotations=hint)(
-                partial(call, name)
-            )
-            for name, description, schema, hint in (
-                ("shell", SHELL_DESCRIPTION, SHELL_INPUT, None),
-                ("read", READ_DESCRIPTION, READ_INPUT, read_only),
-                ("write", WRITE_DESCRIPTION, WRITE_INPUT, None),
-                ("edit", EDIT_DESCRIPTION, EDIT_INPUT, None),
-                ("ls", LS_DESCRIPTION, LS_INPUT, read_only),
-                ("grep", GREP_DESCRIPTION, GREP_INPUT, read_only),
-                ("glob", GLOB_DESCRIPTION, GLOB_INPUT, read_only),
-            )
-            if name in names
-        ],
+        tools=tools,
     )

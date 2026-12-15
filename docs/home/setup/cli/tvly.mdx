@@ -26,29 +26,31 @@ keyless within Tavily's rate-limit cap; `crawl`, `map` and `research` need one.
 <Tabs>
   <Tab title="YAML" icon="file-code">
     ```yaml workspace.yaml
-    clis:
+    tools:
       tvly:
-        cli: tvly
-        machine: in_process
+        source: {cli: tvly}
         config:
-          api_key: ${TAVILY_API_KEY}
+          api_key: {from: env, key: TAVILY_API_KEY}
     ```
   </Tab>
   <Tab title="Python" icon="/images/python-logo.svg">
     ```python
-    from mirage.commands.cli.builtin.tvly import TVLY
-    from mirage.core.tavily.config import TavilyConfig
-
-    config = TavilyConfig(api_key="tvly-...")
-    ws.register_cli("tvly", TVLY, config)
+    await ws.register_tools({
+        "tvly": {
+            "source": {"cli": "tvly"},
+            "config": {"api_key": {"from": "env", "key": "TAVILY_API_KEY"}},
+        }
+    })
     ```
   </Tab>
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
     ```typescript
-    import { TVLY } from '@struktoai/mirage-node'
-
-    const config = { apiKey: 'tvly-...' }
-    ws.registerCli('tvly', TVLY, config)
+    await ws.registerTools({
+      tvly: {
+        source: { cli: 'tvly' },
+        config: { api_key: { from: 'env', key: 'TAVILY_API_KEY' } },
+      },
+    })
     ```
   </Tab>
 </Tabs>

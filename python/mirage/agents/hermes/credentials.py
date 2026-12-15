@@ -35,7 +35,7 @@ from mirage.agents.hermes.constants import (
 )
 from mirage.commands.cli.constants import SOURCE_CLIS
 from mirage.commands.cli.specs import BUILTIN_CLI_SPECS
-from mirage.config import S3StoreBlock, WorkspaceConfig
+from mirage.config import S3StoreBlock, WorkspaceConfig, tool_settings
 from mirage.secrets.config import EnvVar
 from mirage.secrets.errors import SecretsError
 from mirage.secrets.sources import is_config_pointer
@@ -151,10 +151,14 @@ def _rewritten(
             for prefix, block in config.mounts.items()
         }
     }
-    if config.clis is not None:
-        update["clis"] = {
-            name: cli.model_copy(update={"config": _rewrite(cli.config, swap)})
-            for name, cli in config.clis.items()
+    if config.tools is not None:
+        update["tools"] = {
+            name: tool.model_copy(
+                update={
+                    "config": _rewrite(tool.config, swap),
+                }
+            )
+            for name, tool in config.tools.items()
         }
     if config.machines is not None:
         update["machines"] = {
@@ -236,8 +240,8 @@ def through_hermes(
         )
     for prefix, block in config.mounts.items():
         refusals += _config_refusals(f"mounts.{prefix}", block.config)
-    for name, cli in (config.clis or {}).items():
-        refusals += _config_refusals(f"clis.{name}", cli.config)
+    for name, cli in (config.tools or {}).items():
+        refusals += _config_refusals(f"tools.{name}", tool_settings(cli))
     for name, machine in (config.machines or {}).items():
         refusals += _config_refusals(f"machines.{name}", machine)
     refused, env = _env_block("env", config.env)
@@ -268,7 +272,7 @@ def through_hermes(
     if refusals:
         raise _refused(refusals)
     configs = [block.config for block in config.mounts.values()]
-    configs += [cli.config for cli in (config.clis or {}).values()]
+    configs += [tool_settings(tool) for tool in (config.tools or {}).values()]
     configs += list((config.machines or {}).values())
     keys = [pointer["key"] for one in configs for pointer in _pointers(one)]
     for entries in (env, *profiles.values()):
@@ -413,15 +417,16 @@ def ambient_refusals(config: WorkspaceConfig) -> list[str]:
         _machine_refusal(name, machine)
         for name, machine in (config.machines or {}).items()
     ]
-    for name, cli in (config.clis or {}).items():
-        named = cli.cli is not None and cli.cli not in BUILTIN_CLIS
+    for name, cli in (config.tools or {}).items():
+        ref = cli.source.get("cli")
+        named = ref is not None and ref not in BUILTIN_CLIS
         if named or ":" in str(cli.runtime or ""):
-            found.append(f"clis.{name} ({cli.cli or cli.runtime}): {OUTSIDE}")
-        elif cli.cli in OAUTH_CLIS and any(
+            found.append(f"tools.{name} ({ref or cli.runtime}): {OUTSIDE}")
+        elif ref in OAUTH_CLIS and any(
             cli.config.get(f) for f in REFRESH_FIELDS
         ):
             found.append(
-                f"clis.{name} ({cli.cli}): Mirage would refresh the OAuth "
+                f"tools.{name} ({ref}): Mirage would refresh the OAuth "
                 "token itself"
             )
     store = config.store

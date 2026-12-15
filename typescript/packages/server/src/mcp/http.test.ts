@@ -145,6 +145,52 @@ describe('the MCP endpoint over HTTP', () => {
     })
   })
 
+  it('shows live registrations in an existing MCP session', async () => {
+    const { base } = await daemon()
+    const root = `${base}/v1/workspaces/${await createWorkspace(base)}`
+    const client = await connect(`${root}/mcp`)
+    const name = 'mcp__repo__version'
+    expect((await client.listTools()).tools.map((tool) => tool.name)).not.toContain(name)
+    const repo = { source: { cli: 'git' }, expose: { cli: false, mcp: true } }
+    const res = await fetch(`${root}/tools`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ tools: { repo } }),
+    })
+    expect(res.status).toBe(204)
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toContain(name)
+    const result = await client.callTool({ name, arguments: {} })
+    expect((result.content as { text: string }[])[0]?.text).toMatch(/^git version /)
+  })
+
+  it('exposes MCP tools per install without requiring a sandbox', async () => {
+    const { base } = await daemon()
+    const git = { source: { cli: 'git' } }
+    const config = {
+      ...CONFIG.config,
+      tools: { git: { ...git, expose: { mcp: true } }, other: git },
+    }
+    const created = await fetch(`${base}/v1/workspaces`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ config }),
+    })
+    const body = (await created.json()) as { id: string }
+    expect(created.status, JSON.stringify(body)).toBe(201)
+    const id = body.id
+    const direct = await connect(`${base}/v1/workspaces/${id}/mcp`)
+    const names = (await direct.listTools()).tools.map((t) => t.name)
+    expect(names).toContain('mcp__git__version')
+    expect(names).not.toContain('mcp__other__version')
+    expect(names).not.toContain('code_execute')
+    expect(names).not.toContain('vfs_read')
+    const result = await direct.callTool({ name: 'mcp__git__version', arguments: {} })
+    expect((result.content as { text: string }[])[0]?.text).toMatch(/^git version /)
+    await expect(direct.callTool({ name: 'mcp__other__version', arguments: {} })).rejects.toThrow(
+      /not found/,
+    )
+  })
+
   it('serves the VFS calls and explain with calls=all', async () => {
     const { base } = await daemon()
     const url = `${base}/v1/workspaces/${await createWorkspace(base)}/mcp`

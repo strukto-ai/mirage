@@ -235,7 +235,10 @@
   },
   "core/render/json": {
    "python_only": {
-    "ecma_numbers": "orjson writes a float its own way; TypeScript's JSON.stringify already spells each number as ECMAScript does."
+    "ecma_numbers": "orjson writes a float its own way; TypeScript's JSON.stringify already spells each number as ECMAScript does.",
+    "ecma_json_text": "TypeScript writes this text with JSON.stringify itself. Python spells it out so stored values and bridge answers count the same bytes on both hosts, and so a key that is not a string, a number that is not finite or a lone surrogate is refused or escaped as JSON.stringify does.",
+    "_ecma_text": "The recursive half of ecma_json_text. TypeScript writes this text with JSON.stringify itself. Python spells it out so stored values and bridge answers count the same bytes on both hosts, and so a key that is not a string, a number that is not finite or a lone surrogate is refused or escaped as JSON.stringify does.",
+    "_SURROGATE": "The lone surrogates ecma_json_text escapes, as JSON.stringify does."
    }
   },
   "concurrency/worker": {
@@ -1069,6 +1072,12 @@
     "is_key_gone": "Python reads a conditioned request's 404 off the botocore response (status and code) beside is_not_found; TypeScript composes isNotFoundError with isMissingBucket inline in the driver's lostCondition."
    }
   },
+  "runtime/mixin": {
+   "typescript_only": {
+    "CODE_MODE_RUNTIME": "The brand CodeModeMixin's implementers carry, since TypeScript has no multiple inheritance to detect a capability by type; Python's MontyRuntime and QuickJsRuntime inherit CodeModeMixin and isinstance reads it.",
+    "isCodeModeRuntime": "Reads the CODE_MODE_RUNTIME brand; Python asks isinstance(runtime, CodeModeMixin)."
+   }
+  },
   "runtime/binding": {
    "typescript_only": {
     "workspaceBridge": "The TypeScript guest bridge takes fixed op names, string paths and positional payloads because those cross the Pyodide worker's postMessage, where a PathSpec does not survive structured clone, and they carry the xattr ops RuntimeFiles has no method for; one converter maps them onto the workspace dispatch. Python's RuntimeFiles calls DispatchFn in process with keyword arguments, so there is nothing to convert."
@@ -1209,6 +1218,11 @@
   "workspace/shell_execution": {
    "python_only": {
     "_ExecutionCancel": "An asyncio.Event has no listener, so the execution's event reads the caller's to hear of an abort in the turn it is set; TypeScript merges the caller's signal into the execution's, which fires at once."
+   }
+  },
+  "agents/openai_agents/tools": {
+   "typescript_only": {
+    "mirageTools": "The TypeScript adapter also wraps the shell and file tools as function tools. Python uses its SDK shell executor and patch editor."
    }
   },
   "agents/openai_agents/sandbox": {
@@ -2149,6 +2163,59 @@
   "io/sync_archive": {
    "python_only": {
     "_each_record": "Closes the records' source, an async iterator or a sync generator, however encoding ends; TypeScript's for-await closes either on its own."
+   }
+  },
+  "runtime/python/monty/runtime": {
+   "typescript_only": {
+    "plain": "Monty's JavaScript binding hands a program's dict as a Map, its keywords as one plain object, and a set, bytes, a date or a function as a Set, a Uint8Array or a tagged object, so a call's and a store's values are read back into JSON values first and the rest refused. The Python binding hands Python values, which json.dumps reads or refuses itself."
+   }
+  },
+  "runtime/stored": {
+   "typescript_only": {
+    "sameJson": "JSON.stringify writes NaN, infinity and undefined as null instead of failing, so a value is checked before it is kept. Python's json.dumps(allow_nan=False) refuses such a value itself."
+   }
+  },
+  "workspace/cli/functions": {
+   "python_only": {
+    "_no_constant": "JSON.parse refuses NaN and Infinity itself; Python's json.loads takes them unless parse_constant refuses, so a CLI's text holding one stays text on both hosts."
+   }
+  },
+  "commands/cli/functions/docstring": {
+   "typescript_only": {
+    "SPACE": "Python reads a docstring with its own str.strip, str.lstrip, str.split and str.expandtabs. JavaScript's trim strips another set of characters and it has no expandtabs, so TypeScript spells out Python's set and tab stops to clean a docstring as inspect.cleandoc does.",
+    "LEADING": "Python reads a docstring with its own str.strip, str.lstrip, str.split and str.expandtabs. JavaScript's trim strips another set of characters and it has no expandtabs, so TypeScript spells out Python's set and tab stops to clean a docstring as inspect.cleandoc does.",
+    "TRAILING": "Python reads a docstring with its own str.strip, str.lstrip, str.split and str.expandtabs. JavaScript's trim strips another set of characters and it has no expandtabs, so TypeScript spells out Python's set and tab stops to clean a docstring as inspect.cleandoc does.",
+    "RUNS": "Python reads a docstring with its own str.strip, str.lstrip, str.split and str.expandtabs. JavaScript's trim strips another set of characters and it has no expandtabs, so TypeScript spells out Python's set and tab stops to clean a docstring as inspect.cleandoc does.",
+    "lstrip": "Python reads a docstring with its own str.strip, str.lstrip, str.split and str.expandtabs. JavaScript's trim strips another set of characters and it has no expandtabs, so TypeScript spells out Python's set and tab stops to clean a docstring as inspect.cleandoc does.",
+    "strip": "Python reads a docstring with its own str.strip, str.lstrip, str.split and str.expandtabs. JavaScript's trim strips another set of characters and it has no expandtabs, so TypeScript spells out Python's set and tab stops to clean a docstring as inspect.cleandoc does.",
+    "expandTabs": "Python reads a docstring with its own str.strip, str.lstrip, str.split and str.expandtabs. JavaScript's trim strips another set of characters and it has no expandtabs, so TypeScript spells out Python's set and tab stops to clean a docstring as inspect.cleandoc does."
+   }
+  },
+  "commands/cli/functions/tokens": {
+   "typescript_only": {
+    "NAME_START": "Python tells a name's first character with str.isidentifier; TypeScript tests the same Unicode XID_Start property.",
+    "NAME_GOES_ON": "Python tells a name's later characters with str.isidentifier; TypeScript tests the same Unicode XID_Continue property.",
+    "UNPRINTABLE": "Python tells a character it names in an error with str.isprintable; TypeScript tests the same Unicode categories.",
+    "ascii": "Python asks str.isascii whether a name needs NFKC normalizing; JavaScript strings have no such method.",
+    "top": "Python reads the innermost indentation as indents[-1]; TypeScript reads the last element of an array through this helper."
+   }
+  },
+  "commands/cli/functions/syntax": {
+   "typescript_only": {
+    "tokenAt": "Python indexes the token list directly, which always ends in END; TypeScript's checked indexing gives undefined past it, so this reads the token, or END, at an index.",
+    "kindAt": "Python indexes the token list directly, which always ends in END; TypeScript's checked indexing gives undefined past it, so this reads the token, or END, at an index."
+   }
+  },
+  "commands/cli/functions/schema": {
+   "typescript_only": {
+    "Schema": "The type of a JSON schema object, which Python writes inline as dict[str, JsonValue].",
+    "isOther": "Python compares an expression with Other('...') by dataclass equality; TypeScript's object literals compare by identity.",
+    "isSchema": "Python narrows a branch to a schema object with isinstance; TypeScript needs a type guard."
+   }
+  },
+  "commands/cli/functions/types": {
+   "python_only": {
+    "Unstated": "The sentinel for a default that states no JSON value: Python needs one because None is JSON's null, where TypeScript has undefined."
    }
   }
  }

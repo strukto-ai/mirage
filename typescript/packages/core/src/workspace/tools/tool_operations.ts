@@ -13,15 +13,19 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { strongestUnderSession } from '../../context/session_context.ts'
+import { type CLIFunction, invokeFunction, mcpText } from '../cli/functions.ts'
 import { type Files, withCaller } from '../files.ts'
 import type { Decisions } from '../../policy/decisions.ts'
 import { PolicyDenied } from '../../policy/errors.ts'
-import { MOUNT_MODE_RANK, MountMode } from '../../types.ts'
+import { type JsonValue, MOUNT_MODE_RANK, MountMode } from '../../types.ts'
 import { isEacces, isStaleWrite } from '../../errors/fs.ts'
+import type { CodeMode, CodeRuntime } from '../../runtime/types.ts'
 import { TooManyMatches } from '../../shell/errors.ts'
+import { shellJoin } from '../../shell/join.ts'
 import { pathVisible } from '../../utils/hidden.ts'
 import { gnuDirname } from '../../utils/path.ts'
 import { singleQuote } from '../../utils/quote.ts'
+import { isRecord } from '../../utils/records.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { runs } from '../../policy/match/allow.ts'
 import { closed } from '../../policy/match/reads.ts'
@@ -29,6 +33,8 @@ import type { MountEntry } from '../mount/mount.ts'
 import { DEV_PREFIX } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
 import type { ExecuteResult, SessionExecuteOptions } from '../workspace/types.ts'
+import { INTERPRETERS, TOOL_NAMES } from './constants.ts'
+import { codeExecuteDescription, codeExecuteInput } from './tool_descriptions.ts'
 import { FileVersionTracker } from './file_version.ts'
 import { decode, errorText, ioToStr, replaceText } from './io_text.ts'
 import { mediaOf, type WorkspaceMediaRead } from './read_file.ts'
@@ -40,6 +46,26 @@ export interface ToolResult {
   [key: string]: unknown
   content: { type: 'text'; text: string }[]
   isError?: boolean
+  mcp?: Record<string, JsonValue>
+}
+
+/** One operation, with its MCP name, input schema and session-bound handler. */
+export interface MCPTool {
+  readonly definition?: Readonly<Record<string, JsonValue>>
+  readonly name: string
+  readonly description: string
+  readonly inputSchema: Readonly<Record<string, JsonValue>>
+  readonly execute: (
+    args: Readonly<Record<string, unknown>>,
+    signal?: AbortSignal,
+  ) => Promise<ToolResult>
+}
+
+/** A session's code tool for SDKs that accept JSON Schema and a handler. */
+export interface CodeTool extends MCPTool {
+  readonly name: 'code_execute'
+  readonly rawJs: boolean
+  readonly inputSchema: ReturnType<typeof codeExecuteInput>
 }
 
 /** What a tool table acts through: one session's entry points (`Session`). */
@@ -49,6 +75,15 @@ export interface SessionLike {
   readonly decisions: Decisions
   readonly vfs: Files
   mounts(): readonly MountEntry[]
+  readonly codeMode: CodeMode
+  codeRuntimes(): readonly CodeRuntime[]
+  callMcp(
+    fn: CLIFunction,
+    args: Readonly<Record<string, JsonValue>>,
+    signal?: AbortSignal,
+  ): Promise<Record<string, JsonValue>>
+  cliFunctions(target: 'code' | 'mcp'): ReadonlyMap<string, CLIFunction>
+  codeMachine(runtime: CodeRuntime): string
   shell(command: string, options?: SessionExecuteOptions): Promise<ExecuteResult>
   glob(pattern: string): Promise<string[]>
   loaded(): Promise<void>
@@ -156,9 +191,6 @@ async function missing(vfs: Files, path: string): Promise<boolean> {
 
 const DEFAULT_READ_LIMIT = 2000
 
-/** Every tool, in the order the entry points list them. */
-export const TOOL_NAMES = ['shell', 'read', 'write', 'edit', 'ls', 'grep', 'glob'] as const
-
 /**
  * Whether a session may write anywhere: a mount it can see whose mode,
  * narrowed by the profile or opened by a show entry below it, reaches
@@ -237,17 +269,23 @@ export class MirageToolOperations {
    * closes (`closed`), `ls` and `grep` run those commands and need them, and
    * `write` and `edit` need somewhere the session may write. `read` and
    * `glob` are always offered; what they cannot reach answers as the
-   * error it is. A session not loaded yet (a stored one before its first
-   * call) is offered every tool, since its profile is not known here; the
-   * policies still judge each call, and `offered` loads it first. Mirrors
-   * Python's `names`.
+   * error it is. `code_execute` needs a sandbox the workspace runs a program
+   * on (`Workspace.codeRuntimes`: Monty, QuickJS) whose command the session
+   * may run. A session not loaded yet
+   * (a stored one before its first call) is offered every tool the
+   * workspace can run, since its profile is not known here; the policies
+   * still judge each call, and `offered` loads it first. Mirrors Python's
+   * `names`.
    */
   names(): readonly string[] {
+    const sandboxes = this.session.codeRuntimes()
     let session: SessionState
     try {
       session = this.session.state
     } catch (err) {
-      if (err instanceof Error && err.message.startsWith('unknown session:')) return TOOL_NAMES
+      if (err instanceof Error && err.message.startsWith('unknown session:')) {
+        return TOOL_NAMES.filter((name) => name !== 'code_execute' || sandboxes.length > 0)
+      }
       throw err
     }
     const writable = writes(session, this.session.mounts())
@@ -259,6 +297,7 @@ export class MirageToolOperations {
       ls: runs('ls', session.commands),
       grep: runs('grep', session.commands),
       glob: true,
+      code_execute: sandboxes.length > 0,
     }
     return TOOL_NAMES.filter((name) => offered[name] === true)
   }
@@ -280,6 +319,137 @@ export class MirageToolOperations {
   /** Run a line in the session's shell; `signal` aborts it, as in-app. */
   async shell(command: string, signal?: AbortSignal): Promise<ToolResult> {
     return ioResult(await this.session.shell(command, this.lineOptions(signal)))
+  }
+
+  /** Individual operations available even without a sandbox. For a stored
+   * session await offered() first. */
+  get mcp(): ReadonlyMap<string, MCPTool> {
+    const tools = new Map<string, MCPTool>()
+    for (const [name, fn] of this.session.cliFunctions('mcp')) {
+      tools.set(name, {
+        name,
+        description: fn.description,
+        inputSchema: fn.inputSchema,
+        ...(fn.definition ? { definition: fn.definition } : {}),
+        execute: async (args, signal) => {
+          await this.session.loaded()
+          const current = this.session.cliFunctions('mcp').get(name)
+          if (!current) return errorResult(`${name}: tool unavailable`)
+          if (!isRecord(args)) return errorResult(`${name}: expected an object`)
+          if (current.tool) {
+            const mcp = await this.session.callMcp(
+              current,
+              args as Record<string, JsonValue>,
+              signal,
+            )
+            const text = mcpText(mcp)
+            return { ...(mcp.isError === true ? errorResult(text) : textResult(text)), mcp }
+          }
+          const [text, failed] = await invokeFunction(
+            current,
+            args as Record<string, JsonValue>,
+            (line, cliCall) =>
+              this.session.shell(line, {
+                ...this.lineOptions(signal),
+                ...(cliCall ? { cliCall } : {}),
+              }),
+          )
+          return failed ? errorResult(text) : textResult(text)
+        },
+      })
+    }
+    return tools
+  }
+
+  /**
+   * Bind code execution to this session for an agent SDK. Returns undefined
+   * if unavailable. With one sandbox the agent supplies only `code`. With
+   * both, pin a runtime here or let the agent choose. For a stored session
+   * await `offered()` first.
+   */
+  codeTool(runtime?: CodeRuntime): CodeTool | undefined {
+    const runtimes = this.session
+      .codeRuntimes()
+      .filter((name) => runtime === undefined || name === runtime)
+    if (runtimes.length === 0) return undefined
+    const pinned = runtimes.length === 1 ? runtimes[0] : undefined
+    return {
+      name: 'code_execute',
+      description: codeExecuteDescription(
+        this.session.cliFunctions('code'),
+        runtimes,
+        this.session.codeMode,
+      ),
+      inputSchema: codeExecuteInput(runtimes),
+      rawJs: pinned === 'quickjs' && this.session.codeMode === 'codex',
+      execute: async (args, signal) => {
+        if (!isRecord(args) || typeof args.code !== 'string') {
+          return errorResult('code_execute: code must be a string\n')
+        }
+        if (
+          Object.keys(args).some(
+            (key) => key !== 'code' && (pinned !== undefined || key !== 'runtime'),
+          )
+        ) {
+          return errorResult('code_execute: unexpected argument\n')
+        }
+        const selected = pinned ?? args.runtime
+        if (selected !== 'monty' && selected !== 'quickjs') {
+          return errorResult('code_execute: choose monty or quickjs\n')
+        }
+        return this.codeExecute(selected, args.code, signal)
+      },
+    }
+  }
+
+  /**
+   * Run a program in the session and answer what it printed.
+   *
+   * The program runs as the line an agent would type, `python3 -c` on Monty
+   * or `node` on QuickJS, so the session's profile, the policies, the limits
+   * and history treat it as that line. CLI functions run as commands.
+   * Native MCP tools receive their original arguments through the server's
+   * client. The line is placed on the sandbox's own machine,
+   * so a route policy cannot move it off the sandbox, while a policy that
+   * refuses or asks about it still does. JavaScript answers the way the workspace's code
+   * mode does: `node -p` under `claude_code`, whose result is the program's
+   * last expression beside what it logged, and a module under `codex`, which
+   * prints with `text()`. A runtime the workspace does not run answers as a
+   * failure. Mirrors Python's `code_execute`.
+   *
+   * @param runtime the sandbox to run it on, `monty` for Python or
+   *   `quickjs` for JavaScript.
+   * @param code the program.
+   * @param signal aborts the run.
+   */
+  async codeExecute(
+    runtime: CodeRuntime | undefined,
+    code: string,
+    signal?: AbortSignal,
+  ): Promise<ToolResult> {
+    await this.session.loaded()
+    const sandboxes = this.session.codeRuntimes()
+    if (runtime === undefined && sandboxes.length === 1) runtime = sandboxes[0]
+    if (runtime === undefined) {
+      return errorResult('code_execute: choose monty or quickjs\n')
+    }
+    if (!sandboxes.includes(runtime)) {
+      const listed = sandboxes.length > 0 ? sandboxes.join(', ') : 'none'
+      return errorResult(
+        `code_execute: runtime '${runtime}' is not one of this workspace's: ${listed}\n`,
+      )
+    }
+    const command = INTERPRETERS[runtime]
+    const words =
+      runtime === 'monty'
+        ? [command, '-c', code]
+        : this.session.codeMode === 'codex'
+          ? [command, '-m', '-e', code]
+          : [command, '-p', code]
+    const machine = this.session.codeMachine(runtime)
+    return ioResult(
+      await this.session.shell(shellJoin(words), { ...this.lineOptions(signal), machine }),
+    )
   }
 
   /** Read a file as line-numbered text; a relative path is taken under the session's cwd, spelled as given. */
@@ -667,8 +837,35 @@ export class MirageToolOperations {
         )
       case 'glob':
         return this.glob(args.pattern as string, (args.path as string | undefined) ?? '/')
+      case 'code_execute':
+        return this.codeExecute(
+          args.runtime as CodeRuntime | undefined,
+          args.code as string,
+          signal,
+        )
       default:
         throw new Error(`unknown tool: ${name}`)
     }
   }
+}
+
+/** A workspace or session that provides agent tools. */
+interface ToolHost {
+  readonly tools: MirageToolOperations
+}
+
+/**
+ * Bind one code_execute tool for an agent SDK. Pass a loaded Session or a
+ * Workspace to use its default session. Pin a runtime or let the agent choose
+ * when both are available. Register CLIs before building the tool.
+ *
+ * Give the model its name, description and input schema. Run the program with
+ * `await tool.execute(args)` in the same session.
+ *
+ * @throws If code execution is unavailable for this session or runtime.
+ */
+export function codeMode(session: ToolHost, runtime?: CodeRuntime): CodeTool {
+  const code = session.tools.codeTool(runtime)
+  if (code === undefined) throw new Error('code_execute is unavailable for this session')
+  return code
 }

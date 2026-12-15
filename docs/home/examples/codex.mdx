@@ -61,25 +61,21 @@ and [command logs](/home/infrastructure/command-logs) record every command.
 <Steps>
   <Step title="Give Codex a workspace">
     A folder for Codex at `/`. The CLIs are `gh`, `git` and DeepWiki's MCP
-    server as a command ([`cli: mcp`](/home/setup/cli/mcp)):
+    server as a command [named `deepwiki`](/home/setup/cli/mcp).
 
     ```yaml workspace.yaml
     mounts:
       /: { vfs: disk, mode: write, config: { root: /Users/me/agent } }
-    clis:
+    tools:
       gh:
-        cli: gh
-        machine: in_process
+        source: {cli: gh}
         config:
           token: ${GITHUB_TOKEN}
       git:
-        cli: git
-        machine: in_process
+        source: {cli: git}
       deepwiki:
-        cli: mcp
-        machine: in_process
-        config:
-          url: https://mcp.deepwiki.com/mcp
+        source: {mcp: https://mcp.deepwiki.com/mcp}
+        expose: {cli: true, mcp: false}
     ```
   </Step>
   <Step title="Create the workspace">

@@ -1441,7 +1441,7 @@ describe('an MCP CLI snapshot', () => {
     const config = { url: fake.url, auth }
     try {
       const ws = new Workspace({ '/data': new RAMVFS() })
-      ws.registerCli('fx', await mcpCli(config), config)
+      await ws.registerMcp('fruit', config, { cli: 'fx' })
       await ws.snapshot(path)
       await ws.close()
       const raw = readFileSync(path)
@@ -1453,8 +1453,12 @@ describe('an MCP CLI snapshot', () => {
         auth: { ...auth, token: REDACTED_SECRET },
         flags: true,
       })
+      expect(entry?.mcp?.server).toBe('fruit')
       expect(entry?.mcp?.title).toBe(MCP_TITLE)
       expect(entry?.mcp?.tools[0]?.input_schema).toEqual({ type: 'object', properties: {} })
+      const definition = entry?.mcp?.tools[0]?.definition
+      expect(definition?.name).toBe('list_items')
+      expect(definition?.annotations).toEqual({ readOnlyHint: true })
       await expect(Workspace.load(path)).rejects.toThrow(/clis= must include/)
       fake.requests.length = 0
       const restored = await Workspace.load(path, {}, {}, { fx: config })
@@ -1464,7 +1468,10 @@ describe('an MCP CLI snapshot', () => {
         expect(help.stdoutText).toContain(MCP_TITLE)
         expect(help.stdoutText).toContain('echo-args')
         expect(fake.requests).toEqual([])
-        const handlers = restored.clis().get('fx')?.cli.handlers
+        const cli = restored.clis().get('fx')?.cli
+        expect(cli?.mcp?.server).toBe('fruit')
+        expect(cli?.mcp?.tools[0]?.definition).toEqual(definition)
+        const handlers = cli?.handlers
         expect([handlers?.['list-items']?.write, handlers?.['add-item']?.write]).toEqual([
           false,
           true,

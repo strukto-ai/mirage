@@ -1,52 +1,49 @@
 ---
-title: "MCP to CLI in Python"
+title: "MCP servers in Python"
 sidebarTitle: "From MCP"
-description: "Turn a remote streamable-HTTP MCP server into a CLI from Python. Each tool becomes a subcommand that takes flags or one JSON object."
+description: "Register MCP tools for direct calls and Code Mode. Add an optional shell command for the same tools."
 icon: /images/mcp-icon.svg
 ---
 
-An MCP server's tools become one CLI: each tool is a subcommand that takes
-one flag per argument. Profiles, network rules and snapshots apply to it as
-to any CLI.
-
 ## Register a server
 
-`mcp_cli` reads the server's tool list and returns a `CLI`; install it
-with `register_cli`, passing the same config:
+To use a [`tools` map](/python/access/in-app#register-tools), set
+`source.mcp` to the endpoint and `config.auth` to the credentials.
+For a single server, `register_mcp` also accepts the connection settings
+directly.
 
 ```python
 import os
 
-from mirage import Workspace, mcp_cli
+from mirage import Workspace
 
 config = {
     "url": "https://mcp.example.com/mcp",
     "auth": {"type": "bearer", "token": os.environ["ISSUES_TOKEN"]},
 }
 ws = Workspace({})
-ws.register_cli("issues", await mcp_cli(config), config)
+await ws.register_mcp("tracker", config)
+tool = ws.tools.mcp["search_issues"]
+result = await tool.execute({"query": "login bug"})
+print(result.mcp)
 ```
 
-```bash
-issues --help
-issues search-issues --help
-issues search-issues --query 'login bug'
-```
+The server’s tools are available individually and in
+[Code Mode](/home/setup/cli/code-mode) when a sandbox is configured.
+Use `mcp=False` or `code_mode=False` to disable either interface.
+The `mcp` field on a result carries the full upstream response.
 
-A tool named `search_issues` becomes the subcommand `search-issues`; its
-`--help` prints the tool's description and one option per argument. `mcp_cli` raises `MCPToolsError` when the server cannot be
-listed within 5 minutes in all, it lists more than 1024 tools or more
-than 16 MiB of them, or its tools cannot all become distinct
-subcommands.
-
-The tool list is read once, at registration. To pick up tools the server
-added later, list them again, then remove the CLI and register the new one:
+To add a shell command called `issues`, pass `cli="issues"` at registration.
+Mirage reads the server’s tools once. To refresh the list and add this alias,
+disconnect and reconnect.
 
 ```python
-cli = await mcp_cli(config)
-await ws.unregister_cli("issues")
-ws.register_cli("issues", cli, config)
+await ws.unregister_mcp("tracker")
+await ws.register_mcp("tracker", config, cli="issues")
 ```
+
+The alias becomes the registration name for profiles and removal.
+Only the shell requires tools to map to distinct subcommands.
 
 ## Authentication
 
@@ -64,24 +61,20 @@ with no leading or trailing space; any other is refused at registration.
 
 ## Register from YAML
 
-An MCP server is a `clis:` entry with `cli: mcp`. The token can come from
-`${VAR}` or a [credential pointer](/home/service-credentials):
+The token can come from an environment variable or a
+[credential pointer](/home/service-credentials).
 
 ```yaml workspace.yaml
 mounts:
-  /:
-    vfs: ram
-clis:
-  issues:
-    cli: mcp
-    machine: in_process
+  /: {vfs: ram, mode: exec}
+tools:
+  tracker:
+    source: {mcp: https://mcp.example.com/mcp}
     config:
-      url: https://mcp.example.com/mcp
       auth:
         type: bearer
-        token:
-          from: env
-          key: ISSUES_TOKEN
+        token: {from: env, key: ISSUES_TOKEN}
+    expose: {cli: issues}
 ```
 
 `mirage workspace create workspace.yaml` builds it on the server. A
@@ -99,6 +92,8 @@ ws = Workspace(
 ```
 
 ## Call a tool
+
+With the optional `issues` alias, the shell accepts the following commands.
 
 | Call | Result |
 | --- | --- |
@@ -128,10 +123,10 @@ Each property of a tool's argument schema becomes one option:
 | an enum of strings | `--x {a,b}`, its choices checked |
 | a type or `null` (`type: [T, "null"]`, or `anyOf`/`oneOf` of `T` and `null`) | the option of `T`; a plain option cannot send `null`, a JSON one can |
 | a boolean | `--x` sends `true` and `--no-x` sends `false`; the last one typed wins. Where another property holds `--no-x`, `--x {true,false}` |
-| a list of strings or numbers | the option repeats: `--tags a --tags b`; it cannot send an empty list |
+| a list of strings or numbers | the option repeats: `--tags a --tags b`, and `--no-tags` sends an empty list, unless another property holds `--no-tags` |
 | a string or number that may also come as a list of it (`anyOf`/`oneOf` of `T` and an array of `T`) | the option repeats: `--tags a --tags b` sends a list and one `--tags a` sends the value alone |
 | anything else: an object, a list of objects, or any other union of several types | `--x JSON`, one JSON value, `null` included |
-| a required property | a required option; a required boolean, `--x` or `--no-x` |
+| a required property | a required option; a required boolean or list, `--x` or `--no-x` |
 
 `--help` lists each option with its description's first line and default,
 and ends with the schema of the JSON options. A long option is never
@@ -160,7 +155,9 @@ A snapshot keeps the setting.
 
 ## Profiles
 
-A profile names a tool the way it names any CLI subcommand:
+Without a shell alias, profiles use the server name and the upstream
+tool name, such as `tracker` and `delete_issue`. With `expose: {cli: issues}`,
+use the shell names for all interfaces.
 
 ```yaml
 profiles:
@@ -175,35 +172,26 @@ counts as a write.
 
 ## On a server
 
-The [server](/python/access/server) takes `cli: mcp` entries in a
-workspace's create body. `${VAR}` is expanded only in files; over HTTP, send
-the token or a pointer.
-
-[`mirage cli`](/home/access/cli#saved-connections) saves a server's URL and
-token under a name, as a CLI of type `mcp`:
-
-```bash
-mirage cli create issues --type mcp --set url=https://mcp.example.com/mcp --set auth.type=bearer --secret auth.token
-```
-
-A create body or a template points at the saved fields:
+The [server](/python/access/server) accepts `tools` when creating a
+workspace. Over HTTP, send a token or a credential pointer. Environment
+variable substitution applies to files only.
 
 ```yaml
-clis:
-  issues:
-    cli: mcp
-    machine: in_process
+tools:
+  tracker:
+    source: {mcp: https://mcp.example.com/mcp}
     config:
-      url: {from: strukto, ref: issues, key: url}
       auth:
-        type: {from: strukto, ref: issues, key: auth.type}
+        type: bearer
         token: {from: strukto, ref: issues, key: auth.token}
 ```
 
 ## Snapshots
 
-A snapshot keeps the tool list, so loading one rebuilds the CLI without
-contacting the server. The token is redacted, so pass the config again:
+A snapshot keeps the tool list. Loading it restores the registration
+without contacting the server. Supply the full config again because the
+snapshot redacts the token. Use the shell alias `issues` as the key if
+you set one, or `tracker` for the original registration without an alias.
 
 ```python
 ws = await Workspace.load("snap.tar", clis={"issues": config})

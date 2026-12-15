@@ -21,3 +21,18 @@ export function cwdPreamble(cwd?: PathSpec): string {
   const message = JSON.stringify(`quickjs: cannot change directory to ${cwd.virtual}`)
   return `if (os.chdir(${path}) !== 0) throw new Error(${message});\n`
 }
+
+/**
+ * The source that evaluates a script and prints its result, as `node -p`
+ * does: the value of its last expression, awaited, and nothing for
+ * `undefined`. The script may use `await`, and what it throws ends the run
+ * as an uncaught error does. Mirrors Python's `printed_source`.
+ */
+export function printedSource(source: string): string {
+  return (
+    `std.evalScript(${JSON.stringify(source)}, { backtrace_barrier: true, async: true })` +
+    '.then((ran) => ran.value)' +
+    '.then((value) => { if (value !== undefined) console.log(value) })' +
+    ".catch((error) => { std.err.puts(`${error}\\n${(error && error.stack) || ''}\\n`); std.exit(1) });"
+  )
+}

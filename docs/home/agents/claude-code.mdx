@@ -178,8 +178,20 @@ their own paths. To give those tools a service mount as well, see
 
 ### MCP
 
-`mirage mcp` gives Claude seven more tools that work on the workspace:
-`shell`, `read`, `write`, `edit`, `ls`, `grep` and `glob`.
+`mirage mcp` gives Claude the workspace's `shell`, `read`, `write`, `edit`,
+`ls`, `grep` and `glob` tools where the session's profile permits them.
+
+Add an MCP server under [`tools`](/home/access/mcp#individual-tools) in
+`workspace.yaml` to give Claude its tools directly. Set `expose: {mcp: true}`
+on an [installed CLI](/home/access/mcp#individual-cli-tools) to offer its commands too.
+
+With Monty or QuickJS enabled, Claude can also combine calls in one
+[`code_execute`](/home/setup/cli/code-mode) program. Set `code_mode: claude_code`
+at the top of `workspace.yaml` for calls that return values directly and
+raise on failure. Inside Mirage, each program starts with fresh variables.
+Use [`store` and `load`](/home/setup/cli/code-mode#keep-a-value-for-a-later-program)
+to share JSON in the same Mirage session. Claude Code’s own JavaScript REPL
+runs separately.
 
 <Steps>
   <Step title="Add the server">

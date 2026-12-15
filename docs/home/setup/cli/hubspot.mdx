@@ -23,29 +23,31 @@ in HubSpot with the CRM scopes the CLI needs, then register it on an existing
 <Tabs>
   <Tab title="YAML" icon="file-code">
     ```yaml workspace.yaml
-    clis:
+    tools:
       hubspot:
-        cli: hubspot
-        machine: in_process
+        source: {cli: hubspot}
         config:
-          token: ${HUBSPOT_TOKEN}
+          token: {from: env, key: HUBSPOT_TOKEN}
     ```
   </Tab>
   <Tab title="Python" icon="/images/python-logo.svg">
     ```python
-    from mirage.commands.cli.builtin.hubspot import HUBSPOT
-    from mirage.core.hubspot.config import HubSpotConfig
-
-    config = HubSpotConfig(token="pat-...")
-    ws.register_cli("hubspot", HUBSPOT, config)
+    await ws.register_tools({
+        "hubspot": {
+            "source": {"cli": "hubspot"},
+            "config": {"token": {"from": "env", "key": "HUBSPOT_TOKEN"}},
+        }
+    })
     ```
   </Tab>
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
     ```typescript
-    import { HUBSPOT } from '@struktoai/mirage-node'
-
-    const config = { token: 'pat-...' }
-    ws.registerCli('hubspot', HUBSPOT, config)
+    await ws.registerTools({
+      hubspot: {
+        source: { cli: 'hubspot' },
+        config: { token: { from: 'env', key: 'HUBSPOT_TOKEN' } },
+      },
+    })
     ```
   </Tab>
 </Tabs>

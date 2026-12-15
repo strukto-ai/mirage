@@ -415,7 +415,11 @@ function* layers(
   const bound = Object.hasOwn(bindings, name) ? bindings[name] : undefined
   const native = isNative(bound, name)
   const refused = runtimeRefused(name, session, registry, routing)
-  const body = Object.hasOwn(session.functions, name) ? session.functions[name] : undefined
+  const install = registry.clis.get(name)
+  const body =
+    install?.shellEnabled !== false && Object.hasOwn(session.functions, name)
+      ? session.functions[name]
+      : undefined
   // A program invocation considers a function only after all program layers.
   const asProgram = body !== undefined && isProgramInvocation(session)
   if (body !== undefined && !asProgram && !SHELL_ONLY_BUILTINS.has(name)) {
@@ -436,7 +440,6 @@ function* layers(
     found = true
     yield { kind: Consumer.FUNCTION, body, site: session.functionSite(name, body) }
   }
-  const install = registry.clis.get(name)
   if (install !== null) {
     found = true
     yield { kind: Consumer.CLI, install }

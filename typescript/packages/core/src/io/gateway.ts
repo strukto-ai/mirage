@@ -71,7 +71,8 @@ export function runWithEgress<T>(
   op = false,
 ): Promise<T> {
   const outer = egress.getStore()
-  const hooked = outer?.policies === policies ? outer.hooked : listens(policies)
+  const hooked =
+    outer?.policies === policies && outer.session === session ? outer.hooked : listens(policies)
   return runWithNetwork(rule, () =>
     Promise.resolve(egress.run(new Egress(rule, policies, hooked, session, op), fn)),
   )

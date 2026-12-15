@@ -156,6 +156,13 @@ export interface TemplateResponse {
   config: Record<string, JsonValue>
 }
 
+/** Live registrations. The workspace checks each block against its installed machines. */
+export const RegisterToolsRequest = z.strictObject({
+  tools: z
+    .record(z.string(), z.looseObject({ source: z.record(z.string(), z.unknown()) }))
+    .refine((tools) => Object.keys(tools).length > 0),
+})
+
 /** A clone of a workspace: its new id, and an override of the source's config. */
 export const CloneWorkspaceRequest = z.strictObject({
   id: z.string().nullish(),

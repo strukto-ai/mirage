@@ -21,7 +21,7 @@ import {
   leafRefusal,
 } from '../../../commands/cli/refusal.ts'
 import { missCondition, pathStat } from '../../mount/namespace/probe.ts'
-import { FileType, wordText, PathSpec, type Limit } from '../../../types.ts'
+import { FileType, wordText, PathSpec, type Limit, type Producer } from '../../../types.ts'
 import { flagOccurrences } from '../../../commands/spec/flag_view.ts'
 import type { SessionProcesses } from '../../../execution/process/session.ts'
 import { COBRA_EXIT, cobraRefusal, leafMessage } from '../../../commands/cli/cobra.ts'
@@ -50,11 +50,12 @@ import { envSnapshot } from '../../session/state.ts'
 import { ExecutionNode } from '../../types.ts'
 import { resolveLimit } from '../../../policy/index.ts'
 import { runtimeForScript } from '../../../runtime/routing/decide.ts'
+import { executeProgram } from './external.ts'
 import { execNode } from './run.ts'
 import { answered, cliVoice, runHandler } from './handler.ts'
 import { runOutput, runtimeUnavailable } from '../../../commands/builtin/general/interpreter.ts'
 import type { Runtime } from '../../../runtime/base.ts'
-import type { LanguageRuntime } from '../../../runtime/language.ts'
+import { RemoteRuntime } from '../../../runtime/machine/runtime.ts'
 import { WorkspaceRuntime } from '../../../runtime/workspace.ts'
 import { optionError, parseFlags } from './flags.ts'
 import { concat } from '../../../utils/bytes.ts'
@@ -63,9 +64,10 @@ import type { IdSource } from '../../../utils/ids.ts'
 import { NOT_FOUND_STATUS } from '../../../shell/constants.ts'
 
 /**
- * Pick the workspace entry that runs a script leaf.
+ * Pick the workspace entry that runs a program or script leaf.
  *
- * The leaf names the machine it runs on and, optionally, the runtime
+ * A machine program needs that exact machine, regardless of captures.
+ * A script names the machine it runs on and, optionally, the runtime
  * there; the first entry on that machine speaking the script's language
  * serves (runtimeForScript). A miss names the world so the fix (add an
  * entry, or place the script elsewhere) is visible (127). Mirrors
@@ -75,7 +77,18 @@ function selectRuntime(
   prog: string,
   leaf: CLI,
   entries: readonly Runtime[],
-): [LanguageRuntime, null] | [null, IOResult] {
+): [Runtime, null] | [null, IOResult] {
+  if (leaf.program !== null) {
+    const runtime = entries.find(
+      (entry) =>
+        entry instanceof RemoteRuntime &&
+        entry.name === leaf.machine &&
+        entry.defaultMachine === leaf.machine,
+    )
+    return runtime
+      ? [runtime, null]
+      : [null, missing(`${prog}: no machine '${leaf.machine}' runs programs`)]
+  }
   const script = leaf.script
   if (script === null) {
     throw new Error(`selecting a runtime for '${prog}' without a script`)
@@ -102,6 +115,33 @@ function missing(message: string): IOResult {
   return new IOResult({ exitCode: NOT_FOUND_STATUS, stderr: encodeText(`${message}\n`) })
 }
 
+function programOutput(
+  ctx: Context,
+  program: string,
+  runtime: Runtime,
+  prog: string,
+  settle: ((runtime: Runtime) => Promise<void>) | undefined,
+): CommandOutput {
+  const run = async (
+    output: OutputFn,
+    errors: OutputFn,
+    signal: AbortSignal,
+  ): Promise<RunResult> => {
+    try {
+      return await executeProgram(
+        runtime,
+        prog,
+        [program, ...(ctx.argv ?? [])],
+        { ...ctx, signal },
+        { kind: 'process', output, errors },
+      )
+    } finally {
+      await settle?.(runtime)
+    }
+  }
+  return runOutput(run, null, undefined, ctx.stdin, ctx.signal)
+}
+
 /**
  * Render the invocation onto the selected runtime as one `-c` run.
  *
@@ -124,7 +164,7 @@ function scriptOutput(
   config: unknown,
   ctx: Context,
   script: ScriptSource,
-  runtime: LanguageRuntime,
+  runtime: Runtime,
   prog: string,
   settle: ((runtime: Runtime) => Promise<void>) | undefined,
 ): CommandOutput {
@@ -196,19 +236,6 @@ export interface CLIContext {
   settle?: (runtime: Runtime) => Promise<void>
   /** The workspace's source, which the leaf's `ctx.ids` draws from. */
   ids?: IdSource
-}
-
-/**
- * Whether this CLI reaches a service past the dispatcher.
- *
- * Its write verbs then go past the dispatcher's per-path invalidation, so the
- * mounts its client may reach drop their caches after one
- * (`MountRegistry.dropCaches`). Configured VFS-only handlers write through
- * the dispatcher, which enforces path policy and invalidates the affected
- * mount itself. Account and script CLIs may also write directly to a service.
- */
-export function reachesService(spec: CLI): boolean {
-  return spec.script !== null || (spec.configModel !== null && !spec.vfsOnly)
 }
 
 /**
@@ -526,9 +553,10 @@ async function runCli(
     context.commandLimits,
     session.commandLimits,
   )
-  const script = install.cli.script
+  const source = install.cli.program ?? install.cli.script
+  let producer: Producer = { command: prog, prefixes: [], declared: binding.limit }
   let start: (ctx: Context) => Promise<CommandOutput>
-  if (script !== null) {
+  if (source !== null) {
     const [runtime, refused] = selectRuntime(prog, install.cli, context.entries ?? [])
     if (runtime === null) {
       // The interpreter is missing, not the command: 127 like an
@@ -540,12 +568,17 @@ async function runCli(
         new ExecutionNode({ command: walked.cmdStr, exitCode: refused.exitCode, stderr }),
       ]
     }
-    start = (ctx) =>
-      Promise.resolve(scriptOutput(install.config, ctx, script, runtime, prog, context.settle))
+    if (typeof source !== 'string') {
+      start = (ctx) =>
+        Promise.resolve(scriptOutput(install.config, ctx, source, runtime, prog, context.settle))
+    } else {
+      producer = { ...producer, native: true, machine: runtime.machine }
+      start = (ctx) => Promise.resolve(programOutput(ctx, source, runtime, prog, context.settle))
+    }
   } else {
     const fn = binding.fn
     if (fn === null) {
-      // validateCli guarantees fn XOR subcommands XOR script and walk
+      // validateCli enforces a single source for each node and walk
       // only returns handler-bearing nodes as leaf; reaching this is a
       // bug.
       throw new Error(`walk returned a leaf without a handler for '${prog}'`)
@@ -567,18 +600,12 @@ async function runCli(
     // mutate (`gh api` under any method) costs the mounts a reload rather
     // than a stale read, and so does one that failed, timed out or was
     // cancelled after its request may have landed.
-    return runHandler(
-      body,
-      prog,
-      { command: prog, prefixes: [], declared: binding.limit ?? null },
-      cliVoice(prog),
-      {
-        settle: settled,
-        ...(binding.writes(walked.options) && dropCaches !== null ? { drop: dropCaches } : {}),
-        ...(ctx.signal !== undefined ? { signal: ctx.signal } : {}),
-        ...(ctx.vfs !== undefined ? { vfs: ctx.vfs } : {}),
-      },
-    )
+    return runHandler(body, prog, producer, cliVoice(prog), {
+      settle: settled,
+      ...(binding.writes(walked.options) && dropCaches !== null ? { drop: dropCaches } : {}),
+      ...(ctx.signal !== undefined ? { signal: ctx.signal } : {}),
+      ...(ctx.vfs !== undefined ? { vfs: ctx.vfs } : {}),
+    })
   }
   return runWalked(walked, session, stdin, context, limit, run)
 }

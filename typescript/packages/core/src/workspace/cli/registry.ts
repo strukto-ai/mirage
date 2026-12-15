@@ -13,8 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { Accessor } from '../../accessor/base.ts'
+import { MCPAccessor, type MCPSource } from '../../commands/cli/mcp/index.ts'
+import { cliSpecFor } from '../../commands/cli/specs.ts'
 import type { CLI } from '../../commands/cli/types.ts'
 import { BUILTIN_SPECS } from '../../commands/spec/builtins.ts'
+import { type MCPConfig, parseMCPConfig } from '../../core/mcp/config.ts'
 import { errorSummary } from '../../secrets/summary.ts'
 import { snakeToCamel } from '../../utils/normalize.ts'
 import { JOB_BUILTINS, KEYWORDS, NAMESPACE_COMMANDS, SHELL_NAMES } from '../lookup/constants.ts'
@@ -23,14 +26,14 @@ import * as z from 'zod'
 import { ABORT_JOIN_MS, abortable } from '../../utils/abort.ts'
 import { Activity } from '../../utils/activity.ts'
 import { SystemClock, type Clock } from '../../utils/clock.ts'
-import type { CLIInstall } from './types.ts'
+import type { CLIEntry, CLIInstall, MCPInstall } from './types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 
 /**
- * Installed CLIs, keyed by head word.
+ * Installed CLIs and MCP servers sharing one namespace and lifecycle.
  *
  * Fully separate from the mount registry: a CLI exists because it was
- * installed (YAML `clis:` section or registerCli), never because
+ * installed (YAML `tools:` section or registerCli), never because
  * storage was mounted. Install is fail-loud: a bad name, a colliding
  * name, or a config the spec's configModel rejects throws at install
  * time, so a workspace that loads has only valid entries.
@@ -46,8 +49,9 @@ import { compareCodePoints } from '../../utils/sort.ts'
  * per-deployment call rather than a property of the registry.
  */
 export class CLIRegistry {
-  private readonly installs = new Map<string, CLIInstall>()
-  private readonly retiring = new Map<CLIInstall, Promise<void>>()
+  private invoked?: CLIInstall
+  private readonly installs = new Map<string, CLIInstall | MCPInstall>()
+  private readonly retiring = new Map<CLIInstall | MCPInstall, Promise<void>>()
   private shutdown = new AbortController()
   private clocksBound = false
 
@@ -62,24 +66,53 @@ export class CLIRegistry {
   ) {}
 
   /**
-   * Refuse a head word no CLI may be installed under: not a single word,
-   * or one that collides with a shell builtin, a keyword or a general
-   * command. Mirrors Python's `CLIRegistry.check_name`.
+   * Check the shared namespace used by command policies.
    */
-  checkName(name: string): void {
+  checkName(name: string, kind = 'CLI'): void {
     if (name === '' || /\s/.test(name)) {
-      throw new Error(`CLI name '${name}' must be a single word`)
+      throw new Error(`${kind} name '${name}' must be a single word`)
     }
     if (SHELL_NAMES.has(name) || JOB_BUILTINS.has(name)) {
-      throw new Error(`CLI name '${name}' collides with a shell builtin`)
+      throw new Error(`${kind} name '${name}' collides with a shell builtin`)
     }
     // A reserved word never reaches dispatch (the parser consumes it), so
     // an install under one would be unreachable rather than wrong.
     if (KEYWORDS.has(name)) {
-      throw new Error(`CLI name '${name}' is a shell keyword`)
+      throw new Error(`${kind} name '${name}' is a shell keyword`)
     }
-    if (NAMESPACE_COMMANDS.has(name) || name in BUILTIN_SPECS) {
-      throw new Error(`CLI name '${name}' collides with a general command`)
+    if (NAMESPACE_COMMANDS.has(name) || Object.hasOwn(BUILTIN_SPECS, name)) {
+      throw new Error(`${kind} name '${name}' collides with a general command`)
+    }
+  }
+
+  /** Install prepared entries synchronously during setup or a live update. */
+  installEntries(entries: Readonly<Record<string, CLIEntry>>): void {
+    for (const [cliName, entry] of Object.entries(entries)) {
+      const [specOrKey, cliConfig, codeMode, mcp, shellEnabled] = entry
+      if (typeof specOrKey !== 'string' && 'tools' in specOrKey) {
+        this.installMcp(cliName, specOrKey, cliConfig ?? {}, codeMode, mcp)
+        continue
+      }
+      const cliSpec = typeof specOrKey === 'string' ? cliSpecFor(specOrKey) : specOrKey
+      this.install(cliName, cliSpec, cliConfig, codeMode, mcp, shellEnabled)
+    }
+  }
+
+  /** Apply the entire batch and check policies before yielding. */
+  async extend(entries: Readonly<Record<string, CLIEntry>>, changed: () => void): Promise<void> {
+    const before = new Set(this.installs.keys())
+    try {
+      this.installEntries(entries)
+      changed()
+    } catch (error) {
+      const failed = new CLIRegistry()
+      for (const [name, install] of this.installs) {
+        if (before.has(name)) continue
+        failed.installs.set(name, install)
+        this.installs.delete(name)
+      }
+      await failed.close()
+      throw error
     }
   }
 
@@ -89,24 +122,75 @@ export class CLIRegistry {
    * general command (a runtime capture of the same name is fine: the
    * policy steers per line).
    */
-  install(name: string, spec: CLI, config: Record<string, unknown> | null = null): CLIInstall {
-    if (this.installs.has(name)) {
-      throw new Error(`CLI name '${name}' is already installed`)
-    }
-    this.checkName(name)
+  install(
+    name: string,
+    spec: CLI,
+    config: Record<string, unknown> | null = null,
+    codeMode = spec.program === null,
+    mcp = false,
+    shellEnabled = true,
+  ): CLIInstall {
+    this.checkInstall(name, codeMode, mcp, false)
+    if (typeof shellEnabled !== 'boolean') throw new Error(`CLI '${name}': shell must be a boolean`)
     const validated = this.validateConfig(name, spec, config)
-    const accessor = spec.accessor(validated)
-    accessor.join?.([...this.peers(), ...[...this.installs.values()].map((i) => i.accessor)])
     const install: CLIInstall = {
       name,
       cli: spec,
       config: validated,
-      accessor,
+      accessor: spec.accessor(validated),
+      shellEnabled,
       activity: new Activity(),
+      codeMode,
+      mcp,
     }
-    if (this.clocksBound) accessor.bindClock?.(this.clock, install)
-    this.installs.set(name, install)
+    this.register(install)
     return install
+  }
+
+  /** Register a server without adding a command to the shell. */
+  installMcp(
+    name: string,
+    source: MCPSource,
+    config: MCPConfig | Record<string, unknown> | null,
+    codeMode = true,
+    mcp = true,
+  ): MCPInstall {
+    this.checkInstall(name, codeMode, mcp, true)
+    let validated: MCPConfig
+    try {
+      validated = parseMCPConfig(config ?? {})
+    } catch (error) {
+      if (error instanceof z.ZodError)
+        throw new Error(`MCP server '${name}': ${errorSummary(error)}`)
+      throw error
+    }
+    const install: MCPInstall = {
+      name,
+      source,
+      config: validated,
+      accessor: new MCPAccessor(validated),
+      activity: new Activity(),
+      codeMode,
+      mcp,
+    }
+    this.register(install)
+    return install
+  }
+
+  private checkInstall(name: string, codeMode: boolean, mcp: boolean, native: boolean): void {
+    const kind = native ? 'MCP server' : 'CLI'
+    if (this.installs.has(name)) throw new Error(`${kind} name '${name}' is already installed`)
+    this.checkName(name, kind)
+    if (typeof codeMode !== 'boolean')
+      throw new Error(`${kind} '${name}': codeMode must be a boolean`)
+    if (typeof mcp !== 'boolean') throw new Error(`${kind} '${name}': mcp must be a boolean`)
+  }
+
+  private register(install: CLIInstall | MCPInstall): void {
+    const { accessor } = install
+    accessor.join?.([...this.peers(), ...[...this.installs.values()].map((i) => i.accessor)])
+    if (this.clocksBound) accessor.bindClock?.(this.clock, install)
+    this.installs.set(install.name, install)
   }
 
   private validateConfig(name: string, spec: CLI, config: Record<string, unknown> | null): unknown {
@@ -263,7 +347,7 @@ export class CLIRegistry {
   }
 
   /** Keep `closing` in `retiring` until it settles, so `close` waits for it. */
-  private track(install: CLIInstall, closing: Promise<void>): Promise<void> {
+  private track(install: CLIInstall | MCPInstall, closing: Promise<void>): Promise<void> {
     const tracked = closing.finally(() => {
       this.retiring.delete(install)
     })
@@ -271,23 +355,49 @@ export class CLIRegistry {
     return tracked
   }
 
+  /** Resolve one otherwise hidden install in a tool's literal command. */
+  forCall(install: CLIInstall): CLIRegistry {
+    const view = Object.create(this) as CLIRegistry
+    view.invoked = install
+    return view
+  }
+
   /** Look up an installation by head word. */
   get(name: string): CLIInstall | null {
-    return this.installs.get(name) ?? null
+    const install = this.installs.get(name)
+    return install !== undefined &&
+      'cli' in install &&
+      (install.shellEnabled !== false || install === this.invoked)
+      ? install
+      : null
+  }
+
+  /** Look up a command or a native server without copying the catalog. */
+  registration(name: string): CLIInstall | MCPInstall | undefined {
+    return this.installs.get(name)
+  }
+
+  /** Snapshot of all installed CLIs and MCP servers. */
+  registrations(): Map<string, CLIInstall | MCPInstall> {
+    return new Map(this.installs)
   }
 
   /** Snapshot of the installed CLIs keyed by head word. */
   items(): Map<string, CLIInstall> {
-    return new Map(this.installs)
+    const result = new Map<string, CLIInstall>()
+    for (const [name, install] of this.installs) {
+      if ('cli' in install && install.shellEnabled !== false) result.set(name, install)
+    }
+    return result
   }
 
   /** The installed head words. */
   names(): ReadonlySet<string> {
-    return new Set(this.installs.keys())
+    return new Set(this.items().keys())
   }
 }
 
-async function retire(install: CLIInstall, shutdown: AbortSignal): Promise<void> {
+async function retire(install: CLIInstall | MCPInstall, shutdown: AbortSignal): Promise<void> {
   try {
     try {
       await abortable(install.activity.wait(), shutdown)
@@ -302,7 +412,7 @@ async function retire(install: CLIInstall, shutdown: AbortSignal): Promise<void>
   }
 }
 
-async function closeAfterGrace(install: CLIInstall): Promise<void> {
+async function closeAfterGrace(install: CLIInstall | MCPInstall): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     await Promise.race([

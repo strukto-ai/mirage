@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+from collections.abc import Sequence
 from typing import Any
 
 import pytest
@@ -20,6 +21,7 @@ from agents.items import ModelResponse, TResponseInputItem
 from agents.models.interface import Model
 from agents.usage import Usage
 from openai.types.responses import (
+    ResponseCustomToolCall,
     ResponseFunctionToolCall,
     ResponseOutputMessage,
     ResponseOutputText,
@@ -33,11 +35,13 @@ class ScriptedModel(Model):
     sandbox returned from ``result.final_output``.
 
     Args:
-        calls (list[tuple[str, dict[str, Any]]]): Tool name and
-            arguments per turn.
+        calls (Sequence[tuple[str, dict[str, Any] | str]]): Tool name
+            and JSON arguments or raw custom tool input per turn.
     """
 
-    def __init__(self, calls: list[tuple[str, dict[str, Any]]]) -> None:
+    def __init__(
+        self, calls: Sequence[tuple[str, dict[str, Any] | str]]
+    ) -> None:
         self.calls = list(calls)
         self.instructions: list[str | None] = []
 
@@ -52,14 +56,23 @@ class ScriptedModel(Model):
         turn = len(self.instructions)
         if self.calls:
             name, arguments = self.calls.pop(0)
-            item: Any = ResponseFunctionToolCall(
-                type="function_call",
-                call_id=f"call-{turn}",
-                id=f"fc-{turn}",
-                name=name,
-                arguments=json.dumps(arguments),
-                status="completed",
-            )
+            if isinstance(arguments, str):
+                item: Any = ResponseCustomToolCall(
+                    type="custom_tool_call",
+                    call_id=f"call-{turn}",
+                    id=f"ctc-{turn}",
+                    name=name,
+                    input=arguments,
+                )
+            else:
+                item = ResponseFunctionToolCall(
+                    type="function_call",
+                    call_id=f"call-{turn}",
+                    id=f"fc-{turn}",
+                    name=name,
+                    arguments=json.dumps(arguments),
+                    status="completed",
+                )
         else:
             item = ResponseOutputMessage(
                 id=f"msg-{turn}",
@@ -84,9 +97,9 @@ def last_output(items: str | list[TResponseInputItem]) -> str:
     if isinstance(items, str):
         return ""
     for item in reversed(items):
-        if (
-            isinstance(item, dict)
-            and item.get("type") == "function_call_output"
+        if isinstance(item, dict) and item.get("type") in (
+            "function_call_output",
+            "custom_tool_call_output",
         ):
             return str(item.get("output"))
     return ""

@@ -42,6 +42,7 @@ class StateKey(StrEnum):
     MAX_BODY_BYTES = "max_body_bytes"
     NETWORK = "network"
     SYSTEM_TIME = "system_time"
+    CODE_MODE = "code_mode"
 
 
 class MountKey(StrEnum):
@@ -106,22 +107,30 @@ class FingerprintKey(StrEnum):
 
 class CLIKey(StrEnum):
     NAME = "name"
+    CODE_MODE = "code_mode"
+    MCP_ENABLED = "mcp_enabled"
+    SHELL_ENABLED = "shell_enabled"
+    MCP_ONLY = "mcp_only"
     SPEC = "spec"
     CONFIG = "config"
     SCRIPT = "script"
+    PROGRAM = "program"
     MACHINE = "machine"
     RUNTIME = "runtime"
     MCP = "mcp"
     OPENAPI = "openapi"
+    FUNCTIONS = "functions"
 
 
 class MCPKey(StrEnum):
+    SERVER = "server"
     TITLE = "title"
     TOOLS = "tools"
     NAME = "name"
     DESCRIPTION = "description"
     INPUT_SCHEMA = "input_schema"
     ANNOTATIONS = "annotations"
+    DEFINITION = "definition"
     FLAGS = "flags"
 
 

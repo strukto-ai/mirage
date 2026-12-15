@@ -33,9 +33,9 @@ async def build_options(
 ) -> ClaudeAgentOptions:
     """Build ClaudeAgentOptions backed by a Mirage Workspace.
 
-    Disables all built-in file tools and registers Mirage tools
-    (shell, read, write, edit, ls, grep, glob) as the agent's
-    only file access layer.
+    Disables the built-in file tools. The session's profile determines
+    which Mirage tools the agent sees, including ``code_execute`` when
+    the session can run sandboxed programs.
 
     Args:
         workspace (Workspace): The workspace to serve.
@@ -45,6 +45,7 @@ async def build_options(
     Returns:
         ClaudeAgentOptions: Ready to pass to claude_agent_sdk.query().
     """
+    await workspace.ensure_sessions_loaded()
     server = MirageServer(workspace, session_id=session_id)
     return ClaudeAgentOptions(
         mcp_servers={"mirage": server},

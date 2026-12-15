@@ -200,9 +200,9 @@ async def test_a_cli_config_reads_a_pointer_too():
         {
             "mode": "READ",
             "mounts": {},
-            "clis": {
+            "tools": {
                 "demo": {
-                    "cli": "git",
+                    "source": {"cli": "git"},
                     "machine": "in_process",
                     "config": {"token": BOT.model_dump(by_alias=True)},
                 }
@@ -214,7 +214,7 @@ async def test_a_cli_config_reads_a_pointer_too():
         env={},
     )
     out = await resolve_secrets(cfg)
-    assert out.clis["demo"].config["token"] == "xoxb-SLACK_BOT_TOKEN"
+    assert out.tools["demo"].config["token"] == "xoxb-SLACK_BOT_TOKEN"
     assert CALLS == [("cli", "op://mirage/SLACK_BOT_TOKEN")]
 
 

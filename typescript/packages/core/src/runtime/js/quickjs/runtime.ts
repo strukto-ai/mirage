@@ -17,6 +17,9 @@ import { CommandTimeoutError } from '../../../errors/types.ts'
 import { memoryRoom } from '../../../io/memory.ts'
 import { HomeConfig, resolveHome, type ConfigFields, type RuntimeOptions } from '../../config.ts'
 import { RuntimeFiles } from '../../files.ts'
+import { CODE_MODE_RUNTIME, type CodeModeMixin } from '../../mixin.ts'
+import { StoredValues } from '../../stored.ts'
+import { CODE_MODE } from '../../constants.ts'
 import type { OutputFn, Program, RunResult } from '../../types.ts'
 import { mergeSignals } from '../../../utils/abort.ts'
 import { concat } from '../../../utils/bytes.ts'
@@ -25,7 +28,8 @@ import { loadWasm } from '../../wasm/loader.ts'
 import { WasmView } from '../../wasm/view.ts'
 import { JsRuntime } from '../base.ts'
 import { QuickJsUnavailableError } from './errors.ts'
-import { cwdPreamble } from './execution.ts'
+import { cwdPreamble, printedSource } from './execution.ts'
+import { FunctionCalls, functionsPreamble } from './functions.ts'
 import { nodePreamble } from './node.ts'
 
 export const QUICKJS_HOME_ENV = 'MIRAGE_QUICKJS_HOME'
@@ -59,7 +63,8 @@ const DEC = new TextDecoder()
  * config `home` or the MIRAGE_QUICKJS_HOME environment variable, a
  * directory on Node and a URL on a page. Mirrors Python's `QuickJsRuntime`.
  */
-export class QuickJsRuntime extends JsRuntime<WasmExecution> {
+export class QuickJsRuntime extends JsRuntime<WasmExecution> implements CodeModeMixin {
+  readonly [CODE_MODE_RUNTIME] = 'quickjs' as const
   static override readonly configFields: ConfigFields = HomeConfig
   readonly name = 'quickjs'
   // The engine is a WASI guest whose `std.open`/`os.readdir` wait on the
@@ -148,10 +153,14 @@ export class QuickJsRuntime extends JsRuntime<WasmExecution> {
     // controls strict mode and its errors name its own lines and columns;
     // modules are already strict.
     if (module && source.startsWith('#!')) source = `//${source.slice(2)}`
-    if (!module) {
+    if (ctx.flags.print === true) source = printedSource(source)
+    else if (!module) {
       source = `std.evalScript(${JSON.stringify(source)}, { backtrace_barrier: true });`
     }
     const script = program.scriptPath?.virtual ?? null
+    const functions = ctx.runtime?.functions ?? {}
+    const stored = ctx.runtime?.stored ?? new StoredValues()
+    source = functionsPreamble(Object.keys(functions), ctx.runtime?.codeMode ?? CODE_MODE) + source
     source =
       nodePreamble(['node', ...(script !== null ? [script] : []), ...program.args], script) + source
     if (cwd.virtual !== '/') source = cwdPreamble(cwd) + source
@@ -171,6 +180,8 @@ export class QuickJsRuntime extends JsRuntime<WasmExecution> {
         : undefined
     const stop = mergeSignals(ctx.signal, deadline)
     const files = RuntimeFiles.of(ctx, this.binding)
+    const room = memoryRoom()
+    const calls = new FunctionCalls(functions, stored, ctx.runtime?.catalog, room)
     try {
       const exitCode = await engine.run(
         argv,
@@ -180,7 +191,8 @@ export class QuickJsRuntime extends JsRuntime<WasmExecution> {
         output,
         errors,
         stop,
-        memoryRoom(),
+        room,
+        (request) => calls.answer(request),
       )
       return { exitCode }
     } catch (err) {
@@ -192,6 +204,8 @@ export class QuickJsRuntime extends JsRuntime<WasmExecution> {
       if (deadline?.aborted === true && ctx.timeoutSeconds !== undefined)
         throw new CommandTimeoutError(this.name, ctx.timeoutSeconds)
       throw err
+    } finally {
+      await calls.close()
     }
   }
 }

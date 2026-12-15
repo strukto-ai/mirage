@@ -147,6 +147,7 @@ function mcpServer(fake: FakeMCP, tools: Tool[]): McpServer {
       throw new ProtocolError(ProtocolErrorCode.InvalidParams, `no tool ${name}`)
     }
     fake.started.push(name)
+    if (name === 'echo_structured') return { content: [], structuredContent: args }
     if (name === 'list_items') return text('apple\nbanana')
     if (name === 'add_item') return text(`added ${String(args.name)}`)
     if (name === 'fail_always') {

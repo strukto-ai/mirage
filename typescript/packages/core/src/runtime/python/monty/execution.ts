@@ -51,8 +51,8 @@ const ENC = new TextEncoder()
 interface RunInterruption {
   promise: Promise<typeof INTERRUPTED>
   timedOut: { value: boolean }
-  // Aborted when the run is stopped, deadline or kill alike.
-  signal: AbortSignal
+  // Guest calls end with the feed, whether it returns or is interrupted.
+  stop: AbortController
   dispose: () => void
 }
 
@@ -235,7 +235,7 @@ export class MontyExecution {
    * @param files the run's file adapter; null outside a workspace.
    * @param output receives stdout as it is printed.
    * @param errors the same for stderr, a traceback or crash note last.
-   * @param externalLookup the host functions the program may call by name.
+   * @param externalLookup binds host functions to this run's stop signal.
    */
   async run(
     program: Program,
@@ -243,7 +243,9 @@ export class MontyExecution {
     files: RuntimeFiles | null,
     output: OutputFn,
     errors: OutputFn,
-    externalLookup: Readonly<Record<string, (...args: never[]) => unknown>> = {},
+    externalLookup?: (
+      signal: AbortSignal,
+    ) => Readonly<Record<string, (...args: never[]) => unknown>>,
   ): Promise<RunResult> {
     // Monty executes on its own worker process, so the event loop stays
     // live to observe the limit deadline and the kill signal; a trip
@@ -296,23 +298,28 @@ export class MontyExecution {
         // still stops a run whose reader holds its last writes back. The
         // kill ends the worker, not a host callback still at work (a scan
         // lists directory after directory), so the file calls stop too.
-        const guestFiles = files?.withSignal(interruption.signal) ?? null
+        const { stop } = interruption
+        const guestFiles = files?.withSignal(stop.signal) ?? null
         const run = this.feedOne(
           session,
           program,
           ctx,
           guestFiles,
           prints,
-          externalLookup,
+          externalLookup?.(stop.signal) ?? {},
           binds,
-        ).then(async (outcome): Promise<[number, string] | null> => {
-          // The run ends as a program out of memory does, whatever stopping
-          // its worker made of the feed, and the write its sink still holds
-          // is not waited for.
-          if (prints.exhausted !== null) return [1, `MemoryError: ${prints.exhausted.message}\n`]
-          await prints.end()
-          return outcome
-        })
+        )
+          .finally(() => {
+            stop.abort()
+          })
+          .then(async (outcome): Promise<[number, string] | null> => {
+            // The run ends as a program out of memory does, whatever stopping
+            // its worker made of the feed, and the write its sink still holds
+            // is not waited for.
+            if (prints.exhausted !== null) return [1, `MemoryError: ${prints.exhausted.message}\n`]
+            await prints.end()
+            return outcome
+          })
         const winner = await Promise.race([run, interruption.promise])
         if (winner === null) {
           due?.fire()
@@ -403,7 +410,7 @@ export class MontyExecution {
     return {
       promise,
       timedOut,
-      signal: stop.signal,
+      stop,
       dispose: () => {
         if (timer !== null) clearTimeout(timer)
         if (removeAbort !== null) removeAbort()

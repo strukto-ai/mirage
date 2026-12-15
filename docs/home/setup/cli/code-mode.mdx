@@ -1,0 +1,253 @@
+---
+title: "Code Mode"
+sidebarTitle: "Code Mode"
+description: "Run Python or JavaScript that calls workspace tools, filters results and saves values across turns."
+icon: terminal
+---
+
+An agent can call a tool directly or write a short program that calls
+several tools and returns just the answer. Both paths use the same
+[workspace registration](/home/configuration/workspace#tools).
+
+## Try it
+
+Ask [DeepWiki](https://docs.devin.ai/work-with-devin/deepwiki-mcp) for
+a public repository’s outline and print the first five lines. You need
+internet access and no API key.
+
+Save this as `workspace.yaml`. [Monty](/home/setup/runtime/monty)
+runs the Python program, and Mirage discovers DeepWiki’s tools for you.
+
+```yaml workspace.yaml
+mounts: {}
+mode: exec
+machines:
+  py: {provider: in_process, runtime: monty}
+tools:
+  deepwiki:
+    source: {mcp: https://mcp.deepwiki.com/mcp}
+```
+
+```bash
+pip install 'mirage-ai[monty]'
+mirage workspace create workspace.yaml -w demo
+mirage workspace tools code_execute -w demo <<'PY'
+reply = await read_wiki_structure(repoName="openai/openai-agents-python")
+body = reply["content"][0]["text"]
+if reply["isError"]:
+    raise RuntimeError(body)
+print("\n".join(body.splitlines()[:5]))
+PY
+```
+
+To try parallel calls offline, open the
+[weather notebook](https://github.com/strukto-ai/mirage/blob/main/examples/tools/code_mode.ipynb)
+and set `USE_DEEPWIKI = False`. The [Python and TypeScript examples](/home/examples/code-mode)
+compare individual calls and Code Mode.
+
+If your workspace already has a runtime, add DeepWiki with
+[`mirage workspace register-tools`](/home/access/cli#register-tools).
+
+## The code_execute tool
+
+Configure an [MCP client](/home/access/mcp) to launch `mirage mcp -w demo`.
+The agent gets `code_execute` alongside DeepWiki’s individual tools and
+the workspace tools its [session profile](/home/configuration/session) allows.
+With one runtime, the agent sends just `code`.
+
+```json
+{"code": "print(6 * 7)"}
+```
+
+To hide DeepWiki’s individual MCP tools while keeping them in programs,
+add `expose: {mcp: false}` under `tools.deepwiki` before creating the workspace.
+To add a shell command, use `expose: {cli: wiki}`. You can combine both
+settings under `expose`.
+
+## Find tools inside a program
+
+Search for a keyword to see the names and arguments your session can use.
+
+<CodeGroup>
+```python Python · Monty
+matches = await tool_search(query="wiki")
+for tool in matches["tools"]:
+    print(tool["name"], tool["inputSchema"])
+```
+```typescript TypeScript · QuickJS
+text(ALL_TOOLS.filter(t => t.name.includes("wiki")))
+```
+</CodeGroup>
+
+In the default Codex mode, QuickJS exposes the permitted catalog in
+`ALL_TOOLS` with TypeScript declarations. Use `tools[match.name](args)`
+to call a result by name. For ranked matches, call
+`await tools.tool_search({ query: "wiki", limit: 3 })`.
+Both runtimes return up to eight search results by default.
+
+## Run JavaScript
+
+[Install QuickJS](/home/setup/runtime/quickjs#installation), set
+`MIRAGE_QUICKJS_HOME` to the directory containing `qjs-wasi.wasm` and
+replace the `machines` block in the example before creating the workspace.
+
+```yaml
+machines:
+  js: {provider: in_process, runtime: quickjs}
+```
+
+QuickJS runs plain JavaScript. The same DeepWiki call uses the server name
+in the tool identifier.
+
+```bash
+mirage workspace tools code_execute -w demo <<'JS'
+const reply = await tools.mcp__deepwiki__read_wiki_structure({
+  repoName: "openai/openai-agents-python"
+})
+const body = reply.content[0].text
+if (reply.isError) throw new Error(body)
+text(body.split("\n").slice(0, 5).join("\n"))
+JS
+```
+
+To offer both languages, keep both `py` and `js` under `machines`.
+Send `runtime` alongside `code`, or specify the runtime on the CLI with
+`mirage workspace tools code_execute quickjs -w demo`. Use `monty` for Python.
+
+<div id="use-your-own-agent-sdk" className="scroll-mt-32" />
+
+## Use your own agent harness
+
+Use `code_mode(ws)` or `codeMode(ws)` for the workspace’s default session.
+For a separate conversation, bind the tool to a named session.
+[Python](/python/access/in-app#register-tools) and
+[TypeScript](/typescript/access/in-app#register-tools) accept the same
+`tools` map as YAML. These examples run in an async function with
+[Monty](/home/setup/runtime/monty#installation) or
+[QuickJS](/home/setup/runtime/quickjs#installation) installed.
+
+<CodeGroup>
+```python Python
+from mirage import MountMode, Workspace, code_mode
+from mirage.runtime.python.monty import MontyRuntime
+
+ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+tools = {"deepwiki": {"source": {"mcp": "https://mcp.deepwiki.com/mcp"}}}
+await ws.register_tools(tools)
+session = await ws.session("research")
+tool = code_mode(session)
+
+result = await tool.execute({"code": 'print(await tool_search(query="wiki"))'})
+print(result.text)
+```
+```typescript TypeScript
+import { MountMode, Workspace, codeMode } from '@struktoai/mirage-node'
+
+const ws = new Workspace({}, {
+  mode: MountMode.EXEC,
+  machines: { js: { provider: 'in_process', runtime: 'quickjs' } },
+})
+const tools = { deepwiki: { source: { mcp: 'https://mcp.deepwiki.com/mcp' } } }
+await ws.registerTools(tools)
+const session = await ws.session('research')
+const tool = codeMode(session)
+
+const result = await tool.execute({ code: 'text(ALL_TOOLS.filter(t => t.name.includes("wiki")))' })
+console.log(result.content[0]?.text)
+```
+</CodeGroup>
+
+1. Give the model the tool’s `name`, `description` and JSON schema
+   (`input_schema` in Python, `inputSchema` in TypeScript).
+2. Pass the model’s arguments to `await tool.execute(args)` and return the
+   result to the model. Reuse the same session on later turns.
+3. Call `await ws.close()` when you finish using the workspace.
+
+To offer individual tools too, inspect `list(session.tools.mcp)` in Python
+or `[...session.tools.mcp.keys()]` in TypeScript. Each tool has the same
+fields and an async `execute` handler.
+
+Pin a runtime with `code_mode(session, "monty")` or
+`codeMode(session, 'quickjs')`. For OpenAI Agents, see the
+[Python](/python/agents/openai-agents#code-mode) and
+[TypeScript](/typescript/agents/openai-agents#code-mode) adapters.
+
+## What becomes a function
+
+[Register a source](/home/configuration/workspace#tools) under `tools`.
+MCP servers, virtual CLIs, OpenAPI operations, scripts and functions files
+appear in Code Mode by default. Set `expose.code_mode` to `false` to exclude
+one from programs and search. A program on a named machine needs
+`expose.code_mode` set to `true`.
+
+| Registration | Python | JavaScript in Codex mode |
+| --- | --- | --- |
+| [MCP server](/home/setup/cli/mcp) named `deepwiki` | `read_wiki_structure` | `tools.mcp__deepwiki__read_wiki_structure` |
+| [OpenAPI spec](/home/setup/cli/openapi) named `github` | `mcp__github__licenses_get` | `tools.mcp__github__licenses_get` |
+| [Functions file](/home/setup/cli/new#function-files) named `orders` | `mcp__orders__quote` | `tools.mcp__orders__quote` |
+| [CLI](/home/setup/clis) command `gh pr list` | `mcp__gh__pr_list` | `tools.mcp__gh__pr_list` |
+
+Native MCP calls preserve the server’s arguments. For a CLI, pass the
+long options as keys with underscores. A command with its own argument
+parser takes an `args` list. Use [discovery](#find-tools-inside-a-program)
+to check the exact spelling and schema.
+
+## What a call returns
+
+The top-level `code_mode` setting in `workspace.yaml` controls how a
+program reads results. Both modes run inside Mirage.
+
+| | `codex` (default) | `claude_code` |
+| --- | --- | --- |
+| Success | MCP `content`, optional `structuredContent` and `isError: false` | Structured value when available, otherwise text with JSON objects and arrays parsed |
+| Failure | `isError: true` with the error in `content` | Python raises `RuntimeError`. JavaScript throws `McpToolError`. |
+| JavaScript discovery | `ALL_TOOLS` or `tools.tool_search` with typed declarations | `tools.tool_search` with JSON schemas |
+| JavaScript calls | `tools.NAME({...})` | `tools.NAME({...})` or `NAME({...})` |
+| JavaScript output | `text(value)` prints, `exit()` stops early | The last expression and anything printed by `log(...)` |
+
+## Keep a value for a later program
+
+Each call starts with fresh variables. Use `store` in one program and
+`load` in the next. These examples print `25` in the second call.
+
+<CodeGroup>
+```python Python · Monty
+store("prices", [10, 15])
+```
+```typescript TypeScript · QuickJS
+store("prices", [10, 15])
+```
+</CodeGroup>
+
+<CodeGroup>
+```python Python · Monty
+print(sum(load("prices")))
+```
+```typescript TypeScript · QuickJS
+text(load("prices").reduce((a, b) => a + b, 0))
+```
+</CodeGroup>
+
+Mirage keeps JSON copies in the **host process’s memory**, scoped to one
+Mirage session. Python and JavaScript share that store, including in the
+default session. Closing the session, restarting the host or restoring a
+snapshot clears it. Code running in a client’s own runtime uses separate
+state.
+
+`load` returns a fresh copy, or `None` in Python and `undefined` in
+JavaScript for a missing key. The combined keys and values have a
+`max_env` budget of 2 MiB by default. Store only values you can safely
+include in program source or output.
+
+## Limits
+
+- [Profiles](/home/configuration/session), [policies](/home/policy/overview)
+  and [limits](/home/limits) apply when the program calls a tool. Only tools
+  registered in Mirage are available to the program.
+- Use `asyncio.gather` or `Promise.all` for independent calls. QuickJS runs
+  up to 32 calls at once. Pending replies share the `max_memory` budget.
+- `code_execute` returns when the program finishes. To show progress between
+  batches, send separate programs and save intermediate results with `store`.
+- Programs require execute permission. Cloudflare Workers support Monty only.
+- Snapshots omit the runtime. To use Code Mode after restoring a workspace,
+  [supply its machines again](/home/configuration/workspace#restore-tools).

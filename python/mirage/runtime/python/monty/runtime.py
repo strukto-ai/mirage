@@ -14,15 +14,20 @@
 from __future__ import annotations
 
 import asyncio
+import functools
+import json
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, ClassVar
 
 from mirage.commands.config import Context
 from mirage.concurrency.limiter import settle
+from mirage.core.render.json import ecma_json_text
 from mirage.execution.types import MachineName
 from mirage.runtime.config import RuntimeConfig, memory_limit
 from mirage.runtime.constants import REMOTE
+from mirage.runtime.errors import FunctionError
 from mirage.runtime.files import RuntimeFiles
+from mirage.runtime.mixin import CodeModeMixin
 from mirage.runtime.python.base import PythonRuntime
 from mirage.runtime.python.flags import unhonored_notice
 from mirage.runtime.python.monty.config import MontyConfig, remote_url
@@ -30,15 +35,54 @@ from mirage.runtime.python.monty.execution import MontyExecution
 from mirage.runtime.python.monty.fs import MontyFs
 from mirage.runtime.python.monty.loader import load_monty_module
 from mirage.runtime.types import (
+    CommandRuntime,
     FilesystemOperation,
+    FunctionCall,
     OutputFn,
     Program,
     RunResult,
     RuntimeReach,
 )
+from mirage.types import JsonValue
 
 
-class MontyRuntime(PythonRuntime[MontyExecution]):
+async def called(
+    call: FunctionCall, /, *given: JsonValue, **named: JsonValue
+) -> JsonValue:
+    """One function call a program makes, as Python spells it: its
+    arguments as one dict, as keywords, or both, a keyword winning. The
+    function gets them as JSON reads them back, a tuple as a list and
+    ``2.0`` as ``2``, as the TypeScript host hands them. An argument JSON
+    cannot hold as it is, such as a set, a key that is not a string or a
+    number that is not finite, raises ``TypeError``, and a call that
+    fails raises ``RuntimeError``, the builtin Monty hands on with its
+    message. ``call`` is positional-only, so a function may take an
+    argument named ``call``.
+
+    Args:
+        call (FunctionCall): the function.
+        *given (JsonValue): at most one dict of arguments.
+        **named (JsonValue): arguments by name.
+    """
+    if len(given) > 1 or not all(isinstance(one, dict) for one in given):
+        raise TypeError("takes one dict of arguments, or keywords")
+    arguments: dict[str, JsonValue] = {}
+    for one in given:
+        assert isinstance(one, dict)
+        arguments.update(one)
+    arguments.update(named)
+    try:
+        text = ecma_json_text(arguments)
+    except (TypeError, ValueError):
+        raise TypeError("the value is not JSON serializable") from None
+    sent: dict[str, JsonValue] = json.loads(text)
+    try:
+        return await call(sent)
+    except FunctionError as error:
+        raise RuntimeError(str(error)) from error
+
+
+class MontyRuntime(PythonRuntime[MontyExecution], CodeModeMixin):
     """Run Python code on the Monty sandboxed interpreter.
 
     Code executes in Monty's Rust interpreter, inside a pooled worker
@@ -154,6 +198,29 @@ class MontyRuntime(PythonRuntime[MontyExecution]):
         nested = ctx.processes is not None and ctx.processes.depth > 0
         execution = self._execution() if nested else engine
         files = RuntimeFiles.of(ctx, self._binding)
+        placement = ctx.runtime or CommandRuntime()
+        pending: set[asyncio.Task[Any]] = set()
+        ended = False
+
+        async def invoke(
+            call: FunctionCall, /, *given: JsonValue, **named: JsonValue
+        ) -> JsonValue:
+            if ended:
+                raise asyncio.CancelledError
+            task = asyncio.current_task()
+            assert task is not None
+            pending.add(task)
+            try:
+                return await called(call, *given, **named)
+            finally:
+                pending.discard(task)
+
+        def stop_functions() -> None:
+            nonlocal ended
+            ended = True
+            for task in pending:
+                task.cancel()
+
         try:
             return await execution.run(
                 program,
@@ -161,12 +228,23 @@ class MontyRuntime(PythonRuntime[MontyExecution]):
                 MontyFs(files, ctx.env or {}),
                 output,
                 errors,
-                self.external_lookup,
+                {
+                    **{
+                        name: functools.partial(invoke, call)
+                        for name, call in placement.functions.items()
+                    },
+                    "store": placement.stored.store,
+                    "load": placement.stored.load,
+                    **self.external_lookup,
+                },
+                stop_functions=stop_functions,
             )
         except asyncio.CancelledError:
             if files is not None:
                 await settle(asyncio.create_task(files.abort()))
             raise
         finally:
+            if pending:
+                await settle(asyncio.gather(*pending, return_exceptions=True))
             if execution is not engine:
                 await execution.close()

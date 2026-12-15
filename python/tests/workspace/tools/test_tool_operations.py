@@ -2,22 +2,39 @@ import errno
 
 import pytest
 
-from mirage import RAMVFS, Deny, MountMode, Policy, Session, Workspace
+from mirage import (
+    RAMVFS,
+    Deny,
+    MountMode,
+    Policy,
+    Session,
+    Workspace,
+    code_mode,
+    functions_cli,
+)
 from mirage.context.session_context import (
     reset_caller,
     set_current_session,
 )
-from mirage.policy import VfsContext
+from mirage.machine.handle import MachineHandle
+from mirage.policy import Route, VfsContext
 from mirage.policy.builtin.output_cap import ALL_COMMANDS
+from mirage.runtime.python.local.runtime import LocalRuntime
+from mirage.runtime.python.monty import MontyRuntime
+from mirage.runtime.types import RunResult
 from mirage.types import Limit, PathSpec
 from mirage.vfs.disk import DiskVFS
 from mirage.workspace.files import Files
 from mirage.workspace.store.ram import RAMWorkspaceStateStore
+from mirage.workspace.tools.constants import TOOL_NAMES
 from mirage.workspace.tools.tool_operations import (
-    TOOL_NAMES,
     ToolResult,
     number_lines,
 )
+
+# The tools a workspace with no machine offers: every one but
+# code_execute, which needs a sandbox to run a program on.
+FILE_TOOLS = TOOL_NAMES[:-1]
 
 
 @pytest.fixture
@@ -260,8 +277,7 @@ async def test_an_edit_list_with_one_bad_edit_writes_none(ops, workspace):
         [("/one.txt", "alpha", "gamma", False), ("/two.txt", "x", "y", False)]
     )
     assert twice == ToolResult(
-        "Error: edit 2 (/two.txt): string appears 2 times. "
-        "Pass replace_all=true",
+        "Error: edit 2 (/two.txt): string appears 2 times. Pass replace_all=true",
         True,
     )
     gone = await ops.batch_edit(
@@ -650,7 +666,7 @@ async def test_a_stored_session_serves_the_first_call():
 @pytest.mark.parametrize(
     "profile,mode,names",
     [
-        (None, MountMode.WRITE, TOOL_NAMES),
+        (None, MountMode.WRITE, FILE_TOOLS),
         (None, MountMode.READ, ("shell", "read", "ls", "grep", "glob")),
         (
             {"commands": {"*": "deny", "cat": "allow"}},
@@ -675,7 +691,7 @@ async def test_a_stored_session_serves_the_first_call():
         (
             {"mounts": {"/": "read"}, "paths": {"show": {"/out": "rw"}}},
             MountMode.WRITE,
-            TOOL_NAMES,
+            FILE_TOOLS,
         ),
     ],
 )
@@ -753,5 +769,283 @@ async def test_a_tool_call_on_a_staged_mount_lands_as_one_unit():
         edited = await ws.tools.edit("/d/a.txt", "a", "z")
         assert not edited.is_error, edited.text
         assert await ws.vfs.read("/d/a.txt") == b"z"
+    finally:
+        await ws.close()
+
+
+# code_execute runs a program, so it is offered where a sandbox runs one
+# and the profile lets the session run that sandbox's command.
+@pytest.mark.parametrize(
+    "profile,offered",
+    [
+        (None, True),
+        (
+            {"commands": {"python3": {"decision": "deny", "reason": "no"}}},
+            False,
+        ),
+        ({"commands": {"*": "deny"}}, False),
+        ({"commands": {"node": {"decision": "deny", "reason": "no"}}}, True),
+    ],
+)
+def test_code_execute_is_offered_where_a_program_can_run(profile, offered):
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    if profile is not None:
+        ws.create_session("agent", profile=profile)
+    session = Session(ws, "agent" if profile is not None else None)
+    assert ws.code_runtimes() == ("monty",)
+    assert ("code_execute" in session.tools.names()) is offered
+    assert (session.tools.code_tool() is not None) is offered
+    assert session.tools.code_tool("quickjs") is None
+
+
+def test_code_execute_is_not_offered_where_python3_cannot_call_functions():
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[LocalRuntime()]
+    )
+    assert ws.code_runtimes() == ()
+    assert "code_execute" not in ws.tools.names()
+
+
+@pytest.mark.asyncio
+async def test_code_mode_binds_a_workspace_or_one_session() -> None:
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    try:
+        default = code_mode(ws)
+        assert default.name == "code_execute"
+        assert default.input_schema["required"] == ["code"]
+        await default.execute({"code": "store('n', 42)"})
+        read = {"code": "print(load('n'))"}
+        assert (await code_mode(ws, "monty").execute(read)).text == "42\n"
+        other = code_mode(await ws.session("other"))
+        assert (await other.execute(read)).text == "None\n"
+        with pytest.raises(ValueError, match="code_execute is unavailable"):
+            code_mode(ws, "quickjs")
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_sdk_code_tool_describes_and_runs_only_the_sessions_commands():
+    ws = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines=[MontyRuntime()],
+        code_mode="claude_code",
+    )
+    try:
+        ws.register_cli(
+            "orders",
+            functions_cli('''
+def quote(weight: int):
+    """Price a shipment."""
+    return {"price": weight * 5}
+
+def cancel():
+    """Cancel a shipment."""
+    return "cancelled"
+'''),
+        )
+        session = await ws.session(
+            "agent", profile={"commands": {"orders": {"cancel": "deny"}}}
+        )
+        code = session.tools.code_tool()
+        assert code is not None
+        assert code.name == "code_execute"
+        assert code.input_schema["required"] == ["code"]
+        assert "mcp__orders__quote" in code.description
+        assert "mcp__orders__cancel" not in code.description
+        assert "await tool_search(" in code.description
+        searched = await code.execute(
+            {
+                "code": """
+rows = (await tool_search(query="shipment"))["tools"]
+print(len(rows), rows[0]["name"], rows[0]["inputSchema"]["required"])
+print((await tool_search(query="cancel"))["tools"])
+print((await tool_search(query="WEIGHT", limit=1))["tools"][0]["name"])
+for args in [
+    {"query": 1}, {"query": "", "limit": True},
+    {"query": "", "limit": 21}, {"query": "", "extra": True},
+]:
+    try:
+        await tool_search(args)
+    except RuntimeError as error:
+        print(str(error).split(":")[0])
+"""
+            }
+        )
+        assert (
+            searched.text
+            == """
+1 mcp__orders__quote ['weight']
+[]
+mcp__orders__quote
+tool_search
+tool_search
+tool_search
+tool_search
+""".lstrip()
+        )
+        assert "JavaScript" not in code.description
+        assert (await code.execute({})).is_error
+        assert (
+            await code.execute({"code": "print(2)", "runtime": "quickjs"})
+        ).is_error
+        program = (
+            "store('price', (await mcp__orders__quote(weight=3))['price'])"
+        )
+        assert not (await code.execute({"code": program})).is_error
+        read = {"code": "print(load('price'))"}
+        assert (await session.tools.call("code_execute", read)).text == "15\n"
+        assert (await ws.tools.call("code_execute", read)).text == "None\n"
+        await session.shell("python3() { echo replaced; }")
+        assert (await code.execute({"code": "print(2)"})).is_error
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_code_execute_runs_a_python_program_as_the_line_an_agent_types():
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    try:
+        code = "print('a b', 1 + 1)\nopen('/out.txt', 'w').write(\"x'y\")\n"
+        said = await ws.tools.call(
+            "code_execute", {"runtime": "monty", "code": code}
+        )
+        assert (said.text, said.is_error) == ("a b 2\n", False)
+        assert await ws.vfs.read("/out.txt") == b"x'y"
+        failed = await ws.tools.call(
+            "code_execute", {"runtime": "monty", "code": "1 / 0"}
+        )
+        assert failed.is_error
+        assert "ZeroDivisionError" in failed.text
+        history = await (await ws.shell("history")).stdout_str()
+        assert "python3 -c '1 / 0'" in history
+    finally:
+        await ws.close()
+
+
+class _Box(MachineHandle):
+    provider = "box"
+
+    async def connect(self) -> None:
+        return None
+
+    async def _exec_argv(self, argv, stdin, env, cwd, output, errors):
+        await output(f"{self.name}\n".encode())
+        return RunResult(exit_code=0)
+
+
+class _OnBox(Policy):
+    def pre_execute(self, ctx):
+        return Route(machine="box")
+
+
+@pytest.mark.asyncio
+async def test_a_route_policy_does_not_move_a_program_off_its_sandbox():
+    ws = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines={
+            "py": MontyRuntime(),
+            "box": _Box("box", {"captures": ["python3"]}),
+        },
+        policies=[_OnBox()],
+    )
+    try:
+        assert ws.code_machine("monty") == "py"
+        assert (await ws.shell("python3 -c 'print(1)'")).stdout == b"box\n"
+        said = await ws.tools.code_execute(
+            "monty", "store('k', 1)\nprint('py')"
+        )
+        assert (said.text, said.is_error) == ("py\n", False)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_stored_value_reaches_a_later_program_of_the_same_session():
+    ws = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines=[MontyRuntime()],
+        max_env=4096,
+    )
+    ws.create_session("other")
+    other = Session(ws, "other")
+    try:
+        kept = await ws.tools.code_execute(
+            "monty", "store('rows', [{'id': 1}, {'id': 2}])"
+        )
+        assert (kept.text, kept.is_error) == ("", False)
+        read = "print(load('rows'), load('none'))"
+        said = await ws.tools.code_execute("monty", read)
+        assert said.text == "[{'id': 1}, {'id': 2}] None\n"
+        elsewhere = await other.tools.code_execute("monty", read)
+        assert elsewhere.text == "None None\n"
+        for value in ("print", "{(1, 2): 'a'}"):
+            refused = await ws.tools.code_execute(
+                "monty", f"store('f', {value})"
+            )
+            assert refused.is_error
+            assert (
+                "Only plain serializable objects can be stored" in refused.text
+            )
+        big = (
+            "try:\n    store('big', 'x' * 5000)\n"
+            "except ValueError as error:\n    print(type(error).__name__, error)"
+        )
+        past = await ws.tools.code_execute("monty", big)
+        assert past.text == (
+            "ValueError store: the stored values would pass 4096 bytes\n"
+        )
+        await ws.close_session("other")
+        assert "other" not in ws.registry.stored
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_closed_session_drops_its_values_when_its_record_fails_to_go(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    ws.create_session("other")
+    try:
+        await Session(ws, "other").tools.code_execute("monty", "store('k', 1)")
+        assert "other" in ws.registry.stored
+
+        async def failed(ids: list[str]) -> None:
+            raise OSError("the disk went away")
+
+        monkeypatch.setattr(ws._session_mgr._store, "delete", failed)
+        with pytest.raises(OSError, match="the disk went away"):
+            await ws.close_session("other")
+        monkeypatch.undo()
+        assert "other" not in ws.registry.stored
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_code_execute_names_a_runtime_its_workspace_does_not_run():
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    try:
+        said = await ws.tools.call(
+            "code_execute", {"runtime": "quickjs", "code": "1"}
+        )
+        assert said.is_error
+        assert said.text == (
+            "code_execute: runtime 'quickjs' is not one of this workspace's: monty\n"
+        )
     finally:
         await ws.close()

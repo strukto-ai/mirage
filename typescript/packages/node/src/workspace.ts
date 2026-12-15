@@ -14,6 +14,8 @@
 
 import './clis/index.ts'
 import { CacheType } from '@struktoai/mirage-core/cache/file/config'
+import type { ConfigHost } from '@struktoai/mirage-core/config'
+import { HOST as NODE_TOOL_HOST } from './config.ts'
 import { KERNEL_BACKENDS, MountBackend } from '@struktoai/mirage-core/types'
 import type { ShellExecution } from '@struktoai/mirage-core/workspace/shell_execution'
 import { registerFileCacheStore } from '@struktoai/mirage-core/workspace/workspace/cache'
@@ -72,6 +74,10 @@ registerPipeServer('ssh', (files, session, run) => new PipeServer(files, session
 export type NodeWorkspaceOptions = WorkspaceOptions
 
 export class Workspace extends CoreWorkspace {
+  protected override toolHost(): ConfigHost {
+    return NODE_TOOL_HOST
+  }
+
   /** A saved mount rebuilds through this package's VFS registry. */
   protected static override async buildSavedVfs(entry: MountSnapshot): Promise<BaseVFS | null> {
     const build = savedVfsBuild(entry, (name) => knownVfsNames().includes(name))

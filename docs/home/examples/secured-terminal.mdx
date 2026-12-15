@@ -42,15 +42,13 @@ the `gh` and `slack` CLIs. Their credentials come from AWS Secrets Manager,
         provider: in_process
         runtime: monty
 
-    clis:
+    tools:
       gh:
-        cli: gh
-        machine: in_process
+        source: {cli: gh}
         config:
           token: {from: env, key: GITHUB_TOKEN}
       slack:
-        cli: slack
-        machine: in_process
+        source: {cli: slack}
         config:
           token: {from: 1password, ref: op://Engineering/Slack/credential, key: credential}
 

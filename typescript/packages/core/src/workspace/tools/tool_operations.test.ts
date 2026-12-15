@@ -13,19 +13,55 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { functionsCli } from '../../commands/cli/functions/index.ts'
 import { setCurrentSession } from '../../context/session_context.ts'
+import { MachineHandle } from '../../machine/handle.ts'
 import type { Policy } from '../../policy/base.ts'
 import { ALL_COMMANDS } from '../../policy/builtin/output_cap.ts'
 import { SessionProfile } from '../../policy/profile.ts'
-import type { VfsContext } from '../../policy/types.ts'
+import type { Route, VfsContext } from '../../policy/types.ts'
+import type { OutputFn, RunResult } from '../../runtime/types.ts'
 import { Limit, MountMode } from '../../types.ts'
+import { MontyRuntime } from '../../runtime/python/monty/index.ts'
+import { PyodideRuntime } from '../../runtime/python/pyodide/runtime.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Files } from '../files.ts'
 import { RAMWorkspaceStateStore } from '../store/ram.ts'
 import { Session, Workspace } from '../workspace/workspace.ts'
-import { MirageToolOperations, TOOL_NAMES } from './tool_operations.ts'
+import { TOOL_NAMES } from './constants.ts'
+import { codeMode, MirageToolOperations } from './tool_operations.ts'
 
 const DEC = new TextDecoder()
+const ENC = new TextEncoder()
+
+class Box extends MachineHandle {
+  static override readonly provider = 'box'
+
+  connect(): Promise<void> {
+    return Promise.resolve()
+  }
+
+  protected override async execArgv(
+    _argv: unknown,
+    _stdin: unknown,
+    _env: unknown,
+    _cwd: unknown,
+    output: OutputFn,
+  ): Promise<RunResult> {
+    await output(ENC.encode(`${this.name}\n`))
+    return { exitCode: 0 }
+  }
+}
+
+class OnBox implements Policy {
+  preExecute(): Route {
+    return { kind: 'route', machine: 'box' }
+  }
+}
+
+// The tools a workspace with no machine offers: every one but
+// code_execute, which needs a sandbox to run a program on.
+const FILE_TOOLS = TOOL_NAMES.slice(0, -1)
 
 let ws: Workspace
 let ops: MirageToolOperations
@@ -511,7 +547,7 @@ describe('a session', () => {
 
 describe('the tool list', () => {
   it.each([
-    [null, MountMode.WRITE, TOOL_NAMES],
+    [null, MountMode.WRITE, FILE_TOOLS],
     [null, MountMode.READ, ['shell', 'read', 'ls', 'grep', 'glob']],
     [
       { commands: { '*': 'deny', cat: 'allow' } },
@@ -525,7 +561,7 @@ describe('the tool list', () => {
       ['shell', 'read', 'write', 'edit', 'ls', 'glob'],
     ],
     [{ mounts: { '/': 'read' } }, MountMode.WRITE, ['shell', 'read', 'ls', 'grep', 'glob']],
-    [{ mounts: { '/': 'read' }, paths: { show: { '/out': 'rw' } } }, MountMode.WRITE, TOOL_NAMES],
+    [{ mounts: { '/': 'read' }, paths: { show: { '/out': 'rw' } } }, MountMode.WRITE, FILE_TOOLS],
   ] as const)('follows the profile: %j on %s', (profile, mode, names) => {
     const own = new Workspace({ '/': new RAMVFS() }, { mode })
     if (profile !== null) own.createSession('agent', { profile: SessionProfile(profile) })
@@ -553,6 +589,241 @@ describe('the tool list', () => {
     await expect(
       new Session(own, 'ro').tools.call('write', { path: '/x', content: 'y' }),
     ).rejects.toThrow(/unknown tool: write/)
+  })
+})
+
+// code_execute runs a program, so it is offered where a sandbox runs one
+// and the profile lets the session run that sandbox's command.
+describe('code_execute', () => {
+  const textOf = (result: { content: { text: string }[] }): string => result.content[0]?.text ?? ''
+
+  it.each([
+    [null, true],
+    [{ commands: { python3: { decision: 'deny', reason: 'no' } } }, false],
+    [{ commands: { '*': 'deny' } }, false],
+    [{ commands: { node: { decision: 'deny', reason: 'no' } } }, true],
+  ] as const)('is offered where a program can run: %j', (profile, offered) => {
+    const own = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+    )
+    if (profile !== null) own.createSession('agent', { profile: SessionProfile(profile) })
+    const session = new Session(own, profile === null ? null : 'agent')
+    expect(own.codeRuntimes()).toEqual(['monty'])
+    expect(session.tools.names().includes('code_execute')).toBe(offered)
+    expect(session.tools.codeTool() !== undefined).toBe(offered)
+    expect(session.tools.codeTool('quickjs')).toBeUndefined()
+  })
+
+  it('is not offered where python3 cannot call functions', () => {
+    const own = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new PyodideRuntime()] },
+    )
+    expect(own.codeRuntimes()).toEqual([])
+    expect(own.tools.names()).not.toContain('code_execute')
+  })
+
+  it('binds codeMode to a workspace or one session', async () => {
+    const own = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+    )
+    try {
+      const code = codeMode(own)
+      expect(code.name).toBe('code_execute')
+      expect(code.inputSchema.required).toEqual(['code'])
+      await code.execute({ code: "store('n', 42)" })
+      const read = { code: "print(load('n'))" }
+      expect(textOf(await codeMode(own, 'monty').execute(read))).toBe('42\n')
+      const other = codeMode(await own.session('other'))
+      expect(textOf(await other.execute(read))).toBe('None\n')
+      expect(() => codeMode(own, 'quickjs')).toThrow(/code_execute is unavailable/)
+    } finally {
+      await own.close()
+    }
+  })
+
+  it('describes and runs only the session commands for an SDK', async () => {
+    const own = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()], codeMode: 'claude_code' },
+    )
+    try {
+      own.registerCli(
+        'orders',
+        functionsCli(`
+def quote(weight: int):
+    """Price a shipment."""
+    return {"price": weight * 5}
+
+def cancel():
+    """Cancel a shipment."""
+    return "cancelled"
+`),
+      )
+      const session = await own.session('agent', {
+        profile: SessionProfile({ commands: { orders: { cancel: 'deny' } } }),
+      })
+      const code = session.tools.codeTool()
+      if (code === undefined) throw new Error('missing code tool')
+      expect(code.name).toBe('code_execute')
+      expect(code.inputSchema.required).toEqual(['code'])
+      expect(code.description).toContain('mcp__orders__quote')
+      expect(code.description).not.toContain('mcp__orders__cancel')
+      expect(code.description).toContain('await tool_search(')
+      const searched = await code.execute({
+        code: `
+rows = (await tool_search(query="shipment"))["tools"]
+print(len(rows), rows[0]["name"], rows[0]["inputSchema"]["required"])
+print((await tool_search(query="cancel"))["tools"])
+print((await tool_search(query="WEIGHT", limit=1))["tools"][0]["name"])
+for args in [
+    {"query": 1}, {"query": "", "limit": True},
+    {"query": "", "limit": 21}, {"query": "", "extra": True},
+]:
+    try:
+        await tool_search(args)
+    except RuntimeError as error:
+        print(str(error).split(":")[0])
+`,
+      })
+      expect(textOf(searched)).toBe(`1 mcp__orders__quote ['weight']
+[]
+mcp__orders__quote
+tool_search
+tool_search
+tool_search
+tool_search
+`)
+      expect(code.description).not.toContain('JavaScript')
+      expect((await code.execute({})).isError).toBe(true)
+      expect((await code.execute({ code: 'print(2)', runtime: 'quickjs' })).isError).toBe(true)
+      expect(
+        (
+          await code.execute({
+            code: "store('price', (await mcp__orders__quote(weight=3))['price'])",
+          })
+        ).isError,
+      ).not.toBe(true)
+      const args = { code: "print(load('price'))" }
+      expect(textOf(await session.tools.call('code_execute', args))).toBe('15\n')
+      expect(textOf(await own.tools.call('code_execute', args))).toBe('None\n')
+      await session.shell('python3() { echo replaced; }')
+      expect((await code.execute({ code: 'print(2)' })).isError).toBe(true)
+    } finally {
+      await own.close()
+    }
+  }, 30_000)
+
+  it('runs a python program as the line an agent types', async () => {
+    const own = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+    )
+    try {
+      const code = "print('a b', 1 + 1)\nopen('/out.txt', 'w').write(\"x'y\")\n"
+      const said = await own.tools.call('code_execute', { runtime: 'monty', code })
+      expect([textOf(said), said.isError]).toEqual(['a b 2\n', undefined])
+      expect(DEC.decode(await own.vfs.read('/out.txt'))).toBe("x'y")
+      const failed = await own.tools.call('code_execute', { runtime: 'monty', code: '1 / 0' })
+      expect(failed.isError).toBe(true)
+      expect(textOf(failed)).toContain('ZeroDivisionError')
+      const history = DEC.decode((await own.shell('history')).stdout)
+      expect(history).toContain("python3 -c '1 / 0'")
+    } finally {
+      await own.close()
+    }
+  }, 30_000)
+
+  it('keeps a program on its sandbox when a route policy moves the line', async () => {
+    const own = new Workspace(
+      { '/': new RAMVFS() },
+      {
+        mode: MountMode.EXEC,
+        machines: { py: new MontyRuntime(), box: new Box('box', { captures: ['python3'] }) },
+        policies: [new OnBox()],
+      },
+    )
+    try {
+      expect(own.codeMachine('monty')).toBe('py')
+      expect(DEC.decode((await own.shell("python3 -c 'print(1)'")).stdout)).toBe('box\n')
+      const said = await own.tools.codeExecute('monty', "store('k', 1)\nprint('py')")
+      expect([textOf(said), said.isError]).toEqual(['py\n', undefined])
+    } finally {
+      await own.close()
+    }
+  }, 30_000)
+
+  it('hands a stored value to a later program of the same session', async () => {
+    const own = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()], maxEnv: 4096 },
+    )
+    own.createSession('other')
+    const other = new Session(own, 'other')
+    try {
+      const kept = await own.tools.codeExecute('monty', "store('rows', [{'id': 1}, {'id': 2}])")
+      expect([textOf(kept), kept.isError]).toEqual(['', undefined])
+      const read = "print(load('rows'), load('none'))"
+      expect(textOf(await own.tools.codeExecute('monty', read))).toBe(
+        "[{'id': 1}, {'id': 2}] None\n",
+      )
+      expect(textOf(await other.tools.codeExecute('monty', read))).toBe('None None\n')
+      for (const value of ['print', "{(1, 2): 'a'}"]) {
+        const refused = await own.tools.codeExecute('monty', `store('f', ${value})`)
+        expect(refused.isError).toBe(true)
+        expect(textOf(refused)).toContain('Only plain serializable objects can be stored')
+      }
+      const big =
+        "try:\n    store('big', 'x' * 5000)\n" +
+        'except ValueError as error:\n    print(type(error).__name__, error)'
+      expect(textOf(await own.tools.codeExecute('monty', big))).toBe(
+        'ValueError store: the stored values would pass 4096 bytes\n',
+      )
+      await own.closeSession('other')
+      expect(own.registry.stored.has('other')).toBe(false)
+    } finally {
+      await own.close()
+    }
+  }, 30_000)
+
+  it("drops a closed session's values when its record fails to go", async () => {
+    const own = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+    )
+    own.createSession('other')
+    try {
+      await new Session(own, 'other').tools.codeExecute('monty', "store('k', 1)")
+      expect(own.registry.stored.has('other')).toBe(true)
+      const manager = (
+        own as unknown as { sessionManager: { sessionStore: { delete: () => Promise<void> } } }
+      ).sessionManager
+      vi.spyOn(manager.sessionStore, 'delete').mockRejectedValueOnce(
+        new Error('the disk went away'),
+      )
+      await expect(own.closeSession('other')).rejects.toThrow('the disk went away')
+      expect(own.registry.stored.has('other')).toBe(false)
+    } finally {
+      await own.close()
+    }
+  }, 30_000)
+
+  it('names a runtime its workspace does not run', async () => {
+    const own = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+    )
+    try {
+      const said = await own.tools.call('code_execute', { runtime: 'quickjs', code: '1' })
+      expect(said.isError).toBe(true)
+      expect(textOf(said)).toBe(
+        "code_execute: runtime 'quickjs' is not one of this workspace's: monty\n",
+      )
+    } finally {
+      await own.close()
+    }
   })
 })
 

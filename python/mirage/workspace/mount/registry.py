@@ -60,7 +60,8 @@ from mirage.policy import Decisions, MountRootPolicy, Policies
 from mirage.policy.builtin.output_cap import ALL_COMMANDS
 from mirage.rs.diff_types import DiffComputer
 from mirage.runtime.base import Runtime
-from mirage.runtime.types import DispatchFn
+from mirage.runtime.stored import StoredValues
+from mirage.runtime.types import CODE_MODE, CodeMode, DispatchFn
 from mirage.types import (
     DEFAULT_READ_SPEC,
     Ceilings,
@@ -262,6 +263,12 @@ class MountRegistry:
         self.clis = CLIRegistry(
             lambda: [m.vfs.accessor for m in self._mounts], self.clock
         )
+        # Whose code mode a program's functions answer as; the workspace
+        # sets it.
+        self.code_mode: CodeMode = CODE_MODE
+        # What each session's programs keep for a later one (`store` and
+        # `load`), by session id; a session's go when it closes.
+        self.stored: dict[str, StoredValues] = {}
         # The workspace-level default a mount overrides, kept so the
         # runtime entry point (`Workspace.add_mount`) has something to resolve
         # an unset policy against.
@@ -879,13 +886,16 @@ class MountRegistry:
             [m for m in self.visible_mounts() if m is not entry], path
         )
 
-    def is_exec_allowed(self) -> bool:
+    def is_exec_allowed(self, access: SessionAccess | None = None) -> bool:
         for m in self._mounts:
             if m.prefix == DEV_PREFIX:
                 continue
             # strongest_mode_under, not effective_mode: a session whose
             # only x grant is a show entry still counts as having one.
-            if strongest_mode_under(m.prefix, m.mode) == MountMode.EXEC:
+            if (
+                strongest_mode_under(m.prefix, m.mode, access)
+                == MountMode.EXEC
+            ):
                 return True
         return False
 

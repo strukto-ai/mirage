@@ -18,6 +18,7 @@ import pytest
 
 from mirage import RAMVFS, MountMode, Workspace
 from mirage.agents.agno import MirageToolkit
+from mirage.runtime.python.monty import MontyRuntime
 
 
 @pytest.fixture
@@ -36,6 +37,34 @@ def test_registers_sync_and_async_tools(toolkit):
     expected = {"shell", "read", "write", "edit", "ls", "grep", "glob"}
     assert set(toolkit.functions) == expected
     assert set(toolkit.async_functions) == expected
+    with pytest.raises(KeyError, match="code_execute"):
+        toolkit.code_execute("print(1)")
+
+
+@pytest.mark.asyncio
+async def test_sync_and_async_code_tools_share_the_sessions_schema_and_state():
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    try:
+        toolkit = MirageToolkit(ws, include_tools=["code_execute"])
+        sync = toolkit.functions["code_execute"]
+        asynchronous = toolkit.async_functions["code_execute"]
+        for registered in (sync, asynchronous):
+            function = registered.model_copy()
+            assert function.skip_entrypoint_processing
+            function.process_entrypoint()
+            assert "Python" in function.description
+            assert set(function.parameters["properties"]) == {"code"}
+            assert function.parameters["required"] == ["code"]
+        await asyncio.to_thread(sync.entrypoint, code="store('n', 41)")
+        assert (
+            await asynchronous.entrypoint(code="print(load('n')+1)") == "42\n"
+        )
+        rejected = await toolkit.acode_execute("print(2)", "quickjs")
+        assert "unexpected argument" in rejected
+    finally:
+        await ws.close()
 
 
 def test_sync_tools(toolkit):

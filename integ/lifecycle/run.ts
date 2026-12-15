@@ -89,7 +89,7 @@ interface Case {
     profiles?: Record<string, unknown>
     processes?: WorkspaceOptions['processes']
     machines?: Record<string, Record<string, unknown>>
-    clis?: Record<string, { cli: string; config?: Record<string, unknown> }>
+    tools?: Record<string, { source: { cli: string }; config?: Record<string, unknown> }>
     // The workspace's file cache, as `cache:` in a config; a case whose steps
     // read what a cache kept names one, as a workspace keeps none unasked.
     cache?: { type: 'ram'; limit?: string | number }
@@ -906,9 +906,9 @@ async function run(host: Host, testCase: Case): Promise<number> {
     ...(testCase.settings.machines !== undefined ? { machines: testCase.settings.machines } : {}),
     ...(testCase.settings.cache !== undefined ? { cache: testCase.settings.cache } : {}),
   })
-  for (const [name, block] of Object.entries(testCase.settings.clis ?? {})) {
+  for (const [name, block] of Object.entries(testCase.settings.tools ?? {})) {
     const config = block.config === undefined ? null : normalizeFields(block.config)
-    ws.registerCli(name, cliSpecFor(block.cli), config)
+    ws.registerCli(name, cliSpecFor(block.source.cli), config)
   }
   const policies = new Map<string, Policy>()
   const held: Held = {}

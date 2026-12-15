@@ -1,7 +1,7 @@
 ---
 title: "Haystack Virtual Filesystem in Python"
 sidebarTitle: "Haystack"
-description: Give a Haystack Agent Mirage's seven tools over a workspace through Haystack's MCP integration.
+description: Give a Haystack Agent access to a Mirage workspace through Haystack's MCP integration.
 icon: /images/haystack-logo.svg
 "og:image": "https://docs.mirage.strukto.ai/images/haystack-og.png"
 "og:image:alt": "Mirage and Haystack"
@@ -12,7 +12,7 @@ icon: /images/haystack-logo.svg
 <img noZoom src="/images/haystack-banner-light.svg" alt="Mirage and Haystack" className="block dark:hidden w-full rounded-xl" />
 <img noZoom src="/images/haystack-banner-dark.svg" alt="Mirage and Haystack" className="hidden dark:block w-full rounded-xl" />
 
-[Haystack](https://haystack.deepset.ai) is deepset's framework for LLM applications and agents. Its [MCP integration](https://docs.haystack.deepset.ai/docs/mcptoolset) connects an `Agent` to `mirage mcp`, so the agent gets Mirage's seven tools over a workspace.
+[Haystack](https://haystack.deepset.ai) is deepset's framework for LLM applications and agents. Its [MCP integration](https://docs.haystack.deepset.ai/docs/mcptoolset) connects an `Agent` to a workspace through `mirage mcp`.
 
 deepset also maintains a native integration, [`mirage-haystack`](https://pypi.org/project/mirage-haystack/), which gives an `Agent` a bash tool over a workspace: see its [integration page](https://haystack.deepset.ai/integrations/mirage) and [source](https://github.com/deepset-ai/haystack-core-integrations/tree/main/integrations/mirage).
 
@@ -102,7 +102,7 @@ tools = MCPToolset(StreamableHttpServerInfo(
 
 ## Tools
 
-`mirage mcp` serves the session's seven tools: `shell`, `read`, `write`, `edit`, `ls`, `grep` and `glob`. It carries only the ones the session's profile leaves it. [MCP](/home/access/mcp#tools) lists each tool and its parameters.
+`MCPToolset` discovers the [MCP tools](/home/access/mcp#tools) the session's profile permits. It picks up [`code_execute`](/home/setup/cli/code-mode) automatically when the session can run Python on Monty or JavaScript on QuickJS.
 
 ## Guarding the agent
 

@@ -426,6 +426,7 @@ function treeCommand(cli: CLI): Command {
     ['configModel', cli.configModel !== null],
     ['accessor', cli.accessor !== noopAccessor],
     ['script', cli.script !== null],
+    ['program', cli.program !== null],
   ] as const) {
     if (own) {
       throw new Error(

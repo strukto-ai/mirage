@@ -149,6 +149,7 @@ jobs:
               - 'python/mirage/commands/cli/builtin/ast_grep/engine.wasm.gz'
               - 'python/mirage/commands/cli/git_*.json'
               - 'python/mirage/runtime/js/quickjs/shim.js'
+              - 'python/mirage/runtime/js/quickjs/functions.js'
               - 'integ/**'
               - 'world/**'
               - 'typescript/**'
@@ -237,6 +238,7 @@ jobs:
             cloudflare:
               - 'python/mirage/commands/cli/git_*.json'
               - 'python/mirage/runtime/js/quickjs/shim.js'
+              - 'python/mirage/runtime/js/quickjs/functions.js'
               - 'integ/**'
               - 'world/**'
               - 'typescript/**'
@@ -283,6 +285,7 @@ jobs:
               - 'python/mirage/commands/cli/builtin/search/**'
               - 'python/mirage/commands/cli/git_*.json'
               - 'python/mirage/runtime/js/quickjs/shim.js'
+              - 'python/mirage/runtime/js/quickjs/functions.js'
               - 'typescript/**'
               - 'rust/**'
               - '.github/workflows/test_integ.yml'

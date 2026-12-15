@@ -209,7 +209,7 @@ class SecretSource(BaseModel):
     """One declared source instance: which source, and its config.
 
     The `secrets:` block is one map, name -> source, spelled the way
-    `mounts:` and `clis:` are: a type beside a config. The
+    `mounts:` and `tools:` are: a type beside a config. The
     instance name is what a managed env entry's `from:` names, so two
     accounts of one platform are two instances, and an instance named
     after its source reads as that source configured.
