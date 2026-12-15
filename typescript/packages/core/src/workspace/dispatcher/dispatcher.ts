@@ -1844,6 +1844,19 @@ export class Dispatcher {
       held.set(virtual, !held.has(virtual) && consistent ? entry : null)
     }
 
+    let scopeCheckedAt = count
+    let scopeClean = true
+    const unchanged = (virtual: string): boolean => {
+      const currentCount = changes.count
+      if (currentCount !== scopeCheckedAt) {
+        scopeClean = !changes.reachedSince(count, [scope])
+        scopeCheckedAt = currentCount
+      }
+      // The caller has confined the path to this scope. A dirty subtree
+      // still permits individual files that no write reached.
+      return scopeClean || (virtual !== scope && !changes.reachedSince(count, [virtual]))
+    }
+
     const candidatesCurrent = (path?: PathSpec): boolean => {
       const virtual = path?.virtual ?? scope
       // Hits go through live admission. Omissions skip it.
@@ -1863,7 +1876,7 @@ export class Dispatcher {
         this.namespace.tryMountFor(virtual) === mount &&
         !mount.retiring &&
         this.namespace.symlinkTargets() === links &&
-        !changes.reachedSince(count, [virtual]) &&
+        unchanged(virtual) &&
         (path === undefined
           ? stage?.open !== true || stage.under(virtual).length === 0
           : this.batchReadable(virtual, mount, caller))

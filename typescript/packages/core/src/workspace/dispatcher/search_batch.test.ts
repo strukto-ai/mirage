@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 
 import { stderrStr, stdoutStr } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { Stage, StagedRoom } from '../../cache/staged/stage.ts'
@@ -31,6 +31,7 @@ import {
   MountMode,
   PathSpec,
 } from '../../types.ts'
+import { ManualClock } from '../../utils/clock.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { SessionState } from '../session/session.ts'
 import { Workspace } from '../workspace/workspace.ts'
@@ -88,13 +89,14 @@ async function search(ws: Workspace, scope: string): Promise<FileBatch> {
   return batch
 }
 
-it('accepts only admitted fresh entries from a grouped search', async () => {
+it.each([0, 1])('accepts only admitted entries after changes aged %s seconds', async (age) => {
+  const clock = new ManualClock()
   const mount = new IndexedRAM([
     hit('/scope/a', 'scope/a', 'apple', 'v1'),
     hit('/db/scope/b', 'scope/b'),
     hit('/db/scope/c', 'scope/c'),
   ])
-  const ws = new Workspace({ '/db': [mount, MountMode.WRITE] })
+  const ws = new Workspace({ '/db': [mount, MountMode.WRITE] }, { clock })
   const session = new SessionState({ sessionId: 'search' })
   try {
     await setCurrentSession(session, async () => {
@@ -112,6 +114,7 @@ it('accepts only admitted fresh entries from a grouped search', async () => {
         expect(stat?.size).toBe(5)
         expect(stat?.dev).toBe((await ws.vfs.stat(a.virtual)).dev)
         await ws.vfs.write(b.virtual, encode('apple NEW'))
+        clock.advance(age)
         expect(batch.coversTree).toBe(false)
         expect(batch.candidatesCurrent(b)).toBe(false)
         expect(batch.candidatesCurrent(c)).toBe(true)
@@ -126,6 +129,60 @@ it('accepts only admitted fresh entries from a grouped search', async () => {
       ])
       expect(reads.every((record) => record.mountId !== null)).toBe(true)
       expect(reads.map((record) => record.revision)).toEqual(['v1', null])
+    })
+  } finally {
+    await ws.close()
+  }
+})
+
+it('reuses a clean search scope at the same sequence', async () => {
+  const clock = new ManualClock()
+  const mount = new IndexedRAM([hit('/db/a', 'a'), hit('/db/b', 'b')])
+  const ws = new Workspace({ '/db': [mount, MountMode.WRITE] }, { clock })
+  const a = PathSpec.fromStrPath('/db/a')
+  const b = PathSpec.fromStrPath('/db/b')
+  const changes = ws.registry.changes
+  try {
+    await setCurrentSession(new SessionState({ sessionId: 'search' }), async () => {
+      const before = changes.count
+      const batch = await search(ws, '/db')
+      for (let index = 0; index < 129; index++) changes.note(`/elsewhere/${String(index)}`)
+      const reached = vi.spyOn(changes, 'reachedSince')
+      expect(batch.coversTree).toBe(true)
+      clock.advance(1)
+      expect(changes.reachedSince(before, ['/db'])).toBe(true)
+      reached.mockClear()
+
+      expect(batch.coversTree).toBe(true)
+      await expect(batch.read(a)).resolves.toEqual(encode('apple'))
+      await expect(batch.stat(b)).resolves.toBeInstanceOf(FileStat)
+      expect(reached).not.toHaveBeenCalled()
+
+      await ws.vfs.write(a.virtual, encode('changed'))
+      expect(batch.coversTree).toBe(false)
+      await expect(batch.read(a)).resolves.toBeNull()
+      reached.mockRestore()
+    })
+  } finally {
+    await ws.close()
+  }
+})
+
+it('does not let a clean scope serve a followed path outside it', async () => {
+  const mount = new IndexedRAM([hit('/db/scope/link', 'scope/link')])
+  const ws = new Workspace({ '/db': [mount, MountMode.WRITE] })
+  const link = PathSpec.fromStrPath('/db/scope/link')
+  try {
+    await setCurrentSession(new SessionState({ sessionId: 'search' }), async () => {
+      await ws.vfs.mkdir('/db/scope')
+      await ws.vfs.write('/db/outside', encode('outside'))
+      const batch = await search(ws, '/db/scope')
+      expect(batch.coversTree).toBe(true)
+      await expect(batch.read(link)).resolves.toEqual(encode('apple'))
+
+      await ws.vfs.symlink(link.virtual, '/db/outside')
+      await expect(batch.read(link)).resolves.toBeNull()
+      await expect(ws.vfs.read(link.virtual)).resolves.toEqual(encode('outside'))
     })
   } finally {
     await ws.close()

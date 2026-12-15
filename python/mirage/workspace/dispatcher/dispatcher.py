@@ -2298,6 +2298,22 @@ class Dispatcher:
             else:
                 held[virtual] = entry
 
+        scope_checked_at = count
+        scope_clean = True
+
+        def unchanged(virtual: str) -> bool:
+            nonlocal scope_checked_at, scope_clean
+            current_count = changes.count
+            if current_count != scope_checked_at:
+                scope_clean = not changes.reached_since(count, (scope,))
+                scope_checked_at = current_count
+            # The caller has confined the path to this scope. A dirty
+            # subtree still permits individual files that no write reached.
+            return scope_clean or (
+                virtual != scope
+                and not changes.reached_since(count, (virtual,))
+            )
+
         def candidates_current(path: PathSpec | None = None) -> bool:
             virtual = scope if path is None else path.virtual
             # Hits go through live admission. Omissions skip it, so their
@@ -2318,7 +2334,7 @@ class Dispatcher:
                 and self._namespace.try_mount_for(virtual) is mount
                 and not mount.retiring
                 and self._namespace.symlink_targets() is links
-                and not changes.reached_since(count, (virtual,))
+                and unchanged(virtual)
                 and (
                     self._batch_readable(virtual, mount, caller)
                     if path is not None
