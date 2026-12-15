@@ -26,24 +26,27 @@ existing `ws`.
       linear:
         source: {cli: linear}
         config:
-          api_key: ${LINEAR_API_KEY}
+          api_key: {from: env, key: LINEAR_API_KEY}
     ```
   </Tab>
   <Tab title="Python" icon="/images/python-logo.svg">
     ```python
-    from mirage.commands.cli.builtin.linear import LINEAR
-    from mirage.core.linear.config import LinearConfig
-
-    config = LinearConfig(api_key="lin_api_...")
-    ws.register_cli("linear", LINEAR, config)
+    await ws.register_tools({
+        "linear": {
+            "source": {"cli": "linear"},
+            "config": {"api_key": {"from": "env", "key": "LINEAR_API_KEY"}},
+        }
+    })
     ```
   </Tab>
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
     ```typescript
-    import { LINEAR } from '@struktoai/mirage-node'
-
-    const config = { apiKey: 'lin_api_...' }
-    ws.registerCli('linear', LINEAR, config)
+    await ws.registerTools({
+      linear: {
+        source: { cli: 'linear' },
+        config: { api_key: { from: 'env', key: 'LINEAR_API_KEY' } },
+      },
+    })
     ```
   </Tab>
 </Tabs>

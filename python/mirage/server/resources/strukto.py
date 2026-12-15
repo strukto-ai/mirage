@@ -113,6 +113,25 @@ async def with_entries(
         ResourceError: a name is not saved as a VFS, CLI or machine, or
             a saved value is one its field cannot take.
     """
+    inlined, sources = await open_entries(store, written, refs)
+    try:
+        config = check_config(inlined)
+    except ValueError as e:
+        raise ResourceError("invalid", str(e)) from e
+    declared = {**(config.secrets or {}), **sources}
+    return config.model_copy(update={"secrets": declared})
+
+
+async def open_entries(
+    store: ResourceStore, written: dict[str, Any], refs: list[str]
+) -> tuple[dict[str, Any], dict[str, SecretSource]]:
+    """Inline plain fields and keep sealed fields in a separate secret source.
+
+    Args:
+        store (ResourceStore): where the entries are saved.
+        written (dict[str, Any]): a config or a live registration.
+        refs (list[str]): the entries its pointers name.
+    """
     kinds = {
         entry.name: kind
         for kind in ENTRY_KINDS
@@ -131,12 +150,6 @@ async def with_entries(
         plain[ref] = entry.fields
         every = {**entry.fields, **entry.sealed}
         opened[ref] = {k: _flat(v) for k, v in every.items()}
-    try:
-        config = check_config(_inline(written, plain))
-    except ValueError as e:
-        raise ResourceError("invalid", str(e)) from e
-    declared = {
-        **(config.secrets or {}),
+    return _inline(written, plain), {
         STRUKTO: SecretSource(source=STRUKTO, config={"entries": opened}),
     }
-    return config.model_copy(update={"secrets": declared})

@@ -28,25 +28,34 @@ after changing scopes.
       slack:
         source: {cli: slack}
         config:
-          token: ${SLACK_BOT_TOKEN}
-          search_token: ${SLACK_USER_TOKEN}
+          token: {from: env, key: SLACK_BOT_TOKEN}
+          search_token: {from: env, key: SLACK_USER_TOKEN}
     ```
   </Tab>
   <Tab title="Python" icon="/images/python-logo.svg">
     ```python
-    from mirage.commands.cli.builtin.slack import SLACK
-    from mirage.core.slack.config import SlackConfig
-
-    config = SlackConfig(token="xoxb-...", search_token="xoxp-...")
-    ws.register_cli("slack", SLACK, config)
+    await ws.register_tools({
+        "slack": {
+            "source": {"cli": "slack"},
+            "config": {
+                "token": {"from": "env", "key": "SLACK_BOT_TOKEN"},
+                "search_token": {"from": "env", "key": "SLACK_USER_TOKEN"},
+            },
+        }
+    })
     ```
   </Tab>
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
     ```typescript
-    import { SLACK } from '@struktoai/mirage-node'
-
-    const config = { token: 'xoxb-...', searchToken: 'xoxp-...' }
-    ws.registerCli('slack', SLACK, config)
+    await ws.registerTools({
+      slack: {
+        source: { cli: 'slack' },
+        config: {
+          token: { from: 'env', key: 'SLACK_BOT_TOKEN' },
+          search_token: { from: 'env', key: 'SLACK_USER_TOKEN' },
+        },
+      },
+    })
     ```
   </Tab>
 </Tabs>

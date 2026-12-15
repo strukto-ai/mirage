@@ -21,6 +21,7 @@ from pydantic import BaseModel, ValidationError
 from mirage.accessor.base import Accessor
 from mirage.commands.cli import mcp as mcp_tools
 from mirage.commands.cli.mcp.types import MCPSource
+from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.cli.types import CLI
 from mirage.commands.spec import SPECS
 from mirage.core.mcp.config import MCPConfig
@@ -28,7 +29,7 @@ from mirage.secrets.summary import error_summary
 from mirage.types import JsonValue
 from mirage.utils.abort import ABORT_JOIN_SECONDS
 from mirage.utils.clock import Clock, SystemClock
-from mirage.workspace.cli.types import CLIInstall, MCPInstall
+from mirage.workspace.cli.types import CLIEntry, CLIInstall, MCPInstall
 from mirage.workspace.lookup.constants import (
     JOB_BUILTINS,
     KEYWORDS,
@@ -103,6 +104,63 @@ class CLIRegistry:
             raise ValueError(
                 f"{kind} name {name!r} collides with a general command"
             )
+
+    def install_entries(self, entries: Mapping[str, CLIEntry]) -> None:
+        """Install prepared entries synchronously during setup or a live update.
+
+        Args:
+            entries (Mapping[str, CLIEntry]): installs by command or server name.
+        """
+        for cli_name, entry in entries.items():
+            spec_or_key, cli_config = entry[:2]
+            if isinstance(spec_or_key, MCPSource):
+                if len(entry) != 4:
+                    raise ValueError(
+                        "MCP registration requires exposure settings"
+                    )
+                self.install_mcp(
+                    cli_name,
+                    spec_or_key,
+                    cli_config or {},
+                    code_mode=entry[2],
+                    mcp=entry[3],
+                )
+                continue
+            cli_spec = (
+                spec_or_key
+                if isinstance(spec_or_key, CLI)
+                else cli_spec_for(spec_or_key)
+            )
+            self.install(
+                cli_name,
+                cli_spec,
+                cli_config,
+                code_mode=None if len(entry) == 2 else entry[2],
+                mcp=entry[3] if len(entry) >= 4 else False,
+                shell_enabled=entry[4] if len(entry) == 5 else True,
+            )
+
+    async def extend(
+        self,
+        entries: Mapping[str, CLIEntry],
+        changed: Callable[[], None],
+    ) -> None:
+        """Apply the entire batch and check policies before yielding.
+
+        Args:
+            entries (Mapping[str, CLIEntry]): resolved registrations.
+            changed (Callable[[], None]): validate the updated command trees.
+        """
+        before = set(self._installs)
+        try:
+            self.install_entries(entries)
+            changed()
+        except BaseException:
+            failed = CLIRegistry()
+            for name in self._installs.keys() - before:
+                failed._installs[name] = self._installs.pop(name)
+            await failed.close()
+            raise
 
     def install(
         self,

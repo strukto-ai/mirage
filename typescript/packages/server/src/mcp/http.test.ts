@@ -145,6 +145,24 @@ describe('the MCP endpoint over HTTP', () => {
     })
   })
 
+  it('shows live registrations in an existing MCP session', async () => {
+    const { base } = await daemon()
+    const root = `${base}/v1/workspaces/${await createWorkspace(base)}`
+    const client = await connect(`${root}/mcp`)
+    const name = 'mcp__repo__version'
+    expect((await client.listTools()).tools.map((tool) => tool.name)).not.toContain(name)
+    const repo = { source: { cli: 'git' }, expose: { cli: false, mcp: true } }
+    const res = await fetch(`${root}/tools`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ tools: { repo } }),
+    })
+    expect(res.status).toBe(204)
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toContain(name)
+    const result = await client.callTool({ name, arguments: {} })
+    expect((result.content as { text: string }[])[0]?.text).toMatch(/^git version /)
+  })
+
   it('exposes MCP tools per install without requiring a sandbox', async () => {
     const { base } = await daemon()
     const git = { source: { cli: 'git' } }

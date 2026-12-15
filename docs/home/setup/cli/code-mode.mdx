@@ -45,6 +45,9 @@ To try parallel calls offline, open the
 and set `USE_DEEPWIKI = False`. The [Python and TypeScript examples](/home/examples/code-mode)
 compare individual calls and Code Mode.
 
+If your workspace already has a runtime, add DeepWiki with
+[`mirage workspace register-tools`](/home/access/cli#register-tools).
+
 ## The code_execute tool
 
 Configure an [MCP client](/home/access/mcp) to launch `mirage mcp -w demo`.
@@ -116,9 +119,12 @@ Send `runtime` alongside `code`, or specify the runtime on the CLI with
 ## Use your own agent harness
 
 Use `code_mode(ws)` or `codeMode(ws)` for the workspace’s default session.
-For a separate conversation, bind the tool to a named session. These
-examples run in an async function with [Monty](/home/setup/runtime/monty#installation)
-or [QuickJS](/home/setup/runtime/quickjs#installation) installed.
+For a separate conversation, bind the tool to a named session.
+[Python](/python/access/in-app#register-tools) and
+[TypeScript](/typescript/access/in-app#register-tools) accept the same
+`tools` map as YAML. These examples run in an async function with
+[Monty](/home/setup/runtime/monty#installation) or
+[QuickJS](/home/setup/runtime/quickjs#installation) installed.
 
 <CodeGroup>
 ```python Python
@@ -126,7 +132,8 @@ from mirage import MountMode, Workspace, code_mode
 from mirage.runtime.python.monty import MontyRuntime
 
 ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
-await ws.register_mcp("deepwiki", {"url": "https://mcp.deepwiki.com/mcp"})
+tools = {"deepwiki": {"source": {"mcp": "https://mcp.deepwiki.com/mcp"}}}
+await ws.register_tools(tools)
 session = await ws.session("research")
 tool = code_mode(session)
 
@@ -140,7 +147,8 @@ const ws = new Workspace({}, {
   mode: MountMode.EXEC,
   machines: { js: { provider: 'in_process', runtime: 'quickjs' } },
 })
-await ws.registerMcp('deepwiki', { url: 'https://mcp.deepwiki.com/mcp' })
+const tools = { deepwiki: { source: { mcp: 'https://mcp.deepwiki.com/mcp' } } }
+await ws.registerTools(tools)
 const session = await ws.session('research')
 const tool = codeMode(session)
 

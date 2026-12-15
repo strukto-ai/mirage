@@ -26,25 +26,34 @@ register them on an existing `ws`.
       trello:
         source: {cli: trello}
         config:
-          api_key: ${TRELLO_API_KEY}
-          api_token: ${TRELLO_API_TOKEN}
+          api_key: {from: env, key: TRELLO_API_KEY}
+          api_token: {from: env, key: TRELLO_API_TOKEN}
     ```
   </Tab>
   <Tab title="Python" icon="/images/python-logo.svg">
     ```python
-    from mirage.commands.cli.builtin.trello import TRELLO
-    from mirage.core.trello.config import TrelloConfig
-
-    config = TrelloConfig(api_key="...", api_token="...")
-    ws.register_cli("trello", TRELLO, config)
+    await ws.register_tools({
+        "trello": {
+            "source": {"cli": "trello"},
+            "config": {
+                "api_key": {"from": "env", "key": "TRELLO_API_KEY"},
+                "api_token": {"from": "env", "key": "TRELLO_API_TOKEN"},
+            },
+        }
+    })
     ```
   </Tab>
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
     ```typescript
-    import { TRELLO } from '@struktoai/mirage-node'
-
-    const config = { apiKey: '...', apiToken: '...' }
-    ws.registerCli('trello', TRELLO, config)
+    await ws.registerTools({
+      trello: {
+        source: { cli: 'trello' },
+        config: {
+          api_key: { from: 'env', key: 'TRELLO_API_KEY' },
+          api_token: { from: 'env', key: 'TRELLO_API_TOKEN' },
+        },
+      },
+    })
     ```
   </Tab>
 </Tabs>

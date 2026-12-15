@@ -7,6 +7,11 @@ icon: /images/mcp-icon.svg
 
 ## Register a server
 
+To use a [`tools` map](/typescript/access/in-app#register-tools), set
+`source.mcp` to the endpoint and `config.auth` to the credentials.
+For a single server, `registerMcp` also accepts the connection settings
+directly.
+
 ```ts
 import { Workspace } from '@struktoai/mirage-node'
 

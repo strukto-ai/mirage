@@ -273,6 +273,30 @@ describe('session tools', () => {
     return ws
   }
 
+  it('registers a batch for existing and future sessions, rolling back a duplicate', async () => {
+    const server = await servedMcp()
+    const ws = new Workspace({})
+    const block = { source: { mcp: server.url }, config: { auth: bearerConfig(server).auth } }
+    try {
+      const session = await ws.session('existing')
+      expect(session.tools.mcp.size).toBe(0)
+      await ws.registerTools({ fruit: block })
+      expect((await session.tools.mcp.get('list_items')?.execute({}))?.content[0]?.text).toBe(
+        'apple\nbanana',
+      )
+      await expect(
+        ws.registerTools({ other: { ...block, expose: { cli: 'shop' } }, fruit: block }),
+      ).rejects.toThrow(/already installed/)
+      expect(ws.clis().size).toBe(0)
+      expect(session.tools.mcp.has('list_items')).toBe(true)
+      expect((await ws.session('later')).tools.mcp.has('list_items')).toBe(true)
+    } finally {
+      await ws.close()
+      await server.close()
+    }
+    await expect(ws.registerTools({ fruit: block })).rejects.toThrow(/closed/)
+  })
+
   it('limits individual native MCP tools under a profile', async () => {
     const server = await servedMcp()
     const ws = new Workspace({ '/': new RAMVFS() })
@@ -386,6 +410,10 @@ describe('session tools', () => {
     )
     try {
       await expect(ws.registerMcp('fruit', bearerConfig(server))).rejects.toThrow(
+        /no subcommand typo/,
+      )
+      const block = { source: { mcp: server.url }, config: { auth: bearerConfig(server).auth } }
+      await expect(ws.registerTools({ spare: block, fruit: block })).rejects.toThrow(
         /no subcommand typo/,
       )
       expect(ws.tools.mcp.size).toBe(0)

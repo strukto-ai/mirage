@@ -1792,6 +1792,33 @@ describe('workspace cancel, kill, stop and start', () => {
   const post = (app: App, url: string, payload: Record<string, JsonValue> = {}) =>
     app.inject({ method: 'POST', url, payload })
 
+  it('registers tools atomically on the live workspace only', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'ws-register-'))
+    const app = buildApp({ stateRoot: join(root, 'state') })
+    try {
+      const route = '/v1/workspaces/w/tools'
+      const git = { source: { cli: 'git' } }
+      const body = { tools: { repo: git } }
+      expect((await post(app, '/v1/workspaces', { ...RAM, id: 'w' })).statusCode).toBe(201)
+      for (const invalid of [{}, { tools: {} }, { ...body, extra: 1 }, { tools: { repo: {} } }]) {
+        expect((await post(app, route, invalid)).statusCode).toBe(400)
+      }
+      const res = await post(app, route, body)
+      expect([res.statusCode, res.body]).toEqual([204, ''])
+      const duplicate = { tools: { partial: git, repo: git } }
+      expect((await post(app, route, duplicate)).statusCode).toBe(400)
+      expect((await run(app, 'w', 'partial version')).exit_code).toBe(127)
+      expect((await run(app, 'w', 'repo version')).stdout).toMatch(/^git version /)
+      expect((await post(app, '/v1/workspaces/w/stop')).statusCode).toBe(200)
+      expect((await post(app, route, body)).statusCode).toBe(409)
+      expect((await post(app, '/v1/workspaces/w/start')).statusCode).toBe(200)
+      expect((await run(app, 'w', 'repo version')).exit_code).toBe(127)
+    } finally {
+      await app.close()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('starts a stopped workspace with its files and cwd', async () => {
     const root = mkdtempSync(join(tmpdir(), 'ws-start-'))
     const data = join(root, 'data')
@@ -2259,6 +2286,18 @@ describe('MCP CLIs in a create', () => {
         payload: { config: { ...RAM, tools: { fx: mcpEntry(fake.url, TOKEN) } } },
       })
       expect(res.statusCode).toBe(403)
+      const made = await app.inject({
+        method: 'POST',
+        url: '/v1/workspaces',
+        payload: { config: RAM },
+      })
+      const registered = await app.inject({
+        method: 'POST',
+        url: `/v1/workspaces/${made.json<{ id: string }>().id}/tools`,
+        payload: { tools: { fx: mcpEntry(fake.url, TOKEN) } },
+      })
+      expect(registered.statusCode).toBe(403)
+      expect(registered.json()).toMatchObject({ error: { code: 'policy_refused' } })
       expect(fake.requests).toEqual([])
     } finally {
       await app.close()
@@ -2266,7 +2305,7 @@ describe('MCP CLIs in a create', () => {
     }
   })
 
-  it('installs a saved MCP CLI', async () => {
+  it.each(['create', 'live'])('installs a saved MCP CLI (%s)', async (when) => {
     const { TOKEN, servedMcp } = await fixture()
     const fake = await servedMcp()
     const store = memoryResourceStore()
@@ -2275,24 +2314,35 @@ describe('MCP CLIs in a create', () => {
       await store.createEntry('cli', {
         name: 'items',
         type: 'mcp',
-        fields: { url: fake.url, 'auth.type': 'bearer' },
+        fields: { url: fake.url, 'auth.type': 'bearer', reference: 'git' },
         sealed: { 'auth.token': TOKEN },
       })
       const config = {
         auth: { type: saved('auth.type'), token: saved('auth.token') },
       }
+      const tools = { fx: { source: { mcp: saved('url') }, expose: { cli: true }, config } }
       const res = await app.inject({
         method: 'POST',
         url: '/v1/workspaces',
-        payload: {
-          config: {
-            ...RAM,
-            tools: { fx: { source: { mcp: saved('url') }, expose: { cli: true }, config } },
-          },
-        },
+        payload: { config: when === 'create' ? { ...RAM, tools } : RAM },
       })
       expect(res.statusCode, res.body).toBe(201)
-      const listed = await run(app, res.json<{ id: string }>().id, 'fx list-items')
+      const id = res.json<{ id: string }>().id
+      if (when === 'live') {
+        const indirect = await app.inject({
+          method: 'POST',
+          url: `/v1/workspaces/${id}/tools`,
+          payload: { tools: { repo: { source: { cli: saved('reference') } } } },
+        })
+        expect(indirect.statusCode).toBe(400)
+        const registered = await app.inject({
+          method: 'POST',
+          url: `/v1/workspaces/${id}/tools`,
+          payload: { tools },
+        })
+        expect(registered.statusCode, registered.body).toBe(204)
+      }
+      const listed = await run(app, id, 'fx list-items')
       expect(listed.stdout).toBe('apple\nbanana\n')
     } finally {
       await app.close()
@@ -2316,6 +2366,18 @@ describe('MCP CLIs in a create', () => {
       expect(res.json<{ error: { message: string } }>().error.message).toContain(
         "cannot list the server's tools",
       )
+      const made = await app.inject({
+        method: 'POST',
+        url: '/v1/workspaces',
+        payload: { config: { ...RAM, network: false } },
+      })
+      const registered = await app.inject({
+        method: 'POST',
+        url: `/v1/workspaces/${made.json<{ id: string }>().id}/tools`,
+        payload: { tools: { fx: mcpEntry(fake.url, TOKEN) } },
+      })
+      expect(registered.statusCode).toBe(400)
+      expect(registered.body).not.toContain(TOKEN)
       expect(fake.requests).toEqual([])
     } finally {
       await app.close()

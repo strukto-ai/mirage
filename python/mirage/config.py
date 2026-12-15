@@ -14,7 +14,7 @@
 
 import os
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Set
 from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any, Literal, TypedDict
@@ -29,6 +29,7 @@ from pydantic import (
     StrictBool,
     StrictFloat,
     Tag,
+    TypeAdapter,
     field_serializer,
     field_validator,
     model_validator,
@@ -90,6 +91,7 @@ from mirage.secrets.sources import (
     resolve_sources_for,
 )
 from mirage.secrets.summary import mask_values
+from mirage.secrets.types import ResolvedSource
 from mirage.shell.constants import BIN_PREFIX
 from mirage.types import (
     KERNEL_BACKENDS,
@@ -372,6 +374,14 @@ class ToolBlock(BaseModel):
         if "openapi" in source and "spec" in self.config:
             raise ValueError("set the spec once in source.openapi")
         return self
+
+    async def resolved(
+        self, name: str, sources: Mapping[str, ResolvedSource] | None
+    ) -> "ToolBlock":
+        settings = await resolve_config_secrets(
+            self.config, sources, f"tools.{name}.config"
+        )
+        return self.model_copy(update={"config": settings})
 
     @property
     def shell(self) -> str | bool:
@@ -866,15 +876,20 @@ def check_mount_machines(
                 )
 
 
-def check_tools(
-    tools: Mapping[str, ToolBlock],
-    machines: Mapping[str, dict[str, Any]],
-) -> None:
+def _sandbox_names(machines: Mapping[str, dict[str, Any]]) -> set[str]:
+    return {
+        name
+        for name, entry in machines.items()
+        if entry.get("provider") not in (None, IN_PROCESS, HOST, REMOTE)
+    }
+
+
+def check_tools(tools: Mapping[str, ToolBlock], machines: Set[str]) -> None:
     """Reject colliding names and programs without a sandbox before discovery.
 
     Args:
         tools (Mapping[str, ToolBlock]): registrations by name.
-        machines (Mapping[str, dict[str, Any]]): available machines.
+        machines (Set[str]): machines that run their own programs.
     """
     names: set[str] = set()
     for name, block in tools.items():
@@ -889,16 +904,10 @@ def check_tools(
                 f"invalid or duplicate registration name: {key!r}"
             )
         names.add(key)
-        if "program" in block.source:
-            machine = machines.get(block.machine)
-            if not machine or machine.get("provider") in (
-                IN_PROCESS,
-                HOST,
-                REMOTE,
-            ):
-                raise ValueError(
-                    f"program {name!r} requires a named sandbox machine"
-                )
+        if "program" in block.source and block.machine not in machines:
+            raise ValueError(
+                f"program {name!r} requires a named sandbox machine"
+            )
 
 
 class WorkspaceConfig(BaseModel):
@@ -987,7 +996,7 @@ class WorkspaceConfig(BaseModel):
 
     @model_validator(mode="after")
     def _v_tools(self) -> "WorkspaceConfig":
-        check_tools(self.tools or {}, self.machines or {})
+        check_tools(self.tools or {}, _sandbox_names(self.machines or {}))
         return self
 
     @field_validator("mounts", mode="before")
@@ -1372,13 +1381,7 @@ async def resolve_secrets(config: "WorkspaceConfig") -> "WorkspaceConfig":
     update: dict[str, Any] = {"mounts": mounts}
     if config.tools is not None:
         update["tools"] = {
-            name: tool.model_copy(
-                update={
-                    "config": await resolve_config_secrets(
-                        tool.config, sources, f"tools.{name}.config"
-                    )
-                }
-            )
+            name: await tool.resolved(name, sources)
             for name, tool in config.tools.items()
         }
     held: dict[str, tuple[str, ...]] = {}
@@ -1416,14 +1419,53 @@ async def build_source_clis(
         OpenAPISpecError: a spec could not be read, its network refused
             it, or it cannot be made into a CLI.
     """
+    return await _discover_tools(config.tools or {}, config.network)
+
+
+async def build_tool_entries(
+    tools: Mapping[str, Any],
+    *,
+    machines: Set[str],
+    secrets: Mapping[str, SecretSource],
+    network: NetworkSetting,
+) -> dict[str, CLIEntry]:
+    """Build a live workspace's tools using the YAML registration rules.
+
+    Args:
+        tools (Mapping[str, Any]): tool blocks keyed by registration name.
+        machines (Set[str]): machines that run their own programs.
+        secrets (Mapping[str, SecretSource]): workspace secret declarations.
+        network (NetworkSetting): workspace discovery restrictions.
+    """
+    blocks = TypeAdapter(
+        dict[str, ToolBlock], config=ConfigDict(hide_input_in_errors=True)
+    ).validate_python(tools)
+    if not blocks:
+        raise ValueError("tools must be a nonempty mapping")
+    check_tools(blocks, machines)
+    sources = await resolve_sources_for(
+        secrets, [tool_settings(block) for block in blocks.values()]
+    )
+    resolved = {
+        name: await block.resolved(name, sources)
+        for name, block in blocks.items()
+    }
+    return _build_cli_entries(
+        resolved, await _discover_tools(resolved, network)
+    )
+
+
+async def _discover_tools(
+    tools: Mapping[str, ToolBlock], network: NetworkSetting
+) -> dict[str, CLI | MCPSource]:
     blocks = {
         name: block
-        for name, block in (config.tools or {}).items()
+        for name, block in tools.items()
         if "mcp" in block.source or "openapi" in block.source
     }
     if not blocks:
         return {}
-    rule = narrowed(network_bound(), config.network)
+    rule = narrowed(network_bound(), network)
     return {
         name: await run_with_network(rule, _source_cli(name, block))
         for name, block in blocks.items()

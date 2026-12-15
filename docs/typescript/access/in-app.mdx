@@ -118,11 +118,45 @@ const ws = new Workspace(
   ```
 </Accordion>
 
+## Register tools
+
+Pass the map under [`tools`](/home/configuration/workspace#tools) to
+`await ws.registerTools(tools)` on an open workspace. The map keeps
+the YAML field names, including `expose.code_mode`. Keep just the entries
+you need. For example, `deepwiki` alone adds native MCP tools and a
+`wiki` command. With [Code Mode](/home/setup/cli/code-mode) enabled,
+programs can call the same tools.
+
+```ts
+const tools = {
+  deepwiki: {
+    source: { mcp: 'https://mcp.deepwiki.com/mcp' },
+    expose: { cli: 'wiki' },
+  },
+  git: { source: { cli: 'git' }, expose: { code_mode: false } },
+  catalog: {
+    source: { openapi: './spec.yaml' },
+    config: { base_url: 'https://api.example.com' },
+  },
+  orders: { source: { functions: './orders.py' }, expose: { mcp: true } },
+  hello: { source: { script: './hello.py' }, config: { greeting: 'hi' } },
+  reports: { source: { program: '/usr/bin/reports' }, machine: 'sandbox' },
+}
+await ws.registerTools(tools)
+console.log([...ws.tools.mcp.keys()])
+```
+
+This Node.js example reads local files. [`orders.py`](/home/setup/cli/new#function-files)
+and [`hello.py`](/home/setup/cli/new#script-clis)
+use a Python runtime. `reports` runs on a [machine named `sandbox`](/home/configuration/workspace#where-a-tool-runs).
+For a CLI you already built in TypeScript, use [`ws.registerCli`](/typescript/cli/new#install-it).
+
 ## Workspace methods
 
 | Method | Does |
 | --- | --- |
 | `ws.session` | Create a session, or adopt one that exists. |
+| [`ws.registerTools`](#register-tools) | Add tools to a running workspace. |
 | `ws.setProfile`, `ws.setSessionProfile` | Change a profile's rules, or move a session to another profile. |
 | `ws.listSessions`, `ws.closeSession` | List the sessions, or close one. |
 | `ws.cancel`, `ws.kill` | Stop running lines, or background jobs and the programs they started. |

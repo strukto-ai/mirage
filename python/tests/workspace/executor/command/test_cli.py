@@ -480,7 +480,15 @@ async def test_program_cli_runs_argv_on_its_own_machine() -> None:
             machine="sandbox",
         )
         ws.register_cli("private", spec)
-        ws.register_cli("sales", spec, code_mode=True, mcp=True)
+        await ws.register_tools(
+            {
+                "sales": {
+                    "source": {"program": "/usr/bin/reports"},
+                    "machine": "sandbox",
+                    "expose": {"code_mode": True, "mcp": True},
+                }
+            }
+        )
         assert set(ws.tools.mcp) == {"mcp__sales__sales"}
         assert reaches_service(spec)
         said = await ws.shell(

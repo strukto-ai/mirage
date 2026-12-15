@@ -16,7 +16,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from mirage.config import WorkspaceConfig
+from mirage.config import ToolBlock, WorkspaceConfig
 from mirage.types import MountBackend
 
 
@@ -116,6 +116,12 @@ class TemplateResponse(BaseModel):
 
 class TemplateList(BaseModel):
     items: list[TemplateResponse]
+
+
+class RegisterToolsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tools: dict[str, ToolBlock] = Field(min_length=1)
 
 
 class CloneWorkspaceRequest(BaseModel):

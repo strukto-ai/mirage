@@ -91,8 +91,12 @@ async def main() -> None:
     ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
     try:
         async with serve(weather) as url:
-            await ws.register_mcp("weather", {"url": url})
-            await ws.register_mcp("deepwiki", {"url": DEEPWIKI})
+            await ws.register_tools(
+                {
+                    "weather": {"source": {"mcp": url}},
+                    "deepwiki": {"source": {"mcp": DEEPWIKI}},
+                }
+            )
             session = await ws.session("demo")
             for name, tool in session.tools.mcp.items():
                 print(name, list(tool.input_schema["properties"]))

@@ -21,6 +21,7 @@ import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import type { ResourceStore } from '@struktoai/mirage-core/resources/base'
 import { ResourceError } from '@struktoai/mirage-core/resources/errors'
 import { secretRefs } from '@struktoai/mirage-core/resources/refs'
+import type { SecretSource } from '@struktoai/mirage-core/secrets/config'
 import { SecretsError } from '@struktoai/mirage-core/secrets/errors'
 import type { JsonValue } from '@struktoai/mirage-core/types'
 import { msToRfc3339 } from '@struktoai/mirage-core/utils/dates'
@@ -33,7 +34,7 @@ import { SharedStorageError, WritePolicyError } from '@struktoai/mirage-core/wor
 import type { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
 import { isSafeBlobPath } from '@struktoai/mirage-core/workspace/snapshot/utils'
 import type { MountSpec } from '@struktoai/mirage-core/workspace/workspace/workspace'
-import type { WorkspaceConfig } from '@struktoai/mirage-core/config'
+import { checkTools, type WorkspaceConfig } from '@struktoai/mirage-core/config'
 import type { WorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/base'
 import { RAMWorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/ram'
 import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
@@ -63,6 +64,7 @@ import {
   CloneWorkspaceRequest,
   CreateWorkspaceRequest,
   LoadWorkspaceRequest,
+  RegisterToolsRequest,
   SnapshotWorkspaceRequest,
   type SnapshotWorkspaceResponse,
   type StopWorkspaceResponse,
@@ -73,7 +75,7 @@ import { HttpError, INTERNAL_MESSAGE, loaderError, validationError } from '../er
 import type { OverrideShape } from '../clone.ts'
 import type { CLIOverrides } from '@struktoai/mirage-core/workspace/snapshot/state'
 import { withPolicies } from '../resources/policies.ts'
-import { withEntries } from '../resources/strukto.ts'
+import { openEntries, withEntries } from '../resources/strukto.ts'
 import { makeBrief, makeDetail, makeStoppedBrief, makeStoppedDetail } from '../summary.ts'
 import { NO_WORKSPACE_ID, requireOneAccount, storeRefusal } from './templates.ts'
 import * as e2b from '../e2b/constants.ts'
@@ -1037,6 +1039,50 @@ async function killWorkspaceJobs(
   return { killed: await entry.runner.ws.kill() }
 }
 
+/** Register a batch on the live workspace and leave its saved config alone. */
+async function registerTools(
+  deps: WorkspaceRoutesDeps,
+  req: RouteRequest<{ Params: WorkspaceIdParams; Body: unknown }>,
+  reply: RouteReply,
+) {
+  const parsed = RegisterToolsRequest.safeParse(req.body)
+  if (!parsed.success) throw validationError(parsed.error, req.body)
+  const entry = requireEntry(deps.registry, req.params.id, req.account)
+  const ws = entry.runner.ws
+  let tools = parsed.data.tools
+  try {
+    checkTools(tools, new Set(ws.machineTable.handles().map((handle) => handle.name)))
+  } catch (e) {
+    throw loaderError(e, ['tools'], req.body)
+  }
+  const written = req.body as Record<string, JsonValue>
+  await admit(deps, req.account, written)
+  let secrets: Record<string, SecretSource> = {}
+  const refs = secretRefs(written)
+  if (refs.length > 0) {
+    requireOneAccount(deps.registry)
+    if (deps.resources === undefined) {
+      throw new HttpError('invalid_request', 'this server keeps no saved connections')
+    }
+    try {
+      const { inlined, sources } = await openEntries(deps.resources, written, refs)
+      tools = RegisterToolsRequest.parse(inlined).tools
+      secrets = sources
+    } catch (e) {
+      if (e instanceof z.ZodError) throw validationError(e, req.body)
+      if (!(e instanceof ResourceError)) throw e
+      throw storeRefusal(e)
+    }
+  }
+  if (!entry.acceptingJobs) throw new HttpError('not_found', 'workspace not found')
+  try {
+    await runWithNetwork(ws.registry.network, () => ws.registerTools(tools, { secrets }))
+  } catch (e) {
+    throw refusedBuild(e, 'tools could not be registered')
+  }
+  return reply.status(204).send()
+}
+
 function setProfile(
   deps: WorkspaceRoutesDeps,
   req: RouteRequest<{ Params: { id: string; name: string }; Body: unknown }>,
@@ -1175,6 +1221,8 @@ export function router(app: RouteApp, deps: WorkspaceRoutesDeps): void {
 
   /** Kill every session's background jobs and runners. */
   app.post('/v1/workspaces/:id/kill', killWorkspaceJobs.bind(undefined, deps))
+
+  app.post('/v1/workspaces/:id/tools', registerTools.bind(undefined, deps))
 
   /**
    * Define a named profile on the live workspace, or replace it. Only the

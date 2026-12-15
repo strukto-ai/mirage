@@ -101,6 +101,28 @@ mirage shell -w work -c 'ls /repo && echo draft > /scratch/notes.txt'
 `tools`, `machines`, `profiles` and the other top-level keys are in
 [Workspace configuration](/home/configuration/workspace).
 
+## Register tools
+
+Add tools to a running workspace from a YAML or JSON file containing
+only the [`tools` map](/home/configuration/workspace#tools).
+
+```yaml tools.yaml
+tools:
+  deepwiki:
+    source: {mcp: https://mcp.deepwiki.com/mcp}
+    expose: {cli: wiki}
+```
+
+```bash
+mirage workspace register-tools tools.yaml -w demo
+mirage shell -w demo -c 'wiki --help'
+```
+
+Run `register-tools` on the host. The CLI expands `${NAME}` and resolves
+relative file paths from the folder containing `tools.yaml`. The server
+needs access to those files. Existing sessions can use the tools immediately.
+Add them to `workspace.yaml` too if you need them after a stop and start.
+
 ## Exit codes
 
 | Code | Means |
@@ -207,6 +229,7 @@ a `workspace_id`.
 | `mirage workspace create CONFIG [-w ID]` | Create a workspace from a YAML or JSON config. `--id` is another name for `-w`. |
 | `mirage workspace create --template NAME [-w ID]` | Create a workspace from a saved template. Give a config file or `--template`, not both. |
 | `mirage workspace create CONFIG --explain` | Show what the [server policies](/home/access/http#server-policies) say of the config, and create nothing. |
+| `mirage workspace register-tools FILE [-w ID]` | [Add tools](#register-tools) to a running workspace. |
 | `mirage workspace list` | List workspaces, running and stopped, with the status of each. |
 | `mirage workspace get ID [--verbose]` | Show its status, mounts and sessions. A stopped workspace shows the mounts its config names and no sessions. |
 | `mirage workspace delete ID...` | Delete one or more workspaces, running or stopped, with their state and config. A failed delete is reported and the rest still go; the command then exits 2. |

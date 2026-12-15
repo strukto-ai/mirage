@@ -478,6 +478,57 @@ paths:
         - Workspaces
       x-hosts:
         - daemon
+  /v1/workspaces/{workspace_id}/tools:
+    post:
+      summary: Register tools
+      operationId: register_tools_v1_workspaces__workspace_id__tools_post
+      description: |
+        Add tools to a running workspace. Use the same named entries as
+        `config.tools` at creation. Existing and future sessions see the tools
+        their profiles allow. A duplicate or invalid entry rejects the whole
+        batch. The saved workspace configuration stays unchanged.
+      parameters:
+        - $ref: '#/components/parameters/workspaceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [tools]
+              properties:
+                tools:
+                  type: object
+                  minProperties: 1
+                  additionalProperties:
+                    $ref: '#/components/schemas/ToolBlock'
+            example:
+              tools:
+                deepwiki:
+                  source: {mcp: 'https://mcp.deepwiki.com/mcp'}
+                  expose: {cli: wiki}
+      responses:
+        '204':
+          description: Registered all tools.
+        '400':
+          $ref: '#/components/responses/400'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '409':
+          $ref: '#/components/responses/409'
+        '429':
+          $ref: '#/components/responses/429'
+        '501':
+          $ref: '#/components/responses/501'
+      tags:
+        - Workspaces
+      x-hosts:
+        - daemon
   /v1/workspaces/{workspace_id}/profiles/{name}:
     put:
       summary: Set profile

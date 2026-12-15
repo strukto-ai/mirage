@@ -26,15 +26,21 @@ The CLI’s `config.max_memory` sets the Rust engine’s WebAssembly memory ceil
 The setting belongs to each installation. The workspace API accepts the same `tools` block in the `config` object of `POST /v1/workspaces`. To register the CLI in an existing workspace:
 
 ```python
-from mirage.commands.cli.builtin.ast_grep import AST_GREP
-
-ws.register_cli("ast-grep", AST_GREP, {"max_memory": "32MB"})
+await ws.register_tools({
+    "ast-grep": {
+        "source": {"cli": "ast-grep"},
+        "config": {"max_memory": "32MB"},
+    }
+})
 ```
 
 ```ts
-import { AST_GREP } from '@struktoai/mirage-core/clis/ast_grep'
-
-ws.registerCli('ast-grep', AST_GREP, { max_memory: '32MB' })
+await ws.registerTools({
+  'ast-grep': {
+    source: { cli: 'ast-grep' },
+    config: { max_memory: '32MB' },
+  },
+})
 ```
 
 Each recursive operand shares the workspace’s walk policy with other commands. The walk charges directory entries on the mount that listed them.

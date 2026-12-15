@@ -26,24 +26,27 @@ the CLI needs, then register it on an existing `ws`.
       airtable:
         source: {cli: airtable}
         config:
-          token: ${AIRTABLE_TOKEN}
+          token: {from: env, key: AIRTABLE_TOKEN}
     ```
   </Tab>
   <Tab title="Python" icon="/images/python-logo.svg">
     ```python
-    from mirage.commands.cli.builtin.airtable import AIRTABLE
-    from mirage.vfs.airtable import AirtableConfig
-
-    config = AirtableConfig(token="pat...")
-    ws.register_cli("airtable", AIRTABLE, config)
+    await ws.register_tools({
+        "airtable": {
+            "source": {"cli": "airtable"},
+            "config": {"token": {"from": "env", "key": "AIRTABLE_TOKEN"}},
+        }
+    })
     ```
   </Tab>
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
     ```typescript
-    import { AIRTABLE } from '@struktoai/mirage-node'
-
-    const config = { token: 'pat...' }
-    ws.registerCli('airtable', AIRTABLE, config)
+    await ws.registerTools({
+      airtable: {
+        source: { cli: 'airtable' },
+        config: { token: { from: 'env', key: 'AIRTABLE_TOKEN' } },
+      },
+    })
     ```
   </Tab>
 </Tabs>

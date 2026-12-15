@@ -2231,6 +2231,45 @@ async def test_start_of_an_unknown_id_is_not_found(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_register_tools_is_atomic_and_only_changes_the_live_workspace(
+    tmp_path,
+):
+    app = build_app(idle_grace_seconds=10.0, state_root=tmp_path / "state")
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        base = "/v1/workspaces/w"
+        route = f"{base}/tools"
+        git = {"source": {"cli": "git"}}
+        body = {"tools": {"repo": git}}
+        r = await client.post(
+            "/v1/workspaces", json={**_minimal_config(), "id": "w"}
+        )
+        assert r.status_code == 201
+        for invalid in (
+            {},
+            {"tools": {}},
+            {**body, "extra": 1},
+            {"tools": {"repo": {}}},
+        ):
+            assert (await client.post(route, json=invalid)).status_code == 400
+        r = await client.post(route, json=body)
+        assert (r.status_code, r.content) == (204, b"")
+        duplicate = {"tools": {"partial": git, "repo": git}}
+        r = await client.post(route, json=duplicate)
+        assert r.status_code == 400
+        assert (await _run(client, "w", "partial version"))["exit_code"] == 127
+        assert (await _run(client, "w", "repo version"))["stdout"].startswith(
+            "git version "
+        )
+        assert (await client.post(f"{base}/stop")).status_code == 200
+        assert (await client.post(route, json=body)).status_code == 409
+        assert (await client.post(f"{base}/start")).status_code == 200
+        assert (await _run(client, "w", "repo version"))["exit_code"] == 127
+    await app.state.registry.close_all()
+
+
+@pytest.mark.asyncio
 async def test_set_profile_defines_and_replaces_a_name(tmp_path):
     app = build_app(idle_grace_seconds=10.0, state_root=tmp_path / "state")
     async with AsyncClient(
@@ -2548,7 +2587,15 @@ async def test_a_create_a_policy_refuses_never_reaches_the_server(tmp_path):
         body["config"]["tools"] = {"fx": _mcp_entry(fake.url)}
         r = await client.post("/v1/workspaces", json=body)
         assert r.status_code == 403
+        made = await client.post("/v1/workspaces", json=_minimal_config())
+        r = await client.post(
+            f"/v1/workspaces/{made.json()['id']}/tools",
+            json={"tools": body["config"]["tools"]},
+        )
+        assert r.status_code == 403
+        assert r.json()["error"]["code"] == "policy_refused"
         assert fake.requests == []
+    await app.state.registry.close_all()
 
 
 def _saved(key: str) -> dict[str, str]:
@@ -2556,7 +2603,8 @@ def _saved(key: str) -> dict[str, str]:
 
 
 @pytest.mark.asyncio
-async def test_a_saved_mcp_cli_installs_through_a_create(tmp_path):
+@pytest.mark.parametrize("live", [False, True])
+async def test_a_saved_mcp_cli_installs_at_create_or_live(tmp_path, live):
     store = memory_resource_store()
     app = build_app(
         idle_grace_seconds=10.0,
@@ -2574,12 +2622,16 @@ async def test_a_saved_mcp_cli_installs_through_a_create(tmp_path):
             EntryInput(
                 name="items",
                 type="mcp",
-                fields={"url": fake.url, "auth.type": "bearer"},
+                fields={
+                    "url": fake.url,
+                    "auth.type": "bearer",
+                    "reference": "git",
+                },
                 sealed={"auth.token": TOKEN},
             ),
         )
         body = _minimal_config()
-        body["config"]["tools"] = {
+        tools = {
             "fx": {
                 "source": {"mcp": _saved("url")},
                 "expose": {"cli": True},
@@ -2591,9 +2643,19 @@ async def test_a_saved_mcp_cli_installs_through_a_create(tmp_path):
                 },
             }
         }
+        if not live:
+            body["config"]["tools"] = tools
         r = await client.post("/v1/workspaces", json=body)
         assert r.status_code == 201, r.text
-        listed = await _run(client, r.json()["id"], "fx list-items")
+        wid = r.json()["id"]
+        if live:
+            route = f"/v1/workspaces/{wid}/tools"
+            indirect = {"source": {"cli": _saved("reference")}}
+            r = await client.post(route, json={"tools": {"repo": indirect}})
+            assert r.status_code == 400
+            r = await client.post(route, json={"tools": tools})
+            assert r.status_code == 204, r.text
+        listed = await _run(client, wid, "fx list-items")
         assert listed["stdout"] == "apple\nbanana\n"
     await app.state.registry.close_all()
 
@@ -2615,7 +2677,15 @@ async def test_a_create_outside_its_network_never_reaches_the_server(
         r = await client.post("/v1/workspaces", json=body)
         assert r.status_code == 400
         assert "cannot list the server's tools" in r.json()["error"]["message"]
+        tools = body["config"].pop("tools")
+        made = await client.post("/v1/workspaces", json=body)
+        r = await client.post(
+            f"/v1/workspaces/{made.json()['id']}/tools", json={"tools": tools}
+        )
+        assert r.status_code == 400
+        assert TOKEN not in r.text
         assert fake.requests == []
+    await app.state.registry.close_all()
 
 
 @pytest.mark.asyncio

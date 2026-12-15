@@ -11,8 +11,9 @@ network rules and snapshots apply to it as to any CLI.
 
 ## Register an API
 
-`openapi_cli` reads the spec and returns a `CLI`; install it with
-`register_cli`, passing the same config:
+For a spec file or URL, [register the API](/home/setup/cli/openapi) with
+`await ws.register_tools(tools)`. To build a typed `CLI` first, pass the
+same config to `openapi_cli` and `ws.register_cli`.
 
 GitHub publishes its REST API as an OpenAPI spec; this installs the
 `licenses` and `meta` parts, which need no token:

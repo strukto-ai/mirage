@@ -14,6 +14,7 @@
 
 import type { Accessor } from '../../accessor/base.ts'
 import { MCPAccessor, type MCPSource } from '../../commands/cli/mcp/index.ts'
+import { cliSpecFor } from '../../commands/cli/specs.ts'
 import type { CLI } from '../../commands/cli/types.ts'
 import { BUILTIN_SPECS } from '../../commands/spec/builtins.ts'
 import { type MCPConfig, parseMCPConfig } from '../../core/mcp/config.ts'
@@ -25,7 +26,7 @@ import * as z from 'zod'
 import { ABORT_JOIN_MS, abortable } from '../../utils/abort.ts'
 import { Activity } from '../../utils/activity.ts'
 import { SystemClock, type Clock } from '../../utils/clock.ts'
-import type { CLIInstall, MCPInstall } from './types.ts'
+import type { CLIEntry, CLIInstall, MCPInstall } from './types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 
 /**
@@ -81,6 +82,37 @@ export class CLIRegistry {
     }
     if (NAMESPACE_COMMANDS.has(name) || Object.hasOwn(BUILTIN_SPECS, name)) {
       throw new Error(`${kind} name '${name}' collides with a general command`)
+    }
+  }
+
+  /** Install prepared entries synchronously during setup or a live update. */
+  installEntries(entries: Readonly<Record<string, CLIEntry>>): void {
+    for (const [cliName, entry] of Object.entries(entries)) {
+      const [specOrKey, cliConfig, codeMode, mcp, shellEnabled] = entry
+      if (typeof specOrKey !== 'string' && 'tools' in specOrKey) {
+        this.installMcp(cliName, specOrKey, cliConfig ?? {}, codeMode, mcp)
+        continue
+      }
+      const cliSpec = typeof specOrKey === 'string' ? cliSpecFor(specOrKey) : specOrKey
+      this.install(cliName, cliSpec, cliConfig, codeMode, mcp, shellEnabled)
+    }
+  }
+
+  /** Apply the entire batch and check policies before yielding. */
+  async extend(entries: Readonly<Record<string, CLIEntry>>, changed: () => void): Promise<void> {
+    const before = new Set(this.installs.keys())
+    try {
+      this.installEntries(entries)
+      changed()
+    } catch (error) {
+      const failed = new CLIRegistry()
+      for (const [name, install] of this.installs) {
+        if (before.has(name)) continue
+        failed.installs.set(name, install)
+        this.installs.delete(name)
+      }
+      await failed.close()
+      throw error
     }
   }
 

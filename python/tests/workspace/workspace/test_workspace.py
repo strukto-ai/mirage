@@ -327,6 +327,37 @@ async def test_a_handle_forwards_per_call_options():
 
 
 @pytest.mark.asyncio
+async def test_register_tools_adds_a_batch_to_existing_sessions():
+    async with served_mcp() as server:
+        ws = Workspace({})
+        block = {
+            "source": {"mcp": server.url},
+            "config": {"auth": server.bearer_config()["auth"]},
+        }
+        try:
+            session = await ws.session("existing")
+            assert not session.tools.mcp
+            await ws.register_tools({"fruit": block})
+            assert (
+                await session.tools.mcp["list_items"].execute({})
+            ).text == "apple\nbanana"
+            with pytest.raises(ValueError, match="already installed"):
+                await ws.register_tools(
+                    {
+                        "other": {**block, "expose": {"cli": "shop"}},
+                        "fruit": block,
+                    }
+                )
+            assert not ws.clis()
+            assert "list_items" in session.tools.mcp
+            assert "list_items" in (await ws.session("later")).tools.mcp
+        finally:
+            await ws.close()
+        with pytest.raises(RuntimeError, match="closed"):
+            await ws.register_tools({"fruit": block})
+
+
+@pytest.mark.asyncio
 async def test_native_mcp_profiles_limit_individual_tools():
     async with served_mcp() as server:
         ws = Workspace({"/": RAMVFS()})
@@ -458,6 +489,12 @@ async def test_native_mcp_checks_existing_profiles_before_install():
         try:
             with pytest.raises(PolicyError, match="no subcommand typo"):
                 await ws.register_mcp("fruit", server.bearer_config())
+            block = {
+                "source": {"mcp": server.url},
+                "config": {"auth": server.bearer_config()["auth"]},
+            }
+            with pytest.raises(PolicyError, match="no subcommand typo"):
+                await ws.register_tools({"spare": block, "fruit": block})
             assert not ws.tools.mcp
         finally:
             await ws.close()

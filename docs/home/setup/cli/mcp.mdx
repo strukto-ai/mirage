@@ -70,16 +70,20 @@ the shell path, such as `issues search-issues`, for all three interfaces.
 
 ## Register in an application
 
-With a workspace open, list the individual tool names to see what
-Mirage discovered.
+Pass the same map to a running workspace, then list the tools Mirage
+discovered. The [Python](/python/access/in-app#register-tools) and
+[TypeScript](/typescript/access/in-app#register-tools) SDKs accept all
+six source types together.
 
 <CodeGroup>
 ```python Python
-await ws.register_mcp("deepwiki", {"url": "https://mcp.deepwiki.com/mcp"})
+tools = {"deepwiki": {"source": {"mcp": "https://mcp.deepwiki.com/mcp"}}}
+await ws.register_tools(tools)
 print(list(ws.tools.mcp))
 ```
 ```typescript TypeScript
-await ws.registerMcp('deepwiki', { url: 'https://mcp.deepwiki.com/mcp' })
+const tools = { deepwiki: { source: { mcp: 'https://mcp.deepwiki.com/mcp' } } }
+await ws.registerTools(tools)
 console.log([...ws.tools.mcp.keys()])
 ```
 </CodeGroup>

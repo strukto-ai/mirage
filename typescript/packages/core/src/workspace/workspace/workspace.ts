@@ -21,7 +21,7 @@ import {
 } from '../../cache/index/config.ts'
 import { ListingCheckStore } from '../../cache/index/ram.ts'
 import { KeyLock } from '../../cache/lock.ts'
-import { cliSpecFor } from '../../commands/cli/specs.ts'
+import { buildToolEntries, type ConfigHost, type ToolBlock } from '../../config.ts'
 import { buildCli as buildMcpCli, mcpSource } from '../../commands/cli/mcp/build.ts'
 import type { MCPSource } from '../../commands/cli/mcp/types.ts'
 import { CLI } from '../../commands/cli/types.ts'
@@ -662,15 +662,7 @@ export class Workspace {
     // Installed CLIs, fully separate from mounts: a spec name resolves
     // against the named registry and every entry installs through the
     // same fail-loud path as registerCli.
-    for (const [cliName, entry] of Object.entries(options.clis ?? {})) {
-      const [specOrKey, cliConfig, codeMode, mcp, shellEnabled] = entry
-      if (typeof specOrKey !== 'string' && 'tools' in specOrKey) {
-        this.registry.clis.installMcp(cliName, specOrKey, cliConfig ?? {}, codeMode, mcp)
-        continue
-      }
-      const cliSpec = typeof specOrKey === 'string' ? cliSpecFor(specOrKey) : specOrKey
-      this.registry.clis.install(cliName, cliSpec, cliConfig, codeMode, mcp, shellEnabled)
-    }
+    this.registry.clis.installEntries(options.clis ?? {})
     // What the agent sees as now starts at system_time and ticks with the
     // workspace clock; credentials, ids and timeouts stay on that clock.
     this.systemTimeSetting = options.systemTime ?? null
@@ -1250,6 +1242,30 @@ export class Workspace {
   async removeMachine(name: string): Promise<void> {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
     await this.runtimeWorld.remove(name)
+  }
+
+  /** Host support for loading local tool files and module references. */
+  protected toolHost(): ConfigHost | undefined {
+    return undefined
+  }
+
+  /** Add a workspace document's tools map to existing and future sessions. */
+  async registerTools(
+    tools: Readonly<Record<string, ToolBlock>>,
+    options: { secrets?: Readonly<Record<string, SecretSource>> } = {},
+  ): Promise<void> {
+    if (this.isShuttingDown()) throw new Error('Workspace is closed')
+    const entries = await buildToolEntries(
+      tools,
+      new Set(this.machineTable.handles().map((handle) => handle.name)),
+      { ...this.declaredSources, ...options.secrets },
+      this.network,
+      this.toolHost(),
+    )
+    if (this.isShuttingDown()) throw new Error('Workspace is closed')
+    await this.registry.clis.extend(entries, () => {
+      this.treesChanged()
+    })
   }
 
   /**

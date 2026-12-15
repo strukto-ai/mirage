@@ -38,34 +38,39 @@ tools:
         User-Agent: my-agent
 ```
 
-`mirage workspace create workspace.yaml` builds it on the server. In code,
-read the spec and register it on an existing `ws`:
+`mirage workspace create workspace.yaml` builds it on the server. To add
+the same API to an open workspace, pass the map under `tools`. Mirage
+reads the spec and discovers the operations.
 
 <Tabs>
   <Tab title="Python" icon="/images/python-logo.svg">
     ```python
-    from mirage import openapi_cli
-
-    config = {
-        "spec": "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json",
-        "base_url": "https://api.github.com",
-        "tags": ["licenses", "meta"],
-        "headers": {"User-Agent": "my-agent"},
-    }
-    ws.register_cli("github", await openapi_cli(config), config)
+    spec = "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json"
+    await ws.register_tools({
+        "github": {
+            "source": {"openapi": spec},
+            "config": {
+                "base_url": "https://api.github.com",
+                "tags": ["licenses", "meta"],
+                "headers": {"User-Agent": "my-agent"},
+            },
+        }
+    })
     ```
   </Tab>
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
     ```typescript
-    import { openapiCli } from '@struktoai/mirage-node'
-
-    const config = {
-      spec: 'https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json',
-      base_url: 'https://api.github.com',
-      tags: ['licenses', 'meta'],
-      headers: { 'User-Agent': 'my-agent' },
-    }
-    ws.registerCli('github', await openapiCli(config), config)
+    const spec = 'https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json'
+    await ws.registerTools({
+      github: {
+        source: { openapi: spec },
+        config: {
+          base_url: 'https://api.github.com',
+          tags: ['licenses', 'meta'],
+          headers: { 'User-Agent': 'my-agent' },
+        },
+      },
+    })
     ```
   </Tab>
 </Tabs>

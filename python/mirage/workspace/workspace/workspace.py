@@ -47,11 +47,11 @@ from mirage.cache.index import NULL_INDEX, IndexConfig
 from mirage.cache.staged.types import StagedLanding
 from mirage.commands.cli import CLI
 from mirage.commands.cli import mcp as mcp_tools
-from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.cli.walk import owns_argv
 from mirage.commands.config import Context
 from mirage.commands.spec.types import CommandSpec
 from mirage.concurrency.limiter import on_loop, run_blocking
+from mirage.config import build_tool_entries
 from mirage.context import (
     Caller,
     bind_caller,
@@ -1042,34 +1042,7 @@ class Workspace:
         # key resolves against the named registry and every entry
         # installs through the same fail-loud path as register_cli.
         try:
-            for cli_name, entry in (clis or {}).items():
-                spec_or_key, cli_config = entry[:2]
-                if isinstance(spec_or_key, mcp_tools.MCPSource):
-                    if len(entry) != 4:
-                        raise ValueError(
-                            "MCP registration requires exposure settings"
-                        )
-                    self._registry.clis.install_mcp(
-                        cli_name,
-                        spec_or_key,
-                        cli_config or {},
-                        code_mode=entry[2],
-                        mcp=entry[3],
-                    )
-                    continue
-                cli_spec = (
-                    spec_or_key
-                    if isinstance(spec_or_key, CLI)
-                    else cli_spec_for(spec_or_key)
-                )
-                self._registry.clis.install(
-                    cli_name,
-                    cli_spec,
-                    cli_config,
-                    code_mode=None if len(entry) == 2 else entry[2],
-                    mcp=entry[3] if len(entry) >= 4 else False,
-                    shell_enabled=entry[4] if len(entry) == 5 else True,
-                )
+            self._registry.clis.install_entries(clis or {})
             self._registry.bind_clocks()
             for spec in specs:
                 if spec.backend in KERNEL_BACKENDS:
@@ -1648,6 +1621,36 @@ class Workspace:
     @property
     def kernel_backends(self) -> dict[str, MountBackend]:
         return self._kernel_mounts.backends
+
+    async def register_tools(
+        self,
+        tools: Mapping[str, Any],
+        *,
+        secrets: Mapping[str, SecretSource] | None = None,
+    ) -> None:
+        """Add the entries of a workspace document's ``tools`` map.
+
+        The workspace resolves credentials and discovers operations before
+        making the batch available to existing and future sessions.
+
+        Args:
+            tools (Mapping[str, Any]): registrations by name, each with one
+                ``source`` and optional ``expose``, ``config``, ``machine`` or
+                ``runtime``.
+            secrets (Mapping[str, SecretSource] | None): additional credential
+                sources scoped to this registration.
+        """
+        if self._shutting_down:
+            raise RuntimeError("Workspace is closed")
+        entries = await build_tool_entries(
+            tools,
+            machines={handle.name for handle in self.machine_table.handles()},
+            secrets={**self.declared_sources, **(secrets or {})},
+            network=self.network,
+        )
+        if self._shutting_down:
+            raise RuntimeError("Workspace is closed")
+        await self._registry.clis.extend(entries, self._trees_changed)
 
     def register_cli(
         self,

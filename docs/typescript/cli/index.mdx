@@ -41,31 +41,38 @@ limits and its licenses; see
 
 ## Register a CLI
 
-Account CLIs need credentials but do not need a service mount:
+Use the [same map as YAML](/typescript/access/in-app#register-tools) on a
+running workspace. Account CLIs need credentials and work without a
+service mount.
 
 ```typescript
-import { SLACK, Workspace } from '@struktoai/mirage-node'
+import { Workspace } from '@struktoai/mirage-node'
 
 const ws = new Workspace({})
-ws.registerCli('slack', SLACK, { token: 'xoxb-...' })
+await ws.registerTools({
+  slack: {
+    source: { cli: 'slack' },
+    config: { token: { from: 'env', key: 'SLACK_TOKEN' } },
+  },
+})
 await ws.shell('slack --help')
 ```
 
-- `registerCli(name, spec, config)` validates the config object with the
-  spec's schema. `git`, `officecli`, `pdfinfo` and `pdftotext` take no config;
-  register them without the third argument.
+- For a typed spec, `ws.registerCli(name, spec, config)` validates the
+  config with the spec's schema. `git`, `officecli`, `pdfinfo` and
+  `pdftotext` take no config.
 - Register the same CLI twice under different names for two accounts.
 - Only your code can register a CLI. An agent cannot install one from the
   shell.
 
-The equivalent YAML entry is:
+The equivalent YAML entry uses the same credential pointer.
 
 ```yaml
 tools:
   slack:
     source: {cli: slack}
     config:
-      token: ${SLACK_TOKEN}
+      token: {from: env, key: SLACK_TOKEN}
 ```
 
 The CLI runs inside Mirage by default. Both SDKs read snake_case YAML

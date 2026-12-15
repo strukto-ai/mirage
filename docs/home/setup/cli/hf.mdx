@@ -26,21 +26,27 @@ creating repositories and creating or deleting tags need a write token.
       hf:
         source: {cli: hf}
         config:
-          token: ${HF_TOKEN}
+          token: {from: env, key: HF_TOKEN}
     ```
   </Tab>
   <Tab title="Python" icon="/images/python-logo.svg">
     ```python
-    from mirage.commands.cli.builtin.hf import HF
-
-    ws.register_cli("hf", HF, {"token": "hf_..."})
+    await ws.register_tools({
+        "hf": {
+            "source": {"cli": "hf"},
+            "config": {"token": {"from": "env", "key": "HF_TOKEN"}},
+        }
+    })
     ```
   </Tab>
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
     ```typescript
-    import { HF } from '@struktoai/mirage-node'
-
-    ws.registerCli('hf', HF, { token: 'hf_...' })
+    await ws.registerTools({
+      hf: {
+        source: { cli: 'hf' },
+        config: { token: { from: 'env', key: 'HF_TOKEN' } },
+      },
+    })
     ```
   </Tab>
 </Tabs>

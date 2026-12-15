@@ -17,6 +17,7 @@ import type { ResourceStore } from '@struktoai/mirage-core/resources/base'
 import { ENTRY_KINDS, STRUKTO } from '@struktoai/mirage-core/resources/constants'
 import { ResourceError } from '@struktoai/mirage-core/resources/errors'
 import type { EntryKind, Fields } from '@struktoai/mirage-core/resources/types'
+import type { SecretSource } from '@struktoai/mirage-core/secrets/config'
 import { SecretsError } from '@struktoai/mirage-core/secrets/errors'
 import { isConfigPointer } from '@struktoai/mirage-core/secrets/sources'
 import type { ResolvedSecret } from '@struktoai/mirage-core/secrets/types'
@@ -70,6 +71,22 @@ export async function withEntries(
   written: Record<string, JsonValue>,
   refs: readonly string[],
 ): Promise<WorkspaceConfig> {
+  const { inlined, sources } = await openEntries(store, written, refs)
+  let cfg: WorkspaceConfig
+  try {
+    cfg = checkConfig(inlined)
+  } catch (e) {
+    throw new ResourceError('invalid', (e as Error).message)
+  }
+  return { ...cfg, secrets: { ...(cfg.secrets ?? {}), ...sources } }
+}
+
+/** Inline plain fields and keep sealed fields in a separate secret source. */
+export async function openEntries(
+  store: ResourceStore,
+  written: Record<string, JsonValue>,
+  refs: readonly string[],
+): Promise<{ inlined: Record<string, JsonValue>; sources: Record<string, SecretSource> }> {
   const kinds = new Map<string, EntryKind>()
   for (const kind of ENTRY_KINDS) {
     for (const entry of await store.listEntries(kind)) kinds.set(entry.name, kind)
@@ -86,17 +103,8 @@ export async function withEntries(
     const every = { ...entry.fields, ...entry.sealed }
     opened[ref] = Object.fromEntries(Object.entries(every).map(([k, v]) => [k, flat(v)]))
   }
-  let cfg: WorkspaceConfig
-  try {
-    cfg = checkConfig(inline(written, plain))
-  } catch (e) {
-    throw new ResourceError('invalid', (e as Error).message)
-  }
   return {
-    ...cfg,
-    secrets: {
-      ...(cfg.secrets ?? {}),
-      [STRUKTO]: { source: STRUKTO, config: { entries: opened } },
-    },
+    inlined: inline(written, plain) as Record<string, JsonValue>,
+    sources: { [STRUKTO]: { source: STRUKTO, config: { entries: opened } } },
   }
 }

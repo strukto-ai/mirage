@@ -11,6 +11,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+import { buildToolEntries } from '@struktoai/mirage-core/config'
+import { networkRule, runWithNetwork } from '@struktoai/mirage-core/io/network'
 import { registerCliSpec, unregisterCliSpec } from '@struktoai/mirage-core/commands/cli/specs'
 import { CLI } from '@struktoai/mirage-core/commands/cli/types'
 import { CommandSpec } from '@struktoai/mirage-core/commands/spec/types'
@@ -49,6 +51,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  HOST,
   absolutizeScripts,
   checkWorkspaceConfigFile,
   interpolateEnv,
@@ -1263,6 +1266,44 @@ describe('tools section', () => {
       tools: { items: { source: { [kind]: pointer } } },
     })
     await expect(configToWorkspaceArgs(cfg)).rejects.toThrow(/public/)
+  })
+
+  it('live tools use named machines and literal values', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-cfg-'))
+    try {
+      const script = join(dir, 'pager.py')
+      writeFileSync(script, "print('page')")
+      const tools = {
+        reports: { source: { program: '/opt/report' }, machine: 'box', expose: { cli: 'sales' } },
+        pager: { source: { script }, config: { title: '${HOST_SECRET}' } },
+      }
+      for (const raw of [{}, tools, { tool: { source: { cli: 'git' }, other: 1 } }]) {
+        await expect(buildToolEntries(raw, new Set(), {}, true, HOST)).rejects.toThrow()
+      }
+      const entries = await buildToolEntries(tools, new Set(['box']), {}, true, HOST)
+      expect(entries.sales?.[0]).toMatchObject({ program: '/opt/report' })
+      expect(entries.sales?.[2]).toBe(false)
+      expect(entries.pager?.[0]).toMatchObject({ script: { source: "print('page')" } })
+      expect(entries.pager?.[1]).toEqual({ title: '${HOST_SECRET}' })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('live tools without a file host can use builtins and refuse file sources', async () => {
+    const git = { source: { cli: 'git' } }
+    const entries = await buildToolEntries({ git }, new Set(), {}, true)
+    expect(entries.git?.[0]).toBe('git')
+    for (const source of [
+      { script: 'script.py' },
+      { functions: 'tool.py' },
+      { cli: './tool.js:CLI' },
+      { openapi: 'openapi.json' },
+    ]) {
+      await expect(buildToolEntries({ tool: { source } }, new Set(), {}, true)).rejects.toThrow(
+        'this host cannot',
+      )
+    }
   })
 
   it('refuses unknown keys in a tool entry', () => {
@@ -2523,6 +2564,32 @@ describe('MCP sources', () => {
         },
       }),
     ).toThrow(/duplicate registration name/)
+  })
+
+  it('live discovery uses workspace secrets and network', async () => {
+    const { TOKEN, servedMcp } = (await import(FIXTURE)) as Fixture
+    vi.stubEnv('FX_TOKEN', TOKEN)
+    const fake = await servedMcp()
+    try {
+      const secrets = { team: { source: 'env', config: {} } }
+      const token = { from: 'team', key: 'FX_TOKEN' }
+      const tools = {
+        fx: { source: { mcp: fake.url }, config: { auth: { type: 'bearer', token } } },
+      }
+      const discover = (network: boolean) =>
+        buildToolEntries(tools, new Set(), secrets, network, HOST)
+      await expect(discover(false)).rejects.toThrow(/cannot list/)
+      await expect(runWithNetwork(networkRule(false), () => discover(true))).rejects.toThrow(
+        /cannot list/,
+      )
+      expect(fake.requests).toEqual([])
+      const entries = await discover(true)
+      expect(entries.fx?.[0]).toHaveProperty('tools')
+      expect(tools.fx.config.auth.token).toEqual(token)
+    } finally {
+      vi.unstubAllEnvs()
+      await fake.close()
+    }
   })
 
   it('an MCP source obeys the workspace network during discovery', async () => {

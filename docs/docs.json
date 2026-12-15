@@ -1078,7 +1078,8 @@
                   "POST /v1/workspaces/{workspace_id}/stop",
                   "POST /v1/workspaces/{workspace_id}/start",
                   "POST /v1/workspaces/{workspace_id}/cancel",
-                  "POST /v1/workspaces/{workspace_id}/kill"
+                  "POST /v1/workspaces/{workspace_id}/kill",
+                  "POST /v1/workspaces/{workspace_id}/tools"
                 ]
               },
               {

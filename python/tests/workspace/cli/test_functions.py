@@ -407,8 +407,10 @@ def test_an_mcp_tool_takes_its_own_arguments_as_options_or_one_json_object() -> 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("shell", [True, False])
+@pytest.mark.parametrize("batch", [True, False])
 async def test_one_registration_serves_the_shell_search_and_calls(
     shell: bool,
+    batch: bool,
 ) -> None:
     async with served_mcp() as mcp, served_openapi() as api:
         ws = Workspace(
@@ -417,14 +419,30 @@ async def test_one_registration_serves_the_shell_search_and_calls(
         try:
             fruit = mcp.bearer_config()
             catalog = {"spec": api.spec_url, "base_url": api.url}
-            await ws.register_mcp("fruit", fruit, cli="market")
-            ws.register_cli(
-                "catalog",
-                await openapi_cli(catalog),
-                catalog,
-                mcp=True,
-                shell=shell,
-            )
+            if batch:
+                await ws.register_tools(
+                    {
+                        "fruit": {
+                            "source": {"mcp": mcp.url},
+                            "config": {"auth": fruit["auth"]},
+                            "expose": {"cli": "market"},
+                        },
+                        "catalog": {
+                            "source": {"openapi": api.spec_url},
+                            "config": {"base_url": api.url},
+                            "expose": {"cli": shell, "mcp": True},
+                        },
+                    }
+                )
+            else:
+                await ws.register_mcp("fruit", fruit, cli="market")
+                ws.register_cli(
+                    "catalog",
+                    await openapi_cli(catalog),
+                    catalog,
+                    mcp=True,
+                    shell=shell,
+                )
             assert ("catalog" in ws.clis()) is shell
             assert (
                 await ws.shell("market list-items")

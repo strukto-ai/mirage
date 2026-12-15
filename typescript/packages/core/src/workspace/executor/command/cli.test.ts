@@ -433,7 +433,13 @@ it('runs a program CLI with verbatim argv on its own machine', async () => {
       machine: 'sandbox',
     })
     ws.registerCli('private', spec)
-    ws.registerCli('sales', spec, null, { codeMode: true, mcp: true })
+    await ws.registerTools({
+      sales: {
+        source: { program: '/usr/bin/reports' },
+        machine: 'sandbox',
+        expose: { code_mode: true, mcp: true },
+      },
+    })
     expect([...ws.tools.mcp.keys()]).toEqual(['mcp__sales__sales'])
     expect(reachesService(spec)).toBe(true)
     const said = await ws.shell("printf input | sales --help 'two words' '; false' -- '*'")

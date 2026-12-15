@@ -28,24 +28,27 @@ and Manage Messages when deleting others' messages.
       discord:
         source: {cli: discord}
         config:
-          token: ${DISCORD_BOT_TOKEN}
+          token: {from: env, key: DISCORD_BOT_TOKEN}
     ```
   </Tab>
   <Tab title="Python" icon="/images/python-logo.svg">
     ```python
-    from mirage.commands.cli.builtin.discord import DISCORD
-    from mirage.core.discord.config import DiscordConfig
-
-    config = DiscordConfig(token="bot-token")
-    ws.register_cli("discord", DISCORD, config)
+    await ws.register_tools({
+        "discord": {
+            "source": {"cli": "discord"},
+            "config": {"token": {"from": "env", "key": "DISCORD_BOT_TOKEN"}},
+        }
+    })
     ```
   </Tab>
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
     ```typescript
-    import { DISCORD } from '@struktoai/mirage-node'
-
-    const config = { token: 'bot-token' }
-    ws.registerCli('discord', DISCORD, config)
+    await ws.registerTools({
+      discord: {
+        source: { cli: 'discord' },
+        config: { token: { from: 'env', key: 'DISCORD_BOT_TOKEN' } },
+      },
+    })
     ```
   </Tab>
 </Tabs>

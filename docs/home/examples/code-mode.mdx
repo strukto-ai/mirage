@@ -75,7 +75,7 @@ async def main():
     async with serve(weather) as url:
         ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
         try:
-            await ws.register_mcp("weather", {"url": url})
+            await ws.register_tools({"weather": {"source": {"mcp": url}}})
             session = await ws.session("trip")
 
             print(list(session.tools.mcp))
@@ -122,7 +122,7 @@ const ws = new Workspace({}, {
 })
 const weather = await serveWeather()
 try {
-  await ws.registerMcp('weather', { url: weather.url })
+  await ws.registerTools({ weather: { source: { mcp: weather.url } } })
   const session = await ws.session('trip')
 
   console.log([...session.tools.mcp.keys()])

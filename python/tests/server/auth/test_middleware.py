@@ -360,7 +360,14 @@ async def test_an_account_reaches_only_its_own_workspaces(rsa_keys, tmp_path):
             for w in (await alice.get("/v1/workspaces")).json()["items"]
         ]
         assert (await bob.get("/v1/workspaces")).json() == {"items": []}
+        endpoint = "/v1/workspaces/a/tools"
+        url = {"from": "strukto", "ref": "saved", "key": "url"}
+        registration = {"tools": {"items": {"source": {"mcp": url}}}}
+        assert (
+            await alice.post(endpoint, json=registration)
+        ).status_code == 501
         for method, path, body in [
+            ("POST", endpoint, registration),
             ("GET", "/v1/workspaces/a", None),
             ("DELETE", "/v1/workspaces/a", None),
             ("POST", "/v1/workspaces/a/shell", {"command": "echo x"}),

@@ -318,9 +318,14 @@ describe('functionsOf', () => {
     }
   })
 
-  it.each([true, false])(
-    'uses one registration for search and calls with shell=%s',
-    async (shell) => {
+  it.each([
+    [true, true],
+    [true, false],
+    [false, true],
+    [false, false],
+  ])(
+    'uses one registration for search and calls with shell=%s batch=%s',
+    async (shell, batch) => {
       const [mcp, api] = await Promise.all([servedMcp(), servedOpenapi()])
       const ws = new Workspace(
         { '/': new RAMVFS() },
@@ -329,8 +334,23 @@ describe('functionsOf', () => {
       try {
         const fruit = bearerConfig(mcp)
         const catalog = { spec: api.specUrl, base_url: api.url }
-        await ws.registerMcp('fruit', fruit, { cli: 'market' })
-        ws.registerCli('catalog', await openapiCli(catalog), catalog, { mcp: true, shell })
+        if (batch) {
+          await ws.registerTools({
+            fruit: {
+              source: { mcp: fruit.url },
+              config: { auth: fruit.auth },
+              expose: { cli: 'market' },
+            },
+            catalog: {
+              source: { openapi: catalog.spec },
+              config: { base_url: catalog.base_url },
+              expose: { cli: shell, mcp: true },
+            },
+          })
+        } else {
+          await ws.registerMcp('fruit', fruit, { cli: 'market' })
+          ws.registerCli('catalog', await openapiCli(catalog), catalog, { mcp: true, shell })
+        }
         expect(ws.clis().has('catalog')).toBe(shell)
         expect((await ws.shell('market list-items')).stdoutText).toBe('apple\nbanana\n')
         const direct = ws.tools.mcp

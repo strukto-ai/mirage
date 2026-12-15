@@ -35,6 +35,7 @@ from mirage.config import (
     WorkspaceConfig,
     _build_machines,
     build_source_clis,
+    build_tool_entries,
     load_config,
     resolve_secrets,
 )
@@ -42,6 +43,7 @@ from mirage.core.openapi.errors import OpenAPISpecError
 from mirage.execution.ram import RAMExecutionStore
 from mirage.execution.redis import RedisExecutionStore
 from mirage.io.memory import MAX_MEMORY
+from mirage.io.network import network_rule, run_with_network
 from mirage.policy.profile import (
     PathsBlock,
     ProfileMount,
@@ -51,7 +53,7 @@ from mirage.policy.profile import (
     command_tree,
 )
 from mirage.runtime.types import ScriptSource
-from mirage.secrets.config import EnvVar, SecretRef
+from mirage.secrets.config import EnvVar, SecretRef, SecretSource
 from mirage.secrets.errors import SecretsError
 from mirage.shell.console.redis import RedisConsoleStore
 from mirage.types import ReadPolicy, ReadSpec, WritePolicy
@@ -1059,6 +1061,36 @@ async def test_tool_source_requires_a_public_connection_field(kind):
     )
     with pytest.raises(ValueError, match="public"):
         await resolve_secrets(config)
+
+
+@pytest.mark.asyncio
+async def test_live_tools_use_named_machines_and_literal_values(tmp_path):
+    file = tmp_path / "pager.py"
+    file.write_text("print('page')")
+    tools = {
+        "reports": {
+            "source": {"program": "/opt/report"},
+            "machine": "box",
+            "expose": {"cli": "sales"},
+        },
+        "pager": {
+            "source": {"script": str(file)},
+            "config": {"title": "${HOST_SECRET}"},
+        },
+    }
+    for raw in ({}, tools, {"tool": {"source": {"cli": "git"}, "other": 1}}):
+        with pytest.raises(ValueError):
+            await build_tool_entries(
+                raw, machines=set(), secrets={}, network=True
+            )
+    entries = await build_tool_entries(
+        tools, machines={"box"}, secrets={}, network=True
+    )
+    assert entries["sales"][0].program == "/opt/report"
+    assert entries["sales"][2] is False
+    script, settings = entries["pager"]
+    assert script.script.source == "print('page')"
+    assert settings == {"title": "${HOST_SECRET}"}
 
 
 def test_tools_script_entry_refuses_a_secrets_pointer():
@@ -2395,6 +2427,34 @@ def test_mcp_source_rejects_a_cli_name_already_in_use():
                 },
             }
         )
+
+
+@pytest.mark.asyncio
+async def test_live_discovery_uses_workspace_secrets_and_network(monkeypatch):
+    monkeypatch.setenv("FX_TOKEN", TOKEN)
+    secrets = {"team": SecretSource(source="env")}
+    async with served_mcp() as fake:
+        token = {"from": "team", "key": "FX_TOKEN"}
+        tools = {
+            "fx": {
+                "source": {"mcp": fake.url},
+                "config": {"auth": {"type": "bearer", "token": token}},
+            }
+        }
+
+        async def discover(network):
+            return await build_tool_entries(
+                tools, machines=set(), secrets=secrets, network=network
+            )
+
+        with pytest.raises(MCPToolsError):
+            await discover(False)
+        with pytest.raises(MCPToolsError):
+            await run_with_network(network_rule(False), discover(True))
+        assert fake.requests == []
+        entries = await discover(True)
+        assert entries["fx"][0].tools
+        assert tools["fx"]["config"]["auth"]["token"] == token
 
 
 @pytest.mark.asyncio

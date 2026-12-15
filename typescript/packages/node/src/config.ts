@@ -71,7 +71,7 @@ export {
  * from disk, mounts build from Node's VFS table, a `store:` block may name
  * disk, redis or s3, and a network rule watches Node's sockets.
  */
-const HOST: ConfigHost = {
+export const HOST: ConfigHost = {
   buildVfs,
   buildStateStore,
   readScript: (path) => readFileSync(path, 'utf-8'),

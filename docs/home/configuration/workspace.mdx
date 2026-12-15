@@ -19,9 +19,9 @@ mirage workspace create workspace.yaml --id demo
 mirage shell -w demo -c 'echo ready > /data/status && cat /data/status'
 ```
 
-Keys are `snake_case`; TypeScript constructor options use camelCase, such as
-`commandLimits`. Unknown keys are errors. A template saved on the server takes
-the same document.
+Configuration keys use `snake_case`. TypeScript constructor options use
+camelCase, such as `commandLimits`. Unknown keys are errors. A template
+saved on the server takes the same document.
 
 ## Workspace settings
 
@@ -151,6 +151,21 @@ tools:
 Here `wiki` is the shell command for DeepWiki. The [orders file](/home/setup/cli/new#function-files)
 creates an `orders` command and one MCP tool per function. A program can
 call both registrations through [Code Mode](/home/setup/cli/code-mode).
+
+You can also add tools to a running workspace. Every interface uses the
+same keys, including `expose.code_mode`.
+
+| Interface | Add tools |
+| --- | --- |
+| [Host CLI](/home/access/cli#register-tools) | `mirage workspace register-tools tools.yaml -w demo` with a file containing only `tools` |
+| [Python](/python/access/in-app#register-tools) | `await ws.register_tools(tools)` with the map under `tools` |
+| [TypeScript](/typescript/access/in-app#register-tools) | `await ws.registerTools(tools)` with the map under `tools` |
+| [HTTP](/home/access/http#register-tools) | `POST /v1/workspaces/{workspace_id}/tools` with a `{"tools": {...}}` body |
+
+Existing and future sessions see the new tools according to their
+profiles. If any entry fails, Mirage adds none of the entries. Live
+registration leaves the saved configuration unchanged. Put tools in
+`workspace.yaml` to keep them across restarts.
 
 Migrating an existing workspace? Move entries from `clis` and `mcp_servers`
 into `tools`. Put the provider under `source` and move the visibility

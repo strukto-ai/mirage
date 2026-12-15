@@ -207,6 +207,14 @@ async function fakeServer(): Promise<{ url: string; seen: Seen[]; server: Server
         type: req.headers['content-type'] ?? '',
         body: Buffer.concat(chunks).toString('latin1'),
       })
+      if (url.endsWith('/tools')) {
+        if (url === '/v1/workspaces/existing/tools')
+          res
+            .writeHead(400, { 'content-type': 'application/json' })
+            .end('{"error":{"code":"invalid_request","message":"already installed"}}')
+        else res.writeHead(204).end()
+        return
+      }
       if (url.includes('/logs')) {
         if (url.includes('format=jsonl')) {
           res
@@ -309,6 +317,95 @@ describe('mirage workspace create from a template', () => {
       expect(seen).toHaveLength(1)
       expect(await mirage(url, dir, 'create', config, '--id', 'w2')).toBe(0)
       expect(JSON.parse(seen[1]?.body ?? '')).toMatchObject({ id: 'w2' })
+    } finally {
+      server.close()
+    }
+  })
+})
+
+describe('mirage workspace register-tools', () => {
+  it('rebases paths and interpolates env, sending only the tools map', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-tools-'))
+    tempDirs.push(dir)
+    const file = join(dir, 'tools.yaml')
+    writeFileSync(
+      file,
+      'tools:\n' +
+        '  orders:\n' +
+        '    source: {functions: ./orders.py}\n' +
+        '    expose: {cli: shop, mcp: true, code_mode: false}\n' +
+        '  catalog:\n' +
+        '    source: {openapi: ./spec.yaml}\n' +
+        "    config: {base_url: '${MIRAGE_CATALOG_URL}'}\n",
+    )
+    const { url, seen, server } = await fakeServer()
+    try {
+      const result = await runCli(['workspace', 'register-tools', file, '-w', 'a/b'], {
+        MIRAGE_HOME: dir,
+        MIRAGE_DAEMON_URL: url,
+        MIRAGE_CATALOG_URL: 'https://example.com',
+      })
+      expect(result).toMatchObject({ code: 0, stdout: '' })
+      expect(seen).toHaveLength(1)
+      expect(seen[0]).toMatchObject({ method: 'POST', url: '/v1/workspaces/a%2Fb/tools' })
+      expect(JSON.parse(seen[0]?.body ?? '')).toEqual({
+        tools: {
+          orders: {
+            source: { functions: join(dir, 'orders.py') },
+            expose: { cli: 'shop', mcp: true, code_mode: false },
+          },
+          catalog: {
+            source: { openapi: join(dir, 'spec.yaml') },
+            config: { base_url: 'https://example.com' },
+          },
+        },
+      })
+    } finally {
+      server.close()
+    }
+  })
+
+  it.each([
+    ['mounts: {}', 'tools mapping'],
+    ['tools: []', 'tools mapping'],
+    ['tools: {}', 'tools mapping'],
+    ['tools: {git: {source: {cli: git}}}\nmounts: {}', 'tools mapping'],
+    ["tools: {api: {source: {mcp: '${MIRAGE_UNSET_URL}'}}}", 'MIRAGE_UNSET_URL'],
+  ])('refuses %j before posting', async (text, message) => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-tools-'))
+    tempDirs.push(dir)
+    const file = join(dir, 'tools.yaml')
+    writeFileSync(file, text)
+    const { url, seen, server } = await fakeServer()
+    try {
+      const result = await runCli(['workspace', 'register-tools', file, '-w', 'demo'], {
+        MIRAGE_HOME: dir,
+        MIRAGE_DAEMON_URL: url,
+        MIRAGE_UNSET_URL: undefined,
+      })
+      expect(result.code).toBe(2)
+      expect(result.stderr).toContain(message)
+      expect(seen).toEqual([])
+    } finally {
+      server.close()
+    }
+  })
+
+  it('reports the current workspace’s refusal', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-tools-'))
+    tempDirs.push(dir)
+    const file = join(dir, 'tools.json')
+    writeFileSync(file, '{"tools":{"git":{"source":{"cli":"git"}}}}')
+    const { url, seen, server } = await fakeServer()
+    try {
+      const result = await runCli(['workspace', 'register-tools', file], {
+        MIRAGE_HOME: dir,
+        MIRAGE_DAEMON_URL: url,
+        MIRAGE_WORKSPACE: 'existing',
+      })
+      expect(result.code).toBe(2)
+      expect(result.stderr).toContain('already installed')
+      expect(seen[0]).toMatchObject({ method: 'POST', url: '/v1/workspaces/existing/tools' })
     } finally {
       server.close()
     }

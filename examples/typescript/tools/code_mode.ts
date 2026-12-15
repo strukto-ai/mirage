@@ -109,8 +109,10 @@ async function main() {
   )
   const weather = await serveWeather()
   try {
-    await ws.registerMcp('weather', { url: weather.url })
-    await ws.registerMcp('deepwiki', { url: 'https://mcp.deepwiki.com/mcp' })
+    await ws.registerTools({
+      weather: { source: { mcp: weather.url } },
+      deepwiki: { source: { mcp: 'https://mcp.deepwiki.com/mcp' } },
+    })
     const session = await ws.session('demo')
     for (const [name, tool] of session.tools.mcp) {
       console.log(name, Object.keys(tool.inputSchema.properties ?? {}))
