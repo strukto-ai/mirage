@@ -114,7 +114,7 @@ from mirage.core.generic.rewrite import (
     refuse_taken,
     truncate_by_rewrite,
 )
-from mirage.errors.fs import ebusy, enotdir, enotsup
+from mirage.errors.fs import MissingPathError, ebusy, enotdir, enotsup
 from mirage.io.gateway import with_egress
 from mirage.io.memory import check_memory, memory_room
 from mirage.io.spool import MEMORY_LIMIT, ByteSpool
@@ -141,7 +141,6 @@ from mirage.types import (
     FileType,
     Limit,
     ListingVersion,
-    MissingPath,
     MountMode,
     PathSpec,
     Producer,
@@ -3209,7 +3208,7 @@ class MountEntry:
         limit: int,
         first_lines: int | None,
         last_lines: int | None,
-    ) -> list[FileEntry | MissingPath] | None:
+    ) -> list[FileEntry | MissingPathError] | None:
         """Collect only requested answers while the mount is held.
 
         Args:
@@ -3221,7 +3220,7 @@ class MountEntry:
         scopes = {path: self._scope(path) for path in paths}
         whole = first_lines is None and last_lines is None
 
-        async def collect() -> list[FileEntry | MissingPath] | None:
+        async def collect() -> list[FileEntry | MissingPathError] | None:
             answer = self.vfs.read_many(
                 list(scopes.values()),
                 first_lines=first_lines,

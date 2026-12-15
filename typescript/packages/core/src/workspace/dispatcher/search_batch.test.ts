@@ -19,6 +19,7 @@ import { Stage, StagedRoom } from '../../cache/staged/stage.ts'
 import { genericReading } from '../../commands/builtin/generic_bind/factory.ts'
 import { SessionProfile } from '../../policy/profile.ts'
 import { bindCaller, currentCaller, setCurrentSession } from '../../context/session_context.ts'
+import { MissingPathError } from '../../errors/fs.ts'
 import { recordingScope } from '../../observe/context.ts'
 import { FileDescription } from '../../shell/descriptors.ts'
 import {
@@ -28,7 +29,6 @@ import {
   type FileRead,
   FileStat,
   FileType,
-  MissingPath,
   MountMode,
   PathSpec,
 } from '../../types.ts'
@@ -575,10 +575,10 @@ it('skips staged files before requesting a batch from the root mount', async () 
 
 it('keeps the namespace and drops a missing batch answer after a change', async () => {
   class MissingRAM extends RAMVFS {
-    override async *readMany(paths: readonly PathSpec[]): AsyncIterable<MissingPath> {
+    override async *readMany(paths: readonly PathSpec[]): AsyncIterable<MissingPathError> {
       for (const path of paths) {
         await Promise.resolve()
-        yield new MissingPath(path)
+        yield new MissingPathError(path)
       }
     }
   }

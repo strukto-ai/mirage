@@ -15,7 +15,7 @@
 import type { z } from 'zod'
 import { type Accessor, NOOPAccessor } from '../accessor/base.ts'
 import type { ConditionSupport, ReplaceRequest } from '../cache/types.ts'
-import { enotsup } from '../errors/fs.ts'
+import { enotsup, type MissingPathError } from '../errors/fs.ts'
 import type { DeltaHook } from '../events/base.ts'
 import { closeQuietly } from '../io/stream.ts'
 import type { ByteSource } from '../io/types.ts'
@@ -24,7 +24,6 @@ import type {
   DirListing,
   FileEntry,
   FileRead,
-  MissingPath,
   FileStat,
   PathSpec,
   SearchQuery,
@@ -545,14 +544,15 @@ export class BaseVFS<A extends Accessor = Accessor> {
   /**
    * Read regular files together, in any order. Return null to decline.
    * Omit uncertain paths so ordinary reads can report their errors. Yield
-   * MissingPath for a key that holds no file or explicit or implicit directory.
+   * `new MissingPathError(path)` for a key that holds no file or explicit or
+   * implicit directory.
    * firstLines or lastLines requests just that many lines, preserving
    * line endings and counting a final unterminated line.
    */
   readMany(
     _paths: readonly PathSpec[],
     _options: { firstLines?: number; lastLines?: number },
-  ): BatchStream<FileRead | MissingPath> {
+  ): BatchStream<FileRead | MissingPathError> {
     return null
   }
 

@@ -28,6 +28,7 @@ from mirage.context import (
     reset_caller,
     set_current_session,
 )
+from mirage.errors.fs import MissingPathError
 from mirage.observe.context import RecordingScope
 from mirage.policy import Policy, VfsResultContext
 from mirage.shell.descriptors import FileDescription
@@ -39,7 +40,6 @@ from mirage.types import (
     FileStat,
     FileType,
     HiddenPaths,
-    MissingPath,
     MountMode,
     PathSpec,
     Visibility,
@@ -647,9 +647,9 @@ async def test_missing_batch_rechecks_namespace_and_changes() -> None:
     class MissingRAM(RAMVFS):
         async def read_many(
             self, paths: Sequence[PathSpec], **kwargs: Any
-        ) -> AsyncIterator[MissingPath]:
+        ) -> AsyncIterator[MissingPathError]:
             for path in paths:
-                yield MissingPath(path)
+                yield MissingPathError(path)
 
     ws = Workspace(
         {"/db": (MissingRAM(), MountMode.WRITE), "/db/virtual/child": RAMVFS()}

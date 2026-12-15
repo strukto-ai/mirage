@@ -161,7 +161,6 @@ from mirage.types import (
     FileEntry,
     FileStat,
     FileType,
-    MissingPath,
     MountMode,
     PathSpec,
     ReadPolicy,
@@ -2294,7 +2293,9 @@ class Dispatcher:
         mount: MountEntry,
         prune: bool,
         policy_generation: int,
-        collect: Callable[[], Awaitable[list[FileEntry | MissingPath] | None]],
+        collect: Callable[
+            [], Awaitable[list[FileEntry | MissingPathError] | None]
+        ],
         *,
         explicit: bool = False,
     ) -> FileBatch | None:
@@ -2309,7 +2310,7 @@ class Dispatcher:
         if result is None or self._namespace.try_mount_for(scope) is not mount:
             return None
 
-        held: dict[str, FileEntry | MissingPath | None] = {}
+        held: dict[str, FileEntry | MissingPathError | None] = {}
         complete = True
         for entry in result:
             key = entry.path.vfs_path
@@ -2427,7 +2428,7 @@ class Dispatcher:
         paths = frozenset(
             name
             for name, entry in held.items()
-            if not isinstance(entry, MissingPath)
+            if not isinstance(entry, MissingPathError)
         )
         return FileBatch(paths, candidates_current, read, stat, can_prune)
 
@@ -2454,7 +2455,7 @@ class Dispatcher:
         self,
         name: Literal["read", "stat"],
         path: PathSpec,
-        entry: FileEntry | MissingPath,
+        entry: FileEntry | MissingPathError,
         mount: MountEntry,
         current: Callable[[PathSpec | None], bool],
     ) -> bytes | FileStat | None:
@@ -2486,7 +2487,7 @@ class Dispatcher:
         ):
             return None
 
-        if isinstance(entry, MissingPath):
+        if isinstance(entry, MissingPathError):
             if not self._can_confirm_missing(
                 call, mount
             ) or not mount.vfs.supports(name):

@@ -64,13 +64,18 @@ export function enoent(path: string | { virtual: string }): FsError {
   return fsError(path, 'ENOENT')
 }
 
-/** The requested backend key holds no file or explicit or implicit directory. */
+/**
+ * The requested backend key holds no file or explicit or implicit directory.
+ * `read` and `stat` throw it, and `readMany` yields it as the row of a
+ * requested path. Mirrors Python's `MissingPathError`.
+ */
 export class MissingPathError extends Error implements FsError {
   readonly code = 'ENOENT'
   readonly virtualPath: string
 
   constructor(readonly path: PathSpec) {
     super(path.virtual)
+    this.name = 'MissingPathError'
     this.virtualPath = path.virtual
   }
 }

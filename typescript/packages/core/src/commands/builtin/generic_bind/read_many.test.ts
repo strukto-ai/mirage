@@ -14,14 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { enoent, MissingPathError } from '../../../errors/fs.ts'
-import {
-  type FileRead,
-  FileStat,
-  FileType,
-  MissingPath,
-  MountMode,
-  PathSpec,
-} from '../../../types.ts'
+import { type FileRead, FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
 import { BaseVFS } from '../../../vfs/base.ts'
 import type { Handed } from '../../../vfs/types.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
@@ -80,7 +73,7 @@ class GroupedVFS extends BaseVFS {
   override readMany(
     paths: readonly PathSpec[],
     { firstLines, lastLines }: { firstLines?: number; lastLines?: number },
-  ): Promise<AsyncIterable<FileRead | MissingPath> | null> {
+  ): Promise<AsyncIterable<FileRead | MissingPathError> | null> {
     this.groups.push([paths.map((p) => p.vfsPath), firstLines, lastLines])
     if (this.issue === 'decline') return Promise.resolve(null)
     return Promise.resolve(this.rows(paths, firstLines, lastLines))
@@ -90,23 +83,23 @@ class GroupedVFS extends BaseVFS {
     paths: readonly PathSpec[],
     first?: number,
     last?: number,
-  ): AsyncIterable<FileRead | MissingPath> {
+  ): AsyncIterable<FileRead | MissingPathError> {
     try {
       for (const path of [...paths].reverse()) {
         await Promise.resolve()
         const key = path.vfsPath
         const body = FILES.get(key)
         if (body === undefined) {
-          if (this.issue === 'missing') yield new MissingPath(path)
+          if (this.issue === 'missing') yield new MissingPathError(path)
           if (this.issue === 'duplicate_missing') {
-            yield new MissingPath(path)
+            yield new MissingPathError(path)
             yield { path, data: new Uint8Array() }
           }
           if (this.issue === 'wrong_missing') {
-            yield new MissingPath(PathSpec.fromStrPath(path.virtual, 'wrong'))
+            yield new MissingPathError(PathSpec.fromStrPath(path.virtual, 'wrong'))
           }
           if (this.issue === 'partial_missing') {
-            yield new MissingPath(path)
+            yield new MissingPathError(path)
             throw enoent(path)
           }
           continue

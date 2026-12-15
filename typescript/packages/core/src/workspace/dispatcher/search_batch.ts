@@ -14,17 +14,11 @@
 
 import { rowJson } from '../../cache/index/config.ts'
 import { callerSignal } from '../../context/session_context.ts'
+import { MissingPathError } from '../../errors/fs.ts'
 import { checkMemory, memoryBudget, memoryRoom } from '../../io/memory.ts'
 import { closeQuietly } from '../../io/stream.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
-import {
-  type FileEntry,
-  type FileRead,
-  FileStat,
-  FileType,
-  MissingPath,
-  type PathSpec,
-} from '../../types.ts'
+import { type FileEntry, type FileRead, FileStat, FileType, type PathSpec } from '../../types.ts'
 import { getLogger } from '../../utils/log.ts'
 import { byteLength } from '../../utils/sanitize.ts'
 
@@ -59,18 +53,18 @@ export class BatchCollector {
 
   /** Keep only unambiguous answers for the requested files. */
   async reads(
-    stream: AsyncIterable<FileRead | MissingPath>,
+    stream: AsyncIterable<FileRead | MissingPathError>,
     scopes: ReadonlyMap<string, PathSpec>,
     limit: number,
     whole: boolean,
-  ): Promise<(FileEntry | MissingPath)[]> {
+  ): Promise<(FileEntry | MissingPathError)[]> {
     const seen = new Set<string>()
     const duplicates = new Set<string>()
     const batch = { malformed: false }
     const requested = (
-      answer: FileRead | MissingPath,
+      answer: FileRead | MissingPathError,
       left: number,
-    ): FileEntry | MissingPath | null => {
+    ): FileEntry | MissingPathError | null => {
       const { virtual, vfsPath } = answer.path
       const path = scopes.get(virtual)
       if (path?.vfsPath !== vfsPath) {
@@ -82,8 +76,9 @@ export class BatchCollector {
         return null
       }
       seen.add(virtual)
-      if ('missing' in answer) {
-        return !('data' in answer) && Object.is(answer.missing, true) ? new MissingPath(path) : null
+      // A row from another copy of this package fails instanceof.
+      if (answer instanceof Error) {
+        return answer.name === 'MissingPathError' ? new MissingPathError(path) : null
       }
       const { data, stat: row } = answer
       const size = data.byteLength
@@ -109,7 +104,7 @@ export class BatchCollector {
     if (duplicates.size === 0 && !batch.malformed) return entries
     return entries.filter(
       (entry) =>
-        !duplicates.has(entry.path.virtual) && !(batch.malformed && entry instanceof MissingPath),
+        !duplicates.has(entry.path.virtual) && !(batch.malformed && entry instanceof MissingPathError),
     )
   }
 
@@ -117,9 +112,9 @@ export class BatchCollector {
   private async collect<T>(
     stream: AsyncIterable<T>,
     allowance: number,
-    prepare: (row: T, left: number) => FileEntry | MissingPath | null,
-  ): Promise<(FileEntry | MissingPath)[]> {
-    const entries: (FileEntry | MissingPath)[] = []
+    prepare: (row: T, left: number) => FileEntry | MissingPathError | null,
+  ): Promise<(FileEntry | MissingPathError)[]> {
+    const entries: (FileEntry | MissingPathError)[] = []
     const budget = new YieldBudget(callerSignal())
     const cursor = stream[Symbol.asyncIterator]()
     try {
@@ -129,7 +124,7 @@ export class BatchCollector {
         if (next.done) break
         let entry = prepare(next.value, allowance)
         if (entry === null) continue
-        if (!(entry instanceof MissingPath) && entry.content !== undefined) {
+        if (!(entry instanceof MissingPathError) && entry.content !== undefined) {
           allowance -= entry.content.byteLength
           entry = { ...entry, content: new Uint8Array(entry.content) }
         }
@@ -142,10 +137,10 @@ export class BatchCollector {
   }
 
   /** Charge the path, index wire row and any retained bytes. */
-  private retain(entry: FileEntry | MissingPath): FileEntry | MissingPath {
+  private retain(entry: FileEntry | MissingPathError): FileEntry | MissingPathError {
     if (memoryBudget() === null) return entry
     this.held += byteLength(entry.path.virtual) + byteLength(entry.path.vfsPath)
-    if (entry instanceof MissingPath) {
+    if (entry instanceof MissingPathError) {
       checkMemory(this.held)
       return entry
     }

@@ -106,8 +106,11 @@ def enoent(path: str | PathSpec) -> FileNotFoundError:
 class MissingPathError(FileNotFoundError):
     """The requested backend key holds no file or explicit or implicit directory.
 
+    ``read`` and ``stat`` raise it, and ``read_many`` yields it as the row
+    of a requested path.
+
     Args:
-        path (PathSpec): the scoped path passed to read or stat.
+        path (PathSpec): the scoped path passed to read, stat or read_many.
     """
 
     def __init__(self, path: PathSpec) -> None:

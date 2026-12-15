@@ -141,7 +141,6 @@ import {
   type FileEntry,
   FileStat,
   FileType,
-  MissingPath,
   LINK_TARGET_KEY,
   MountMode,
   PathSpec,
@@ -1851,10 +1850,10 @@ export class Dispatcher {
     const count = changes.count
     const links = this.namespace.symlinkTargets()
     const searcher = (call.caller ?? currentCaller()).session
-    const result = (await collect()) as (FileEntry | MissingPath)[] | null
+    const result = (await collect()) as (FileEntry | MissingPathError)[] | null
     if (result === null || this.namespace.tryMountFor(scope) !== mount) return null
 
-    const held = new Map<string, FileEntry | MissingPath | null>()
+    const held = new Map<string, FileEntry | MissingPathError | null>()
     let complete = true
     for (const entry of result) {
       const key = entry.path.vfsPath
@@ -1934,7 +1933,7 @@ export class Dispatcher {
 
     const read = async (path: PathSpec): Promise<Uint8Array | null> => {
       const entry = held.get(path.virtual)
-      if (entry == null || (!(entry instanceof MissingPath) && entry.content === undefined))
+      if (entry == null || (!(entry instanceof MissingPathError) && entry.content === undefined))
         return null
       const answer = await this.batchHit('read', path, entry, mount, candidatesCurrent)
       return answer instanceof Uint8Array ? answer : null
@@ -1942,7 +1941,7 @@ export class Dispatcher {
 
     const stat = async (path: PathSpec): Promise<FileStat | null> => {
       const entry = held.get(path.virtual)
-      if (entry == null || (!(entry instanceof MissingPath) && entry.stat === undefined))
+      if (entry == null || (!(entry instanceof MissingPathError) && entry.stat === undefined))
         return null
       const answer = await this.batchHit('stat', path, entry, mount, candidatesCurrent)
       return answer instanceof FileStat ? answer : null
@@ -1951,7 +1950,7 @@ export class Dispatcher {
     if (explicit && held.size === 0) return null
     const paths = new Set<string>()
     for (const [virtual, entry] of held) {
-      if (!(entry instanceof MissingPath)) paths.add(virtual)
+      if (!(entry instanceof MissingPathError)) paths.add(virtual)
     }
     return new FileBatch(paths, candidatesCurrent, read, stat, canPrune)
   }
@@ -1978,7 +1977,7 @@ export class Dispatcher {
   private async batchHit(
     name: 'read' | 'stat',
     path: PathSpec,
-    entry: FileEntry | MissingPath,
+    entry: FileEntry | MissingPathError,
     mount: MountEntry,
     current: (path?: PathSpec) => boolean,
   ): Promise<unknown> {
@@ -2007,7 +2006,7 @@ export class Dispatcher {
     )
       return null
 
-    if (entry instanceof MissingPath) {
+    if (entry instanceof MissingPathError) {
       const mark = declared(mount.vfs.constructor, name) ?? CALLS.get(name)
       if (mark === undefined || !mount.vfs.supports(name) || !this.canConfirmMissing(call, mount))
         return null
@@ -2098,7 +2097,9 @@ export class Dispatcher {
       } catch (cleanup) {
         logger.debug?.(`timing after a failed ${name}: ${String(cleanup)}`)
       }
-      if (err instanceof MissingPathError && absenceSnapshot !== null) {
+      // An error from another copy of this package fails instanceof.
+      if (err instanceof Error && err.name === 'MissingPathError' && absenceSnapshot !== null) {
+        const missing = err as MissingPathError
         const [count, generation, links] = absenceSnapshot
         const virtual = call.path.virtual
         const current = (): boolean =>
@@ -2107,8 +2108,8 @@ export class Dispatcher {
           !changes.reachedSince(count, [virtual]) &&
           this.canConfirmMissing(call, mount)
         if (
-          err.path.virtual === virtual &&
-          err.path.vfsPath === scope.vfsPath &&
+          missing.path.virtual === virtual &&
+          missing.path.vfsPath === scope.vfsPath &&
           !(name === 'read' && this.filler(call, mount) !== null) &&
           !(await this.policies.wantsFor('preVfs', this.sessionId())) &&
           !(await this.policies.wantsFor('postVfs', this.sessionId())) &&

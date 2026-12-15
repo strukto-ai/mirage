@@ -69,7 +69,15 @@ import {
   refuseTaken,
   truncateByRewrite,
 } from '../../core/generic/rewrite.ts'
-import { ebusy, enoent, enotdir, enotsup, isEnoent, isWalkError } from '../../errors/fs.ts'
+import {
+  ebusy,
+  enoent,
+  enotdir,
+  enotsup,
+  isEnoent,
+  isWalkError,
+  type MissingPathError,
+} from '../../errors/fs.ts'
 import { type Egress, withEgress } from '../../io/gateway.ts'
 import { checkMemory, memoryRoom } from '../../io/memory.ts'
 import type { ByteSpool } from '../../io/spool.ts'
@@ -91,7 +99,6 @@ import {
   DEFAULT_READ_SPEC,
   FileChangeKind,
   type FileEntry,
-  type MissingPath,
   FileStat,
   FileType,
   Limit,
@@ -2677,7 +2684,7 @@ export class MountEntry {
     paths: readonly string[],
     limit: number,
     options: { firstLines?: number; lastLines?: number },
-  ): Promise<(FileEntry | MissingPath)[] | null> {
+  ): Promise<(FileEntry | MissingPathError)[] | null> {
     const scopes = new Map(paths.map((p) => [p, this.scope(p)]))
     const whole = options.firstLines === undefined && options.lastLines === undefined
     return this.use(() =>

@@ -96,7 +96,6 @@ if TYPE_CHECKING:
         FileStat,
         FileType,
         Limit,
-        MissingPath,
         MountBackend,
         MountMode,
         PathSpec,
@@ -157,7 +156,6 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
     "mirage.types": (
         "FileEntry",
         "FileRead",
-        "MissingPath",
         "FileStat",
         "MountBackend",
         "MountMode",
@@ -318,7 +316,6 @@ __all__ = [
     "PolicyDenied",
     "PolicyError",
     "MachineHandle",
-    "MissingPath",
     "MissingPathError",
     "ResponseCache",
     "VFSName",

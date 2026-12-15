@@ -26,7 +26,7 @@ from pydantic import BaseModel
 
 from mirage.accessor.base import Accessor
 from mirage.cache.types import ConditionSupport, ReplaceRequest
-from mirage.errors.fs import enotsup
+from mirage.errors.fs import MissingPathError, enotsup
 from mirage.events.base import DeltaHook
 from mirage.io.stream import close_quietly
 from mirage.io.types import ByteSource, CommandOutput
@@ -38,7 +38,6 @@ from mirage.types import (
     FileRead,
     FileStat,
     ListingVersion,
-    MissingPath,
     PathSpec,
     SearchQuery,
 )
@@ -566,13 +565,13 @@ class BaseVFS:
         *,
         first_lines: int | None = None,
         last_lines: int | None = None,
-    ) -> BatchStream[FileRead | MissingPath]:
+    ) -> BatchStream[FileRead | MissingPathError]:
         """Read regular files together, in any order.
 
         Return None to decline. Omit uncertain paths so ordinary reads
-        can report their errors. Yield MissingPath for a key that holds
-        no file or explicit or implicit directory. Only return a line
-        window when requested.
+        can report their errors. Yield MissingPathError(path) for a key
+        that holds no file or explicit or implicit directory. Only return
+        a line window when requested.
         Preserve line endings and count a final unterminated line.
 
         Args:

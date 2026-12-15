@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from mirage import MissingPath, MissingPathError
+from mirage import MissingPathError
 from mirage.errors.fs import enoent
 from mirage.policy import Policy, VfsContext, VfsResultContext
 from mirage.types import FileRead, FileStat, FileType, MountMode, PathSpec
@@ -71,29 +71,29 @@ class GroupedVFS(BaseVFS):
         *,
         first_lines: int | None = None,
         last_lines: int | None = None,
-    ) -> AsyncIterator[FileRead | MissingPath] | None:
+    ) -> AsyncIterator[FileRead | MissingPathError] | None:
         self.groups.append(
             ([p.vfs_path for p in paths], first_lines, last_lines)
         )
         if self.issue == "decline":
             return None
 
-        async def rows() -> AsyncIterator[FileRead | MissingPath]:
+        async def rows() -> AsyncIterator[FileRead | MissingPathError]:
             try:
                 for path in reversed(paths):
                     key = path.vfs_path
                     if key not in FILES:
                         if self.issue == "missing":
-                            yield MissingPath(path)
+                            yield MissingPathError(path)
                         elif self.issue == "duplicate_missing":
-                            yield MissingPath(path)
+                            yield MissingPathError(path)
                             yield FileRead(path, b"")
                         elif self.issue == "wrong_missing":
-                            yield MissingPath(
+                            yield MissingPathError(
                                 PathSpec.from_str_path(path.virtual, "wrong")
                             )
                         elif self.issue == "partial_missing":
-                            yield MissingPath(path)
+                            yield MissingPathError(path)
                             raise enoent(path)
                         continue
                     data = FILES[key]
