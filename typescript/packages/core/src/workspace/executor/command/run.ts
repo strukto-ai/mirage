@@ -40,6 +40,7 @@ import { configuredWalkBound, walkBound } from '../../../policy/builtin/output_c
 import type { FindExpr } from '../../../rs/find.ts'
 import type { Runtime } from '../../../runtime/base.ts'
 import { boundFunctions } from '../../cli/functions.ts'
+import type { CLIShell } from '../../cli/types.ts'
 import { CODE_MODE_RUNTIME, isCodeModeRuntime } from '../../../runtime/mixin.ts'
 import { StoredValues } from '../../../runtime/stored.ts'
 import type { DispatchFn, RouteDecision, ShellFn } from '../../../runtime/types.ts'
@@ -113,8 +114,8 @@ export function callShell(
   executeFn: ExecuteFn,
   session: SessionState,
   signal: AbortSignal | undefined,
-): ShellFn {
-  return (line: string, stdin: ByteSource | null = null, child?: AbortSignal) => {
+): CLIShell {
+  return (line, cliCall, child) => {
     if (session.processDepth >= PROCESS_DEPTH_LIMIT) {
       const said = `process nesting limit (${String(PROCESS_DEPTH_LIMIT)}) reached\n`
       return Promise.resolve(new IOResult({ exitCode: 1, stderr: encodeText(said) }))
@@ -123,7 +124,7 @@ export function callShell(
     return executeFn(line, {
       sessionId: session.sessionId,
       session: session.fork({ processDepth: session.processDepth + 1 }),
-      stdin,
+      ...(cliCall ? { cliCall } : {}),
       ...(stop !== undefined ? { signal: stop } : {}),
     })
   }

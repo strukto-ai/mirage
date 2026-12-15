@@ -136,10 +136,10 @@ async def test_an_unknown_workspace_or_session_is_not_found(tmp_path):
 
 @pytest.mark.asyncio
 async def test_mcp_exposure_is_per_install_and_needs_no_sandbox(tmp_path):
-    git = {"cli": "git", "machine": "in_process"}
+    git = {"source": {"cli": "git"}}
     config = {
         **CONFIG["config"],
-        "clis": {"git": {**git, "mcp": True}, "other": git},
+        "tools": {"git": {**git, "expose": {"mcp": True}}, "other": git},
     }
     async with daemon(tmp_path) as (base, _):
         async with httpx.AsyncClient(base_url=base) as http:

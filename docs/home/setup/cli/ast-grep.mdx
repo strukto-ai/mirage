@@ -10,10 +10,9 @@ import License from '/snippets/cli/license/ast-grep.mdx'
 Mirage runs the [ast-grep 0.51.3 Rust engine](https://github.com/ast-grep/ast-grep/releases/tag/0.51.3) on JavaScript, JSX, TypeScript, TSX, Python and Rust. It loads project configuration, rules and source files through the session’s VFS. Rewrites use the same write permissions as other shell commands. Python installations need the `mirage-ai[ast-grep]` extra.
 
 ```yaml
-clis:
+tools:
   ast-grep:
-    cli: ast-grep
-    machine: in_process
+    source: {cli: ast-grep}
     config:
       max_memory: 32MB
 max_memory: 100MB
@@ -24,7 +23,7 @@ command_limits:
 
 The CLI’s `config.max_memory` sets the Rust engine’s WebAssembly memory ceiling for `run`, `scan`, and `outline`. It defaults to 16 MiB. Set it in bytes or with a size such as `32MB`. The engine starts at 6.25 MiB and grows in 64 KiB pages up to the smaller of the configured ceiling and the available workspace budget. The host runtime, compiled modules, and concurrent requests also use isolate memory.
 
-The setting belongs to each installation. The workspace API accepts the same `clis` block in the `config` object of `POST /v1/workspaces`. To register the CLI in an existing workspace:
+The setting belongs to each installation. The workspace API accepts the same `tools` block in the `config` object of `POST /v1/workspaces`. To register the CLI in an existing workspace:
 
 ```python
 from mirage.commands.cli.builtin.ast_grep import AST_GREP

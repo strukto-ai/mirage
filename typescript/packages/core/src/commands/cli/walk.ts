@@ -290,17 +290,19 @@ export function findNode(
  * mounts its client may reach drop their caches after one
  * (`MountRegistry.dropCaches`). Configured VFS-only handlers write through
  * the dispatcher, which enforces path policy and invalidates the affected
- * mount itself. Account and script CLIs may also write directly to a service.
+ * mount itself. Accounts, scripts and machine programs can also write to services.
  */
 export function reachesService(spec: CLI): boolean {
-  return spec.script !== null || (spec.configModel !== null && !spec.vfsOnly)
+  return (
+    spec.script !== null || spec.program !== null || (spec.configModel !== null && !spec.vfsOnly)
+  )
 }
 
 /**
  * True when the node parses its own command line instead of mirage.
  *
- * A script root that declares no grammar is the only such node: the
- * embedded program is the parser, so its flags are not mirage's to
+ * A program or script that declares no grammar parses its own arguments,
+ * so its flags are not Mirage's to
  * recognize, and a generated help page would document nothing. Mirage
  * forwards the whole line to it (a pass-through rest operand) and leaves
  * `--help` to the program. A script root that does declare options or
@@ -308,7 +310,7 @@ export function reachesService(spec: CLI): boolean {
  * truthful help and refuses undeclared flags.
  */
 export function ownsArgv(cli: CLI): boolean {
-  return cli.script !== null && cli.spec.arguments.length === 0
+  return (cli.script !== null || cli.program !== null) && cli.spec.arguments.length === 0
 }
 
 /**
@@ -317,11 +319,9 @@ export function ownsArgv(cli: CLI): boolean {
  * Usually mirage: a leaf declares its grammar, the parser enforces it,
  * and `--help` is injected the way argparse's add_help does. Two nodes
  * answer for themselves instead. A leaf that declares `--help` asked for
- * the flag, so it is delivered rather than intercepted. And a script root
- * that declares no grammar (ownsArgv) has the whole line forwarded:
- * refusing `--width` on behalf of a program that accepts it would make
- * the tier unusable, since a YAML `clis:` entry cannot declare options at
- * all. Returns the spec to parse with and whether the injected `--help`
+ * the flag, so it is delivered rather than intercepted. A script or
+ * program with no grammar (ownsArgv) receives the full argument list.
+ * Returns the spec to parse with and whether the injected `--help`
  * is mirage's to answer. CLI init accepts instance fields, so each
  * spread is a plain init bag (the withHelpSupport pattern). The grammar is
  * kept per leaf, so each parse of the leaf reuses one spec object.
@@ -365,7 +365,7 @@ function parseSpecFor(
  * error and no long option abbreviates. git resolves an abbreviated long
  * option against the verb's own full table (parse-options), and its
  * revision walkers take whole words only. `root` is the tree's root, whose
- * dialect every level speaks; `passthrough` says a script owns the leaf's
+ * dialect every level speaks; `passthrough` says the CLI owns the leaf's
  * raw argv (ownsArgv).
  */
 export function leafParse(

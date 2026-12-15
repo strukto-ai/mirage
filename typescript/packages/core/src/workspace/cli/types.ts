@@ -17,6 +17,7 @@ import type { MCPAccessor } from '../../accessor/mcp.ts'
 import type { MCPSource } from '../../commands/cli/mcp/types.ts'
 import type { CLI } from '../../commands/cli/types.ts'
 import type { MCPConfig } from '../../core/mcp/config.ts'
+import type { IOResult } from '../../io/types.ts'
 import type { Activity } from '../../utils/activity.ts'
 
 export type CLIEntry =
@@ -26,6 +27,7 @@ export type CLIEntry =
       config: Record<string, unknown> | null,
       codeMode: boolean,
       mcp: boolean,
+      shellEnabled?: boolean,
     ]
 
 /**
@@ -45,11 +47,26 @@ export interface CLIInstall {
   readonly config: unknown
   readonly accessor: Accessor
   readonly activity: Activity
-  /** Whether to expose this install as functions in code mode. Defaults to true. */
+  /** Expose functions in Code Mode. Machine programs require opt-in. */
   readonly codeMode?: boolean
   /** Expose this install's operations as individual MCP tools. Defaults to false. */
   readonly mcp?: boolean
+  /** Expose the head word in the virtual shell. Defaults to true. */
+  readonly shellEnabled?: boolean
 }
+
+/** One tool call to an install that has no public shell command. */
+export interface CLIInvocation {
+  readonly activity: Activity
+  readonly argv: readonly string[]
+}
+
+/** Run a generated CLI line, optionally bound to a hidden installation. */
+export type CLIShell = (
+  line: string,
+  cliCall?: CLIInvocation,
+  signal?: AbortSignal,
+) => Promise<IOResult>
 
 /** A server whose tools are available independently of the shell. */
 export interface MCPInstall {

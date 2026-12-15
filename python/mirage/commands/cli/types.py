@@ -134,7 +134,7 @@ class CLIHandler:
     Args:
         fn (Callable | None): callback receiving ``(accessor, paths,
             texts, ctx)``, the same ``Context`` a command gets; None only
-            for a script installation.
+            for a script or machine program.
         write (bool): whether invoking the command may mutate state.
         write_when (tuple[str, ...]): options, by canonical spelling,
             that make a leaf otherwise read-only a writer on the line
@@ -185,8 +185,9 @@ class CLI:
             accessor from its validated config, once per install; a CLI
             that reaches no service keeps ``NOOPAccessor``.
         script (ScriptSource | None): program owning the whole installation.
-        machine (str): the machine it runs on: ``in_process``, or for a
-            script also ``host``.
+        program (str | None): an executable on a named machine, given the
+            arguments after the installed name.
+        machine (str): the machine for a program or provider for a script.
         runtime (str | None): the runtime that runs the script on that
             machine; None for the first that speaks its language.
         mcp (MCPSource | None): the MCP tool list the tree was built
@@ -208,11 +209,12 @@ class CLI:
     openapi: OpenAPISource | None = None
     functions: FunctionsSource | None = None
     vfs_only: bool = False
+    program: str | None = None
 
     def __post_init__(self) -> None:
         handlers = dict(self.handlers)
-        if self.script is not None:
-            handlers.setdefault("", CLIHandler())
+        if self.script is not None or self.program is not None:
+            handlers.setdefault("", CLIHandler(write=self.program is not None))
             if not self.spec.arguments:
                 object.__setattr__(
                     self, "spec", replace(self.spec, add_help=False)
@@ -257,6 +259,23 @@ def _validate_cli(cli: CLI) -> None:
         cli (CLI): definition being constructed.
     """
     name = cli.spec.name
+    if cli.program is not None:
+        if not cli.program.strip() or "\0" in cli.program:
+            raise ValueError(f"cli {name!r}: program needs an executable")
+        if not cli.machine.strip() or cli.machine in SCRIPT_MACHINES:
+            raise ValueError(f"cli {name!r}: program needs a named machine")
+        if (
+            cli.script is not None
+            or cli.mcp is not None
+            or cli.openapi is not None
+            or cli.functions is not None
+            or cli.runtime is not None
+            or cli.config_model is not None
+            or cli.accessor is not NOOPAccessor
+            or cli.spec.subcommands
+            or any(handler.fn is not None for handler in cli.handlers.values())
+        ):
+            raise ValueError(f"cli {name!r}: program serves the whole CLI")
     if cli.script is not None and cli.mcp is not None:
         raise ValueError(f"cli {name!r}: an MCP tree takes no script")
     if cli.script is not None and cli.openapi is not None:
@@ -281,9 +300,12 @@ def _validate_cli(cli: CLI) -> None:
             raise ValueError(
                 f"cli {name!r}: a node takes fn or script, not both"
             )
-    refused = placement_error(cli.machine, cli.runtime, cli.script is not None)
-    if refused is not None:
-        raise ValueError(f"cli {name!r}: {refused}")
+    if cli.program is None:
+        refused = placement_error(
+            cli.machine, cli.runtime, cli.script is not None
+        )
+        if refused is not None:
+            raise ValueError(f"cli {name!r}: {refused}")
     leaves = _validate_tree(cli.spec, (), {})
     missing = leaves - cli.handlers.keys()
     extra = cli.handlers.keys() - leaves
@@ -295,8 +317,10 @@ def _validate_cli(cli: CLI) -> None:
         raise ValueError(
             f"cli {name!r}: handlers do not name leaves: {sorted(extra)!r}"
         )
-    if cli.script is None and any(
-        handler.fn is None for handler in cli.handlers.values()
+    if (
+        cli.script is None
+        and cli.program is None
+        and any(handler.fn is None for handler in cli.handlers.values())
     ):
         raise ValueError(f"cli {name!r}: each leaf needs a handler fn")
 

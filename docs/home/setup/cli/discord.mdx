@@ -24,10 +24,9 @@ and Manage Messages when deleting others' messages.
 <Tabs>
   <Tab title="YAML" icon="file-code">
     ```yaml workspace.yaml
-    clis:
+    tools:
       discord:
-        cli: discord
-        machine: in_process
+        source: {cli: discord}
         config:
           token: ${DISCORD_BOT_TOKEN}
     ```

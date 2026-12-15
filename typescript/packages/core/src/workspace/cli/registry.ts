@@ -32,7 +32,7 @@ import { compareCodePoints } from '../../utils/sort.ts'
  * Installed CLIs and MCP servers sharing one namespace and lifecycle.
  *
  * Fully separate from the mount registry: a CLI exists because it was
- * installed (YAML `clis:` section or registerCli), never because
+ * installed (YAML `tools:` section or registerCli), never because
  * storage was mounted. Install is fail-loud: a bad name, a colliding
  * name, or a config the spec's configModel rejects throws at install
  * time, so a workspace that loads has only valid entries.
@@ -48,6 +48,7 @@ import { compareCodePoints } from '../../utils/sort.ts'
  * per-deployment call rather than a property of the registry.
  */
 export class CLIRegistry {
+  private invoked?: CLIInstall
   private readonly installs = new Map<string, CLIInstall | MCPInstall>()
   private readonly retiring = new Map<CLIInstall | MCPInstall, Promise<void>>()
   private shutdown = new AbortController()
@@ -93,16 +94,19 @@ export class CLIRegistry {
     name: string,
     spec: CLI,
     config: Record<string, unknown> | null = null,
-    codeMode = true,
+    codeMode = spec.program === null,
     mcp = false,
+    shellEnabled = true,
   ): CLIInstall {
     this.checkInstall(name, codeMode, mcp, false)
+    if (typeof shellEnabled !== 'boolean') throw new Error(`CLI '${name}': shell must be a boolean`)
     const validated = this.validateConfig(name, spec, config)
     const install: CLIInstall = {
       name,
       cli: spec,
       config: validated,
       accessor: spec.accessor(validated),
+      shellEnabled,
       activity: new Activity(),
       codeMode,
       mcp,
@@ -319,10 +323,21 @@ export class CLIRegistry {
     return tracked
   }
 
+  /** Resolve one otherwise hidden install in a tool's literal command. */
+  forCall(install: CLIInstall): CLIRegistry {
+    const view = Object.create(this) as CLIRegistry
+    view.invoked = install
+    return view
+  }
+
   /** Look up an installation by head word. */
   get(name: string): CLIInstall | null {
     const install = this.installs.get(name)
-    return install !== undefined && 'cli' in install ? install : null
+    return install !== undefined &&
+      'cli' in install &&
+      (install.shellEnabled !== false || install === this.invoked)
+      ? install
+      : null
   }
 
   /** Look up a command or a native server without copying the catalog. */
@@ -339,7 +354,7 @@ export class CLIRegistry {
   items(): Map<string, CLIInstall> {
     const result = new Map<string, CLIInstall>()
     for (const [name, install] of this.installs) {
-      if ('cli' in install) result.set(name, install)
+      if ('cli' in install && install.shellEnabled !== false) result.set(name, install)
     }
     return result
   }

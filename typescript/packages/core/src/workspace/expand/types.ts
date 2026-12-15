@@ -14,6 +14,7 @@
 
 import type { ShellVars } from '../../rs/session.ts'
 import type { EvaluationContext } from '../evaluation.ts'
+import type { CLIInvocation } from '../cli/types.ts'
 import type { SessionState } from '../session/session.ts'
 import type { LineHandle } from '../../execution/line/handle.ts'
 import type { ByteSource, IOResult } from '../../io/types.ts'
@@ -41,6 +42,7 @@ export type ExecuteFn = (
   command: string,
   opts: {
     sessionId: string
+    cliCall?: CLIInvocation
     lineHandle?: LineHandle
     context?: EvaluationContext
     session?: SessionState

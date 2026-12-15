@@ -26,10 +26,9 @@ consult GitHub's [fine-grained token permission table](https://docs.github.com/e
 <Tabs>
   <Tab title="YAML" icon="file-code">
     ```yaml workspace.yaml
-    clis:
+    tools:
       gh:
-        cli: gh
-        machine: in_process
+        source: {cli: gh}
         config:
           token: ${GITHUB_TOKEN}
           repo: acme/tools

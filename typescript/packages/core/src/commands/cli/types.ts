@@ -191,7 +191,9 @@ export class CLI {
   /** Builds an install's accessor from its validated config. */
   readonly accessor: (config: unknown) => Accessor
   readonly script: ScriptSource | null
-  /** The machine it runs on: `in_process`, or for a script also `host`. */
+  /** An executable on a named machine, given the arguments after the installed name. */
+  readonly program: string | null
+  /** The machine for a program or provider for a script. */
   readonly machine: string
   /** The runtime that runs the script on that machine; null for the first that speaks its language. */
   readonly runtime: string | null
@@ -210,6 +212,7 @@ export class CLI {
     /** Builds the install's accessor once per install; a `NOOPAccessor` by default. */
     accessor?: CLI['accessor']
     script?: ScriptSource | null
+    program?: string | null
     machine?: string
     runtime?: string | null
     mcp?: MCPSource | null
@@ -218,6 +221,7 @@ export class CLI {
   }) {
     this.spec = init.spec
     this.script = init.script ?? null
+    this.program = init.program ?? null
     this.machine = init.machine ?? IN_PROCESS
     this.runtime = init.runtime ?? null
     this.mcp = init.mcp ?? null
@@ -227,8 +231,8 @@ export class CLI {
     this.configModel = init.configModel ?? null
     this.accessor = init.accessor ?? noopAccessor
     const handlers = { ...init.handlers }
-    if (this.script !== null) {
-      handlers[''] ??= new CLIHandler()
+    if (this.script !== null || this.program !== null) {
+      handlers[''] ??= new CLIHandler({ write: this.program !== null })
       if (this.spec.arguments.length === 0) {
         const spec: CommandSpecInit = this.spec
         this.spec = new CommandSpec({ ...spec, addHelp: false })
@@ -264,6 +268,24 @@ export function placementError(
 
 function validateCli(cli: CLI): void {
   const name = cli.spec.name
+  if (cli.program !== null) {
+    if (!cli.program.trim() || cli.program.includes('\0'))
+      throw new Error(`cli '${name}': program needs an executable`)
+    if (!cli.machine.trim() || SCRIPT_MACHINES.includes(cli.machine))
+      throw new Error(`cli '${name}': program needs a named machine`)
+    if (
+      cli.script !== null ||
+      cli.mcp !== null ||
+      cli.openapi !== null ||
+      cli.functions !== null ||
+      cli.runtime !== null ||
+      cli.configModel !== null ||
+      cli.accessor !== noopAccessor ||
+      cli.spec.subcommands.length > 0 ||
+      Object.values(cli.handlers).some((handler) => handler.fn !== null)
+    )
+      throw new Error(`cli '${name}': program serves the whole CLI`)
+  }
   if (cli.script !== null && cli.mcp !== null) {
     throw new Error(`cli '${name}': an MCP tree takes no script`)
   }
@@ -289,8 +311,10 @@ function validateCli(cli: CLI): void {
       throw new Error(`cli '${name}': a node takes fn or script, not both`)
     }
   }
-  const refused = placementError(cli.machine, cli.runtime, cli.script !== null)
-  if (refused !== null) throw new Error(`cli '${name}': ${refused}`)
+  if (cli.program === null) {
+    const refused = placementError(cli.machine, cli.runtime, cli.script !== null)
+    if (refused !== null) throw new Error(`cli '${name}': ${refused}`)
+  }
   const leaves = validateTree(cli.spec, [], new Map())
   const missing = [...leaves].filter((path) => !Object.hasOwn(cli.handlers, path))
   const extra = Object.keys(cli.handlers).filter((path) => !leaves.has(path))
@@ -302,7 +326,11 @@ function validateCli(cli: CLI): void {
     throw new Error(
       `cli '${name}': handlers do not name leaves: ${JSON.stringify(extra.sort(compareCodePoints))}`,
     )
-  if (cli.script === null && Object.values(cli.handlers).some((handler) => handler.fn === null)) {
+  if (
+    cli.script === null &&
+    cli.program === null &&
+    Object.values(cli.handlers).some((handler) => handler.fn === null)
+  ) {
     throw new Error(`cli '${name}': each leaf needs a handler fn`)
   }
 }

@@ -181,10 +181,9 @@ machines:
   monty:
     provider: in_process
     runtime: monty
-clis:
+tools:
   hello:
-    script: ./hello.py
-    machine: in_process
+    source: {script: ./hello.py}
     config:
       greeting: hi
 ```
@@ -221,8 +220,8 @@ keeps `fetch`; see its [containment](/typescript/runtime/pyodide#containment).
 
 A functions file is a Python file. Each function at its top level becomes a
 subcommand that takes one option per parameter, with `--help` made from the
-docstring. Name the file under `functions` in the workspace config, with a
-machine that runs Python:
+docstring. Set `source.functions` to the file path and configure a
+machine that runs Python.
 
 ```yaml workspace.yaml
 mounts:
@@ -233,10 +232,9 @@ machines:
   py:
     provider: in_process
     runtime: monty
-clis:
+tools:
   orders:
-    functions: ./orders.py
-    machine: in_process
+    source: {functions: ./orders.py}
 ```
 
 ```python orders.py
@@ -336,10 +334,9 @@ from workspace YAML, register its spec first:
 </Tabs>
 
 ```yaml workspace.yaml
-clis:
+tools:
   pager-eng:
-    cli: pager
-    machine: in_process
+    source: {cli: pager}
     config:
       account: engineering
 ```
@@ -348,8 +345,7 @@ clis:
   so an agent can't remove one.
 - A registered name or a builtin wins over a file reference, and
   registering a name a builtin already holds fails.
-- [CLI entries](/home/configuration/workspace#cli-entries) lists every
-  `clis` key.
+- See [Tools](/home/configuration/workspace#tools) for the configuration options.
 
 ## SDK guides
 

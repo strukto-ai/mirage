@@ -83,6 +83,7 @@ from mirage.runtime.types import CODE_MODE, CodeMode, Language, ScriptSource
 from mirage.secrets.config import SecretSource
 from mirage.secrets.sources import (
     config_holds_pointer,
+    is_config_pointer,
     resolve_config_secrets,
     resolve_sources_for,
 )
@@ -240,7 +241,7 @@ def cli_config_dump(
     keys are secret, so it is captured verbatim rather than guessed at,
     and a script CLI that needs a credential reads it from a managed
     env var. The YAML loader refuses a secrets pointer in a script's
-    config for exactly this reason (``CLIBlock``): resolved, the value
+    config for exactly this reason (``ToolBlock``): resolved, the value
     would sit in this verbatim capture.
 
     Args:
@@ -285,8 +286,12 @@ def cli_snapshot(
         ),
         CLIKey.CONFIG: cli_config_dump(install.config),
     }
-    if not install.code_mode:
-        entry[CLIKey.CODE_MODE] = False
+    if isinstance(install, CLIInstall) and not install.shell_enabled:
+        entry[CLIKey.SHELL_ENABLED] = False
+    if not install.code_mode or (
+        isinstance(install, CLIInstall) and install.cli.program is not None
+    ):
+        entry[CLIKey.CODE_MODE] = install.code_mode
     if isinstance(install, MCPInstall):
         entry[CLIKey.MCP_ONLY] = True
         entry[CLIKey.MCP_ENABLED] = install.mcp
@@ -321,6 +326,9 @@ def cli_snapshot(
         }
     if isinstance(install, MCPInstall):
         return entry
+    if install.cli.program is not None:
+        entry[CLIKey.PROGRAM] = install.cli.program
+        entry[CLIKey.MACHINE] = install.cli.machine
     script = install.cli.script
     if script is not None:
         entry[CLIKey.SCRIPT] = {
@@ -414,6 +422,12 @@ def cli_spec_from_entry(entry: dict[str, Any]) -> str | CLI | MCPSource:
     functions = entry.get(CLIKey.FUNCTIONS)
     if isinstance(functions, str):
         return functions_cli(functions)
+    if CLIKey.PROGRAM in entry:
+        return CLI(
+            spec=CommandSpec(name=str(entry[CLIKey.SPEC])),
+            program=entry[CLIKey.PROGRAM],
+            machine=entry.get(CLIKey.MACHINE, IN_PROCESS),
+        )
     script = entry.get(CLIKey.SCRIPT)
     if not isinstance(script, dict):
         return str(entry[CLIKey.SPEC])
@@ -659,7 +673,7 @@ async def resolve_cli_overrides(
     declared: Mapping[str, SecretSource | Mapping[str, Any]] | None,
 ) -> CLIOverrides | None:
     """The CLI overrides a restore takes, each config's pointers read as a
-    config's ``clis`` are: against the declarations the restored workspace
+    config's ``tools`` are: against the declarations the restored workspace
     runs with, which are built only when a config names a pointer.
 
     An override names a CLI the snapshot holds; any other name would be
@@ -698,7 +712,18 @@ async def resolve_cli_overrides(
         )
         if config is None or not config_holds_pointer(config):
             continue
-        cli = spec if spec is not None else cli_spec_from_entry(entries[name])
+        row = entries[name]
+        if (CLIKey.MCP in row and is_config_pointer(config.get("url"))) or (
+            CLIKey.OPENAPI in row
+            and any(
+                is_config_pointer(config.get(key))
+                for key in ("spec", "base_url")
+            )
+        ):
+            raise ValueError(
+                "tool source must be public. Put credentials in config.auth"
+            )
+        cli = spec if spec is not None else cli_spec_from_entry(row)
         if isinstance(cli, str):
             cli = cli_spec_for(cli)
         if isinstance(cli, CLI) and cli.config_model is None:
@@ -895,7 +920,15 @@ def build_mount_args(
         else:
             spec = cli_spec_from_entry(e)
             config = override if override is not None else e[CLIKey.CONFIG]
-        if isinstance(spec, MCPSource) or CLIKey.MCP_ENABLED in e:
+        if not isinstance(spec, MCPSource) and CLIKey.SHELL_ENABLED in e:
+            cli_args[e[CLIKey.NAME]] = (
+                spec,
+                config,
+                e.get(CLIKey.CODE_MODE, True),
+                e.get(CLIKey.MCP_ENABLED, False),
+                e[CLIKey.SHELL_ENABLED],
+            )
+        elif isinstance(spec, MCPSource) or CLIKey.MCP_ENABLED in e:
             cli_args[e[CLIKey.NAME]] = (
                 spec,
                 config,

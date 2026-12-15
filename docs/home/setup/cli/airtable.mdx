@@ -22,10 +22,9 @@ the CLI needs, then register it on an existing `ws`.
 <Tabs>
   <Tab title="YAML" icon="file-code">
     ```yaml workspace.yaml
-    clis:
+    tools:
       airtable:
-        cli: airtable
-        machine: in_process
+        source: {cli: airtable}
         config:
           token: ${AIRTABLE_TOKEN}
     ```

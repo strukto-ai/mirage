@@ -1073,7 +1073,7 @@ async function buildWorkspace(world: World, runId: string): Promise<Workspace> {
   }
   for (const name of world.builtin_clis ?? []) ws.registerCli(name, cliSpecFor(name))
   if (world.vfs_md !== undefined) await ws.vfsMd(world.vfs_md)
-  // The world's script CLIs, the yaml `clis:` shape inline: each entry
+  // The world's script CLIs, with inline source: each entry
   // embeds its program instead of naming a file, the same way a runtime
   // entry embeds a policy script here; cli.sh writes them back out to
   // files to drive the yaml path.

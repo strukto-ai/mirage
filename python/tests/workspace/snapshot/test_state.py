@@ -76,7 +76,9 @@ from mirage.workspace.snapshot.keys import (
     CacheKey,
     CLIKey,
     JobKey,
+    MCPKey,
     MountKey,
+    OpenAPIKey,
     StateKey,
     VFSStateKey,
 )
@@ -219,6 +221,24 @@ async def test_a_cli_override_reads_its_pointer():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("key", ["url", "spec", "base_url"])
+async def test_an_override_cannot_save_a_secret_as_a_tool_endpoint(key):
+    entry = {CLIKey.NAME: "api"}
+    if key == "url":
+        entry[CLIKey.MCP] = {MCPKey.TITLE: "API", MCPKey.TOOLS: []}
+        entry[CLIKey.MCP_ONLY] = True
+    else:
+        entry[CLIKey.OPENAPI] = {
+            OpenAPIKey.TITLE: "API",
+            OpenAPIKey.OPERATIONS: [],
+        }
+    with pytest.raises(ValueError, match="public"):
+        await resolve_cli_overrides(
+            {StateKey.CLIS: [entry]}, {"api": {key: POINTER}}, None
+        )
+
+
+@pytest.mark.asyncio
 async def test_a_modelless_cli_override_refuses_a_pointer():
     """A CLI with no config model has its config written into every
     snapshot as it is, as a script's is, so a pointer read into it would
@@ -238,7 +258,10 @@ async def test_a_modelless_cli_override_refuses_a_pointer():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mcp", [False, True])
 @pytest.mark.parametrize("code_mode", [False, True])
-async def test_a_functions_cli_and_its_visibility_round_trip(mcp, code_mode):
+@pytest.mark.parametrize("shell", [False, True])
+async def test_a_functions_cli_and_its_visibility_round_trip(
+    mcp, code_mode, shell
+):
     """A functions install has no name to resolve and no file to read
     again, so its file's text rides in the state and the load rebuilds
     its subcommands from it; the workspace's code mode rides beside."""
@@ -249,7 +272,11 @@ async def test_a_functions_cli_and_its_visibility_round_trip(mcp, code_mode):
     )
     ws = Workspace({"/": RAMVFS()}, code_mode="claude_code")
     ws.register_cli(
-        "orders", functions_cli(source), code_mode=code_mode, mcp=mcp
+        "orders",
+        functions_cli(source),
+        code_mode=code_mode,
+        mcp=mcp,
+        shell=shell,
     )
     try:
         state = await to_state_dict(ws)
@@ -259,14 +286,17 @@ async def test_a_functions_cli_and_its_visibility_round_trip(mcp, code_mode):
     assert saved[CLIKey.FUNCTIONS] == source
     assert saved.get(CLIKey.CODE_MODE, True) is code_mode
     assert saved.get(CLIKey.MCP_ENABLED, False) is mcp
+    assert saved.get(CLIKey.SHELL_ENABLED, True) is shell
     assert CLIKey.MCP not in saved
     assert state[StateKey.CODE_MODE] == "claude_code"
     restored = await Workspace._from_state(state)
     try:
         assert restored.code_mode == "claude_code"
-        assert restored.clis()["orders"].code_mode is code_mode
-        assert restored.clis()["orders"].mcp is mcp
-        cli = restored.clis()["orders"].cli
+        assert ("orders" in restored.clis()) is shell
+        install = restored.registry.clis.registration("orders")
+        assert install.code_mode is code_mode
+        assert install.mcp is mcp
+        cli = install.cli
         assert cli.functions is not None
         assert cli.functions.source == source
         assert [node.name for node in cli.spec.subcommands] == ["quote"]

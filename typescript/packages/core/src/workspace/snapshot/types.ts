@@ -106,6 +106,7 @@ export interface CLISnapshot {
   name: string
   code_mode?: boolean
   mcp_enabled?: boolean
+  shell_enabled?: boolean
   mcp_only?: boolean
   spec: string
   config: Record<string, unknown> | null
@@ -119,6 +120,7 @@ export interface CLISnapshot {
     language: string
     module: boolean
   }
+  program?: string
   machine?: string
   runtime?: string | null
   /** The tool list an MCP install was built from, so a load rebuilds it without the server. */

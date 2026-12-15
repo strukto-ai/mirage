@@ -20,10 +20,9 @@ existing `ws`.
 <Tabs>
   <Tab title="YAML" icon="file-code">
     ```yaml workspace.yaml
-    clis:
+    tools:
       ntn:
-        cli: ntn
-        machine: in_process
+        source: {cli: ntn}
         config:
           api_key: ${NOTION_API_KEY}
     ```

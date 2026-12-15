@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import copy
 from collections.abc import Callable, Iterable, Mapping
 
 from pydantic import BaseModel, ValidationError
@@ -40,7 +41,7 @@ class CLIRegistry:
     """Installed CLIs and MCP servers sharing one namespace and lifecycle.
 
     Fully separate from the mount registry: a CLI exists because it was
-    installed (YAML ``clis:`` section or ``register_cli``), never
+    installed (YAML ``tools:`` section or ``register_cli``), never
     because storage was mounted. Install is fail-loud: a bad name, a
     colliding name, or a config the spec's ``config_model`` rejects
     raises at install time, so a workspace that loads has only valid
@@ -70,6 +71,7 @@ class CLIRegistry:
         clock: Clock | None = None,
     ) -> None:
         self._installs: dict[str, CLIInstall | MCPInstall] = {}
+        self._invoked: CLIInstall | None = None
         self._peers = peers
         self._clock: Clock = clock if clock is not None else SystemClock()
         self._clocks_bound = False
@@ -108,8 +110,9 @@ class CLIRegistry:
         spec: CLI,
         config: Mapping[str, JsonValue] | BaseModel | None = None,
         *,
-        code_mode: bool = True,
+        code_mode: bool | None = None,
         mcp: bool = False,
+        shell_enabled: bool = True,
     ) -> CLIInstall:
         """Install a CLI under a head word.
 
@@ -123,16 +126,23 @@ class CLIRegistry:
                 installation config: a mapping, validated through the
                 spec's ``config_model``, or an instance of that model or
                 of a subclass of it, narrowed to the model's fields.
-            code_mode (bool): expose this install as functions in code mode.
+            code_mode (bool | None): expose functions in Code Mode. Programs
+                require opt-in. Other CLIs are available by default.
             mcp (bool): expose its operations as individual MCP tools.
+            shell_enabled (bool): make its command available in the shell.
         """
+        if code_mode is None:
+            code_mode = spec.program is None
         self._check_install(name, code_mode, mcp, native=False)
+        if not isinstance(shell_enabled, bool):
+            raise ValueError(f"CLI {name!r}: shell must be a boolean")
         validated = self._validate_config(name, spec, config)
         install = CLIInstall(
             name=name,
             cli=spec,
             config=validated,
             accessor=spec.accessor(validated),
+            shell_enabled=shell_enabled,
             code_mode=code_mode,
             mcp=mcp,
         )
@@ -356,6 +366,16 @@ class CLIRegistry:
                 else BaseExceptionGroup("CLI close failed", failures)
             )
 
+    def for_call(self, install: CLIInstall) -> "CLIRegistry":
+        """Resolve one otherwise hidden install in a tool's literal command.
+
+        Args:
+            install (CLIInstall): the exact registration bound to the call.
+        """
+        view = copy.copy(self)
+        view._invoked = install
+        return view
+
     def get(self, name: str) -> CLIInstall | None:
         """Look up an installation by head word.
 
@@ -363,7 +383,11 @@ class CLIRegistry:
             name (str): candidate head word.
         """
         install = self._installs.get(name)
-        return install if isinstance(install, CLIInstall) else None
+        if isinstance(install, CLIInstall) and (
+            install.shell_enabled or install is self._invoked
+        ):
+            return install
+        return None
 
     def registration(self, name: str) -> CLIInstall | MCPInstall | None:
         """Look up a command or a native server without copying the catalog.
@@ -382,7 +406,7 @@ class CLIRegistry:
         return {
             name: install
             for name, install in self._installs.items()
-            if isinstance(install, CLIInstall)
+            if isinstance(install, CLIInstall) and install.shell_enabled
         }
 
     def names(self) -> frozenset[str]:

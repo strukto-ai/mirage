@@ -14,7 +14,7 @@
 
 import type { CacheConfig, RedisCacheConfig } from '../../cache/file/config.ts'
 import type { IndexConfig, RedisIndexConfig } from '../../cache/index/config.ts'
-import type { CLIEntry } from '../cli/types.ts'
+import type { CLIEntry, CLIInvocation } from '../cli/types.ts'
 import type { IOConfig } from '../../io/config.ts'
 import type { NetworkSetting } from '../../io/network.ts'
 import type { ByteSource } from '../../io/types.ts'
@@ -287,6 +287,8 @@ export class ExecuteResult {
 }
 
 export interface ExecuteOptions {
+  /** @internal The literal command of a Code Mode or MCP operation. */
+  cliCall?: CLIInvocation
   /** Return a running execution with bounded output events. */
   stream?: boolean
   /** @internal Scheduling scope; background jobs create their own. */

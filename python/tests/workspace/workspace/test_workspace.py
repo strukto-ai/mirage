@@ -86,6 +86,7 @@ INTERNAL = (
     "call_stack",
     "line_handle",
     "job_table",
+    "cli_call",
     "session",
 )
 

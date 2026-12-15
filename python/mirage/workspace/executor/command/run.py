@@ -48,6 +48,7 @@ from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.policy.builtin.output_cap import configured_walk_bound, walk_bound
 from mirage.rs.find import FindExpr
 from mirage.runtime.base import Runtime
+from mirage.runtime.mixin import CodeModeMixin
 from mirage.runtime.stored import StoredValues
 from mirage.runtime.types import (
     CommandRuntime,
@@ -64,6 +65,7 @@ from mirage.types import Limit, PathSpec
 from mirage.utils.abort import MirageAbortError
 from mirage.view.types import FollowOperands
 from mirage.workspace.cli.functions import bound_functions
+from mirage.workspace.cli.types import CLIInvocation, CLIShell
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.command.flags import parse_flags
 from mirage.workspace.expand.types import ExecuteFn
@@ -225,7 +227,7 @@ def nested_shell(execute_fn: ExecuteFn, session_id: str) -> ShellFn:
     return shell
 
 
-def call_shell(execute_fn: ExecuteFn, session: SessionState) -> ShellFn:
+def call_shell(execute_fn: ExecuteFn, session: SessionState) -> CLIShell:
     """The entry point a program's function calls run their lines
     through: the program's session one process deeper, so a call that
     starts a program of its own (a functions file's ``python3``) runs as
@@ -238,7 +240,9 @@ def call_shell(execute_fn: ExecuteFn, session: SessionState) -> ShellFn:
         session (SessionState): the session the calling program runs in.
     """
 
-    async def shell(line: str, stdin: ByteSource | None = None) -> IOResult:
+    async def shell(
+        line: str, cli_call: CLIInvocation | None = None
+    ) -> IOResult:
         if session.process_depth >= PROCESS_DEPTH_LIMIT:
             said = f"process nesting limit ({PROCESS_DEPTH_LIMIT}) reached\n"
             return IOResult(exit_code=1, stderr=said.encode())
@@ -246,7 +250,7 @@ def call_shell(execute_fn: ExecuteFn, session: SessionState) -> ShellFn:
             line,
             session_id=session.session_id,
             session=session.fork(process_depth=session.process_depth + 1),
-            stdin=stdin,
+            cli_call=cli_call,
         )
 
     return shell
@@ -445,7 +449,8 @@ async def run_on_mount(
                 registry,
                 session,
                 call_shell(execute_fn, session),
-                python=type(line_runtime).name == "monty",
+                python=isinstance(line_runtime, CodeModeMixin)
+                and type(line_runtime).name == "monty",
             )
             if line_runtime is not None and execute_fn is not None
             else ({}, None)

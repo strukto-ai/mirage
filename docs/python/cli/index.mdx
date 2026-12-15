@@ -61,16 +61,16 @@ await ws.shell("slack --help")
 The equivalent YAML entry is:
 
 ```yaml
-clis:
+tools:
   slack:
-    cli: slack
-    machine: in_process
+    source: {cli: slack}
     config:
       token: ${SLACK_TOKEN}
 ```
 
-`machine: in_process` runs the CLI inside Mirage. YAML config fields use snake_case in both languages. [Setup pages](/home/setup/clis)
-cover credentials and imports for every program.
+The CLI runs inside Mirage by default. Both SDKs read snake_case YAML
+fields. See [tools](/home/configuration/workspace#tools) to change the
+shell name, enable individual MCP tools or opt out of Code Mode.
 
 ## Discover functionality
 

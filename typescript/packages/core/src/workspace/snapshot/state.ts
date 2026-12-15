@@ -46,6 +46,7 @@ import { CODE_MODE } from '../../runtime/constants.ts'
 import { type CodeMode, ScriptSource } from '../../runtime/types.ts'
 import {
   configHoldsPointer,
+  isConfigPointer,
   resolveConfigSecrets,
   resolveSourcesFor,
 } from '../../secrets/sources.ts'
@@ -355,6 +356,13 @@ function cliSpecFromEntry(entry: CLISnapshot): string | CLI | MCPSource {
       flags: described[OpenAPIKey.FLAGS] !== false,
     })
   }
+  if (entry.program !== undefined) {
+    return new CLI({
+      spec: new CommandSpec({ name: entry.spec }),
+      program: entry.program,
+      machine: entry.machine ?? IN_PROCESS,
+    })
+  }
   if (entry.script === undefined) return entry.spec
   const language = entry.script.language
   if (language !== 'python' && language !== 'js') {
@@ -390,7 +398,10 @@ function cliSnapshot(name: string, install: CLIInstall | MCPInstall): CLISnapsho
     [CLIKey.SPEC]: 'source' in install ? MCP_NAME : install.cli.spec.name,
     [CLIKey.CONFIG]: cliConfigDump(install),
   }
-  if (install.codeMode === false) entry[CLIKey.CODE_MODE] = false
+  if ('cli' in install && install.shellEnabled === false) entry[CLIKey.SHELL_ENABLED] = false
+  if (install.codeMode === false || ('cli' in install && install.cli.program !== null)) {
+    entry[CLIKey.CODE_MODE] = install.codeMode === true
+  }
   if ('source' in install) {
     entry[CLIKey.MCP_ONLY] = true
     entry[CLIKey.MCP_ENABLED] = install.mcp
@@ -415,6 +426,10 @@ function cliSnapshot(name: string, install: CLIInstall | MCPInstall): CLISnapsho
   // A script install has no name to resolve (the spec is synthesized
   // from a yaml `script:`), so its embedded program rides along and
   // load rebuilds the spec from it.
+  if (install.cli.program !== null) {
+    entry[CLIKey.PROGRAM] = install.cli.program
+    entry[CLIKey.MACHINE] = install.cli.machine
+  }
   const script = install.cli.script
   if (script !== null) {
     entry[CLIKey.SCRIPT] = {
@@ -525,6 +540,12 @@ export async function resolveCliOverrides(
     const [spec, config] = Array.isArray(override) ? override : [null, override]
     if (config === null || !configHoldsPointer(config)) continue
     const entry = entries.get(name)
+    if (
+      (entry?.mcp !== undefined && isConfigPointer(config.url)) ||
+      (entry?.openapi !== undefined &&
+        (isConfigPointer(config.spec) || isConfigPointer(config.base_url)))
+    )
+      throw new Error('tool source must be public. Put credentials in config.auth')
     const restored = spec ?? (entry === undefined ? name : cliSpecFromEntry(entry))
     const cli = typeof restored === 'string' ? cliSpecFor(restored) : restored
     if (cli instanceof CLI && !(cli.configModel instanceof z.ZodObject)) {
@@ -713,7 +734,9 @@ export function buildMountArgs(
     const [spec, config] = Array.isArray(override)
       ? override
       : [cliSpecFromEntry(e), override ?? e.config]
-    if ((typeof spec !== 'string' && 'tools' in spec) || e.mcp_enabled !== undefined) {
+    if (e.shell_enabled !== undefined && (typeof spec === 'string' || !('tools' in spec))) {
+      cliArgs[e.name] = [spec, config, e.code_mode ?? true, e.mcp_enabled ?? false, e.shell_enabled]
+    } else if ((typeof spec !== 'string' && 'tools' in spec) || e.mcp_enabled !== undefined) {
       cliArgs[e.name] = [spec, config, e.code_mode ?? true, e.mcp_enabled ?? true]
     } else if (e.code_mode !== undefined) {
       cliArgs[e.name] = [spec, config, e.code_mode]

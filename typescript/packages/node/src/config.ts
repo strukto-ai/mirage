@@ -37,7 +37,6 @@ import {
 import type { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import { snakeToCamel } from '@struktoai/mirage-core/utils/normalize'
 import { isPlainObject } from '@struktoai/mirage-core/utils/records'
-import { NAME as OPENAPI_CLI } from '@struktoai/mirage-core/commands/cli/openapi/constants'
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import { parseConfigWithSchema } from '@struktoai/mirage-core/vfs/secrets'
 import type { WorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/base'
@@ -146,12 +145,12 @@ export function absolutizeScripts(raw: Record<string, unknown>, base: string): v
       if (isPlainObject(block)) absolutizeCodeRef(block, 'runtime', base)
     }
   }
-  if (isPlainObject(raw.clis)) {
-    for (const block of Object.values(raw.clis)) {
-      if (!isPlainObject(block)) continue
-      absolutizeScriptKey(block, base)
-      absolutizeCodeRef(block, 'cli', base)
-      absolutizeSpec(block, base)
+  if (isPlainObject(raw.tools)) {
+    for (const block of Object.values(raw.tools)) {
+      if (!isPlainObject(block) || !isPlainObject(block.source)) continue
+      absolutizeScriptKey(block.source, base)
+      absolutizeCodeRef(block.source, 'cli', base)
+      absolutizeSpec(block.source, base)
     }
   }
   if (isPlainObject(raw.mounts)) {
@@ -161,7 +160,7 @@ export function absolutizeScripts(raw: Record<string, unknown>, base: string): v
   }
   if (isPlainObject(raw.profiles)) {
     for (const block of Object.values(raw.profiles)) {
-      // A profile's policy programs carry their scripts the way a clis
+      // A profile's policy programs carry their scripts the way a tool
       // entry does, so each `script` rebases the same way.
       if (!isPlainObject(block) || !isPlainObject(block.policy)) continue
       for (const programs of Object.values(block.policy)) {
@@ -175,8 +174,8 @@ export function absolutizeScripts(raw: Record<string, unknown>, base: string): v
 }
 
 /**
- * Rebase one clis entry's, policy program's or route_policy's relative
- * `script` path, and a clis entry's `functions` file, onto `base`.
+ * Rebase one tool entry's, policy program's or route_policy's relative
+ * `script` path, and a tool entry's `functions` file, onto `base`.
  */
 function absolutizeScriptKey(entry: Record<string, unknown>, base: string): void {
   const script = entry.script
@@ -189,13 +188,11 @@ function absolutizeScriptKey(entry: Record<string, unknown>, base: string): void
   }
 }
 
-/** Rebase a `cli: openapi` entry's relative spec path onto `base`. */
-function absolutizeSpec(entry: Record<string, unknown>, base: string): void {
-  const config = entry.config
-  if (entry.cli !== OPENAPI_CLI || !isPlainObject(config)) return
-  const spec = config.spec
+/** Resolve a relative OpenAPI spec beside the workspace file. */
+function absolutizeSpec(source: Record<string, unknown>, base: string): void {
+  const spec = source.openapi
   if (typeof spec === 'string' && !/^https?:\/\//.test(spec) && !isAbsolute(spec)) {
-    config.spec = join(base, spec)
+    source.openapi = join(base, spec)
   }
 }
 

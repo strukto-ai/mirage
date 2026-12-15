@@ -28,6 +28,7 @@ from mirage.runtime.types import RouteDecision, RuntimeIdentity
 from mirage.shell.call_stack import CallStack
 from mirage.shell.console import JobConsole
 from mirage.shell.types import TSNodeLike
+from mirage.workspace.cli.types import CLIInvocation
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.session.session import SessionState
 
@@ -40,6 +41,7 @@ class ExecuteFn(Protocol):
         command: str,
         *,
         session_id: str,
+        cli_call: CLIInvocation | None = None,
         session: SessionState | None = None,
         context: EvaluationContext | None = None,
         line_handle: LineHandle | None = None,

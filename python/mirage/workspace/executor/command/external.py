@@ -157,7 +157,7 @@ async def run_external(
             else None
         )
         try:
-            result = await _execute_program(
+            result = await execute_program(
                 runtime,
                 argv.name,
                 list(tokens) if process else [],
@@ -194,7 +194,7 @@ async def run_external(
     return stdout, io, node
 
 
-async def _execute_program(
+async def execute_program(
     runtime: Runtime[Any],
     name: str,
     texts: list[str],

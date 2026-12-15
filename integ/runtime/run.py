@@ -985,7 +985,7 @@ async def _build_vfs(spec: dict[str, Any], run_id: str) -> Any:
 
 
 def _install_clis(ws: Workspace, clis: dict[str, Any]) -> None:
-    """Install the world's script CLIs, the yaml ``clis:`` shape inline.
+    """Install the world's script CLIs, with inline source.
 
     Each entry embeds its program instead of naming a file, the same
     way the route policy embeds its program here; cli.sh writes them

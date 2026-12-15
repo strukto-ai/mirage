@@ -22,6 +22,7 @@ import pytest
 from mcp import types
 
 from mirage.accessor.base import NOOPAccessor
+from mirage.commands.cli.functions import functions_cli
 from mirage.commands.cli.mcp.build import build_cli
 from mirage.commands.cli.mcp.types import MCPSource, MCPTool
 from mirage.commands.cli.openapi import build_cli as openapi_cli_of
@@ -34,7 +35,6 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.core.openapi.spec import build_source
 from mirage.io import IOResult
-from mirage.io.types import ByteSource
 from mirage.policy.base import Policy
 from mirage.policy.types import (
     Ask,
@@ -46,7 +46,7 @@ from mirage.policy.types import (
 from mirage.runtime.errors import FunctionError
 from mirage.runtime.js.quickjs import QUICKJS_HOME_ENV, QuickJsRuntime
 from mirage.runtime.python.monty import MontyRuntime
-from mirage.runtime.types import CodeMode, ShellFn
+from mirage.runtime.types import CodeMode, ScriptSource
 from mirage.types import JsonValue, MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
@@ -56,7 +56,7 @@ from mirage.workspace.cli.functions import (
     functions_of,
     installed_functions,
 )
-from mirage.workspace.cli.types import CLIInstall
+from mirage.workspace.cli.types import CLIInstall, CLIInvocation, CLIShell
 from tests.fixtures.mcp_server import TOOLS, served_mcp
 from tests.fixtures.openapi_server import SPEC as OPENAPI_SPEC
 from tests.fixtures.openapi_server import served_openapi
@@ -406,7 +406,10 @@ def test_an_mcp_tool_takes_its_own_arguments_as_options_or_one_json_object() -> 
 
 
 @pytest.mark.asyncio
-async def test_one_registration_serves_the_shell_search_and_calls() -> None:
+@pytest.mark.parametrize("shell", [True, False])
+async def test_one_registration_serves_the_shell_search_and_calls(
+    shell: bool,
+) -> None:
     async with served_mcp() as mcp, served_openapi() as api:
         ws = Workspace(
             {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
@@ -416,8 +419,13 @@ async def test_one_registration_serves_the_shell_search_and_calls() -> None:
             catalog = {"spec": api.spec_url, "base_url": api.url}
             await ws.register_mcp("fruit", fruit, cli="market")
             ws.register_cli(
-                "catalog", await openapi_cli(catalog), catalog, mcp=True
+                "catalog",
+                await openapi_cli(catalog),
+                catalog,
+                mcp=True,
+                shell=shell,
             )
+            assert ("catalog" in ws.clis()) is shell
             assert (
                 await ws.shell("market list-items")
             ).stdout == b"apple\nbanana\n"
@@ -646,6 +654,110 @@ async def test_native_transport_failure_keeps_the_tool_usable() -> None:
 
 
 @pytest.mark.asyncio
+async def test_hidden_cli_uses_policy_for_code_and_direct_tools() -> None:
+    ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+    try:
+        ws.register_cli("pager", PAGER, shell=False, mcp=True)
+        session = await ws.session(
+            "restricted",
+            profile={
+                "commands": {
+                    "pager": {"ack": {"--by": {"values": {"sam": "deny"}}}}
+                }
+            },
+        )
+        assert "pager" not in ws.clis()
+        for line in (
+            "pager list",
+            "command pager list",
+            "/bin/pager list",
+            "type pager",
+            "which pager",
+            "man pager",
+        ):
+            assert (await session.shell(line)).exit_code != 0, line
+        direct = session.tools.mcp["mcp__pager__ack"]
+        result = await direct.execute({"incident_id": "INC-1", "by": "kim"})
+        assert result.text == "acknowledged INC-1 by kim"
+        assert (
+            await direct.execute({"incident_id": "INC-1", "by": "sam"})
+        ).is_error
+        await session.shell("pager() { echo shadow; }")
+        program = await session.tools.code_execute(
+            "monty",
+            'accepted = await mcp__pager__ack(incident_id="INC-2", by="kim")\n'
+            'print(accepted["content"][0]["text"])\n'
+            'print((await mcp__pager__ack(incident_id="INC-2", by="sam"))["isError"])',
+        )
+        assert program.text.startswith("acknowledged INC-2 by kim\nTrue\n")
+        assert (
+            await (await session.shell("pager list")).stdout_str()
+            == "shadow\n"
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_hidden_cli_exposes_only_selected_interfaces() -> None:
+    ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+    try:
+        script = CLI(
+            spec=CommandSpec(name="hello"),
+            script=ScriptSource("print('hi')", language="python"),
+        )
+        orders = functions_cli(
+            "def quote(count: int) -> int:\n"
+            '    "Price an order."\n'
+            "    return count * 5\n"
+        )
+        ws.register_cli(
+            "hello", script, shell=False, mcp=True, code_mode=False
+        )
+        ws.register_cli("orders", orders, shell=False)
+        assert (await ws.shell("hello")).exit_code == 127
+        assert (await ws.shell("orders quote --count 4")).exit_code == 127
+        assert set(ws.tools.mcp) == {"mcp__hello__hello"}
+        assert (
+            await ws.tools.mcp["mcp__hello__hello"].execute({})
+        ).text == "hi"
+        result = await ws.tools.code_execute(
+            "monty",
+            'print((await tool_search(query="hello"))["tools"])\n'
+            'print((await mcp__orders__quote(count=4))["content"][0]["text"])',
+        )
+        assert result.text == "[]\n20\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_hidden_cli_is_unavailable_in_a_nested_shell() -> None:
+    name = "probe"
+
+    async def probe(
+        accessor: NOOPAccessor,
+        paths: list[PathSpec],
+        texts: list[str],
+        ctx: Context,
+    ) -> tuple[bytes, IOResult]:
+        assert ctx.shell is not None
+        inner = await ctx.shell(f"{name} --help")
+        return str(inner.exit_code).encode(), IOResult()
+
+    cli = CLI(spec=CommandSpec(name=name), handlers={"": CLIHandler(fn=probe)})
+    ws = Workspace({}, clis={name: (cli, None, False, True, False)})
+    try:
+        direct = ws.tools.mcp["mcp__probe__probe"]
+        assert (await direct.execute({})).text == "127"
+        assert (await ws.shell("probe --help")).exit_code == 127
+        await ws.unregister_cli(name)
+        assert (await direct.execute({})).is_error
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_native_calls_obey_cli_argument_rules() -> None:
     echo = types.Tool(
         name="echo_args",
@@ -844,8 +956,8 @@ def test_a_cli_with_no_subcommands_repeats_its_install_name() -> None:
     assert only.words == ("pdftotext",)
 
 
-def _shell_of(exit_code: int, out: str, err: str) -> ShellFn:
-    async def shell(line: str, stdin: ByteSource | None = None) -> IOResult:
+def _shell_of(exit_code: int, out: str, err: str) -> CLIShell:
+    async def shell(line: str, call: CLIInvocation | None = None) -> IOResult:
         return IOResult(
             exit_code=exit_code, stdout=out.encode(), stderr=err.encode()
         )

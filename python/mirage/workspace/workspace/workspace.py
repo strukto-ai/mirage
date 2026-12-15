@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import copy
 import dataclasses
 import errno
 import logging
@@ -233,7 +234,12 @@ from mirage.workspace.cli.functions import (
     installed_functions,
     visible_functions,
 )
-from mirage.workspace.cli.types import CLIEntry, CLIInstall, MCPInstall
+from mirage.workspace.cli.types import (
+    CLIEntry,
+    CLIInstall,
+    CLIInvocation,
+    MCPInstall,
+)
 from mirage.workspace.dispatcher.dispatcher import Dispatcher
 from mirage.workspace.documentation.documents import Documents
 from mirage.workspace.executor.builtins.alias.alias import expanding_aliases
@@ -1031,7 +1037,7 @@ class Workspace:
             clis (Mapping[str, CLIEntry] | None): CLI entries by name.
             specs (list[Any]): the normalized mount specs.
         """
-        # Installed CLIs, fully separate from mounts: the YAML `clis:`
+        # Installed CLIs, fully separate from mounts: the YAML `tools:`
         # section gives a spec, config and optional visibility flags. A spec
         # key resolves against the named registry and every entry
         # installs through the same fail-loud path as register_cli.
@@ -1060,8 +1066,9 @@ class Workspace:
                     cli_name,
                     cli_spec,
                     cli_config,
-                    code_mode=True if len(entry) == 2 else entry[2],
-                    mcp=entry[3] if len(entry) == 4 else False,
+                    code_mode=None if len(entry) == 2 else entry[2],
+                    mcp=entry[3] if len(entry) >= 4 else False,
+                    shell_enabled=entry[4] if len(entry) == 5 else True,
                 )
             self._registry.bind_clocks()
             for spec in specs:
@@ -1648,8 +1655,9 @@ class Workspace:
         spec: CLI,
         config: Mapping[str, JsonValue] | BaseModel | None = None,
         *,
-        code_mode: bool = True,
+        code_mode: bool | None = None,
         mcp: bool = False,
+        shell: bool = True,
     ) -> CLIInstall:
         """Install a CLI under a head word, fully separate from mounts.
 
@@ -1664,9 +1672,10 @@ class Workspace:
                 an instance of that model or of a subclass of it (a
                 mount config on the same account) that sets none of the
                 subclass's own fields, narrowed to the model's fields.
-            code_mode (bool): expose this install as functions in code mode.
-                False keeps the CLI available in the shell.
+            code_mode (bool | None): expose functions in Code Mode. Programs
+                require opt-in. Other CLIs are available by default.
             mcp (bool): expose its operations as individual MCP tools.
+            shell (bool): expose its command in the virtual shell.
         """
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
@@ -1676,7 +1685,12 @@ class Workspace:
         }
         self._check_trees(grammars)
         install = self._registry.clis.install(
-            name, spec, config, code_mode=code_mode, mcp=mcp
+            name,
+            spec,
+            config,
+            code_mode=code_mode,
+            mcp=mcp,
+            shell_enabled=shell,
         )
         self._restate_trees(grammars)
         return install
@@ -3177,8 +3191,9 @@ class Workspace:
                 held = served.setdefault(name, [])
                 if all(cli.spec is not other.spec for other in held):
                     held.append(cli)
-        for name, install in self._registry.clis.items().items():
-            served[name] = [install.cli]
+        for name, install in self._registry.clis.registrations().items():
+            if isinstance(install, CLIInstall):
+                served[name] = [install.cli]
         return {
             name: replace(
                 _tree_grammar(first), others=tuple(map(_tree_grammar, rest))
@@ -4488,6 +4503,7 @@ class Workspace:
         stream: bool = False,
         session: SessionState | None = None,
         machine: str | None = None,
+        cli_call: CLIInvocation | None = None,
     ) -> IOResult | ShellExecution:
         """Execute a shell command, or return its running execution when streamed.
 
@@ -4552,6 +4568,8 @@ class Workspace:
                 ``bash -c``) that the line starts its own in, where its
                 caller's ``jobs`` and ``wait`` never see them; None for
                 the session's.
+            cli_call: Internal. The literal command bound to a tool-only
+                install for a single Code Mode or MCP call.
             session: Internal. The exact session the line runs on, an
                 unregistered fork of ``session_id``'s included, as an
                 evaluator carries it: the line runs inline there, beside
@@ -4585,6 +4603,7 @@ class Workspace:
                 job_table,
                 session=session,
                 machine=machine,
+                cli_call=cli_call,
             )
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
@@ -4608,6 +4627,7 @@ class Workspace:
                 job_table,
                 session=session,
                 machine=machine,
+                cli_call=cli_call,
             )
 
         execution = ShellExecution(
@@ -4655,6 +4675,7 @@ class Workspace:
         *,
         session: SessionState | None = None,
         machine: str | None = None,
+        cli_call: CLIInvocation | None = None,
     ) -> IOResult:
         """Run the internal shell invocation with its existing cancellation scope."""
         # The one cancellation seam: the whole line is one task, so a
@@ -4676,9 +4697,27 @@ class Workspace:
                 else set_current_session(session, self._session_mgr)
             )
             try:
+                execution = self._execute_env()
+                if cli_call is not None:
+                    # Only this literal line gets the install. A nested
+                    # shell re-enters with the workspace's normal registry.
+                    install = self._registry.clis.registration(
+                        cli_call.argv[0]
+                    )
+                    if (
+                        not isinstance(install, CLIInstall)
+                        or install.activity is not cli_call.activity
+                    ):
+                        return IOResult(
+                            exit_code=127, stderr=b"tool unavailable\n"
+                        )
+                    execution.registry = copy.copy(self._registry)
+                    execution.registry.clis = self._registry.clis.for_call(
+                        install
+                    )
                 run = partial(
                     execute_line,
-                    self._execute_env(),
+                    execution,
                     command,
                     session_id,
                     stdin,
@@ -4689,6 +4728,7 @@ class Workspace:
                     routing_decision,
                     handed,
                     frame,
+                    argv=cli_call.argv if cli_call is not None else None,
                     sink=sink,
                     call_stack=call_stack,
                     line_handle=line_handle,
@@ -4779,6 +4819,15 @@ class Session:
     def code_mode(self) -> CodeMode:
         """Whose code mode a program's functions answer as."""
         return self._ws.code_mode
+
+    async def _cli_shell(
+        self, line: str, call: CLIInvocation | None = None
+    ) -> IOResult:
+        if call is None:
+            return await self.shell(line)
+        if self._ws._shutting_down:
+            raise RuntimeError("Workspace is closed")
+        return await self._ws._shell(line, self.session_id, cli_call=call)
 
     async def _call_mcp(
         self, function: CLIFunction, arguments: Mapping[str, JsonValue]

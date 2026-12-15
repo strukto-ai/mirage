@@ -81,15 +81,19 @@ function register(): void {
 // from it; the workspace's code mode rides beside.
 describe('a functions CLI and the code mode', () => {
   it.each([
-    { codeMode: true, mcp: false },
-    { codeMode: true, mcp: true },
-    { codeMode: false, mcp: false },
-    { codeMode: false, mcp: true },
-  ])('restore visibility from a snapshot: %j', async ({ codeMode, mcp }) => {
+    { codeMode: true, mcp: false, shell: true },
+    { codeMode: true, mcp: true, shell: true },
+    { codeMode: false, mcp: false, shell: true },
+    { codeMode: false, mcp: true, shell: true },
+    { codeMode: true, mcp: false, shell: false },
+    { codeMode: true, mcp: true, shell: false },
+    { codeMode: false, mcp: false, shell: false },
+    { codeMode: false, mcp: true, shell: false },
+  ])('restore visibility from a snapshot: %j', async ({ codeMode, mcp, shell }) => {
     const source =
       'def quote(weight: float) -> float:\n    """Price a shipment."""\n    return weight * 5\n'
     const src = new Workspace({ '/': new RAMVFS() }, { codeMode: 'claude_code' })
-    src.registerCli('orders', functionsCli(source), null, { codeMode, mcp })
+    src.registerCli('orders', functionsCli(source), null, { codeMode, mcp, shell })
     let state: WorkspaceStateDict
     try {
       state = await toStateDict(src)
@@ -99,16 +103,20 @@ describe('a functions CLI and the code mode', () => {
     expect(state.clis?.[0]?.functions).toBe(source)
     expect(state.clis?.[0]?.code_mode ?? true).toBe(codeMode)
     expect(state.clis?.[0]?.mcp_enabled ?? false).toBe(mcp)
+    expect(state.clis?.[0]?.shell_enabled ?? true).toBe(shell)
     expect(state.clis?.[0]?.mcp).toBeUndefined()
     expect(state.code_mode).toBe('claude_code')
     const restored = await Workspace.fromState(state)
     try {
       expect(restored.codeMode).toBe('claude_code')
-      expect(restored.clis().get('orders')?.codeMode).toBe(codeMode)
-      expect(restored.clis().get('orders')?.mcp).toBe(mcp)
-      const cli = restored.clis().get('orders')?.cli
-      expect(cli?.functions?.source).toBe(source)
-      expect(cli?.spec.subcommands.map((node) => node.name)).toEqual(['quote'])
+      expect(restored.clis().has('orders')).toBe(shell)
+      const install = restored.registry.clis.registration('orders')
+      if (!install || !('cli' in install)) throw new Error('missing orders CLI')
+      expect(install.codeMode).toBe(codeMode)
+      expect(install.mcp).toBe(mcp)
+      const cli = install.cli
+      expect(cli.functions?.source).toBe(source)
+      expect(cli.spec.subcommands.map((node) => node.name)).toEqual(['quote'])
     } finally {
       await restored.close()
     }
@@ -117,6 +125,17 @@ describe('a functions CLI and the code mode', () => {
 
 describe('resolveCliOverrides', () => {
   const pointer = { from: 'fake-cli', ref: 'r', key: 'TOKEN' }
+
+  it.each(['url', 'spec', 'base_url'])('refuses a secret tool endpoint through %s', async (key) => {
+    const source =
+      key === 'url'
+        ? { mcp: { title: 'API', tools: [] }, mcp_only: true }
+        : { openapi: { title: 'API', operations: [] } }
+    const state = { clis: [{ name: 'api', ...source }] } as unknown as WorkspaceStateDict
+    await expect(
+      resolveCliOverrides(state, { api: { [key]: pointer } }, undefined),
+    ).rejects.toThrow(/public/)
+  })
 
   it('reads a pointer in a CLI override config', async () => {
     // Unread, the pointer met the CLI's config model as a mapping in place

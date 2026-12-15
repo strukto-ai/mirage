@@ -62,13 +62,14 @@ The token can come from an environment variable or a
 ```yaml workspace.yaml
 mounts:
   /: {vfs: ram, mode: exec}
-mcp_servers:
+tools:
   tracker:
-    cli: issues
-    url: https://mcp.example.com/mcp
-    auth:
-      type: bearer
-      token: {from: env, key: ISSUES_TOKEN}
+    source: {mcp: https://mcp.example.com/mcp}
+    config:
+      auth:
+        type: bearer
+        token: {from: env, key: ISSUES_TOKEN}
+    expose: {cli: issues}
 ```
 
 `mirage workspace create workspace.yaml` builds it on the server. A
@@ -150,7 +151,7 @@ A snapshot keeps the setting.
 ## Profiles
 
 Without a shell alias, profiles use the server name and the upstream
-tool name, such as `tracker` and `delete_issue`. With `cli: issues`,
+tool name, such as `tracker` and `delete_issue`. With `expose: {cli: issues}`,
 use the shell names for all interfaces.
 
 ```yaml
@@ -166,23 +167,26 @@ counts as a write.
 
 ## On a server
 
-The [server](/python/access/server) accepts `mcp_servers` when creating a
+The [server](/python/access/server) accepts `tools` when creating a
 workspace. Over HTTP, send a token or a credential pointer. Environment
 variable substitution applies to files only.
 
 ```yaml
-mcp_servers:
+tools:
   tracker:
-    url: https://mcp.example.com/mcp
-    auth:
-      type: bearer
-      token: {from: strukto, ref: issues, key: auth.token}
+    source: {mcp: https://mcp.example.com/mcp}
+    config:
+      auth:
+        type: bearer
+        token: {from: strukto, ref: issues, key: auth.token}
 ```
 
 ## Snapshots
 
 A snapshot keeps the tool list. Loading it restores the registration
-without contacting the server. The token is redacted, so pass the config again:
+without contacting the server. Supply the full config again because the
+snapshot redacts the token. Use the shell alias `issues` as the key if
+you set one, or `tracker` for the original registration without an alias.
 
 ```python
 ws = await Workspace.load("snap.tar", clis={"issues": config})

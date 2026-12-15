@@ -22,10 +22,9 @@ existing `ws`.
 <Tabs>
   <Tab title="YAML" icon="file-code">
     ```yaml workspace.yaml
-    clis:
+    tools:
       linear:
-        cli: linear
-        machine: in_process
+        source: {cli: linear}
         config:
           api_key: ${LINEAR_API_KEY}
     ```

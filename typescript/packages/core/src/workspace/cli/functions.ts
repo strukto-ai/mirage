@@ -31,7 +31,7 @@ import { type Argument, CommandSpec, type CommandSpecInit } from '../../commands
 import { compactJsonText } from '../../core/render/json.ts'
 import { type IOResult, materialize } from '../../io/types.ts'
 import { FunctionError } from '../../runtime/errors.ts'
-import type { CodeMode, FunctionCall, ShellFn } from '../../runtime/types.ts'
+import type { CodeMode, FunctionCall } from '../../runtime/types.ts'
 import { shellJoin } from '../../shell/join.ts'
 import { type JsonValue, Limit, underCeiling } from '../../types.ts'
 import { atDeadline, hasAborted, makeAbortError, runCancellable } from '../../utils/abort.ts'
@@ -44,7 +44,8 @@ import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
 import { TOOL_NAMES } from '../tools/constants.ts'
 import { catalog, search } from './discovery.ts'
-import type { CLIInstall, MCPInstall } from './types.ts'
+import type { Activity } from '../../utils/activity.ts'
+import type { CLIInstall, CLIInvocation, CLIShell, MCPInstall } from './types.ts'
 
 const logger = getLogger('mirage.workspace.cli.functions')
 const DEC = new TextDecoder()
@@ -92,6 +93,8 @@ export class CLIFunction {
    * @param opening the words the line opens with in place of `words`, each
    *   command's own options after its word, for a subcommand under commands
    *   that take options; null when none does.
+   * @param hidden identity of a tool-only registration, without retaining
+   *   its accessor or credentials in the catalog.
    */
   constructor(
     readonly name: string,
@@ -101,6 +104,7 @@ export class CLIFunction {
     readonly lower: (given: Readonly<Record<string, JsonValue>>) => string[],
     readonly opening: ((given: Readonly<Record<string, JsonValue>>) => string[]) | null = null,
     readonly tool?: MCPTool,
+    readonly hidden?: Activity,
   ) {}
 
   get definition(): Readonly<Record<string, JsonValue>> | undefined {
@@ -117,8 +121,13 @@ export class CLIFunction {
 
   /** The shell line a call with `given` runs; throws for an argument the subcommand cannot take. */
   line(given: Readonly<Record<string, JsonValue>>): string {
+    return shellJoin(this.argv(given))
+  }
+
+  /** The literal words of one call, before shell quoting. */
+  argv(given: Readonly<Record<string, JsonValue>>): string[] {
     const opening = this.opening === null ? this.words : this.opening(given)
-    return shellJoin([...opening, ...this.lower(given)])
+    return [...opening, ...this.lower(given)]
   }
 }
 
@@ -583,7 +592,21 @@ export function installedFunctions(
     }
     claimed.add(one.name)
     if (target === 'mcp' ? install.mcp === true : install.codeMode !== false)
-      table.set(one.name, one)
+      table.set(
+        one.name,
+        'cli' in install && install.shellEnabled === false
+          ? new CLIFunction(
+              one.name,
+              one.words,
+              one.description,
+              one.inputSchema,
+              one.lower,
+              one.opening,
+              one.tool,
+              install.activity,
+            )
+          : one,
+      )
   }
   return table
 }
@@ -612,6 +635,7 @@ function qualified(fn: CLIFunction, taken: ReadonlySet<string>, server?: string)
     fn.lower,
     fn.opening,
     fn.tool,
+    fn.hidden,
   )
 }
 
@@ -656,11 +680,11 @@ function parsed(text: string): JsonValue {
 export async function callFunction(
   one: CLIFunction,
   given: Readonly<Record<string, JsonValue>>,
-  shell: ShellFn,
+  shell: CLIShell,
   mode: CodeMode,
   signal?: AbortSignal,
 ): Promise<JsonValue> {
-  const [text, failed] = await invokeFunction(one, given, (line) => shell(line, null, signal))
+  const [text, failed] = await invokeFunction(one, given, (line, call) => shell(line, call, signal))
   if (mode === 'codex') return { content: [{ type: 'text', text }], isError: failed }
   if (failed) throw new FunctionError(one.name, text)
   return parsed(text)
@@ -670,15 +694,18 @@ export async function callFunction(
 export async function invokeFunction(
   one: CLIFunction,
   given: Readonly<Record<string, JsonValue>>,
-  shell: (line: string) => Promise<Pick<IOResult, 'stdout' | 'stderr' | 'exitCode'>>,
+  shell: (
+    line: string,
+    cliCall?: CLIInvocation,
+  ) => Promise<Pick<IOResult, 'stdout' | 'stderr' | 'exitCode'>>,
 ): Promise<[string, boolean]> {
-  let line: string
+  let argv: string[]
   try {
-    line = one.line(given)
+    argv = one.argv(given)
   } catch (error) {
     return [`${one.words.join(' ')}: ${(error as Error).message}`, true]
   }
-  const io = await shell(line)
+  const io = await shell(shellJoin(argv), one.hidden ? { activity: one.hidden, argv } : undefined)
   const out = DEC.decode(await materialize(io.stdout))
   const err = DEC.decode(await materialize(io.stderr))
   const failed = io.exitCode !== 0
@@ -956,7 +983,7 @@ function toolSearch(
 export function boundFunctions(
   registry: MountRegistry,
   session: SessionState,
-  shell: ShellFn,
+  shell: CLIShell,
   python: boolean,
 ): { functions: Record<string, FunctionCall>; catalog?: () => JsonValue } {
   const calls = Object.create(null) as Record<string, FunctionCall>
@@ -976,7 +1003,7 @@ export function boundFunctions(
 
 function bound(
   one: CLIFunction,
-  shell: ShellFn,
+  shell: CLIShell,
   registry: MountRegistry,
   session: SessionState,
 ): FunctionCall {

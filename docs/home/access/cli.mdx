@@ -98,7 +98,7 @@ mirage workspace create workspace.yaml --id work
 mirage shell -w work -c 'ls /repo && echo draft > /scratch/notes.txt'
 ```
 
-`clis`, `machines`, `profiles` and the other top-level keys are in
+`tools`, `machines`, `profiles` and the other top-level keys are in
 [Workspace configuration](/home/configuration/workspace).
 
 ## Exit codes
@@ -220,6 +220,10 @@ a `workspace_id`.
 | `mirage workspace load --key KEY [CONFIG] [--id ID]` | Restore one from the server's snapshot store. |
 | `mirage workspace vfs-md ID [--session S] [--path PATH] [--profile P]` | Print the VFS.md, or expose it as a live file at `PATH`. |
 | `mirage workspace skill-md ID [--session S] [--path PATH] [--profile P]` | The same for SKILL.md. |
+
+`clone` and `load` restore tool definitions without their machines or
+runtimes. See [Restore tools](/home/configuration/workspace#restore-tools)
+for credentials and Code Mode.
 
 ### Saved policies
 

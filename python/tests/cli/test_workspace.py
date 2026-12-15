@@ -51,19 +51,16 @@ mounts:
     vfs: my_pkg.backends:WikiVFS
   /ram:
     vfs: ram
-clis:
+tools:
   tally:
-    cli: ../tools/tally.py:TALLY
+    source: {cli: ../tools/tally.py:TALLY}
     machine: in_process
   local:
-    cli: openapi
-    config: {spec: ./specs/api.yaml}
+    source: {openapi: ./specs/api.yaml}
   pinned:
-    cli: openapi
-    config: {spec: /etc/api.yaml}
+    source: {openapi: /etc/api.yaml}
   remote:
-    cli: openapi
-    config: {spec: "https://api.example.com/openapi.json"}
+    source: {openapi: "https://api.example.com/openapi.json"}
 """
 
 
@@ -93,11 +90,11 @@ def test_a_load_override_rebases_relative_code_refs_onto_its_dir(
     # not a reference at all: both pass through untouched.
     assert mounts["/pkg"]["vfs"] == "my_pkg.backends:WikiVFS"
     assert mounts["/ram"]["vfs"] == "ram"
-    assert resolved["clis"]["tally"]["cli"] == (
+    assert resolved["tools"]["tally"]["source"]["cli"] == (
         f"{deploy}/../tools/tally.py:TALLY"
     )
     specs = {
-        name: resolved["clis"][name]["config"]["spec"]
+        name: resolved["tools"][name]["source"]["openapi"]
         for name in ("local", "pinned", "remote")
     }
     assert specs == {

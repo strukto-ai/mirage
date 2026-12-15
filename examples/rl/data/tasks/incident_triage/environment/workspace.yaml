@@ -18,10 +18,9 @@ mounts:
     vfs: ram
     mode: WRITE
 
-clis:
+tools:
   slack:
-    cli: slack
-    machine: in_process
+    source: {cli: slack}
     config:
       token: xoxb-default
       search_token: xoxp-default

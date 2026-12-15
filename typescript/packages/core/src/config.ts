@@ -16,8 +16,7 @@ import type { CacheConfig, RedisCacheConfig } from './cache/file/config.ts'
 import type { IndexConfig, RedisIndexConfig } from './cache/index/config.ts'
 import { SOURCE_CLIS } from './commands/cli/constants.ts'
 import { functionsCli } from './commands/cli/functions/build.ts'
-import { buildCli as buildMcpCli, mcpCli, mcpSource } from './commands/cli/mcp/build.ts'
-import { NAME as MCP_CLI } from './commands/cli/mcp/constants.ts'
+import { buildCli as buildMcpCli, mcpSource } from './commands/cli/mcp/build.ts'
 import { openapiCli } from './commands/cli/openapi/build.ts'
 import { OpenAPISpecError } from './core/openapi/errors.ts'
 import { loadDocument } from './core/openapi/spec.ts'
@@ -53,6 +52,7 @@ import {
   validateSyncProfile,
   validateSyncStorage,
 } from './machine/sync/validation.ts'
+import { STRUKTO } from './resources/constants.ts'
 import { validateDocument } from './rs/document.ts'
 import { Runtime } from './runtime/base.ts'
 import type { RuntimeOptions } from './runtime/config.ts'
@@ -323,63 +323,7 @@ function validateConfigKeys(raw: Record<string, unknown>): ReadonlyMap<string, M
     isPlainObject(raw.mounts) ? Object.keys(raw.mounts) : [],
     synced,
   )
-  if (raw.mcp_servers != null) {
-    if (!isPlainObject(raw.mcp_servers)) throw new Error('mcp_servers must be a mapping')
-    const names = new Set(Object.keys(isPlainObject(raw.clis) ? raw.clis : {}))
-    for (const [name, server] of Object.entries(raw.mcp_servers)) {
-      if (!isPlainObject(server) || typeof server.url !== 'string')
-        throw new Error(`mcp_servers entry '${name}' requires a URL`)
-      if (server.auth != null && !isPlainObject(server.auth))
-        throw new Error(`mcp_servers entry '${name}': auth must be a mapping`)
-      for (const key of Object.keys(server)) {
-        if (!['url', 'auth', 'flags', 'cli', 'code_mode', 'mcp'].includes(key))
-          throw new Error(`mcp_servers entry '${name}': unknown key '${key}'`)
-        if (['flags', 'code_mode', 'mcp'].includes(key) && typeof server[key] !== 'boolean')
-          throw new Error(`mcp_servers entry '${name}': ${key} must be a boolean`)
-      }
-      const alias = server.cli ?? name
-      if (typeof alias !== 'string')
-        throw new Error(`mcp_servers entry '${name}': cli must be a string`)
-      if (!alias || /\s/.test(alias) || names.has(alias))
-        throw new Error(`invalid or duplicate registration name: '${alias}'`)
-      names.add(alias)
-    }
-  }
-  if (isPlainObject(raw.clis)) {
-    for (const [name, block] of Object.entries(raw.clis)) {
-      if (!isPlainObject(block)) throw new Error(`cli \`${name}\` must be a mapping`)
-      validateDocument('config', block, `cli \`${name}\``, { names: 'cli' })
-      for (const flag of ['code_mode', 'mcp']) {
-        if (block[flag] !== undefined && typeof block[flag] !== 'boolean')
-          throw new Error(`clis entry '${name}': ${flag} must be a boolean`)
-      }
-      if (block.machine === undefined || block.machine === null)
-        throw new Error(`clis entry '${name}': machine is required`)
-      if (typeof block.machine !== 'string')
-        throw new Error(`clis entry '${name}': machine must be a string`)
-      const refused = placementError(
-        block.machine,
-        typeof block.runtime === 'string' ? block.runtime : null,
-        typeof block.script === 'string',
-      )
-      if (refused !== null) throw new Error(`clis entry '${name}': ${refused}`)
-      // A pointer may only fill a config that a model validates, because
-      // the model is what a snapshot redacts by. A script's config is
-      // opaque: nothing declares which key is a credential, so the
-      // snapshot captures it verbatim, and a pointer resolved into it
-      // would be written out as the value it fetched. Refused here, on
-      // the block, so every entry point that reads a config inherits the rule.
-      if (
-        typeof block.script === 'string' &&
-        configHoldsPointer(isPlainObject(block.config) ? block.config : {})
-      ) {
-        throw new Error(
-          `clis entry '${name}': a script's config is opaque and a pointer in it would be ` +
-            'written into every snapshot; read the credential from a managed env var instead',
-        )
-      }
-    }
-  }
+  if (raw.tools != null) checkTools(raw.tools, raw.machines)
   // The profiles validate through the core's own validators (the same
   // shape the SDK and REST take), so a typo like `path:` on a deny rule
   // fails here rather than widening the rule.
@@ -710,29 +654,108 @@ export interface StoreBlock {
   execution?: StoreGroupBlock | null
 }
 
-/**
- * One `clis:` entry: install a named CLI with its own config. The
- * section key is the installed head word. Exactly one handler source:
- * `cli` names a registered spec tree; `script` references a program
- * file whose content is embedded at load (the docker build-context
- * model); `functions` references a Python file, read the same way, whose
- * functions are the subcommands. `machine`, required, is the machine it runs on: `in_process`,
- * the only one for a `cli` entry, or for a script also `host`; `runtime`
- * names the runtime that runs a script there, else the first speaking its
- * language. `config` validates through the spec's configModel at
- * install time. Set `code_mode` to false to omit this CLI's functions
- * from programs while keeping the command available in the shell.
- * Set `mcp` to true to offer its operations as individual MCP tools.
- */
-interface CLIBlock {
+interface ToolSource {
   cli?: string
   script?: string
   functions?: string
-  machine: string
-  runtime?: string | null
+  mcp?: string | Record<string, unknown>
+  openapi?: string | Record<string, unknown>
+  program?: string
+}
+
+interface ToolExposure {
+  cli?: string | boolean
   code_mode?: boolean
   mcp?: boolean
+}
+
+/** One registration shared by shell commands, MCP and Code Mode. */
+interface ToolBlock {
+  source: ToolSource
+  expose?: ToolExposure
+  machine?: string
+  runtime?: string | null
   config?: Record<string, unknown>
+}
+
+function checkTools(tools: unknown, machines: unknown): void {
+  if (!isPlainObject(tools)) throw new Error('tools must be a mapping')
+  const names = new Set<string>()
+  for (const [name, block] of Object.entries(tools)) {
+    const at = `tools entry '${name}'`
+    if (!isPlainObject(block)) throw new Error(`${at} must be a mapping`)
+    validateDocument('config', block, at, { names: 'tool' })
+    const { source, expose = {}, config = {}, machine = IN_PROCESS, runtime = null } = block
+    if (
+      !isPlainObject(source) ||
+      Object.keys(source).length !== 1 ||
+      !Object.entries(source).every(
+        ([kind, value]) =>
+          (typeof value === 'string' && value.trim()) ||
+          (SOURCE_CLIS.has(kind) &&
+            isPlainObject(value) &&
+            isConfigPointer(value) &&
+            value.from === STRUKTO &&
+            value.ref),
+      )
+    )
+      throw new Error(
+        `${at}: source takes exactly one nonempty tool reference. Keep credentials in config`,
+      )
+    validateDocument('config', source, at + '.source', { names: 'tool_source' })
+    if (typeof source.cli === 'string' && SOURCE_CLIS.has(source.cli))
+      throw new Error(`${at}: use source.mcp or source.openapi directly`)
+    if (!isPlainObject(expose)) throw new Error(`${at}: expose must be a mapping`)
+    validateDocument('config', expose, at + '.expose', { names: 'tool_exposure' })
+    for (const [key, value] of Object.entries(expose)) {
+      if (typeof value !== 'boolean' && !(key === 'cli' && typeof value === 'string'))
+        throw new Error(
+          `${at}: expose.${key} must be a boolean${key === 'cli' ? ' or command name' : ''}`,
+        )
+    }
+    const key = typeof expose.cli === 'string' ? expose.cli : name
+    if (!name || !key || /\s/.test(name + key) || names.has(key))
+      throw new Error(`invalid or duplicate registration name: '${key}'`)
+    names.add(key)
+    if (typeof machine !== 'string') throw new Error(`${at}: machine must be a string`)
+    if (runtime !== null && typeof runtime !== 'string')
+      throw new Error(`${at}: runtime must be a string`)
+    if (!isPlainObject(config)) throw new Error(`${at}: config must be a mapping`)
+    if ('program' in source) {
+      const entry = isPlainObject(machines) ? machines[machine] : undefined
+      if (
+        !machine.trim() ||
+        machine === HOST ||
+        machine === IN_PROCESS ||
+        !isPlainObject(entry) ||
+        entry.provider === HOST ||
+        entry.provider === IN_PROCESS ||
+        entry.provider === REMOTE
+      )
+        throw new Error(`${at}: program requires a named sandbox machine`)
+      if (runtime !== null || Object.keys(config).length)
+        throw new Error(`${at}: program takes no runtime or config`)
+      continue
+    }
+    const refused = placementError(machine, runtime, 'script' in source)
+    if (refused !== null) throw new Error(`${at}: ${refused}`)
+    if ('script' in source && configHoldsPointer(config))
+      throw new Error(
+        `${at}: a script's config is opaque and a pointer in it would be written into every snapshot; read the credential from a managed env var instead`,
+      )
+    if ('mcp' in source) {
+      for (const field of Object.keys(config)) {
+        if (field !== 'auth' && field !== 'flags')
+          throw new Error(`${at}: unknown MCP config key '${field}'`)
+      }
+      if (config.flags !== undefined && typeof config.flags !== 'boolean')
+        throw new Error(`${at}: flags must be a boolean`)
+      if (config.auth != null && !isPlainObject(config.auth))
+        throw new Error(`${at}: auth must be a mapping`)
+    }
+    if ('openapi' in source && 'spec' in config)
+      throw new Error(`${at}: set the spec once in source.openapi`)
+  }
 }
 
 /**
@@ -756,15 +779,6 @@ export interface ConfigHost {
   releaseNetwork(rule: NetworkRule): Promise<void>
 }
 
-interface MCPServerBlock {
-  url: string
-  auth?: Record<string, unknown> | null
-  flags?: boolean
-  cli?: string | null
-  code_mode?: boolean
-  mcp?: boolean
-}
-
 export interface WorkspaceConfig {
   io?: Partial<IOConfig>
   commandLimits?: unknown
@@ -780,9 +794,7 @@ export interface WorkspaceConfig {
   /** Whose code mode a program's functions answer as; unset is `codex`. */
   codeMode?: CodeMode | null
   mounts: Record<string, MountBlock>
-  clis?: Record<string, CLIBlock> | null
-  mcpServers?: Record<string, MCPServerBlock> | null
-  /** The machines commands run on, by name, in capture order: a `provider`, what it captures and how to reach it. */
+  tools?: Record<string, ToolBlock> | null
   machines?: Record<string, Record<string, unknown>> | null
   /** The route policy program, `{script, runtime}`; validated by parseProgram. */
   routePolicy?: unknown
@@ -971,10 +983,11 @@ export async function configToWorkspaceArgs(
   }
   // Built before the mounts, because a mount's config may point at one:
   // `resolveConfigSecrets` inside `buildVfs` fetches through these.
-  const blocks = [...Object.values(cfg.mounts), ...Object.values(cfg.clis ?? {})]
+  const tools = cfg.tools ?? {}
+  checkTools(tools, cfg.machines)
   const sources = await resolveSourcesFor(cfg.secrets, [
-    ...blocks.map((block) => block.config ?? {}),
-    ...Object.values(cfg.mcpServers ?? {}).map((server) => ({ ...server })),
+    ...Object.values(cfg.mounts).map((block) => block.config ?? {}),
+    ...Object.values(tools).map(toolSettings),
     ...Object.values(cfg.machines ?? {}),
   ])
   for (const [prefix, block] of Object.entries(cfg.mounts)) {
@@ -1009,41 +1022,16 @@ export async function configToWorkspaceArgs(
   }
   const index = buildIndexConfig(cfg.index)
   const stateStore = host.buildStateStore(cfg.store)
-  const clis = cfg.clis
-  const mcp =
-    clis !== undefined &&
-    clis !== null &&
-    Object.values(clis).some(
-      (block) =>
-        isPlainObject(block) && typeof block.cli === 'string' && SOURCE_CLIS.has(block.cli),
-    )
-  // An MCP or OpenAPI entry is read at load, under the config's network and any rule already bound.
+  const discovery = Object.values(tools).some(
+    ({ source }) => source.mcp !== undefined || source.openapi !== undefined,
+  )
   const bound = networkBound()
-  const rule = mcp || cfg.mcpServers ? narrowed(bound, cfg.network ?? true) : bound
+  const rule = discovery ? narrowed(bound, cfg.network ?? true) : bound
   if (rule !== null) host.watchNetwork()
-  let cliEntries: Awaited<ReturnType<typeof buildCliEntries>> | undefined
+  let cliEntries: Record<string, CLIEntry> | undefined
   try {
-    cliEntries =
-      clis !== undefined && clis !== null
-        ? await runWithNetwork(rule, () => buildCliEntries(clis, sources, host))
-        : undefined
-    for (const [name, server] of Object.entries(cfg.mcpServers ?? {})) {
-      const { cli, mcp: expose = true, code_mode: codeMode = true, ...connection } = server
-      const config = await resolveConfigSecrets(connection, sources, `mcp_servers.${name}`)
-      const source = await runWithNetwork(rule, () => mcpSource(config))
-      const key = cli ?? name
-      cliEntries ??= {}
-      if (Object.hasOwn(cliEntries, key)) throw new Error(`duplicate registration name: '${key}'`)
-      Object.defineProperty(cliEntries, key, {
-        value: [
-          cli == null ? source : buildMcpCli({ ...source, server: name }),
-          config,
-          codeMode,
-          expose,
-        ],
-        enumerable: true,
-      })
-    }
+    if (cfg.tools != null)
+      cliEntries = await runWithNetwork(rule, () => buildCliEntries(tools, sources, host))
   } finally {
     if (rule !== null && rule !== bound) await host.releaseNetwork(rule)
   }
@@ -1150,128 +1138,92 @@ function looksLikeCliSpec(value: unknown): boolean {
   return true
 }
 
-/**
- * Resolve one checked `clis:` entry to a registered name or a CLI; null
- * for `cli: mcp` and `cli: openapi`, which name no registered tree: the
- * tree is the server's tools or the spec's operations. A `script` entry becomes a single-node CLI carrying
- * the embedded source, and a `functions` entry the CLI its file's functions
- * make. Mirrors Python's `_cli_entry`.
- *
- * A `cli` value carrying a colon points at code: `./tool.mjs:TALLY` (a
- * file) or `my-clis:JIRA` (a package specifier). A bare name stays a name
- * for the workspace to resolve against the registered specs, once the CLI it
- * names is checked to run on the entry's machine; that check only reads its
- * `machine`, so a CLI another copy of core built is never rebuilt. Mirrors the
- * `":" in name` branch of Python's `cli_spec_for`, one layer up:
- * `cliSpecFor` lives in core, which has no filesystem and is synchronous.
- * A `vfs:` value reads the same way, resolved by `buildVfs` rather than
- * here, because a mount block reaches the registry and a `clis` block
- * does not.
- *
- * What a reference loads must be a program tree. `instanceof` is the
- * fast path, not the test. The referenced file lives in someone else's
- * project, which is the whole point of the ref form, and that project may
- * resolve its own copy of `@struktoai/mirage-core`: a real CLI carrying
- * every method, built off a different class object. Demanding
- * `instanceof` would refuse exactly the case this exists to serve, so
- * anything else is admitted on its shape instead, and refused at create
- * time rather than when an agent first types the head word.
+/** Resolve a registered CLI, a script, a functions file or a sandbox program.
+ * A reference loaded from another copy of the package is checked by shape.
  */
-async function cliEntry(
-  name: string,
-  block: Record<string, unknown>,
-  host: ConfigHost,
-): Promise<string | CLI | null> {
-  if (typeof block.script === 'string') {
+async function cliEntry(name: string, block: ToolBlock, host: ConfigHost): Promise<string | CLI> {
+  const { source, machine = IN_PROCESS } = block
+  if (source.program !== undefined)
+    return new CLI({ spec: new CommandSpec({ name }), program: source.program, machine })
+  if (source.script !== undefined) {
     return new CLI({
       spec: new CommandSpec({ name }),
-      script: loadScriptSource(block.script, host),
-      machine: block.machine as string,
-      runtime: (block.runtime as string | null | undefined) ?? null,
+      script: loadScriptSource(source.script, host),
+      machine,
+      runtime: block.runtime ?? null,
     })
   }
-  if (typeof block.functions === 'string') {
-    return functionsCli(loadFunctionsSource(block.functions, host))
-  }
-  const ref = block.cli as string
-  if (SOURCE_CLIS.has(ref)) return null
+  if (source.functions !== undefined)
+    return functionsCli(loadFunctionsSource(source.functions, host))
+  const ref = source.cli
+  if (ref === undefined) throw new Error(`tools entry '${name}': missing CLI reference`)
   const isRef = ref.includes(':')
   const value = isRef ? await host.loadRef(ref) : cliSpecFor(ref)
   if (!(value instanceof CLI) && !looksLikeCliSpec(value)) {
-    throw new Error(`clis entry '${name}': ${ref} is not a CLI`)
+    throw new Error(`tools entry '${name}': ${ref} is not a CLI`)
   }
-  const machine = (value as { machine?: string | null }).machine ?? IN_PROCESS
-  if (machine !== block.machine) {
-    throw new Error(
-      `clis entry '${name}': cli '${ref}' runs on '${machine}', not '${String(block.machine)}'`,
-    )
+  const required = (value as { machine?: string | null }).machine ?? IN_PROCESS
+  if (required !== machine) {
+    throw new Error(`tools entry '${name}': cli '${ref}' runs on '${required}', not '${machine}'`)
   }
   if (!isRef) return ref
   return value instanceof CLI ? value : new CLI(value as CLI)
 }
 
-/**
- * Each `clis:` entry checked and resolved to its tree and its config, pointers
- * read; an `mcp` or `openapi` entry's tree is read from its server or spec.
- */
+function toolSettings({ source, config = {} }: ToolBlock): Record<string, unknown> {
+  if (
+    isConfigPointer(source.mcp) ||
+    isConfigPointer(source.openapi) ||
+    (source.openapi !== undefined && isConfigPointer(config.base_url))
+  )
+    throw new Error('tool source must be public. Put credentials in config.auth')
+  if (source.mcp !== undefined) return { ...config, url: source.mcp }
+  if (source.openapi !== undefined) return { ...config, spec: source.openapi }
+  return config
+}
+
+/** Build one set of entries for all three interfaces. */
 async function buildCliEntries(
-  clis: Readonly<Record<string, unknown>>,
+  tools: Readonly<Record<string, ToolBlock>>,
   sources: Readonly<Record<string, ResolvedSource>> | undefined,
   host: ConfigHost,
 ): Promise<Record<string, CLIEntry>> {
-  const out: Record<string, CLIEntry> = {}
-  const fields = ['cli', 'script', 'functions', 'machine', 'runtime', 'code_mode', 'mcp', 'config']
-  for (const [name, block] of Object.entries(clis)) {
-    // The raw config arrives as unvalidated YAML: the CLIBlock type is
-    // a claim, not a guarantee, so validate the shape here.
-    if (!isPlainObject(block)) {
-      throw new Error(`clis entry '${name}' must be a mapping`)
+  const out: Record<string, CLIEntry> = Object.create(null) as Record<string, CLIEntry>
+  for (const [name, block] of Object.entries(tools)) {
+    const { source, expose = {} } = block
+    const native = source.mcp !== undefined
+    const shell = expose.cli ?? !native
+    const key = typeof shell === 'string' ? shell : name
+    const code = expose.code_mode ?? source.program === undefined
+    const individual = expose.mcp ?? native
+    const config = await resolveConfigSecrets(toolSettings(block), sources, `tools.${name}.config`)
+    let spec: CLI | string
+    if (source.mcp !== undefined) {
+      const server = await mcpSource(config)
+      if (!shell) {
+        out[key] = [server, config, code, individual]
+        continue
+      }
+      spec = buildMcpCli({ ...server, server: name })
+    } else if (source.openapi !== undefined) {
+      spec = await sourceCli(config.spec as string, config, host)
+    } else {
+      spec = await cliEntry(key, block, host)
     }
-    const unknown = Object.keys(block).filter((k) => !fields.includes(k))
-    if (unknown.length > 0) {
-      throw new Error(
-        `clis entry '${name}': unknown keys: ${unknown.sort(compareCodePoints).join(', ')}`,
-      )
-    }
-    const given = [block.cli, block.script, block.functions]
-    if (given.filter((value) => typeof value === 'string').length !== 1) {
-      throw new Error(`clis entry '${name}' takes exactly one of cli, script or functions`)
-    }
-    if (typeof block.machine !== 'string') {
-      throw new Error(`clis entry '${name}': machine is required`)
-    }
-    if (
-      block.runtime !== undefined &&
-      block.runtime !== null &&
-      typeof block.runtime !== 'string'
-    ) {
-      throw new Error(`clis entry '${name}': runtime must be a string`)
-    }
-    if (block.config !== undefined && !isPlainObject(block.config)) {
-      throw new Error(`clis entry '${name}': config must be a mapping`)
-    }
-    const entry = await cliEntry(name, block, host)
-    // A CLI credential reads a pointer the way a mount's does: the
-    // account CLI's `config_model` is the same model a VFS
-    // parses, so it must receive the credential, not the pointer.
-    const config = await resolveConfigSecrets(block.config ?? {}, sources, `clis.${name}.config`)
-    const spec = entry ?? (await sourceCli(block.cli as string, config, host))
-    if (block.mcp === true) out[name] = [spec, config, block.code_mode !== false, true]
-    else if (block.code_mode === false) out[name] = [spec, config, false]
-    else out[name] = [spec, config]
+    if (!shell) out[key] = [spec, config, code, individual, false]
+    else if (individual) out[key] = [spec, config, code, individual]
+    else if (!code || source.program !== undefined) out[key] = [spec, config, code]
+    else out[key] = [spec, config]
   }
   return out
 }
 
-/** The CLI a `cli: mcp` or `cli: openapi` entry becomes; a spec given as a path is read through the host. Mirrors Python's `_source_cli`. */
 async function sourceCli(
-  cli: string,
+  spec: string,
   config: Record<string, unknown>,
   host: ConfigHost,
 ): Promise<CLI> {
-  if (cli === MCP_CLI) return mcpCli(config)
-  const spec = config.spec
-  if (typeof spec !== 'string' || /^https?:\/\//.test(spec)) return openapiCli(config)
+  if (/^https?:\/\//.test(spec)) return openapiCli(config)
   let text: string
   try {
     text = host.readScript(spec)

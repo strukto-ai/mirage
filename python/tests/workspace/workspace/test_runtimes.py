@@ -120,7 +120,7 @@ async def test_remove_waits_for_a_running_line_before_closing():
     ws = workspace(alpha)
     try:
         line = asyncio.create_task(python3(ws))
-        await alpha.entered.wait()
+        await asyncio.wait_for(alpha.entered.wait(), 5)
         removing = asyncio.create_task(ws.remove_machine("alpha"))
         await asyncio.sleep(0.01)
         assert not removing.done() and alpha.closed == 0
@@ -140,7 +140,7 @@ async def test_a_line_keeps_its_runtime_when_a_same_named_one_replaces_it():
         line = asyncio.create_task(
             ws.shell("gate; python3 -c x", machine="alpha")
         )
-        await gate.entered.wait()
+        await asyncio.wait_for(gate.entered.wait(), 5)
         await ws.remove_machine("alpha")
         replacement = Engine("alpha")
         ws.add_machine(replacement.name, replacement)
@@ -162,7 +162,7 @@ async def test_close_settles_a_removal_and_closes_the_runtime_once():
     alpha.release.clear()
     ws = workspace(alpha)
     line = asyncio.create_task(python3(ws))
-    await alpha.entered.wait()
+    await asyncio.wait_for(alpha.entered.wait(), 5)
     removing = asyncio.create_task(ws.remove_machine("alpha"))
     await asyncio.sleep(0)
     await asyncio.wait_for(ws.close(), 5)
@@ -177,7 +177,7 @@ async def test_a_cancelled_removal_still_reports_its_close_failure():
     alpha.release.clear()
     ws = workspace(alpha)
     line = asyncio.create_task(python3(ws))
-    await alpha.entered.wait()
+    await asyncio.wait_for(alpha.entered.wait(), 5)
     removing = asyncio.create_task(ws.remove_machine("alpha"))
     await asyncio.sleep(0)
     removing.cancel()

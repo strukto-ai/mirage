@@ -215,6 +215,7 @@ Expand one for its signature and an example.
 
     - While it captures, new lines and file writes wait. Running ones get 30 seconds to end, else it rejects with an `EBUSY` error. A path target streams disk mount files rather than holding them whole.
     - The tar keeps the profiles, the command limits and each store's `capacity`. Each session loads back under the restrictions it ran with.
+    - The tar omits machines and runtimes. To restore [Code Mode or machine programs](/home/configuration/workspace#restore-tools), pass `{ machines }` as the second argument to `Workspace.load` with the original machine names.
     - An override brings its own `capacity`, or none.
     - The scratch root, the RAM root added when nothing is mounted at `/`, comes back as the scratch root, an override for it included.
 

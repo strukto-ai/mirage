@@ -140,44 +140,43 @@ list answers `not found`.
 
 ### Individual tools
 
-Add an upstream server to `workspace.yaml`. Replace the example URL with
-your server's MCP endpoint.
+Register an upstream [MCP server](/home/setup/cli/mcp) in `workspace.yaml`.
+Its tools are available individually and in Code Mode. The optional
+`expose.cli` adds a shell command.
 
 ```yaml
-mcp_servers:
+tools:
   travel:
-    url: https://travel.example.com/mcp
-    cli: trip         # Optional shell command
-    mcp: true         # Default
-    code_mode: true   # Default
+    source: {mcp: https://travel.example.com/mcp}
+    expose: {cli: trip}
 ```
 
-Call `search_flights` directly over MCP. In [Code Mode](/home/setup/cli/code-mode),
-Python uses `search_flights` and Codex JavaScript uses
-`tools.mcp__travel__search_flights`. Mirage preserves
-the tool's schemas, annotations and structured results. A name collision
-can add a server prefix. The optional [shell command](/home/setup/cli/mcp)
-makes the same tool available as `trip search-flights`.
+If the server provides `search_flights`, an agent can call it directly
+over MCP, run `trip search-flights` in the shell or call it in
+[Code Mode](/home/setup/cli/code-mode). Mirage preserves the tool’s
+schemas, annotations and structured results. A name collision can add a
+server prefix.
 
-Set `mcp: false` to hide the individual tools from MCP clients or
-`code_mode: false` to exclude them from programs and `tool_search`.
-These settings apply to both `mirage mcp -w demo` and HTTP.
-Calling a tool directly requires no code sandbox.
+Set `expose.mcp` to `false` to hide individual tools from MCP clients or
+`expose.code_mode` to `false` to exclude them from programs and search.
+Direct calls need no code sandbox.
 
 ### Individual CLI tools
 
-Entries under `clis` default to `code_mode: true` and `mcp: false`.
-Set `mcp: true` on a CLI, OpenAPI spec or [functions file](/home/setup/cli/new#function-files)
-to offer its operations individually.
+To expose each operation of a CLI, OpenAPI spec, script or
+[functions file](/home/setup/cli/new#function-files) as a separate tool,
+enable `mcp` under `expose`.
 
 ```yaml
-clis:
-  orders: {functions: ./orders.py, machine: in_process, mcp: true}
+tools:
+  orders:
+    source: {functions: ./orders.py}
+    expose: {mcp: true}
 ```
 
-With the [example functions file](/home/setup/cli/code-mode#try-it),
-`orders quote --weight 2` becomes `mcp__orders__quote` with input
-`{"weight": 2}`. The same name and arguments work in a program.
+With the [example functions file](/home/setup/cli/new#function-files)
+and a Python runtime, `orders quote --weight 2` becomes the tool
+`mcp__orders__quote` with input `{"weight": 2}`.
 
 ### shell
 

@@ -131,22 +131,19 @@ Drive, and five keys.
         vfs: ram
         mode: write
 
-    clis:
+    tools:
       slack:
-        cli: slack
-        machine: in_process
+        source: {cli: slack}
         config:
           token: {from: env, key: SLACK_BOT_TOKEN}
       gws:
-        cli: gws
-        machine: in_process
+        source: {cli: gws}
         config:
           client_id: {from: env, key: GOOGLE_CLIENT_ID}
           client_secret: {from: env, key: GOOGLE_CLIENT_SECRET}
           refresh_token: {from: env, key: GOOGLE_REFRESH_TOKEN}
       ntn:
-        cli: ntn
-        machine: in_process
+        source: {cli: ntn}
         config:
           api_key: {from: env, key: NOTION_API_KEY}
     ```

@@ -1867,11 +1867,11 @@ async def test_a_load_takes_fresh_configs_for_redacted_clis():
     async with served_mcp() as fake:
         config = fake.bearer_config()
         created = _minimal_config()
-        created["config"]["clis"] = {
+        created["config"]["tools"] = {
             "fx": {
-                "cli": "mcp",
-                "machine": "in_process",
-                "config": config,
+                "source": {"mcp": config["url"]},
+                "expose": {"cli": True},
+                "config": {"auth": config["auth"]},
             }
         }
         app, _ = _make_app_with_short_grace(grace=10.0)
@@ -1886,8 +1886,8 @@ async def test_a_load_takes_fresh_configs_for_redacted_clis():
             tar = await _download(client, wid)
             refused = await _upload(client, tar)
             assert refused.status_code == 400, refused.text
-            fresh = created["config"]["clis"]
-            loaded = await _upload(client, tar, {"override": {"clis": fresh}})
+            fresh = created["config"]["tools"]
+            loaded = await _upload(client, tar, {"override": {"tools": fresh}})
             assert loaded.status_code == 201, loaded.text
             for made in (cloned, loaded):
                 r = await client.post(
@@ -2506,9 +2506,9 @@ def _cancelled(*args, **kwargs):
 
 def _mcp_entry(url: str, token: JsonValue = TOKEN) -> dict[str, JsonValue]:
     return {
-        "cli": "mcp",
-        "machine": "in_process",
-        "config": {"url": url, "auth": {"type": "bearer", "token": token}},
+        "source": {"mcp": url},
+        "expose": {"cli": True},
+        "config": {"auth": {"type": "bearer", "token": token}},
     }
 
 
@@ -2521,11 +2521,11 @@ async def _run(client: AsyncClient, wid: str, line: str) -> dict:
 
 class NoMCP(Policy):
     async def pre_workspace(self, ctx: WorkspaceContext) -> Deny | None:
-        clis = ctx.config.get("clis") or {}
-        assert isinstance(clis, dict)
+        tools = ctx.config.get("tools") or {}
+        assert isinstance(tools, dict)
         if any(
-            isinstance(entry, dict) and entry.get("cli") == "mcp"
-            for entry in clis.values()
+            isinstance(entry, dict) and "mcp" in entry.get("source", {})
+            for entry in tools.values()
         ):
             return Deny("no MCP servers")
         return None
@@ -2545,7 +2545,7 @@ async def test_a_create_a_policy_refuses_never_reaches_the_server(tmp_path):
         ) as client,
     ):
         body = _minimal_config()
-        body["config"]["clis"] = {"fx": _mcp_entry(fake.url)}
+        body["config"]["tools"] = {"fx": _mcp_entry(fake.url)}
         r = await client.post("/v1/workspaces", json=body)
         assert r.status_code == 403
         assert fake.requests == []
@@ -2579,12 +2579,11 @@ async def test_a_saved_mcp_cli_installs_through_a_create(tmp_path):
             ),
         )
         body = _minimal_config()
-        body["config"]["clis"] = {
+        body["config"]["tools"] = {
             "fx": {
-                "cli": "mcp",
-                "machine": "in_process",
+                "source": {"mcp": _saved("url")},
+                "expose": {"cli": True},
                 "config": {
-                    "url": _saved("url"),
                     "auth": {
                         "type": _saved("auth.type"),
                         "token": _saved("auth.token"),
@@ -2612,7 +2611,7 @@ async def test_a_create_outside_its_network_never_reaches_the_server(
     ):
         body = _minimal_config()
         body["config"]["network"] = False
-        body["config"]["clis"] = {"fx": _mcp_entry(fake.url)}
+        body["config"]["tools"] = {"fx": _mcp_entry(fake.url)}
         r = await client.post("/v1/workspaces", json=body)
         assert r.status_code == 400
         assert "cannot list the server's tools" in r.json()["error"]["message"]
@@ -2629,12 +2628,10 @@ async def test_a_create_whose_openapi_spec_is_refused_answers_400(tmp_path):
         ) as client,
     ):
         body = _minimal_config()
-        body["config"]["clis"] = {
+        body["config"]["tools"] = {
             "items": {
-                "cli": "openapi",
-                "machine": "in_process",
+                "source": {"openapi": fake.spec_url},
                 "config": {
-                    "spec": fake.spec_url,
                     "base_url": fake.url,
                     "operations": ["nope"],
                 },

@@ -22,10 +22,9 @@ register them on an existing `ws`.
 <Tabs>
   <Tab title="YAML" icon="file-code">
     ```yaml workspace.yaml
-    clis:
+    tools:
       trello:
-        cli: trello
-        machine: in_process
+        source: {cli: trello}
         config:
           api_key: ${TRELLO_API_KEY}
           api_token: ${TRELLO_API_TOKEN}

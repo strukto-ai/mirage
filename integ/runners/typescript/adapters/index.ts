@@ -45,6 +45,7 @@ import {
   BoxVFS,
   CephVFS,
   ChromaVFS,
+  CLI,
   Mount as CoreMount,
   DatabricksVolumeVFS,
   DifyVFS,
@@ -324,6 +325,14 @@ function installLocalClis(
   if (target.clis?.includes('scope-probe') === true) ws.registerCli('scope-probe', COMMAND_CLI)
 }
 
+async function installConfiguredClis(ws: Workspace, tools: Record<string, unknown>): Promise<void> {
+  const { options } = await configToWorkspaceArgs(loadWorkspaceConfig({ mounts: {}, tools }))
+  for (const [name, [cli, config]] of Object.entries(options.clis ?? {})) {
+    if (!(cli instanceof CLI)) throw new Error(`${name}: expected a generated CLI`)
+    ws.registerCli(name, cli, config)
+  }
+}
+
 /**
  * Install an `openapi` target's CLIs from the shared fake API, whose spec is
  * read once, when the target opens.
@@ -335,17 +344,13 @@ async function installOpenapiClis(ws: Workspace, target: Target): Promise<void> 
   const flags = target.cli_flags === undefined ? {} : { flags: target.cli_flags }
   if (target.cli_door === 'yaml') {
     const auth = { type: 'header', name: 'X-Api-Key', token: 'integ-token' }
-    const clis = Object.fromEntries(
+    const tools = Object.fromEntries(
       (target.clis ?? []).map((name) => [
         name,
-        { cli: 'openapi', machine: 'in_process', config: { spec, base_url: url, auth, ...flags } },
+        { source: { openapi: spec }, config: { base_url: url, auth, ...flags } },
       ]),
     )
-    const { options } = await configToWorkspaceArgs(loadWorkspaceConfig({ mounts: {}, clis }))
-    for (const [name, [cli, config]] of Object.entries(options.clis ?? {})) {
-      ws.registerCli(name, cli, config)
-    }
-    return
+    return installConfiguredClis(ws, tools)
   }
   const config = { spec, base_url: url, auth: { type: 'bearer', token: 'integ-token' }, ...flags }
   const cli = await openapiCli(config)
@@ -362,17 +367,13 @@ async function installMcpClis(ws: Workspace, target: Target): Promise<void> {
   const flags = target.cli_flags === undefined ? {} : { flags: target.cli_flags }
   if (target.cli_door === 'yaml') {
     const auth = { type: 'header', name: 'X-Api-Key', token: 'integ-token' }
-    const clis = Object.fromEntries(
+    const tools = Object.fromEntries(
       (target.clis ?? []).map((name) => [
         name,
-        { cli: 'mcp', machine: 'in_process', config: { url, auth, ...flags } },
+        { source: { mcp: url }, expose: { cli: true, mcp: false }, config: { auth, ...flags } },
       ]),
     )
-    const { options } = await configToWorkspaceArgs(loadWorkspaceConfig({ mounts: {}, clis }))
-    for (const [name, [cli, config]] of Object.entries(options.clis ?? {})) {
-      ws.registerCli(name, cli, config)
-    }
-    return
+    return installConfiguredClis(ws, tools)
   }
   const config = { url, auth: { type: 'bearer', token: 'integ-token' }, ...flags }
   const cli = await mcpCli(config)

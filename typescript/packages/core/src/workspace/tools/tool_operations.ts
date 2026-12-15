@@ -348,7 +348,11 @@ export class MirageToolOperations {
           const [text, failed] = await invokeFunction(
             current,
             args as Record<string, JsonValue>,
-            (line) => this.session.shell(line, this.lineOptions(signal)),
+            (line, cliCall) =>
+              this.session.shell(line, {
+                ...this.lineOptions(signal),
+                ...(cliCall ? { cliCall } : {}),
+              }),
           )
           return failed ? errorResult(text) : textResult(text)
         },

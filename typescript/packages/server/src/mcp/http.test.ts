@@ -147,10 +147,10 @@ describe('the MCP endpoint over HTTP', () => {
 
   it('exposes MCP tools per install without requiring a sandbox', async () => {
     const { base } = await daemon()
-    const git = { cli: 'git', machine: 'in_process' }
+    const git = { source: { cli: 'git' } }
     const config = {
       ...CONFIG.config,
-      clis: { git: { ...git, mcp: true }, other: git },
+      tools: { git: { ...git, expose: { mcp: true } }, other: git },
     }
     const created = await fetch(`${base}/v1/workspaces`, {
       method: 'POST',

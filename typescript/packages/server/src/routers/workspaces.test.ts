@@ -903,9 +903,9 @@ describe('workspaces router', () => {
     }
   })
 
-  it('POST /v1/workspaces installs the config clis section', async () => {
+  it('POST /v1/workspaces installs the config tools section', async () => {
     // The route used to enumerate Workspace options by hand and omit
-    // `clis`, so a yaml clis block parsed, validated, and installed
+    // `clis`, so a YAML tools block parsed, validated, and installed
     // nothing: the head word answered "command not found".
     const dir = mkdtempSync(join(tmpdir(), 'mirage-cli-ws-'))
     const script = join(dir, 'pager.py')
@@ -920,7 +920,7 @@ describe('workspaces router', () => {
           config: {
             mounts: { '/': { vfs: 'ram', mode: 'write' } },
             machines: { monty: { provider: 'in_process', runtime: 'monty' } },
-            clis: { pager: { script, machine: 'in_process' } },
+            tools: { pager: { source: { script } } },
           },
         },
       })
@@ -2140,7 +2140,11 @@ async function fixture(): Promise<Fixture> {
 }
 
 function mcpEntry(url: string, token: unknown): Record<string, unknown> {
-  return { cli: 'mcp', machine: 'in_process', config: { url, auth: { type: 'bearer', token } } }
+  return {
+    source: { mcp: url },
+    expose: { cli: true },
+    config: { auth: { type: 'bearer', token } },
+  }
 }
 
 function saved(key: string): Record<string, string> {
@@ -2176,12 +2180,12 @@ describe('OpenAPI CLIs in a create', () => {
     const fake = await servedOpenapi()
     const app = buildApp()
     try {
-      const config = { spec: fake.specUrl, base_url: fake.url, operations: ['nope'] }
+      const config = { base_url: fake.url, operations: ['nope'] }
       const res = await app.inject({
         method: 'POST',
         url: '/v1/workspaces',
         payload: {
-          config: { ...RAM, clis: { items: { cli: 'openapi', machine: 'in_process', config } } },
+          config: { ...RAM, tools: { items: { source: { openapi: fake.specUrl }, config } } },
         },
       })
       expect(res.statusCode).toBe(400)
@@ -2199,8 +2203,8 @@ describe('OpenAPI CLIs in a create', () => {
 describe('MCP CLIs in a create', () => {
   class NoMCP implements Policy {
     preWorkspace(ctx: WorkspaceContext): Deny | null {
-      const clis = (ctx.config.clis ?? {}) as Record<string, { cli?: string }>
-      return Object.values(clis).some((entry) => entry.cli === 'mcp')
+      const tools = (ctx.config.tools ?? {}) as Record<string, { source: { mcp?: string } }>
+      return Object.values(tools).some((entry) => entry.source.mcp !== undefined)
         ? { kind: 'deny', reason: 'no MCP servers' }
         : null
     }
@@ -2215,7 +2219,7 @@ describe('MCP CLIs in a create', () => {
       const made = await app.inject({
         method: 'POST',
         url: '/v1/workspaces',
-        payload: { id: 'mcp-src', config: { ...RAM, clis: { fx: entry } } },
+        payload: { id: 'mcp-src', config: { ...RAM, tools: { fx: entry } } },
       })
       expect(made.statusCode, made.body).toBe(201)
       const cloned = await app.inject({
@@ -2227,12 +2231,12 @@ describe('MCP CLIs in a create', () => {
       const swapped = await app.inject({
         method: 'POST',
         url: '/v1/workspaces/mcp-src/clone',
-        payload: { override: { clis: { fx: entry } } },
+        payload: { override: { tools: { fx: entry } } },
       })
       expect(swapped.statusCode, swapped.body).toBe(201)
       const tar = await download(app, 'mcp-src')
       expect((await upload(app, tar)).statusCode).toBe(400)
-      const loaded = await upload(app, tar, { override: { clis: { fx: entry } } })
+      const loaded = await upload(app, tar, { override: { tools: { fx: entry } } })
       expect(loaded.statusCode, loaded.body).toBe(201)
       for (const res of [cloned, swapped, loaded]) {
         const ran = await run(app, res.json<{ id: string }>().id, 'fx list-items')
@@ -2252,7 +2256,7 @@ describe('MCP CLIs in a create', () => {
       const res = await app.inject({
         method: 'POST',
         url: '/v1/workspaces',
-        payload: { config: { ...RAM, clis: { fx: mcpEntry(fake.url, TOKEN) } } },
+        payload: { config: { ...RAM, tools: { fx: mcpEntry(fake.url, TOKEN) } } },
       })
       expect(res.statusCode).toBe(403)
       expect(fake.requests).toEqual([])
@@ -2275,14 +2279,16 @@ describe('MCP CLIs in a create', () => {
         sealed: { 'auth.token': TOKEN },
       })
       const config = {
-        url: saved('url'),
         auth: { type: saved('auth.type'), token: saved('auth.token') },
       }
       const res = await app.inject({
         method: 'POST',
         url: '/v1/workspaces',
         payload: {
-          config: { ...RAM, clis: { fx: { cli: 'mcp', config, machine: 'in_process' } } },
+          config: {
+            ...RAM,
+            tools: { fx: { source: { mcp: saved('url') }, expose: { cli: true }, config } },
+          },
         },
       })
       expect(res.statusCode, res.body).toBe(201)
@@ -2303,7 +2309,7 @@ describe('MCP CLIs in a create', () => {
         method: 'POST',
         url: '/v1/workspaces',
         payload: {
-          config: { ...RAM, network: false, clis: { fx: mcpEntry(fake.url, TOKEN) } },
+          config: { ...RAM, network: false, tools: { fx: mcpEntry(fake.url, TOKEN) } },
         },
       })
       expect(res.statusCode).toBe(400)
@@ -2325,7 +2331,7 @@ describe('MCP CLIs in a create', () => {
       const res = await app.inject({
         method: 'POST',
         url: '/v1/workspaces',
-        payload: { config: { ...RAM, clis: { fx: mcpEntry(empty.url, TOKEN) } } },
+        payload: { config: { ...RAM, tools: { fx: mcpEntry(empty.url, TOKEN) } } },
       })
       expect(res.statusCode).toBe(400)
       expect(res.json<{ error: { message: string } }>().error.message).toContain(

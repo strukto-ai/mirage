@@ -27,10 +27,9 @@ import { fill, runGenerator } from './mcp_to_cli.ts'
 //
 // or, from workspace YAML:
 //
-//   clis:
+//   tools:
 //     grafana:
-//       cli: ./grafana_cli.ts:GRAFANA
-//       machine: in_process
+//       source: {cli: ./grafana_cli.ts:GRAFANA}
 //       config:
 //         env: {GRAFANA_URL: "${GRAFANA_URL}"}
 

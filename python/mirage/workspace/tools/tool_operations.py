@@ -36,6 +36,7 @@ from mirage.workspace.cli.functions import (
     invoke_function,
     mcp_text,
 )
+from mirage.workspace.cli.types import CLIInvocation
 from mirage.workspace.files import Files
 from mirage.workspace.mount.registry import DEV_PREFIX, MountEntry
 from mirage.workspace.session.session import SessionState
@@ -85,6 +86,10 @@ class SessionLike(Protocol):
     def code_mode(self) -> CodeMode: ...
 
     def code_runtimes(self) -> tuple[CodeRuntime, ...]: ...
+
+    async def _cli_shell(
+        self, line: str, call: CLIInvocation | None = None
+    ) -> IOResult: ...
 
     async def _call_mcp(
         self, function: CLIFunction, arguments: Mapping[str, JsonValue]
@@ -695,7 +700,7 @@ class MirageToolOperations:
                 mcp_text(result), result.get("isError") is True, result
             )
         return ToolResult(
-            *await invoke_function(fn, arguments, self._session.shell)
+            *await invoke_function(fn, arguments, self._session._cli_shell)
         )
 
     def code_tool(self, runtime: CodeRuntime | None = None) -> CodeTool | None:

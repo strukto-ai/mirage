@@ -7,9 +7,9 @@ icon: code
 
 Point Mirage at an OpenAPI 3 spec and each API operation becomes a command
 the agent can run, passing each of its inputs as a flag.
-Each operation is available in [code mode](/home/setup/cli/code-mode)
-unless you set `code_mode: false` on the entry. Set `mcp: true` to offer
-each operation as an [individual MCP tool](/home/access/mcp#individual-cli-tools).
+Each operation also works in [Code Mode](/home/setup/cli/code-mode).
+Use `expose: {mcp: true}` for [individual MCP tools](/home/access/mcp#individual-cli-tools)
+or `expose: {code_mode: false}` to keep the operations out of programs.
 
 Mirage skips an operation it can't turn into a working command. For
 example, it skips one that has no description (a one-line summary is not
@@ -27,12 +27,11 @@ which need no token:
 mounts:
   /:
     vfs: ram
-clis:
+tools:
   github:
-    cli: openapi
-    machine: in_process
+    source:
+      openapi: https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json
     config:
-      spec: https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json
       base_url: https://api.github.com
       tags: [licenses, meta]
       headers:

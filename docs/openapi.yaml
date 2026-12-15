@@ -6728,59 +6728,83 @@ components:
         - children
       title: ProcessTreeResponse
       type: object
-    CLIBlock:
+    ToolBlock:
+      type: object
+      title: ToolBlock
+      additionalProperties: false
+      required: [source]
+      description: Register a provider once and choose how agents can call its operations.
+      properties:
+        source:
+          $ref: '#/components/schemas/ToolSource'
+        expose:
+          $ref: '#/components/schemas/ToolExposure'
+        machine:
+          type: string
+          default: in_process
+          description: A program requires the name of a sandbox machine. A script may also run on host.
+        runtime:
+          type: [string, 'null']
+          description: Interpreter for an in-process script.
+        config:
+          type: object
+          additionalProperties: true
+          description: Provider settings and credentials. Supply the MCP endpoint or OpenAPI spec in source.
+    ToolSource:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      maxProperties: 1
+      description: Choose exactly one source.
+      properties:
+        cli:
+          type: string
+          description: A registered CLI name or a module reference.
+        script:
+          type: string
+          description: A program file for a single command.
+        functions:
+          type: string
+          description: A Python file with one operation per function.
+        openapi:
+          anyOf:
+            - type: string
+            - type: object
+              required: [from, ref, key]
+              properties:
+                from: {const: strukto}
+                ref: {type: string, minLength: 1}
+                key: {type: string}
+          description: OpenAPI document path or URL, or a public field of a saved connection. Put credentials in config.auth.
+        mcp:
+          anyOf:
+            - type: string
+            - type: object
+              required: [from, ref, key]
+              properties:
+                from: {const: strukto}
+                ref: {type: string, minLength: 1}
+                key: {type: string}
+          description: Streamable HTTP endpoint, or a public field of a saved connection. Put credentials in config.auth.
+        program:
+          type: string
+          description: Executable on the named sandbox machine. Arguments are passed as individual words.
+    ToolExposure:
+      type: object
+      additionalProperties: false
+      description: Override only the interfaces you want to change.
       properties:
         cli:
           anyOf:
+            - type: boolean
             - type: string
-            - type: 'null'
-          title: Cli
-        script:
-          anyOf:
-            - type: string
-            - type: 'null'
-          title: Script
-        functions:
-          anyOf:
-            - type: string
-            - type: 'null'
-          title: Functions
-        machine:
-          type: string
-          title: Machine
-        runtime:
-          anyOf:
-            - type: string
-            - type: 'null'
-          title: Runtime
-        code_mode:
-          type: boolean
-          default: true
-          title: Code Mode
-          description: Let programs call this CLI's operations as functions.
+          description: Enable or disable the shell command, or set its name. Off by default for MCP sources.
         mcp:
           type: boolean
-          default: false
-          title: MCP
-          description: Offer this CLI's operations as individual MCP tools. This is opt-in
-            even when the CLI connects to an upstream MCP server.
-        config:
-          additionalProperties: true
-          type: object
-          title: Config
-          description: Settings and credentials for the `cli` type. `GET /v1/clis/types`
-            lists each type's fields.
-      additionalProperties: false
-      type: object
-      required:
-        - machine
-      title: CLIBlock
-      description: Install named commands in the workspace. Set `cli` to a registered CLI type, `script`
-        to a program file, or `functions` to a Python file whose functions become the subcommands. Use
-        `config` for settings and credentials. `machine` is the machine type it
-        runs on, `in_process` for `cli`; a script can also run on `host`. `runtime` selects the runtime
-        that runs a script on `in_process`; when omitted, Mirage uses the first one for the script
-        language.
+          description: Offer individual MCP tools. On by default for MCP sources.
+        code_mode:
+          type: boolean
+          description: Allow discovery and use in Code Mode. On by default except for sandbox executables.
     CancelLinesResponse:
       properties:
         canceled:
@@ -6804,7 +6828,7 @@ components:
             - type: 'null'
           title: Override
           description: Configuration overrides for the clone, including the mounts to swap, the
-            `clis` entries whose `config` to use and the `system_time` its clock starts at.
+            full `tools` registrations with fresh credentials and the initial `system_time`.
       additionalProperties: false
       type: object
       title: CloneWorkspaceRequest
@@ -7189,49 +7213,6 @@ components:
       title: Limit
       description: Limits for command output, execution time, and directory traversal. Use `on_exceed`
         to truncate results or return an error. A `walk_limit` of `-1` allows unlimited entries.
-    MCPServerBlock:
-      type: object
-      title: MCPServerBlock
-      description: Connect an upstream MCP server. By default its tools are available
-        individually and as functions in code mode. Set `cli` to add a shell command.
-      additionalProperties: false
-      required:
-        - url
-      properties:
-        url:
-          type: string
-          title: URL
-          description: The server's Streamable HTTP endpoint.
-        auth:
-          anyOf:
-            - type: object
-              additionalProperties: true
-            - type: 'null'
-          title: Auth
-          description: Supply `type` and `token` for bearer authentication. For a
-            custom header, set `type` to `header` and include the header's `name`.
-        flags:
-          type: boolean
-          default: true
-          title: Flags
-          description: Give each CLI subcommand one flag per argument. Set to false
-            to pass the arguments as a single JSON object.
-        cli:
-          anyOf:
-            - type: string
-            - type: 'null'
-          title: CLI
-          description: Optional command name in the workspace shell.
-        code_mode:
-          type: boolean
-          default: true
-          title: Code Mode
-          description: Let programs call this server's tools as functions.
-        mcp:
-          type: boolean
-          default: true
-          title: MCP
-          description: Offer this server's tools individually over MCP.
     MountBackend:
       type: string
       enum:
@@ -8240,22 +8221,14 @@ components:
             - type: string
             - type: 'null'
           title: System Time
-        clis:
+        tools:
           anyOf:
             - additionalProperties:
-                $ref: '#/components/schemas/CLIBlock'
+                $ref: '#/components/schemas/ToolBlock'
               type: object
             - type: 'null'
-          title: Clis
-        mcp_servers:
-          anyOf:
-            - additionalProperties:
-                $ref: '#/components/schemas/MCPServerBlock'
-              type: object
-            - type: 'null'
-          title: MCP Servers
-          description: Upstream MCP servers by name. Each server can provide
-            individual tools, functions in code mode and an optional shell command.
+          title: Tools
+          description: Named sources for the virtual shell, individual MCP tools and Code Mode.
         machines:
           anyOf:
             - additionalProperties:
@@ -8652,7 +8625,7 @@ components:
         override:
           type: object
           description: Configuration overrides for the restored workspace, including credentials
-            redacted from the snapshot (`secrets`, and `clis` entries whose `config` to use) and the
+            redacted from the snapshot (`secrets` and full `tools` registrations) and the
             `system_time` its clock starts at.
     Explanation:
       type: object

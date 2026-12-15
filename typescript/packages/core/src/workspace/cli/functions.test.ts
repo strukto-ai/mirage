@@ -33,6 +33,7 @@ import '../../clis/tvly.ts'
 import { NOOPAccessor } from '../../accessor/base.ts'
 import { TOOLS, bearerConfig, servedMcp } from '../../../tests/fixtures/mcp_server.ts'
 import { SPEC as OPENAPI_SPEC, servedOpenapi } from '../../../tests/fixtures/openapi_server.ts'
+import { functionsCli } from '../../commands/cli/functions/build.ts'
 import { buildCli } from '../../commands/cli/mcp/build.ts'
 import { buildCli as openapiCliOf, openapiCli } from '../../commands/cli/openapi/build.ts'
 import { cliSpecFor, knownCliNames } from '../../commands/cli/specs.ts'
@@ -47,13 +48,13 @@ import { SessionProfile } from '../../policy/profile.ts'
 import { FunctionError } from '../../runtime/errors.ts'
 import { QuickJsRuntime } from '../../runtime/js/quickjs/runtime.ts'
 import { MontyRuntime } from '../../runtime/python/monty/index.ts'
-import type { CodeMode, ShellFn } from '../../runtime/types.ts'
+import { type CodeMode, ScriptSource } from '../../runtime/types.ts'
 import { type JsonValue, MountMode, type PathSpec } from '../../types.ts'
 import { Activity } from '../../utils/activity.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { WORDS_KEY, callFunction, functionsOf, installedFunctions } from './functions.ts'
-import type { CLIInstall } from './types.ts'
+import type { CLIInstall, CLIShell } from './types.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -317,32 +318,35 @@ describe('functionsOf', () => {
     }
   })
 
-  it('uses one registration for the shell, search and calls', async () => {
-    const [mcp, api] = await Promise.all([servedMcp(), servedOpenapi()])
-    const ws = new Workspace(
-      { '/': new RAMVFS() },
-      { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
-    )
-    try {
-      const fruit = bearerConfig(mcp)
-      const catalog = { spec: api.specUrl, base_url: api.url }
-      await ws.registerMcp('fruit', fruit, { cli: 'market' })
-      ws.registerCli('catalog', await openapiCli(catalog), catalog, { mcp: true })
-      expect((await ws.shell('market list-items')).stdoutText).toBe('apple\nbanana\n')
-      const direct = ws.tools.mcp
-      const list = direct.get('list_items')
-      expect(list?.name).toBe('list_items')
-      expect(list?.definition?.annotations).toEqual({ readOnlyHint: true })
-      expect((await list?.execute({}))?.mcp?.content).toEqual([
-        { type: 'text', text: 'apple\nbanana' },
-      ])
-      const items = direct.get('mcp__catalog__list_items')
-      expect(items?.inputSchema.properties).toHaveProperty('limit')
-      const reply = await items?.execute({ limit: 3 })
-      expect(JSON.parse(reply?.content[0]?.text ?? '{}')).toMatchObject({ query: 'limit=3' })
-      const out = await ws.tools.codeExecute(
-        'monty',
-        `
+  it.each([true, false])(
+    'uses one registration for search and calls with shell=%s',
+    async (shell) => {
+      const [mcp, api] = await Promise.all([servedMcp(), servedOpenapi()])
+      const ws = new Workspace(
+        { '/': new RAMVFS() },
+        { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+      )
+      try {
+        const fruit = bearerConfig(mcp)
+        const catalog = { spec: api.specUrl, base_url: api.url }
+        await ws.registerMcp('fruit', fruit, { cli: 'market' })
+        ws.registerCli('catalog', await openapiCli(catalog), catalog, { mcp: true, shell })
+        expect(ws.clis().has('catalog')).toBe(shell)
+        expect((await ws.shell('market list-items')).stdoutText).toBe('apple\nbanana\n')
+        const direct = ws.tools.mcp
+        const list = direct.get('list_items')
+        expect(list?.name).toBe('list_items')
+        expect(list?.definition?.annotations).toEqual({ readOnlyHint: true })
+        expect((await list?.execute({}))?.mcp?.content).toEqual([
+          { type: 'text', text: 'apple\nbanana' },
+        ])
+        const items = direct.get('mcp__catalog__list_items')
+        expect(items?.inputSchema.properties).toHaveProperty('limit')
+        const reply = await items?.execute({ limit: 3 })
+        expect(JSON.parse(reply?.content[0]?.text ?? '{}')).toMatchObject({ query: 'limit=3' })
+        const out = await ws.tools.codeExecute(
+          'monty',
+          `
 import json
 
 matches = await tool_search(query="list items")
@@ -353,16 +357,18 @@ count = sum(len(block["text"].splitlines()) for block in rows["content"])
 reply = await mcp__catalog__list_items(limit=count)
 print(json.loads(reply["content"][0]["text"])["query"])
 `,
-      )
-      expect(out.content[0]?.text).toBe('True True\nlimit=2\n')
-      await ws.unregisterMcp('market')
-      expect(ws.tools.mcp.has('list_items')).toBe(false)
-      expect(ws.clis().has('market')).toBe(false)
-    } finally {
-      await ws.close()
-      await Promise.all([mcp.close(), api.close()])
-    }
-  }, 30_000)
+        )
+        expect(out.content[0]?.text).toBe('True True\nlimit=2\n')
+        await ws.unregisterMcp('market')
+        expect(ws.tools.mcp.has('list_items')).toBe(false)
+        expect(ws.clis().has('market')).toBe(false)
+      } finally {
+        await ws.close()
+        await Promise.all([mcp.close(), api.close()])
+      }
+    },
+    30_000,
+  )
 
   it('keeps native tool metadata and results without a CLI', async () => {
     const mcp = await servedMcp([...TOOLS, { name: 'items-echo', inputSchema: { type: 'object' } }])
@@ -546,6 +552,99 @@ except RuntimeError as error:
     } finally {
       await ws.close()
       await mcp.close()
+    }
+  })
+
+  it('applies policy to hidden CLI calls from both Code Mode and direct MCP', async () => {
+    const ws = new Workspace({}, { mode: MountMode.EXEC, machines: [new MontyRuntime()] })
+    try {
+      ws.registerCli('pager', PAGER, null, { shell: false, mcp: true })
+      const session = await ws.session('restricted', {
+        profile: SessionProfile({
+          commands: { pager: { ack: { '--by': { values: { sam: 'deny' } } } } },
+        }),
+      })
+      expect(ws.clis().has('pager')).toBe(false)
+      for (const line of [
+        'pager list',
+        'command pager list',
+        '/bin/pager list',
+        'type pager',
+        'which pager',
+        'man pager',
+      ]) {
+        expect((await session.shell(line)).exitCode, line).not.toBe(0)
+      }
+      const direct = session.tools.mcp.get('mcp__pager__ack')
+      if (!direct) throw new Error('missing mcp__pager__ack')
+      const result = await direct.execute({ incident_id: 'INC-1', by: 'kim' })
+      expect(result.content[0]?.text).toBe('acknowledged INC-1 by kim')
+      expect((await direct.execute({ incident_id: 'INC-1', by: 'sam' })).isError).toBe(true)
+      await session.shell('pager() { echo shadow; }')
+      const program = await session.tools.codeExecute(
+        'monty',
+        'accepted = await mcp__pager__ack(incident_id="INC-2", by="kim")\n' +
+          'print(accepted["content"][0]["text"])\n' +
+          'print((await mcp__pager__ack(incident_id="INC-2", by="sam"))["isError"])',
+      )
+      expect(program.content[0]?.text).toContain('acknowledged INC-2 by kim\nTrue\n')
+      expect((await session.shell('pager list')).stdoutText).toBe('shadow\n')
+    } finally {
+      await ws.close()
+    }
+  }, 30_000)
+
+  it('exposes a hidden CLI only through its selected interfaces', async () => {
+    const ws = new Workspace({}, { mode: MountMode.EXEC, machines: [new MontyRuntime()] })
+    try {
+      const script = new CLI({
+        spec: new CommandSpec({ name: 'hello' }),
+        script: new ScriptSource("print('hi')", 'python'),
+      })
+      const orders = functionsCli(
+        'def quote(count: int) -> int:\n    "Price an order."\n    return count * 5\n',
+      )
+      ws.registerCli('hello', script, null, { shell: false, mcp: true, codeMode: false })
+      ws.registerCli('orders', orders, null, { shell: false })
+      expect((await ws.shell('hello')).exitCode).toBe(127)
+      expect((await ws.shell('orders quote --count 4')).exitCode).toBe(127)
+      expect([...ws.tools.mcp.keys()]).toEqual(['mcp__hello__hello'])
+      const greeting = await ws.tools.mcp.get('mcp__hello__hello')?.execute({})
+      expect(greeting?.content[0]?.text).toBe('hi')
+      const result = await ws.tools.codeExecute(
+        'monty',
+        'print((await tool_search(query="hello"))["tools"])\n' +
+          'print((await mcp__orders__quote(count=4))["content"][0]["text"])',
+      )
+      expect(result.content[0]?.text).toBe('[]\n20\n')
+    } finally {
+      await ws.close()
+    }
+  }, 30_000)
+
+  it('keeps a hidden CLI out of a nested shell', async () => {
+    const cli = new CLI({
+      spec: new CommandSpec({ name: 'probe' }),
+      handlers: {
+        '': new CLIHandler({
+          fn: async (_accessor, _paths, _texts, ctx) => {
+            if (!ctx.shell) throw new Error('missing invocation shell')
+            const inner = await ctx.shell('probe --help')
+            return [ENC.encode(String(inner.exitCode)), new IOResult()]
+          },
+        }),
+      },
+    })
+    const ws = new Workspace({}, { clis: { probe: [cli, null, false, true, false] } })
+    try {
+      const direct = ws.tools.mcp.get('mcp__probe__probe')
+      if (!direct) throw new Error('missing mcp__probe__probe')
+      expect((await direct.execute({})).content[0]?.text).toBe('127')
+      expect((await ws.shell('probe --help')).exitCode).toBe(127)
+      await ws.unregisterCli('probe')
+      expect((await direct.execute({})).isError).toBe(true)
+    } finally {
+      await ws.close()
     }
   })
 
@@ -740,7 +839,7 @@ print((await mcp__west__list_items())["content"][0]["text"])
 describe('callFunction', () => {
   const [ack] = functionsOf(installOf('pager', PAGER))
   const shellOf =
-    (exitCode: number, out: string, err: string): ShellFn =>
+    (exitCode: number, out: string, err: string): CLIShell =>
     () =>
       Promise.resolve(new IOResult({ exitCode, stdout: ENC.encode(out), stderr: ENC.encode(err) }))
 

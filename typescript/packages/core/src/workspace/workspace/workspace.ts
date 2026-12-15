@@ -261,12 +261,12 @@ import {
 } from './mounts.ts'
 import { Router } from './routing.ts'
 import { Runtimes } from './runtimes.ts'
-import type {
-  ExecuteOptions,
+import {
+  type ExecuteOptions,
   ExecuteResult,
-  MountSpec,
-  SessionExecuteOptions,
-  WorkspaceOptions,
+  type MountSpec,
+  type SessionExecuteOptions,
+  type WorkspaceOptions,
 } from './types.ts'
 import { forkForCall } from './utils.ts'
 import { getLogger } from '../../utils/log.ts'
@@ -663,13 +663,13 @@ export class Workspace {
     // against the named registry and every entry installs through the
     // same fail-loud path as registerCli.
     for (const [cliName, entry] of Object.entries(options.clis ?? {})) {
-      const [specOrKey, cliConfig, codeMode, mcp] = entry
+      const [specOrKey, cliConfig, codeMode, mcp, shellEnabled] = entry
       if (typeof specOrKey !== 'string' && 'tools' in specOrKey) {
         this.registry.clis.installMcp(cliName, specOrKey, cliConfig ?? {}, codeMode, mcp)
         continue
       }
       const cliSpec = typeof specOrKey === 'string' ? cliSpecFor(specOrKey) : specOrKey
-      this.registry.clis.install(cliName, cliSpec, cliConfig, codeMode, mcp)
+      this.registry.clis.install(cliName, cliSpec, cliConfig, codeMode, mcp, shellEnabled)
     }
     // What the agent sees as now starts at system_time and ticks with the
     // workspace clock; credentials, ids and timeouts stay on that clock.
@@ -1256,21 +1256,29 @@ export class Workspace {
    * Install a CLI under a head word, fully separate from mounts. The
    * name is the dispatch key (two installs of one spec under different
    * names are two accounts); config validates through the spec's
-   * configModel, fail loud at install time. Set `options.codeMode` to
-   * false to omit its functions while keeping the command in the shell.
+   * configModel, fail loud at install time. `options.codeMode` defaults
+   * to false for machine programs and true for other CLIs.
    * Set `options.mcp` to true to expose its operations as individual MCP tools.
+   * Set `options.shell` to false to hide the command in the virtual shell.
    */
   registerCli(
     name: string,
     spec: CLI,
     config: Record<string, unknown> | null = null,
-    options: { codeMode?: boolean; mcp?: boolean } = {},
+    options: { codeMode?: boolean; mcp?: boolean; shell?: boolean } = {},
   ): CLIInstall {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
     const grammars = new Map(this.grammars())
     grammars.set(name, treeGrammar(spec))
     this.checkTrees(grammars)
-    const install = this.registry.clis.install(name, spec, config, options.codeMode, options.mcp)
+    const install = this.registry.clis.install(
+      name,
+      spec,
+      config,
+      options.codeMode,
+      options.mcp,
+      options.shell,
+    )
     this.restateTrees(grammars)
     return install
   }
@@ -1852,7 +1860,9 @@ export class Workspace {
         served.set(name, held)
       }
     }
-    for (const [name, install] of this.registry.clis.items()) served.set(name, [install.cli])
+    for (const [name, install] of this.registry.clis.registrations()) {
+      if ('cli' in install) served.set(name, [install.cli])
+    }
     const out = new Map<string, Grammar>()
     for (const [name, [first, ...rest]] of served) {
       if (first !== undefined)
@@ -3157,7 +3167,27 @@ export class Workspace {
     return this.serializeLine(
       options.sessionId,
       options.signal,
-      () => executeLine(this.executeEnv(), command, options),
+      () => {
+        const env = this.executeEnv()
+        const call = options.cliCall
+        if (call) {
+          // A nested shell re-enters with the workspace's normal registry.
+          const install = this.registry.clis.registration(call.argv[0] ?? '')
+          if (!install || !('cli' in install) || install.activity !== call.activity)
+            return Promise.resolve(
+              new ExecuteResult(
+                new Uint8Array(),
+                new TextEncoder().encode('tool unavailable\n'),
+                127,
+              ),
+            )
+          const registry = Object.create(this.registry, {
+            clis: { value: this.registry.clis.forCall(install) },
+          }) as MountRegistry
+          return executeLine({ ...env, registry }, command, options, call.argv)
+        }
+        return executeLine(env, command, options)
+      },
       options.session,
       options.lineHandle,
     )

@@ -26,10 +26,9 @@ keyless within Tavily's rate-limit cap; `crawl`, `map` and `research` need one.
 <Tabs>
   <Tab title="YAML" icon="file-code">
     ```yaml workspace.yaml
-    clis:
+    tools:
       tvly:
-        cli: tvly
-        machine: in_process
+        source: {cli: tvly}
         config:
           api_key: ${TAVILY_API_KEY}
     ```

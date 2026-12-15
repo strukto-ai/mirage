@@ -588,6 +588,7 @@ function recurse(
     // so a `timeout` bound and a background job's own abort both reach it.
     const innerSignal = opts.signal
     if (innerSignal !== undefined) innerOpts.signal = innerSignal
+    if (opts.cliCall !== undefined) innerOpts.cliCall = opts.cliCall
     if (opts.lineHandle !== undefined) innerOpts.lineHandle = opts.lineHandle
     // The agent rides with the execution: an approval a nested line
     // raises is the typed line's agent's, not the workspace default's.

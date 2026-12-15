@@ -22,8 +22,8 @@ from mirage.utils.loader import load_attr
 
 logger = logging.getLogger(__name__)
 
-# Named CLI trees the YAML ``clis:`` section resolves against
-# (``cli: slack`` looks up "slack" here). User programs register through
+# Named CLI trees the YAML ``tools:`` section resolves against
+# (``source: {cli: slack}`` looks up "slack" here). User programs register through
 # register_cli_spec before the workspace loads.
 CLI_SPECS: dict[str, CLI] = {}
 

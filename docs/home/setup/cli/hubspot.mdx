@@ -23,10 +23,9 @@ in HubSpot with the CRM scopes the CLI needs, then register it on an existing
 <Tabs>
   <Tab title="YAML" icon="file-code">
     ```yaml workspace.yaml
-    clis:
+    tools:
       hubspot:
-        cli: hubspot
-        machine: in_process
+        source: {cli: hubspot}
         config:
           token: ${HUBSPOT_TOKEN}
     ```

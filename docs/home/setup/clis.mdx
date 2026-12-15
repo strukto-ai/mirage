@@ -12,12 +12,13 @@ work on the files in the workspace's mounts. The
 [host `mirage` CLI](/home/access/cli) is a different program: it connects to
 a workspace from outside.
 
-Register a CLI, [MCP server](/home/setup/cli/mcp) or
-[OpenAPI spec](/home/setup/cli/openapi) once. With a supported sandbox,
-the same commands are functions in [code mode](/home/setup/cli/code-mode).
-Set `code_mode: false` on a CLI to exclude it from programs. Set `mcp: true`
-to [offer individual tools](/home/access/mcp#individual-cli-tools) through
-`mirage mcp`. An MCP server needs a `cli` name only if you want a shell command.
+Register each CLI, [MCP server](/home/setup/cli/mcp) or
+[OpenAPI spec](/home/setup/cli/openapi) once under
+[`tools`](/home/configuration/workspace#tools). Virtual CLIs also work in
+[Code Mode](/home/setup/cli/code-mode) when a sandbox is available.
+Add `expose: {mcp: true}` to offer the CLI’s operations as
+[individual MCP tools](/home/access/mcp#individual-cli-tools).
+For an MCP server, add `expose: {cli: true}` to create a shell command.
 
 ## Example: gh
 
@@ -27,10 +28,9 @@ to [offer individual tools](/home/access/mcp#individual-cli-tools) through
     mounts:
       /:
         vfs: ram
-    clis:
+    tools:
       gh:
-        cli: gh
-        machine: in_process
+        source: {cli: gh}
         config:
           token: ${GITHUB_TOKEN}
           repo: acme/tools

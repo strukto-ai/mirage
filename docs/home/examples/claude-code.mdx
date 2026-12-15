@@ -69,20 +69,16 @@ command.
     mounts:
       /Users/me/agent: { vfs: disk, mode: write, config: { root: /Users/me/agent } }
       /tmp: { vfs: disk, mode: write, config: { root: /tmp } }
-    clis:
+    tools:
       gh:
-        cli: gh
-        machine: in_process
+        source: {cli: gh}
         config:
           token: ${GITHUB_TOKEN}
       git:
-        cli: git
-        machine: in_process
-    mcp_servers:
+        source: {cli: git}
       deepwiki:
-        url: https://mcp.deepwiki.com/mcp
-        cli: deepwiki
-        mcp: false
+        source: {mcp: https://mcp.deepwiki.com/mcp}
+        expose: {cli: true, mcp: false}
     ```
   </Step>
   <Step title="Create the workspace">

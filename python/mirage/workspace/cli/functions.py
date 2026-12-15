@@ -17,7 +17,7 @@ import functools
 import json
 import logging
 import re
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from typing import Literal
 
@@ -32,7 +32,6 @@ from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.core.render.json import compact_json_text
 from mirage.errors.types import CommandTimeoutError
 from mirage.io.gateway import run_with_egress
-from mirage.io.types import IOResult
 from mirage.policy.builtin.output_cap import (
     LINE_NAME,
     line_timeout,
@@ -49,11 +48,17 @@ from mirage.policy.types import (
     RouteContext,
 )
 from mirage.runtime.errors import FunctionError
-from mirage.runtime.types import CodeMode, FunctionCall, ShellFn
+from mirage.runtime.types import CodeMode, FunctionCall
 from mirage.shell.join import shell_join
 from mirage.types import JsonValue, Limit, Producer, under_ceiling
+from mirage.utils.activity import Activity
 from mirage.workspace.cli.discovery import catalog, search
-from mirage.workspace.cli.types import CLIInstall, MCPInstall
+from mirage.workspace.cli.types import (
+    CLIInstall,
+    CLIInvocation,
+    CLIShell,
+    MCPInstall,
+)
 from mirage.workspace.documentation.entry import entry_node, leaves
 from mirage.workspace.documentation.render import allowed
 from mirage.workspace.executor.command.reading import context_words, read_line
@@ -113,6 +118,8 @@ class CLIFunction:
             the words the line opens with in place of ``words``, each
             command's own options after its word, for a subcommand under
             commands that take options; None when none does.
+        hidden (Activity | None): identity of a tool-only registration,
+            without retaining its accessor or credentials in the catalog.
     """
 
     name: str
@@ -123,6 +130,7 @@ class CLIFunction:
     opening: Callable[[Mapping[str, JsonValue]], list[str]] | None = None
 
     tool: MCPTool | None = None
+    hidden: Activity | None = None
 
     @property
     def definition(self) -> dict[str, JsonValue] | None:
@@ -150,10 +158,18 @@ class CLIFunction:
         Raises:
             ValueError: an argument the subcommand cannot take.
         """
+        return shell_join(self.argv(arguments))
+
+    def argv(self, arguments: Mapping[str, JsonValue]) -> tuple[str, ...]:
+        """The literal words of one call, before shell quoting.
+
+        Args:
+            arguments (Mapping[str, JsonValue]): the tool arguments.
+        """
         opening = (
             self.words if self.opening is None else self.opening(arguments)
         )
-        return shell_join([*opening, *self.lower(arguments)])
+        return (*opening, *self.lower(arguments))
 
 
 def identifier(*parts: str) -> str:
@@ -674,6 +690,8 @@ def installed_functions(
         claimed.add(fn.name)
         enabled = install.mcp if target == "mcp" else install.code_mode
         if enabled:
+            if isinstance(install, CLIInstall) and not install.shell_enabled:
+                fn = replace(fn, hidden=install.activity)
             table[fn.name] = fn
     return table
 
@@ -749,7 +767,7 @@ def _no_constant(name: str) -> JsonValue:
 async def call_function(
     function: CLIFunction,
     arguments: Mapping[str, JsonValue],
-    shell: ShellFn,
+    shell: CLIShell,
     mode: CodeMode,
 ) -> JsonValue:
     """Run one function call as its subcommand's own line in the calling
@@ -766,7 +784,7 @@ async def call_function(
     Args:
         function (CLIFunction): the function.
         arguments (Mapping[str, JsonValue]): the call's one object.
-        shell (ShellFn): runs a line in the calling session.
+        shell (CLIShell): runs a line in the calling session.
         mode (CodeMode): whose answer to give.
 
     Raises:
@@ -786,7 +804,7 @@ async def call_function(
 async def invoke_function(
     function: CLIFunction,
     arguments: Mapping[str, JsonValue],
-    shell: Callable[[str], Awaitable[IOResult]],
+    shell: CLIShell,
 ) -> tuple[str, bool]:
     """Run one operation and return its text and failure flag.
 
@@ -796,11 +814,12 @@ async def invoke_function(
         shell (Callable): the caller's session or a program's child.
     """
     try:
-        line = function.line(arguments)
+        argv = function.argv(arguments)
     except ValueError as error:
         said = f"{' '.join(function.words)}: {error}"
         return said, True
-    io = await shell(line)
+    call = CLIInvocation(function.hidden, argv) if function.hidden else None
+    io = await shell(shell_join(argv), call)
     out, err = await io.stdout_str(), await io.stderr_str()
     failed = io.exit_code != 0
     return ((err or out) if failed else out).removesuffix("\n"), failed
@@ -1123,7 +1142,7 @@ async def _tool_search(
 def bound_functions(
     registry: MountRegistry,
     session: SessionState,
-    shell: ShellFn,
+    shell: CLIShell,
     *,
     python: bool,
 ) -> tuple[dict[str, FunctionCall], Callable[[], JsonValue] | None]:
@@ -1132,7 +1151,7 @@ def bound_functions(
     Args:
         registry (MountRegistry): the workspace's live mounts and CLIs.
         session (SessionState): the program's session.
-        shell (ShellFn): runs a line in the calling session.
+        shell (CLIShell): runs a line in the calling session.
         python (bool): use callable Python names for native MCP tools.
     """
     codex = not python and registry.code_mode == "codex"
@@ -1174,7 +1193,7 @@ def bound_functions(
 async def _bound(
     arguments: Mapping[str, JsonValue],
     function: CLIFunction,
-    shell: ShellFn,
+    shell: CLIShell,
     registry: MountRegistry,
     session: SessionState,
 ) -> JsonValue:

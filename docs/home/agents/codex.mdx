@@ -130,9 +130,9 @@ To add service CLIs and MCP servers, see the [Codex example](/home/examples/code
 `mirage mcp` gives Codex the workspace's `shell`, `read`, `write`, `edit`,
 `ls`, `grep` and `glob` tools, subject to the session's profile.
 
-Add a server under [`mcp_servers`](/home/access/mcp#individual-tools) in
-`workspace.yaml` to give Codex its tools directly. Set `mcp: true` on an
-[installed CLI](/home/access/mcp#individual-cli-tools) to offer its commands too.
+Add an MCP server under [`tools`](/home/access/mcp#individual-tools) in
+`workspace.yaml` to give Codex its tools directly. Set `expose: {mcp: true}`
+on an [installed CLI](/home/access/mcp#individual-cli-tools) to offer its commands too.
 
 With Monty or QuickJS enabled, Codex can also combine calls in one
 [`code_execute`](/home/setup/cli/code-mode) program and print just the

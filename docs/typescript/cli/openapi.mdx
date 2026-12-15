@@ -224,18 +224,18 @@ const config = {
 
 ## Register from YAML
 
-An API is a `clis:` entry with `cli: openapi`:
+Put the spec under `source.openapi`. Keep the base URL, filters and
+credentials under `config`.
 
 ```yaml workspace.yaml
 mounts:
   /:
     vfs: ram
-clis:
+tools:
   github:
-    cli: openapi
-    machine: in_process
+    source:
+      openapi: https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json
     config:
-      spec: https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json
       base_url: https://api.github.com
       tags: [pulls]
       auth:

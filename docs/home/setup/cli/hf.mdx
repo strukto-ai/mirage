@@ -22,10 +22,9 @@ creating repositories and creating or deleting tags need a write token.
 <Tabs>
   <Tab title="YAML" icon="file-code">
     ```yaml workspace.yaml
-    clis:
+    tools:
       hf:
-        cli: hf
-        machine: in_process
+        source: {cli: hf}
         config:
           token: ${HF_TOKEN}
     ```

@@ -19,10 +19,9 @@ an existing `ws`.
 <Tabs>
   <Tab title="YAML" icon="file-code">
     ```yaml workspace.yaml
-    clis:
+    tools:
       himalaya:
-        cli: himalaya
-        machine: in_process
+        source: {cli: himalaya}
         config:
           imap_host: ${IMAP_HOST}
           smtp_host: ${SMTP_HOST}
