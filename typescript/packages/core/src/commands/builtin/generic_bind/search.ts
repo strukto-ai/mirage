@@ -17,7 +17,7 @@ import { memoryRoom } from '../../../io/memory.ts'
 import { closeQuietly, ensureStream } from '../../../io/stream.ts'
 import type { ByteSource } from '../../../io/types.ts'
 import { YieldBudget } from '../../../io/yield_budget.ts'
-import { byteView, utf8Locale } from '../../../shell/bytes.ts'
+import { utf8Locale } from '../../../shell/bytes.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { bomOf } from '../../../utils/encoding.ts'
 import { BINARY_EXTENSIONS, getExtension } from '../../../utils/filetype.ts'
@@ -43,16 +43,10 @@ import { parseFlags as parseGrepFlags } from '../generic/grep.ts'
 import type { GrepFlags } from '../grep_binary.ts'
 import { UsageError } from '../../errors.ts'
 import { isImplicitCwd, parseFlags as parseRgFlags, type RgFlags } from '../generic/rg.ts'
-import { searchTerms } from '../grep_pushdown.ts'
-import { foldsCase } from '../rg_search.ts'
-import {
-  compiledTerms,
-  groupedLiterals,
-  openRg,
-  type Compiled,
-  type SearchHints,
-} from '../rg_stream.ts'
-import { compilePattern, patternArg } from '../grep_pattern.ts'
+import { compiledHints, type CompiledHints, type SearchHints } from '../grep_pushdown.ts'
+import { openGrep, streamConfig } from '../grep_stream.ts'
+import { openRg } from '../rg_stream.ts'
+import { patternArg } from '../grep_pattern.ts'
 import type { SearchTerms } from '../types.ts'
 import {
   crossesMounts,
@@ -68,64 +62,46 @@ import { getLogger } from '../../../utils/log.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic_bind.search')
 
-/**
- * Return grep's candidate terms when they cover every possible match.
- * Pending -f paths prevent pruning. Once loaded, the patterns join -e
- * and an empty path list preserves the zero-pattern case.
- * Throws the refusal grep itself would print for a bad pattern.
- */
-export function grepTerms(
+function queries(
+  hints: CompiledHints,
+  grouped: boolean,
+  options: Pick<SearchTerms, 'lineOutput' | 'readsBinary'>,
+): [SearchTerms | null, SearchTerms | null] {
+  const query = (hint: SearchHints | null): SearchTerms | null =>
+    hint === null
+      ? null
+      : { texts: hint.texts, wholeWord: hint.whole_word, ignoreCase: hint.ignore_case, ...options }
+  const legacy = query(hints.legacy)
+  return [grouped && hints.grouped !== null ? query(hints.grouped) : legacy, legacy]
+}
+
+async function grepTerms(
   f: GrepFlags,
   fl: FlagView,
   texts: string[],
   utf8: boolean,
-): SearchTerms | null {
+  grouped: boolean,
+): Promise<[SearchTerms | null, SearchTerms | null]> {
   const pattern = patternArg(texts, fl)
-  if (f.invert) return null
-  if (pattern === null || fl.asPaths('file').length > 0) return null
-  const matcher = compilePattern(
-    byteView(pattern, utf8),
-    f.ignoreCase,
-    f.fixedString,
-    f.wholeWord,
-    f.syntax,
-    utf8,
-    f.lineRegexp,
-  )
-  const found = searchTerms(
-    pattern,
-    matcher.needles,
-    matcher.unicodeFolds,
-    f.fixedString,
-    f.wholeWord,
-    f.lineRegexp,
-    f.ignoreCase,
-  )
-  if (found === null) return null
-  return {
-    texts: found[0],
-    wholeWord: found[1],
-    ignoreCase: f.ignoreCase,
-    lineOutput: !(
-      f.lineNumbers ||
-      f.byteOffsets ||
-      f.afterContext !== null ||
-      f.beforeContext !== null ||
-      f.nullData === true
-    ),
-    readsBinary: f.filters.text,
+  if (f.invert || pattern === null || fl.asPaths('file').length > 0) return [null, null]
+  const [stream] = await openGrep(streamConfig(f, pattern, utf8, true))
+  try {
+    return queries(compiledHints(stream), grouped, {
+      lineOutput: !(
+        f.lineNumbers ||
+        f.byteOffsets ||
+        f.afterContext !== null ||
+        f.beforeContext !== null ||
+        f.nullData === true
+      ),
+      readsBinary: f.filters.text,
+    })
+  } finally {
+    stream.close()
   }
 }
 
-/**
- * The grouped and legacy queries for rg. Both are null when it must read every file:
- * -v or --passthru, a listing of files that do not match
- * (--files-without-match, -c or --count-matches with --include-zero, without
- * -q; --stats, --json), -L, -z, --pre, -E naming an encoding, unresolved -f, or no plain
- * text every match holds. `f` is the line's flags, parsed. Throws the refusal
- * rg itself would print for a bad pattern. Mirrors Python's `rg_terms`.
- */
-export async function rgTerms(
+async function rgTerms(
   f: RgFlags,
   fl: FlagView,
   texts: string[],
@@ -136,8 +112,7 @@ export async function rgTerms(
   if (!f.quiet && (f.filesWithoutMatch || (f.includeZero && (f.countOnly || f.countMatches)))) {
     return [null, null]
   }
-  if (f.stats === true || f.json === true) return [null, null]
-  if (f.follow) return [null, null]
+  if (f.stats === true || f.json === true || f.follow) return [null, null]
   if (
     f.searchZip === true ||
     (f.pre ?? null) !== null ||
@@ -147,35 +122,8 @@ export async function rgTerms(
   }
   if (pattern === null || fl.asPaths('file').length > 0) return [null, null]
   const program = await openRg(pattern, false, f)
-  let compiled: Compiled
   try {
-    compiled = compiledTerms(program)
-  } finally {
-    program.stream.close()
-  }
-  let hints = compiled.terms
-  if (compiled.pcre) {
-    const ignoreCase = foldsCase(pattern, f.fixedString, f)
-    const found = searchTerms(
-      pattern,
-      hints === null ? null : hints.texts,
-      ignoreCase && f.unicode,
-      f.fixedString,
-      f.wholeWord,
-      f.lineRegexp,
-      ignoreCase,
-    )
-    hints =
-      found === null ? null : { texts: found[0], whole_word: found[1], ignore_case: ignoreCase }
-  }
-
-  const query = (terms: SearchHints | null): SearchTerms | null => {
-    if (terms === null || terms.texts.some((term) => term.includes('\n'))) return null
-    return {
-      texts: terms.texts,
-      // --no-unicode -w can match inside a Unicode word (NEEDLEſ).
-      wholeWord: terms.whole_word && (f.unicode || f.lineRegexp),
-      ignoreCase: terms.ignore_case,
+    return queries(compiledHints(program.stream), grouped, {
       lineOutput: !(
         f.lineNumbers ||
         f.byteOffsets ||
@@ -188,11 +136,10 @@ export async function rgTerms(
         f.multiline === true
       ),
       readsBinary: f.text || f.nullData || f.binary,
-    }
+    })
+  } finally {
+    program.stream.close()
   }
-  const legacy = query(hints)
-  const full = grouped ? query(groupedLiterals(pattern, f)) : null
-  return [full ?? legacy, legacy]
 }
 
 /**
@@ -698,8 +645,7 @@ export async function searchInputs(
   let rg: RgFlags | null = null
   try {
     if (grep !== null) {
-      terms = grepTerms(grep, fl, texts, utf8Locale(ctx.env))
-      fallback = terms
+      ;[terms, fallback] = await grepTerms(grep, fl, texts, utf8Locale(ctx.env), grouped)
     } else {
       rg = parseRgFlags(fl)
       ;[terms, fallback] = await rgTerms(rg, fl, texts, grouped)
@@ -735,7 +681,7 @@ export async function searchInputs(
     legacy &&
     grep !== null &&
     grepTree
-      ? await legacyTree(files, root, grep, fl, texts, terms, links)
+      ? await legacyTree(files, root, grep, fl, texts, fallback, links)
       : null
 
   if (

@@ -42,7 +42,11 @@ def latin1(data: bytes) -> str:
 
 
 def stream_config(
-    f: GrepFlags, pattern: str | None, utf8: bool
+    f: GrepFlags,
+    pattern: str | None,
+    utf8: bool,
+    *,
+    search_hints: bool = False,
 ) -> dict[str, JsonValue]:
     """The mirage-rs grep stream's configuration for a command line.
 
@@ -51,6 +55,7 @@ def stream_config(
         pattern (str | None): the newline-separated pattern list, None
             for a -f list of no patterns, which matches nothing.
         utf8 (bool): lines are text under a UTF-8 locale.
+        search_hints (bool): collect index hints while compiling the patterns.
     """
     patterns = [] if pattern is None else encode_text(pattern).split(b"\n")
     if f.fixed_string:
@@ -64,6 +69,7 @@ def stream_config(
     separator = group_line(f)
     return {
         "patterns": [latin1(part) for part in patterns],
+        "search_hints": search_hints,
         "syntax": syntax,
         "ignore_case": f.ignore_case,
         "word": f.whole_word,

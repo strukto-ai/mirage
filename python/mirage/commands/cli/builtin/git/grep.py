@@ -584,9 +584,7 @@ async def grep(
         and not flags.invert
         and flags.listing != "files_without_match"
     ):
-        asked = search_terms(
-            None, flags.needles, False, False, False, False, flags.ignore_case
-        )
+        asked = search_terms(flags.needles)
         scopes: list[PathSpec] = []
         named: set[str] = set()
         for root in (pattern_roots(specs) or ("",)) if asked else ():
@@ -602,7 +600,7 @@ async def grep(
                 scopes,
                 named,
                 SearchTerms(
-                    asked[0],
+                    asked,
                     False,
                     flags.ignore_case,
                     False,

@@ -44,6 +44,7 @@ export function streamConfig(
   f: GrepFlags,
   pattern: string | null,
   utf8: boolean,
+  searchHints = false,
 ): Record<string, JsonValue> {
   const patterns: Uint8Array[] = []
   if (pattern !== null) {
@@ -64,6 +65,7 @@ export function streamConfig(
         : 'basic'
   const separator = groupLine(f)
   return {
+    search_hints: searchHints,
     patterns: patterns.map(latin1),
     syntax,
     ignore_case: f.ignoreCase,

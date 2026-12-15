@@ -1224,9 +1224,7 @@ async def execute(
                 return False
             fixed = reply["values"][0] if reply["values"] else ""
             asked = (
-                search_terms(
-                    None, (fixed.encode(),), False, False, False, False, False
-                )
+                search_terms((fixed.encode(),))
                 if _PLAIN.fullmatch(fixed)
                 else None
             )
@@ -1238,7 +1236,7 @@ async def execute(
                     ctx,
                     walked,
                     lone,
-                    SearchTerms(asked[0], False, False, False, False),
+                    SearchTerms(asked, False, False, False, False),
                 )
             )
         rule = ruled[lang]

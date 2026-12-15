@@ -29,20 +29,15 @@ from mirage.commands.builtin.generic_bind.files import (
     dispatched_call,
 )
 from mirage.commands.builtin.grep_binary import GrepFlags
-from mirage.commands.builtin.grep_pattern import (
-    compile_pattern,
-    pattern_arg,
-)
+from mirage.commands.builtin.grep_pattern import pattern_arg
 from mirage.commands.builtin.grep_pushdown import (
-    search_terms,
-)
-from mirage.commands.builtin.rg_search import RgFlags, folds_case
-from mirage.commands.builtin.rg_stream import (
+    CompiledHints,
     SearchHints,
-    compiled_terms,
-    grouped_literals,
-    open_rg,
+    compiled_hints,
 )
+from mirage.commands.builtin.grep_stream import open_grep, stream_config
+from mirage.commands.builtin.rg_search import RgFlags
+from mirage.commands.builtin.rg_stream import open_rg
 from mirage.commands.builtin.types import SearchTerms
 from mirage.commands.builtin.utils.links import (
     crosses_mounts,
@@ -65,7 +60,7 @@ from mirage.io.types import ByteSource
 from mirage.io.yield_budget import YieldBudget
 from mirage.observe.context import revision_for
 from mirage.policy.errors import PolicyDenied
-from mirage.shell.bytes import byte_view, utf8_locale
+from mirage.shell.bytes import utf8_locale
 from mirage.types import (
     FileStat,
     FileType,
@@ -86,52 +81,44 @@ from mirage.workspace.files import reader_of
 logger = logging.getLogger(__name__)
 
 
+def _queries(
+    hints: CompiledHints,
+    grouped: bool,
+    *,
+    line_output: bool,
+    reads_binary: bool,
+) -> tuple[SearchTerms | None, SearchTerms | None]:
+    def query(hint: SearchHints | None) -> SearchTerms | None:
+        if hint is None:
+            return None
+        return SearchTerms(
+            hint.texts,
+            hint.whole_word,
+            hint.ignore_case,
+            line_output,
+            reads_binary,
+        )
+
+    legacy = query(hints.legacy)
+    return (
+        query(hints.grouped) if grouped and hints.grouped else legacy
+    ), legacy
+
+
 def grep_terms(
-    f: GrepFlags, fl: FlagView, texts: list[str], utf8: bool
-) -> SearchTerms | None:
-    """Return grep's candidate terms when they cover every possible match.
-
-    Pending -f paths prevent pruning. Once loaded, the patterns join -e
-    and an empty path list preserves the zero-pattern case.
-
-    Args:
-        f (GrepFlags): the line's grep flags, parsed.
-        fl (FlagView): the line's grep flags.
-        texts (list[str]): pattern arguments.
-        utf8 (bool): grep runs under a UTF-8 locale.
-
-    Raises:
-        UsageError: a pattern grep refuses.
-    """
+    f: GrepFlags, fl: FlagView, texts: list[str], utf8: bool, grouped: bool
+) -> tuple[SearchTerms | None, SearchTerms | None]:
     pattern = pattern_arg(texts, fl)
-    if f.invert:
-        return None
-    if pattern is None or fl.as_paths("file"):
-        return None
-    matcher = compile_pattern(
-        byte_view(pattern, utf8),
-        f.ignore_case,
-        f.fixed_string,
-        f.whole_word,
-        f.syntax,
-        utf8,
-        f.line_regexp,
-    )
-    found = search_terms(
-        pattern,
-        matcher.needles,
-        matcher.unicode_folds,
-        f.fixed_string,
-        f.whole_word,
-        f.line_regexp,
-        f.ignore_case,
-    )
-    if found is None:
-        return None
-    return SearchTerms(
-        texts=found[0],
-        whole_word=found[1],
-        ignore_case=f.ignore_case,
+    if f.invert or pattern is None or fl.as_paths("file"):
+        return None, None
+    stream, _ = open_grep(stream_config(f, pattern, utf8, search_hints=True))
+    try:
+        hints = compiled_hints(stream)
+    finally:
+        stream.close()
+    return _queries(
+        hints,
+        grouped,
         line_output=not (
             f.line_numbers
             or f.byte_offsets
@@ -146,21 +133,6 @@ def grep_terms(
 def rg_terms(
     f: RgFlags, fl: FlagView, texts: list[str], grouped: bool
 ) -> tuple[SearchTerms | None, SearchTerms | None]:
-    """The grouped and legacy queries for rg. Both are None when it must read
-    every file: -v or --passthru, a listing of files that do not match
-    (--files-without-match, -c or --count-matches with --include-zero,
-    without -q; --stats, --json), -L, -z, --pre, -E naming an encoding,
-    unresolved -f, or no plain text every match holds.
-
-    Args:
-        f (RgFlags): the line's rg flags, parsed.
-        fl (FlagView): the line's rg flags.
-        texts (list[str]): pattern arguments.
-        grouped (bool): whether the mount can answer grouped queries.
-
-    Raises:
-        UsageError: a pattern rg refuses.
-    """
     pattern = pattern_arg(texts, fl)
     if f.invert or f.passthru:
         return None, None
@@ -169,58 +141,33 @@ def rg_terms(
         or (f.include_zero and (f.count_only or f.count_matches))
     ):
         return None, None
-    if f.stats or f.json:
-        return None, None
-    if f.follow:
+    if f.stats or f.json or f.follow:
         return None, None
     if f.search_zip or f.pre is not None or f.encoding not in ("auto", "none"):
         return None, None
     if pattern is None or fl.as_paths("file"):
         return None, None
-    compiled = compiled_terms(open_rg(pattern, False, f))
-    hints = compiled.terms
-    if compiled.pcre:
-        ignore_case = folds_case(pattern, f.fixed_string, f)
-        found = search_terms(
-            pattern,
-            None if hints is None else tuple(t.encode() for t in hints.texts),
-            ignore_case and f.unicode,
-            f.fixed_string,
-            f.whole_word,
-            f.line_regexp,
-            ignore_case,
-        )
-        hints = (
-            None
-            if found is None
-            else SearchHints(list(found[0]), found[1], ignore_case)
-        )
-
-    def query(terms: SearchHints | None) -> SearchTerms | None:
-        if terms is None or any("\n" in term for term in terms.texts):
-            return None
-        return SearchTerms(
-            texts=tuple(terms.texts),
-            # --no-unicode -w can match inside a Unicode word (NEEDLEſ).
-            whole_word=terms.whole_word and (f.unicode or f.line_regexp),
-            ignore_case=terms.ignore_case,
-            line_output=not (
-                f.line_numbers
-                or f.byte_offsets
-                or f.column
-                or f.vimgrep
-                or f.context_after
-                or f.context_before
-                or f.stop_on_nonmatch
-                or f.null_data
-                or f.multiline
-            ),
-            reads_binary=f.text or f.null_data or f.binary,
-        )
-
-    legacy = query(hints)
-    full = query(grouped_literals(pattern, f)) if grouped else None
-    return full or legacy, legacy
+    program = open_rg(pattern, False, f)
+    try:
+        hints = compiled_hints(program.stream)
+    finally:
+        program.stream.close()
+    return _queries(
+        hints,
+        grouped,
+        line_output=not (
+            f.line_numbers
+            or f.byte_offsets
+            or f.column
+            or f.vimgrep
+            or f.context_after
+            or f.context_before
+            or f.stop_on_nonmatch
+            or f.null_data
+            or f.multiline
+        ),
+        reads_binary=f.text or f.null_data or f.binary,
+    )
 
 
 def _linked(links: LinkView | None, virtual: str) -> bool:
@@ -832,7 +779,9 @@ async def search_inputs(
         if isinstance(f, RgFlags):
             terms, fallback = rg_terms(f, fl, texts, grouped)
         else:
-            terms = fallback = grep_terms(f, fl, texts, utf8_locale(ctx.env))
+            terms, fallback = grep_terms(
+                f, fl, texts, utf8_locale(ctx.env), grouped
+            )
     except UsageError as exc:
         logger.debug("%s search left to the scan: %s", name, exc)
         return SearchInputs(files, read)
@@ -889,7 +838,7 @@ async def search_inputs(
         and grep_tree
     ):
         legacy_tree = await _legacy_tree(
-            files, root, grep, fl, texts, terms, links
+            files, root, grep, fl, texts, fallback, links
         )
 
     if (

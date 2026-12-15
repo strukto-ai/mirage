@@ -17,12 +17,10 @@ from collections.abc import AsyncIterator
 import pytest
 
 from mirage.commands.builtin.generic.rg import parse_flags
+from mirage.commands.builtin.grep_pushdown import SearchHints, compiled_hints
 from mirage.commands.builtin.rg_search import RgFlags, Tally
 from mirage.commands.builtin.rg_stream import (
     OUTPUT_BYTES,
-    SearchHints,
-    compiled_terms,
-    grouped_literals,
     open_rg,
     stream_config,
     stream_haystack,
@@ -48,11 +46,11 @@ def test_compile_limits_come_from_the_parsed_flags() -> None:
 @pytest.mark.parametrize(
     "pattern, flags, want",
     [
-        ("needle", {}, SearchHints(["needle"], False, False)),
+        ("needle", {}, SearchHints(("needle",), False, False)),
         (
             "needle",
             {"word_regexp": True},
-            SearchHints(["needle"], True, False),
+            SearchHints(("needle",), True, False),
         ),
         ("n.*e", {}, None),
     ],
@@ -61,7 +59,10 @@ def test_compiled_terms_describe_safe_backend_candidates(
     pattern: str, flags: dict[str, FlagValue], want: SearchHints | None
 ) -> None:
     program = open_rg(pattern, False, _flags(**flags))
-    assert compiled_terms(program).terms == want
+    try:
+        assert compiled_hints(program.stream).legacy == want
+    finally:
+        program.stream.close()
 
 
 @pytest.mark.parametrize(
@@ -69,7 +70,11 @@ def test_compiled_terms_describe_safe_backend_candidates(
     ["query|", "query|ab", "query|a.*b", r"query\|other", "(?i)query"],
 )
 def test_grouped_literals_reject_incomplete_alternatives(pattern: str) -> None:
-    assert grouped_literals(pattern, _flags(ignore_case=True)) is None
+    program = open_rg(pattern, False, _flags(ignore_case=True))
+    try:
+        assert compiled_hints(program.stream).grouped is None
+    finally:
+        program.stream.close()
 
 
 @pytest.mark.parametrize(
@@ -77,9 +82,14 @@ def test_grouped_literals_reject_incomplete_alternatives(pattern: str) -> None:
 )
 def test_grouped_literals_follow_smart_case(pattern: str, folds: bool) -> None:
     flags = _flags(smart_case=True, word_regexp=True)
-    assert grouped_literals(pattern, flags) == SearchHints(
-        [pattern], True, folds
-    )
+    program = open_rg(pattern, False, flags)
+    try:
+        hints = compiled_hints(program.stream)
+        assert (hints.grouped or hints.legacy) == SearchHints(
+            (pattern,), True, folds
+        )
+    finally:
+        program.stream.close()
 
 
 def test_invalid_native_pattern_is_a_usage_error() -> None:

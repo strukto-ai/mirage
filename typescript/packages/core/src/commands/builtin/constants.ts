@@ -12,12 +12,6 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-export enum PatternType {
-  EXACT = 'exact',
-  SIMPLE = 'simple',
-  REGEX = 'regex',
-}
-
 // GNU `file -i` reports a symlink by its inode type, never by whatever
 // the target would have sniffed as; a broken one carries no charset.
 export const MIME_SYMLINK = 'inode/symlink; charset=binary'

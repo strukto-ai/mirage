@@ -401,6 +401,42 @@
       ]
     },
     {
+      "id": "indexed_literal_hints_follow_the_matcher_in_both_sdks",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "files": {"a": "ſigned\n", "b": "Kit\n", "c": "needle\u0085ſ\n"},
+            "walk_limit": 0,
+            "search_limit": 3
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "LC_ALL=C.UTF-8 grep -rilE 'signed|kit' /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a\n/db/b\n",
+            "stderr": "",
+            "native_calls": ["stat /db", "search_files /db -i signed|kit"],
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read": 0}
+          }
+        },
+        {
+          "command": "rg -il 'needle\u0085s' /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/c\n",
+            "stderr": "",
+            "native_calls": ["stat /db", "search_files /db -i needle\u0085s"],
+            "backend_counts": {"search_files": 1, "search_hits": 1, "read": 0}
+          }
+        }
+      ]
+    },
+    {
       "id": "indexed_search_can_run_when_an_unfiltered_walk_is_disabled",
       "world": {
         "track_reads": true,

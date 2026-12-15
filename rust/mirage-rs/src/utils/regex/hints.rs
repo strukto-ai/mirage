@@ -1,0 +1,125 @@
+use std::collections::HashSet;
+
+use serde::Serialize;
+
+use super::class::word_char;
+use super::parse::{Ast, Unit};
+
+/// Whole literal matches of grep's selection expression. The grouped index
+/// promises the same Unicode simple folds used by grep's UTF-8 literals.
+pub(super) fn grep_literals(asts: &[Ast], word: bool) -> Option<SearchHints> {
+    let texts = asts
+        .iter()
+        .flat_map(|ast| match ast {
+            Ast::Alternate(arms) => arms.as_slice(),
+            _ => std::slice::from_ref(ast),
+        })
+        .map(|ast| {
+            let units = match ast {
+                Ast::Concat(items) => items.as_slice(),
+                _ => std::slice::from_ref(ast),
+            };
+            units
+                .iter()
+                .map(|unit| match unit {
+                    Ast::Unit(Unit::Char(c)) => Some(*c),
+                    _ => None,
+                })
+                .collect::<Option<String>>()
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let whole_word = word
+        && texts.iter().all(|text| {
+            text.chars().next().is_some_and(word_char)
+                && text.chars().next_back().is_some_and(word_char)
+        });
+    SearchHints::literals(texts.iter().map(String::as_str), whole_word, true)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct SearchHints {
+    pub(crate) texts: Vec<String>,
+    pub(crate) whole_word: bool,
+    pub(crate) ignore_case: bool,
+}
+
+#[derive(Default, Serialize)]
+pub(crate) struct SearchMetadata {
+    pub(crate) grouped: Option<SearchHints>,
+    pub(crate) legacy: Option<SearchHints>,
+}
+
+impl SearchMetadata {
+    pub(crate) fn new(grouped: Option<SearchHints>, legacy: Option<SearchHints>) -> Self {
+        Self {
+            grouped: grouped.filter(|hints| Some(hints) != legacy.as_ref()),
+            legacy,
+        }
+    }
+}
+
+impl SearchHints {
+    pub(crate) fn literals<'a>(
+        texts: impl IntoIterator<Item = &'a str>,
+        whole_word: bool,
+        ignore_case: bool,
+    ) -> Option<Self> {
+        let min_len = if whole_word { 1 } else { 3 };
+        let mut seen = HashSet::new();
+        let mut literals = Vec::new();
+        for text in texts {
+            if text.len() < min_len || text.contains('\n') {
+                return None;
+            }
+            if seen.insert(text) {
+                literals.push(text.to_owned());
+            }
+        }
+        (!literals.is_empty()).then_some(Self {
+            texts: literals,
+            whole_word,
+            ignore_case,
+        })
+    }
+
+    pub(crate) fn legacy_words<'a>(
+        texts: impl IntoIterator<Item = &'a str>,
+        fixed: bool,
+        whole_word: bool,
+        ignore_case: bool,
+        unicode: bool,
+    ) -> Option<Self> {
+        if !whole_word {
+            return None;
+        }
+        let words = Self::literals(texts, true, ignore_case)?;
+        words
+            .texts
+            .iter()
+            .all(|word| {
+                (fixed || verbatim_regex(word))
+                    && (!ignore_case
+                        || (word.is_ascii()
+                            && !(unicode
+                                && word.bytes().any(|b| {
+                                    matches!(b.to_ascii_lowercase(), b'i' | b'k' | b's')
+                                }))))
+            })
+            .then_some(words)
+    }
+
+    pub(crate) fn substrings(needles: Vec<Vec<u8>>, ignore_case: bool) -> Option<Self> {
+        let texts = needles
+            .into_iter()
+            .map(String::from_utf8)
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?;
+        Self::literals(texts.iter().map(String::as_str), false, ignore_case)
+    }
+}
+
+/// The plain regex spelling shared by the legacy word and grouped rg lookups.
+pub(crate) fn verbatim_regex(text: &str) -> bool {
+    text.chars()
+        .all(|ch| ch.is_alphanumeric() || ch.is_whitespace() || matches!(ch, '-' | '_'))
+}

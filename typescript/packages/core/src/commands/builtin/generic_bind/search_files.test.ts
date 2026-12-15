@@ -399,6 +399,14 @@ describe('grouped search through Workspace.shell', () => {
     expect(db.reads).toEqual(reads)
   })
 
+  it('never sends Unicode-only grep hints to the legacy index', async () => {
+    const db = new IndexedSQLiteVFS({ decline: true })
+    expect(await shell(db, 'LC_ALL=C.UTF-8 grep -ril kit /db')).toEqual(['/db/other\n', '', 0])
+    expect(db.searches).toEqual([['/db', ['kit'], true, false]])
+    expect(db.legacy).toEqual([])
+    expect(db.reads).toEqual(['a', 'child/b', 'other'])
+  })
+
   it('closes a failed cursor without publishing or retrying hits', async () => {
     const db = new IndexedSQLiteVFS({ fail: true })
     const [stdout, stderr, code] = await shell(db, CASES.rg)

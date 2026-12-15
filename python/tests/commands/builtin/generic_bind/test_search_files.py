@@ -421,6 +421,15 @@ async def test_declined_search_keeps_unicode_matches(
     assert db.reads == reads
 
 
+async def test_grep_keeps_unicode_hints_off_the_legacy_index() -> None:
+    db = IndexedSQLiteVFS(decline=True)
+    result = await _shell(db, "LC_ALL=C.UTF-8 grep -ril kit /db")
+    assert result == ("/db/other\n", "", 0)
+    assert db.searches == [("/db", ("kit",), True, False)]
+    assert not db.legacy
+    assert db.reads == ["a", "child/b", "other"]
+
+
 async def test_search_bounds_candidate_metadata_across_scopes() -> None:
     db = IndexedSQLiteVFS(inline_cap=0)
     with closing(db.db):

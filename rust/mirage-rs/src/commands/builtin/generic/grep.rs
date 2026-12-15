@@ -7,6 +7,7 @@ use serde_json::Value as Json;
 use crate::commands::builtin::utils::number;
 use crate::commands::spec::scan_grammar::{self, Typed, Values};
 use crate::constants::MAX_HELD;
+use crate::utils::regex::hints::{SearchHints, SearchMetadata};
 use crate::utils::regex::{Options, Regex, STEPS, Step, Syntax};
 use crate::{PIECE, Stream, StreamError, parse_config, quoted};
 
@@ -26,6 +27,8 @@ struct Config {
     #[serde(deserialize_with = "crate::latin1_list")]
     patterns: Vec<Vec<u8>>,
     syntax: Syntax,
+    #[serde(default)]
+    search_hints: bool,
     #[serde(default)]
     ignore_case: bool,
     #[serde(default)]
@@ -208,6 +211,7 @@ struct Input {
 struct Grep {
     config: Config,
     regex: Regex,
+    search: SearchMetadata,
     terminator: u8,
     input: Option<Input>,
     stderr: Vec<u8>,
@@ -396,7 +400,32 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         terminator,
         extents: config.only_matching,
     };
-    let compiled = Regex::compile(&config.patterns, &options).map_err(StreamError::new)?;
+    let compiled = if config.search_hints {
+        Regex::compile_search(&config.patterns, &options)
+    } else {
+        Regex::compile(&config.patterns, &options)
+    }
+    .map_err(StreamError::new)?;
+    let words = if config.search_hints && (config.word || config.line) {
+        config
+            .patterns
+            .iter()
+            .map(|pattern| std::str::from_utf8(pattern).ok())
+            .collect::<Option<Vec<_>>>()
+            .and_then(|patterns| {
+                SearchHints::legacy_words(
+                    patterns,
+                    config.syntax == Syntax::Fixed,
+                    true,
+                    config.ignore_case,
+                    config.utf8,
+                )
+            })
+    } else {
+        None
+    };
+    let legacy = words.or_else(|| SearchHints::substrings(compiled.needles?, config.ignore_case));
+    let search = SearchMetadata::new(compiled.grouped, legacy);
     let mut stderr = Vec::new();
     for warning in compiled.warnings {
         stderr.extend_from_slice(b"grep: warning: ");
@@ -406,6 +435,7 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     Ok(Box::new(Grep {
         config,
         regex: compiled.regex,
+        search,
         terminator,
         input: None,
         stderr,
@@ -1109,9 +1139,13 @@ impl Stream for Grep {
         err.append(&mut self.stderr);
     }
 
-    /// `{"positioned": N}`: the byte past -m's last selected line, null
-    /// until -m is reached.
+    /// Before the first input, the compiled hints. During a search,
+    /// `positioned` is the byte past -m's last selected line if reached.
     fn metadata(&self, out: &mut Vec<u8>) {
+        if self.input.is_none() {
+            serde_json::to_writer(out, &self.search).expect("grep hints serialize");
+            return;
+        }
         out.extend_from_slice(br#"{"positioned":"#);
         if let Some(offset) = self.input.as_ref().and_then(|input| input.positioned) {
             pad(out, offset, 0);
@@ -1124,7 +1158,93 @@ impl Stream for Grep {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
+
     use crate::open;
+
+    fn metadata(config: Value) -> Value {
+        let stream = open("grep", &serde_json::to_vec(&config).unwrap()).unwrap();
+        let mut out = Vec::new();
+        stream.metadata(&mut out);
+        serde_json::from_slice(&out).unwrap()
+    }
+
+    #[test]
+    fn caseless_grouped_hints_follow_greps_dialect_and_folds() {
+        for (syntax, terms) in [
+            ("extended", json!(["signed", "kit"])),
+            ("basic", json!(["signed|kit"])),
+            ("fixed", json!(["signed|kit"])),
+        ] {
+            let config = json!({
+                "patterns": ["signed|kit", "signed|kit"],
+                "syntax": syntax,
+                "utf8": true,
+                "ignore_case": true,
+                "search_hints": true,
+            });
+            let hints = metadata(config);
+            assert_eq!(hints["legacy"], Value::Null);
+            assert_eq!(
+                hints["grouped"],
+                json!({"texts": terms, "whole_word": false, "ignore_case": true}),
+                "{syntax}"
+            );
+        }
+        let (out, err, status) = grep(
+            r#"{"patterns":["signed|kit"],"syntax":"extended","utf8":true,"ignore_case":true}"#,
+            &["ſigned\nKit\n".as_bytes()],
+        );
+        assert_eq!(
+            (out.as_str(), err.as_str(), status),
+            ("ſigned\nKit\n", "", 0)
+        );
+    }
+
+    #[test]
+    fn grep_hints_keep_legacy_substrings_conservative() {
+        let mut config = json!({
+            "patterns": ["alpha[0-9]"],
+            "syntax": "extended",
+            "utf8": true,
+            "ignore_case": true,
+            "word": true,
+        });
+        assert_eq!(
+            metadata(config.clone()),
+            json!({"grouped": null, "legacy": null})
+        );
+        config["search_hints"] = json!(true);
+        assert_eq!(
+            metadata(config.clone()),
+            json!({
+                "grouped": null,
+                "legacy": {"texts": ["alpha"], "whole_word": false, "ignore_case": true}
+            })
+        );
+        for pattern in ["alpha|", "alpha|a.", "ÿÿ|alpha", "alpha|a*"] {
+            config["patterns"] = json!([pattern]);
+            assert_eq!(
+                metadata(config.clone())["grouped"],
+                Value::Null,
+                "{pattern}"
+            );
+        }
+        config["patterns"] = json!(["Go", "Go"]);
+        assert_eq!(
+            metadata(config.clone()),
+            json!({
+                "grouped": null,
+                "legacy": {"texts": ["Go"], "whole_word": true, "ignore_case": true}
+            })
+        );
+        config["syntax"] = json!("perl");
+        config["patterns"] = json!(["alpha(?=!)"]);
+        assert_eq!(
+            metadata(config)["legacy"],
+            json!({"texts": ["alpha"], "whole_word": false, "ignore_case": true})
+        );
+    }
 
     /// Run `chunks` as one input; stdout, stderr and the status.
     fn grep(config: &str, chunks: &[&[u8]]) -> (String, String, i32) {

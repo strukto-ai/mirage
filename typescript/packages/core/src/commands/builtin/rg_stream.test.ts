@@ -22,15 +22,9 @@ import { specOf } from '../spec/builtins.ts'
 import { FlagView } from '../spec/flag_view.ts'
 import type { FlagValue } from '../spec/types.ts'
 import { parseFlags } from './generic/rg.ts'
+import { compiledHints, type SearchHints } from './grep_pushdown.ts'
 import type { RgFlags, Tally } from './rg_search.ts'
-import {
-  compiledTerms,
-  groupedLiterals,
-  openRg,
-  streamConfig,
-  streamHaystack,
-  type SearchHints,
-} from './rg_stream.ts'
+import { openRg, streamConfig, streamHaystack } from './rg_stream.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -68,7 +62,7 @@ it.each<{
   async ({ pattern, flags, want }) => {
     const program = await openRg(pattern, false, flagsOf(flags))
     try {
-      expect(compiledTerms(program).terms).toEqual(want)
+      expect(compiledHints(program.stream).legacy).toEqual(want)
     } finally {
       program.stream.close()
     }
@@ -77,21 +71,32 @@ it.each<{
 
 it.each(['query|', 'query|ab', 'query|a.*b', 'query\\|other', '(?i)query'])(
   'leaves incomplete alternatives in %s to the matcher',
-  (pattern) => {
-    expect(groupedLiterals(pattern, flagsOf({ ignore_case: true }))).toBeNull()
+  async (pattern) => {
+    const program = await openRg(pattern, false, flagsOf({ ignore_case: true }))
+    try {
+      expect(compiledHints(program.stream).grouped).toBeNull()
+    } finally {
+      program.stream.close()
+    }
   },
 )
 
 it.each([
   ['needles', true],
   ['Needles', false],
-] as const)('uses smart case for the grouped literal %s', (pattern, folds) => {
+] as const)('uses smart case for the grouped literal %s', async (pattern, folds) => {
   const flags = flagsOf({ smart_case: true, word_regexp: true })
-  expect(groupedLiterals(pattern, flags)).toEqual({
-    texts: [pattern],
-    whole_word: true,
-    ignore_case: folds,
-  })
+  const program = await openRg(pattern, false, flags)
+  try {
+    const hints = compiledHints(program.stream)
+    expect(hints.grouped ?? hints.legacy).toEqual({
+      texts: [pattern],
+      whole_word: true,
+      ignore_case: folds,
+    })
+  } finally {
+    program.stream.close()
+  }
 })
 
 it('reports an invalid native pattern as a usage error', async () => {

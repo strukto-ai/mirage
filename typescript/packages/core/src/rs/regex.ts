@@ -324,7 +324,6 @@ export class LineRegex {
   readonly warnings: readonly string[]
   readonly needles: string[] | null
   /** Letters fold by Unicode, so `ſ` matches `s` and the Kelvin sign `k`. */
-  readonly unicodeFolds: boolean
   private readonly streams: StreamPool
 
   constructor(
@@ -347,7 +346,6 @@ export class LineRegex {
       git,
     }
     this.streams = new StreamPool(config)
-    this.unicodeFolds = ignoreCase && utf8
     const meta = lineMeta.parse(this.streams.metadata)
     this.warnings = meta.warnings
     this.needles = meta.needles

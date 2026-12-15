@@ -11,6 +11,7 @@ use crate::commands::builtin::rg_matcher::{
     CaptureRequirement, LineFinder, Matches, NextLine, Options, Program, Search, line_start,
 };
 use crate::commands::builtin::utils::integer::decimal;
+use crate::utils::regex::hints::{SearchHints, SearchMetadata, verbatim_regex};
 use crate::utils::utf8::Validator as Utf8;
 use crate::{Stream, StreamError, constants::WORK, parse_config};
 
@@ -3054,6 +3055,47 @@ fn pcre_patterns(patterns: &[String], fixed: bool) -> Vec<String> {
 }
 
 impl Rg {
+    fn search_metadata(&self) -> SearchMetadata {
+        let config = &self.config;
+        if config.never_match {
+            return SearchMetadata::default();
+        }
+        let word = config.whole_word || config.line_regexp;
+        let unicode_word = config.unicode || config.line_regexp;
+        let pcre = self.program.runs_pcre();
+        let ignore_case = config.ignore_case
+            || (!pcre && config.smart_case && !config.pattern.chars().any(char::is_uppercase));
+        // A line index cannot rule out a match spanning a line boundary.
+        let mut legacy = self
+            .program
+            .required_terms
+            .as_ref()
+            .filter(|hints| !hints.texts.iter().any(|text| text.contains('\n')))
+            .cloned();
+        if pcre {
+            legacy = SearchHints::legacy_words(
+                config.pattern.split('\n'),
+                config.fixed_string,
+                word,
+                ignore_case,
+                config.unicode,
+            )
+            .or(legacy);
+        }
+        let grouped = if config.fixed_string {
+            SearchHints::literals(config.pattern.split('\n'), word, ignore_case)
+        } else if config.pattern.split(['\n', '|']).all(verbatim_regex) {
+            SearchHints::literals(config.pattern.split(['\n', '|']), word, ignore_case)
+        } else {
+            None
+        };
+        let word_mode = |mut hints: SearchHints| {
+            hints.whole_word &= unicode_word;
+            hints
+        };
+        SearchMetadata::new(grouped.map(word_mode), legacy.map(word_mode))
+    }
+
     fn search_busy(&self) -> bool {
         self.input.as_ref().is_some_and(|state| {
             state.pending.previous.is_some()
@@ -3594,19 +3636,7 @@ impl Stream for Rg {
         if let Some(state) = &self.input {
             serde_json::to_writer(out, &state.tally).expect("rg tally serializes");
         } else {
-            #[derive(Serialize)]
-            struct Compiled<'a> {
-                terms: &'a Option<crate::commands::builtin::rg_matcher::SearchHints>,
-                pcre: bool,
-            }
-            serde_json::to_writer(
-                out,
-                &Compiled {
-                    terms: &self.program.required_terms,
-                    pcre: self.program.runs_pcre(),
-                },
-            )
-            .expect("rg prefixes serialize");
+            serde_json::to_writer(out, &self.search_metadata()).expect("rg hints serialize");
         }
     }
 }
@@ -3616,6 +3646,86 @@ mod tests {
     use super::{WORK, open};
     use crate::Stream;
     use serde_json::{Value, json};
+
+    fn metadata(config: Value) -> Value {
+        let stream = open(&serde_json::to_vec(&config).unwrap()).unwrap();
+        let mut out = Vec::new();
+        stream.metadata(&mut out);
+        serde_json::from_slice(&out).unwrap()
+    }
+
+    #[test]
+    fn rg_hints_keep_caseless_literals_and_safe_legacy_alternatives() {
+        let mut config = json!({"pattern": "kit|signed|kit", "smart_case": true});
+        let hints = metadata(config.clone());
+        assert_eq!(
+            hints["grouped"],
+            json!({"texts": ["kit", "signed"], "whole_word": false, "ignore_case": true})
+        );
+        assert_eq!(
+            hints["legacy"],
+            json!({"texts": ["it", "igned"], "whole_word": false, "ignore_case": true})
+        );
+        config["pattern"] = json!("Needles");
+        assert_eq!(
+            metadata(config.clone()),
+            json!({
+                "grouped": null,
+                "legacy": {"texts": ["Needles"], "whole_word": false, "ignore_case": false}
+            })
+        );
+        config["pattern"] = json!("kit|signed\nkit|signed");
+        config["fixed_string"] = json!(true);
+        assert_eq!(
+            metadata(config)["grouped"],
+            json!({"texts": ["kit|signed"], "whole_word": false, "ignore_case": true})
+        );
+    }
+
+    #[test]
+    fn rg_does_not_send_multiline_literals_to_a_line_index() {
+        let hints = metadata(json!({"pattern": r"ada here\nnothing", "multiline": true}));
+        assert_eq!(hints, json!({"grouped": null, "legacy": null}));
+    }
+
+    #[test]
+    fn rg_grouped_hints_require_only_complete_nonempty_literals() {
+        for pattern in [
+            "query|",
+            "query|ab",
+            "query|a.*b",
+            r"query\|other",
+            "(?i)query",
+        ] {
+            let hints = metadata(json!({"pattern": pattern, "ignore_case": true}));
+            assert_eq!(hints["grouped"], Value::Null, "{pattern}");
+        }
+        assert_eq!(
+            metadata(json!({"pattern": "NEEDLE", "whole_word": true, "unicode": false})),
+            json!({
+                "grouped": null,
+                "legacy": {"texts": ["NEEDLE"], "whole_word": false, "ignore_case": false}
+            })
+        );
+        assert_eq!(
+            metadata(json!({"pattern": "Go", "engine": "pcre2", "whole_word": true})),
+            json!({
+                "grouped": null,
+                "legacy": {"texts": ["Go"], "whole_word": true, "ignore_case": false}
+            })
+        );
+        assert_eq!(
+            metadata(json!({"pattern": "kit", "engine": "pcre2", "ignore_case": true})),
+            json!({
+                "grouped": {"texts": ["kit"], "whole_word": false, "ignore_case": true},
+                "legacy": null
+            })
+        );
+        assert_eq!(
+            metadata(json!({"pattern": "NEEDLE", "never_match": true})),
+            json!({"grouped": null, "legacy": null})
+        );
+    }
 
     /// What `data` prints and tallies fed `width` bytes at a time, as
     /// `run` searches it but labelled `f`, with the lines that hold no match

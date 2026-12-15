@@ -12,135 +12,38 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import re
+from dataclasses import dataclass
 
-from mirage.commands.builtin.constants import PatternType
+from pydantic import TypeAdapter
 
-
-def classify_pattern(
-    pattern: str,
-    fixed_string: bool,
-) -> PatternType:
-    """Classify a grep pattern for API push-down decisions.
-
-    Args:
-        pattern (str): the search pattern.
-        fixed_string (bool): True if -F flag is set.
-
-    Returns:
-        PatternType: EXACT, SIMPLE, or REGEX.
-    """
-    if "\n" in pattern:
-        return PatternType.REGEX
-    if fixed_string:
-        return PatternType.EXACT
-    if re.fullmatch(r"[\w\s\-_.]+", pattern):
-        return PatternType.SIMPLE
-    return PatternType.REGEX
+from mirage.rs.stream import OpenStream
 
 
-_MIN_SEARCH_LITERAL = 3
-# Backend folding may miss grep's Unicode matches for k and s, or pair
-# ASCII I with dotless ı instead of i under a Turkish collation.
-UNICODE_FOLDED = frozenset("iks")
+@dataclass(frozen=True, slots=True)
+class SearchHints:
+    texts: tuple[str, ...]
+    whole_word: bool
+    ignore_case: bool
 
 
-def is_literal_pattern(pattern: str, fixed_string: bool) -> bool:
-    """Whether the pattern is searched verbatim, with no regex extraction.
+@dataclass(frozen=True, slots=True)
+class CompiledHints:
+    """A grouped index can use the legacy hints when no stronger query exists."""
 
-    Push-down against a whole-word search index is only complete when the term
-    handed to the provider is the entire match. A regex narrowed on an
-    extracted literal fails that: ``foo[0-9]`` under -w matches ``foo1``, but a
-    whole-word search for ``foo`` never returns a file whose only token is
-    ``foo1``.
-
-    Args:
-        pattern (str): the search pattern.
-        fixed_string (bool): True if -F is set.
-
-    Returns:
-        bool: True when the pattern itself is the search term.
-    """
-    if fixed_string:
-        return True
-    pt = classify_pattern(pattern, fixed_string)
-    return pt == PatternType.EXACT or (
-        pt == PatternType.SIMPLE and "." not in pattern
-    )
+    grouped: SearchHints | None
+    legacy: SearchHints | None
 
 
-def whole_word_literals(
-    pattern: str | None,
-    fixed_string: bool,
-    whole_word: bool,
-    line_regexp: bool = False,
-) -> list[str] | None:
-    """The terms a whole-word search index may narrow a scan on, or None.
+HINTS = TypeAdapter(CompiledHints)
 
-    A newline-joined pattern list (several -e, or the lines of -f)
-    matches a line when any one alternative does, so one search per
-    alternative, unioned, is complete when every alternative is itself a
-    whole-word literal. -x narrows as -w does: a line that is the literal
-    entire is a word match of it. An empty alternative matches every
-    line, which no search can stand in for.
 
-    Args:
-        pattern (str | None): the newline-joined patterns, or None.
-        fixed_string (bool): True if -F is set.
-        whole_word (bool): True if -w is set.
-        line_regexp (bool): True if -x is set.
+def compiled_hints(stream: OpenStream) -> CompiledHints:
+    """Read the command's candidate hints before its first file begins."""
+    return HINTS.validate_json(stream.metadata())
 
-    Returns:
-        list[str] | None: each distinct alternative in order, or None when
-            no union of searches is complete.
-    """
-    if pattern is None or not (whole_word or line_regexp):
+
+def search_terms(needles: tuple[bytes, ...] | None) -> tuple[str, ...] | None:
+    """Keep a literal query from git grep or ast-grep only if every term fits."""
+    if needles is None or any(len(n) < 3 for n in needles):
         return None
-    terms = pattern.split("\n")
-    if any(not t or not is_literal_pattern(t, fixed_string) for t in terms):
-        return None
-    return list(dict.fromkeys(terms))
-
-
-def search_terms(
-    pattern: str | None,
-    needles: tuple[bytes, ...] | None,
-    unicode_folds: bool,
-    fixed_string: bool,
-    whole_word: bool,
-    line_regexp: bool,
-    ignore_case: bool,
-) -> tuple[tuple[str, ...], bool] | None:
-    """The texts a mount's search is asked for, and whether as whole words.
-
-    Literals under -w or -x are asked as whole words, which a word index
-    can answer; any other pattern is narrowed on the needles one of which
-    every match contains, asked anywhere. Under -i a literal with a
-    non-ASCII letter, or with i, k or s when case folds by Unicode, is left
-    to the scan: a mount may miss Unicode pairs (``ſ`` and ``s``) or even
-    ASCII pairs (``I`` and ``i`` under a Turkish collation).
-
-    Args:
-        pattern (str | None): the newline-joined patterns.
-        needles (tuple[bytes, ...] | None): texts one of which every match
-            holds, None when none are known.
-        unicode_folds (bool): case folds by Unicode, so ``ſ`` matches
-            ``s``.
-        fixed_string (bool): True if -F is set.
-        whole_word (bool): True if -w is set.
-        line_regexp (bool): True if -x is set.
-        ignore_case (bool): the match folds case.
-    """
-    words = whole_word_literals(pattern, fixed_string, whole_word, line_regexp)
-    if words is not None and not (
-        ignore_case
-        and not all(
-            w.isascii()
-            and not (unicode_folds and UNICODE_FOLDED & set(w.lower()))
-            for w in words
-        )
-    ):
-        return tuple(words), True
-    if needles is None or any(len(n) < _MIN_SEARCH_LITERAL for n in needles):
-        return None
-    return tuple(n.decode("ascii") for n in needles), False
+    return tuple(n.decode("ascii") for n in needles)
