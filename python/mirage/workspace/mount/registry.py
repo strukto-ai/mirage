@@ -204,9 +204,8 @@ class MountRegistry:
         # decides who is told of it.
         self._version = 0
         self._viewed = False
-        # Each mount's nested prefixes, by prefix, at the version they
-        # were read (``excluded_prefixes``).
-        self._excluded: dict[str, tuple[int, tuple[str, ...]]] = {}
+        # Each mount's nested prefixes until the mount table changes.
+        self._excluded: dict[str, tuple[str, ...]] = {}
         # ``mount_rows`` as last built; a mount, an unmount or the
         # anchor changing clears it.
         self._rows: list[MountRow] | None = None
@@ -1333,6 +1332,7 @@ class MountRegistry:
 
     def _table_changed(self) -> None:
         self._version += 1
+        self._excluded.clear()
         self._rows = None
         self._ram_stores = None
         self._viewed = any(m.visible is not None for m in self._mounts)
@@ -1351,16 +1351,12 @@ class MountRegistry:
                 e.prefix.rstrip("/") for e in self.descendant_mounts(m.prefix)
             )
         held = self._excluded.get(m.prefix)
-        if held is None or held[0] != self._version:
-            held = (
-                self._version,
-                tuple(
-                    e.prefix.rstrip("/")
-                    for e in self.descendant_mounts(m.prefix)
-                ),
+        if held is None:
+            held = tuple(
+                e.prefix.rstrip("/") for e in self.descendant_mounts(m.prefix)
             )
             self._excluded[m.prefix] = held
-        return held[1]
+        return held
 
     def hidden_views(self) -> list[int]:
         """The places in ``mounts()`` of the mounts a callback keeps from

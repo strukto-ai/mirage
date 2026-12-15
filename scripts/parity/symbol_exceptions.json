@@ -2164,10 +2164,8 @@
    "typescript_only": {
     "ListedRow": "Python declares a listing's row beside the PyO3 class in mirage/_rs.pyi; TypeScript declares it beside its own wrapper.",
     "RAMIndex": "Python re-exports the PyO3 class from mirage._rs (mirage/_rs.pyi), which keeps its rows as Python objects; TypeScript wraps the shell module's engine handle in a class of its own that keeps each row by the slot the store names it by.",
-    "answer": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a row as the slot it is kept under); Python's twin is the PyO3 binding in rust/python/src/index.rs.",
     "call": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a row as the slot it is kept under); Python's twin is the PyO3 binding in rust/python/src/index.rs.",
     "stores": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a row as the slot it is kept under); Python's twin is the PyO3 binding in rust/python/src/index.rs.",
-    "termItems": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a row as the slot it is kept under); Python's twin is the PyO3 binding in rust/python/src/index.rs.",
     "NONE": "TypeScript writes a stat's, a listing's and a batch read's arguments in place in the instance and reads the answer where the engine laid it out (keys as one block cut at their ends); Python's PyO3 binding in rust/python/src/index.rs takes and hands back Python objects.",
     "begin": "TypeScript writes a stat's, a listing's and a batch read's arguments in place in the instance and reads the answer where the engine laid it out (keys as one block cut at their ends); Python's PyO3 binding in rust/python/src/index.rs takes and hands back Python objects.",
     "bytes": "TypeScript writes a stat's, a listing's and a batch read's arguments in place in the instance and reads the answer where the engine laid it out (keys as one block cut at their ends); Python's PyO3 binding in rust/python/src/index.rs takes and hands back Python objects.",

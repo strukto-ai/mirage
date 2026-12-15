@@ -56,6 +56,10 @@ describe('RAMIndex', () => {
     index.setDir('/d', [[name, row, false]], null, false, true, [], null, null, 0)
     expect(index.listDir('/d', null, 1)[1]).toEqual([`/d/${name}`])
     expect(index.get(`/d/${name}`)).toBe(row)
+    expect(index.storedTree('/d', RAW, [], 1)).toEqual([Stored.ROW, new Map([[name, row]])])
+    expect(index.invalidateMissing([`/d/${name}`], 1)).toBe(false)
+    expect(index.invalidateMissing([`/d/${name}`, '/d/other'], 1)).toBe(true)
+    expect(index.storedTree('/d', RAW, [], 1)).toEqual([Stored.PASS, null])
   })
 
   it('owns nothing below a nested mount nor once retired', () => {
@@ -64,6 +68,27 @@ describe('RAMIndex', () => {
     expect(index.storedListing('/m', false, terms, [], 1)).toEqual([Stored.ROW, ['/m/d', '/m/f']])
     const gone: Terms = ['/m', false, [], false, false]
     expect(index.storedStat('/m/f', gone, [], 1)).toEqual([Stored.PASS, null])
+  })
+
+  it('reuses only unchanged, unfiltered keys and gives every reader its own array', () => {
+    const [index, rows] = store()
+    const first = index.storedListing('/m', false, RAW, [], 1)
+    if (first[0] !== Stored.ROW) throw new Error('no listing')
+    first[1].pop()
+    expect(index.storedListing('/m', true, RAW, [], 2)).toEqual([
+      Stored.ROW,
+      ['/m/d', '/m/f', '/m/n'],
+    ])
+    const nested: Terms = ['/m', true, ['/m/f'], false, false]
+    expect(index.storedListing('/m', false, nested, [], 2)).toEqual([Stored.ROW, ['/m/d', '/m/n']])
+    const gated: Terms = ['/m', true, [], false, true]
+    expect(index.storedListing('/m', false, gated, [], 2)[0]).toBe(Stored.ASK)
+    expect(index.storedListing('/m', false, RAW, [], 60)[0]).toBe(Stored.PASS)
+    index.setDir('/m', [['f', rows.f, false]], null, false, false, [], 'v1', null, 60)
+    expect(index.storedListing('/m', false, RAW, [], 61)).toEqual([Stored.ROW, ['/m/f']])
+    expect(index.storedListing('/m', true, RAW, [], 61)[0]).toBe(Stored.PASS)
+    index.invalidateEntry('/m/f')
+    expect(index.storedListing('/m', false, RAW, [], 62)[0]).toBe(Stored.PASS)
   })
 
   it('asks the gate of a listing, then serves or refuses it', () => {

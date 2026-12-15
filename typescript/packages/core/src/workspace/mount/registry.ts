@@ -154,9 +154,8 @@ export class MountRegistry {
   // Moves with every mount and unmount, so a copy of the mount list knows
   // when to take it again.
   private listVersion = 0
-  // Each mount's nested prefixes, by prefix, at the list version they were
-  // read (`excludedPrefixes`).
-  private readonly excluded = new Map<string, readonly [number, readonly string[]]>()
+  // Each mount's nested prefixes until the mount table changes.
+  private readonly excluded = new Map<string, readonly string[]>()
   // `mountRows`, built once per change to the mount list.
   private rowCache: MountRow[] | null = null
   readonly retiringMounts = new Map<BaseVFS, Promise<void>>()
@@ -464,9 +463,9 @@ export class MountRegistry {
       this.descendantMounts(m.prefix).map((entry) => entry.prefix.replace(/\/$/, ''))
     if (this.mountList.some((entry) => entry.visible !== null)) return read()
     const held = this.excluded.get(m.prefix)
-    if (held?.[0] === this.listVersion) return held[1]
+    if (held !== undefined) return held
     const prefixes = read()
-    this.excluded.set(m.prefix, [this.listVersion, prefixes])
+    this.excluded.set(m.prefix, prefixes)
     return prefixes
   }
 
@@ -952,6 +951,7 @@ export class MountRegistry {
 
   private tableChanged(prefix: string): void {
     this.listVersion += 1
+    this.excluded.clear()
     this.rowCache = null
     this.ramStores = null
     this.changes.note(prefix)

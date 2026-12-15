@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { decode, encode, encodeInto, float, maybeText, memory, text } from './namespace.ts'
+import { decode, encode, encodeInto, float, memory, text } from './namespace.ts'
 import { engine, instance, type Item } from './shell.ts'
 
 /**
@@ -181,25 +181,6 @@ function takeAsk(): readonly [typeof Stored.ASK, readonly [string, string | null
   return [Stored.ASK, [folder, version, stamp]]
 }
 
-function answer<T>(item: Item, found: (item: Item) => T): StoredRow<T> {
-  const [tag, value, version, stamp] = item as readonly Item[]
-  if (tag === Stored.ROW) return [Stored.ROW, found(value ?? null)]
-  if (tag === Stored.ASK)
-    return [Stored.ASK, [text(value ?? null), maybeText(version ?? null), stamp as number]]
-  return [Stored.PASS, null]
-}
-
-function termItems([prefix, owned, nested, unverified, gated]: Terms, served: Served): Item[] {
-  return [
-    prefix === null ? null : encode(prefix),
-    owned,
-    nested.map(encode),
-    unverified,
-    gated,
-    served.map(([folder, stamp, serves]) => [encode(folder), stamp, serves]),
-  ]
-}
-
 /**
  * The in-memory index mirage-rs keeps (`RAMIndex` in mirage-rs), its rows
  * this host's own objects, kept here by the slot the Rust store names each
@@ -209,6 +190,9 @@ export class RAMIndex<R> {
   private readonly handle: number
   private readonly rows: (R | undefined)[] = []
   private readonly free: number[] = []
+  // One bounded decode per store. Rust checks expiry, ownership and the
+  // listing stamp before it can be used, and callers get their own array.
+  private decoded: { stamp: bigint; keys: string[] } | undefined
 
   constructor(readonly ttl: number) {
     this.handle = call('new', [float(ttl)]) as number
@@ -366,28 +350,41 @@ export class RAMIndex<R> {
     refill: string | null,
     now: number,
   ): (readonly [string, boolean])[] | null {
-    const head = [encode(key)]
-    const tail = [
-      float(expiredAt),
-      partial,
-      evict,
-      excluded.map(encode),
-      version === null ? null : encode(version),
-      refill === null ? null : encode(refill),
-      float(now),
-    ]
+    let size = 25 + room(key) + room(version) + room(refill)
+    for (const path of excluded) size += room(path)
+    for (const [name] of rows) size += room(name) + 5
+    const at = begin(size)
+    putText(key)
+    putByte((expiredAt === null ? 0 : 1) | (partial ? 2 : 0) | (evict ? 4 : 0))
+    putTime(expiredAt ?? 0)
+    putTime(now)
+    putText(version)
+    putText(refill)
+    putWord(excluded.length)
+    for (const path of excluded) putText(path)
+    putWord(rows.length)
     const slots: number[] = []
-    const items = this.rowItems(rows, slots)
-    const [gone, released] = this.write(
-      'set_dir',
-      [...head, items, ...tail],
-      slots,
-    ) as readonly Item[]
-    this.release(released ?? [])
-    if (gone === null || gone === undefined) return null
-    return (gone as readonly (readonly Item[])[]).map(
-      ([path, folder]) => [text(path ?? null), folder === true] as const,
-    )
+    try {
+      for (const [name, row, directory] of rows) {
+        putText(name)
+        const slot = this.keep(row)
+        slots.push(slot)
+        putWord(slot)
+        putByte(directory ? 1 : 0)
+      }
+      reply(instance().mirage_rs_ram_index_set_dir(this.handle, cursor - at), this.handle)
+    } catch (error) {
+      this.release(slots)
+      throw error
+    }
+    const count = takeWord()
+    for (let i = 0; i < count; i++) {
+      const slot = takeWord()
+      this.rows[slot] = undefined
+      this.free.push(slot)
+    }
+    if (takeByte() === 0) return null
+    return takeKeys().map((path) => [path, takeByte() === 1] as const)
   }
 
   refillToken(): number {
@@ -395,7 +392,14 @@ export class RAMIndex<R> {
   }
 
   invalidateMissing(paths: readonly string[], now: number): boolean {
-    return this.ask('invalidate_missing', [paths.map(encode), float(now)]) === true
+    let size = 12
+    for (const path of paths) size += room(path)
+    const at = begin(size)
+    putTime(now)
+    putWord(paths.length)
+    for (const path of paths) putText(path)
+    reply(instance().mirage_rs_ram_index_observe(this.handle, cursor - at), this.handle)
+    return takeByte() === 1
   }
 
   invalidateEntry(key: string): void {
@@ -419,6 +423,7 @@ export class RAMIndex<R> {
   }
 
   clear(): void {
+    this.decoded = undefined
     this.change('clear', [])
   }
 
@@ -446,29 +451,41 @@ export class RAMIndex<R> {
     served: Served,
     now: number,
   ): StoredRow<string[]> {
-    const at = begin(9 + room(key) + termsRoom(terms, served))
+    const at = begin(17 + room(key) + termsRoom(terms, served))
     putText(key)
     putByte(glob ? 1 : 0)
     putTerms(terms, served)
     putTime(now)
-    reply(instance().mirage_rs_ram_index_listing(this.handle, cursor - at), this.handle)
+    const held = this.decoded
+    words.setBigUint64(cursor, held?.stamp ?? 0n, true)
+    cursor += 8
+    const size = instance().mirage_rs_ram_index_listing(this.handle, cursor - at)
+    reply(size, this.handle)
     const tag = takeByte()
-    if (tag === Stored.ROW) return [Stored.ROW, takeKeys()]
-    return tag === Stored.ASK ? takeAsk() : [Stored.PASS, null]
+    if (tag !== Stored.ROW) return tag === Stored.ASK ? takeAsk() : [Stored.PASS, null]
+    const stamp = words.getBigUint64(cursor, true)
+    cursor += 8
+    if (held?.stamp === stamp) return [Stored.ROW, held.keys.slice()]
+    const keys = takeKeys()
+    if (stamp !== 0n && size <= 32768 && keys.length <= 1024)
+      this.decoded = { stamp, keys: keys.slice() }
+    return [Stored.ROW, keys]
   }
 
   /** Every entry below a directory under a view's terms, by its path below it. */
   storedTree(key: string, terms: Terms, served: Served, now: number): StoredRow<Map<string, R>> {
-    return answer(
-      this.ask('stored_tree', [encode(key), ...termItems(terms, served), float(now)]),
-      (rows) => {
-        const out = new Map<string, R>()
-        for (const [rel, slot] of rows as readonly (readonly Item[])[]) {
-          const row = this.rows[slot as number]
-          if (row !== undefined) out.set(text(rel ?? null), row)
-        }
-        return out
-      },
-    )
+    const at = begin(8 + room(key) + termsRoom(terms, served))
+    putText(key)
+    putTerms(terms, served)
+    putTime(now)
+    reply(instance().mirage_rs_ram_index_tree(this.handle, cursor - at), this.handle)
+    const tag = takeByte()
+    if (tag !== Stored.ROW) return tag === Stored.ASK ? takeAsk() : [Stored.PASS, null]
+    const out = new Map<string, R>()
+    for (const relative of takeKeys()) {
+      const row = this.rows[takeWord()]
+      if (row !== undefined) out.set(relative, row)
+    }
+    return [Stored.ROW, out]
   }
 }

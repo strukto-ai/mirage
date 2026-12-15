@@ -179,7 +179,14 @@ impl<R> RAMIndex<R> {
         if glob && listing.window() {
             return Ok(None);
         }
-        Ok(listing.entries().map(<[Text]>::to_vec))
+        Ok(match listing {
+            Listed::Held {
+                children,
+                partial: false,
+                ..
+            } => Some(children),
+            _ => None,
+        })
     }
 
     /// Every entry below a directory as its parent's listing holds it, in
@@ -195,27 +202,21 @@ impl<R> RAMIndex<R> {
         let mut found: Vec<Text> = Vec::new();
         let mut pending: Vec<Text> = vec![key.to_vec()];
         while let Some(dir) = pending.pop() {
-            let listing = self.view_list(view, &dir, None, now)?;
-            let children = if listing.window() {
-                None
-            } else {
-                listing.entries()
-            };
-            let Some(children) = children else {
+            let Some(children) = self.stored_listing(view, &dir, true, now)? else {
                 return Ok(None);
             };
             for child in children {
                 let Some(dir) = self
-                    .get(child)
-                    .filter(|_| view.owns(child))
+                    .get(&child)
+                    .filter(|_| view.owns(&child))
                     .map(|row| row.dir)
                 else {
                     return Ok(None);
                 };
-                found.push(child.clone());
                 if dir {
                     pending.push(child.clone());
                 }
+                found.push(child);
             }
         }
         Ok(Some(

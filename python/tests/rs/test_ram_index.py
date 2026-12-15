@@ -48,6 +48,10 @@ def test_lone_surrogates_key_a_row_whole():
     store.set_dir("/d", [(name, row)], None, False, True, (), None, None, 0.0)
     assert store.list_dir("/d", None, 1.0)[1] == [f"/d/{name}"]
     assert store.get(f"/d/{name}") is row
+    assert store.stored_tree("/d", *RAW, [], 1.0) == (Stored.ROW, {name: row})
+    assert not store.invalidate_missing([f"/d/{name}"], 1.0)
+    assert store.invalidate_missing([f"/d/{name}", "/d/other"], 1.0)
+    assert store.stored_tree("/d", *RAW, [], 1.0) == (Stored.PASS, None)
 
 
 def test_a_mount_owns_nothing_below_a_nested_mount_nor_once_retired():

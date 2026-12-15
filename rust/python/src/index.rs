@@ -79,7 +79,7 @@ impl<'a> Terms<'a> {
         let prefix = if prefix.is_none() {
             None
         } else {
-            Some(Cow::Owned(utf8_of(prefix)?.into_owned()))
+            Some(utf8_of(prefix)?)
         };
         let mut answers = Vec::new();
         for pair in served.try_iter()? {

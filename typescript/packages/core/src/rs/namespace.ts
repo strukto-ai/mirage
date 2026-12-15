@@ -241,7 +241,7 @@ export function memory(wasm: Exports): Uint8Array {
   return heap
 }
 
-export function maybeText(item: Item): string | null {
+function maybeText(item: Item): string | null {
   return item === null ? null : text(item)
 }
 

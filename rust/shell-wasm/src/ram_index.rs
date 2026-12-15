@@ -30,10 +30,6 @@ fn text(bytes: &[u8]) -> Item {
     }
 }
 
-fn maybe_text(bytes: Option<&[u8]>) -> Item {
-    bytes.map_or(Item::Nil, text)
-}
-
 fn read_float(args: &mut Args) -> Result<Option<f64>, String> {
     args.maybe()?
         .map(|item| {
@@ -164,42 +160,7 @@ fn store_call(store: &mut RAMIndex<u32>, op: &str, args: &mut Args) -> Reply {
             }
             Item::list([Item::Bool(replaced), released(store)])
         }
-        "set_dir" => {
-            let key = args.bytes()?;
-            let rows = read_rows(args)?;
-            let expired_at = read_float(args)?;
-            let partial = args.flag()?;
-            let evict = args.flag()?;
-            let excluded = read_texts(args)?;
-            let version = read_maybe_text(args)?;
-            let refill = read_maybe_text(args)?;
-            let now = read_now(args)?;
-            let gone = store.set_dir(
-                &key,
-                rows.iter()
-                    .map(|(name, slot, dir)| (name.as_slice(), *slot, *dir))
-                    .collect(),
-                expired_at,
-                partial,
-                evict,
-                &slices(&excluded),
-                version.as_deref(),
-                refill.as_deref(),
-                now,
-            );
-            let gone =
-                gone.map_or(Item::Nil, |gone| {
-                    Item::list(gone.into_iter().map(|evicted| {
-                        Item::list([text(&evicted.path), Item::Bool(evicted.folder)])
-                    }))
-                });
-            Item::list([gone, released(store)])
-        }
         "refill_token" => Item::int(store.refill_token()),
-        "invalidate_missing" => {
-            let paths = read_texts(args)?;
-            Item::Bool(store.invalidate_missing(&slices(&paths), read_now(args)?))
-        }
         "invalidate_entry" => {
             store.invalidate_entry(&args.bytes()?);
             released(store)
@@ -222,53 +183,6 @@ fn store_call(store: &mut RAMIndex<u32>, op: &str, args: &mut Args) -> Reply {
         "clear" => {
             store.clear();
             released(store)
-        }
-        "stored_tree" => {
-            let key = args.bytes()?;
-            let prefix = read_maybe_text(args)?;
-            let owned = args.flag()?;
-            let nested = read_texts(args)?;
-            let unverified = args.flag()?;
-            let gated = args.flag()?;
-            let mut served = Vec::new();
-            for pair in args.list()? {
-                let mut pair = Args::new(one(pair, Args::list)?);
-                #[allow(clippy::cast_sign_loss)]
-                let triple = (pair.bytes()?, pair.int()? as u64, pair.flag()?);
-                served.push(triple);
-            }
-            let now = read_now(args)?;
-            let nested = slices(&nested);
-            let served: Vec<(&[u8], u64, bool)> = served
-                .iter()
-                .map(|(folder, stamp, serves)| (folder.as_slice(), *stamp, *serves))
-                .collect();
-            let view = View {
-                prefix: prefix.as_deref(),
-                owned,
-                nested: &nested,
-                unverified,
-                gated,
-                served: &served,
-            };
-            let base = if key.as_slice() == b"/" { 0 } else { key.len() };
-            let answer = store.stored_tree(&view, &key, now).map(|rows| {
-                rows.map(|rows| {
-                    Item::list(rows.into_iter().map(|(child, slot)| {
-                        Item::list([text(&child[base + 1..]), Item::int(*slot)])
-                    }))
-                })
-            });
-            match answer {
-                Ok(None) => Item::list([Item::int(0)]),
-                Ok(Some(found)) => Item::list([Item::int(1), found]),
-                Err(Ask(folder, version, stamp)) => Item::list([
-                    Item::int(3),
-                    text(&folder),
-                    maybe_text(version.as_deref()),
-                    Item::int(stamp),
-                ]),
-            }
         }
         _ => return Err(format!("no index op {op}")),
     })
@@ -393,11 +307,11 @@ impl<'a> Terms<'a> {
 
 /// Keys for the host to read in one pass: a byte saying whether every one
 /// is ASCII, their count, each one's end as a `u32`, then their bytes.
-fn lay_keys(reply: &mut Vec<u8>, keys: &[Vec<u8>]) {
-    reply.push(u8::from(keys.iter().all(|key| key.is_ascii())));
+fn lay_keys<'a>(reply: &mut Vec<u8>, keys: impl ExactSizeIterator<Item = &'a [u8]> + Clone) {
+    reply.push(u8::from(keys.clone().all(<[u8]>::is_ascii)));
     reply.extend_from_slice(&u32::try_from(keys.len()).unwrap_or(u32::MAX).to_le_bytes());
     let mut end = 0usize;
-    for key in keys {
+    for key in keys.clone() {
         end += key.len();
         reply.extend_from_slice(&u32::try_from(end).unwrap_or(u32::MAX).to_le_bytes());
     }
@@ -464,9 +378,9 @@ pub extern "C" fn mirage_rs_ram_index_stat(handle: u32, len: usize) -> i32 {
 
 /// A directory's listing under a view's terms, from the args buffer's
 /// first `len` bytes: the key, a byte (1 for a glob word), the terms and
-/// the time. The reply: a `Stored` tag byte, then for the listing its
-/// children's keys as `lay_keys` writes them, for a gate question the
-/// folder and the version. The reply's length; -1 and -2 as for
+/// the time and the last stamp decoded by the host. A listing answers
+/// with its stamp and, unless unchanged, its keys. Zero never reuses a
+/// previous answer. The reply's length; -1 and -2 as for
 /// `mirage_rs_ram_index_stat`.
 #[unsafe(no_mangle)]
 pub extern "C" fn mirage_rs_ram_index_listing(handle: u32, len: usize) -> i32 {
@@ -474,23 +388,170 @@ pub extern "C" fn mirage_rs_ram_index_listing(handle: u32, len: usize) -> i32 {
         let mut wire = Wire {
             bytes: &args[..len.min(args.len())],
         };
-        let (Some(key), Some(glob), Some(terms), Some(now)) = (
+        let (Some(key), Some(glob), Some(terms), Some(now), Some(last)) = (
             wire.text(),
             wire.byte(),
             Terms::read(&mut wire),
             wire.float(),
+            wire.take(8),
         ) else {
             return -1;
         };
         reply_with(handle, |store, reply| {
-            match store.stored_listing(&terms.view(), key, glob != 0, now) {
+            let view = terms.view();
+            // Only an unfiltered listing is completely identified by its
+            // stamp. Probe without materializing the children on a hit.
+            let mut stamp = 0u64;
+            if view.nested.is_empty()
+                && !view.gated
+                && !view.unverified
+                && view.owns(key)
+                && let Listed::Held {
+                    stamp: held,
+                    partial: false,
+                    window,
+                    ..
+                } = store.list_dir(key, Some(b""), now)
+                && (glob == 0 || !window)
+            {
+                stamp = held;
+                if stamp != 0 && stamp.to_le_bytes() == last {
+                    reply.push(1);
+                    reply.extend_from_slice(last);
+                    return;
+                }
+            }
+            match store.stored_listing(&view, key, glob != 0, now) {
                 Ok(None) => reply.push(0),
                 Ok(Some(children)) => {
                     reply.push(1);
-                    lay_keys(reply, &children);
+                    reply.extend_from_slice(&stamp.to_le_bytes());
+                    lay_keys(reply, children.iter().map(Vec::as_slice));
                 }
                 Err(Ask(folder, version, stamp)) => {
                     lay_ask(reply, &folder, version.as_deref(), stamp)
+                }
+            }
+        })
+    })
+}
+
+/// Same request as a stat. A complete tree answers with the relative
+/// keys in listing format followed by one host row slot per key.
+#[unsafe(no_mangle)]
+pub extern "C" fn mirage_rs_ram_index_tree(handle: u32, len: usize) -> i32 {
+    ARGS.with_borrow(|args| {
+        let mut wire = Wire {
+            bytes: &args[..len.min(args.len())],
+        };
+        let (Some(key), Some(terms), Some(now)) =
+            (wire.text(), Terms::read(&mut wire), wire.float())
+        else {
+            return -1;
+        };
+        reply_with(handle, |store, reply| {
+            match store.stored_tree(&terms.view(), key, now) {
+                Ok(None) => reply.push(0),
+                Ok(Some(rows)) => {
+                    reply.push(1);
+                    let start = if key == b"/" { 1 } else { key.len() + 1 };
+                    lay_keys(reply, rows.iter().map(|(path, _)| &path[start..]));
+                    for (_, slot) in rows {
+                        reply.extend_from_slice(&slot.to_le_bytes());
+                    }
+                }
+                Err(Ask(folder, version, stamp)) => {
+                    lay_ask(reply, &folder, version.as_deref(), stamp)
+                }
+            }
+        })
+    })
+}
+
+/// Observe all the paths a batch read found. Borrow each key directly
+/// from the argument buffer. The one-byte answer says whether any listing expired.
+#[unsafe(no_mangle)]
+pub extern "C" fn mirage_rs_ram_index_observe(handle: u32, len: usize) -> i32 {
+    ARGS.with_borrow(|args| {
+        let mut wire = Wire {
+            bytes: &args[..len.min(args.len())],
+        };
+        let (Some(now), Some(count)) = (wire.float(), wire.word()) else {
+            return -1;
+        };
+        let Some(paths) = (0..count).map(|_| wire.text()).collect::<Option<Vec<_>>>() else {
+            return -1;
+        };
+        reply_with(handle, |store, reply| {
+            reply.push(u8::from(store.invalidate_missing(&paths, now)));
+        })
+    })
+}
+
+/// Set a listing directly from the host buffer. Borrow the names until
+/// the store packs them together, and send released slots back as words.
+#[unsafe(no_mangle)]
+pub extern "C" fn mirage_rs_ram_index_set_dir(handle: u32, len: usize) -> i32 {
+    ARGS.with_borrow(|args| {
+        let mut wire = Wire {
+            bytes: &args[..len.min(args.len())],
+        };
+        let (
+            Some(key),
+            Some(flags),
+            Some(expiry),
+            Some(now),
+            Some(version),
+            Some(refill),
+            Some(count),
+        ) = (
+            wire.text(),
+            wire.byte(),
+            wire.float(),
+            wire.float(),
+            wire.maybe_text(),
+            wire.maybe_text(),
+            wire.word(),
+        )
+        else {
+            return -1;
+        };
+        let Some(excluded) = (0..count).map(|_| wire.text()).collect::<Option<Vec<_>>>() else {
+            return -1;
+        };
+        let Some(count) = wire.word() else { return -1 };
+        let Some(rows) = (0..count)
+            .map(|_| Some((wire.text()?, wire.word()?, wire.byte()? != 0)))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return -1;
+        };
+        reply_with(handle, |store, reply| {
+            let gone = store.set_dir(
+                key,
+                rows,
+                (flags & 1 != 0).then_some(expiry),
+                flags & 2 != 0,
+                flags & 4 != 0,
+                &excluded,
+                version,
+                refill,
+                now,
+            );
+            reply.extend_from_slice(
+                &u32::try_from(store.released.len())
+                    .unwrap_or(u32::MAX)
+                    .to_le_bytes(),
+            );
+            for slot in store.released.drain(..) {
+                reply.extend_from_slice(&slot.to_le_bytes());
+            }
+            match gone {
+                None => reply.push(0),
+                Some(entries) => {
+                    reply.push(1);
+                    lay_keys(reply, entries.iter().map(|entry| entry.path.as_slice()));
+                    reply.extend(entries.iter().map(|entry| u8::from(entry.folder)));
                 }
             }
         })
@@ -527,7 +588,7 @@ pub extern "C" fn mirage_rs_ram_index_list(handle: u32, len: usize) -> i32 {
                     reply.push(2);
                     reply.push(u8::from(partial) | u8::from(window) << 1);
                     lay_text(reply, version.as_deref());
-                    lay_keys(reply, &children);
+                    lay_keys(reply, children.iter().map(Vec::as_slice));
                 }
             }
         })

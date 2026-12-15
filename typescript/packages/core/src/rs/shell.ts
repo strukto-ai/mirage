@@ -60,7 +60,10 @@ export interface Exports {
   mirage_rs_ram_index_get(handle: number, len: number): number
   mirage_rs_ram_index_stat(handle: number, len: number): number
   mirage_rs_ram_index_listing(handle: number, len: number): number
+  mirage_rs_ram_index_set_dir(handle: number, len: number): number
   mirage_rs_ram_index_list(handle: number, len: number): number
+  mirage_rs_ram_index_tree(handle: number, len: number): number
+  mirage_rs_ram_index_observe(handle: number, len: number): number
   mirage_rs_ram_index_rows(handle: number, len: number): number
 }
 
