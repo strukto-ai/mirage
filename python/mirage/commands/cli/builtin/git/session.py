@@ -191,6 +191,20 @@ async def opened(
         NotAWorkTreeError: no files are wired, or ``work_tree`` and there
             is none to enter.
     """
+    location, ambiguous = await prepared(ctx, fl, work_tree)
+    return await open_repo(require_vfs(ctx), location, ambiguous), location
+
+
+async def prepared(
+    ctx: Context, fl: FlagView, work_tree: bool = False
+) -> tuple[RepoLocation, list[str] | None]:
+    """Check the invocation before reading any objects or refs.
+
+    Args:
+        ctx (Context): the line's context.
+        fl (FlagView): repository-selection flags.
+        work_tree (bool): whether this verb needs a work tree.
+    """
     location = await located(ctx, fl)
     vfs = ctx.vfs
     assert vfs is not None
@@ -205,8 +219,7 @@ async def opened(
         "core.warnambiguousrefs",
         True,
     )
-    repo = await open_repo(vfs, location, AMBIGUOUS.get() if warn else None)
-    return repo, location
+    return location, AMBIGUOUS.get() if warn else None
 
 
 async def inside(ctx: Context, fl: FlagView) -> RepoLocation | None:

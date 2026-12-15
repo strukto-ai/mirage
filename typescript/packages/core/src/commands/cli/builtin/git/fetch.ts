@@ -174,11 +174,12 @@ async function receive(
   depth: number | null = null,
   held: readonly string[] = [],
 ): Promise<Repo> {
+  const missing: string[] = []
+  for (const want of new Set(wants))
+    if (depth !== null || !(await holds(repo, want))) missing.push(want)
+  if (!missing.length) return repo
   const refs = await resolvedRefs(repo)
   const tips = new Set([...refs.values(), ...held])
-  const missing: string[] = []
-  for (const want of new Set(wants)) if (!(await holds(repo, want))) missing.push(want)
-  if (!missing.length) return repo
   const fetched = await transport.fetchPack(
     missing,
     [...tips].sort(compareCodePoints),
@@ -187,7 +188,7 @@ async function receive(
     [...repo.shallow].sort(compareCodePoints),
   )
   await storePack(repo.vfs, repo.location.commondir, fetched.pack, ids)
-  await addShallow(repo, fetched.shallow)
+  await addShallow(repo, fetched.shallow, fetched.unshallow)
   return openRepo(repo.vfs, repo.location, repo.ambiguous)
 }
 
@@ -223,11 +224,12 @@ async function followedTags(
   adv: Advertisement,
   taken: ReadonlySet<string>,
 ): Promise<ReturnType<typeof wanted>[]> {
-  const local = await resolvedRefs(repo)
+  let local: Map<string, string> | undefined
   const follow: ReturnType<typeof wanted>[] = []
   for (const [name, oid] of adv.refs) {
-    if (!name.startsWith(TAG_PREFIX) || taken.has(name) || local.has(name) || !validRefName(name))
-      continue
+    if (!name.startsWith(TAG_PREFIX) || taken.has(name) || !validRefName(name)) continue
+    local ??= await resolvedRefs(repo)
+    if (local.has(name)) continue
     if (await holds(repo, adv.peeled.get(name) ?? oid)) follow.push(wanted(name, oid, name))
   }
   return follow
@@ -236,7 +238,8 @@ async function followedTags(
 /**
  * Bring in every wanted object, then the tags that follow them. Two rounds, as
  * git does: the refs first, then any annotated tag whose target is now here but
- * whose tag object is not.
+ * whose tag object is not. Following a tag must stop at its target, even at
+ * the new shallow boundary.
  */
 export async function fetchObjects(
   repo: Repo,
@@ -256,13 +259,16 @@ export async function fetchObjects(
   )
   if (!follow) return [current, [...wants]]
   const tags = await followedTags(current, adv, new Set(wants.map((want) => want.remote)))
-  if (tags.length)
+  // A lightweight tag's id is the very object followedTags found locally.
+  const annotated: string[] = []
+  for (const tag of tags) if (adv.peeled.has(tag.remote)) annotated.push(tag.oid)
+  if (annotated.length)
     current = await receive(
       current,
       transport,
-      tags.map((tag) => tag.oid),
+      annotated,
       ids,
-      depth,
+      null,
       wants.map((want) => want.oid),
     )
   return [current, [...wants, ...tags]]
@@ -396,6 +402,14 @@ function plan(
             ),
           )
       }
+      continue
+    }
+    // An exact object ID names the want directly. The server decides
+    // whether to serve an object outside its advertised tips.
+    if (typed.length && /^[0-9a-fA-F]{40}$/.test(spec.src)) {
+      out.push(
+        wanted(spec.src, spec.src.toLowerCase(), localName(spec.dst, spec.src), spec.force, true),
+      )
       continue
     }
     const [name] = refsNamed(adv.refs, spec.src)
@@ -554,13 +568,44 @@ export async function fetch(
     ctx.ids ?? SYSTEM_IDS,
     depth === null ? null : transportDepth(depth),
   )
+  // A non-commit reaches FETCH_HEAD but cannot update a branch. Other
+  // updates in the same fetch still run (git 2.54).
+  const blocked = new Map<ReturnType<typeof wanted>, ReturnType<typeof row>>()
+  let errors = notes
+  for (const want of wants) {
+    if (want.remote.toLowerCase() !== want.oid) continue
+    const type = await objectType(fetched, want.oid)
+    if (type === null) throw new GitError(`remote error: upload-pack: not our ref ${want.oid}`)
+    if (want.local?.startsWith(BRANCH_PREFIX) && type !== 'commit') {
+      errors += `error: cannot update ref '${want.local}': trying to write non-commit object ${want.oid} to branch '${want.local}'\n`
+      blocked.set(
+        want,
+        row(
+          '!',
+          '[new ref]',
+          want.remote,
+          prettify(want.local),
+          'unable to update local ref',
+          true,
+        ),
+      )
+    }
+  }
   const pruned = fl.asBool('prune') && !typed.length ? await prune(fetched, adv, configured) : []
   const reason = ['fetch', ...leafArgs(ctx.argv ?? [], 'fetch')].join(' ')
-  const [rows, rejected] = await updateRefs(fetched, taken, reason, !bare)
-  await writeFile(repo.vfs, location.gitdir.join(FETCH_HEAD), ENC.encode(fetchHead(url, taken)))
+  const updates = blocked.size ? taken.filter((want) => !blocked.has(want)) : taken
+  const [rows, rejected] = await updateRefs(fetched, updates, reason, !bare)
+  for (const [want, failure] of blocked) {
+    rows.push(failure)
+    updates.push({ ...want, merge: false })
+  }
+  await writeFile(repo.vfs, location.gitdir.join(FETCH_HEAD), ENC.encode(fetchHead(url, updates)))
   const shown = [...pruned, ...rows.filter((line) => line.code !== '=' || fl.asBool('verbose'))]
-  const err = notes + (fl.asBool('quiet') ? '' : summaryLines(url, shown, fetched.abbrev))
-  return [null, new IOResult({ exitCode: rejected ? 1 : 0, stderr: ENC.encode(err) })]
+  const err = errors + (fl.asBool('quiet') ? '' : summaryLines(url, shown, fetched.abbrev))
+  return [
+    null,
+    new IOResult({ exitCode: rejected || blocked.size ? 1 : 0, stderr: ENC.encode(err) }),
+  ]
 }
 
 /**

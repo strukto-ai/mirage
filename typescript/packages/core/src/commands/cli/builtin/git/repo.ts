@@ -27,7 +27,7 @@ import {
   type Packed,
   type Packs,
 } from './fs.ts'
-import { readNames, readOptional, readRange, writeFile } from './io.ts'
+import { readNames, readOptional, readRange, removeFile, writeFile } from './io.ts'
 import { entryName } from '../../../../utils/remnants.ts'
 
 import { toHex } from '../../../../utils/hex.ts'
@@ -279,9 +279,13 @@ export async function objectType(repo: Repo, oid: string): Promise<string | null
   }
 }
 
-/** List more commits in `.git/shallow`, one id a line, sorted; none writes nothing. */
-export async function addShallow(repo: Repo, oids: readonly string[]): Promise<void> {
-  if (!oids.length) return
+/** Apply the fetch's changes to `.git/shallow` together, one id a line. */
+export async function addShallow(
+  repo: Repo,
+  oids: readonly string[],
+  unshallow: readonly string[] = [],
+): Promise<void> {
+  if (!oids.length && !unshallow.length) return
   const path = repo.location.commondir.join(SHALLOW_FILE)
   const before = SHALLOW_WRITERS.get(path.virtual) ?? Promise.resolve()
   const update = before.then(async () => {
@@ -289,7 +293,10 @@ export async function addShallow(repo: Repo, oids: readonly string[]): Promise<v
       .decode((await readOptional(repo.vfs, path)) ?? new Uint8Array())
       .split(/\s+/)
       .filter(Boolean)
-    const lines = [...new Set([...held, ...oids])].sort(compareCodePoints)
+    const cuts = new Set([...held, ...oids])
+    for (const oid of unshallow) cuts.delete(oid)
+    if (!cuts.size) return removeFile(repo.vfs, path)
+    const lines = [...cuts].sort(compareCodePoints)
     await writeFile(
       repo.vfs,
       path,

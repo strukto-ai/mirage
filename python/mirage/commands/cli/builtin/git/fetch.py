@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import re
 from dataclasses import dataclass, replace
 
 from dulwich.config import ConfigFile
@@ -53,7 +54,7 @@ from mirage.commands.cli.builtin.git.refs import (
 )
 from mirage.commands.cli.builtin.git.repo import open_repo, read_config
 from mirage.commands.cli.builtin.git.revparse import refs_named
-from mirage.commands.cli.builtin.git.session import opened
+from mirage.commands.cli.builtin.git.session import prepared
 from mirage.commands.cli.builtin.git.transport import (
     Advertisement,
     HttpTransport,
@@ -243,18 +244,19 @@ async def _receive(
     """
     repo = await open_repo(vfs, location)
     store = repo.object_store
-    tips = {oid for oid in repo.refs.as_dict().values()} | {
-        oid.encode() for oid in held or []
-    }
     missing = [
         want
         for want in dict.fromkeys(wants)
-        if not await asyncio.to_thread(
+        if depth is not None
+        or not await asyncio.to_thread(
             store.__contains__, ObjectID(want.encode())
         )
     ]
     if not missing:
         return repo
+    tips = {oid for oid in repo.refs.as_dict().values()} | {
+        oid.encode() for oid in held or []
+    }
     haves = [tip.decode() for tip in sorted(tips)]
     fetched = await transport.fetch_pack(
         missing,
@@ -264,7 +266,9 @@ async def _receive(
         tuple(sorted(oid.decode() for oid in repo.get_shallow())),
     )
     await store_pack(vfs, location.commondir, fetched.pack, ids)
-    await add_shallow(vfs, location.commondir, fetched.shallow)
+    await add_shallow(
+        vfs, location.commondir, fetched.shallow, fetched.unshallow
+    )
     return await open_repo(vfs, location)
 
 
@@ -306,7 +310,7 @@ def followed_tags(
         adv (Advertisement): what the remote published.
         taken (set[str]): refs the fetch already takes.
     """
-    local = repo.refs.as_dict()
+    local = None
     store = repo.object_store
     follow = []
     for name, oid in adv.refs.items():
@@ -316,6 +320,8 @@ def followed_tags(
             or not valid_ref_name(name)
         ):
             continue
+        if local is None:
+            local = repo.refs.as_dict()
         if Ref(name.encode()) in local:
             continue
         if ObjectID(adv.peeled.get(name, oid).encode()) in store:
@@ -336,7 +342,8 @@ async def fetch_objects(
     """Bring in every wanted object, then the tags that follow them.
 
     Two rounds, as git does: the refs first, then any annotated tag
-    whose target is now here but whose tag object is not.
+    whose target is now here but whose tag object is not. Following a
+    tag must stop at its target, even at the new shallow boundary.
 
     Args:
         vfs (Files): the session's files.
@@ -357,15 +364,16 @@ async def fetch_objects(
     tags = await asyncio.to_thread(
         followed_tags, repo, adv, {want.remote for want in wanted}
     )
-    if tags:
+    # A lightweight tag's id is the very object followed_tags found locally.
+    annotated = [tag.oid for tag in tags if tag.remote in adv.peeled]
+    if annotated:
         repo = await _receive(
             vfs,
             location,
             transport,
-            [tag.oid for tag in tags],
+            annotated,
             ids,
-            depth,
-            [want.oid for want in wanted],
+            held=[want.oid for want in wanted],
         )
     return repo, wanted + tags
 
@@ -564,6 +572,19 @@ def _plan(
                         )
                     )
             continue
+        # An exact object ID names the want directly. The server decides
+        # whether to serve an object outside its advertised tips.
+        if typed and re.fullmatch(r"[0-9a-fA-F]{40}", spec.src):
+            wanted.append(
+                Wanted(
+                    spec.src,
+                    spec.src.lower(),
+                    _local_name(spec.dst, spec.src),
+                    spec.force,
+                    True,
+                )
+            )
+            continue
         found = next(iter(refs_named(adv.refs, spec.src)), None)
         if found is None:
             raise GitError(f"couldn't find remote ref {spec.src}")
@@ -687,7 +708,8 @@ async def fetch(
     depth = fl.as_str("depth")
     if depth is not None:
         check_depth(depth)
-    _, location = await opened(ctx, fl)
+    # _receive opens the object store and refs after the advertisement.
+    location, _ = await prepared(ctx, fl)
     vfs = require_vfs(ctx)
     cfg = await read_config(vfs, location)
     head = await read_head(vfs, location.gitdir)
@@ -754,13 +776,50 @@ async def fetch(
         ctx.ids,
         None if depth is None else transport_depth(depth),
     )
+    # A non-commit reaches FETCH_HEAD but cannot update a branch. Other
+    # updates in the same fetch still run (git 2.54).
+    blocked: dict[Wanted, Row] = {}
+    for want in wanted:
+        if want.remote.lower() != want.oid:
+            continue
+        try:
+            obj = await asyncio.to_thread(
+                repo.object_store.__getitem__, ObjectID(want.oid.encode())
+            )
+        except KeyError as exc:
+            raise GitError(
+                f"remote error: upload-pack: not our ref {want.oid}"
+            ) from exc
+        if (
+            want.local
+            and want.local.startswith(BRANCH_PREFIX)
+            and not isinstance(obj, Commit)
+        ):
+            notes += (
+                f"error: cannot update ref '{want.local}': trying to write "
+                f"non-commit object {want.oid} to branch '{want.local}'\n"
+            )
+            blocked[want] = Row(
+                "!",
+                "[new ref]",
+                want.remote,
+                prettify(want.local),
+                "unable to update local ref",
+                True,
+            )
     pruned = []
     if fl.as_bool("prune") and not typed:
         pruned = await _prune(vfs, repo, location, adv, configured)
     reason = " ".join(("fetch", *leaf_args(ctx.argv, "fetch")))
+    if blocked:
+        taken = [want for want in taken if want not in blocked]
     rows, rejected = await update_refs(
         vfs, repo, location, taken, reason, not bare
     )
+    if blocked:
+        rejected = True
+        rows.extend(blocked.values())
+        taken.extend(replace(want, merge=False) for want in blocked)
     await write_file(
         vfs, location.gitdir.join(FETCH_HEAD), fetch_head(url, taken)
     )

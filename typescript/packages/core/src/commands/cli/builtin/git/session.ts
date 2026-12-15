@@ -150,6 +150,12 @@ export async function located(ctx: Context, fl: FlagView): Promise<RepoLocation>
  *   work tree to enter, as git's `NEED_WORK_TREE` asks
  */
 export async function opened(ctx: Context, fl: FlagView, workTree = false): Promise<Repo> {
+  const { vfs, location, ambiguous } = await prepared(ctx, fl, workTree)
+  return openRepo(vfs, location, ambiguous)
+}
+
+/** Check the invocation before reading any objects or refs. */
+async function prepared(ctx: Context, fl: FlagView, workTree: boolean) {
   // The mount root is the session's files' `mountOf`, the same answer a
   // runtime's guest gets.
   const vfs = requireVfs(ctx)
@@ -166,5 +172,5 @@ export async function opened(ctx: Context, fl: FlagView, workTree = false): Prom
     true,
   )
   const lines = ctx.argv === undefined ? undefined : AMBIGUOUS.get(ctx.argv)
-  return openRepo(vfs, location, warn ? (lines ?? null) : null)
+  return { vfs, location, ambiguous: warn ? (lines ?? null) : null }
 }

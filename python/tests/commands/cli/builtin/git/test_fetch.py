@@ -30,6 +30,7 @@ from mirage.commands.cli.builtin.git.fetch import (
 )
 from mirage.types import MountMode
 from mirage.vfs.disk import DiskVFS
+from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 
 SCENARIO = Path(__file__).resolve().parents[6] / "integ/fixtures/git/remote.sh"
@@ -83,6 +84,34 @@ def test_the_summary_columns_widen_for_a_long_ref():
         " * [new branch]      a-very-long-branch-name -> o/x\n"
         "   1234567..89abcde  main                    -> o/main\n"
     )
+
+
+@pytest.mark.asyncio
+async def test_warm_fetch_reads_local_branches_once_and_follows_new_tags():
+    with Workspace({"/w/": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        ws.register_cli("git", GIT)
+        setup = await ws.shell(
+            "cd /w && git init -q -b main src && echo first > src/a && "
+            "git -C src add a && git -C src -c user.name=A "
+            "-c user.email=a@example.com commit -q -m first && "
+            "git clone -q --depth 1 file:///w/src dst"
+        )
+        assert setup.exit_code == 0, setup.stderr
+        for tag in (False, True):
+            if tag:
+                created = await ws.shell("git -C /w/src tag v1")
+                assert created.exit_code == 0, created.stderr
+            start = len(ws.vfs.records)
+            fetched = await ws.shell("git -C /w/dst fetch origin main")
+            assert fetched.exit_code == 0, fetched.stderr
+            reads = [
+                rec.path
+                for rec in list(ws.vfs.records)[start:]
+                if rec.op == "read"
+                and rec.path == "/w/dst/.git/refs/heads/main"
+            ]
+            assert len(reads) == 1
+        assert (await ws.shell("git -C /w/dst tag")).stdout == b"v1\n"
 
 
 @pytest.fixture(scope="module")

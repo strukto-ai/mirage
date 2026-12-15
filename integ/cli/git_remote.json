@@ -391,6 +391,62 @@
         "stdout": "265ec3a (grafted, HEAD) add delta\n* (no branch)\nfetch=1\n265ec3a (HEAD) add delta\n98b4ffe (tag: low) first commit\nlow\nNot currently on any branch.\n",
         "stderr": "Note: switching to '265ec3adb16a0c90ad09a180687677927b9d7b7f'.\n\nYou are in 'detached HEAD' state. You can look around, make experimental\nchanges and commit them, and you can discard any commits you make in this\nstate without impacting any branches by switching back to a branch.\n\nIf you want to create a new branch to retain commits you create, you may\ndo so (now or later) by using -c with the switch command. Example:\n\n  git switch -c <new-branch-name>\n\nOr undo this operation with:\n\n  git switch -\n\nTurn off this advice by setting config variable advice.detachedHead to false\n\nNote: switching to '265ec3adb16a0c90ad09a180687677927b9d7b7f'.\n\nYou are in 'detached HEAD' state. You can look around, make experimental\nchanges and commit them, and you can discard any commits you make in this\nstate without impacting any branches by switching back to a branch.\n\nIf you want to create a new branch to retain commits you create, you may\ndo so (now or later) by using -c with the switch command. Example:\n\n  git switch -c <new-branch-name>\n\nOr undo this operation with:\n\n  git switch -\n\nTurn off this advice by setting config variable advice.detachedHead to false\n\n"
       }
+    },
+    {
+      "id": "git_fetch_depth_changes_history_at_the_same_tip",
+      "seq": 568079,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "(cd /repo && git clone -q --depth 1 file:///repo c && cd c && git fetch -q --depth 2 origin && git rev-list --count HEAD && cat .git/shallow && git fetch -q --depth 5 origin && git rev-list --count HEAD && git rev-parse --is-shallow-repository && git fetch -q --depth 1 origin && git rev-list --count HEAD && git rev-parse --is-shallow-repository; status=$?; cd /repo && rm -rf c; exit $status)",
+      "expect": {
+        "exit": 0,
+        "stdout": "2\n225f39c50d27e015653a38d589474ce2880399e6\n4\nfalse\n1\ntrue\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_fetch_exact_shallow_commits_for_review",
+      "seq": 568097,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "(cd /repo && git init -q -b scratch c && cd c && git fetch -q --depth 1 --no-tags file:///repo +265ec3adb16a0c90ad09a180687677927b9d7b7f:refs/heads/base +8ef25423772bbfe671c8e285ae1d63991d59db19:refs/heads/review && git diff --name-only base review && git restore --source=review -- numbers.txt && cat numbers.txt && git fetch -q --depth 1 --no-tags file:///repo +225f39c50d27e015653a38d589474ce2880399e6:refs/heads/review && git rev-parse review && git rev-list --count review; status=$?; cd /repo && rm -rf c; exit $status)",
+      "expect": {
+        "exit": 0,
+        "stdout": "docs/readme.md\nnumbers.txt\none\ntwo\n225f39c50d27e015653a38d589474ce2880399e6\n1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_fetch_exact_blob_refuses_branch_update",
+      "seq": 568098,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "(cd /repo && git init -q -b scratch c && cd c && git fetch -q --depth 1 --no-tags file:///repo +814f4a422927b82f5f8a43f8fab6d3839e3983f2:refs/heads/review; status=$?; cat .git/FETCH_HEAD; test -e .git/refs/heads/review || echo absent; cd /repo && rm -rf c; exit $status)",
+      "expect": {
+        "exit": 1,
+        "stdout": "814f4a422927b82f5f8a43f8fab6d3839e3983f2\tnot-for-merge\t'814f4a422927b82f5f8a43f8fab6d3839e3983f2' of file:///repo\nabsent\n",
+        "stderr": "error: cannot update ref 'refs/heads/review': trying to write non-commit object 814f4a422927b82f5f8a43f8fab6d3839e3983f2 to branch 'refs/heads/review'\n"
+      }
+    },
+    {
+      "id": "git_fetch_exact_tree_includes_nested_blobs",
+      "seq": 568099,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "(cd /repo && tree=$(git rev-parse HEAD^{tree}) && nested=$(git rev-parse HEAD:docs/readme.md) && git init -q -b scratch c && cd c && git fetch -q --no-tags file:///repo $tree && git cat-file -p $nested; status=$?; cd /repo && rm -rf c; exit $status)",
+      "expect": {
+        "exit": 0,
+        "stdout": "notes\n",
+        "stderr": ""
+      }
     }
   ]
 }
