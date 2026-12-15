@@ -386,7 +386,6 @@ class LineRegex:
     ) -> None:
         self.utf8 = utf8
         self.ignore_case = ignore_case
-        self.unicode_folds = ignore_case and utf8
         self._streams = _StreamPool(
             {
                 "mode": "lines",

@@ -23,6 +23,7 @@ from typing import Literal
 import pytest
 
 from mirage.errors.fs import enoent
+from mirage.rs.stream import OpenStream
 from mirage.types import FileEntry, FileStat, FileType, Limit, PathSpec
 from mirage.utils.key_prefix import mounted_path, normalize
 from mirage.vfs.base import BaseVFS
@@ -262,6 +263,27 @@ async def _shell(vfs: SQLiteVFS, command: str) -> tuple[str, str, int]:
             await workspace.close()
 
 
+@pytest.mark.parametrize("name", ["grep", "rg"])
+@pytest.mark.parametrize("fail", [False, True])
+async def test_index_lookup_and_matching_share_one_engine(
+    name: str, fail: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened: list[OpenStream] = []
+    initialize = OpenStream.__init__
+
+    def track(stream, kind, config):
+        initialize(stream, kind, config)
+        if kind == name:
+            opened.append(stream)
+
+    monkeypatch.setattr(OpenStream, "__init__", track)
+    db = IndexedSQLiteVFS(fail=fail)
+    _, _, code = await _shell(db, CASES[name])
+    assert (code != 0) == fail
+    assert len(db.searches) == 1
+    assert len(opened) == 1 and not opened[0].live
+
+
 @pytest.mark.parametrize("name", list(CASES))
 async def test_grouped_search_matches_the_shell_with_one_select(
     name: str,
@@ -419,6 +441,15 @@ async def test_declined_search_keeps_unicode_matches(
     assert db.searches == [("/db", (term,), True, False)]
     assert db.legacy == [hint]
     assert db.reads == reads
+
+
+async def test_grep_keeps_unicode_hints_off_the_legacy_index() -> None:
+    db = IndexedSQLiteVFS(decline=True)
+    result = await _shell(db, "LC_ALL=C.UTF-8 grep -ril kit /db")
+    assert result == ("/db/other\n", "", 0)
+    assert db.searches == [("/db", ("kit",), True, False)]
+    assert not db.legacy
+    assert db.reads == ["a", "child/b", "other"]
 
 
 async def test_search_bounds_candidate_metadata_across_scopes() -> None:

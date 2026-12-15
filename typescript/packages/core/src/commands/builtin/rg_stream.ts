@@ -8,17 +8,8 @@ import { openStream, openStreamSync } from '../../rs/stream.ts'
 import { encodeText } from '../../shell/bytes.ts'
 import type { JsonValue } from '../../types.ts'
 import { UsageError } from '../errors.ts'
-import { isLiteralPattern } from './grep_pushdown.ts'
 import { foldsCase, type RgFlags, type Tally, type Totals } from './rg_search.ts'
 
-const COMPILED = z.object({
-  terms: z
-    .object({ texts: z.array(z.string()), whole_word: z.boolean(), ignore_case: z.boolean() })
-    .nullable(),
-  pcre: z.boolean(),
-})
-export type SearchHints = NonNullable<z.infer<typeof COMPILED>['terms']>
-export type Compiled = z.infer<typeof COMPILED>
 const TALLY = z.object({
   selected: z.boolean(),
   binary: z.boolean(),
@@ -50,8 +41,6 @@ export function streamConfig(
   pattern: string,
   neverMatch: boolean,
   f: RgFlags,
-  regexSizeLimit: number | null = null,
-  dfaSizeLimit: number | null = null,
 ): Record<string, JsonValue> {
   // PCRE2 folds as -S reads the pattern here, which the default engine works
   // out itself; --engine auto hands it the same answer.
@@ -61,8 +50,8 @@ export function streamConfig(
     never_match: neverMatch,
     engine: f.engine,
     ban_nul: !(f.text || f.nullData),
-    regex_size_limit: regexSizeLimit,
-    dfa_size_limit: dfaSizeLimit,
+    regex_size_limit: f.regexSizeLimit ?? null,
+    dfa_size_limit: f.dfaSizeLimit ?? null,
     ignore_case: pcre ? foldsCase(pattern, f.fixedString, f) : f.ignoreCase,
     smart_case: f.smartCase && !pcre,
     whole_word: f.wholeWord,
@@ -104,13 +93,7 @@ export function streamConfig(
   }
 }
 
-export async function openRg(
-  pattern: string,
-  neverMatch: boolean,
-  f: RgFlags,
-  regexSizeLimit: number | null = null,
-  dfaSizeLimit: number | null = null,
-): Promise<RgProgram> {
+export async function openRg(pattern: string, neverMatch: boolean, f: RgFlags): Promise<RgProgram> {
   try {
     new TextDecoder('utf-8', { fatal: true }).decode(encodeText(pattern))
   } catch (error) {
@@ -118,9 +101,7 @@ export async function openRg(
     throw error
   }
   try {
-    return new RgProgram(
-      await openStream('rg', streamConfig(pattern, neverMatch, f, regexSizeLimit, dfaSizeLimit)),
-    )
+    return new RgProgram(await openStream('rg', streamConfig(pattern, neverMatch, f)))
   } catch (error) {
     if (error instanceof StreamRefusal) throw new UsageError(`rg: ${error.message}`)
     throw error
@@ -281,29 +262,4 @@ export async function formatTotals(
   } finally {
     stream.close()
   }
-}
-
-export function compiledTerms(program: RgProgram): Compiled {
-  return COMPILED.parse(JSON.parse(DEC.decode(program.stream.metadata())))
-}
-
-/**
- * Keep literal alternatives intact before case expansion shortens them.
- * Only the grouped hook promises complete Unicode case folding. For a
- * regex with any nonliteral branch, use the engine's conservative hints.
- */
-export function groupedLiterals(pattern: string, f: RgFlags): SearchHints | null {
-  const joined = f.fixedString ? pattern : pattern.replaceAll('|', '\n')
-  const texts = [...new Set(joined.split('\n'))]
-  const wholeWord = f.wholeWord || f.lineRegexp
-  if (
-    texts.some(
-      (text) =>
-        !text ||
-        (!wholeWord && encodeText(text).length < 3) ||
-        !isLiteralPattern(text, f.fixedString),
-    )
-  )
-    return null
-  return { texts, whole_word: wholeWord, ignore_case: foldsCase(pattern, f.fixedString, f) }
 }

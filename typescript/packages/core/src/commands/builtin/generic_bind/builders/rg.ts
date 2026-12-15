@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { searchInputs } from '../search.ts'
+import { searchBinding } from '../search.ts'
 
 import { facts, rgGeneric } from '../../generic/rg.ts'
 import type { CommandFn } from '../../../config.ts'
@@ -22,17 +22,14 @@ import { commandFiles, resolveOrEmpty } from '../files.ts'
 const rg: CommandFn = async (_accessor, paths, texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
-  const search = await searchInputs(files, 'rg', resolved, texts, ctx)
-  const [readdir, stat] = search.walk(false)
   return rgGeneric(
     resolved,
     texts,
     ctx,
-    stat,
-    readdir,
-    search.read,
-    search.walk(files.answers('read_tree')),
-    search.refusedOperands,
+    files.stat,
+    files.readdir,
+    files.read,
+    searchBinding(files, resolved, ctx),
   )
 }
 

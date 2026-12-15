@@ -5,7 +5,6 @@ from typing import Literal
 
 from pydantic import TypeAdapter
 
-from mirage.commands.builtin.grep_pushdown import is_literal_pattern
 from mirage.commands.builtin.rg_search import (
     RgFlags,
     Tally,
@@ -20,21 +19,6 @@ from mirage.rs.stream import OpenStream, open_stream
 from mirage.shell.bytes import encode_text
 from mirage.types import JsonValue
 
-
-@dataclass(frozen=True, slots=True)
-class SearchHints:
-    texts: list[str]
-    whole_word: bool
-    ignore_case: bool
-
-
-@dataclass(frozen=True, slots=True)
-class Compiled:
-    terms: SearchHints | None
-    pcre: bool
-
-
-COMPILED = TypeAdapter(Compiled)
 TALLY = TypeAdapter(Tally)
 BLOCK_BYTES = 64 * 1024
 OUTPUT_BYTES = 64 * 1024
@@ -53,8 +37,6 @@ def stream_config(
     pattern: str,
     never_match: bool,
     f: RgFlags,
-    regex_size_limit: int | None = None,
-    dfa_size_limit: int | None = None,
 ) -> dict[str, JsonValue]:
     # PCRE2 folds as -S reads the pattern here, which the default engine
     # works out itself; --engine auto hands it the same answer.
@@ -102,8 +84,8 @@ def stream_config(
         pattern=pattern,
         never_match=never_match,
         ban_nul=not (f.text or f.null_data),
-        regex_size_limit=regex_size_limit,
-        dfa_size_limit=dfa_size_limit,
+        regex_size_limit=f.regex_size_limit,
+        dfa_size_limit=f.dfa_size_limit,
         replace=None if f.replace is None else latin1(f.replace),
         context_separator=(
             None
@@ -120,8 +102,6 @@ def open_rg(
     pattern: str,
     never_match: bool,
     f: RgFlags,
-    regex_size_limit: int | None = None,
-    dfa_size_limit: int | None = None,
 ) -> RgProgram:
     try:
         pattern.encode("utf-8")
@@ -129,12 +109,7 @@ def open_rg(
         raise UsageError("rg: pattern given is not valid UTF-8") from exc
     try:
         return RgProgram(
-            open_stream(
-                "rg",
-                stream_config(
-                    pattern, never_match, f, regex_size_limit, dfa_size_limit
-                ),
-            )
+            open_stream("rg", stream_config(pattern, never_match, f))
         )
     except StreamRefusal as exc:
         raise UsageError(f"rg: {exc.message}") from exc
@@ -298,33 +273,4 @@ def format_totals(
         json.dumps(
             {"kind": kind, "totals": totals_config(totals), "total": total}
         ).encode()
-    )
-
-
-def compiled_terms(program: RgProgram) -> Compiled:
-    return COMPILED.validate_json(program.stream.metadata())
-
-
-def grouped_literals(pattern: str, f: RgFlags) -> SearchHints | None:
-    """Keep literal alternatives intact before case expansion shortens them.
-
-    Only the grouped hook promises complete Unicode case folding. For a
-    regex with any nonliteral branch, use the engine's conservative hints.
-
-    Args:
-        pattern (str): the newline-joined rg patterns.
-        f (RgFlags): parsed rg flags.
-    """
-    joined = pattern if f.fixed_string else pattern.replace("|", "\n")
-    texts = list(dict.fromkeys(joined.split("\n")))
-    whole_word = f.whole_word or f.line_regexp
-    if any(
-        not text
-        or (not whole_word and len(encode_text(text)) < 3)
-        or not is_literal_pattern(text, f.fixed_string)
-        for text in texts
-    ):
-        return None
-    return SearchHints(
-        texts, whole_word, folds_case(pattern, f.fixed_string, f)
     )

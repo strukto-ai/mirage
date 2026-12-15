@@ -17,7 +17,6 @@ import { memoryRoom } from '../../../io/memory.ts'
 import { closeQuietly, ensureStream } from '../../../io/stream.ts'
 import type { ByteSource } from '../../../io/types.ts'
 import { YieldBudget } from '../../../io/yield_budget.ts'
-import { byteView, utf8Locale } from '../../../shell/bytes.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { bomOf } from '../../../utils/encoding.ts'
 import { BINARY_EXTENSIONS, getExtension } from '../../../utils/filetype.ts'
@@ -35,24 +34,18 @@ import type { Context, WalkCharge } from '../../config.ts'
 import { WalkLimitError } from '../../../errors/types.ts'
 import type { LinkView, MountView } from '../../../view/types.ts'
 import { readerOf } from '../../../workspace/files.ts'
-import { specOf } from '../../spec/builtins.ts'
-import { FlagView } from '../../spec/flag_view.ts'
 
 import { OPERAND_CONCURRENCY } from '../constants.ts'
-import { parseFlags as parseGrepFlags } from '../generic/grep.ts'
 import type { GrepFlags } from '../grep_binary.ts'
 import { UsageError } from '../../errors.ts'
-import { isImplicitCwd, parseFlags as parseRgFlags, type RgFlags } from '../generic/rg.ts'
-import { searchTerms } from '../grep_pushdown.ts'
-import { foldsCase } from '../rg_search.ts'
-import {
-  compiledTerms,
-  groupedLiterals,
-  openRg,
-  type Compiled,
-  type SearchHints,
-} from '../rg_stream.ts'
-import { compilePattern, patternArg } from '../grep_pattern.ts'
+import { isImplicitCwd, type RgFlags } from '../generic/rg.ts'
+import type {
+  CompiledHints,
+  SearchHints,
+  SearchInputs,
+  SearchBinding,
+  SearchLookup,
+} from '../grep_pushdown.ts'
 import type { SearchTerms } from '../types.ts'
 import {
   crossesMounts,
@@ -62,50 +55,33 @@ import {
   mountView,
   ownOutput,
 } from '../utils/links.ts'
-import { treeWalk, type WalkCall } from '../utils/tree.ts'
+import { treeWalk } from '../utils/tree.ts'
 import { dispatchedCall, type CommandFiles } from './files.ts'
 import { getLogger } from '../../../utils/log.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic_bind.search')
 
-/**
- * Return grep's candidate terms when they cover every possible match.
- * Pending -f paths prevent pruning. Once loaded, the patterns join -e
- * and an empty path list preserves the zero-pattern case.
- * Throws the refusal grep itself would print for a bad pattern.
- */
-export function grepTerms(
+/** Only the grouped lookup can use stronger literals. Keep the conservative
+ * query for any scopes it declines. */
+function queries(
+  hints: CompiledHints,
+  grouped: boolean,
+  options: Pick<SearchTerms, 'lineOutput' | 'readsBinary'>,
+): [SearchTerms | null, SearchTerms | null] {
+  const query = (hint: SearchHints | null): SearchTerms | null =>
+    hint === null
+      ? null
+      : { texts: hint.texts, wholeWord: hint.whole_word, ignoreCase: hint.ignore_case, ...options }
+  const legacy = query(hints.legacy)
+  return [grouped && hints.grouped !== null ? query(hints.grouped) : legacy, legacy]
+}
+
+function grepTerms(
   f: GrepFlags,
-  fl: FlagView,
-  texts: string[],
-  utf8: boolean,
-): SearchTerms | null {
-  const pattern = patternArg(texts, fl)
-  if (f.invert) return null
-  if (pattern === null || fl.asPaths('file').length > 0) return null
-  const matcher = compilePattern(
-    byteView(pattern, utf8),
-    f.ignoreCase,
-    f.fixedString,
-    f.wholeWord,
-    f.syntax,
-    utf8,
-    f.lineRegexp,
-  )
-  const found = searchTerms(
-    pattern,
-    matcher.needles,
-    matcher.unicodeFolds,
-    f.fixedString,
-    f.wholeWord,
-    f.lineRegexp,
-    f.ignoreCase,
-  )
-  if (found === null) return null
-  return {
-    texts: found[0],
-    wholeWord: found[1],
-    ignoreCase: f.ignoreCase,
+  hints: CompiledHints,
+  grouped: boolean,
+): [SearchTerms | null, SearchTerms | null] {
+  return queries(hints, grouped, {
     lineOutput: !(
       f.lineNumbers ||
       f.byteOffsets ||
@@ -114,85 +90,28 @@ export function grepTerms(
       f.nullData === true
     ),
     readsBinary: f.filters.text,
-  }
+  })
 }
 
-/**
- * The grouped and legacy queries for rg. Both are null when it must read every file:
- * -v or --passthru, a listing of files that do not match
- * (--files-without-match, -c or --count-matches with --include-zero, without
- * -q; --stats, --json), -L, -z, --pre, -E naming an encoding, unresolved -f, or no plain
- * text every match holds. `f` is the line's flags, parsed. Throws the refusal
- * rg itself would print for a bad pattern. Mirrors Python's `rg_terms`.
- */
-export async function rgTerms(
+function rgTerms(
   f: RgFlags,
-  fl: FlagView,
-  texts: string[],
+  hints: CompiledHints,
   grouped: boolean,
-): Promise<[SearchTerms | null, SearchTerms | null]> {
-  const pattern = patternArg(texts, fl)
-  if (f.invert || f.passthru) return [null, null]
-  if (!f.quiet && (f.filesWithoutMatch || (f.includeZero && (f.countOnly || f.countMatches)))) {
-    return [null, null]
-  }
-  if (f.stats === true || f.json === true) return [null, null]
-  if (f.follow) return [null, null]
-  if (
-    f.searchZip === true ||
-    (f.pre ?? null) !== null ||
-    !['auto', 'none'].includes(f.encoding ?? 'auto')
-  ) {
-    return [null, null]
-  }
-  if (pattern === null || fl.asPaths('file').length > 0) return [null, null]
-  const program = await openRg(pattern, false, f)
-  let compiled: Compiled
-  try {
-    compiled = compiledTerms(program)
-  } finally {
-    program.stream.close()
-  }
-  let hints = compiled.terms
-  if (compiled.pcre) {
-    const ignoreCase = foldsCase(pattern, f.fixedString, f)
-    const found = searchTerms(
-      pattern,
-      hints === null ? null : hints.texts,
-      ignoreCase && f.unicode,
-      f.fixedString,
-      f.wholeWord,
-      f.lineRegexp,
-      ignoreCase,
-    )
-    hints =
-      found === null ? null : { texts: found[0], whole_word: found[1], ignore_case: ignoreCase }
-  }
-
-  const query = (terms: SearchHints | null): SearchTerms | null => {
-    if (terms === null || terms.texts.some((term) => term.includes('\n'))) return null
-    return {
-      texts: terms.texts,
-      // --no-unicode -w can match inside a Unicode word (NEEDLEſ).
-      wholeWord: terms.whole_word && (f.unicode || f.lineRegexp),
-      ignoreCase: terms.ignore_case,
-      lineOutput: !(
-        f.lineNumbers ||
-        f.byteOffsets ||
-        f.column ||
-        f.vimgrep ||
-        f.contextAfter > 0 ||
-        f.contextBefore > 0 ||
-        f.stopOnNonmatch ||
-        f.nullData ||
-        f.multiline === true
-      ),
-      readsBinary: f.text || f.nullData || f.binary,
-    }
-  }
-  const legacy = query(hints)
-  const full = grouped ? query(groupedLiterals(pattern, f)) : null
-  return [full ?? legacy, legacy]
+): [SearchTerms | null, SearchTerms | null] {
+  return queries(hints, grouped, {
+    lineOutput: !(
+      f.lineNumbers ||
+      f.byteOffsets ||
+      f.column ||
+      f.vimgrep ||
+      f.contextAfter > 0 ||
+      f.contextBefore > 0 ||
+      f.stopOnNonmatch ||
+      f.nullData ||
+      f.multiline === true
+    ),
+    readsBinary: f.text || f.nullData || f.binary,
+  })
 }
 
 /**
@@ -445,17 +364,11 @@ async function legacyTree(
   files: CommandFiles,
   root: PathSpec,
   flags: GrepFlags,
-  fl: FlagView,
-  texts: string[],
+  fixedPattern: string | null,
   terms: SearchTerms | null,
   links: LinkView | undefined,
 ): Promise<Map<string, string[]> | null> {
-  const text =
-    flags.fixedString && !flags.ignoreCase
-      ? patternArg(texts, fl)
-      : terms?.texts.length === 1
-        ? terms.texts[0]
-        : null
+  const text = fixedPattern ?? (terms?.texts.length === 1 ? terms.texts[0] : null)
   if (!text || text.includes('\n')) return null
   const hits = await files.filesContaining(root, text, {
     wholeWord: false,
@@ -621,31 +534,24 @@ export async function ruledOut(
   }
 }
 
-/** The ordinary file inputs with any answers the mount's search can supply. */
-class SearchInputs {
-  constructor(
-    private readonly files: CommandFiles,
-    readonly read: ReadStreamFn,
-    private readonly retainedStat?: (path: PathSpec) => Promise<FileStat | null>,
-    private readonly listing?: (path: PathSpec) => string[] | null,
-    readonly refusedOperands: ReadonlySet<string> = new Set(),
-  ) {}
+function searchLookup(files: CommandFiles, ctx: Context): SearchLookup {
+  if (files.answers('search_files')) return 'grouped'
+  if (files.answers('files_containing') || files.answers('lines_containing') || crossesMounts(ctx))
+    return 'legacy'
+  return 'none'
+}
 
-  walk(whole: boolean, subtreeLimit?: number): [WalkCall<string[]>, WalkCall<FileStat>] {
-    const [readdir, stat] = treeWalk<string[], FileStat>(
-      this.files.readTree,
-      this.files.readdir,
-      this.files.stat,
-      whole,
-      this.files.signal,
-      subtreeLimit,
-      this.listing,
-    )
-    const { retainedStat } = this
-    return [
-      readdir,
-      retainedStat === undefined ? stat : async (path) => (await retainedStat(path)) ?? stat(path),
-    ]
+export function searchBinding(
+  files: CommandFiles,
+  paths: PathSpec[],
+  ctx: Context,
+): SearchBinding | undefined {
+  if (paths.length === 0) return undefined
+  const lookup = searchLookup(files, ctx)
+  return {
+    lookup,
+    inputs: (flags, hints, fixedPattern) =>
+      searchInputs(files, paths, ctx, lookup, flags, hints, fixedPattern),
   }
 }
 
@@ -656,28 +562,47 @@ class SearchInputs {
  * Otherwise the normal walk still visits directories and applies its filters.
  * A declined grouped query leaves the scope to the existing search hooks.
  */
-export async function searchInputs(
+async function searchInputs(
   files: CommandFiles,
-  name: 'grep' | 'rg',
   paths: PathSpec[],
-  texts: string[],
   ctx: Context,
+  lookup: SearchLookup,
+  f: GrepFlags | RgFlags,
+  hints: CompiledHints | null,
+  fixedPattern: string | null,
 ): Promise<SearchInputs> {
-  const fl = new FlagView(ctx.flags, name === 'rg' ? specOf('rg') : specOf('grep'))
-  const [first] = paths
-  if (first === undefined || (name === 'rg' && (fl.asBool('files') || fl.asBool('type_list')))) {
-    return new SearchInputs(files, files.read)
-  }
-  let grep: GrepFlags | null = null
-  if (name === 'grep') {
-    try {
-      grep = parseGrepFlags(fl)
-    } catch (err) {
-      if (!(err instanceof UsageError)) throw err
-      logger.debug?.(`grep search left to the scan: ${err.message}`)
-      return new SearchInputs(files, files.read)
+  const grep = 'recursive' in f ? f : null
+  const rg = 'listFiles' in f ? f : null
+  const whole = rg?.maxDepth == null && files.answers('read_tree')
+  const room = grep === null ? null : memoryRoom()
+  const subtreeLimit =
+    room !== null && room <= 32 * 1024 * 1024
+      ? Math.max(1, Math.min(1024, Math.floor(room / 4096)))
+      : undefined
+  function inputs(
+    read: ReadStreamFn,
+    retained?: (path: PathSpec) => Promise<FileStat | null>,
+    listingFor?: (path: PathSpec) => string[] | null,
+    refused: ReadonlySet<string> = new Set(),
+  ): SearchInputs {
+    const [readdir, stat] = treeWalk<string[], FileStat>(
+      files.readTree,
+      files.readdir,
+      files.stat,
+      whole,
+      files.signal,
+      subtreeLimit,
+      listingFor,
+    )
+    return {
+      read,
+      readdir,
+      stat: retained === undefined ? stat : async (path) => (await retained(path)) ?? stat(path),
+      refusedOperands: refused,
     }
   }
+  const [first] = paths
+  if (first === undefined || rg?.listFiles === true) return inputs(files.read)
   const walked = grep === null || grep.recursive
   const mounts = mountsOf(ctx)
   const links = linksOf(ctx)
@@ -688,31 +613,20 @@ export async function searchInputs(
     grep?.dereference === true ? links : undefined,
     ctx.chargeWalkRead,
   )
-  const grouped = files.answers('search_files')
+  const grouped = lookup === 'grouped'
   const legacy = files.answers('files_containing')
   const narrows = legacy || crossesMounts(ctx)
   const lines = files.answers('lines_containing')
-  if (!grouped && !narrows && !lines) return new SearchInputs(files, stream)
-  let terms: SearchTerms | null
-  let fallback: SearchTerms | null
-  let rg: RgFlags | null = null
-  try {
-    if (grep !== null) {
-      terms = grepTerms(grep, fl, texts, utf8Locale(ctx.env))
-      fallback = terms
-    } else {
-      rg = parseRgFlags(fl)
-      ;[terms, fallback] = await rgTerms(rg, fl, texts, grouped)
-    }
-  } catch (err) {
-    if (!(err instanceof Error)) throw err
-    logger.debug?.(`${name} search left to the scan: ${err.message}`)
-    return new SearchInputs(files, stream)
-  }
-  const grepTree = grep !== null && pruneGrep(grep) && fl.asPaths('file').length === 0
-  const fixedTree = legacy && grepTree && grep !== null && grep.fixedString && !grep.ignoreCase
+  const [terms, fallback] =
+    hints === null
+      ? [null, null]
+      : 'listFiles' in f
+        ? rgTerms(f, hints, grouped)
+        : grepTerms(f, hints, grouped)
+  const grepTree = grep !== null && pruneGrep(grep)
+  const fixedTree = legacy && grepTree && fixedPattern !== null
   const indexOnly = grouped && walked ? indexOnlyOperands(paths, mounts) : new Set<string>()
-  if (terms === null && !fixedTree && indexOnly.size === 0) return new SearchInputs(files, stream)
+  if (terms === null && !fixedTree && indexOnly.size === 0) return inputs(stream)
   // Without a query the operand walk can classify directories itself.
   const probeDirs = terms !== null || fixedTree || paths.length === 1
   const dirs = probeDirs && walked && (grouped || narrows) ? await directories(files, paths) : []
@@ -735,7 +649,7 @@ export async function searchInputs(
     legacy &&
     grep !== null &&
     grepTree
-      ? await legacyTree(files, root, grep, fl, texts, terms, links)
+      ? await legacyTree(files, root, grep, fixedPattern, fallback, links)
       : null
 
   if (
@@ -744,7 +658,7 @@ export async function searchInputs(
     treeBatch === undefined &&
     legacyListing === null
   )
-    throw new UsageError(`${name}: ${new WalkLimitError(root, 0).message}`)
+    throw new UsageError(`${grep === null ? 'rg' : 'grep'}: ${new WalkLimitError(root, 0).message}`)
 
   const dirNames = new Set(dirs.map((dir) => dir.virtual))
   const named = new Set(paths.map((p) => p.virtual).filter((v) => !dirNames.has(v)))
@@ -796,12 +710,12 @@ export async function searchInputs(
   }
   const pruned = legacyListing !== null || treeBatches.size > 0 ? listing : undefined
   if (terms === null || legacyListing !== null)
-    return new SearchInputs(files, stream, undefined, pruned, refusedOperands)
+    return inputs(stream, undefined, pruned, refusedOperands)
 
   const asked = terms
   const dropsMark = rg !== null && rg.encoding !== 'none'
   if (batches.size === 0 && misses === null && !lines)
-    return new SearchInputs(files, stream, undefined, undefined, refusedOperands)
+    return inputs(stream, undefined, undefined, refusedOperands)
 
   const covered = mounts?.searchable(dirs[0]?.virtual ?? first.virtual) ?? null
   const home = mountRoot(ctx)
@@ -848,8 +762,7 @@ export async function searchInputs(
     charge(path, false)
     return candidateLines(files, path, fallback, dropsMark)
   }
-  return new SearchInputs(
-    files,
+  return inputs(
     candidateReads(stream, narrowed),
     batches.size === 0 ? undefined : retainedStat,
     pruned,
