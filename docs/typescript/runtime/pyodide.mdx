@@ -156,8 +156,6 @@ loads from the CDN.
   That needs `SharedArrayBuffer`. Without it, a workspace command's worker is
   stopped instead, and a standalone run on the main thread blocks the event
   loop until it ends.
-- A workspace program that catches the interrupt and goes on has its worker
-  stopped shortly after.
 
 ## Sockets
 
