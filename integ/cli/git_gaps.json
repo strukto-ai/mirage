@@ -1527,7 +1527,7 @@
         "git-disk",
         "git-ram"
       ],
-      "command": "git -C /repo log --since= --format=%s | wc -l; test \"$(git -C /repo log --until= --format=%H)\" = \"$(git -C /repo log --format=%H)\" && echo same",
+      "command": "git -C /repo log --since= --format=%s refs/heads/topic | wc -l; test \"$(git -C /repo log --until= --format=%H refs/heads/topic)\" = \"$(git -C /repo log --format=%H refs/heads/topic)\" && echo same",
       "expect": {
         "exit": 0,
         "stdout": "0\nsame\n",
@@ -1541,7 +1541,7 @@
         "git-disk",
         "git-ram"
       ],
-      "command": "git -C /repo log --since=2000-01-01 --after= --format=%s | wc -l; test \"$(git -C /repo log --after= --since=2000-01-01 --format=%H)\" = \"$(git -C /repo log --format=%H)\" && echo same",
+      "command": "git -C /repo log --since=2000-01-01 --after= --format=%s refs/heads/topic | wc -l; test \"$(git -C /repo log --after= --since=2000-01-01 --format=%H refs/heads/topic)\" = \"$(git -C /repo log --format=%H refs/heads/topic)\" && echo same",
       "expect": {
         "exit": 0,
         "stdout": "0\nsame\n",
