@@ -21,7 +21,7 @@ import pytest
 
 from mirage.cache.flight import StreamFlight
 from mirage.io.cooperative import CHUNK_SIZE
-from mirage.io.spool import MEMORY_LIMIT
+from mirage.io.spool import MEMORY_LIMIT, ByteSpool
 
 
 class _Source:
@@ -99,6 +99,62 @@ async def test_past_the_budget_it_takes_no_reader_and_keeps_nothing() -> None:
     assert kept == []
     assert left
     assert not flight.joinable
+
+
+@pytest.mark.asyncio
+async def test_replay_retires_segments_while_both_readers_advance() -> None:
+    size = MEMORY_LIMIT + 1
+    chunks = [bytes([c]) * size for c in b"abcdef"]
+    source = _Source(*chunks)
+    flight, _, _ = _flight(source, budget=0)
+    fast, slow = flight.reader(), flight.reader()
+    received = bytearray()
+    for i, chunk in enumerate(chunks):
+        retired = flight._replay[0][1] if i >= 3 else None
+        source.gates[i].set()
+        assert await anext(fast) == chunk
+        if retired is not None:
+            assert retired.closed and not source.closed
+        assert sum(s.size for _, s in flight._replay) <= 2 * size
+        while len(received) < (i - 1) * size:
+            received.extend(await anext(slow))
+    assert await _drain(fast) == b""
+    received.extend(await _drain(slow))
+    assert received == b"".join(chunks)
+
+
+@pytest.mark.asyncio
+async def test_last_reader_cancellation_does_not_wait_for_replay_write(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started, resume = asyncio.Event(), asyncio.Event()
+    append = ByteSpool.append
+
+    async def blocked(spool: ByteSpool, data: bytes) -> None:
+        started.set()
+        await resume.wait()
+        await append(spool, data)
+
+    monkeypatch.setattr(ByteSpool, "append", blocked)
+    source = _Source(b"a" * (MEMORY_LIMIT + 1), b"b")
+    flight, _, _ = _flight(source, budget=0)
+    fast, slow = flight.reader(), flight.reader()
+    for gate in source.gates:
+        gate.set()
+    await anext(fast)
+    read = asyncio.create_task(anext(fast))
+    await started.wait()
+    spool = flight._replay[0][1]
+    await slow.aclose()
+    read.cancel()
+    try:
+        done, _ = await asyncio.wait([read], timeout=2)
+        assert read in done and read.cancelled()
+        assert not spool.closed
+    finally:
+        resume.set()
+        await asyncio.wait([flight._pump, read])
+    assert source.closed and spool.closed
 
 
 @pytest.mark.asyncio

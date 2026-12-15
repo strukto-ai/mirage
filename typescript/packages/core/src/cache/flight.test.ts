@@ -14,36 +14,39 @@
 
 import { describe, expect, it } from 'vitest'
 import { CHUNK_SIZE } from '../io/cooperative.ts'
+import { MemoryExhausted } from '../io/errors.ts'
+import { MemoryBudget, runWithMemory } from '../io/memory.ts'
 import { MEMORY_LIMIT, setSpoolFactory } from '../io/spool.ts'
 import { StreamFlight } from './flight.ts'
 
 const enc = (text: string): Uint8Array => new TextEncoder().encode(text)
 const dec = (bytes: Uint8Array): string => new TextDecoder().decode(bytes)
 
+class Gate {
+  open = (): void => undefined
+  readonly ready = new Promise<void>((resolve) => {
+    this.open = resolve
+  })
+}
+
 class Source {
   closed = false
   started = false
-  private readonly opens: (() => void)[] = []
-  private readonly gates: Promise<void>[]
+  private readonly gates: Gate[]
 
   constructor(private readonly chunks: string[]) {
-    this.gates = chunks.map(
-      () =>
-        new Promise<void>((resolve) => {
-          this.opens.push(resolve)
-        }),
-    )
+    this.gates = chunks.map(() => new Gate())
   }
 
   open(index: number): void {
-    this.opens[index]?.()
+    this.gates[index]?.open()
   }
 
   async *pull(): AsyncGenerator<Uint8Array> {
     this.started = true
     try {
       for (const [index, chunk] of this.chunks.entries()) {
-        await this.gates[index]
+        await this.gates[index]?.ready
         yield enc(chunk)
       }
     } finally {
@@ -100,8 +103,9 @@ describe('StreamFlight', () => {
     expect(shared.joinable).toBe(false)
   })
 
-  it('spills a paused reader past the budget and releases its storage on exhaustion', async () => {
-    const chunks = Array.from('abcdefgh', (c) => c.repeat(MEMORY_LIMIT / 2 + 1))
+  it.each(['paused', 'advancing'])('retires scratch segments with a %s reader', async (mode) => {
+    const size = MEMORY_LIMIT + 1
+    const chunks = Array.from('abcdef', (c) => c.repeat(size))
     const source = new Source(chunks)
     const { flight: shared, kept, left } = flight(source, MEMORY_LIMIT)
     const fast = shared.reader()
@@ -111,13 +115,15 @@ describe('StreamFlight', () => {
     })
     let opened = 0
     let closed = 0
+    let stored = 0
     setSpoolFactory(() => {
       opened++
-      const data = new Uint8Array(chunks.join('').length)
+      const data = new Uint8Array(mode === 'paused' ? chunks.length * size : size)
       let length = 0
       return Promise.resolve({
         write(offset, bytes) {
           data.set(bytes, offset)
+          stored += bytes.length
           length = offset + bytes.length
           return Promise.resolve()
         },
@@ -125,16 +131,32 @@ describe('StreamFlight', () => {
           Promise.resolve(data.slice(offset, Math.min(length, offset + size))),
         close() {
           closed++
+          stored -= length
           return Promise.resolve()
         },
       })
     })
     try {
-      expect(await drain(fast)).toBe(chunks.join(''))
+      let received = ''
+      await runWithMemory(new MemoryBudget(1.5 * MEMORY_LIMIT, () => 0), async () => {
+        for (const [i, chunk] of chunks.entries()) {
+          expect(dec((await fast.next()).value as Uint8Array)).toBe(chunk)
+          expect(opened - closed).toBeLessThanOrEqual(2)
+          if (mode === 'paused') {
+            expect(closed).toBe(0)
+          } else {
+            expect(stored).toBeLessThanOrEqual(2 * size)
+            if (i >= 3) expect(closed).toBe(i - 2)
+            while (received.length < (i - 1) * size) {
+              received += dec((await slow.next()).value as Uint8Array)
+            }
+          }
+        }
+      })
+      expect(source.closed).toBe(false)
       expect(opened).toBeGreaterThan(0)
-      expect(opened).toBeLessThanOrEqual(2)
-      expect(closed).toBe(0)
-      expect(await drain(slow)).toBe(chunks.join(''))
+      expect(await drain(fast)).toBe('')
+      expect(received + (await drain(slow))).toBe(chunks.join(''))
       expect(closed).toBe(opened)
     } finally {
       setSpoolFactory(null)
@@ -142,6 +164,65 @@ describe('StreamFlight', () => {
     expect(kept).toEqual([])
     expect(left.length).toBeGreaterThan(0)
     expect(shared.joinable).toBe(false)
+  })
+
+  it('counts both replay segments against memory without scratch storage', async () => {
+    const source = new Source(['a'.repeat(MEMORY_LIMIT), 'b'.repeat(MEMORY_LIMIT), 'c'])
+    const { flight: shared } = flight(source, 0)
+    const fast = shared.reader()
+    const slow = shared.reader()
+    source.open(0)
+    source.open(1)
+    source.open(2)
+    try {
+      await runWithMemory(new MemoryBudget(1.5 * MEMORY_LIMIT, () => 0), async () => {
+        await fast.next()
+        await fast.next()
+        await expect(fast.next()).rejects.toBeInstanceOf(MemoryExhausted)
+      })
+    } finally {
+      await fast.return?.()
+      await slow.return?.()
+    }
+  })
+
+  it('aborts the last reader before its pending replay write completes', async () => {
+    const source = new Source(['a'.repeat(MEMORY_LIMIT + 1), 'b'])
+    const { flight: shared } = flight(source, 0)
+    const stop = new AbortController()
+    const fast = shared.reader(stop.signal)
+    const slow = shared.reader()
+    const started = new Gate()
+    const resume = new Gate()
+    const closed = new Gate()
+    setSpoolFactory(() =>
+      Promise.resolve({
+        write() {
+          started.open()
+          return resume.ready
+        },
+        read: () => Promise.reject(new Error('unexpected read')),
+        close() {
+          closed.open()
+          return Promise.resolve()
+        },
+      }),
+    )
+    try {
+      source.open(0)
+      source.open(1)
+      await fast.next()
+      const read = fast.next()
+      await started.ready
+      await slow.return?.()
+      stop.abort()
+      await expect(read).rejects.toMatchObject({ name: 'AbortError' })
+    } finally {
+      resume.open()
+      setSpoolFactory(null)
+    }
+    await closed.ready
+    expect(source.closed).toBe(true)
   })
 
   it('ends an aborted reader before it pulls', async () => {

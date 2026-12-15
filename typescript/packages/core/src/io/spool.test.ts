@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { ByteSlice, ByteSpool, IO_BUFFER_SIZE, setSpoolFactory } from './spool.ts'
 import { materialize } from './types.ts'
 import { MemoryExhausted } from './errors.ts'
@@ -156,27 +156,29 @@ it('closes its source when spilling fails', async () => {
   expect(closed).toBe(true)
 })
 
-it('fails every call after an append it lost', async () => {
-  let fail = false
-  setSpoolFactory(() =>
-    Promise.resolve({
-      write: () => (fail ? Promise.reject(new Error('scratch full')) : Promise.resolve()),
-      read: (_offset, size) => Promise.resolve(new Uint8Array(size)),
-      close: () => Promise.resolve(),
-    }),
-  )
-  const spool = new ByteSpool(0)
-  try {
-    await spool.append(new Uint8Array(300000))
-    fail = true
-    await expect(spool.append(new Uint8Array(300000))).rejects.toThrow('scratch full')
-    fail = false
-    await expect(spool.append(new Uint8Array(1))).rejects.toMatchObject({ code: 'EIO' })
-    await expect(spool.read(0, 4)).rejects.toMatchObject({ code: 'EIO' })
-  } finally {
-    await spool.close()
-  }
-})
+it.each([new Error('scratch full'), undefined])(
+  'fails every call after losing a write to %s',
+  async (failure) => {
+    const write = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
+    setSpoolFactory(() =>
+      Promise.resolve({
+        write,
+        read: (_offset, size) => Promise.resolve(new Uint8Array(size)),
+        close: () => Promise.resolve(),
+      }),
+    )
+    const spool = new ByteSpool(0)
+    try {
+      await spool.append(new Uint8Array(300000))
+      write.mockRejectedValueOnce(failure)
+      await expect(spool.append(new Uint8Array(300000))).rejects.toBe(failure)
+      await expect(spool.append(new Uint8Array(1))).rejects.toMatchObject({ code: 'EIO' })
+      await expect(spool.read(0, 4)).rejects.toMatchObject({ code: 'EIO' })
+    } finally {
+      await spool.close()
+    }
+  },
+)
 
 it('writes the bytes of a flush that failed again in place', async () => {
   let stored: Uint8Array = new Uint8Array()
@@ -229,6 +231,7 @@ it('keeps cached bytes at their offset when a refill fails', async () => {
     expect(await spool.read(0, 1)).toEqual(Uint8Array.of(0))
     fail = true
     await expect(spool.read(IO_BUFFER_SIZE, 1)).rejects.toThrow('read failed')
+    expect(await spool.read(0, 1)).toEqual(Uint8Array.of(0))
     fail = false
     expect(await spool.read(IO_BUFFER_SIZE, 1)).toEqual(Uint8Array.of(1))
   } finally {

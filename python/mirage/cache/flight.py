@@ -302,13 +302,20 @@ class _Reader(AsyncIterator[bytes]):
             raise StopAsyncIteration
         try:
             return await self._flight._next(self._me)
+        except asyncio.CancelledError:
+            # The pump owns any pending scratch write and its cleanup.
+            self._drop()
+            raise
         except BaseException:
             await self.aclose()
             raise
 
-    async def aclose(self) -> None:
+    def _drop(self) -> StreamFlight | None:
         flight, self._flight = self._flight, None
-        if flight is not None:
-            self._detach()
-            if not flight._at:
-                await asyncio.wait([flight._pump])
+        self._detach()
+        return flight
+
+    async def aclose(self) -> None:
+        flight = self._drop()
+        if flight is not None and not flight._at:
+            await asyncio.wait([flight._pump])

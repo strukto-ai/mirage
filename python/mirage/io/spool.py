@@ -19,10 +19,10 @@ class ByteSpool:
 
     An append that fails leaves no telling which of its bytes were kept,
     so every call after it fails too, rather than read bytes from where
-    the append never put them. A cancelled one kept all of them or none,
-    so the spool stays usable. Bytes waiting for the file go at the
-    offset they end up at, so a flush that failed or was cancelled
-    writes them there again rather than after what it got through.
+    the append never put them. Cancellation keeps a whole batch or none,
+    unless rolling back a partial write fails and leaves the spool
+    unusable. Pending bytes go at their final offset so a flush that
+    failed or was cancelled writes them there again.
     A reader that ``hold``s the spool keeps it open: a ``close`` while
     it is held takes effect at the last ``unhold``.
 
@@ -121,13 +121,22 @@ class ByteSpool:
     def _append_direct(self, data: bytes) -> None:
         """Write a full batch without copying it into the pending buffer.
 
-        The worker advances both counts under the caller's lock so a
-        cancellation that waits for it also observes the completed write.
+        The worker commits both counts or removes any partial write under
+        the caller's lock before cancellation can mask a write error.
 
         Args:
             data (bytes): a batch at least as large as the buffer.
         """
-        self._write(data, self._stored)
+        try:
+            self._write(data, self._stored)
+        except BaseException:
+            assert self._file is not None
+            try:
+                self._file.truncate(self._stored)
+            except Exception as exc:
+                self._lost = exc
+                raise
+            raise
         self._stored += len(data)
         self.size += len(data)
 
@@ -142,7 +151,8 @@ class ByteSpool:
     def _write(self, data: bytes | bytearray, offset: int) -> None:
         assert self._file is not None
         self._file.seek(offset)
-        self._file.write(data)
+        if self._file.write(data) != len(data):
+            raise OSError(errno.EIO, "short write to spool")
 
     async def fill(self, source: ByteSource) -> None:
         async with aclosing(chunks(source)) as stream:

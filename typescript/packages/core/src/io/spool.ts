@@ -38,7 +38,7 @@ export class ByteSpool {
   closed = false
   private memory: Uint8Array[] = []
   private store: SpoolStore | null = null
-  private lost: unknown = undefined
+  private lost: { cause: unknown } | null = null
   private pendingSize = 0
   private stored = 0
   private holders = 0
@@ -59,6 +59,11 @@ export class ByteSpool {
     }
   }
 
+  /** Whether every byte must stay in memory on this host. */
+  get memoryOnly(): boolean {
+    return this.store === null && factory === null
+  }
+
   /** Run `fn` once every call before it has settled, as Python's lock holds them. */
   private locked<T>(fn: () => Promise<T>): Promise<T> {
     const run = this.turn.then(fn)
@@ -75,7 +80,7 @@ export class ByteSpool {
       try {
         await this.appendNow(data)
       } catch (error) {
-        this.lost = error
+        this.lost = { cause: error }
         throw error
       }
     })
@@ -105,7 +110,7 @@ export class ByteSpool {
           }
         }
       } catch (error) {
-        this.lost = error
+        this.lost = { cause: error }
         throw error
       }
     })
@@ -113,8 +118,8 @@ export class ByteSpool {
 
   private usable(): void {
     if (this.closed) throw new Error('spool is closed')
-    if (this.lost !== undefined) {
-      throw Object.assign(new Error('spool lost a write', { cause: this.lost }), { code: 'EIO' })
+    if (this.lost !== null) {
+      throw Object.assign(new Error('spool lost a write', this.lost), { code: 'EIO' })
     }
   }
 
@@ -122,7 +127,7 @@ export class ByteSpool {
     this.cache = new Uint8Array()
     // With no store to spill to, the spool holds every byte in memory, which
     // the workspace's max_memory bounds as it does any object a command builds.
-    if (this.store === null && factory === null) checkMemory(this.size + data.length)
+    if (this.memoryOnly) checkMemory(this.size + data.length)
     if (this.store === null && this.size + data.length > this.memoryLimit && factory !== null) {
       this.store = await factory()
       for (const part of this.memory) {

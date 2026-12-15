@@ -136,26 +136,21 @@ async def test_failed_refill_keeps_cached_bytes_at_their_offset(
             patch.setattr(spool, "_read", fail)
             with pytest.raises(error):
                 await spool.read(IO_BUFFER_SIZE, 1)
+            assert await spool.read(0, 1) == b"\0"
         assert await spool.read(IO_BUFFER_SIZE, 1) == b"x"
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("pending", [b"", b"abc"])
-async def test_a_cancelled_append_leaves_the_spool_usable(
-    monkeypatch: pytest.MonkeyPatch, pending: bytes
-) -> None:
-    async with ByteSpool(0) as spool:
-        await spool.append(pending)
-        entered, release = threading.Event(), threading.Event()
-        write = spool._write
+async def _cancel_during_write(spool: ByteSpool) -> None:
+    entered, release = threading.Event(), threading.Event()
+    write = spool._write
 
-        def held(data: bytes, offset: int) -> None:
-            monkeypatch.undo()
-            entered.set()
-            assert release.wait(5)
-            write(data, offset)
+    def held(data: bytes | bytearray, offset: int) -> None:
+        entered.set()
+        assert release.wait(5)
+        write(data, offset)
 
-        monkeypatch.setattr(spool, "_write", held)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(spool, "_write", held)
         task = asyncio.create_task(spool.append(bytes(IO_BUFFER_SIZE)))
         try:
             assert await asyncio.to_thread(entered.wait, 5)
@@ -164,10 +159,79 @@ async def test_a_cancelled_append_leaves_the_spool_usable(
             release.set()
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(task, 5)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pending", [b"", b"abc"])
+async def test_a_cancelled_append_leaves_the_spool_usable(
+    pending: bytes,
+) -> None:
+    async with ByteSpool(0) as spool:
+        await spool.append(pending)
+        await _cancel_during_write(spool)
         await spool.append(b"xyz")
         assert await materialize(spool.stream()) == (
             pending + bytes(IO_BUFFER_SIZE) + b"xyz"
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rollback_fails", [False, True])
+async def test_cancelled_direct_append_rolls_back_partial_bytes(
+    monkeypatch: pytest.MonkeyPatch, rollback_fails: bool
+) -> None:
+    async with ByteSpool(0) as spool:
+        await spool.append(b"kept")
+        assert await spool.read(0, 1) == b"k"
+        file = await spool.file()
+        write = file.write
+        rollback_error = OSError("truncate failed")
+
+        def partial(data: bytes) -> Never:
+            write(data[:3])
+            raise OSError("scratch full")
+
+        def fail_truncate(size: int) -> Never:
+            raise rollback_error
+
+        with monkeypatch.context() as patch:
+            patch.setattr(file, "write", partial)
+            if rollback_fails:
+                patch.setattr(file, "truncate", fail_truncate)
+            await _cancel_during_write(spool)
+
+        assert spool.size == 4
+        if rollback_fails:
+            with pytest.raises(OSError) as lost:
+                await spool.read(0, 1)
+            assert lost.value.errno == errno.EIO
+            assert lost.value.__cause__ is rollback_error
+            with pytest.raises(OSError, match="lost a write"):
+                await spool.append(b"x")
+            return
+        assert await spool.read(4, 1) == b""
+        assert await spool.gather([(0, 4), (4, 3)]) == b"kept"
+        await spool.append(b"x")
+        assert await spool.read(0, 8) == b"keptx"
+
+
+@pytest.mark.asyncio
+async def test_short_direct_write_fails_the_append(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with ByteSpool(0, buffer_size=4) as spool:
+        file = await spool.file()
+        write = file.write
+
+        def short(data: bytes) -> int:
+            return write(data[:1])
+
+        monkeypatch.setattr(file, "write", short)
+        with pytest.raises(OSError, match="short write"):
+            await spool.append(b"lost")
+        assert spool.size == 0
+        with pytest.raises(OSError, match="lost a write"):
+            await spool.read(0, 1)
 
 
 @pytest.mark.asyncio

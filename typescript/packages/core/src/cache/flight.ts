@@ -16,6 +16,7 @@ import type { OpRecord } from '../observe/record.ts'
 import { closeQuietly } from '../io/stream.ts'
 import { abortable, makeAbortError } from '../utils/abort.ts'
 import { CHUNK_SIZE } from '../io/cooperative.ts'
+import { checkMemory } from '../io/memory.ts'
 import { ByteSpool, MEMORY_LIMIT } from '../io/spool.ts'
 import { getLogger } from '../utils/log.ts'
 
@@ -72,9 +73,12 @@ interface Reader {
  * Mirrors Python's `StreamFlight`.
  */
 export class StreamFlight {
-  private static readonly dropped = new FinalizationRegistry<Reader>((reader) => {
-    void reader.flight?.detach(reader)
-  })
+  private static readonly drop = (reader: Reader): void => {
+    void reader.flight?.detach(reader).catch((error: unknown) => {
+      logger.debug?.('shared stream cleanup failed', error)
+    })
+  }
+  private static readonly dropped = new FinalizationRegistry<Reader>(StreamFlight.drop)
   private prefix: Uint8Array[] | Uint8Array = []
   private last: Uint8Array = new Uint8Array()
   private readonly replay: { base: number; spool: ByteSpool }[] = []
@@ -172,7 +176,8 @@ export class StreamFlight {
         }
       }
     } catch (error) {
-      await this.detach(me)
+      if (signal?.aborted === true) StreamFlight.drop(me)
+      else await this.detach(me)
       throw error
     }
     await this.detach(me)
@@ -284,6 +289,10 @@ export class StreamFlight {
       if (this.replay.length === 1 && tail.spool.size >= MEMORY_LIMIT) {
         tail = { base: this.size - this.last.length, spool: new ByteSpool() }
         this.replay.push(tail)
+      }
+      const first = this.replay[0]
+      if (first !== undefined && first !== tail && tail.spool.memoryOnly) {
+        checkMemory(this.size - first.base)
       }
       await tail.spool.append(this.last)
     }
